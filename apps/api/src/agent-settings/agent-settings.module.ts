@@ -5,13 +5,15 @@ import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { AgentAvailabilityService } from './agent-availability.service.js';
 import { AgentSettingsController } from './agent-settings.controller.js';
 import { AgentSettingsService } from './agent-settings.service.js';
+import { AgentsController } from './agents.controller.js';
+import { AgentsService } from './agents.service.js';
 import { AgentSettings } from './entities/agent-settings.entity.js';
 
-/** A workspace's agent defaults, and which agents this server can run now. */
+/** A workspace's agent defaults, its agents and their switches, and which agents this server can run now. */
 @Module({
   imports: [TypeOrmModule.forFeature([AgentSettings]), WorkspacesModule, ModelProvidersModule],
-  controllers: [AgentSettingsController],
-  providers: [AgentSettingsService, AgentAvailabilityService],
+  controllers: [AgentSettingsController, AgentsController],
+  providers: [AgentSettingsService, AgentAvailabilityService, AgentsService],
   exports: [AgentSettingsService, AgentAvailabilityService],
 })
 export class AgentSettingsModule {}

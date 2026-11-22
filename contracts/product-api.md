@@ -20,6 +20,8 @@ Better Auth, mounted at `/api/auth`. The web app uses the Better Auth React clie
 | Session | `GET /api/auth/get-session` |
 | Active workspace | `organization.setActive` (the session's `activeOrganizationId`) |
 
+`GET /v1/auth/providers` (public, no session needed) says which sign-in methods there are besides email and password, so the sign-in page can show them: `{ "google": boolean }`.
+
 ## Me
 
 `GET /v1/me`
@@ -87,14 +89,32 @@ Each team owns one share root, its folder in the storage service. **General** is
 | Method and path | Body | Who | Returns |
 |---|---|---|---|
 | `GET /v1/workspaces/:id/teams` | | members | `Team[]` |
-| `POST /v1/workspaces/:id/teams` | `{ "name", "color", "key"? }` | owner, admin | `201` Team |
-| `PATCH /v1/workspaces/:id/teams/:teamId` | `{ "name"?, "color"?, "key"? }` | owner, admin | Team |
+| `POST /v1/workspaces/:id/teams` | `{ "name", "color", "icon"?, "key"? }` | owner, admin | `201` Team |
+| `PATCH /v1/workspaces/:id/teams/:teamId` | `{ "name"?, "color"?, "icon"?, "key"? }` | owner, admin | Team |
 | `POST /v1/workspaces/:id/teams/:teamId/members` | `{ "userId" }` | owner, admin | `204` |
 | `DELETE /v1/workspaces/:id/teams/:teamId/members/:userId` | | owner, admin | `204` |
 
-Team: `{ id, name, key, color, rootId, isGeneral, memberCount, isMember }`. Renaming a team renames its folder. `key` is the prefix of the team's task IDs (`MKT` in `MKT-12`); see `contracts/tasks-api.md`.
+Team: `{ id, name, key, color, icon, rootId, isGeneral, memberCount, isMember }`. Renaming a team renames its folder. `key` is the prefix of the team's task IDs (`MKT` in `MKT-12`); see `contracts/tasks-api.md`.
 
-`color` is one of `indigo`, `violet`, `magenta`, `red`, `orange` or `saffron`. The web app maps each to a gradient square (packages/ui `team-colors`).
+`color` is one of `indigo`, `violet`, `magenta`, `red`, `orange` or `saffron`. The web app maps each to a gradient square (packages/ui `team-colors`). General starts saffron; General teams made before this keep their colour.
+
+`icon` is what the team's square shows: `home`, `megaphone`, `chart`, `code`, `data`, `support`, `design`, `money`, `legal`, `briefcase` or `people`. A new team without one gets the icon its name suggests, as the sample teams do:
+
+| Team | `icon` |
+|---|---|
+| General | `home` |
+| Marketing (and brand, growth, content, social) | `megaphone` |
+| Sales (and revenue, deals, partners) | `chart` |
+| Development (and engineering, code, platform, infra, product) | `code` |
+| Customer data (and analytics, insights, research) | `data` |
+| Customer success (and support, service, help) | `support` |
+| Design, creative, UX, UI | `design` |
+| Finance, accounting, billing | `money` |
+| Legal, compliance, contracts | `legal` |
+| Operations, business | `briefcase` |
+| Anything else | `people` |
+
+New icons need no migration: the API checks the list (`src/teams/team-icons.ts`).
 
 ## Storage access tokens
 
@@ -124,8 +144,38 @@ A message can start an agent run, and the agent's replies are saved as messages.
 | `GET /v1/chats/:chatId/messages` | | `Message[]`, oldest first |
 | `POST /v1/chats/:chatId/messages` | `{ "content", "attachments"?: [{ "nodeId" }], "agent"?: { "id", "model"? } }` | `201` Message. Starts a run when an agent answers in the chat (`contracts/agent-runs.md`); `409` while one is still going |
 
-- Chat: `{ id, workspaceId, title: string | null, createdBy, agentId: string | null, createdAt, updatedAt }`. `title` is null until set; the UI shows "New chat". `agentId` is the agent that answers here: the last one a message named, or null for the workspace's default agent.
+- Chat: `{ id, workspaceId, title: string | null, createdBy, agentId: string | null, createdAt, updatedAt, activeRun }`. `title` is null until set; the UI shows "New chat". `agentId` is the agent that answers here: the last one a message named, or null for the workspace's default agent. `activeRun` is `{ id, status }` of the chat's run that is still going (`queued`, `running` or `waiting_approval`), or null: for the "working" dot. A person's own runs, chat and task runs alike, are in `GET /v1/workspaces/:id/runs?startedBy=me` (`contracts/agent-runs.md`).
 - Message: `{ id, chatId, role: "user" | "assistant" | "tool", content, attachments: [{ nodeId }], author: { userId, agent: { id, name } | null, name }, runId: string | null, createdAt }`. `runId` is the run a person's message started, or the run an agent's message came from.
+
+## Agents
+
+`GET /v1/workspaces/:id/agents` lists every agent Otterflo knows, for pickers: what this server can start, the workspace's switch, logos and models. `PATCH /v1/workspaces/:id/agents/:agentId` with `{ enabled }` turns one on or off for the workspace. Both are in `contracts/agent-runs.md`, "Agents list".
+
+## File reviews (Keep and Rewind)
+
+What each person did with an agent's changes to a file: kept them, or rewound them. Stored on the server, so review state follows the person across browsers and devices. A person reads and writes only their own.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /v1/workspaces/:id/file-reviews?nodeIds=` | | `200` FileReview[], the caller's, newest first. `nodeIds`: node ids separated by commas (at most 500); without it, every review of the caller's in the workspace (at most 5000) |
+| `PUT /v1/workspaces/:id/file-reviews/:nodeId` | `{ "version", "decision": "kept" \| "rewound", "agent"?: { "id", "name" }, "rewoundTo"? }` | `200` FileReview |
+
+- FileReview: `{ nodeId, version, decision, agent, rewoundTo, decidedAt }`. `version` is the newest version reviewed: it and every version before it count as reviewed, as the web app's local `kept` map did (`{ [nodeId]: version }`). `agent` is the agent whose changes these were, as the client saw them on the versions. `rewoundTo` is, for `rewound`, the version the file went back to.
+- A PUT keeps the newest version: an older `version` changes nothing and answers the record as it is; the same version takes the new decision.
+- The file must be one the caller can see now, and `version` (and `rewoundTo`) must exist: `404` for a file they can't see or that is gone, `400` for a folder, a version that doesn't exist yet, or `rewoundTo` with `kept`.
+- Rewind itself is still the storage service's restore (`POST /v1/nodes/{nodeId}/restore`); this only records what the person did.
+
+## Move tickets
+
+Moving a node into another team folder needs a move ticket (`contracts/access-token.md`, "Move tickets"). Moves inside one team folder need none.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `POST /v1/workspaces/:id/move-tickets` | `{ "nodeId", "parentId" }` | `201` `{ "ticket", "expiresAt" }`. Tickets live 2 minutes |
+
+- The API reads both nodes as the caller and checks they can write both team folders. A node or folder they can't see answers `404`; `403` when they can see a team folder but not change it.
+- `400` for a team folder itself (it doesn't move), a target that is a file, or a move within one team folder.
+- The client then moves the node on the storage service with its access token and the ticket: `PATCH /v1/nodes/{nodeId}` `{ "parentId", "moveTicket" }`.
 
 ## API keys (for MCP clients)
 
@@ -146,7 +196,7 @@ ApiKey: `{ id, name, start, createdAt, lastUsedAt, lastUsedBy, createdBy: { user
 
 ## MCP server
 
-`/mcp`: the MCP Streamable HTTP transport. Auth is `Authorization: Bearer <workspace API key>`. Agent runs use a run token instead (`Bearer ofr_…`, minted per run; `contracts/agent-runs.md`), which acts as the run's person and agent. The server acts as the key's owner, with the agent taken from the MCP client's `initialize` request (`clientInfo.name`, for example `claude-code`). Every write is recorded as "<agent> for <person>".
+`/mcp`: the MCP Streamable HTTP transport. Auth is `Authorization: Bearer <workspace API key>`. Agent runs use a run token instead (`Bearer ofr_…`, minted per run; `contracts/agent-runs.md`), which acts as the run's person and agent. The server acts as the key's owner, with the agent taken from the MCP client's `initialize` request (`clientInfo.name`, for example `claude-code`). A client the agent registry knows, by its id or another name it goes by (`codex-mcp-client` is Codex, `claude-ai` is Claude), is that agent, so the tasks assigned to it reach it through `next_task`. Every write is recorded as "<agent> for <person>".
 
 Tools. Paths are workspace paths; the first segment is the team folder, as in `/General/notes.md`.
 

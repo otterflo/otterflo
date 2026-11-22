@@ -27,10 +27,14 @@ export { DockerEngine, dockerTarget, findDockerSocket, type DockerEngineOptions 
 export {
   DEFAULT_EGRESS_NETWORK,
   DEFAULT_LIMITS,
+  DEFAULT_RUN_SUBNETS,
   DockerSandbox,
   DockerSandboxProvider,
+  RUN_NETWORK_LABEL,
   SANDBOX_LABEL,
+  subnetPool,
   type DockerSandboxProviderOptions,
+  type RunNetworks,
 } from './docker/provider.js';
 
 export { StorageClient, StorageError, type StorageClientOptions } from './storage/client.js';

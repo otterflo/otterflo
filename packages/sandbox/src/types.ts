@@ -17,12 +17,15 @@ export interface HarnessRun {
   runId: string;
   instruction: string; // what to do, in plain words
   workdir: string; // the folder the agent works in, inside the sandbox
-  model: { provider: string; id: string; apiKey?: string; baseUrl?: string };
+  /** `fastId` (added): the model for the agent's small, quick calls, such as Claude Code's small fast model. Default `id`. */
+  model: { provider: string; id: string; apiKey?: string; baseUrl?: string; fastId?: string };
   mcpServers: { name: string; url: string; headers: Record<string, string> }[];
   rules: Record<string, Rule>; // by tool name, with '*' as the default
   budget: { maxCostCents: number; maxMinutes: number };
   /** Added: copy this folder in at the start and save changed files back at the end. */
   files?: HarnessFiles;
+  /** Added: the sandbox's network for this run, over the harness's own default. */
+  network?: SandboxNetwork;
 }
 
 export type HarnessEvent =
@@ -40,6 +43,8 @@ export interface ApprovalRequest {
 export interface ApprovalDecision {
   decision: 'allow_once' | 'always_allow' | 'deny';
   message?: string;
+  /** Added: nobody answered in time. `decision` is `deny`, and `message` tells the agent to carry on without the tool. */
+  expired?: boolean;
 }
 
 export interface HarnessCallbacks {

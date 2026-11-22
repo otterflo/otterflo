@@ -69,10 +69,10 @@ export const CLAUDE_CODE: AcpAgent = {
     // The API root without /v1, as Claude Code expects it (it adds /v1/messages).
     ...(run.model.baseUrl ? { ANTHROPIC_BASE_URL: run.model.baseUrl } : {}),
     // The adapter's model option lists aliases (opus, sonnet), so the exact model goes here.
-    // Its small, fast model for titles and summaries is the run's model too.
+    // Its small, fast model (titles, summaries, quick checks) is the run's fast model.
     ANTHROPIC_MODEL: run.model.id,
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: run.model.id,
-    ANTHROPIC_SMALL_FAST_MODEL: run.model.id,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: run.model.fastId ?? run.model.id,
+    ANTHROPIC_SMALL_FAST_MODEL: run.model.fastId ?? run.model.id,
     // A tool call the MCP server holds for an approval can take minutes.
     MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS),
     CLAUDE_AGENT_ACP_PROTOCOL: 'v1',

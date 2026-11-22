@@ -1,0 +1,245 @@
+import { describe, expect, it } from "vitest";
+import { event, fullTree, node, sampleNodes } from "@/test/fixtures";
+import {
+  ancestorsOf,
+  applyEvent,
+  applyEvents,
+  childrenOf,
+  descendantIds,
+  emptyTree,
+  findChild,
+  getNode,
+  listFiles,
+  loadTree,
+  nodeAtPath,
+  pathOf,
+  shareRoots,
+  type TreeState,
+} from "../tree-state";
+
+const loaded = (): TreeState => loadTree(emptyTree, fullTree());
+const names = (nodes: { name: string }[]) => nodes.map((n) => n.name);
+
+describe("loading the tree", () => {
+  it("builds a full tree with its cursor", () => {
+    const state = loaded();
+    expect(state.loaded).toBe(true);
+    expect(state.cursor).toBe("10");
+    expect(state.nodes.size).toBe(6);
+    expect(names(shareRoots(state))).toEqual(["Marketing", "Sales"]);
+  });
+
+  it("replaces everything on a full load", () => {
+    const state = loadTree(loaded(), fullTree([node({ id: "g", name: "General", kind: "folder" })], "20"));
+    expect([...state.nodes.keys()]).toEqual(["g"]);
+    expect(state.cursor).toBe("20");
+    expect(state.children.get("m")).toBeUndefined();
+  });
+
+  it("merges a delta: changed nodes, and removed ids with everything inside them", () => {
+    const state = loadTree(loaded(), {
+      full: false,
+      cursor: "14",
+      nodes: [node({ id: "notes", name: "notes.md", parentId: "s", rootId: "s" })],
+      removed: ["m-launch"],
+    });
+    expect(getNode(state, "m-launch")).toBeUndefined();
+    expect(getNode(state, "plan")).toBeUndefined();
+    expect(names(childrenOf(state, "m"))).toEqual(["brief.md"]);
+    expect(names(childrenOf(state, "s"))).toEqual(["notes.md", "Q4 pipeline.csv"]);
+    expect(state.cursor).toBe("14");
+    expect(state.loaded).toBe(true);
+  });
+
+  it("never moves the cursor back when a delta is older than events already applied", () => {
+    const ahead = applyEvent(loaded(), event({ seq: 15, nodeId: "x", kind: "create" }));
+    const state = loadTree(ahead, { full: false, cursor: "12", nodes: [], removed: [] });
+    expect(state.cursor).toBe("15");
+  });
+});
+
+describe("paths", () => {
+  it("computes paths from parentId", () => {
+    const state = loaded();
+    expect(pathOf(state, "m")).toBe("/Marketing");
+    expect(pathOf(state, "plan")).toBe("/Marketing/Launch/plan.md");
+    expect(pathOf(state, "pipeline")).toBe("/Sales/Q4 pipeline.csv");
+    expect(pathOf(state, "missing")).toBeNull();
+  });
+
+  it("updates every path inside a folder when the folder is renamed", () => {
+    const state = applyEvent(
+      loaded(),
+      event({ seq: 11, nodeId: "m-launch", kind: "rename", nodeKind: "folder", name: "Launch 2027", version: null }),
+    );
+    expect(pathOf(state, "plan")).toBe("/Marketing/Launch 2027/plan.md");
+    // The node's own stored path is stale; the computed one is right.
+    expect(getNode(state, "plan")?.path).toBe("/Marketing/Launch/plan.md");
+  });
+
+  it("follows team folder renames", () => {
+    const state = applyEvent(
+      loaded(),
+      event({ seq: 11, nodeId: "m", kind: "rename", nodeKind: "folder", parentId: null, rootId: "m", name: "Brand", version: null }),
+    );
+    expect(pathOf(state, "plan")).toBe("/Brand/Launch/plan.md");
+  });
+
+  it("falls back to the server path when ancestors aren't visible", () => {
+    const state = loadTree(emptyTree, fullTree([node({ id: "orphan", name: "a.md", parentId: "hidden", path: "/Secret/a.md" })]));
+    expect(pathOf(state, "orphan")).toBe("/Secret/a.md");
+  });
+
+  it("finds nodes by path and by name, case-insensitively", () => {
+    const state = loaded();
+    expect(nodeAtPath(state, "/marketing/LAUNCH/Plan.md")?.id).toBe("plan");
+    expect(nodeAtPath(state, "/Marketing/nope.md")).toBeUndefined();
+    expect(findChild(state, "m", "BRIEF.MD")?.id).toBe("brief");
+    expect(findChild(state, null, "sales")?.id).toBe("s");
+  });
+
+  it("lists ancestors from the share root down", () => {
+    expect(names(ancestorsOf(loaded(), "plan"))).toEqual(["Marketing", "Launch"]);
+    expect(ancestorsOf(loaded(), "m")).toEqual([]);
+  });
+
+  it("lists every file with its path", () => {
+    expect(listFiles(loaded()).map((f) => f.path)).toEqual([
+      "/Marketing/brief.md",
+      "/Marketing/Launch/plan.md",
+      "/Sales/Q4 pipeline.csv",
+    ]);
+  });
+});
+
+describe("sorting", () => {
+  it("puts folders first, then names in natural order", () => {
+    const state = loadTree(
+      emptyTree,
+      fullTree([
+        node({ id: "r", name: "Root", kind: "folder" }),
+        node({ id: "f10", name: "file 10.md", parentId: "r" }),
+        node({ id: "f2", name: "file 2.md", parentId: "r" }),
+        node({ id: "b", name: "b.md", parentId: "r" }),
+        node({ id: "z", name: "zeta", kind: "folder", parentId: "r" }),
+        node({ id: "A", name: "Alpha.md", parentId: "r" }),
+      ]),
+    );
+    expect(names(childrenOf(state, "r"))).toEqual(["zeta", "Alpha.md", "b.md", "file 2.md", "file 10.md"]);
+  });
+});
+
+describe("applying feed events", () => {
+  it("adds a created file under its parent", () => {
+    const state = applyEvent(
+      loaded(),
+      event({ seq: 11, nodeId: "notes", kind: "create", parentId: "m-launch", name: "notes.md", path: "/Marketing/Launch/notes.md" }),
+    );
+    const created = getNode(state, "notes");
+    expect(created).toMatchObject({ kind: "file", version: 1, parentId: "m-launch", size: null });
+    expect(names(childrenOf(state, "m-launch"))).toEqual(["notes.md", "plan.md"]);
+    expect(pathOf(state, "notes")).toBe("/Marketing/Launch/notes.md");
+    expect(state.cursor).toBe("11");
+  });
+
+  it("records a new version, who made it, and clears the stale size and hash", () => {
+    const by = { userId: "u_priya", name: "Priya Shah", agent: { id: "claude-code", name: "Claude Code" } };
+    const state = applyEvent(
+      loaded(),
+      event({ seq: 11, nodeId: "plan", kind: "update", parentId: "m-launch", name: "plan.md", version: 4, by }),
+    );
+    expect(getNode(state, "plan")).toMatchObject({
+      version: 4,
+      updatedBy: by,
+      updatedAt: "2026-11-21T12:00:00.000Z",
+      size: null,
+      contentHash: null,
+      mediaType: "text/markdown",
+      createdAt: "2026-11-20T09:00:00.000Z",
+    });
+  });
+
+  it("moves a node to its new parent", () => {
+    const state = applyEvent(loaded(), event({ seq: 11, nodeId: "brief", kind: "move", parentId: "m-launch", name: "brief.md" }));
+    expect(names(childrenOf(state, "m"))).toEqual(["Launch"]);
+    expect(names(childrenOf(state, "m-launch"))).toEqual(["brief.md", "plan.md"]);
+    expect(pathOf(state, "brief")).toBe("/Marketing/Launch/brief.md");
+    // A move doesn't change content, so size and hash stay.
+    expect(getNode(state, "brief")?.size).toBe(10);
+  });
+
+  it("removes a deleted folder and everything inside it", () => {
+    const state = applyEvent(loaded(), event({ seq: 11, nodeId: "m-launch", kind: "delete", nodeKind: "folder", version: null }));
+    expect(getNode(state, "m-launch")).toBeUndefined();
+    expect(getNode(state, "plan")).toBeUndefined();
+    expect(state.children.has("m-launch")).toBe(false);
+    expect(names(childrenOf(state, "m"))).toEqual(["brief.md"]);
+    expect(descendantIds(state, "m")).toEqual(["brief"]);
+  });
+
+  it("applies a restore as a new version", () => {
+    const state = applyEvent(
+      loaded(),
+      event({ seq: 11, nodeId: "plan", kind: "restore", parentId: "m-launch", name: "plan.md", version: 4 }),
+    );
+    expect(getNode(state, "plan")?.version).toBe(4);
+  });
+
+  it("skips events the tree already includes", () => {
+    const start = loaded();
+    const same = applyEvent(start, event({ seq: 10, nodeId: "dup", kind: "create" }));
+    expect(same).toBe(start);
+    const older = applyEvent(start, event({ seq: 3, nodeId: "dup", kind: "create" }));
+    expect(older).toBe(start);
+  });
+
+  it("applies a batch in order and advances the cursor to the last one", () => {
+    const state = applyEvents(loaded(), [
+      event({ seq: 11, nodeId: "a", kind: "create", name: "a.md" }),
+      event({ seq: 12, nodeId: "a", kind: "rename", name: "b.md" }),
+      event({ seq: 12, nodeId: "a", kind: "rename", name: "ignored.md" }),
+      event({ seq: 14, nodeId: "a", kind: "delete" }),
+      event({ seq: 15, nodeId: "c", kind: "create", name: "c.md" }),
+    ]);
+    expect(getNode(state, "a")).toBeUndefined();
+    expect(getNode(state, "c")?.name).toBe("c.md");
+    expect(state.cursor).toBe("15");
+  });
+
+  it("accepts gaps in seq (events in roots the token can't list are skipped)", () => {
+    const state = applyEvent(loaded(), event({ seq: 25, nodeId: "late", kind: "create" }));
+    expect(state.cursor).toBe("25");
+    expect(getNode(state, "late")).toBeDefined();
+  });
+
+  it("ignores a delete for a node it never saw, but advances the cursor", () => {
+    const state = applyEvent(loaded(), event({ seq: 11, nodeId: "unknown", kind: "delete" }));
+    expect(state.nodes.size).toBe(6);
+    expect(state.cursor).toBe("11");
+  });
+
+  it("leaves earlier states untouched", () => {
+    const before = loaded();
+    const snapshot = { children: names(childrenOf(before, "m")), plan: getNode(before, "plan") };
+    applyEvents(before, [
+      event({ seq: 11, nodeId: "brief", kind: "move", parentId: "m-launch", name: "brief.md" }),
+      event({ seq: 12, nodeId: "plan", kind: "delete" }),
+    ]);
+    expect(names(childrenOf(before, "m"))).toEqual(snapshot.children);
+    expect(getNode(before, "plan")).toBe(snapshot.plan);
+    expect([...(before.children.get("m") ?? [])].sort()).toEqual(["brief", "m-launch"]);
+  });
+
+  it("works on an empty tree too", () => {
+    const state = applyEvent(emptyTree, event({ seq: 1, nodeId: "g", kind: "create", nodeKind: "folder", parentId: null, rootId: "g", name: "General", version: null }));
+    expect(names(shareRoots(state))).toEqual(["General"]);
+    expect(state.loaded).toBe(false);
+  });
+});
+
+describe("sample data sanity", () => {
+  it("has unique ids", () => {
+    const ids = sampleNodes().map((n) => n.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});

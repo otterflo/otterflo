@@ -5,4 +5,4 @@ export type TeamColor = (typeof TEAM_COLORS)[number];
 
 /** The team every member of a workspace belongs to. */
 export const GENERAL_TEAM_NAME = 'General';
-export const GENERAL_TEAM_COLOR: TeamColor = 'indigo';
+export const GENERAL_TEAM_COLOR: TeamColor = 'saffron';

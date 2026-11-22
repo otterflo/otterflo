@@ -1,4 +1,4 @@
-import { isSandboxRuleKey } from '@otterflo/sandbox';
+import { isSandboxRuleKey, ruleFor } from '@otterflo/sandbox';
 import type { ApiClient } from '../api-client.js';
 import type { Harness, HarnessRun, Rule } from '../harness.js';
 import type { Logger } from '../log.js';
@@ -23,7 +23,22 @@ export interface HarnessKindOptions {
   storageUrl?: string;
   /** Where Anthropic calls go. Default the Anthropic API. */
   anthropicUrl?: string;
+  /**
+   * The networks sandboxes may get. `egress` is the server's ceiling (SANDBOX_EGRESS). A worker
+   * on the host has no network per sandbox, so its sandboxes always use egress. Default: no egress.
+   */
+  networks?: 'egress-only' | { egress: boolean };
   log?: Logger;
+}
+
+/**
+ * The sandbox's network for a run. Its internet access follows the run's `webfetch` rule:
+ * Allowed means egress, Ask or Off none. The server's SANDBOX_EGRESS is the ceiling.
+ */
+export function sandboxNetwork(rules: Record<string, Rule>, networks: HarnessKindOptions['networks'] = { egress: false }): 'internal' | 'egress' {
+  if (networks === 'egress-only') return 'egress';
+  const webfetch = ruleFor({ ruleKey: 'webfetch', tool: { name: 'webfetch', server: 'sandbox' } }, rules);
+  return networks.egress && webfetch === 'allowed' ? 'egress' : 'internal';
 }
 
 const LABELS: Record<string, string> = {
@@ -63,7 +78,18 @@ export function storageTokens(fetchToken: () => Promise<{ token: string; expires
  * Where the proxy sends a run's model calls: the provider's API, with the workspace's key or
  * the development key. Throws RunError, with a message for the person, when there is no way.
  */
-export function proxyRoute(model: RunContext['model'], devKeys: DevKeys = {}, anthropicUrl = 'https://api.anthropic.com'): ProxyRoute {
+export function proxyRoute(
+  model: RunContext['model'],
+  devKeys: DevKeys = {},
+  anthropicUrl = 'https://api.anthropic.com',
+  fastModel?: RunContext['fastModel'],
+): ProxyRoute {
+  const route = baseRoute(model, devKeys, anthropicUrl);
+  // The fast model shares the run's provider, key and endpoint.
+  return fastModel && fastModel.provider === model.provider && fastModel.id !== model.id ? { ...route, fastModel: fastModel.id } : route;
+}
+
+function baseRoute(model: RunContext['model'], devKeys: DevKeys, anthropicUrl: string): ProxyRoute {
   const label = LABELS[model.provider] ?? model.provider;
   const devKey = model.provider === 'anthropic' ? devKeys.ANTHROPIC_API_KEY : model.provider === 'openai' ? devKeys.OPENAI_API_KEY : undefined;
   const apiKey = model.apiKey ?? devKey ?? null;
@@ -106,7 +132,10 @@ export function harnessRules(rules: Record<string, Rule>): Record<string, Rule> 
  * Runs a coding harness (any id from the agent registry) through the same seam as the built-in
  * agent. The harness makes the run's sandbox, copies the run's folder in, runs the agent and
  * saves the changed files back. The worker gives it:
- * - its model through the proxy (a per-run token and base URL; the real key stays here),
+ * - its model through the proxy (a per-run token and base URL; the real key stays here), and
+ *   the fast model for its small, quick calls,
+ * - its sandbox's network: the internet only when the run's `webfetch` rule is Allowed and the
+ *   server allows egress,
  * - the Otterflo MCP server with the run's token, which enforces the run's rules for MCP tools,
  * - the rules for the sandbox's own tools, and approvals that wait in this process,
  * - the budget, which the worker enforces: the time budget (approval waits don't count, including
@@ -123,7 +152,7 @@ export function harnessKind(harness: Harness, options: HarnessKindOptions): Agen
       }
       let route: ProxyRoute;
       try {
-        route = proxyRoute(ctx.model, options.devKeys, options.anthropicUrl);
+        route = proxyRoute(ctx.model, options.devKeys, options.anthropicUrl, ctx.fastModel);
       } catch (error) {
         return { type: 'failed', error: error instanceof RunError ? error.message : String(error) };
       }
@@ -133,7 +162,7 @@ export function harnessKind(harness: Harness, options: HarnessKindOptions): Agen
       const proxied = options.proxy.open({
         runId: ctx.run.id,
         route,
-        onUsage: (usage) => segment.modelStep(usage),
+        onUsage: (usage, model) => segment.modelStep(usage, model),
         refusal: () => (segment.overBudget() ? `This run reached its spending limit of ${money(ctx.budget.maxCostCents)}, so Otterflo stopped its model calls.` : null),
       });
       try {
@@ -142,7 +171,13 @@ export function harnessKind(harness: Harness, options: HarnessKindOptions): Agen
           instruction: ctx.instruction,
           workdir: SANDBOX_WORKDIR,
           // The proxy token stands in for the key; the base URL is the proxy's.
-          model: { provider: ctx.model.provider, id: ctx.model.id, apiKey: proxied.token, baseUrl: proxied.baseUrl },
+          model: {
+            provider: ctx.model.provider,
+            id: ctx.model.id,
+            apiKey: proxied.token,
+            baseUrl: proxied.baseUrl,
+            ...(route.fastModel ? { fastId: route.fastModel } : {}),
+          },
           mcpServers: [{ name: OTTERFLO_SERVER, url: options.mcpUrl ?? ctx.mcp.url, headers: { Authorization: `Bearer ${ctx.mcp.token}` } }],
           rules: harnessRules(ctx.rules),
           // The worker enforces the budget (see above), so the harness keeps no limits of its own.
@@ -150,6 +185,7 @@ export function harnessKind(harness: Harness, options: HarnessKindOptions): Agen
           ...(ctx.folder && storageUrl
             ? { files: { storageUrl, folder: ctx.folder, token: storageTokens(() => options.api.storageToken(ctx.run.id)) } }
             : {}),
+          network: sandboxNetwork(ctx.rules, options.networks),
         };
         const result = await harness.run(run, {
           onEvent(event) {

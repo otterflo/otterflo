@@ -15,6 +15,16 @@ export class StorageSession {
     return storageJson<TreeResponse>(this.baseUrl, '/v1/tree', { token: this.token, timeoutMs: 20_000 });
   }
 
+  /** A node by id, or null when there is none (or the token can't see it). */
+  async node(nodeId: string): Promise<StorageNode | null> {
+    try {
+      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${encodeURIComponent(nodeId)}`, { token: this.token });
+    } catch (error) {
+      if (error instanceof StorageError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
   /** The node at a path, or null when there is none (or the token can't see it). */
   async resolve(path: string): Promise<StorageNode | null> {
     try {

@@ -95,6 +95,7 @@ async fn backlog_then_live_events_in_visible_roots() {
     assert_eq!(first["version"], Value::Null);
     assert_eq!(first["size"], Value::Null);
     assert_eq!(first["mediaType"], Value::Null);
+    assert_eq!(first["fromRootId"], Value::Null);
     assert_eq!(first["workspaceId"], app.workspace_id.to_string());
     assert_eq!(next_event(&mut socket).await["seq"], 3);
 
@@ -140,6 +141,73 @@ async fn backlog_then_live_events_in_visible_roots() {
     app.folder(&token, marketing, "Later").await; // 8
     assert_eq!(next_event(&mut fresh).await["seq"], 8);
     assert_eq!(next_event(&mut resumed).await["seq"], 8);
+}
+
+#[tokio::test]
+async fn moves_between_roots_reach_viewers_of_either_root() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await; // 1
+    let finance = app.root("Finance").await; // 2
+    let legal = app.root("Legal").await; // 3
+    let plans = id(&app.folder(&token, marketing, "Plans").await["id"]); // 4
+    let reports = id(&app.folder(&token, finance, "Reports").await["id"]); // 5
+    let addr = serve(app.router.clone()).await;
+
+    let old_viewer = app.token_for(marketing, &["list"]);
+    let new_viewer = app.token_for(finance, &["list"]);
+    let outsider = app.token_for(legal, &["list"]);
+    let mut both_live = connect(addr, &format!("access_token={token}")).await;
+    let mut old_live = connect(addr, &format!("access_token={old_viewer}")).await;
+    let mut new_live = connect(addr, &format!("access_token={new_viewer}")).await;
+    let mut outside = connect(addr, &format!("access_token={outsider}")).await;
+    // The sessions read the head just after the handshake; let them, before committing.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let ticket = app.ticket(plans, marketing, reports, finance);
+    let moved = app.move_node(&token, plans, reports, Some(&ticket)).await; // 6
+    assert_eq!(moved.status, axum::http::StatusCode::OK, "{}", moved.text());
+    app.folder(&token, legal, "Contracts").await; // 7
+
+    // Tokens that can list the new root get the whole move.
+    for socket in [&mut both_live, &mut new_live] {
+        let event = next_event(socket).await;
+        assert_eq!(event["seq"], 6);
+        assert_eq!(event["kind"], "move");
+        assert_eq!(event["nodeId"], plans.to_string());
+        assert_eq!(event["rootId"], finance.to_string());
+        assert_eq!(event["fromRootId"], marketing.to_string());
+        assert_eq!(event["parentId"], reports.to_string());
+        assert_eq!(event["name"], "Plans");
+        assert_eq!(event["path"], "/Finance/Reports/Plans");
+    }
+    // Tokens that can list only the old root learn that it left, not where it went.
+    let left = |event: &Value| {
+        assert_eq!(event["seq"], 6);
+        assert_eq!(event["kind"], "move");
+        assert_eq!(event["nodeKind"], "folder");
+        assert_eq!(event["nodeId"], plans.to_string());
+        assert_eq!(event["rootId"], finance.to_string());
+        assert_eq!(event["fromRootId"], marketing.to_string());
+        assert_eq!(event["by"]["userId"], "u_dev");
+        assert!(event["at"].is_string());
+        for hidden in ["parentId", "name", "path"] {
+            assert_eq!(event[hidden], Value::Null, "{hidden}");
+        }
+    };
+    left(&next_event(&mut old_live).await);
+    // Neither root is the outsider's.
+    assert_eq!(next_event(&mut outside).await["seq"], 7);
+
+    // Replayed from the journal, the same.
+    let mut replay = connect(addr, &format!("since=0&access_token={old_viewer}")).await;
+    let mut events = Vec::new();
+    for _ in 0..3 {
+        events.push(next_event(&mut replay).await);
+    }
+    let seqs: Vec<i64> = events.iter().map(|e| e["seq"].as_i64().unwrap()).collect();
+    assert_eq!(seqs, [1, 4, 6]);
+    assert_eq!(events[1]["path"], "/Marketing/Plans");
+    left(&events[2]);
 }
 
 #[tokio::test]

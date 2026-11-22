@@ -45,13 +45,17 @@ describe('the model proxy', () => {
   let upstream: Awaited<ReturnType<typeof startUpstream>>;
   let proxy: ModelProxy;
   const usages: StepUsage[] = [];
+  const usedModels: string[] = [];
   let refusal: string | null = null;
 
   const open = (route: Partial<ProxyRoute> & Pick<ProxyRoute, 'api'>) =>
     proxy.open({
       runId: 'run-1',
       route: { baseUrl: route.api === 'anthropic' ? upstream.url : `${upstream.url}/v1`, apiKey: 'sk-real-key', model: 'run-model', ...route },
-      onUsage: (usage) => usages.push(usage),
+      onUsage: (usage, model) => {
+        usages.push(usage);
+        usedModels.push(model);
+      },
       refusal: () => refusal,
     });
 
@@ -62,6 +66,7 @@ describe('the model proxy', () => {
   });
   afterEach(() => {
     usages.length = 0;
+    usedModels.length = 0;
     upstream.seen.length = 0;
     refusal = null;
   });
@@ -106,6 +111,18 @@ describe('the model proxy', () => {
     expect(JSON.stringify(call)).not.toContain(token);
     // Cache reads and writes count as input.
     expect(usages).toEqual([{ inputTokens: 160, outputTokens: 20, cachedInputTokens: 50 }]);
+  });
+
+  it("sends calls for the fast model to it, and every other call to the run's model", async () => {
+    const { token } = open({ api: 'anthropic', model: 'claude-sonnet-5-5', fastModel: 'claude-haiku-5-5' });
+    upstream.answer((_call, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ usage: { input_tokens: 5, output_tokens: 1 } })));
+    const call = (model: string) =>
+      fetch(`${proxy.localUrl}/v1/messages`, { method: 'POST', headers: { 'x-api-key': token, 'content-type': 'application/json' }, body: JSON.stringify({ model, messages: [] }) });
+    await call('claude-haiku-5-5');
+    await call('claude-opus-5-5');
+    expect(upstream.seen.map((seen) => seen.body?.model)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
+    // Each call is counted with the model that made it, so it is priced right.
+    expect(usedModels).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
   });
 
   it('accepts Anthropic calls with or without /v1, and OpenAI-style calls with a bearer token', async () => {

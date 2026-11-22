@@ -27,6 +27,7 @@ import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   ArrowDown01Icon,
   Cancel01Icon,
+  CrownIcon,
   HugeiconsIcon,
   Link01Icon,
   Mail01Icon,
@@ -84,6 +85,7 @@ export function MembersPage() {
   // Invitations are for owners and admins: a 403 means this person's role just changed.
   useEffect(() => refreshRoleOnForbidden(queryClient, invitations.error), [queryClient, invitations.error]);
   const [removing, setRemoving] = useState<SettingsMember | null>(null);
+  const [promoting, setPromoting] = useState<SettingsMember | null>(null);
 
   return (
     <SettingsPage
@@ -109,6 +111,7 @@ export function MembersPage() {
           workspaceId={workspace.id}
           workspaceName={workspace.name}
           onRemove={setRemoving}
+          onMakeOwner={setPromoting}
         />
       )}
 
@@ -122,6 +125,12 @@ export function MembersPage() {
       {manage ? (
         <InviteDialog open={inviting} onOpenChange={setInviting} workspaceId={workspace.id} teams={teams.data ?? []} />
       ) : null}
+      <MakeOwnerDialog
+        member={promoting}
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        onClose={() => setPromoting(null)}
+      />
       <RemoveMemberDialog
         member={removing}
         workspaceId={workspace.id}
@@ -139,6 +148,7 @@ function MembersTable({
   workspaceId,
   workspaceName,
   onRemove,
+  onMakeOwner,
 }: {
   members: SettingsMember[];
   teams: SettingsTeam[];
@@ -146,6 +156,7 @@ function MembersTable({
   workspaceId: string;
   workspaceName: string;
   onRemove: (member: SettingsMember) => void;
+  onMakeOwner: (member: SettingsMember) => void;
 }) {
   // Columns the API doesn't fill yet stay out, rather than showing made-up values.
   const showTeams = members.some((member) => Array.isArray(member.teamIds));
@@ -180,6 +191,7 @@ function MembersTable({
             workspaceId={workspaceId}
             workspaceName={workspaceName}
             onRemove={() => onRemove(member)}
+            onMakeOwner={() => onMakeOwner(member)}
           />
         ))}
       </TableBody>
@@ -196,6 +208,7 @@ function MemberRow({
   workspaceId,
   workspaceName,
   onRemove,
+  onMakeOwner,
 }: {
   member: SettingsMember;
   teams: SettingsTeam[];
@@ -205,6 +218,7 @@ function MemberRow({
   workspaceId: string;
   workspaceName: string;
   onRemove: () => void;
+  onMakeOwner: () => void;
 }) {
   const changeRole = useChangeRole(workspaceId);
   const controls = memberControls(viewer, member);
@@ -214,6 +228,11 @@ function MemberRow({
 
   function setRole(role: WorkspaceRole) {
     if (role === member.role) return;
+    // Owners can change anyone's role, so making one asks first.
+    if (role === "owner") {
+      onMakeOwner();
+      return;
+    }
     changeRole.mutate(
       { userId: member.userId, role },
       {
@@ -396,6 +415,62 @@ function InvitationRow({ invitation, workspaceId }: { invitation: SettingsInvita
         </DropdownMenu>
       </TableCell>
     </TableRow>
+  );
+}
+
+/** Making someone an owner gives them every role, yours included: it asks first. */
+function MakeOwnerDialog({
+  member,
+  workspaceId,
+  workspaceName,
+  onClose,
+}: {
+  member: SettingsMember | null;
+  workspaceId: string;
+  workspaceName: string;
+  onClose: () => void;
+}) {
+  const changeRole = useChangeRole(workspaceId);
+  const shown = useRef<SettingsMember | null>(null);
+  if (member) shown.current = member;
+  const current = member ?? shown.current;
+  const name = current ? current.name || current.email : "";
+
+  return (
+    <AlertDialog open={member !== null} onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogMedia>
+            <HugeiconsIcon icon={CrownIcon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle>Make {name} an owner?</AlertDialogTitle>
+          <AlertDialogDescription>Owners can change anyone's role, including yours.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            shortcut="mod+enter"
+            loading={changeRole.isPending}
+            onClick={() => {
+              if (!member) return;
+              changeRole.mutate(
+                { userId: member.userId, role: "owner" },
+                {
+                  onSuccess: () => {
+                    toast.success(`${name} is now an owner`);
+                    onClose();
+                  },
+                  onError: (error) =>
+                    toast.error(`Couldn't change ${name}'s role`, { description: errorText(error, workspaceName) }),
+                },
+              );
+            }}
+          >
+            Make owner
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

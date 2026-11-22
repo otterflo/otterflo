@@ -3,10 +3,12 @@ import { ActivityModule } from './activity/activity.module.js';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
 import { ApiKeysModule } from './api-keys/api-keys.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
+import { AuthProvidersModule } from './auth/auth-providers.controller.js';
 import { AuthModule, AuthRoutesModule } from './auth/auth.module.js';
 import { ChatsModule } from './chats/chats.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { HealthModule } from './health/health.controller.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { McpModule } from './mcp/mcp.module.js';
@@ -34,6 +36,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     StorageModule,
     AuthModule,
     AuthRoutesModule,
+    AuthProvidersModule,
     MeModule,
     WorkspacesModule,
     // Members: their list, role changes and removal (which stops their runs).
@@ -41,6 +44,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     InvitationsModule,
     TeamsModule,
     TokensModule,
+    FileReviewsModule,
     ChatsModule,
     ApiKeysModule,
     McpModule,

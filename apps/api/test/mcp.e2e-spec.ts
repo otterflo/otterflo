@@ -137,7 +137,8 @@ describe('MCP server (e2e)', () => {
     const headers = { accept, authorization: `Bearer ${key}`, 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18' };
     const listed = await http.post('/mcp').set(headers).send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_files', arguments: { path: '/' } } }).expect(200);
     expect(JSON.parse(listed.body.result.content[0].text).path).toBe('/');
-    expect(t.storage.seenAccess.at(-1)!.author.agent).toEqual({ id: 'codex-mcp-client', name: 'Codex' });
+    // A client the agent registry knows is that agent: Codex's MCP client is Codex.
+    expect(t.storage.seenAccess.at(-1)!.author.agent).toEqual({ id: 'codex', name: 'Codex' });
 
     await http.get('/mcp').set(headers).expect(405);
     await http.post('/mcp').set({ ...headers, 'mcp-session-id': '00000000-0000-4000-8000-000000000000' }).send({ jsonrpc: '2.0', id: 3, method: 'tools/list' }).expect(404);

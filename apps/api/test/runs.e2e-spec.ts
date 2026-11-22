@@ -132,11 +132,14 @@ describe('agent runs (e2e)', () => {
       defaultModel: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
       defaultBudget: { maxCostCents: 500, maxMinutes: 30 },
       maxRunMode: 'full_access',
+      fastModel: null,
       agents: expect.arrayContaining([
         { id: 'otterflo', name: 'Otterflo', harness: 'otterflo', builtIn: true, enabled: true },
         { id: 'codex', name: 'Codex', harness: 'codex', builtIn: false, enabled: false },
       ]),
     });
+    // The deprecated list keeps to the agents a run can use: no assistants over MCP.
+    expect(initial.body.agents.some((agent: { id: string }) => agent.id === 'chatgpt')).toBe(false);
     await member.agent.patch(path).send({ defaultBudget: { maxCostCents: 100, maxMinutes: 5 } }).expect(403);
     const changed = await owner.agent
       .patch(path)

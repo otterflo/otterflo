@@ -106,7 +106,7 @@ describe('settings screens (e2e)', () => {
     await t.browser().get('/v1/me').set('authorization', `Bearer ${samKey.key}`).expect(200);
     expect((await lastUse()).lastUsedBy).toBeNull();
     const codex = await t.browser().post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${samKey.key}` }).send(initialize('codex-mcp-client')).expect(200);
-    expect((await lastUse()).lastUsedBy).toEqual({ id: 'codex-mcp-client', name: 'Codex' });
+    expect((await lastUse()).lastUsedBy).toEqual({ id: 'codex', name: 'Codex' });
     // Later calls in the session are the same client.
     await t.browser().get('/v1/me').set('authorization', `Bearer ${samKey.key}`).expect(200);
     await t.browser()
@@ -114,7 +114,7 @@ describe('settings screens (e2e)', () => {
       .set({ accept: ACCEPT, authorization: `Bearer ${samKey.key}`, 'mcp-session-id': codex.headers['mcp-session-id'], 'mcp-protocol-version': '2025-06-18' })
       .send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
       .expect(200);
-    expect((await lastUse()).lastUsedBy).toEqual({ id: 'codex-mcp-client', name: 'Codex' });
+    expect((await lastUse()).lastUsedBy).toEqual({ id: 'codex', name: 'Codex' });
 
     // Members can't revoke other people's keys; owners and admins can revoke any.
     await sam.agent.delete(`/v1/workspaces/${id}/api-keys/${priyaKey.id}`).expect(404);

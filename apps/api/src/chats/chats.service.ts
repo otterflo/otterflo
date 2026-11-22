@@ -12,7 +12,7 @@ import type { ChatDto, CreateMessageDto, MessageDto } from './chats.dto.js';
 import { ChatMessage } from './entities/chat-message.entity.js';
 import { Chat } from './entities/chat.entity.js';
 
-const toChatDto = (chat: Chat): ChatDto => ({
+const toChatDto = (chat: Chat, activeRun: ChatDto['activeRun'] = null): ChatDto => ({
   id: chat.id,
   workspaceId: chat.workspaceId,
   title: chat.title,
@@ -20,6 +20,7 @@ const toChatDto = (chat: Chat): ChatDto => ({
   agentId: chat.agentId,
   createdAt: chat.createdAt,
   updatedAt: chat.updatedAt,
+  activeRun,
 });
 
 const toMessageDto = (message: ChatMessage): MessageDto => ({
@@ -56,7 +57,8 @@ export class ChatsService {
       order: { updatedAt: 'DESC', createdAt: 'DESC' },
       take: 500,
     });
-    return chats.map(toChatDto);
+    const active = await this.runs.activeInChats(chats.map((chat) => chat.id));
+    return chats.map((chat) => toChatDto(chat, active.get(chat.id) ?? null));
   }
 
   async create(actor: Actor, workspaceId: string, title?: string): Promise<ChatDto> {
@@ -66,7 +68,9 @@ export class ChatsService {
   }
 
   async get(actor: Actor, chatId: string): Promise<ChatDto> {
-    return toChatDto(await this.find(actor, chatId));
+    const chat = await this.find(actor, chatId);
+    const active = await this.runs.activeInChats([chat.id]);
+    return toChatDto(chat, active.get(chat.id) ?? null);
   }
 
   async listMessages(actor: Actor, chatId: string): Promise<MessageDto[]> {

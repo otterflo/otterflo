@@ -50,13 +50,25 @@ export const envSchema = z.object({
   /** A Docker host such as unix:///var/run/docker.sock or tcp://docker-proxy:2375. Default: the usual socket. */
   DOCKER_HOST: z.string().optional(),
   /**
-   * The internal Docker network sandboxes join, where they reach only the MCP endpoint and the
-   * model proxy (docs/development.md, "Sandboxes"). This worker must be on it too: it reaches the
-   * agent's server in the sandbox through it. Unset: sandboxes use the egress network, and the
-   * worker reaches them through ports published on 127.0.0.1 (a worker on the host).
+   * `per-run`: each sandbox gets an internal network of its own, made and removed with it, where
+   * it reaches only the MCP gateway (SANDBOX_MCP_GATEWAY) and this worker's model proxy
+   * (docs/development.md, "Sandboxes"). Unset: sandboxes use the egress network, and the worker
+   * reaches them through ports published on 127.0.0.1 (a worker on the host).
    */
-  SANDBOX_NETWORK: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, 'a Docker network name').optional(),
-  /** Give sandboxes the internet too ("egress"), on top of the internal network. Default false. */
+  SANDBOX_NETWORK: z.enum(['per-run'], { error: 'must be per-run (each sandbox gets a network of its own), or unset' }).optional(),
+  /** The MCP gateway's container, by name or id. Each sandbox's network gets it, as the host of SANDBOX_MCP_URL. */
+  SANDBOX_MCP_GATEWAY: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, 'a Docker container name or id').optional(),
+  /**
+   * The container this worker runs in, by name or id. Each sandbox's network gets it, as the host
+   * of MODEL_PROXY_URL. Default: this machine's host name, which is the container's id in Docker.
+   */
+  SANDBOX_WORKER_CONTAINER: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, 'a Docker container name or id').optional(),
+  /** Where the sandbox networks' /28 subnets come from. */
+  SANDBOX_SUBNETS: z.string().default('10.213.0.0/16'),
+  /**
+   * The most a sandbox may reach: true lets runs whose `webfetch` rule is Allowed reach the
+   * internet ("egress"). Default false: no sandbox does.
+   */
   SANDBOX_EGRESS: flag(false),
   /** The bridge network for egress, created when missing with traffic between sandboxes off. */
   SANDBOX_EGRESS_NETWORK: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, 'a Docker network name').default('otterflo-sandbox-egress'),
@@ -86,11 +98,15 @@ export function parseEnv(raw: Record<string, unknown>): Env {
     const problems = result.error.issues.map((issue) => `  ${issue.path.join('.') || 'env'}: ${issue.message}`);
     throw new Error(`Invalid environment (see apps/agents/.env.example):\n${problems.join('\n')}`);
   }
+  const missing: string[] = [];
   if (result.data.SANDBOX_PROVIDER === 'docker' && !result.data.MODEL_PROXY_URL) {
-    throw new Error(
-      'Invalid environment (see apps/agents/.env.example):\n  MODEL_PROXY_URL: set it to the model proxy as sandboxes reach it, with SANDBOX_PROVIDER=docker',
-    );
+    missing.push('MODEL_PROXY_URL: set it to the model proxy as sandboxes reach it, with SANDBOX_PROVIDER=docker');
   }
+  if (result.data.SANDBOX_NETWORK === 'per-run') {
+    if (!result.data.SANDBOX_MCP_GATEWAY) missing.push("SANDBOX_MCP_GATEWAY: name the MCP gateway's container, with SANDBOX_NETWORK=per-run");
+    if (!result.data.SANDBOX_MCP_URL) missing.push('SANDBOX_MCP_URL: set it to the MCP gateway as sandboxes reach it, with SANDBOX_NETWORK=per-run');
+  }
+  if (missing.length) throw new Error(`Invalid environment (see apps/agents/.env.example):\n${missing.map((line) => `  ${line}`).join('\n')}`);
   return { ...result.data, consumer: result.data.AGENTS_CONSUMER ?? `agents-${hostname()}` };
 }
 

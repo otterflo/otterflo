@@ -165,6 +165,20 @@ describe('OpencodeHarness', () => {
     expect(events).toContainEqual({ type: 'step.finished', stepId: 'call_1', status: 'denied', summary: 'Denied' });
   });
 
+  it('tells the agent to carry on when nobody answered in time', async () => {
+    const carryOn = "Nobody answered the approval for shell within 5 minutes, so it did not run. Don't wait for it: carry on without it, or say what you need in your last message.";
+    decide = async () => ({ decision: 'deny', message: carryOn, expired: true });
+    opencode.script = async (context) => {
+      context.tool('call_1', 'shell', { command: 'npm test' });
+      await context.ask({ action: 'shell', resources: ['npm test'], source: { type: 'tool', messageID: 'm', id: 'call_1' } });
+      context.emit('session.tool.failed', { id: 'call_1', error: { type: 'permission.rejected', message: carryOn }, executed: false });
+      context.emit('session.execution.succeeded', {});
+    };
+    await start(baseRun());
+    expect(opencode.replies[0]).toMatchObject({ decision: 'reject', message: carryOn });
+    expect(events).toContainEqual({ type: 'step.finished', stepId: 'call_1', status: 'denied', summary: 'Nobody answered in time' });
+  });
+
   it('answers later requests for a tool after "Always allow", without asking again', async () => {
     decide = async () => ({ decision: 'always_allow' });
     opencode.script = async (context) => {

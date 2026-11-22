@@ -20,7 +20,7 @@ import type { ToolRuleValue } from '../tool-rules/entities/tool-rule.entity.js';
 import { ToolRulesService } from '../tool-rules/tool-rules.service.js';
 import { Workspace } from '../workspaces/entities/workspace.entity.js';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service.js';
-import { BUILT_IN_AGENT_ID, sandboxFor } from './agents-catalog.js';
+import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from './agents-catalog.js';
 import { RunEvent } from './entities/run-event.entity.js';
 import { Run } from './entities/run.entity.js';
 import type { StoredRunEvent } from './run-events.js';
@@ -118,6 +118,19 @@ export interface RunContext {
   folder: string | null;
   /** The storage service as the API reaches it. The worker copies `folder` from it. */
   storageUrl: string;
+  /** Where an agent's small, quick calls go: the workspace's fast model on the run's provider, else the provider's small model, else the run's model. */
+  fastModel: RunModel;
+  /** How long a coding agent's approval card waits for the person before it expires (MCP_APPROVAL_TIMEOUT_SECONDS). */
+  approvalTimeoutSeconds: number;
+}
+
+/** What became of a coding agent's approval that timed out: it expired, or the person answered just in time. */
+export interface ExpiredApproval {
+  status: 'expired' | 'allowed' | 'denied';
+  decision: 'allow_once' | 'always_allow' | 'deny' | null;
+  message: string | null;
+  /** How many of the run's approvals expired, this one included. */
+  expired: number;
 }
 
 const HISTORY_MESSAGES = 40;
@@ -133,6 +146,7 @@ export class RunsService {
   private readonly logger = new Logger(RunsService.name);
   private readonly mcpUrl: string;
   private readonly storageUrl: string;
+  private readonly approvalTimeoutSeconds: number;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -155,6 +169,7 @@ export class RunsService {
   ) {
     this.mcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/mcp`;
     this.storageUrl = env.STORAGE_INTERNAL_URL;
+    this.approvalTimeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
   }
 
   /**
@@ -187,7 +202,8 @@ export class RunsService {
     const agentId = input.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
     const agent = await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
-    if (!agent.enabled) throw invalid(`${agent.name} isn't available on this server yet.`);
+    if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
+    if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
     if (agent.builtIn && input.where) throw invalid(`${agent.name} runs inside the agent worker, so it takes no where.`);
     const mode = input.mode ?? DEFAULT_RUN_MODE;
     if (modeRank(mode) > modeRank(settings.maxRunMode)) {
@@ -277,11 +293,14 @@ export class RunsService {
    * The workspace's runs, newest first, for owners and admins: what is running, for whom, and what
    * it costs. Someone else's chat runs come with their content hidden.
    */
-  async list(actor: Actor, workspaceId: string, query: { status?: string; limit?: number } = {}): Promise<RunDto[]> {
-    await this.access.requireAdmin(actor, workspaceId, "see the workspace's runs");
+  async list(actor: Actor, workspaceId: string, query: { status?: string; limit?: number; startedBy?: 'me' } = {}): Promise<RunDto[]> {
+    const own = query.startedBy === 'me';
+    // Everyone sees their own runs; only owners and admins see the rest.
+    if (own) await this.access.membership(actor, workspaceId);
+    else await this.access.requireAdmin(actor, workspaceId, "see the workspace's runs. Ask for your own with startedBy=me");
     const statuses = parseStatuses(query.status);
     const rows = await this.runs.find({
-      where: { workspaceId, ...(statuses ? { status: In(statuses) } : {}) },
+      where: { workspaceId, ...(own ? { startedBy: actor.userId } : {}), ...(statuses ? { status: In(statuses) } : {}) },
       order: { createdAt: 'DESC', id: 'DESC' },
       take: Math.min(Math.max(query.limit ?? 100, 1), 200),
     });
@@ -312,6 +331,19 @@ export class RunsService {
   /** Whether a run is still going in a chat. */
   async activeInChat(chatId: string, manager: EntityManager = this.dataSource.manager): Promise<boolean> {
     return manager.existsBy(Run, { chatId, status: In([...ACTIVE_RUN_STATUSES]) });
+  }
+
+  /** The run still going in each of these chats (the newest, if several): chat id → run. */
+  async activeInChats(chatIds: string[]): Promise<Map<string, { id: string; status: RunStatus }>> {
+    const active = new Map<string, { id: string; status: RunStatus }>();
+    if (!chatIds.length) return active;
+    const rows = await this.runs.find({
+      where: { chatId: In(chatIds), status: In([...ACTIVE_RUN_STATUSES]) },
+      select: { id: true, chatId: true, status: true, createdAt: true },
+      order: { createdAt: 'DESC' },
+    });
+    for (const row of rows) if (row.chatId && !active.has(row.chatId)) active.set(row.chatId, { id: row.id, status: row.status });
+    return active;
   }
 
   /**
@@ -372,12 +404,13 @@ export class RunsService {
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
     const personName = displayName(actor);
-    const [instruction, history, model, rules, folder] = await Promise.all([
+    const [instruction, history, model, rules, folder, fastModel] = await Promise.all([
       this.instructionFor(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
       this.providers.credentialsFor(run.workspaceId, run.model),
       this.rulesFor(run),
       run.kind === 'task' && run.taskId ? this.tasks.folderOf(run.workspaceId, run.taskId) : Promise.resolve(null),
+      this.settings.fastModel(run.workspaceId, run.model),
     ]);
     // Lives as long as the run may work, plus a margin; it stops working when the run ends. A
     // coding agent in a sandbox gets one token for the whole run, so approval waits fit in it.
@@ -403,6 +436,8 @@ export class RunsService {
       workspace: { id: workspace.id, name: workspace.name },
       folder: folder?.path ?? null,
       storageUrl: this.storageUrl,
+      fastModel,
+      approvalTimeoutSeconds: this.approvalTimeoutSeconds,
     };
   }
 
@@ -436,6 +471,41 @@ export class RunsService {
     const access = await this.storageAccess.issue(actor, run.workspaceId, { id: run.agent.id, name: run.agent.name }, { onlyRoots: [folder.rootId] });
     if (!Object.keys(access.roots).length) throw forbidden(`${displayName(actor)} can no longer reach ${folder.path}.`);
     return { token: access.token, expiresAt: access.expiresAt };
+  }
+
+  /**
+   * Ends a coding agent's approval card nobody answered within MCP_APPROVAL_TIMEOUT_SECONDS: it
+   * expires, unless the person decided at the last moment, and then their decision counts.
+   * `expired` counts the run's expired approvals, this one included.
+   */
+  async expireApproval(runId: string, approvalId: string): Promise<ExpiredApproval> {
+    if (!isUuid(runId) || !isUuid(approvalId)) throw notFound('Approval not found.');
+    const updated: Array<{ id: string }> = await this.dataSource
+      .query(
+        `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now()
+         WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending' RETURNING "id"`,
+        [approvalId, runId],
+      )
+      .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as Array<{ id: string }>) : (result as Array<{ id: string }>)));
+    const rows: Array<{ status: string; decision: string | null; message: string | null }> = updated.length
+      ? []
+      : await this.dataSource.query(`SELECT "status", "decision", "message" FROM "approvals" WHERE "id" = $1 AND "run_id" = $2`, [approvalId, runId]);
+    const decided = rows[0];
+    if (decided && (decided.status === 'allowed' || decided.status === 'denied') && decided.decision) {
+      return { status: decided.status, decision: decided.decision as ExpiredApproval['decision'], message: decided.message, expired: await this.expiredCount(runId) };
+    }
+    // Also when the card isn't stored yet: this event comes after it, so it expires when it is.
+    const notStored = !updated.length && !decided;
+    if (updated.length || notStored) await this.streams.appendEvent(runId, 'approval.resolved', { approvalId, status: 'expired', decision: null, by: null });
+    return { status: 'expired', decision: null, message: null, expired: (await this.expiredCount(runId)) + (notStored ? 1 : 0) };
+  }
+
+  private async expiredCount(runId: string): Promise<number> {
+    const rows: Array<{ count: number }> = await this.dataSource.query(
+      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired'`,
+      [runId],
+    );
+    return rows[0]?.count ?? 0;
   }
 
   /** The run's instruction, with the paths of files attached to the chat message. */

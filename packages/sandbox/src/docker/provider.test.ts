@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeDocker } from '../testing/fake-docker.js';
-import { DockerSandboxProvider, SANDBOX_LABEL } from './provider.js';
+import { DockerSandboxProvider, RUN_NETWORK_LABEL, SANDBOX_LABEL, subnetPool } from './provider.js';
 
 let docker: FakeDocker;
 let provider: DockerSandboxProvider;
@@ -62,51 +62,99 @@ describe('DockerSandboxProvider.create', () => {
     await expect(provider.create({ network: 'none', ports: [4096] })).rejects.toMatchObject({ code: 'no_network' });
   });
 
-  it('puts "internal" sandboxes on the internal network only, and reaches their ports through it', async () => {
-    docker.networks.set('test-internal', { Name: 'test-internal', Internal: true });
-    const shared = new DockerSandboxProvider({
-      socketPath: docker.socketPath,
-      image: 'otterflo-sandbox:test',
-      egressNetwork: 'test-egress',
-      internalNetwork: 'test-internal',
-      endpointNetwork: 'test-internal',
+  describe('with a network per sandbox', () => {
+    const runNetworks = {
+      attach: [
+        { container: 'otterflo-mcp-gateway-1', alias: 'mcp.otterflo.internal' },
+        { container: 'otterflo-agents-1', alias: 'models.otterflo.internal' },
+      ],
+      worker: 'otterflo-agents-1',
+      subnets: '10.213.0.0/16',
+    };
+    const perRun = () => new DockerSandboxProvider({ socketPath: docker.socketPath, image: 'otterflo-sandbox:test', egressNetwork: 'test-egress', runNetworks });
+    beforeEach(() => {
+      docker.externals.add('otterflo-mcp-gateway-1');
+      docker.externals.add('otterflo-agents-1');
     });
-    const sandbox = await shared.create({ network: 'internal', ports: [4096] });
-    const host = docker.container().body.HostConfig as Record<string, unknown>;
-    expect(host.NetworkMode).toBe('test-internal');
-    // Nothing is published on the Docker host: the worker shares the network.
-    expect(host.PortBindings).toEqual({});
-    expect(await sandbox.endpoint(4096)).toMatch(/^http:\/\/10\.89\.0\.\d+:4096$/);
-    // The internal network is never created here.
-    expect(docker.requests.some((request) => request.path === '/networks/create')).toBe(false);
+
+    it('gives each sandbox an internal network of its own, with the gateway and the worker on it', async () => {
+      const provider = perRun();
+      const sandbox = await provider.create({ network: 'internal', ports: [4096], labels: { 'dev.otterflo.run': 'run-1' } });
+      const container = docker.container();
+      const host = container.body.HostConfig as Record<string, unknown>;
+      // The network is named like the sandbox.
+      expect(host.NetworkMode).toBe(container.name);
+      const network = docker.networks.get(container.name)!;
+      expect(network).toMatchObject({
+        Internal: true,
+        Labels: { 'dev.otterflo.run': 'run-1', [SANDBOX_LABEL]: '1', [RUN_NETWORK_LABEL]: '1' },
+      });
+      const subnet = (network.IPAM as { Config: { Subnet: string }[] }).Config[0]!.Subnet;
+      expect(subnet).toMatch(/^10\.213\.\d+\.\d+\/28$/);
+      expect(Object.fromEntries(docker.endpoints.get(container.name)!)).toEqual({
+        'otterflo-mcp-gateway-1': ['mcp.otterflo.internal'],
+        'otterflo-agents-1': ['models.otterflo.internal'],
+        [container.id]: [],
+      });
+      // Nothing is published on the Docker host: the worker reaches the sandbox on its network.
+      expect(host.PortBindings).toEqual({});
+      expect(await sandbox.endpoint(4096)).toMatch(/^http:\/\/10\.89\.0\.\d+:4096$/);
+
+      // Another sandbox gets another network, so the two can't reach each other.
+      await provider.create({ network: 'internal' });
+      const names = [...docker.containers.values()].map((item) => (item.body.HostConfig as Record<string, unknown>).NetworkMode);
+      expect(new Set(names).size).toBe(2);
+
+      // Stopping a sandbox removes its network, after taking the gateway and the worker off it.
+      await sandbox.stop();
+      expect(docker.networks.has(container.name)).toBe(false);
+      expect(docker.networks.size).toBe(1);
+    });
+
+    it('joins an egress sandbox to its own network too, before it starts', async () => {
+      await perRun().create({ network: 'egress' });
+      const container = docker.container();
+      expect((container.body.HostConfig as Record<string, unknown>).NetworkMode).toBe('test-egress');
+      expect(container.connected).toEqual([container.name]);
+      // The gateway and the worker join first; the sandbox joins last, before it starts.
+      const connectAt = docker.requests.findLastIndex((request) => request.path === `/networks/${container.name}/connect`);
+      const startAt = docker.requests.findIndex((request) => /\/containers\/[^/]+\/start$/.test(request.path));
+      expect(connectAt).toBeGreaterThan(-1);
+      expect(connectAt).toBeLessThan(startAt);
+    });
+
+    it('tries another subnet when one is taken', async () => {
+      docker.networks.set('someone-else', { Name: 'someone-else', IPAM: { Config: [{ Subnet: '10.213.0.0/28' }] } });
+      const provider = new DockerSandboxProvider({ socketPath: docker.socketPath, image: 'otterflo-sandbox:test', runNetworks: { ...runNetworks, subnets: '10.213.0.0/27' } });
+      await provider.create({ network: 'internal' });
+      const network = docker.networks.get(docker.container().name)!;
+      expect((network.IPAM as { Config: { Subnet: string }[] }).Config[0]!.Subnet).toBe('10.213.0.16/28');
+      expect(subnetPool('10.213.0.0/28').pick()).toBe('10.213.0.0/28');
+      expect(() => subnetPool('10.213.0.0/29')).toThrow(/not an IPv4 range/);
+    });
+
+    it('says plainly when the gateway is not running, and leaves nothing behind', async () => {
+      docker.externals.delete('otterflo-mcp-gateway-1');
+      await expect(perRun().create({ network: 'internal' })).rejects.toMatchObject({
+        code: 'no_network',
+        message: expect.stringMatching(/Could not attach otterflo-mcp-gateway-1 to the sandbox network \(it is not running\)/),
+      });
+      expect(docker.containers.size).toBe(0);
+      expect(docker.networks.size).toBe(0);
+    });
+
+    it('removes the networks with the sandboxes a worker left behind', async () => {
+      const provider = perRun();
+      await provider.create({ network: 'internal', labels: { 'dev.otterflo.worker': 'agents-a' } });
+      await provider.create({ network: 'egress', labels: { 'dev.otterflo.worker': 'agents-b' } });
+      expect(await provider.removeWhere({ 'dev.otterflo.worker': 'agents-a' })).toBe(1);
+      // agents-b's network and the shared egress network stay.
+      expect([...docker.networks.keys()].sort()).toEqual([docker.container().name, 'test-egress'].sort());
+    });
   });
 
-  it('joins "egress" sandboxes to the internal network too, before they start', async () => {
-    docker.networks.set('test-internal', { Name: 'test-internal', Internal: true });
-    const shared = new DockerSandboxProvider({
-      socketPath: docker.socketPath,
-      image: 'otterflo-sandbox:test',
-      egressNetwork: 'test-egress',
-      internalNetwork: 'test-internal',
-      extraHosts: ['host.docker.internal:host-gateway'],
-    });
-    await shared.create({ network: 'egress' });
-    const container = docker.container();
-    expect((container.body.HostConfig as Record<string, unknown>).NetworkMode).toBe('test-egress');
-    expect((container.body.HostConfig as Record<string, unknown>).ExtraHosts).toEqual(['host.docker.internal:host-gateway']);
-    expect(container.connected).toEqual(['test-internal']);
-    const connectAt = docker.requests.findIndex((request) => request.path === '/networks/test-internal/connect');
-    const startAt = docker.requests.findIndex((request) => /\/containers\/[^/]+\/start$/.test(request.path));
-    expect(connectAt).toBeGreaterThan(-1);
-    expect(connectAt).toBeLessThan(startAt);
-  });
-
-  it('says plainly when the internal network is missing or not set', async () => {
+  it('offers "internal" only with a network per sandbox', async () => {
     await expect(provider.create({ network: 'internal' })).rejects.toMatchObject({ code: 'no_network', message: expect.stringMatching(/no internal sandbox network/) });
-    const missing = new DockerSandboxProvider({ socketPath: docker.socketPath, image: 'otterflo-sandbox:test', internalNetwork: 'nope' });
-    await expect(missing.create({ network: 'internal' })).rejects.toMatchObject({ code: 'no_network', message: expect.stringMatching(/nope does not exist/) });
-    const unreachable = new DockerSandboxProvider({ socketPath: docker.socketPath, image: 'otterflo-sandbox:test', internalNetwork: 'nope' });
-    await expect(unreachable.create({ network: 'internal', ports: [4096] })).rejects.toMatchObject({ message: expect.stringMatching(/endpointNetwork/) });
     expect(docker.containers.size).toBe(0);
   });
 

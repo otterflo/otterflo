@@ -68,7 +68,10 @@ export class TaskRunsService implements OnModuleInit {
     if (!agent) {
       throw invalid(`There is no agent "${input.agent}". To hand the task to an assistant that works over MCP, assign it to them instead.`);
     }
-    if (!agent.enabled) {
+    if (agent.kind === 'mcp') {
+      throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Assign the task to ${agent.name} instead: it picks the task up with next_task.`);
+    }
+    if (!agent.available) {
       throw invalid(
         `${agent.name} can't run tasks on this server yet. Pick another agent, or assign the task to ${agent.name} so it picks the task up over MCP.`,
       );
@@ -140,14 +143,16 @@ export class TaskRunsService implements OnModuleInit {
   }
 
   /**
-   * A finished run moves its task to In review, as the agent for the person, and gives it back to
-   * that person (unless someone assigned it elsewhere meanwhile), so it shows in their My tasks.
-   * Failed and stopped runs leave the task where it is. The hook fires at least once, so this is
-   * safe to repeat: the task moves only while it is still In progress, and only for the task's
-   * latest run.
+   * When a run ends, its task goes back to the person who started it (unless someone assigned it
+   * elsewhere meanwhile), so it shows in their My tasks. A finished run also moves the task to In
+   * review, as the agent for the person; failed and stopped runs leave its status where it is.
+   * The hook fires at least once, so this is safe to repeat: the task moves only while it is still
+   * In progress and assigned to the agent, and only for the task's latest run.
    */
   private async ended(event: RunEndedEvent): Promise<void> {
-    if (event.kind !== 'task' || !event.taskId || event.status !== 'finished') return;
+    if (event.kind !== 'task' || !event.taskId) return;
+    const finished = event.status === 'finished';
+    if (!finished && event.status !== 'failed' && event.status !== 'stopped') return;
     const taskId = event.taskId;
     const run = await this.runRows.findOneBy({ id: event.runId });
     if (!run) return;
@@ -165,16 +170,16 @@ export class TaskRunsService implements OnModuleInit {
           workspaceId: event.workspaceId,
           taskId,
           userId: event.startedBy.userId,
-          status: 'in_review',
+          ...(finished ? { status: 'in_review' as const, onlyFrom: ['in_progress' as const] } : {}),
           agent: { id: run.agent.id, name: run.agent.name },
-          onlyFrom: ['in_progress'],
           assignee: `user:${event.startedBy.userId}`,
           assigneeIf: `agent:${run.agent.id}`,
         });
       } catch (error) {
         // The person left, lost access to the team, or the file is gone or broken.
         if (!(error instanceof AppError)) throw error;
-        this.logger.warn(`Run ${event.runId} finished, but ${taskId} could not move to In review: ${error.message}`);
+        const what = finished ? 'move to In review' : `go back to ${event.startedBy.name}`;
+        this.logger.warn(`Run ${event.runId} ${event.status}, but ${taskId} could not ${what}: ${error.message}`);
       }
     });
   }

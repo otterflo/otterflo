@@ -36,6 +36,10 @@ export class FakeDocker {
   readonly containers = new Map<string, FakeContainer>();
   readonly execs = new Map<string, FakeExec & { exitCode: number; container: string }>();
   readonly networks = new Map<string, Record<string, unknown>>();
+  /** Who is on each network: container id or name → its aliases there. */
+  readonly endpoints = new Map<string, Map<string, string[]>>();
+  /** Containers that exist outside the fake, such as the MCP gateway, by name. */
+  readonly externals = new Set<string>();
   readonly images = new Set<string>(['otterflo-sandbox:test']);
   /** Images a pull can find. */
   readonly pullable = new Set<string>();
@@ -86,23 +90,61 @@ export class FakeDocker {
       this.images.add(ref);
       return send(res, 200, { status: 'Downloaded newer image' });
     }
+    if (req.method === 'GET' && path === '/networks') {
+      const wanted = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? [];
+      const matches = (network: Record<string, unknown>) =>
+        wanted.every((filter) => {
+          const [key, value] = filter.split('=');
+          return (network.Labels as Record<string, string> | undefined)?.[key as string] === value;
+        });
+      return send(
+        res,
+        200,
+        [...this.networks.values()].filter(matches).map((network) => ({ Name: network.Name, Created: network.Created, Labels: network.Labels })),
+      );
+    }
     const network = /^\/networks\/([^/]+)$/.exec(path);
     if (req.method === 'GET' && network) {
       const name = decodeURIComponent(network[1] as string);
-      return this.networks.has(name) ? send(res, 200, this.networks.get(name)) : send(res, 404, { message: 'network not found' });
+      const found = this.networks.get(name);
+      if (!found) return send(res, 404, { message: 'network not found' });
+      const containers = Object.fromEntries([...(this.endpoints.get(name) ?? new Map()).keys()].map((id) => [id, { Name: id }]));
+      return send(res, 200, { ...found, Containers: containers });
+    }
+    if (req.method === 'DELETE' && network) {
+      const name = decodeURIComponent(network[1] as string);
+      if (!this.networks.has(name)) return send(res, 404, { message: 'network not found' });
+      if (this.endpoints.get(name)?.size) return send(res, 403, { message: `error while removing network: network ${name} has active endpoints` });
+      this.networks.delete(name);
+      this.endpoints.delete(name);
+      return void res.writeHead(204).end();
     }
     if (req.method === 'POST' && path === '/networks/create') {
       const body = json();
-      this.networks.set(String(body.Name), body);
+      const subnet = (body.IPAM as { Config?: { Subnet?: string }[] } | undefined)?.Config?.[0]?.Subnet;
+      const taken = subnet && [...this.networks.values()].some((other) => (other.IPAM as { Config?: { Subnet?: string }[] } | undefined)?.Config?.[0]?.Subnet === subnet);
+      if (taken) return send(res, 403, { message: 'Pool overlaps with other one on this address space' });
+      this.networks.set(String(body.Name), { ...body, Created: new Date().toISOString() });
+      this.endpoints.set(String(body.Name), new Map());
       return send(res, 201, { Id: `net-${this.#next++}` });
     }
-    const connect = /^\/networks\/([^/]+)\/connect$/.exec(path);
+    const connect = /^\/networks\/([^/]+)\/(connect|disconnect)$/.exec(path);
     if (req.method === 'POST' && connect) {
       const name = decodeURIComponent(connect[1] as string);
-      const target = this.containers.get(String(json().Container));
+      const body = json() as { Container?: string; EndpointConfig?: { Aliases?: string[] } };
+      const key = String(body.Container);
+      const target = this.containers.get(key);
       if (!this.networks.has(name)) return send(res, 404, { message: 'network not found' });
-      if (!target) return send(res, 404, { message: 'No such container' });
-      target.connected.push(name);
+      if (!target && !this.externals.has(key) && connect[2] === 'connect') return send(res, 404, { message: `No such container: ${key}` });
+      const endpoints = this.endpoints.get(name) ?? new Map<string, string[]>();
+      this.endpoints.set(name, endpoints);
+      if (connect[2] === 'connect') {
+        endpoints.set(key, body.EndpointConfig?.Aliases ?? []);
+        target?.connected.push(name);
+      } else {
+        endpoints.delete(key);
+        if (target) target.connected = target.connected.filter((joined) => joined !== name);
+      }
       return void res.writeHead(200).end();
     }
     if (req.method === 'GET' && path === '/containers/json') {
@@ -122,6 +164,8 @@ export class FakeDocker {
       const published = Object.keys((body.HostConfig as { PortBindings?: Record<string, unknown> } | undefined)?.PortBindings ?? {});
       for (const port of published) ports[port] = String(this.#port++);
       this.containers.set(id, { id, name: url.searchParams.get('name') ?? id, body, running: false, files: new Map(), ports, connected: [] });
+      const mode = String((body.HostConfig as { NetworkMode?: string } | undefined)?.NetworkMode ?? '');
+      this.endpoints.get(mode)?.set(id, []);
       return send(res, 201, { Id: id });
     }
     const exec = /^\/exec\/([^/]+)\/json$/.exec(path);
@@ -155,6 +199,7 @@ export class FakeDocker {
     }
     if (req.method === 'DELETE' && action === '') {
       this.containers.delete(found.id);
+      for (const endpoints of this.endpoints.values()) endpoints.delete(found.id);
       return void res.writeHead(204).end();
     }
     if (req.method === 'POST' && action === '/exec') {

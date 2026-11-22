@@ -50,6 +50,8 @@ interface Denial {
   message?: string;
   /** A person said no, rather than a rule. */
   byPerson: boolean;
+  /** Nobody answered in time; `message` tells the agent to carry on. */
+  expired?: boolean;
 }
 
 const MAX_FOLLOW_UPS = 5;
@@ -182,8 +184,8 @@ export class AcpSession {
       if (this.#o.stopReason()) return this.#stopped();
       const denials = this.#denials;
       this.#denials = [];
-      // The person's own words go back to the agent; otherwise only when the denial stopped it.
-      const told = denials.some((denial) => denial.byPerson && denial.message);
+      // The person's own words, or a request nobody answered, go back to the agent; other denials only when one stopped it.
+      const told = denials.some((denial) => (denial.byPerson && denial.message) || denial.expired);
       if (denials.length > 0 && (result.stopReason === 'cancelled' || told) && turn < MAX_FOLLOW_UPS) {
         // ACP can't carry a reason with a denial, and some agents end the turn on one.
         text = followUp(denials);
@@ -258,7 +260,8 @@ export class AcpSession {
     });
     if (!decision) return { outcome: { outcome: 'cancelled' } };
     if (decision.decision === 'deny') {
-      this.#deny(call.toolCallId, { title, byPerson: true, ...(decision.message?.trim() ? { message: decision.message.trim() } : {}) });
+      const message = decision.message?.trim();
+      this.#deny(call.toolCallId, { title, byPerson: !decision.expired, ...(decision.expired ? { expired: true } : {}), ...(message ? { message } : {}) });
       return choose('reject_once');
     }
     if (decision.decision === 'always_allow') this.#alwaysAllowed.add(ref.ruleKey);
@@ -270,7 +273,8 @@ export class AcpSession {
     const step = this.#steps.get(toolCallId);
     if (step) {
       step.finished = true;
-      this.#emit({ type: 'step.finished', stepId: toolCallId, status: 'denied', summary: denial.message ? `Denied: ${denial.message}` : 'Denied' });
+      const summary = denial.expired ? 'Nobody answered in time' : denial.message ? `Denied: ${denial.message}` : 'Denied';
+      this.#emit({ type: 'step.finished', stepId: toolCallId, status: 'denied', summary });
     }
   }
 
@@ -425,12 +429,19 @@ export class AcpSession {
 }
 
 function followUp(denials: Denial[]): string {
-  const lines = denials.map((denial) => (denial.message ? `- ${denial.title}: no. ${denial.message}` : `- ${denial.title}: no.`));
-  return [
-    'The person you work for answered your requests:',
-    ...lines,
-    "Don't try those again. Carry on without them, or say what you need in your last message.",
-  ].join('\n');
+  const answered = denials.filter((denial) => !denial.expired);
+  const unanswered = denials.filter((denial) => denial.expired);
+  const lines: string[] = [];
+  if (answered.length) {
+    lines.push(
+      'The person you work for answered your requests:',
+      ...answered.map((denial) => (denial.message ? `- ${denial.title}: no. ${denial.message}` : `- ${denial.title}: no.`)),
+    );
+  }
+  // The message says nobody answered in time and what to do instead.
+  for (const denial of unanswered) lines.push(denial.message ? `- ${denial.title}: ${denial.message}` : `- ${denial.title}: nobody answered in time, so it did not run.`);
+  if (answered.length) lines.push("Don't try those again. Carry on without them, or say what you need in your last message.");
+  return lines.join('\n');
 }
 
 function summaryOf(call: ToolCall): string {

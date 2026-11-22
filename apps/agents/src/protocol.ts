@@ -15,6 +15,8 @@ export const WORKER_CONTROL_CHANNEL = 'otterflo:agents:control';
  * epoch). The API turns a coding agent on while one is current. Workers refresh it every 30 seconds.
  */
 export const AGENTS_AVAILABLE_KEY = 'otterflo:agents:available';
+/** In that hash, `sandbox:docker|<worker>` says the worker can start sandboxes now. */
+export const SANDBOX_REPORT = 'sandbox:docker';
 
 export type Decision = 'allow_once' | 'always_allow' | 'deny';
 
@@ -66,6 +68,10 @@ export interface RunContext {
   folder?: string | null;
   /** The storage service as the API reaches it. Coding agents copy `folder` from it. */
   storageUrl?: string;
+  /** Where an agent's small, quick calls go (Claude Code's small fast model). Default: the run's model. */
+  fastModel?: { provider: string; id: string };
+  /** How long a coding agent's approval card waits before it expires (MCP_APPROVAL_TIMEOUT_SECONDS). Default 300. */
+  approvalTimeoutSeconds?: number;
 }
 
 /** An approval, as sent in `approval.requested` (contracts/agent-runs.md, "Approvals"). */
@@ -79,6 +85,8 @@ export interface ApprovalRequest {
   requestedFor: string;
   createdAt: string;
   status: 'pending';
+  /** A coding agent's card expires then if nobody answers. The built-in agent's waits have none. */
+  expiresAt?: string;
 }
 
 export type RunEvent =

@@ -53,14 +53,10 @@ x-node: &node
     - node-modules-agents:/repo/apps/agents/node_modules
     - api-dist:/repo/apps/api/dist
 
-# Sandboxes for coding agent runs join otterflo-sandbox, which has no route out. On it they
-# reach two names and nothing else: mcp.otterflo.internal (the gateway below, which forwards
-# only /mcp to the API) and models.otterflo.internal (the agent worker's model proxy).
-networks:
-  default: {}
-  sandbox:
-    name: otterflo-sandbox
-    internal: true
+# Each coding agent's sandbox gets an internal network of its own (no route out), made and
+# removed with the run by the agent worker. On it the sandbox reaches two names and nothing else:
+# mcp.otterflo.internal (the gateway below, which forwards only /mcp to the API) and
+# models.otterflo.internal (the agent worker's model proxy). Sandboxes never share a network.
 
 services:
   postgres:
@@ -218,8 +214,10 @@ services:
       NODE_OPTIONS: --conditions=@otterflo/source
       SANDBOX_PROVIDER: docker
       DOCKER_HOST: unix:///var/run/docker.sock
-      SANDBOX_NETWORK: otterflo-sandbox
-      # true: sandboxes also get the internet (package installs, web fetches).
+      # A network per sandbox, with the MCP gateway and this worker attached to it.
+      SANDBOX_NETWORK: per-run
+      SANDBOX_MCP_GATEWAY: otterflo-mcp-gateway-1
+      # true: runs whose webfetch rule is Allowed also get the internet (package installs, web fetches).
       SANDBOX_EGRESS: ${SANDBOX_EGRESS:-false}
       SANDBOX_MCP_URL: http://mcp.otterflo.internal/mcp
       MODEL_PROXY_HOST: 0.0.0.0
@@ -235,10 +233,6 @@ services:
       - node-modules-agents:/repo/apps/agents/node_modules
       - api-dist:/repo/apps/api/dist
       - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      default: {}
-      sandbox:
-        aliases: [models.otterflo.internal]
     depends_on:
       deps:
         condition: service_completed_successfully
@@ -247,15 +241,12 @@ services:
       postgres:
         condition: service_healthy
 
-  # The one way from a sandbox to the API: /mcp with a run token, and nothing else.
+  # The one way from a sandbox to the API: /mcp with a run token, and nothing else. The worker
+  # attaches it to each sandbox's network as mcp.otterflo.internal.
   mcp-gateway:
     image: nginx:1.30.5-alpine
     volumes:
       - ./mcp-gateway:/etc/nginx/conf.d:ro
-    networks:
-      default: {}
-      sandbox:
-        aliases: [mcp.otterflo.internal]
     depends_on:
       app:
         condition: service_healthy

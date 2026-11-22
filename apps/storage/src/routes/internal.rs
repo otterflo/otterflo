@@ -109,6 +109,7 @@ pub async fn rename_root(
         root_id,
         Some(&body.name),
         None,
+        None,
         Roots::Only,
     )
     .await?;

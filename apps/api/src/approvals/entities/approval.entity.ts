@@ -20,8 +20,9 @@ export const APPROVAL_DECISIONS = ['allow_once', 'always_allow', 'deny'] as cons
 export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
 
 /**
- * Who waits for the answer: the agent worker (the run waits, as long as it takes), or the MCP
- * server, which holds the agent's tool call until `expiresAt`.
+ * Who waits for the answer: the agent worker (the built-in agent waits as long as it takes; a
+ * coding agent until `expiresAt`), or the MCP server, which holds the agent's tool call until
+ * `expiresAt`.
  */
 export const APPROVAL_SOURCES = ['worker', 'mcp'] as const;
 export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
@@ -32,7 +33,7 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
  * A tool call waiting for the person a run acts for (contracts/agent-runs.md, "Approvals").
  * The agent worker, or the MCP server for a call it holds, picks the id and sends it in
  * `approval.requested`; the API stores it. `canceled` means the run ended before anyone
- * answered, and `expired` that nobody answered a held call in time.
+ * answered, and `expired` that nobody answered in time.
  */
 @Entity({ name: 'approvals' })
 @Index(['workspaceId', 'requestedFor', 'status', 'createdAt'])
@@ -75,7 +76,11 @@ export class Approval {
   @Column({ type: 'text', default: 'worker' })
   source: ApprovalSource;
 
-  /** For a call the MCP server holds: when it stops waiting and answers the agent with an error. */
+  /**
+   * When the card expires if nobody answers, and the agent is told to carry on without the tool:
+   * calls the MCP server holds, and coding agents' own asks. Null: the run waits as long as it
+   * takes (the built-in agent).
+   */
   @Column({ type: 'timestamptz', nullable: true })
   expiresAt: Date | null;
 

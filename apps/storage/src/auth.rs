@@ -1,4 +1,5 @@
-//! Access tokens (`contracts/access-token.md`) and the service token for `/internal`.
+//! Access tokens and move tickets (`contracts/access-token.md`), and the service token for
+//! `/internal`.
 
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -12,6 +13,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -188,6 +190,50 @@ struct Actor {
     name: String,
 }
 
+/// A verified move ticket: the product API allows `user_id` to move `node_id` (in `from_root`)
+/// into the folder `to` (in `to_root`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveTicket {
+    pub user_id: String,
+    pub workspace_id: Uuid,
+    pub node_id: Uuid,
+    pub from_root: Uuid,
+    pub to: Uuid,
+    pub to_root: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TicketClaims {
+    sub: String,
+    ws: Option<Uuid>,
+    node: Option<Uuid>,
+    from_root: Option<Uuid>,
+    to: Option<Uuid>,
+    to_root: Option<Uuid>,
+}
+
+impl TicketClaims {
+    fn ticket(self) -> Result<MoveTicket, TokenError> {
+        fn claim(value: Option<Uuid>, name: &str) -> Result<Uuid, TokenError> {
+            value.ok_or_else(|| TokenError::Invalid(format!("missing claim {name}")))
+        }
+        Ok(MoveTicket {
+            workspace_id: claim(self.ws, "ws")?,
+            node_id: claim(self.node, "node")?,
+            from_root: claim(self.from_root, "fromRoot")?,
+            to: claim(self.to, "to")?,
+            to_root: claim(self.to_root, "toRoot")?,
+            user_id: self.sub,
+        })
+    }
+}
+
+/// The audience of move tickets, for access tokens with `audience`. Neither works as the other.
+pub fn ticket_audience(audience: &str) -> String {
+    format!("{audience}:move")
+}
+
 /// Why a token was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenError {
@@ -217,6 +263,24 @@ impl From<TokenError> for ApiError {
     }
 }
 
+impl TokenError {
+    /// The answer to a refused move ticket: `403 invalid_move_ticket`, or `503` when the keys to
+    /// check it could not be fetched.
+    pub fn into_ticket_error(self) -> ApiError {
+        match self {
+            TokenError::Missing => ApiError::invalid_move_ticket("The move ticket is empty"),
+            TokenError::Expired => ApiError::invalid_move_ticket("The move ticket has expired"),
+            TokenError::UnknownKey => {
+                ApiError::invalid_move_ticket("The move ticket is signed with an unknown key")
+            }
+            TokenError::Invalid(why) => {
+                ApiError::invalid_move_ticket(format!("Invalid move ticket: {why}"))
+            }
+            TokenError::KeysUnavailable => self.into(),
+        }
+    }
+}
+
 enum KeySource {
     /// Fetched from the product API's JWKS endpoint.
     Remote { url: String, http: reqwest::Client },
@@ -230,7 +294,7 @@ struct FetchState {
     last_failed: bool,
 }
 
-/// Checks access tokens against the product API's public keys.
+/// Checks access tokens and move tickets against the product API's public keys.
 ///
 /// The key set is fetched on first use (the service starts without the API running), cached,
 /// and fetched again when a token names an unknown `kid`, at most once every 30 seconds.
@@ -239,6 +303,8 @@ pub struct TokenVerifier {
     keys: RwLock<HashMap<String, DecodingKey>>,
     fetch: tokio::sync::Mutex<FetchState>,
     validation: Validation,
+    /// Like `validation`, with the tickets' audience.
+    ticket_validation: Validation,
 }
 
 impl TokenVerifier {
@@ -291,17 +357,21 @@ impl TokenVerifier {
         audience: &str,
         leeway: u64,
     ) -> Self {
-        let mut validation = Validation::new(Algorithm::EdDSA);
-        validation.leeway = leeway;
-        validation.validate_nbf = true;
-        validation.set_issuer(&[issuer]);
-        validation.set_audience(&[audience]);
-        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        let validation = |audience: &str| {
+            let mut validation = Validation::new(Algorithm::EdDSA);
+            validation.leeway = leeway;
+            validation.validate_nbf = true;
+            validation.set_issuer(&[issuer]);
+            validation.set_audience(&[audience]);
+            validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+            validation
+        };
         Self {
             source,
             keys: RwLock::new(keys),
             fetch: tokio::sync::Mutex::new(FetchState::default()),
-            validation,
+            validation: validation(audience),
+            ticket_validation: validation(&ticket_audience(audience)),
         }
     }
 
@@ -309,7 +379,12 @@ impl TokenVerifier {
         self.validation.leeway
     }
 
-    pub async fn verify(&self, token: &str) -> Result<Access, TokenError> {
+    /// Checks a JWT's algorithm, key, signature and standard claims, and reads its claims.
+    async fn decode<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        validation: &Validation,
+    ) -> Result<T, TokenError> {
         if token.is_empty() {
             return Err(TokenError::Missing);
         }
@@ -322,8 +397,8 @@ impl TokenVerifier {
             .kid
             .ok_or_else(|| TokenError::Invalid("no key id".into()))?;
         let key = self.key(&kid).await?;
-        let data = jsonwebtoken::decode::<Claims>(token, &key, &self.validation).map_err(
-            |err| match err.kind() {
+        let data =
+            jsonwebtoken::decode::<T>(token, &key, validation).map_err(|err| match err.kind() {
                 ErrorKind::ExpiredSignature => TokenError::Expired,
                 ErrorKind::InvalidSignature => TokenError::Invalid("bad signature".into()),
                 ErrorKind::InvalidIssuer => TokenError::Invalid("wrong issuer".into()),
@@ -334,9 +409,12 @@ impl TokenVerifier {
                 }
                 ErrorKind::Json(_) => TokenError::Invalid("unexpected claims".into()),
                 _ => TokenError::Invalid("rejected".into()),
-            },
-        )?;
-        let claims = data.claims;
+            })?;
+        Ok(data.claims)
+    }
+
+    pub async fn verify(&self, token: &str) -> Result<Access, TokenError> {
+        let claims: Claims = self.decode(token, &self.validation).await?;
         let agent = claims
             .act
             .filter(|act| act.kind == "agent")
@@ -354,6 +432,13 @@ impl TokenVerifier {
             grants: Grants::from_claim(&claims.roots),
             expires_at: claims.exp,
         })
+    }
+
+    /// Checks a move ticket's signature and claims. Whether it allows a given move is up to the
+    /// caller.
+    pub async fn verify_ticket(&self, ticket: &str) -> Result<MoveTicket, TokenError> {
+        let claims: TicketClaims = self.decode(ticket, &self.ticket_validation).await?;
+        claims.ticket()
     }
 
     fn cached(&self, kid: &str) -> Option<DecodingKey> {

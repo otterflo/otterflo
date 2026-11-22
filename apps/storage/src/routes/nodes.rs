@@ -67,9 +67,11 @@ pub async fn get(
 pub struct UpdateNode {
     name: Option<String>,
     parent_id: Option<Uuid>,
+    /// From the product API, for a move into another share root.
+    move_ticket: Option<String>,
 }
 
-/// Renames, or moves within the same share root.
+/// Renames and/or moves. A move into another share root needs a move ticket.
 pub async fn update(
     State(state): State<AppState>,
     access: Access,
@@ -87,6 +89,7 @@ pub async fn update(
         node_id,
         body.name.as_deref(),
         body.parent_id,
+        body.move_ticket.as_deref(),
         Roots::Excluded,
     )
     .await?;

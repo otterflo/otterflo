@@ -101,16 +101,29 @@ export async function startFakeMcp() {
 }
 
 /**
- * The product API's `GET /internal/runs/:runId/context`, from a map the test fills, and
- * `POST /internal/runs/:runId/storage-token`.
+ * The product API's `GET /internal/runs/:runId/context`, from a map the test fills,
+ * `POST /internal/runs/:runId/storage-token`, and `POST /internal/runs/:runId/approvals/:id/expire`
+ * (the card expires, unless `decided` holds the person's answer for it).
  */
 export async function startFakeApi(serviceToken: string) {
   const contexts = new Map<string, RunContext>();
   const requests: string[] = [];
   const storageTokens: string[] = [];
+  const expired: string[] = [];
+  const decided = new Map<string, { decision: string; message: string | null }>();
   const server = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${serviceToken}`) {
       res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'unauthorized', message: 'Bad token' } }));
+      return;
+    }
+    const expire = req.method === 'POST' ? req.url?.match(/^\/internal\/runs\/([^/]+)\/approvals\/([^/]+)\/expire$/) : null;
+    if (expire) {
+      const answer = decided.get(expire[2]!);
+      if (!answer) expired.push(expire[2]!);
+      const body = answer
+        ? { status: answer.decision === 'deny' ? 'denied' : 'allowed', ...answer, expired: expired.length }
+        : { status: 'expired', decision: null, message: null, expired: expired.length };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       return;
     }
     const token = req.method === 'POST' ? req.url?.match(/^\/internal\/runs\/([^/]+)\/storage-token$/) : null;
@@ -135,7 +148,7 @@ export async function startFakeApi(serviceToken: string) {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(ctx));
   });
   const url = await listen(server);
-  return { url, contexts, requests, storageTokens, close: () => close(server) };
+  return { url, contexts, requests, storageTokens, expired, decided, close: () => close(server) };
 }
 
 /**

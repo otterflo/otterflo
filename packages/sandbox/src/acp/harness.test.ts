@@ -128,6 +128,27 @@ describe('AcpHarness', () => {
     expect(result).toMatchObject({ status: 'finished', summary: 'Understood, I used staging.' });
   });
 
+  it('tells the agent when nobody answered in time, and to carry on', async () => {
+    const carryOn = "Nobody answered the approval for shell within 5 minutes, so it did not run. Don't wait for it: carry on without it, or say what you need in your last message.";
+    decide = async () => ({ decision: 'deny', message: carryOn, expired: true });
+    agent.script = async (context) => {
+      if (context.turn === 1) {
+        context.say('Skipped the tests.');
+        return { stopReason: 'end_turn' };
+      }
+      context.tool(shell);
+      expect(await context.askPermission(shell)).toEqual({ outcome: { outcome: 'selected', optionId: 'reject' } });
+      context.say('Waiting on the tests.');
+      return { stopReason: 'end_turn' };
+    };
+    const result = await start(baseRun());
+    expect(events).toContainEqual({ type: 'step.finished', stepId: 'call_0', status: 'denied', summary: 'Nobody answered in time' });
+    // Even when the agent didn't stop, it hears that nobody answered, not that someone said no.
+    expect(agent.prompts).toHaveLength(2);
+    expect(agent.prompts[1]).toBe(`- Run npm test: ${carryOn}`);
+    expect(result).toMatchObject({ status: 'finished', summary: 'Skipped the tests.' });
+  });
+
   it('carries on after a bare denial only when the agent stopped because of it', async () => {
     decide = async () => ({ decision: 'deny' });
     agent.script = async (context) => {
@@ -242,6 +263,16 @@ describe('AcpHarness', () => {
       MCP_TOOL_TIMEOUT: '600000',
       CLAUDE_AGENT_ACP_PROTOCOL: 'v1',
     });
+  });
+
+  it("gives Claude Code the run's fast model for its small, quick calls, and the run's network", async () => {
+    await start(baseRun({ model: { provider: 'anthropic', id: 'claude-opus-5-5', apiKey: 'sk-test-key', fastId: 'claude-haiku-5-5' }, network: 'egress' }), CLAUDE_CODE);
+    expect(sandbox().spawns[0]?.options.env).toMatchObject({
+      ANTHROPIC_MODEL: 'claude-opus-5-5',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-5-5',
+      ANTHROPIC_SMALL_FAST_MODEL: 'claude-haiku-5-5',
+    });
+    expect(provider.created[0]?.options.network).toBe('egress');
   });
 
   it('refuses a model the agent does not offer, before prompting', async () => {

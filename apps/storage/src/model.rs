@@ -149,6 +149,9 @@ pub struct Event {
     pub workspace_id: Uuid,
     pub node_id: Uuid,
     pub root_id: Uuid,
+    /// The share root the node left, on a `move` into another root; `None` on every other event.
+    #[serde(default)]
+    pub from_root_id: Option<Uuid>,
     pub parent_id: Option<Uuid>,
     pub kind: ChangeKind,
     pub node_kind: NodeKind,
@@ -235,6 +238,7 @@ mod tests {
             workspace_id: Uuid::nil(),
             node_id: Uuid::nil(),
             root_id: Uuid::nil(),
+            from_root_id: None,
             parent_id: None,
             kind: ChangeKind::Update,
             node_kind: NodeKind::File,
@@ -262,9 +266,17 @@ mod tests {
         assert_eq!(json["event"]["at"], "2026-11-21T12:00:00.123Z");
         assert_eq!(json["event"]["size"], 2048);
         assert_eq!(json["event"]["mediaType"], "text/markdown");
+        // Present and null when the event is not a move between share roots.
+        assert_eq!(json["event"]["fromRootId"], serde_json::Value::Null);
         assert_eq!(
             serde_json::to_value(FeedMessage::Ping).unwrap(),
             serde_json::json!({"type": "ping"})
         );
+
+        // Events from instances that predate `fromRootId` still read.
+        let mut older = serde_json::to_value(&event).unwrap();
+        older.as_object_mut().unwrap().remove("fromRootId");
+        let read: Event = serde_json::from_value(older).unwrap();
+        assert_eq!((read.seq, read.from_root_id), (1042, None));
     }
 }

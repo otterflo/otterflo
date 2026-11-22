@@ -1,6 +1,8 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
+import { FieldError } from "@otterflo/ui/components/field";
+import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { HugeiconsIcon, MoreHorizontalIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
@@ -78,31 +80,155 @@ export function SettingsRow({
   description,
   htmlFor,
   labelId,
+  icon,
+  height = 48,
+  controlWidth = 300,
   error,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   description?: ReactNode;
   /** The control's id, so the label points at it. */
   htmlFor?: string;
   /** For controls labelled with aria-labelledby. */
   labelId?: string;
+  /** A 16px muted icon before the label (W27's sign-in rows). */
+  icon?: IconSvgElement | ReactNode;
+  /** 48 on W22 and W26; 52 on W27 and for W26's rows with a hint. */
+  height?: 48 | 52;
+  /** The control column: 300 for fields, `auto` for a button. */
+  controlWidth?: 300 | "auto";
   error?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-12 shrink-0 items-center gap-3 border-b border-border px-3.5 py-1.5 last:border-b-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-px">
-        <label id={labelId} htmlFor={htmlFor} className="text-sm text-foreground">
-          {label}
-        </label>
-        {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-3 border-b border-border px-3.5 py-1.5 last:border-b-0",
+        height === 52 ? "min-h-[52px]" : "min-h-12",
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        {icon ? (
+          isIconSvg(icon) ? (
+            <HugeiconsIcon icon={icon} strokeWidth={1.6} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            icon
+          )
+        ) : null}
+        <div className="flex min-w-0 flex-1 flex-col gap-px">
+          <label id={labelId} htmlFor={htmlFor} className="text-sm text-foreground">
+            {label}
+          </label>
+          {description ? <div className="text-xs text-muted-foreground">{description}</div> : null}
+        </div>
       </div>
-      <div className="flex w-[300px] shrink-0 flex-col gap-1">
+      <div className={cn("flex shrink-0 flex-col gap-1", controlWidth === 300 ? "w-[300px]" : "items-end")}>
         {children}
         {error}
       </div>
     </div>
+  );
+}
+
+/** Hugeicons icons are arrays of [tag, attributes]; anything else is a node to draw as it is. */
+function isIconSvg(icon: IconSvgElement | ReactNode): icon is IconSvgElement {
+  return Array.isArray(icon) && Array.isArray(icon[0]);
+}
+
+/**
+ * A text field that saves itself (W26, W27 have no Save button): when focus leaves it or on
+ * Enter. Esc puts the saved value back. The error from the save, or from `validate`, shows
+ * under it; a field that hasn't changed saves nothing.
+ */
+export function InlineTextField({
+  id,
+  value,
+  onSave,
+  validate,
+  normalize = (draft) => draft.trim(),
+  disabled = false,
+  mono = false,
+  maxLength,
+  autoComplete = "off",
+  label,
+}: {
+  id: string;
+  value: string;
+  onSave: (next: string) => Promise<unknown>;
+  validate?: (next: string) => string | null;
+  normalize?: (draft: string) => string;
+  disabled?: boolean;
+  mono?: boolean;
+  maxLength?: number;
+  autoComplete?: string;
+  /** Names the field for screen readers when no <label> points at it. */
+  label?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [saved, setSaved] = useState(value);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  // A new value from outside (another tab, a refetch) replaces an untouched draft.
+  if (value !== saved && !saving) {
+    setSaved(value);
+    if (draft === saved) setDraft(value);
+  }
+
+  async function commit() {
+    const next = normalize(draft);
+    if (next === value) {
+      setDraft(value);
+      setError(null);
+      return;
+    }
+    const problem = validate?.(next) ?? null;
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSave(next);
+      setDraft(next);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Couldn't save. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <Input
+        id={id}
+        aria-label={label}
+        value={draft}
+        disabled={disabled}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
+        spellCheck={mono ? false : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-busy={saving || undefined}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          if (error) setError(null);
+        }}
+        onBlur={() => void commit()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            void commit();
+          } else if (event.key === "Escape") {
+            setDraft(value);
+            setError(null);
+          }
+        }}
+        className={cn(mono && "font-mono text-xs")}
+      />
+      <FieldError>{error}</FieldError>
+    </>
   );
 }
 

@@ -6,9 +6,10 @@ Sandboxes for agent runs, and the coding harnesses that run in them: OpenCode (o
 
 A harness makes one sandbox per run, copies the run's workspace folder in, runs the agent, saves the files it changed back as versions (a file someone else saved meanwhile comes back in `conflicts`), and removes the sandbox. The worker gives each run:
 
-- its model through the worker's model proxy: a per-run token and base URL. No real model key enters a sandbox.
+- its model through the worker's model proxy: a per-run token and base URL, and the fast model for the agent's small, quick calls (`model.fastId`; Claude Code's small fast model). No real model key enters a sandbox.
 - the Otterflo MCP server, with the run's token. The MCP server enforces the run's rules for its tools.
-- the rules for the sandbox's own tools (`shell`, `edit`, `read`, `glob`, `grep`, `skill`, `webfetch`), which the harness applies through the agent's own permissions and the run's approvals.
+- the rules for the sandbox's own tools (`shell`, `edit`, `read`, `glob`, `grep`, `skill`, `webfetch`), which the harness applies through the agent's own permissions and the run's approvals. An approval nobody answers in time comes back with `expired`: the agent hears that nobody answered and carries on.
+- its network (`network`): the internet only when the run's `webfetch` rule allows it.
 
 ## Networks
 
@@ -17,10 +18,10 @@ A harness makes one sandbox per run, copies the run's workspace folder in, runs 
 | `network` | What the sandbox reaches |
 |---|---|
 | `none` | Nothing |
-| `internal` | Only the provider's `internalNetwork`, an existing Docker network with no route out. In development that is `otterflo-sandbox`, where the MCP endpoint and the model proxy answer by name |
-| `egress` | The internal network, when there is one, plus `egressNetwork`: the internet, with traffic between sandboxes off |
+| `internal` | Only its own network (`runNetworks`), with no route out, made with the sandbox and removed with it. The containers in `runNetworks.attach` join it under their alias: the MCP gateway and the worker's model proxy |
+| `egress` | Its own network, when there are `runNetworks`, plus `egressNetwork`: the internet, with traffic between sandboxes off |
 
-With `endpointNetwork`, the worker reaches ports in a sandbox at its address on that network; without it, they are published on `127.0.0.1`. `docs/development.md`, "Sandboxes", has the development setup.
+Sandboxes never share a network, so they can't reach each other. Each network is a /28 from `runNetworks.subnets` (default `10.213.0.0/16`). With `runNetworks.worker`, the worker's own container is one of those attached, and it reaches ports in a sandbox at its address there; otherwise ports are published on `127.0.0.1`. `removeWhere` and `removeStale` remove the networks with their sandboxes. `docs/development.md`, "Sandboxes", has the development setup.
 
 ## Images
 

@@ -239,7 +239,8 @@ export class TasksService {
 
   /**
    * The task an agent should work on next: its In progress task, else its most urgent Todo,
-   * by priority, then rank. Null when nothing is assigned to it.
+   * by priority, then rank. Tasks an agent run is working on are skipped. Null when nothing is
+   * assigned to it.
    */
   async next(acting: Acting & { agent: ActingAgent }, workspaceId: string, filter: { teamId?: string; projectId?: string } = {}) {
     const scope = await this.access.scope(acting.actor, workspaceId);
@@ -253,6 +254,7 @@ export class TasksService {
       statuses: ['in_progress', 'todo'],
       assignee: `agent:${acting.agent.id}`,
       withId: true,
+      idle: true,
       order: 'next',
       limit: 1,
     });
@@ -357,13 +359,13 @@ export class TasksService {
    * run (the person's user id); leave it out to keep the current value. With `onlyFrom`, the
    * task changes only while its status is one of those; otherwise it is returned as it is.
    * `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`,
-   * only while the assignee is still that.
+   * only while the assignee is still that. Leave out `status` to change only the assignee.
    */
   async setStatusAs(input: {
     workspaceId: string;
     taskId: string;
     userId: string;
-    status: TaskStatus;
+    status?: TaskStatus;
     agent?: ActingAgent | null;
     startedBy?: string | null;
     onlyFrom?: TaskStatus[];

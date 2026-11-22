@@ -13,6 +13,7 @@ import {
 } from 'typeorm';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { TEAM_COLORS, type TeamColor } from '../team-colors.js';
+import type { TeamIcon } from '../team-icons.js';
 
 /**
  * Better Auth `team` (organization plugin, teams enabled), plus the team's folder:
@@ -21,6 +22,8 @@ import { TEAM_COLORS, type TeamColor } from '../team-colors.js';
 @Entity({ name: 'teams' })
 @Check(`"color" IN (${TEAM_COLORS.map((color) => `'${color}'`).join(', ')})`)
 @Check(`"key" ~ '^[A-Z]{2,5}$'`)
+// Icon names are checked by the API (team-icons.ts), so adding one needs no migration.
+@Check(`"icon" ~ '^[a-z][a-z0-9-]*$'`)
 @Unique(['workspaceId', 'key'])
 // Team names are folder names, unique in a workspace regardless of case (created in the migration).
 @Index('uq_teams_workspace_id_lower_name', { synchronize: false })
@@ -39,6 +42,10 @@ export class Team {
 
   @Column({ type: 'text', default: 'indigo' })
   color: TeamColor;
+
+  /** What the team's square shows: `home`, `megaphone`, … (team-icons.ts). */
+  @Column({ type: 'text', default: 'people' })
+  icon: TeamIcon;
 
   /** The team's share root in the storage service. */
   @Column({ type: 'uuid', unique: true })

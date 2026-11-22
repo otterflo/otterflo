@@ -10,6 +10,7 @@ Every committed change in the storage service becomes exactly one event. Events 
   "workspaceId": "0b9c6c1e-…",
   "nodeId": "4f0e2a77-…",
   "rootId": "6f1c3d20-…",
+  "fromRootId": null,
   "parentId": "6f1c3d20-…",
   "kind": "update",
   "nodeKind": "file",
@@ -32,22 +33,34 @@ Every committed change in the storage service becomes exactly one event. Events 
 | `seq` | Per-workspace sequence number, from 1 |
 | `kind` | `create`, `update`, `rename`, `move`, `delete` or `restore` |
 | `nodeKind` | `folder` or `file` |
-| `parentId` | `null` for share roots |
-| `path` | The node's path after the change |
+| `rootId` | The node's share root after the change |
+| `fromRootId` | On a `move` into another share root: the root the node left. Always present: `null` on every other event, moves within one root included |
+| `parentId` | `null` for share roots. Also `null`, with `name` and `path`, in a `move` the feed sends to a token that can `list` `fromRootId` but not `rootId` (see "Moves between share roots") |
+| `name`, `path` | The node's name and path after the change; `null` only in that case |
 | `version` | The file's version after the change; `null` for folders |
 | `size`, `mediaType` | The file's size in bytes and media type after the change; `null` for folders. Clients update the tree without fetching it again |
 | `by.agent` | `null` when the person acted directly |
 
+## Moves between share roots
+
+A node moves into another share root only with a move ticket (`contracts/access-token.md`, "Move tickets"). Everything in it moves with it. That is still one `move` event, for the moved node only: `rootId` is the root it joined, `fromRootId` the root it left.
+
+- The feed sends it to tokens that can `list` either root. A token that can `list` the root the node left but not the one it joined gets it without where the node went: `parentId`, `name` and `path` are `null`; `nodeId`, `rootId`, `fromRootId` and the other fields stay. The journal and the Redis Stream keep the whole event.
+- A `move` whose `rootId` the client can't `list` means the node and everything in it left the client's view: remove them.
+- A `move` into view from a root the client couldn't `list` brings nodes the client hasn't seen (everything in the node). Read `GET /v1/tree?since=<cursor>` with the cursor from before the event to load them.
+- `GET /v1/tree?since=` lists the nodes that moved out of view in `removed`.
+- Consumers that keep state per root (search, the task index) apply the move to everything in the node.
+
 ## Cursors
 
-A cursor is the last `seq` a client has seen, as a string. `GET /v1/tree` without `since` returns the full tree plus the current cursor. With `since`, it returns the nodes changed after that cursor plus the ids removed.
+A cursor is the last `seq` a client has seen, as a string. `GET /v1/tree` without `since` returns the full tree plus the current cursor. With `since`, it returns the nodes changed after that cursor plus the ids removed (deleted, or moved into a root the token can't `list`).
 
 ## Delivery
 
 1. **Journal.** The table `storage.changes` is the source of truth.
 2. **Live feed.** WebSocket `GET /v1/feed?since=<cursor>&access_token=<token>` on the storage service.
    - It first sends every event after `since`, then new events as they commit.
-   - Events in roots the token can't `list` are skipped.
+   - Events are skipped unless the token can `list` their `rootId` or their `fromRootId`. Seen only through `fromRootId`, a `move` comes without where the node went (see "Moves between share roots").
    - Messages: `{ "type": "event", "event": { … } }`, and `{ "type": "ping" }` every 25 seconds.
    - When the token expires the server closes with code `4401`. The client reconnects with a fresh token and its last cursor.
    - When the server can no longer replay from the client's cursor (for example after the journal is trimmed), it closes with code `4410`. The client reloads the full tree with `GET /v1/tree` and reconnects with the new cursor.

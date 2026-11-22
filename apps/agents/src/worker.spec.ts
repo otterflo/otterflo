@@ -1,11 +1,11 @@
-import { AGENTS, agentsWith, findAgent, findAgentWith } from '@otterflo/agent-registry';
+import { AGENTS, agentForClient, agentsWith, findAgent, findAgentWith } from '@otterflo/agent-registry';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_IMAGES, parseImages } from './coding/coding-agents.js';
+import { DEFAULT_IMAGES, parseImages, runNetworksFrom } from './coding/coding-agents.js';
 import { parseEnv } from './env.js';
 import { EventSink } from './events.js';
-import { proxyRoute, storageTokens } from './kinds/harness-kind.js';
+import { proxyRoute, sandboxNetwork, storageTokens } from './kinds/harness-kind.js';
 import type { RunContext } from './protocol.js';
-import { MAX_HOLD_MS, RunSegment } from './segment.js';
+import { type ApprovalWaiter, expiredMessage, MAX_EXPIRED_APPROVALS, MAX_HOLD_MS, RunSegment } from './segment.js';
 import { addStep, stepCostCents } from './models/cost.js';
 import { describeModelError, modelFor, RunError } from './models/model.js';
 import { PRICES, ratesFor } from './models/prices.js';
@@ -169,7 +169,10 @@ describe('the time budget', () => {
       const budget = { maxCostCents: 500, maxMinutes: 1 };
       const ctx = { run: { id: runId }, model: { provider: 'openai', id: 'gpt-6.2-sol' }, budget } as unknown as RunContext;
       const state = { runId, status: 'running' as const, owner: 'w', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, pendingUsage: null, activeMs: 0, changedFiles: [], approval: null };
-      const segment = new RunSegment(ctx, { type: 'start' }, state, new EventSink({ write: async () => {} }, runId), { wait: () => new Promise(() => {}) });
+      const segment = new RunSegment(ctx, { type: 'start' }, state, new EventSink({ write: async () => {} }, runId), {
+        wait: () => new Promise(() => {}),
+        expire: async () => ({ status: 'expired', decision: null, message: null, expired: 1 }),
+      });
       vi.advanceTimersByTime(30_000);
       segment.held(runId, true);
       expect(segment.waiting).toBe(true);
@@ -195,7 +198,105 @@ describe('the time budget', () => {
   });
 });
 
+describe("a coding agent's approvals", () => {
+  const budget = { maxCostCents: 500, maxMinutes: 30 };
+  const ctx = {
+    run: { id: runId },
+    model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
+    budget,
+    person: { userId: 'u1', name: 'Priya' },
+    approvalTimeoutSeconds: 300,
+  } as unknown as RunContext;
+  const state = () => ({ runId, status: 'running' as const, owner: 'w', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, pendingUsage: null, activeMs: 0, changedFiles: [], approval: null });
+  const request = { tool: 'shell', title: 'Run npm test', details: 'OpenCode wants to run npm test.', input: { command: 'npm test' } };
+
+  function segmentWith(approvals: ApprovalWaiter, sent: Array<{ type: string; data: Record<string, unknown> }> = []) {
+    const events = new EventSink({ write: async (_runId, type, data) => void sent.push({ type, data: data as Record<string, unknown> }) }, runId);
+    return new RunSegment(ctx, { type: 'start' }, state(), events, approvals);
+  }
+
+  it('expire after the timeout and tell the agent to carry on, as held MCP calls do', async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: Array<{ type: string; data: Record<string, unknown> }> = [];
+      const expire = vi.fn(async () => ({ status: 'expired' as const, decision: null, message: null, expired: 1 }));
+      const segment = segmentWith({ wait: (_id, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('gone')))), expire }, sent);
+      const answer = segment.requestApproval(request);
+      await vi.advanceTimersByTimeAsync(299_000);
+      expect(segment.waiting).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(answer).resolves.toEqual({ decision: 'deny', message: expiredMessage('shell', 300), expired: true });
+      expect(expiredMessage('shell', 300)).toBe(
+        "Nobody answered the approval for shell within 5 minutes, so it did not run. Don't wait for it: carry on without it, or say what you need in your last message.",
+      );
+      const card = sent.find((event) => event.type === 'approval.requested')!.data.approval as Record<string, unknown>;
+      expect(expire).toHaveBeenCalledWith(card.id);
+      expect(Date.parse(String(card.expiresAt)) - Date.parse(String(card.createdAt))).toBe(300_000);
+      // Waiting for the person stopped the clock.
+      expect(segment.waiting).toBe(false);
+      segment.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('take a decision that landed at the last moment, and refuse at once after two expired', async () => {
+    vi.useFakeTimers();
+    try {
+      const never: ApprovalWaiter['wait'] = (_id, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('gone'))));
+      const late = segmentWith({ wait: never, expire: async () => ({ status: 'allowed', decision: 'allow_once', message: null, expired: 0 }) });
+      const allowed = late.requestApproval(request);
+      await vi.advanceTimersByTimeAsync(300_000);
+      await expect(allowed).resolves.toEqual({ decision: 'allow_once' });
+      late.dispose();
+
+      // The API says two of the run's approvals expired (one held by the MCP server, say).
+      const expire = vi.fn(async () => ({ status: 'expired' as const, decision: null, message: null, expired: MAX_EXPIRED_APPROVALS }));
+      const segment = segmentWith({ wait: never, expire });
+      const first = segment.requestApproval(request);
+      await vi.advanceTimersByTimeAsync(300_000);
+      await expect(first).resolves.toMatchObject({ decision: 'deny', expired: true });
+      const second = await segment.requestApproval(request);
+      expect(second).toMatchObject({ decision: 'deny', expired: true, message: expect.stringMatching(/^2 approvals in this run went unanswered/) });
+      expect(expire).toHaveBeenCalledTimes(1);
+      segment.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pass the person's answer on when it comes in time", async () => {
+    const segment = segmentWith({ wait: async () => ({ decision: 'deny', message: 'Not on main' }), expire: vi.fn() });
+    await expect(segment.requestApproval(request)).resolves.toEqual({ decision: 'deny', message: 'Not on main' });
+    segment.dispose();
+  });
+});
+
 describe('coding agents', () => {
+  it('give the internet only to runs whose webfetch rule is Allowed, up to the server ceiling', () => {
+    expect(sandboxNetwork({ webfetch: 'allowed' }, { egress: true })).toBe('egress');
+    expect(sandboxNetwork({ '*': 'allowed' }, { egress: true })).toBe('egress');
+    expect(sandboxNetwork({ webfetch: 'ask' }, { egress: true })).toBe('internal');
+    expect(sandboxNetwork({}, { egress: true })).toBe('internal');
+    expect(sandboxNetwork({ '*': 'allowed', webfetch: 'off' }, { egress: true })).toBe('internal');
+    // The server's setting is the ceiling.
+    expect(sandboxNetwork({ webfetch: 'allowed' }, { egress: false })).toBe('internal');
+    expect(sandboxNetwork({ webfetch: 'allowed' })).toBe('internal');
+    // A worker on the host reaches its sandboxes through egress only.
+    expect(sandboxNetwork({ webfetch: 'off' }, 'egress-only')).toBe('egress');
+  });
+
+  it("route the agent's small-model calls to the fast model on the run's provider", () => {
+    const model = { provider: 'anthropic', id: 'claude-sonnet-5-5', apiKey: 'sk-ws', baseUrl: null };
+    expect(proxyRoute(model, {}, undefined, { provider: 'anthropic', id: 'claude-haiku-5-5' })).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      fastModel: 'claude-haiku-5-5',
+    });
+    // Another provider's model, or the run's own, adds nothing.
+    expect(proxyRoute(model, {}, undefined, { provider: 'openai', id: 'gpt-6-luna' })).not.toHaveProperty('fastModel');
+    expect(proxyRoute(model, {}, undefined, { provider: 'anthropic', id: 'claude-sonnet-5-5' })).not.toHaveProperty('fastModel');
+  });
+
   it('sends model calls to the provider with the workspace key, or the development key', () => {
     const keys = { ANTHROPIC_API_KEY: 'sk-dev-anthropic', OPENAI_API_KEY: 'sk-dev-openai' };
     expect(proxyRoute({ provider: 'anthropic', id: 'claude-sonnet-5-5', apiKey: 'sk-ws', baseUrl: null }, keys)).toEqual({
@@ -256,30 +357,62 @@ describe('environment and the agent registry', () => {
   });
 
   it('reads the same agent registry as the API, with plain string ids', () => {
-    expect(findAgent('otterflo')).toMatchObject({ harness: 'otterflo', builtIn: true, enabled: true });
+    expect(findAgent('otterflo')).toMatchObject({ kind: 'builtin', harness: 'otterflo', builtIn: true, available: true, logo: null });
     expect(new Set(AGENTS.map((agent) => agent.id)).size).toBe(AGENTS.length);
-    for (const agent of AGENTS) expect(agent.id).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+    for (const agent of AGENTS) {
+      expect(agent.id).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+      // Only coding agents and the built-in agent have a harness; assistants over MCP never run here.
+      expect(agent.harness === null).toBe(agent.kind === 'mcp');
+    }
+    expect(findAgent('claude-code')).toMatchObject({ kind: 'coding', logo: 'claude-code', modelProviders: ['anthropic'], verified: true });
+    expect(findAgent('grok')).toMatchObject({ kind: 'mcp', logo: 'grok-app', personalSignIn: true, modelProviders: [] });
+    expect(agentForClient('codex-mcp-client')?.id).toBe('codex');
+    expect(agentForClient('claude-desktop')?.id).toBe('claude');
+    expect(agentForClient('somebody-else')).toBeUndefined();
   });
 
-  it('turns a coding agent on only while a worker can run it', () => {
-    expect(findAgent('opencode')!.enabled).toBe(false);
-    expect(findAgentWith('opencode', [])!.enabled).toBe(false);
-    expect(findAgentWith('opencode', ['opencode'])!.enabled).toBe(true);
-    expect(findAgentWith('otterflo', [])!.enabled).toBe(true);
+  it('turns a verified coding agent on only while a worker can run it', () => {
+    expect(findAgent('opencode')!.available).toBe(false);
+    expect(findAgentWith('opencode', [])!.available).toBe(false);
+    expect(findAgentWith('opencode', ['opencode'])!.available).toBe(true);
+    expect(findAgentWith('otterflo', [])!.available).toBe(true);
     expect(findAgentWith('nobody', ['nobody'])).toBeUndefined();
-    expect(agentsWith(new Set(['codex'])).filter((agent) => agent.enabled).map((agent) => agent.id)).toEqual(['otterflo', 'codex']);
+    expect(agentsWith(new Set(['opencode', 'codex'])).filter((agent) => agent.available).map((agent) => agent.id)).toEqual(['otterflo', 'opencode']);
+    // Codex hasn't run a task end to end yet: its image alone doesn't turn it on.
+    expect(findAgentWith('codex', ['codex'])!.available).toBe(false);
+    // Assistants over MCP are never started.
+    expect(findAgentWith('chatgpt', ['chatgpt'])!.available).toBe(false);
     // The registry itself never changes.
-    expect(findAgent('codex')!.enabled).toBe(false);
+    expect(findAgent('opencode')!.available).toBe(false);
   });
 
   it('needs the model proxy address to run coding agents in Docker', () => {
     const base = { AGENTS_SERVICE_TOKEN: 'a-local-only-token', REDIS_URL: 'redis://localhost:4379', DATABASE_URL: 'postgres://x/y' };
     expect(parseEnv(base)).toMatchObject({ SANDBOX_PROVIDER: 'none', SANDBOX_EGRESS: false, MODEL_PROXY_HOST: '127.0.0.1', MODEL_PROXY_PORT: 4310 });
     expect(() => parseEnv({ ...base, SANDBOX_PROVIDER: 'docker' })).toThrow(/MODEL_PROXY_URL/);
-    expect(parseEnv({ ...base, SANDBOX_PROVIDER: 'docker', MODEL_PROXY_URL: 'http://models.otterflo.internal:4310/', SANDBOX_NETWORK: 'otterflo-sandbox' })).toMatchObject({
-      MODEL_PROXY_URL: 'http://models.otterflo.internal:4310',
-      SANDBOX_NETWORK: 'otterflo-sandbox',
+    const docker = {
+      ...base,
+      SANDBOX_PROVIDER: 'docker',
+      MODEL_PROXY_URL: 'http://models.otterflo.internal:4310/',
+      SANDBOX_NETWORK: 'per-run',
+      SANDBOX_MCP_GATEWAY: 'otterflo-mcp-gateway-1',
+      SANDBOX_MCP_URL: 'http://mcp.otterflo.internal/mcp',
+      SANDBOX_WORKER_CONTAINER: 'otterflo-agents-1',
+    };
+    const env = parseEnv(docker);
+    expect(env).toMatchObject({ MODEL_PROXY_URL: 'http://models.otterflo.internal:4310', SANDBOX_NETWORK: 'per-run', SANDBOX_SUBNETS: '10.213.0.0/16' });
+    // Each sandbox's network gets the gateway and this worker, under the names sandboxes use.
+    expect(runNetworksFrom(env)).toEqual({
+      attach: [
+        { container: 'otterflo-mcp-gateway-1', alias: 'mcp.otterflo.internal' },
+        { container: 'otterflo-agents-1', alias: 'models.otterflo.internal' },
+      ],
+      worker: 'otterflo-agents-1',
+      subnets: '10.213.0.0/16',
     });
-    expect(() => parseEnv({ ...base, SANDBOX_NETWORK: 'bad name!' })).toThrow(/SANDBOX_NETWORK/);
+    expect(runNetworksFrom(parseEnv({ ...docker, SANDBOX_NETWORK: '' }))).toBeUndefined();
+    // The old shared network is gone.
+    expect(() => parseEnv({ ...docker, SANDBOX_NETWORK: 'otterflo-sandbox' })).toThrow(/SANDBOX_NETWORK: must be per-run/);
+    expect(() => parseEnv({ ...docker, SANDBOX_MCP_GATEWAY: '' })).toThrow(/SANDBOX_MCP_GATEWAY/);
   });
 });

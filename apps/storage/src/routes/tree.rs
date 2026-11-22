@@ -20,7 +20,8 @@ pub struct TreeQuery {
     since: Option<String>,
 }
 
-/// The whole visible tree, or what changed since a cursor.
+/// The whole visible tree, or what changed since a cursor. Nodes deleted since the cursor, or
+/// moved into a share root the token can't list, are in `removed`.
 ///
 /// A cursor ahead of the journal (from another database, say) can't be replayed: the reply is
 /// then the full tree (`full: true`), as if `since` were absent.
@@ -63,7 +64,12 @@ pub async fn tree(
                     row.to_node(path)
                 })
                 .collect();
-            (nodes, gone.into_iter().map(|row| row.id).collect())
+            let mut removed: Vec<Uuid> = gone.into_iter().map(|row| row.id).collect();
+            if !roots.is_all() {
+                let ids = roots.ids();
+                removed.extend(db::moved_out(&mut tx, access.workspace_id, since, &ids).await?);
+            }
+            (nodes, removed)
         }
     };
     tx.commit().await?;

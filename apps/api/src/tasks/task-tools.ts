@@ -194,7 +194,7 @@ export class TaskTools {
         return {
           task: null,
           you: `agent:${this.agent.id}`,
-          message: `Nothing is assigned to you (agent:${this.agent.id}) in Todo or In progress. Use list_tasks to find work.`,
+          message: `Nothing is assigned to you (agent:${this.agent.id}) in Todo or In progress, apart from tasks an agent run is already working on. Use list_tasks to find work.`,
         };
       }
       return { task: await this.detail(task), you: `agent:${this.agent.id}` };

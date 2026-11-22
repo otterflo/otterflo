@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::PgListener;
 use tokio::sync::broadcast::error::RecvError;
@@ -306,15 +307,28 @@ async fn catch_up(
     }
 }
 
-/// Sends the event if the token may list its root (the position moves on either way).
+/// Sends the event if the token may list its root. A token that can list only the root the node
+/// left gets the move without where the node went: `parentId`, `name` and `path` are null.
+/// The position moves on either way.
 async fn send_event(socket: &mut WebSocket, access: &Access, event: &Event) -> Result<(), ()> {
-    if !access.can(event.root_id, Action::List) {
+    let message = FeedMessage::Event { event };
+    if access.can(event.root_id, Action::List) {
+        return send(socket, &message).await;
+    }
+    let left_view = event
+        .from_root_id
+        .is_some_and(|root| access.can(root, Action::List));
+    if !left_view {
         return Ok(());
     }
-    send(socket, &FeedMessage::Event { event }).await
+    let mut message = serde_json::to_value(message).map_err(|_| ())?;
+    for field in ["parentId", "name", "path"] {
+        message["event"][field] = Value::Null;
+    }
+    send(socket, &message).await
 }
 
-async fn send(socket: &mut WebSocket, message: &FeedMessage<'_>) -> Result<(), ()> {
+async fn send(socket: &mut WebSocket, message: &impl Serialize) -> Result<(), ()> {
     let text = serde_json::to_string(message).map_err(|_| ())?;
     socket
         .send(Message::Text(Utf8Bytes::from(text)))

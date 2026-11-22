@@ -23,6 +23,39 @@ export const PROVIDER_MODELS: Record<ModelProviderKind, readonly string[]> = {
   'openai-compatible': [],
 };
 
+/**
+ * Each provider's small, quick model: what an agent's small-model calls use unless the agent
+ * settings name a fast model (`fastModel`). A provider without one uses the run's model.
+ */
+export const SMALL_MODELS: Partial<Record<ModelProviderKind, string>> = {
+  anthropic: 'claude-haiku-5-5',
+  openai: 'gpt-6-luna',
+  google: 'gemini-3.8-flash',
+  mistral: 'mistral-small-2603',
+};
+
+/** Display names of the catalog's models. Other models (openai-compatible) show their id. */
+const MODEL_NAMES: Record<string, string> = {
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-haiku-5-5': 'Claude Haiku 5.5',
+  'claude-fable-5-2': 'Claude Fable 5.2',
+  'gpt-6.2-sol': 'GPT-6.2 Sol',
+  'gpt-6.2-astra': 'GPT-6.2 Astra',
+  'gpt-6.1-terra': 'GPT-6.1 Terra',
+  'gpt-6-luna': 'GPT-6 Luna',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-4-argon': 'Gemini 4 Argon',
+  'gemini-3.8-flash': 'Gemini 3.8 Flash',
+  'mistral-large-4': 'Mistral Large 4',
+  'mistral-small-2603': 'Mistral Small 4',
+};
+
+export function modelName(id: string): string {
+  return MODEL_NAMES[id] ?? id;
+}
+
 /** `baseUrl` is required for these providers, allowed for `openai`, and refused for the rest. */
 export const BASE_URL_REQUIRED: readonly ModelProviderKind[] = ['openai-compatible'];
 export const BASE_URL_ALLOWED: readonly ModelProviderKind[] = ['openai', 'openai-compatible'];

@@ -86,6 +86,11 @@ impl ApiError {
         )
     }
 
+    /// A move ticket that is malformed, expired, badly signed or for another move.
+    pub fn invalid_move_ticket(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "invalid_move_ticket", message)
+    }
+
     /// A dependency (signing keys, database, object storage) is not reachable.
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)

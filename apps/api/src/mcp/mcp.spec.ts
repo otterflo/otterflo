@@ -73,7 +73,10 @@ describe('the MCP tools and the rules that cover them', () => {
 describe('agentFromClientInfo', () => {
   it('names agents from clientInfo', () => {
     expect(agentFromClientInfo({ name: 'claude-code', version: '2.1.0' })).toEqual({ id: 'claude-code', name: 'Claude Code' });
-    expect(agentFromClientInfo({ name: 'codex-mcp-client' })).toEqual({ id: 'codex-mcp-client', name: 'Codex' });
+    // Clients the agent registry knows are that agent, so tasks assigned to it reach them.
+    expect(agentFromClientInfo({ name: 'codex-mcp-client' })).toEqual({ id: 'codex', name: 'Codex' });
+    expect(agentFromClientInfo({ name: 'claude-ai', title: 'Claude for web' })).toEqual({ id: 'claude', name: 'Claude' });
+    expect(agentFromClientInfo({ name: 'chatgpt' })).toEqual({ id: 'chatgpt', name: 'ChatGPT' });
     expect(agentFromClientInfo({ name: 'My Agent!', title: 'Research bot' })).toEqual({ id: 'my-agent', name: 'Research bot' });
     expect(agentFromClientInfo({ name: 'acme_sync-tool' })).toEqual({ id: 'acme_sync-tool', name: 'Acme Sync Tool' });
     expect(agentFromClientInfo(null)).toEqual({ id: 'mcp-client', name: 'MCP client' });

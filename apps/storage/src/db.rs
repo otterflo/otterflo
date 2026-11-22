@@ -117,6 +117,7 @@ impl NodeRow {
             workspace_id: self.workspace_id,
             node_id: self.id,
             root_id: self.root_id,
+            from_root_id: None,
             parent_id: self.parent_id,
             kind,
             node_kind: self.kind(),
@@ -327,6 +328,32 @@ pub async fn changed_nodes(
     .await
 }
 
+/// Nodes that moved out of `roots` (the visible roots) after `since` and are in none of them
+/// now: the nodes that moved, and what is in them now.
+pub async fn moved_out(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    since: i64,
+    roots: &[Uuid],
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE sub AS ( \
+             SELECT id, root_id FROM storage.nodes WHERE id IN ( \
+                 SELECT node_id FROM storage.changes \
+                 WHERE workspace_id = $1 AND seq > $2 AND from_root_id IS NOT NULL AND from_root_id = ANY($3)) \
+             UNION \
+             SELECT n.id, n.root_id FROM storage.nodes n JOIN sub ON n.parent_id = sub.id \
+             WHERE n.deleted_at IS NULL \
+         ) \
+         SELECT id FROM sub WHERE NOT (root_id = ANY($3))",
+    )
+    .bind(workspace_id)
+    .bind(since)
+    .bind(roots)
+    .fetch_all(conn)
+    .await
+}
+
 /// A node's path, from the parent chain.
 pub async fn path_of(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<String> {
     let paths = paths_of(conn, &[id]).await?;
@@ -462,6 +489,29 @@ pub async fn rename_node(
     .fetch_one(conn)
     .await?;
     Ok(row)
+}
+
+/// Puts a node and every live node under it in another share root, as part of change `seq`.
+pub async fn set_subtree_root(
+    conn: &mut PgConnection,
+    id: Uuid,
+    root_id: Uuid,
+    seq: i64,
+) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "WITH RECURSIVE sub AS ( \
+             SELECT id FROM storage.nodes WHERE id = $1 AND deleted_at IS NULL \
+             UNION ALL \
+             SELECT n.id FROM storage.nodes n JOIN sub ON n.parent_id = sub.id WHERE n.deleted_at IS NULL \
+         ) \
+         UPDATE storage.nodes SET root_id = $2, change_seq = $3 WHERE id IN (SELECT id FROM sub)",
+    )
+    .bind(id)
+    .bind(root_id)
+    .bind(seq)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// Points a file at its new latest version.
@@ -749,14 +799,15 @@ pub async fn record_change(
     relay: bool,
 ) -> sqlx::Result<()> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO storage.changes (workspace_id, seq, node_id, root_id, parent_id, kind, node_kind, name, path, \
-             version, size, media_type, author, at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
+        "INSERT INTO storage.changes (workspace_id, seq, node_id, root_id, from_root_id, parent_id, kind, node_kind, \
+             name, path, version, size, media_type, author, at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
     )
     .bind(event.workspace_id)
     .bind(event.seq)
     .bind(event.node_id)
     .bind(event.root_id)
+    .bind(event.from_root_id)
     .bind(event.parent_id)
     .bind(event.kind.as_str())
     .bind(event.node_kind.as_str())
@@ -799,6 +850,7 @@ struct ChangeRow {
     workspace_id: Uuid,
     node_id: Uuid,
     root_id: Uuid,
+    from_root_id: Option<Uuid>,
     parent_id: Option<Uuid>,
     kind: String,
     node_kind: String,
@@ -818,6 +870,7 @@ impl ChangeRow {
             workspace_id: self.workspace_id,
             node_id: self.node_id,
             root_id: self.root_id,
+            from_root_id: self.from_root_id,
             parent_id: self.parent_id,
             kind: ChangeKind::parse(&self.kind).unwrap_or(ChangeKind::Update),
             node_kind: NodeKind::parse(&self.node_kind).unwrap_or(NodeKind::File),
@@ -832,7 +885,8 @@ impl ChangeRow {
     }
 }
 
-const CHANGE_COLUMNS: &str = "seq, workspace_id, node_id, root_id, parent_id, kind, node_kind, name, path, version, size, media_type, author, at";
+const CHANGE_COLUMNS: &str = "seq, workspace_id, node_id, root_id, from_root_id, parent_id, kind, node_kind, name, path, version, size, \
+     media_type, author, at";
 
 /// Events after `seq`, oldest first.
 pub async fn changes_after(

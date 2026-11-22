@@ -2,7 +2,7 @@
 //
 // Each run gets a random proxy token and a base URL (`open`). The agent sends its model calls
 // here with the token as its API key. The proxy checks the token, refuses calls once the run's
-// budget is spent, puts the run's model in the call, injects the workspace's real key (or the
+// budget is spent, puts the run's model (or its fast model) in the call, injects the workspace's real key (or the
 // development key) and forwards the call to the provider, streaming the answer back as it comes.
 // It reads the token counts on the way through and adds them to the run's usage.
 //
@@ -29,15 +29,20 @@ export interface ProxyRoute {
   baseUrl: string;
   /** The real key. It never leaves this process. Null for endpoints that take none. */
   apiKey: string | null;
-  /** The run's model. Every call is made with it, whatever the agent asked for. */
+  /** The run's model. Every call is made with it, whatever the agent asked for, except calls for `fastModel`. */
   model: string;
+  /**
+   * The model for the agent's small, quick calls (Claude Code's small fast model, on the same
+   * provider). A call that asks for it keeps it. Default: `model`.
+   */
+  fastModel?: string;
 }
 
 export interface ProxyRun {
   runId: string;
   route: ProxyRoute;
-  /** Each finished call's tokens, for the run's usage and budget. */
-  onUsage(usage: StepUsage): void;
+  /** Each finished call's tokens and the model that made them, for the run's usage and budget. */
+  onUsage(usage: StepUsage, model: string): void;
   /** Why calls are refused now, such as a spent budget; null while they may go through. */
   refusal(): string | null;
 }
@@ -197,15 +202,19 @@ export class ModelProxy {
     if (refusal) throw new ProxyError(403, 'permission_error', refusal);
 
     let body: Buffer | undefined;
-    if (route.body) body = this.rewrite(await readBody(req), run.route, path);
+    let model = run.route.model;
+    if (route.body) ({ body, model } = this.rewrite(await readBody(req), run.route, path));
 
     const target = new URL(`${run.route.baseUrl.replace(/\/+$/, '')}${run.route.api === 'anthropic' ? '/v1' : ''}${path}${url.search}`);
-    await this.forward(req, res, run, target, body);
+    await this.forward(req, res, run, target, body, model);
   }
 
-  /** The run's model in every call; OpenAI-style streams also report their usage at the end. */
-  private rewrite(raw: Buffer, route: ProxyRoute, path: string): Buffer {
-    if (raw.length === 0) return raw;
+  /**
+   * The run's model in every call, or its fast model for a call that asks for that; OpenAI-style
+   * streams also report their usage at the end.
+   */
+  private rewrite(raw: Buffer, route: ProxyRoute, path: string): { body: Buffer; model: string } {
+    if (raw.length === 0) return { body: raw, model: route.model };
     let call: Record<string, unknown>;
     try {
       const parsed = JSON.parse(raw.toString('utf8')) as unknown;
@@ -214,15 +223,23 @@ export class ModelProxy {
     } catch {
       throw new ProxyError(400, 'invalid_request_error', 'A model call must send a JSON object.');
     }
-    call.model = route.model;
+    const model = route.fastModel && call.model === route.fastModel ? route.fastModel : route.model;
+    call.model = model;
     if (route.api === 'openai' && path === '/chat/completions' && call.stream === true) {
       const options = call.stream_options && typeof call.stream_options === 'object' ? (call.stream_options as Record<string, unknown>) : {};
       call.stream_options = { ...options, include_usage: true };
     }
-    return Buffer.from(JSON.stringify(call));
+    return { body: Buffer.from(JSON.stringify(call)), model };
   }
 
-  private forward(req: http.IncomingMessage, res: http.ServerResponse, run: ProxyRun, target: URL, body: Buffer | undefined): Promise<void> {
+  private forward(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    run: ProxyRun,
+    target: URL,
+    body: Buffer | undefined,
+    model: string,
+  ): Promise<void> {
     const host = target.hostname.replace(/^\[|\]$/g, '');
     if (!this.options.allowPrivateEndpoints && isIP(host) && isPrivateAddress(host)) {
       throw new ProxyError(403, 'permission_error', `${host} is on a private network. This server doesn't allow model endpoints on private networks.`);
@@ -250,7 +267,7 @@ export class ModelProxy {
         const usage = reader.usage.end();
         if (!usage) return;
         try {
-          run.onUsage(usage);
+          run.onUsage(usage, model);
         } catch (error) {
           this.options.log.warn(`Run ${run.runId}: could not count a model call: ${describeError(error)}`);
         }

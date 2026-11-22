@@ -59,6 +59,8 @@ export class OpencodeSession {
   readonly #servers: McpServerRef[];
   readonly #steps = new Map<string, Step>();
   readonly #denied = new Map<string, string>();
+  /** Tool calls whose approval nobody answered in time. */
+  readonly #expired = new Set<string>();
   readonly #alwaysAllowed = new Set<string>();
   readonly #handled = new Set<string>();
   readonly #queue: PermissionRequest[] = [];
@@ -312,7 +314,8 @@ export class OpencodeSession {
     const type = (error as { type?: string } | undefined)?.type;
     if (denied !== undefined || type === 'permission.rejected') {
       const message = denied ?? (error as { message?: string } | undefined)?.message;
-      this.#finishStep(id, 'denied', message && message !== DENIED_MESSAGE ? `Denied: ${message}` : 'Denied');
+      if (this.#expired.has(id)) this.#finishStep(id, 'denied', 'Nobody answered in time');
+      else this.#finishStep(id, 'denied', message && message !== DENIED_MESSAGE ? `Denied: ${message}` : 'Denied');
       return;
     }
     this.#finishStep(id, 'error', failureSummary(error));
@@ -382,8 +385,10 @@ export class OpencodeSession {
     });
     if (!decision || this.#end) return;
     if (decision.decision === 'deny') {
+      // For an approval nobody answered, the message says so and tells the agent to carry on.
       const message = decision.message?.trim() || DENIED_MESSAGE;
       if (callID) this.#denied.set(callID, message);
+      if (callID && decision.expired) this.#expired.add(callID);
       // A reject without a message would stop the whole run, so there is always one.
       await this.#o.client.replyPermission(sessionID, request.id, 'reject', message);
       return;

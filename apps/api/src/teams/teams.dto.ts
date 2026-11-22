@@ -3,6 +3,7 @@ import { Transform } from 'class-transformer';
 import { IsIn, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
 import { Trim } from '../common/dto.js';
 import { TEAM_COLORS, type TeamColor } from './team-colors.js';
+import { TEAM_ICONS, type TeamIcon } from './team-icons.js';
 import { TEAM_KEY_PATTERN, TEAM_KEY_REGEX } from './team-key.js';
 
 /** Team names are folder names: no "/", "\" or control characters, and not "." or "..". */
@@ -24,6 +25,11 @@ export class CreateTeamDto {
   @ApiProperty({ enum: TEAM_COLORS, example: 'violet' })
   @IsIn(TEAM_COLORS)
   color: TeamColor;
+
+  @ApiPropertyOptional({ enum: TEAM_ICONS, example: 'megaphone', description: 'What its square shows. Made from the name when omitted.' })
+  @IsOptional()
+  @IsIn(TEAM_ICONS)
+  icon?: TeamIcon;
 
   @ApiPropertyOptional({
     example: 'MKT',
@@ -50,6 +56,11 @@ export class UpdateTeamDto {
   @IsOptional()
   @IsIn(TEAM_COLORS)
   color?: TeamColor;
+
+  @ApiPropertyOptional({ enum: TEAM_ICONS })
+  @IsOptional()
+  @IsIn(TEAM_ICONS)
+  icon?: TeamIcon;
 
   @ApiPropertyOptional({
     example: 'GRO',
@@ -81,6 +92,9 @@ export class TeamDto {
 
   @ApiProperty({ enum: TEAM_COLORS })
   color: TeamColor;
+
+  @ApiProperty({ enum: TEAM_ICONS, example: 'megaphone', description: 'What its square shows.' })
+  icon: TeamIcon;
 
   @ApiProperty({ format: 'uuid', description: "The team's folder (share root) in the storage service." })
   rootId: string;

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ExpiredApproval } from './api-client.js';
 import type { EventSink } from './events.js';
 import type { SegmentMode, Segment, StopReason } from './kinds/types.js';
 import { addStep, type StepUsage, sumUsage } from './models/cost.js';
@@ -13,11 +14,40 @@ const ZERO: Usage = { inputTokens: 0, outputTokens: 0, costCents: 0 };
  * whose `release` never came (the API stopped meanwhile) stops the clock for no longer than this.
  */
 export const MAX_HOLD_MS = 10 * 60_000;
+/** How long a coding agent's approval waits when the context doesn't say (MCP_APPROVAL_TIMEOUT_SECONDS). */
+export const DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300;
+/** After this many of a run's approvals expired, its asks are refused at once, as the MCP server does. */
+export const MAX_EXPIRED_APPROVALS = 2;
 
 export interface ApprovalWaiter {
   /** Waits for the resume that answers `approvalId`. Rejects when `signal` aborts. */
   wait(approvalId: string, signal: AbortSignal): Promise<{ decision: Decision; message: string | null }>;
+  /** Expires an approval nobody answered in time; the person's decision, when it landed first. */
+  expire(approvalId: string): Promise<ExpiredApproval>;
 }
+
+/** "5 minutes", "90 seconds". */
+export function duration(seconds: number): string {
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  }
+  return `${seconds} second${seconds === 1 ? '' : 's'}`;
+}
+
+/** What the agent hears when nobody answered its approval: the MCP server's words. */
+export function expiredMessage(tool: string, seconds: number): string {
+  return (
+    `Nobody answered the approval for ${tool} within ${duration(seconds)}, so it did not run. ` +
+    "Don't wait for it: carry on without it, or say what you need in your last message."
+  );
+}
+
+const REFUSED_MESSAGE =
+  `${MAX_EXPIRED_APPROVALS} approvals in this run went unanswered, so tools that need an approval are refused for the rest of it. ` +
+  'Finish what you can without them, and say what you need in your last message.';
+
+const TIMED_OUT = Symbol('timed out');
 
 /**
  * One segment of a run, from its start (or a resume) until it ends or suspends: the events it
@@ -43,6 +73,8 @@ export class RunSegment implements Segment {
   private timer: NodeJS.Timeout | null = null;
   private readonly provider: string;
   private readonly modelId: string;
+  /** The run's approvals that expired, as far as this segment knows. */
+  private expiredApprovals = 0;
 
   constructor(
     readonly ctx: RunContext,
@@ -78,13 +110,13 @@ export class RunSegment implements Segment {
     void this.events.send('step.finished', step);
   }
 
-  modelStep(usage: StepUsage | undefined): void {
+  modelStep(usage: StepUsage | undefined, modelId = this.modelId): void {
     if (this.pausedOpen) {
       // This call was paused for an approval and is now finished: count it once, here.
       this.pending = null;
       this.pausedOpen = false;
     }
-    if (usage) this.committed = addStep(this.committed, this.provider, this.modelId, usage);
+    if (usage) this.committed = addStep(this.committed, this.provider, modelId, usage);
     this.checkCost();
   }
 
@@ -105,8 +137,20 @@ export class RunSegment implements Segment {
     for (const path of paths) if (path.startsWith('/')) this.conflictPaths.add(path);
   }
 
-  async requestApproval(request: { tool: string; title: string; details: string; input: unknown }): Promise<{ decision: Decision; message?: string }> {
+  /**
+   * Asks the person, and waits up to the approval timeout (MCP_APPROVAL_TIMEOUT_SECONDS). When
+   * nobody answers in time, the card expires and the agent is told to carry on without the tool,
+   * as the MCP server does; after two of the run's approvals expired, it is told at once.
+   */
+  async requestApproval(request: {
+    tool: string;
+    title: string;
+    details: string;
+    input: unknown;
+  }): Promise<{ decision: Decision; message?: string; expired?: boolean }> {
+    if (this.expiredApprovals >= MAX_EXPIRED_APPROVALS) return { decision: 'deny', message: REFUSED_MESSAGE, expired: true };
     const id = randomUUID();
+    const seconds = this.ctx.approvalTimeoutSeconds ?? DEFAULT_APPROVAL_TIMEOUT_SECONDS;
     await this.completeMessage();
     this.pauseClock(id);
     try {
@@ -121,12 +165,38 @@ export class RunSegment implements Segment {
           requestedFor: this.ctx.person.userId,
           createdAt: new Date().toISOString(),
           status: 'pending',
+          expiresAt: new Date(Date.now() + seconds * 1000).toISOString(),
         },
       });
-      const answer = await this.approvals.wait(id, this.signal);
-      return { decision: answer.decision, ...(answer.message ? { message: answer.message } : {}) };
+      return await this.answerOrExpire(id, request.tool, seconds);
     } finally {
       this.resumeClock(id);
+    }
+  }
+
+  private async answerOrExpire(id: string, tool: string, seconds: number): Promise<{ decision: Decision; message?: string; expired?: boolean }> {
+    const giveUp = new AbortController();
+    const waited = this.approvals.wait(id, AbortSignal.any([this.signal, giveUp.signal]));
+    // Abandoned when it times out: the rejection is expected then.
+    waited.catch(() => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<typeof TIMED_OUT>((resolve) => {
+      timer = setTimeout(() => resolve(TIMED_OUT), seconds * 1000);
+      timer.unref?.();
+    });
+    try {
+      const answer = await Promise.race([waited, timedOut]);
+      if (answer !== TIMED_OUT) return { decision: answer.decision, ...(answer.message ? { message: answer.message } : {}) };
+      // A decision that landed at the last moment still counts.
+      const outcome = await this.approvals.expire(id).catch(() => null);
+      if (outcome && outcome.status !== 'expired' && outcome.decision) {
+        return { decision: outcome.decision, ...(outcome.message ? { message: outcome.message } : {}) };
+      }
+      this.expiredApprovals = Math.max(this.expiredApprovals + 1, outcome?.expired ?? 0);
+      return { decision: 'deny', message: expiredMessage(tool, seconds), expired: true };
+    } finally {
+      clearTimeout(timer);
+      giveUp.abort();
     }
   }
 

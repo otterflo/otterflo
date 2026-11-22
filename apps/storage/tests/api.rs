@@ -881,6 +881,247 @@ async fn rename_move_and_delete() {
 }
 
 #[tokio::test]
+async fn cross_root_moves_need_a_ticket() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await;
+    let finance = app.root("Finance").await;
+    let plans = id(&app.folder(&token, marketing, "Plans").await["id"]);
+    let q3 = id(&app.folder(&token, plans, "Q3").await["id"]);
+    let plan = id(&app.upload(&token, q3, "plan.md", None, b"# Plan").await["node"]["id"]);
+    let deck = app
+        .upload(&token, plans, "deck.bin", None, &random_bytes(5, 100_000))
+        .await;
+    let deck = id(&deck["node"]["id"]);
+    let reports = id(&app.folder(&token, finance, "Reports").await["id"]);
+    let ticket = app.ticket(plans, marketing, reports, finance);
+
+    let no_ticket = app.move_node(&token, plans, reports, None).await;
+    assert_eq!(no_ticket.status, StatusCode::FORBIDDEN);
+    assert_eq!(no_ticket.error_code(), "cross_root_move");
+
+    // Tickets that are not valid, or not for this move.
+    let claims = app.ticket_claims(plans, marketing, reports, finance);
+    let changed = |claim: &str, value: Value| {
+        let mut claims = claims.clone();
+        claims[claim] = value;
+        app.signer.sign(&claims).unwrap()
+    };
+    let mut incomplete = claims.clone();
+    incomplete.as_object_mut().unwrap().remove("toRoot");
+    let now = jsonwebtoken::get_current_timestamp();
+    let refused = [
+        ("malformed", "not-a-ticket".to_string()),
+        ("empty", String::new()),
+        ("expired", changed("exp", json!(now - 3600))),
+        (
+            "unknown key",
+            otterflo_storage::dev::DevSigner::generate()
+                .unwrap()
+                .sign(&claims)
+                .unwrap(),
+        ),
+        ("wrong issuer", changed("iss", json!("someone-else"))),
+        ("an access token", token.clone()),
+        ("no toRoot", app.signer.sign(&incomplete).unwrap()),
+        ("another workspace", changed("ws", json!(Uuid::new_v4()))),
+        ("another person", changed("sub", json!("u_other"))),
+        ("another node", app.ticket(q3, marketing, reports, finance)),
+        (
+            "another folder",
+            app.ticket(plans, marketing, finance, finance),
+        ),
+        (
+            "another source root",
+            app.ticket(plans, finance, reports, finance),
+        ),
+        (
+            "another target root",
+            app.ticket(plans, marketing, reports, marketing),
+        ),
+    ];
+    for (what, bad) in &refused {
+        let response = app.move_node(&token, plans, reports, Some(bad)).await;
+        assert_eq!(
+            response.status,
+            StatusCode::FORBIDDEN,
+            "{what}: {}",
+            response.text()
+        );
+        assert_eq!(response.error_code(), "invalid_move_ticket", "{what}");
+        if *what == "expired" {
+            assert!(response.text().contains("expired"), "{}", response.text());
+        }
+    }
+
+    // A ticket is not an access token.
+    let as_token = app.get("/v1/tree", &ticket).await;
+    assert_eq!(as_token.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(as_token.error_code(), "unauthorized");
+
+    // The token must write both roots, ticket or not.
+    let mut spec = app.spec();
+    spec.roots = [
+        (marketing.to_string(), otterflo_storage::dev::all_actions()),
+        (finance.to_string(), vec!["list".into(), "read".into()]),
+    ]
+    .into();
+    let read_only_target = app.signer.mint(&spec).unwrap();
+    for given in [Some(ticket.as_str()), None] {
+        let response = app
+            .move_node(&read_only_target, plans, reports, given)
+            .await;
+        assert_eq!(response.status, StatusCode::FORBIDDEN);
+        assert_eq!(response.error_code(), "forbidden");
+    }
+    // A target root the token can't see doesn't exist for it.
+    let marketing_only = app.token_for(marketing, &["list", "read", "write"]);
+    let unseen = app
+        .move_node(&marketing_only, plans, reports, Some(&ticket))
+        .await;
+    assert_eq!(unseen.status, StatusCode::NOT_FOUND);
+
+    // The other rules of a move still hold with a ticket.
+    let root = app
+        .move_node(
+            &token,
+            marketing,
+            reports,
+            Some(&app.ticket(marketing, marketing, reports, finance)),
+        )
+        .await;
+    assert_eq!(root.status, StatusCode::FORBIDDEN);
+    assert_eq!(root.error_code(), "forbidden");
+    let budget = app
+        .upload(&token, finance, "budget.csv", None, b"a,b")
+        .await;
+    let budget = id(&budget["node"]["id"]);
+    let into_file = app
+        .move_node(
+            &token,
+            plans,
+            budget,
+            Some(&app.ticket(plans, marketing, budget, finance)),
+        )
+        .await;
+    assert_eq!(into_file.status, StatusCode::BAD_REQUEST);
+    let archive = id(&app.folder(&token, finance, "Archive").await["id"]);
+    app.folder(&token, archive, "PLANS").await;
+    let clash = app
+        .move_node(
+            &token,
+            plans,
+            archive,
+            Some(&app.ticket(plans, marketing, archive, finance)),
+        )
+        .await;
+    assert_eq!(clash.status, StatusCode::CONFLICT);
+    assert_eq!(clash.error_code(), "name_taken");
+
+    // A move inside one root ignores the ticket.
+    let inside = app
+        .move_node(&token, plan, plans, Some("not-a-ticket"))
+        .await;
+    assert_eq!(inside.status, StatusCode::OK, "{}", inside.text());
+    assert_eq!(inside.json()["path"], "/Marketing/Plans/plan.md");
+
+    // Chunks follow their file's root.
+    let manifest = app
+        .get(&format!("/v1/nodes/{deck}/manifest"), &token)
+        .await
+        .json();
+    let chunk = format!(
+        "/v1/chunks/{}",
+        manifest["chunks"][0]["hash"].as_str().unwrap()
+    );
+    let marketing_reader = app.token_for(marketing, &["list", "read"]);
+    let finance_reader = app.token_for(finance, &["list", "read"]);
+    assert_eq!(
+        app.get(&chunk, &marketing_reader).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.get(&chunk, &finance_reader).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A valid ticket: the folder and everything in it move to the other root, in one event.
+    let before = app.journal().await.len() as i64;
+    let moved = app.move_node(&token, plans, reports, Some(&ticket)).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    let node = moved.json();
+    assert_eq!(id(&node["rootId"]), finance);
+    assert_eq!(id(&node["parentId"]), reports);
+    assert_eq!(node["path"], "/Finance/Reports/Plans");
+    for (inner, path) in [
+        (q3, "/Finance/Reports/Plans/Q3"),
+        (plan, "/Finance/Reports/Plans/plan.md"),
+        (deck, "/Finance/Reports/Plans/deck.bin"),
+    ] {
+        let inner = app.get(&format!("/v1/nodes/{inner}"), &token).await.json();
+        assert_eq!(inner["path"], path);
+        assert_eq!(id(&inner["rootId"]), finance, "{path}");
+    }
+    type Row = (i64, String, Uuid, Uuid, Option<Uuid>, String);
+    let journal: Vec<Row> = sqlx::query_as(
+        "SELECT seq, kind, node_id, root_id, from_root_id, path FROM storage.changes \
+         WHERE workspace_id = $1 AND seq > $2 ORDER BY seq",
+    )
+    .bind(app.workspace_id)
+    .bind(before)
+    .fetch_all(&app.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        journal,
+        [(
+            before + 1,
+            "move".to_string(),
+            plans,
+            finance,
+            Some(marketing),
+            "/Finance/Reports/Plans".to_string()
+        )]
+    );
+    let moves_between_roots: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM storage.changes WHERE from_root_id IS NOT NULL")
+            .fetch_one(&app.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(moves_between_roots, 1);
+
+    // Who can see and read it changed with the root.
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{plan}/content"), &finance_reader)
+            .await
+            .body,
+        "# Plan"
+    );
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{plan}"), &marketing_reader)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&chunk, &marketing_reader).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&chunk, &finance_reader).await.status,
+        StatusCode::OK
+    );
+
+    // Asking again changes nothing; moving back needs a ticket of its own.
+    let again = app.move_node(&token, plans, reports, Some(&ticket)).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(app.journal().await.len() as i64, before + 1);
+    let back = app.move_node(&token, plans, marketing, Some(&ticket)).await;
+    assert_eq!(back.status, StatusCode::FORBIDDEN);
+    assert_eq!(back.error_code(), "invalid_move_ticket");
+}
+
+#[tokio::test]
 async fn tree_full_and_since() {
     let app = TestApp::new().await;
     let token = app.token();
@@ -961,6 +1202,95 @@ async fn tree_full_and_since() {
         app.get("/v1/tree?since=abc", &token).await.status,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn tree_since_after_moves_between_roots() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await;
+    let finance = app.root("Finance").await;
+    let plans = id(&app.folder(&token, marketing, "Plans").await["id"]);
+    let q3 = id(&app.folder(&token, plans, "Q3").await["id"]);
+    let plan = id(&app.upload(&token, q3, "plan.md", None, b"# Plan").await["node"]["id"]);
+    let reports = id(&app.folder(&token, finance, "Reports").await["id"]);
+    let old_viewer = app.token_for(marketing, &["list"]);
+    let new_viewer = app.token_for(finance, &["list"]);
+    let paths = |tree: &Value| -> Vec<String> {
+        tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let removed = |tree: &Value| -> Vec<Uuid> {
+        let mut ids: Vec<Uuid> = tree["removed"].as_array().unwrap().iter().map(id).collect();
+        ids.sort();
+        ids
+    };
+    let mut moved_ids = vec![plans, q3, plan];
+    moved_ids.sort();
+
+    let before = app.get("/v1/tree", &token).await.json()["cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ticket = app.ticket(plans, marketing, reports, finance);
+    let moved = app.move_node(&token, plans, reports, Some(&ticket)).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    let since = format!("/v1/tree?since={before}");
+
+    // Viewers of the old root only: the folder and everything in it are gone.
+    let old = app.get(&since, &old_viewer).await.json();
+    assert_eq!(old["nodes"], json!([]));
+    assert_eq!(removed(&old), moved_ids);
+    // Viewers of the new root only: they arrive, with their new paths.
+    let new = app.get(&since, &new_viewer).await.json();
+    let arrived = [
+        "/Finance/Reports/Plans",
+        "/Finance/Reports/Plans/Q3",
+        "/Finance/Reports/Plans/Q3/plan.md",
+    ];
+    assert_eq!(paths(&new), arrived);
+    assert_eq!(new["removed"], json!([]));
+    // Viewers of both: moved, nothing removed.
+    let both = app.get(&since, &token).await.json();
+    assert_eq!(paths(&both), arrived);
+    assert_eq!(both["removed"], json!([]));
+
+    // Moved back: in nodes again for the old root's viewers, gone for the new root's.
+    let between = new["cursor"].as_str().unwrap().to_string();
+    let back = app
+        .move_node(
+            &token,
+            plans,
+            marketing,
+            Some(&app.ticket(plans, finance, marketing, marketing)),
+        )
+        .await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.text());
+    for cursor in [&before, &between] {
+        let old = app
+            .get(&format!("/v1/tree?since={cursor}"), &old_viewer)
+            .await
+            .json();
+        assert_eq!(
+            paths(&old),
+            [
+                "/Marketing/Plans",
+                "/Marketing/Plans/Q3",
+                "/Marketing/Plans/Q3/plan.md"
+            ]
+        );
+        assert_eq!(old["removed"], json!([]));
+    }
+    let new = app
+        .get(&format!("/v1/tree?since={between}"), &new_viewer)
+        .await
+        .json();
+    assert_eq!(new["nodes"], json!([]));
+    assert_eq!(removed(&new), moved_ids);
 }
 
 #[tokio::test]

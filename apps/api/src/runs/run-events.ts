@@ -15,6 +15,8 @@ export const RUN_EVENTS_LIVE_CHANNEL = 'otterflo:run-events:live';
  * that worker can run it. A coding agent is enabled while one of its entries is current.
  */
 export const AGENTS_AVAILABLE_KEY = 'otterflo:agents:available';
+/** In that hash, `sandbox:<provider>|<worker>` says the worker can start sandboxes (`sandbox:docker`). */
+export const SANDBOX_REPORT_PREFIX = 'sandbox:';
 /** Redis pub/sub: decisions on approvals the MCP server holds a tool call for. */
 export const MCP_APPROVALS_CHANNEL = 'otterflo:mcp-approvals';
 

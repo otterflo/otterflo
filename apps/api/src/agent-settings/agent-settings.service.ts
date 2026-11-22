@@ -3,7 +3,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import type { Actor } from '../auth/actor.js';
 import { invalid } from '../common/errors.js';
+import { SMALL_MODELS, type ModelProviderKind } from '../model-providers/model-catalog.js';
 import { ModelProvidersService } from '../model-providers/model-providers.service.js';
+import { turnedOffMessage } from '../runs/agents-catalog.js';
 import { DEFAULT_BUDGET, MAX_RUN_MODE, type RunBudget, type RunMode, type RunModel } from '../runs/run-types.js';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service.js';
 import { AgentAvailabilityService } from './agent-availability.service.js';
@@ -16,9 +18,23 @@ export interface ResolvedAgentSettings {
   defaultBudget: RunBudget;
   /** The highest mode a run may start in. */
   maxRunMode: RunMode;
+  /** The fast model the workspace picked, or null for each provider's small model. */
+  fastModel: RunModel | null;
+  /** Agents the workspace turned off, by id. */
+  disabledAgents: string[];
 }
 
-/** A workspace's agent defaults: which agent answers in chats, the model, the budget and the highest run mode. */
+/**
+ * The model for a run's small, quick calls: the workspace's fast model when it is on the run's
+ * provider (the run's key serves both), else the provider's small model, else the run's model.
+ */
+export function fastModelFor(run: RunModel, chosen: RunModel | null): RunModel {
+  if (chosen && chosen.provider === run.provider) return { provider: chosen.provider, id: chosen.id };
+  const small = SMALL_MODELS[run.provider as ModelProviderKind];
+  return { provider: run.provider, id: small ?? run.id };
+}
+
+/** A workspace's agent defaults: which agent answers in chats, the models, the budget, the highest run mode and the agents turned off. */
 @Injectable()
 export class AgentSettingsService {
   constructor(
@@ -35,14 +51,17 @@ export class AgentSettingsService {
 
   async update(actor: Actor, workspaceId: string, input: UpdateAgentSettingsDto): Promise<AgentSettingsDto> {
     await this.access.requireAdmin(actor, workspaceId, "change the workspace's agent settings");
+    const current = (await this.settings.findOneBy({ workspaceId })) ?? this.settings.create({ workspaceId, disabledAgents: [] });
     if (input.defaultAgent) {
       const agent = await this.availability.find(input.defaultAgent);
       if (!agent) throw invalid(`There is no agent "${input.defaultAgent}".`);
-      if (!agent.enabled) throw invalid(`${agent.name} isn't available on this server yet.`);
+      if (agent.kind === 'mcp') throw invalid(`${agent.name} works over MCP, so it can't answer in chats. Assign tasks to it instead.`);
+      if (!agent.available) throw invalid(`${agent.name} isn't available on this server yet.`);
+      if ((current.disabledAgents ?? []).includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
     }
-    const current = (await this.settings.findOneBy({ workspaceId })) ?? this.settings.create({ workspaceId });
     if (input.defaultAgent !== undefined) current.defaultAgent = input.defaultAgent;
     if (input.defaultModel !== undefined) current.defaultModel = input.defaultModel ? { provider: input.defaultModel.provider, id: input.defaultModel.id } : null;
+    if (input.fastModel !== undefined) current.fastModel = input.fastModel ? { provider: input.fastModel.provider, id: input.fastModel.id } : null;
     if (input.defaultBudget !== undefined) {
       current.defaultBudget = input.defaultBudget
         ? { maxCostCents: input.defaultBudget.maxCostCents, maxMinutes: input.defaultBudget.maxMinutes }
@@ -61,6 +80,8 @@ export class AgentSettingsService {
       defaultModel: row?.defaultModel ?? (await this.providers.defaultModel(workspaceId)),
       defaultBudget: row?.defaultBudget ?? { ...DEFAULT_BUDGET },
       maxRunMode: row?.maxRunMode ?? MAX_RUN_MODE,
+      fastModel: row?.fastModel ?? null,
+      disabledAgents: row?.disabledAgents ?? [],
     };
   }
 
@@ -70,11 +91,35 @@ export class AgentSettingsService {
     return row?.maxRunMode ?? MAX_RUN_MODE;
   }
 
+  /** The model a run's small, quick calls use (see `fastModelFor`). */
+  async fastModel(workspaceId: string, run: RunModel): Promise<RunModel> {
+    const row = await this.settings.findOne({ where: { workspaceId }, select: { workspaceId: true, fastModel: true } });
+    return fastModelFor(run, row?.fastModel ?? null);
+  }
+
+  /**
+   * Turns an agent on or off for the workspace. The caller checks who may, and that the agent
+   * exists and isn't the built-in one. Returns false when it is the workspace's default agent,
+   * which can't be turned off.
+   */
+  async setDisabled(workspaceId: string, agentId: string, disabled: boolean): Promise<boolean> {
+    const current = (await this.settings.findOneBy({ workspaceId })) ?? this.settings.create({ workspaceId, disabledAgents: [] });
+    if (disabled && current.defaultAgent === agentId) return false;
+    const others = (current.disabledAgents ?? []).filter((id) => id !== agentId);
+    current.disabledAgents = disabled ? [...others, agentId] : others;
+    await this.settings.save(current);
+    return true;
+  }
+
   private async toDto(settings: ResolvedAgentSettings): Promise<AgentSettingsDto> {
     const agents = await this.availability.list();
+    const { disabledAgents: _disabled, ...rest } = settings;
     return {
-      ...settings,
-      agents: agents.map((agent) => ({ id: agent.id, name: agent.name, harness: agent.harness, builtIn: agent.builtIn, enabled: agent.enabled })),
+      ...rest,
+      // Deprecated: the agents a run can use, with `enabled` as this server can run them.
+      agents: agents
+        .filter((agent) => agent.kind !== 'mcp')
+        .map((agent) => ({ id: agent.id, name: agent.name, harness: agent.harness ?? agent.id, builtIn: agent.builtIn, enabled: agent.available })),
     };
   }
 }

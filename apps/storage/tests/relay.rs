@@ -20,7 +20,11 @@ async fn queued_events_are_added_to_the_stream_in_order() {
     let token = app.token();
     let root = app.root("Marketing").await;
     app.upload(&token, root, "plan.md", None, b"# Plan").await;
-    app.folder(&token, root, "Docs").await;
+    let docs = id(&app.folder(&token, root, "Docs").await["id"]);
+    let finance = app.root("Finance").await;
+    let ticket = app.ticket(docs, root, finance, finance);
+    let moved = app.move_node(&token, docs, finance, Some(&ticket)).await;
+    assert_eq!(moved.status, axum::http::StatusCode::OK, "{}", moved.text());
 
     let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:4379".into());
     let mut redis = redis::Client::open(url)
@@ -34,7 +38,7 @@ async fn queued_events_are_added_to_the_stream_in_order() {
         relay::relay_once(&app.db.pool, &mut redis, &stream)
             .await
             .unwrap(),
-        3
+        5
     );
     assert_eq!(
         relay::relay_once(&app.db.pool, &mut redis, &stream)
@@ -55,10 +59,17 @@ async fn queued_events_are_added_to_the_stream_in_order() {
         .map(|entry| serde_json::from_str(&entry.get::<String>("event").unwrap()).unwrap())
         .collect();
     let seqs: Vec<i64> = events.iter().map(|e| e["seq"].as_i64().unwrap()).collect();
-    assert_eq!(seqs, [1, 2, 3]);
+    assert_eq!(seqs, [1, 2, 3, 4, 5]);
     assert_eq!(events[1]["path"], "/Marketing/plan.md");
     assert_eq!(events[1]["mediaType"], "text/markdown");
     assert_eq!(events[1]["workspaceId"], app.workspace_id.to_string());
+    assert_eq!(events[1]["fromRootId"], Value::Null);
+    // The stream keeps the whole move, where the node went included.
+    assert_eq!(events[4]["kind"], "move");
+    assert_eq!(events[4]["rootId"], finance.to_string());
+    assert_eq!(events[4]["fromRootId"], root.to_string());
+    assert_eq!(events[4]["parentId"], finance.to_string());
+    assert_eq!(events[4]["path"], "/Finance/Docs");
 
     let _: () = redis.del(&stream).await.unwrap();
 }

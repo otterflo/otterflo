@@ -18,6 +18,8 @@ import { createTar, readTar, type TarEntryInput } from './tar.js';
 
 /** Label on every sandbox container and network, for finding and cleaning them up. */
 export const SANDBOX_LABEL = 'dev.otterflo.sandbox';
+/** Label on a sandbox's own network, next to the sandbox's labels. */
+export const RUN_NETWORK_LABEL = 'dev.otterflo.sandbox.network';
 export const DEFAULT_EGRESS_NETWORK = 'otterflo-sandbox-egress';
 export const DEFAULT_LIMITS: Required<SandboxLimits> = { cpus: 2, memoryMb: 2048, pids: 512 };
 
@@ -36,18 +38,11 @@ export interface DockerSandboxProviderOptions extends DockerEngineOptions {
   /** The bridge network for `egress` sandboxes. Created when missing, with traffic between containers off. */
   egressNetwork?: string;
   /**
-   * An existing internal network (no route to the internet) where sandboxes reach the Otterflo
-   * MCP endpoint and the model proxy by name. `internal` sandboxes join only this network, and
-   * `egress` sandboxes join it next to the egress network. It is never created here: the
-   * deployment creates it with the services sandboxes may reach.
+   * Gives each sandbox an internal network of its own (no route out), made with the sandbox and
+   * removed with it. `internal` sandboxes join only it; `egress` sandboxes join it next to the
+   * egress network. Without it, `internal` isn't offered.
    */
-  internalNetwork?: string;
-  /**
-   * A network the worker shares with the sandboxes, such as `internalNetwork` when the worker
-   * runs in a container on it. `endpoint` then answers with the sandbox's address on that
-   * network, and no port is published on the Docker host.
-   */
-  endpointNetwork?: string;
+  runNetworks?: RunNetworks;
   /** Extra `/etc/hosts` entries, such as `host.docker.internal:host-gateway` on Linux. */
   extraHosts?: string[];
   /** Where published ports listen on the Docker host. Default 127.0.0.1. */
@@ -70,6 +65,28 @@ export interface DockerSandboxProviderOptions extends DockerEngineOptions {
   init?: boolean;
 }
 
+/** A network per sandbox, and who else is on it. */
+export interface RunNetworks {
+  /**
+   * Containers (by name or id) that join each sandbox's network, with the name the sandbox
+   * reaches them by: the MCP gateway (`mcp.otterflo.internal`) and the worker's model proxy
+   * (`models.otterflo.internal`). Nothing else is on it, so sandboxes can't reach each other.
+   */
+  attach: { container: string; alias: string }[];
+  /**
+   * The container this worker runs in, when it is one of `attach`. The worker then reaches the
+   * sandbox's ports through the network, and none is published on the Docker host.
+   */
+  worker?: string;
+  /** Where each network's /28 subnet comes from. Default `10.213.0.0/16` (4096 networks). */
+  subnets?: string;
+}
+
+export const DEFAULT_RUN_SUBNETS = '10.213.0.0/16';
+/** Each run network is a /28: the bridge, the sandbox and the containers that join it. */
+const RUN_SUBNET_PREFIX = 28;
+const SUBNET_ATTEMPTS = 16;
+
 interface ContainerInspect {
   Id: string;
   Name: string;
@@ -81,11 +98,12 @@ interface ContainerInspect {
 }
 
 /**
- * Sandboxes as Docker containers, one per run, through the Docker Engine API.
+ * Sandboxes as Docker containers, one per run, through the Docker Engine API. With
+ * `runNetworks`, each one also gets a network of its own, removed with it.
  *
  * The worker needs the Docker socket (in development and on a self-hosted install). Access to
- * the socket is root on the Docker host, so run the worker only where that is acceptable, or
- * put a socket proxy in front that allows only containers, exec, archive, networks and images.
+ * the socket is root on the Docker host, so run the worker on a machine set aside for it
+ * (docs/development.md, "The Docker socket").
  */
 export class DockerSandboxProvider implements SandboxProvider {
   readonly kind = 'docker' as const;
@@ -106,71 +124,83 @@ export class DockerSandboxProvider implements SandboxProvider {
     if (network === 'none' && ports.length > 0) {
       throw new SandboxError('no_network', 'A sandbox without a network has no ports to reach. Use network "internal" or "egress".');
     }
-    const internal = this.#options.internalNetwork;
-    if (network === 'internal' && !internal) {
-      throw new SandboxError('no_network', 'There is no internal sandbox network on this server. Set internalNetwork, or use network "egress".');
+    const runNetworks = this.#options.runNetworks;
+    if (network === 'internal' && !runNetworks) {
+      throw new SandboxError('no_network', 'There is no internal sandbox network on this server. Set runNetworks, or use network "egress".');
     }
-    // Ports on an internal network can't be published on the Docker host: the worker shares the network instead.
-    const viaNetwork = this.#options.endpointNetwork;
-    if (network === 'internal' && ports.length > 0 && viaNetwork !== internal) {
-      throw new SandboxError('no_network', `The worker can't reach ports on the internal network. Set endpointNetwork to ${internal}.`);
+    // Ports on a run's network can't be published on the Docker host: the worker joins the network instead.
+    const viaNetwork = network !== 'none' && !!runNetworks?.worker;
+    if (network === 'internal' && ports.length > 0 && !viaNetwork) {
+      throw new SandboxError('no_network', "The worker can't reach ports on the sandbox's network. Set runNetworks.worker to the worker's container.");
     }
     for (const port of ports) {
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new SandboxError('invalid', `${port} is not a port.`);
     }
     const limits = { ...DEFAULT_LIMITS, ...this.#options.limits, ...options.limits };
     const name = `${this.#options.namePrefix ?? 'otterflo-sandbox-'}${randomUUID().slice(0, 13)}`;
+    const labels = { ...options.labels, [SANDBOX_LABEL]: '1' };
 
     await this.#ensureImage(image);
-    if (network !== 'none' && internal) await this.#checkNetwork(internal);
-    const networkName = network === 'egress' ? await this.#ensureEgressNetwork() : network === 'internal' ? (internal as string) : 'none';
+    const egress = network === 'egress' ? await this.#ensureEgressNetwork() : null;
+    // The sandbox's own network, named like the sandbox, with the gateway and the worker on it.
+    const runNetwork = network !== 'none' && runNetworks ? await this.#createRunNetwork(name, labels, runNetworks) : null;
+    const removeRunNetwork = () => (runNetwork ? this.#removeNetwork(runNetwork) : Promise.resolve());
+    const networkName = egress ?? runNetwork ?? 'none';
     // Ports are published only when the worker doesn't share a network with the sandbox.
     const publish = ports.length > 0 && !viaNetwork;
 
     const memory = Math.round(limits.memoryMb * 1024 * 1024);
     const publishAddress = this.#options.publishAddress ?? '127.0.0.1';
-    const created = await this.engine.json<{ Id: string }>('POST', '/containers/create', {
-      query: { name },
-      json: {
-        Image: image,
-        ...(this.#options.command ? { Cmd: this.#options.command } : {}),
-        Env: Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`),
-        Labels: { ...options.labels, [SANDBOX_LABEL]: '1', 'dev.otterflo.sandbox.created': new Date().toISOString() },
-        ExposedPorts: Object.fromEntries(ports.map((port) => [`${port}/tcp`, {}])),
-        HostConfig: {
-          NetworkMode: networkName,
-          PortBindings: publish ? Object.fromEntries(ports.map((port) => [`${port}/tcp`, [{ HostIp: publishAddress, HostPort: '' }]])) : {},
-          ...(this.#options.extraHosts?.length && network !== 'none' ? { ExtraHosts: this.#options.extraHosts } : {}),
-          Memory: memory,
-          MemorySwap: memory,
-          NanoCpus: Math.round(limits.cpus * 1e9),
-          PidsLimit: limits.pids,
-          CapDrop: ['ALL'],
-          SecurityOpt: ['no-new-privileges:true'],
-          ...(this.#options.init ? { Init: true } : {}),
+    let created: { Id: string };
+    try {
+      created = await this.engine.json<{ Id: string }>('POST', '/containers/create', {
+        query: { name },
+        json: {
+          Image: image,
+          ...(this.#options.command ? { Cmd: this.#options.command } : {}),
+          Env: Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`),
+          Labels: { ...labels, 'dev.otterflo.sandbox.created': new Date().toISOString() },
+          ExposedPorts: Object.fromEntries(ports.map((port) => [`${port}/tcp`, {}])),
+          HostConfig: {
+            NetworkMode: networkName,
+            PortBindings: publish ? Object.fromEntries(ports.map((port) => [`${port}/tcp`, [{ HostIp: publishAddress, HostPort: '' }]])) : {},
+            ...(this.#options.extraHosts?.length && network !== 'none' ? { ExtraHosts: this.#options.extraHosts } : {}),
+            Memory: memory,
+            MemorySwap: memory,
+            NanoCpus: Math.round(limits.cpus * 1e9),
+            PidsLimit: limits.pids,
+            CapDrop: ['ALL'],
+            SecurityOpt: ['no-new-privileges:true'],
+            ...(this.#options.init ? { Init: true } : {}),
+          },
         },
-      },
-    });
+      });
+    } catch (error) {
+      await removeRunNetwork().catch(() => undefined);
+      throw error;
+    }
 
     try {
-      // An egress sandbox also joins the internal network, for the MCP endpoint and the model proxy.
-      if (network === 'egress' && internal) {
-        await this.engine.ok('POST', `/networks/${encodeURIComponent(internal)}/connect`, { json: { Container: created.Id } });
+      // An egress sandbox also joins its own network, for the MCP endpoint and the model proxy.
+      if (egress && runNetwork) {
+        await this.engine.ok('POST', `/networks/${encodeURIComponent(runNetwork)}/connect`, { json: { Container: created.Id } });
       }
       await this.engine.ok('POST', `/containers/${created.Id}/start`);
       const inspect = await this.engine.json<ContainerInspect>('GET', `/containers/${created.Id}/json`);
       const sandbox = new DockerSandbox(this.engine, inspect, {
         endpointHost: this.#options.endpointHost ?? '127.0.0.1',
-        ...(viaNetwork ? { endpointNetwork: viaNetwork } : {}),
+        ...(viaNetwork && runNetwork ? { endpointNetwork: runNetwork } : {}),
         maxOutputBytes: this.#options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
         network,
         // Images without a working directory report it as an empty string.
         workdir: options.workdir || inspect.Config.WorkingDir || '/',
+        onStop: removeRunNetwork,
       });
       await sandbox.prepare();
       return sandbox;
     } catch (error) {
       await this.engine.request('DELETE', `/containers/${created.Id}`, { query: { force: true, v: true } }).catch(() => undefined);
+      await removeRunNetwork().catch(() => undefined);
       throw error;
     }
   }
@@ -185,43 +215,99 @@ export class DockerSandboxProvider implements SandboxProvider {
 
   /**
    * Removes sandbox containers older than `olderThanMs`, such as those left by a worker that
-   * stopped mid-run. Returns how many were removed.
+   * stopped mid-run, and their networks. Returns how many sandboxes were removed.
    */
   async removeStale(olderThanMs: number): Promise<number> {
     const cutoff = Date.now() - olderThanMs;
-    return this.#remove({}, (container) => container.Created * 1000 <= cutoff);
+    return this.#remove({}, (created) => created <= cutoff);
   }
 
   /**
    * Removes the sandbox containers that carry all of `labels`, such as every sandbox a worker
-   * started (`dev.otterflo.worker`) or the one of a run (`dev.otterflo.run`). Returns how many.
+   * started (`dev.otterflo.worker`) or the one of a run (`dev.otterflo.run`), and their networks.
+   * Returns how many sandboxes were removed.
    */
   async removeWhere(labels: Record<string, string>): Promise<number> {
     if (Object.keys(labels).length === 0) throw new SandboxError('invalid', 'Name at least one label, so this never removes every sandbox.');
     return this.#remove(labels, () => true);
   }
 
-  async #remove(labels: Record<string, string>, keep: (container: { Id: string; Created: number }) => boolean): Promise<number> {
-    const filters = [`${SANDBOX_LABEL}=1`, ...Object.entries(labels).map(([key, value]) => `${key}=${value}`)];
-    const containers = await this.engine.json<{ Id: string; Created: number }[]>('GET', '/containers/json', {
-      query: { all: true, filters: JSON.stringify({ label: filters }) },
-    });
+  /** `keep` says, from when it was created (ms since the epoch), whether to remove a sandbox or network. */
+  async #remove(labels: Record<string, string>, keep: (createdMs: number) => boolean): Promise<number> {
+    const filters = JSON.stringify({ label: [`${SANDBOX_LABEL}=1`, ...Object.entries(labels).map(([key, value]) => `${key}=${value}`)] });
+    const containers = await this.engine.json<{ Id: string; Created: number }[]>('GET', '/containers/json', { query: { all: true, filters } });
     let removed = 0;
     for (const container of containers) {
-      if (!keep(container)) continue;
+      if (!keep(container.Created * 1000)) continue;
       const response = await this.engine.request('DELETE', `/containers/${container.Id}`, { query: { force: true, v: true } });
       if (response.status < 400 || response.status === 404) removed++;
+    }
+    // Run networks carry the same labels. The egress network has only the sandbox label, so it stays.
+    if (this.#options.runNetworks) {
+      const networks = await this.engine.json<{ Name: string; Created: string; Labels?: Record<string, string> }[]>('GET', '/networks', { query: { filters } });
+      for (const network of networks) {
+        if (network.Labels?.[RUN_NETWORK_LABEL] !== '1' || !keep(Date.parse(network.Created))) continue;
+        await this.#removeNetwork(network.Name).catch(() => undefined);
+      }
     }
     return removed;
   }
 
-  async #checkNetwork(name: string): Promise<void> {
-    const found = await this.engine.request('GET', `/networks/${encodeURIComponent(name)}`);
-    if (found.status === 200) return;
-    if (found.status === 404) {
-      throw new SandboxError('no_network', `The sandbox network ${name} does not exist. Start it with the dev stack (make up), or create it.`);
+  /** Makes a sandbox's own network and attaches the gateway and the worker to it. Returns its name. */
+  async #createRunNetwork(name: string, labels: Record<string, string>, runNetworks: RunNetworks): Promise<string> {
+    const subnets = subnetPool(runNetworks.subnets ?? DEFAULT_RUN_SUBNETS);
+    let created = false;
+    for (let attempt = 0; attempt < SUBNET_ATTEMPTS && !created; attempt++) {
+      const response = await this.engine.request('POST', '/networks/create', {
+        json: {
+          Name: name,
+          Driver: 'bridge',
+          Internal: true,
+          CheckDuplicate: true,
+          IPAM: { Driver: 'default', Config: [{ Subnet: subnets.pick() }] },
+          Labels: { ...labels, [RUN_NETWORK_LABEL]: '1' },
+          Options: { 'com.docker.network.bridge.enable_icc': 'true' },
+        },
+      });
+      if (response.status < 400) created = true;
+      // Another network has that subnet: try another one.
+      else if (!/overlap/i.test(response.body.toString('utf8'))) {
+        throw new SandboxError('docker_error', `Docker could not create the sandbox network ${name}.`, { status: response.status });
+      }
     }
-    throw new SandboxError('docker_error', `Docker could not check the network ${name}.`, { status: found.status });
+    if (!created) throw new SandboxError('no_network', `Docker found no free subnet for the sandbox network in ${runNetworks.subnets ?? DEFAULT_RUN_SUBNETS}.`);
+    try {
+      for (const { container, alias } of runNetworks.attach) {
+        const joined = await this.engine.request('POST', `/networks/${encodeURIComponent(name)}/connect`, {
+          json: { Container: container, EndpointConfig: { Aliases: [alias] } },
+        });
+        if (joined.status >= 400) {
+          const why = joined.status === 404 ? 'it is not running' : `Docker answered ${joined.status}`;
+          throw new SandboxError('no_network', `Could not attach ${container} to the sandbox network (${why}). Sandboxes reach it as ${alias}.`, {
+            status: joined.status,
+          });
+        }
+      }
+    } catch (error) {
+      await this.#removeNetwork(name).catch(() => undefined);
+      throw error;
+    }
+    return name;
+  }
+
+  /** Disconnects whatever is still on a network, then removes it. */
+  async #removeNetwork(name: string): Promise<void> {
+    const found = await this.engine.request('GET', `/networks/${encodeURIComponent(name)}`);
+    if (found.status === 404) return;
+    if (found.status >= 400) throw new SandboxError('docker_error', `Docker could not read the network ${name}.`, { status: found.status });
+    const { Containers } = JSON.parse(found.body.toString('utf8') || '{}') as { Containers?: Record<string, unknown> | null };
+    for (const container of Object.keys(Containers ?? {})) {
+      await this.engine.request('POST', `/networks/${encodeURIComponent(name)}/disconnect`, { json: { Container: container, Force: true } });
+    }
+    const deleted = await this.engine.request('DELETE', `/networks/${encodeURIComponent(name)}`);
+    if (deleted.status >= 400 && deleted.status !== 404) {
+      throw new SandboxError('docker_error', `Docker could not remove the network ${name}.`, { status: deleted.status });
+    }
   }
 
   async #ensureImage(image: string): Promise<void> {
@@ -272,13 +358,22 @@ export class DockerSandbox implements Sandbox {
   readonly #endpointNetwork: string | undefined;
   readonly #maxOutputBytes: number;
   readonly #network: SandboxNetwork;
+  readonly #onStop: (() => Promise<void>) | undefined;
   #owner = { uid: 0, gid: 0 };
   #stopped = false;
 
   constructor(
     engine: DockerEngine,
     inspect: ContainerInspect,
-    options: { endpointHost: string; endpointNetwork?: string; maxOutputBytes: number; network: SandboxNetwork; workdir: string },
+    options: {
+      endpointHost: string;
+      endpointNetwork?: string;
+      maxOutputBytes: number;
+      network: SandboxNetwork;
+      workdir: string;
+      /** After the container is gone: removes the sandbox's own network. */
+      onStop?: () => Promise<void>;
+    },
   ) {
     this.#engine = engine;
     this.#inspect = inspect;
@@ -289,6 +384,7 @@ export class DockerSandbox implements Sandbox {
     this.#endpointNetwork = options.endpointNetwork;
     this.#maxOutputBytes = options.maxOutputBytes;
     this.#network = options.network;
+    this.#onStop = options.onStop;
   }
 
   /** Learns the sandbox user's ids and makes sure the workdir exists. */
@@ -479,6 +575,7 @@ export class DockerSandbox implements Sandbox {
       this.#stopped = false;
       throw new SandboxError('docker_error', `Docker could not remove the sandbox ${this.name}.`, { status: response.status });
     }
+    await this.#onStop?.();
   }
 
   #resolve(path: string): string {
@@ -528,4 +625,24 @@ function* batches(entries: TarEntryInput[], maxBytes: number): Generator<TarEntr
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Random /28 subnets inside an IPv4 range such as `10.213.0.0/16`. */
+export function subnetPool(cidr: string): { pick(): string } {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(cidr.trim());
+  const octets = match ? match.slice(1, 5).map(Number) : [];
+  const prefix = match ? Number(match[5]) : NaN;
+  if (!match || octets.some((octet) => octet > 255) || !(prefix >= 8 && prefix <= RUN_SUBNET_PREFIX)) {
+    throw new SandboxError('invalid', `${cidr} is not an IPv4 range of /8 to /${RUN_SUBNET_PREFIX}, such as ${DEFAULT_RUN_SUBNETS}.`);
+  }
+  const base = ((octets[0]! << 24) | (octets[1]! << 16) | (octets[2]! << 8) | octets[3]!) >>> 0;
+  const start = (base & (~0 << (32 - prefix))) >>> 0;
+  const blocks = 2 ** (RUN_SUBNET_PREFIX - prefix);
+  const size = 2 ** (32 - RUN_SUBNET_PREFIX);
+  return {
+    pick() {
+      const address = (start + Math.floor(Math.random() * blocks) * size) >>> 0;
+      return `${address >>> 24}.${(address >>> 16) & 255}.${(address >>> 8) & 255}.${address & 255}/${RUN_SUBNET_PREFIX}`;
+    },
+  };
 }

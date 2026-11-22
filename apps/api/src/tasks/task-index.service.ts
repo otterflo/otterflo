@@ -129,6 +129,8 @@ export interface TaskQuery {
   q?: string;
   /** Only files that have an ID. */
   withId?: boolean;
+  /** Only tasks without an agent run going on them (queued, running or waiting for approval). */
+  idle?: boolean;
   /** "board" (default): by column, then rank. "next": what an agent should pick up first. */
   order?: 'board' | 'next';
   limit?: number;
@@ -504,6 +506,7 @@ export class TaskIndexService {
     else if (query.assignee) add('t.assignee = $1', query.assignee);
     if (query.startedBy) add('t.started_by = $1', query.startedBy);
     if (query.withId) add('t.task_id IS NOT NULL');
+    if (query.idle) add('ar.id IS NULL');
     if (query.q?.trim()) {
       add(
         `(t.task_id ILIKE $1 OR t.title ILIKE $1 OR t.description ILIKE $1)`,

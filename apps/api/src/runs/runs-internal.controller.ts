@@ -6,7 +6,7 @@ import { Public } from '../auth/actor.js';
 import { InjectEnv } from '../config/config.module.js';
 import type { Env } from '../config/env.js';
 import { AppError, unauthorized } from '../common/errors.js';
-import { type RunContext, RunsService } from './runs.service.js';
+import { type ExpiredApproval, type RunContext, RunsService } from './runs.service.js';
 
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
@@ -42,6 +42,14 @@ export class RunsInternalController {
   storageToken(@Req() req: Request, @Param('runId') runId: string): Promise<{ token: string; expiresAt: Date }> {
     this.checkServiceToken(req);
     return this.runs.storageToken(runId);
+  }
+
+  /** A coding agent's approval nobody answered in time: it expires, unless the person just decided. */
+  @Post(':runId/approvals/:approvalId/expire')
+  @HttpCode(200)
+  expireApproval(@Req() req: Request, @Param('runId') runId: string, @Param('approvalId') approvalId: string): Promise<ExpiredApproval> {
+    this.checkServiceToken(req);
+    return this.runs.expireApproval(runId, approvalId);
   }
 
   private checkServiceToken(req: Request): void {

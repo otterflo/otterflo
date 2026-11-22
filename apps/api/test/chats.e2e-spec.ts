@@ -24,6 +24,7 @@ describe('chats and messages (e2e)', () => {
       agentId: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
+      activeRun: null,
     });
     const titled = await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({ title: 'Launch plan' }).expect(201);
     expect(titled.body.title).toBe('Launch plan');

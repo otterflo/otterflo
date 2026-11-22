@@ -79,7 +79,8 @@ describe('workspaces and teams (e2e)', () => {
 
     const teams = await agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200);
     expect(teams.body).toEqual([
-      { id: expect.any(String), name: 'General', key: 'GEN', color: 'indigo', rootId: roots[0]!.id, isGeneral: true, memberCount: 1, isMember: true },
+      // General starts saffron, with the house.
+      { id: expect.any(String), name: 'General', key: 'GEN', color: 'saffron', icon: 'home', rootId: roots[0]!.id, isGeneral: true, memberCount: 1, isMember: true },
     ]);
 
     const members = await agent.get(`/v1/workspaces/${workspaceId}/members`).expect(200);
@@ -123,6 +124,7 @@ describe('workspaces and teams (e2e)', () => {
       name: 'Marketing',
       key: 'MKT',
       color: 'violet',
+      icon: 'megaphone',
       rootId: expect.any(String),
       isGeneral: false,
       memberCount: 1,
@@ -172,6 +174,32 @@ describe('workspaces and teams (e2e)', () => {
     const stranger = await t.signUp('Alex Kim');
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams/${team.id}/members`).send({ userId: stranger.userId }).expect(404);
     await stranger.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(404);
+  });
+
+  it('gives teams an icon from their name, or the one picked', async () => {
+    const owner = await t.signUp('Priya Shah');
+    const { id: workspaceId } = await t.createWorkspace(owner.agent);
+    const teams = `/v1/workspaces/${workspaceId}/teams`;
+    // The sample teams' icons.
+    for (const [name, icon] of [
+      ['Marketing', 'megaphone'],
+      ['Sales', 'chart'],
+      ['Development', 'code'],
+      ['Customer data', 'data'],
+      ['Customer success', 'support'],
+      ['Book club', 'people'],
+    ]) {
+      expect((await owner.agent.post(teams).send({ name, color: 'red' }).expect(201)).body.icon).toBe(icon);
+    }
+    const picked = await owner.agent.post(teams).send({ name: 'Studio', color: 'violet', icon: 'design' }).expect(201);
+    expect(picked.body.icon).toBe('design');
+    const changed = await owner.agent.patch(`${teams}/${picked.body.id}`).send({ icon: 'money' }).expect(200);
+    expect(changed.body).toMatchObject({ name: 'Studio', color: 'violet', icon: 'money' });
+    await owner.agent.patch(`${teams}/${picked.body.id}`).send({ icon: 'rocket-ship' }).expect(400);
+    await owner.agent.post(teams).send({ name: 'Ops', color: 'red', icon: 'nope' }).expect(400);
+    // General can change its icon and colour like any team.
+    const general = (await owner.agent.get(teams).expect(200)).body.find((team: { isGeneral: boolean }) => team.isGeneral);
+    expect((await owner.agent.patch(`${teams}/${general.id}`).send({ icon: 'briefcase', color: 'indigo' }).expect(200)).body).toMatchObject({ icon: 'briefcase', color: 'indigo' });
   });
 
   it('answers 503 storage_unavailable when the storage service is down', async () => {

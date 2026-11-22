@@ -125,6 +125,26 @@ export class ModelProvidersService {
   }
 
   /**
+   * The models runs can pick in the workspace: every model of the providers it added, or the
+   * default model alone when it added none (the worker's development key serves it).
+   */
+  async models(workspaceId: string): Promise<RunModel[]> {
+    const rows = await this.rows(workspaceId);
+    if (!rows.length) return [await this.defaultModel(workspaceId, rows)];
+    const seen = new Set<string>();
+    const models: RunModel[] = [];
+    for (const row of rows) {
+      for (const id of modelsOf(row)) {
+        const key = `${row.provider}/${id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        models.push({ provider: row.provider, id });
+      }
+    }
+    return models;
+  }
+
+  /**
    * The key and address for a run's model. Without a matching provider, both are null and the
    * worker uses its development key, if it has one.
    */

@@ -1,5 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { RunContext } from './protocol.js';
+import type { Decision, RunContext } from './protocol.js';
+
+/** `POST /internal/runs/:runId/approvals/:approvalId/expire`. */
+export interface ExpiredApproval {
+  status: 'expired' | 'allowed' | 'denied';
+  decision: Decision | null;
+  message: string | null;
+  expired: number;
+}
 
 /** The API answered with an error. `status` 0 means it could not be reached. */
 export class ApiError extends Error {
@@ -49,6 +57,14 @@ export class ApiClient {
         await sleep(500 * 2 ** (attempt - 1));
       }
     }
+  }
+
+  /**
+   * Expires a coding agent's approval nobody answered in time. When the person decided at the
+   * last moment, their decision comes back instead. `expired` counts the run's expired approvals.
+   */
+  async expireApproval(runId: string, approvalId: string): Promise<ExpiredApproval> {
+    return this.call<ExpiredApproval>('POST', `/internal/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}/expire`);
   }
 
   private fetchContext(runId: string): Promise<RunContext> {

@@ -222,6 +222,63 @@ describe('coding agents in the worker (fake harness)', () => {
     expect(model.calls).toHaveLength(1);
   });
 
+  it("expires an approval nobody answered in time, and tells the agent to carry on", async () => {
+    await startWorker();
+    let answer: Awaited<ReturnType<HarnessCallbacks['requestApproval']>> | undefined;
+    const runId = await queueRun(
+      async (_run, callbacks) => {
+        answer = await callbacks.requestApproval({ tool: 'shell', title: 'Run npm test', details: 'It runs in the sandbox.', input: { command: 'npm test' } });
+        return { status: 'finished', summary: 'Went on without the tests.', usage: EMPTY, changedFiles: [] };
+      },
+      { approvalTimeoutSeconds: 1 },
+    );
+    const { data } = await waitFor(runId, 'approval.requested');
+    // The card says when it expires.
+    expect(Date.parse(data.approval.expiresAt) - Date.parse(data.approval.createdAt)).toBeGreaterThanOrEqual(999);
+    await waitFor(runId, 'run.finished');
+    expect(answer).toEqual({
+      decision: 'deny',
+      expired: true,
+      message: "Nobody answered the approval for shell within 1 second, so it did not run. Don't wait for it: carry on without it, or say what you need in your last message.",
+    });
+    expect(api.expired).toContain(data.approval.id);
+  });
+
+  it("gives each run's sandbox the internet only when its webfetch rule is Allowed and the server allows it", async () => {
+    const quick = async () => ({ status: 'finished' as const, summary: 'Done.', usage: EMPTY, changedFiles: [] });
+    await startWorker({ SANDBOX_EGRESS: 'true' });
+    const open = await queueRun(quick, { rules: { webfetch: 'allowed', '*': 'ask' } });
+    const closed = await queueRun(quick, { rules: { webfetch: 'ask', '*': 'ask' } });
+    await waitFor(open, 'run.finished');
+    await waitFor(closed, 'run.finished');
+    expect(seen.get(open)!.network).toBe('egress');
+    expect(seen.get(closed)!.network).toBe('internal');
+    await stopWorker(workers[0]!);
+    // Without SANDBOX_EGRESS, no sandbox gets the internet.
+    await startWorker();
+    const ceiling = await queueRun(quick, { rules: { webfetch: 'allowed', '*': 'ask' } });
+    await waitFor(ceiling, 'run.finished');
+    expect(seen.get(ceiling)!.network).toBe('internal');
+  });
+
+  it("sends the agent's small-model calls to the fast model, and prices each call by its model", async () => {
+    await startWorker();
+    const runId = await queueRun(
+      async (run) => {
+        expect((await callModel(run, { model: run.model.fastId, messages: [] })).status).toBe(200);
+        expect((await callModel(run, { model: 'something-else', messages: [] })).status).toBe(200);
+        return { status: 'finished', summary: 'Done.', usage: EMPTY, changedFiles: [] };
+      },
+      { fastModel: { provider: 'openai', id: 'gpt-6-luna' } },
+    );
+    const finished = await waitFor(runId, 'run.finished');
+    expect(seen.get(runId)!.model.fastId).toBe('gpt-6-luna');
+    expect(model.calls.map((call) => call.body.model)).toEqual(['gpt-6-luna', 'gpt-6.2-sol']);
+    // 0.015 cents for gpt-6-luna and 0.3 for gpt-6.2-sol; both at sol's price would be 0.6.
+    expect(finished.data.usage.costCents).toBeGreaterThan(0.3);
+    expect(finished.data.usage.costCents).toBeLessThan(0.33);
+  });
+
   it('stops a coding agent when asked, also while it waits for an approval', async () => {
     await startWorker();
     const runId = await queueRun(async (_run, callbacks) => {

@@ -11,7 +11,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::auth::{Access, Action, Grants};
+use crate::auth::{Access, Action, Grants, MoveTicket, TokenError};
 use crate::db::{self, FileState, NewNode, NewVersion, NodeRow, Stamp, VersionRow};
 use crate::error::{ApiError, ApiResult};
 use crate::model::{self, Author, ChangeKind, CommitResult, Event, Node, NodeKind};
@@ -421,18 +421,65 @@ fn check_roots(node: &NodeRow, roots: Roots, what: &str) -> ApiResult<()> {
     }
 }
 
-/// Renames a node and/or moves it to another folder in the same share root.
+/// Why a move ticket doesn't allow moving `node` into `parent`, if it doesn't: it must name
+/// both, and both their roots as they are now, for this caller.
+fn ticket_mismatch(
+    ticket: &MoveTicket,
+    caller: &Caller<'_>,
+    node: &NodeRow,
+    parent: &NodeRow,
+) -> Option<&'static str> {
+    [
+        (
+            ticket.workspace_id == caller.workspace_id,
+            "The move ticket is for another workspace",
+        ),
+        (
+            ticket.user_id == caller.author.user_id,
+            "The move ticket is for another person",
+        ),
+        (
+            ticket.node_id == node.id,
+            "The move ticket is for another node",
+        ),
+        (
+            ticket.to == parent.id,
+            "The move ticket is for another folder",
+        ),
+        (
+            ticket.from_root == node.root_id,
+            "The node is no longer in the team folder the move ticket names",
+        ),
+        (
+            ticket.to_root == parent.root_id,
+            "The folder is no longer in the team folder the move ticket names",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(matches, why)| (!matches).then_some(why))
+}
+
+/// Renames a node and/or moves it to another folder. A move into another share root needs
+/// `write` on both roots and a move ticket for it (`contracts/access-token.md`); everything in
+/// the node moves with it.
 pub async fn rename(
     state: &AppState,
     caller: &Caller<'_>,
     node_id: Uuid,
     name: Option<&str>,
     parent_id: Option<Uuid>,
+    move_ticket: Option<&str>,
     roots: Roots,
 ) -> ApiResult<Written> {
     if let Some(name) = name {
         names::validate(name)?;
     }
+    // Checked before the transaction, so fetching unknown keys doesn't hold up the workspace's
+    // writes. Only a move into another root looks at the result.
+    let ticket = match move_ticket {
+        Some(ticket) => Some(state.tokens.verify_ticket(ticket).await),
+        None => None,
+    };
     let mut change = Change::begin(state, caller.workspace_id).await?;
     let node = node_for(&mut change.tx, caller, node_id, Action::Write).await?;
     check_roots(&node, roots, "renamed")?;
@@ -448,7 +495,13 @@ pub async fn rename(
                 .ok_or_else(|| ApiError::not_found("Parent folder not found"))?;
             caller.authorize(&parent, Action::List)?;
             if parent.root_id != node.root_id {
-                return Err(ApiError::cross_root_move());
+                caller.authorize(&parent, Action::Write)?;
+                let ticket = ticket
+                    .ok_or_else(ApiError::cross_root_move)?
+                    .map_err(TokenError::into_ticket_error)?;
+                if let Some(why) = ticket_mismatch(&ticket, caller, &node, &parent) {
+                    return Err(ApiError::invalid_move_ticket(why));
+                }
             }
             if !parent.is_folder() {
                 return Err(ApiError::invalid("You can only move into a folder"));
@@ -482,6 +535,13 @@ pub async fn rename(
     if clash.is_some_and(|other| other.id != node.id) {
         return Err(ApiError::name_taken(&new_name));
     }
+    let left_root = match &moved_to {
+        Some(parent) if parent.root_id != node.root_id => {
+            db::set_subtree_root(&mut change.tx, node.id, parent.root_id, change.seq).await?;
+            Some(node.root_id)
+        }
+        _ => None,
+    };
     let stamp = change.stamp(caller.author);
     let node = db::rename_node(&mut change.tx, node.id, new_parent, &new_name, &key, stamp).await?;
     let path = db::path_of(&mut change.tx, node.id).await?;
@@ -490,7 +550,8 @@ pub async fn rename(
     } else {
         ChangeKind::Rename
     };
-    let event = change.event(&node, kind, &path, caller.author);
+    let mut event = change.event(&node, kind, &path, caller.author);
+    event.from_root_id = left_root;
     change.commit(state, &event).await?;
     Ok(Written {
         node,

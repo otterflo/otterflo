@@ -210,8 +210,8 @@ export class MockStorage {
     return access;
   }
 
-  private async verify(token: string): Promise<Record<string, unknown>> {
-    const options = { issuer: 'otterflo-api', audience: 'otterflo-storage', leeway: 30 };
+  private async verify(token: string, audience = 'otterflo-storage'): Promise<Record<string, unknown>> {
+    const options = { issuer: 'otterflo-api', audience, leeway: 30 };
     try {
       return verifyJwt(token, this.jwks, options);
     } catch (error) {
@@ -350,7 +350,27 @@ export class MockStorage {
     return [200, { node: this.view(node), version: versionView(version) }];
   }
 
-  /** Rename, or move within the same share root. Share roots are renamed through the internal API. */
+  /** A move into another share root needs write there and a move ticket for exactly this move (contracts/access-token.md). */
+  private async checkMoveTicket(access: Access, node: MockNode, parent: MockNode, ticket: unknown): Promise<void> {
+    this.require(access, parent, 'write');
+    if (typeof ticket !== 'string' || !ticket) throw new HttpError(403, 'cross_root_move', 'Moving to another team folder needs a move ticket');
+    let claims: Record<string, unknown>;
+    try {
+      claims = await this.verify(ticket, 'otterflo-storage:move');
+    } catch (error) {
+      throw new HttpError(403, 'invalid_move_ticket', `The move ticket is not valid: ${(error as Error).message}`);
+    }
+    const matches =
+      claims.ws === access.workspaceId &&
+      claims.sub === access.author.userId &&
+      claims.node === node.id &&
+      claims.to === parent.id &&
+      claims.fromRoot === node.rootId &&
+      claims.toRoot === parent.rootId;
+    if (!matches) throw new HttpError(403, 'invalid_move_ticket', 'The move ticket is for another move');
+  }
+
+  /** Rename, or move within the same share root (or into another one, with a move ticket). Share roots are renamed through the internal API. */
   private async updateNode(access: Access, node: MockNode, body: Record<string, unknown>): Promise<RouteResult> {
     this.require(access, node, 'write');
     if (node.parentId === null) throw new HttpError(403, 'forbidden', 'Team folders are renamed through the product API');
@@ -360,7 +380,7 @@ export class MockStorage {
     const moving = typeof body.parentId === 'string' && body.parentId !== node.parentId;
     if (moving) {
       parent = this.node(access, String(body.parentId), 'list');
-      if (parent.rootId !== node.rootId) throw new HttpError(403, 'cross_root_move', 'Moving to another team folder is not supported yet');
+      if (parent.rootId !== node.rootId) await this.checkMoveTicket(access, node, parent, body.moveTicket);
       if (parent.kind !== 'folder') throw new HttpError(400, 'invalid', 'You can only move into a folder');
       for (let n: MockNode | undefined = parent; n; n = n.parentId ? this.nodes.get(n.parentId) : undefined) {
         if (n.id === node.id) throw new HttpError(400, 'invalid', "A folder can't move into itself");
@@ -375,6 +395,11 @@ export class MockStorage {
     node.parentId = parent.id;
     node.updatedAt = now();
     node.updatedBy = access.author;
+    if (parent.rootId !== node.rootId) {
+      // Everything inside moves to the new root too.
+      const inside = (id: string): MockNode[] => [...this.nodes.values()].filter((n) => n.parentId === id).flatMap((n) => [n, ...inside(n.id)]);
+      for (const moved of [node, ...inside(node.id)]) moved.rootId = parent.rootId;
+    }
     await this.emit(node, moving ? 'move' : 'rename', access.author);
     return [200, this.view(node)];
   }

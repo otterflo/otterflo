@@ -29,6 +29,7 @@ pub const DEFAULT_DATABASE_URL: &str = "postgres://otterflo:otterflo@localhost:4
 pub const SERVICE_TOKEN: &str = "test-service-token";
 pub const ISSUER: &str = "otterflo-api";
 pub const AUDIENCE: &str = "otterflo-storage";
+pub const MOVE_AUDIENCE: &str = "otterflo-storage:move";
 
 /// Test databases alive at once, to stay well inside Postgres' connection limit.
 static SLOTS: Semaphore = Semaphore::const_new(6);
@@ -194,6 +195,50 @@ impl TestApp {
         });
         spec.roots = [("*".to_string(), all_actions())].into();
         self.signer.mint(&spec).unwrap()
+    }
+
+    /// The claims of a move ticket as the product API issues it to the person of
+    /// [`TestApp::spec`]: move `node` (in `from_root`) into the folder `to` (in `to_root`).
+    /// Change a claim and sign with `app.signer.sign(&claims)`.
+    pub fn ticket_claims(&self, node: Uuid, from_root: Uuid, to: Uuid, to_root: Uuid) -> Value {
+        let spec = self.spec();
+        let now = jsonwebtoken::get_current_timestamp();
+        json!({
+            "iss": spec.issuer,
+            "aud": MOVE_AUDIENCE,
+            "sub": spec.user_id,
+            "ws": self.workspace_id,
+            "node": node,
+            "fromRoot": from_root,
+            "to": to,
+            "toRoot": to_root,
+            "iat": now,
+            "exp": now + 120,
+            "jti": Uuid::new_v4(),
+        })
+    }
+
+    /// A signed move ticket (see [`TestApp::ticket_claims`]).
+    pub fn ticket(&self, node: Uuid, from_root: Uuid, to: Uuid, to_root: Uuid) -> String {
+        self.signer
+            .sign(&self.ticket_claims(node, from_root, to, to_root))
+            .unwrap()
+    }
+
+    /// `PATCH /v1/nodes/{node}` moving it into `parent`, with a move ticket when given.
+    pub async fn move_node(
+        &self,
+        token: &str,
+        node: Uuid,
+        parent: Uuid,
+        ticket: Option<&str>,
+    ) -> TestResponse {
+        let mut body = json!({ "parentId": parent });
+        if let Some(ticket) = ticket {
+            body["moveTicket"] = json!(ticket);
+        }
+        self.json(Method::PATCH, &format!("/v1/nodes/{node}"), token, body)
+            .await
     }
 
     pub async fn send(

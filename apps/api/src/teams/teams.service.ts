@@ -9,6 +9,7 @@ import { StorageInternalClient } from '../storage/storage-internal.client.js';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service.js';
 import { TeamMember } from './entities/team-member.entity.js';
 import { Team } from './entities/team.entity.js';
+import { defaultTeamIcon } from './team-icons.js';
 import { deriveTeamKey } from './team-key.js';
 import type { CreateTeamDto, TeamDto, UpdateTeamDto } from './teams.dto.js';
 
@@ -17,6 +18,7 @@ interface TeamRow {
   name: string;
   key: string;
   color: TeamDto['color'];
+  icon: TeamDto['icon'];
   root_id: string;
   is_general: boolean;
   member_count: string;
@@ -79,6 +81,7 @@ export class TeamsService {
             name: input.name,
             key,
             color: input.color,
+            icon: input.icon ?? defaultTeamIcon(input.name),
             rootId,
             isGeneral: false,
             workspaceId,
@@ -101,7 +104,7 @@ export class TeamsService {
     return this.view(workspaceId, teamId, actor.userId);
   }
 
-  /** Renames (its folder too), recolours or re-keys a team. */
+  /** Renames (its folder too), recolours, re-icons or re-keys a team. */
   async update(actor: Actor, workspaceId: string, teamId: string, input: UpdateTeamDto): Promise<TeamDto> {
     await this.access.requireAdmin(actor, workspaceId, 'change teams');
     const team = await this.find(workspaceId, teamId);
@@ -120,6 +123,7 @@ export class TeamsService {
           ...(rename ? { name: input.name } : {}),
           ...(rekey ? { key: input.key } : {}),
           ...(input.color ? { color: input.color } : {}),
+          ...(input.icon ? { icon: input.icon } : {}),
           updatedAt: new Date(),
         },
       );
@@ -251,7 +255,7 @@ export class TeamsService {
   /** Teams as the caller sees them: General first, then by name. */
   private async views(workspaceId: string, userId: string, teamId?: string): Promise<TeamDto[]> {
     const rows: TeamRow[] = await this.dataSource.query(
-      `SELECT t.id, t.name, t.key, t.color, t.root_id, t.is_general,
+      `SELECT t.id, t.name, t.key, t.color, t.icon, t.root_id, t.is_general,
          CASE WHEN t.is_general
            THEN (SELECT count(*) FROM workspace_members m WHERE m.workspace_id = t.workspace_id)
            ELSE (SELECT count(*) FROM team_members tm
@@ -269,6 +273,7 @@ export class TeamsService {
       name: row.name,
       key: row.key,
       color: row.color,
+      icon: row.icon,
       rootId: row.root_id,
       isGeneral: row.is_general,
       memberCount: Number(row.member_count),

@@ -98,8 +98,11 @@ The agent worker runs agent runs (`contracts/agent-runs.md`). In Docker it runs 
 | `LOG_LEVEL` | `info` | `info` |
 | `SANDBOX_PROVIDER` | `docker` | unset (`none`: no coding agents) |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` (mounted) | unset (the usual socket) |
-| `SANDBOX_NETWORK` | `otterflo-sandbox` | unset |
-| `SANDBOX_EGRESS` | `${SANDBOX_EGRESS:-false}` | unset (`false`) |
+| `SANDBOX_NETWORK` | `per-run`: a network for each sandbox | unset (sandboxes use the egress network) |
+| `SANDBOX_MCP_GATEWAY` | `otterflo-mcp-gateway-1`: the gateway's container, attached to each sandbox's network | unset |
+| `SANDBOX_WORKER_CONTAINER` | unset (this container: its host name) | unset |
+| `SANDBOX_SUBNETS` | unset (`10.213.0.0/16`): where each sandbox network's /28 comes from | unset |
+| `SANDBOX_EGRESS` | `${SANDBOX_EGRESS:-false}`: the most a sandbox may reach | unset (`false`) |
 | `SANDBOX_EGRESS_NETWORK` | unset (`otterflo-sandbox-egress`) | unset |
 | `SANDBOX_MCP_URL` | `http://mcp.otterflo.internal/mcp` | see "Sandboxes" |
 | `SANDBOX_EXTRA_HOSTS`, `SANDBOX_IMAGES` | unset | unset |
@@ -114,7 +117,7 @@ The agent worker runs agent runs (`contracts/agent-runs.md`). In Docker it runs 
 
 ## Sandboxes
 
-Coding agents (OpenCode, Claude Code, Codex) run in a Docker container per run, made from a sandbox image (`packages/sandbox/docker/Dockerfile`). The worker turns an agent on, and tells the API, only while its image is on the machine and `SANDBOX_PROVIDER=docker`. It checks the images every minute, so building one turns its agent on without a restart.
+Coding agents (OpenCode, Claude Code, Codex) run in a Docker container per run, made from a sandbox image (`packages/sandbox/docker/Dockerfile`). The worker tells the API which agents it can run: those whose image is on the machine, with `SANDBOX_PROVIDER=docker`. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image.
 
 Build the OpenCode image with:
 
@@ -126,22 +129,25 @@ make sandbox-image
 
 ### What a sandbox can reach
 
-Sandboxes join the internal Docker network `otterflo-sandbox`, which has no route out. On it they reach two names, and nothing else:
+Each sandbox gets an internal Docker network of its own (`SANDBOX_NETWORK=per-run`), with no route out. The worker makes it with the sandbox, named like it (`otterflo-sandbox-…`), and removes it with the sandbox. It attaches two containers to it, and on it the sandbox reaches two names and nothing else:
 
 | Name | What answers |
 |---|---|
-| `mcp.otterflo.internal` | The `mcp-gateway` container (nginx, `.docker/mcp-gateway`). It forwards `/mcp` with a run token (`Bearer ofr_…`) to the API, and answers `401` or `404` for anything else |
-| `models.otterflo.internal:4310` | The worker's model proxy. It takes the run's proxy token and calls the model with the workspace's real key |
+| `mcp.otterflo.internal` | The `mcp-gateway` container (nginx, `.docker/mcp-gateway`), attached as the host of `SANDBOX_MCP_URL`. It forwards `/mcp` with a run token (`Bearer ofr_…`) to the API, and answers `401` or `404` for anything else |
+| `models.otterflo.internal:4310` | The worker's model proxy: the worker attaches its own container, as the host of `MODEL_PROXY_URL`. It takes the run's proxy token and calls the model with the workspace's real key |
 
-The API, storage, Postgres, Redis, the host and the internet are out of reach. With `SANDBOX_EGRESS=true` (for example `SANDBOX_EGRESS=true make up`), sandboxes also join `otterflo-sandbox-egress`, a bridge network with the internet and with traffic between its containers off. Egress reaches the open internet, the host's network and cloud metadata addresses too, so keep it off unless runs need it (package installs, web fetches).
+Sandboxes never share a network, so they can't reach each other. The API, storage, Postgres, Redis, the host and the internet are out of reach.
 
-The worker shares `otterflo-sandbox` with the sandboxes: it reaches the agent's server in a sandbox (OpenCode's, on port 4096) at the sandbox's address there, so no port is published on the host. Sandboxes can reach each other on this network; nothing listens in them by default except OpenCode's server, which needs a password made for each run.
+- **Subnets.** Each network is a /28 from `SANDBOX_SUBNETS` (default `10.213.0.0/16`, 4096 networks), not from Docker's address pools, which hold only a few dozen networks. Pick another range if that one is in use on your network.
+- **The worker** reaches the agent's server in a sandbox (OpenCode's, on port 4096) at the sandbox's address on its network, so no port is published on the host.
+- **Internet access follows the run's `webfetch` rule.** With `SANDBOX_EGRESS=true` (for example `SANDBOX_EGRESS=true make up`), a run whose `webfetch` rule is Allowed (or whose mode allows every tool) also joins `otterflo-sandbox-egress`, a bridge network with the internet and with traffic between its containers off. Ask and Off mean no internet: a sandbox can't ask before each connection. `SANDBOX_EGRESS` stays the ceiling: without it, no sandbox gets the internet. Egress reaches the open internet, the host's network and cloud metadata addresses too, so keep it off unless runs need it (package installs, web fetches).
+- **Leftovers.** A worker that starts again removes the sandboxes and networks it left behind, by its label.
 
 No model key and no MCP token for another run ever enters a sandbox. The run's MCP token does: the agent's shell can read it, and the MCP server applies the run's rules to every call made with it.
 
 ### A worker on the host
 
-To run coding agents from `pnpm --filter @otterflo/agents dev` on the host, set `SANDBOX_PROVIDER=docker` and leave `SANDBOX_NETWORK` unset. Sandboxes then use the egress network and reach the host as `host.docker.internal` (Docker Desktop and OrbStack; on Linux add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` and listen on `0.0.0.0`):
+To run coding agents from `pnpm --filter @otterflo/agents dev` on the host, set `SANDBOX_PROVIDER=docker` and leave `SANDBOX_NETWORK` unset. Sandboxes then always use the egress network, whatever the `webfetch` rule, and reach the host as `host.docker.internal` (Docker Desktop and OrbStack; on Linux add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` and listen on `0.0.0.0`). This is for development only:
 
 ```
 SANDBOX_MCP_URL=http://host.docker.internal:4302/mcp
@@ -152,7 +158,9 @@ The worker reaches OpenCode's server through a port published on `127.0.0.1`.
 
 ### The Docker socket
 
-The worker needs the Docker socket to start sandboxes, and the socket is root on the Docker host. In development that is your machine. On a self-hosted server, run the worker on a machine set aside for it. A socket proxy that allows only containers, exec, archives, networks and images narrows the API, but it still lets the worker start any container, so it is not a boundary.
+The worker needs the Docker socket to start sandboxes, and the socket is root on the Docker host: whoever controls the worker controls that machine. In development that is your machine.
+
+**Self-hosting:** run the agent worker, its sandboxes and the MCP gateway on a machine set aside for them, with nothing else on it that matters. Give that machine only what the worker needs: the API's internal address, Redis and Postgres. Don't run the worker on the machine that holds your database or your files. A socket proxy that lets the worker call only the Docker endpoints it uses (containers, exec, archives, networks, images) is future work. Even then it would narrow the API, not make a boundary: the worker could still start any container.
 
 ### Tests with real sandboxes
 
@@ -164,7 +172,7 @@ They are opt-in and never call a model provider: a scripted model (`packages/san
 | `OTTERFLO_SANDBOX_E2E=1 pnpm --filter @otterflo/api test:e2e` | OpenCode on a task through the API, a real worker (a child process) and Docker: approval cards, files saved back, In review. Needs Docker Desktop or OrbStack |
 | `SMOKE_OPENCODE=1 make smoke` | The same against the running stack: the internal network, the MCP gateway and the worker's container. The scripted model runs in the `agents` container |
 
-Each needs the OpenCode image. Their containers are named `otterflo-sandbox-*` and are removed when the run ends.
+Each needs the OpenCode image. Their containers and networks are named `otterflo-sandbox-*` and are removed when the run ends.
 
 ### Private model endpoints
 

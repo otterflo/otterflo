@@ -79,9 +79,10 @@ Added to the six file tools in `contracts/product-api.md`:
 | `get_task` | One task with its description, properties and recent activity |
 | `create_task` | A new task |
 | `update_task` | Status, assignee, priority or a comment |
-| `next_task` | The next task assigned to this agent |
+| `next_task` | The next task assigned to this agent that no agent run is working on |
 
 - In MCP tools, `team` is a team's name or key and `project` a project's name, as they appear in paths. `assignee: "me"` is the calling agent.
+- `next_task` skips tasks an agent run is working on (queued, running or waiting for approval), so an assistant over MCP doesn't pick up a task a coding agent with the same id is on.
 - Tasks with an agent run on them carry `running: "<agent> for <person>"`. `get_task`'s recent activity includes runs.
 - `update_task` also changes the title, description, labels and due date, and takes `baseVersion` like `write_file`.
 - Changes through MCP are recorded as "<agent> for <person>", like file changes.
@@ -119,7 +120,7 @@ Added to the six file tools in `contracts/product-api.md`:
 `POST /v1/tasks/:taskId/runs` hands a task to an agent. Anyone who can change the task can start one, with their own access as the agent's ceiling.
 
 - **Body.**
-  - `agent` is an agent id from the registry (`packages/agent-registry`) that is enabled on this server: `otterflo` always, and a coding agent (`opencode`, `claude-code`, `codex`) while an agent worker can run it (`contracts/agent-runs.md`, "Agent kinds"). An unknown agent, or one that isn't enabled, answers `400` with a message that names it ("<agent> can't run tasks on this server yet"). Assistants that work over MCP aren't started: they are assigned, and pick the task up with `next_task`.
+  - `agent` is an agent id from the registry (`packages/agent-registry`) that this server can start: `otterflo` always, and a verified coding agent (`opencode`, `claude-code`) while an agent worker can run it (`contracts/agent-runs.md`, "Agent kinds"). Codex stays off until it is verified. An unknown agent, or one this server can't start, answers `400` with a message that names it ("<agent> can't run tasks on this server yet"); so does one the workspace turned off ("<agent> is turned off for this workspace…"). Assistants that work over MCP aren't started (`400`): they are assigned, and pick the task up with `next_task`.
   - `model` is `{ provider, id }`; default: the workspace's default model.
   - `where` is where a coding agent runs, its sandbox kind: `docker`, `runner`, `desktop` or `hosted` (default `docker`). The built-in agent runs inside the agent worker, so it takes none (`400`).
   - `budget` is `{ maxCostCents?, maxMinutes? }`, merged over the workspace's default budget.
@@ -130,16 +131,16 @@ Added to the six file tools in `contracts/product-api.md`:
   - If the run can't be queued (Redis is down), the run fails ("The run could not be queued"), the task goes back to the status and assignee it had, and the start answers `503`. A person who changed the task in between keeps their change.
   - The instruction is the task's ID, title and description, the path of its file, and the folder to work in: the project folder, or the team folder for a task without a project. The worker's context has that folder as `folder`; a coding agent works on a copy of it.
   - One run at a time per task: while one is queued, running or waiting for approval, another start answers `409` `{ "error": { "code": "conflict", "message", "runId" } }`. Starts on one task take turns, so two at once can't both win.
-- **End.** When the last event of a task run is stored:
-  - `finished`: the task moves to In review, as the agent for the person, if it is still In progress, and its assignee goes back to the person who started the run (`user:<id>`), so it shows in their My tasks. A person who moved it elsewhere while the run worked keeps it where they put it; a person who assigned it to someone else keeps that assignee. A newer run on the task has the say instead.
-  - `failed` or `stopped`: the status and the assignee stay as they are.
+- **End.** When the last event of a task run is stored, the task's assignee goes back to the person who started the run (`user:<id>`), so it shows in their My tasks, whether the run finished, failed or was stopped. A person who assigned it to someone else while the run worked keeps that assignee. A newer run on the task has the say instead.
+  - `finished`: the task also moves to In review, as the agent for the person, if it is still In progress. A person who moved it elsewhere while the run worked keeps it where they put it.
+  - `failed` or `stopped`: the status stays as it is.
   - In every case the run shows in the task's activity, with its summary, error, changed files and conflicts.
   - The run-ended hook fires at least once; repeating it changes nothing.
 - **Who sees runs.** Anyone who can reach the task's team sees its runs and their events. Owners and admins can also stop them. Only the person a run acts for answers its approvals (`contracts/agent-runs.md`, "Who can see runs").
 
 The runs service connects through these `TasksService` methods:
 
-- `setStatusAs({ workspaceId, taskId, userId, status, agent?, startedBy?, onlyFrom?, assignee?, assigneeIf? })` changes the status as that person, recorded as "<agent> for <person>". `startedBy` (a user id) is saved as `started_by`. With `onlyFrom`, the task changes only while its status is one of those. `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`, only while the assignee is still that.
+- `setStatusAs({ workspaceId, taskId, userId, status?, agent?, startedBy?, onlyFrom?, assignee?, assigneeIf? })` changes the status as that person, recorded as "<agent> for <person>". `startedBy` (a user id) is saved as `started_by`. With `onlyFrom`, the task changes only while its status is one of those. `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`, only while the assignee is still that. Without `status`, only the assignee changes (a failed or stopped run).
 - `listInReviewStartedBy(workspaceId, userId)` lists the tasks in In review whose latest run that person started, for the Inbox.
 - `forRun`, `folderOf` and `canSeeRuns` read a task for a start, the folder for the worker's context (with its share root, for the run's storage token), and whether someone may see a task's runs.
 
@@ -149,3 +150,9 @@ The runs service connects through these `TasksService` methods:
 - A start that can't be queued puts the task back to its status and assignee from before.
 - Coding agents can be started while an agent worker can run them.
 - A start above the workspace's `maxRunMode` answers `403`.
+
+### What changed in the follow-ups (2026-11-22)
+
+- A failed or stopped run gives the task back to the person who started it, as a finished one does; the status stays.
+- `next_task` skips tasks an agent run is working on.
+- Codex can't be started until it is verified; an agent the workspace turned off, or an assistant over MCP, answers `400`.

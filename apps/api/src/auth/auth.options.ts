@@ -7,6 +7,7 @@ import { organization } from 'better-auth/plugins';
 import type { Pool } from 'pg';
 import { type Env, trustedOrigins } from '../config/env.js';
 import { GENERAL_TEAM_COLOR, GENERAL_TEAM_NAME, TEAM_COLORS } from '../teams/team-colors.js';
+import { GENERAL_TEAM_ICON } from '../teams/team-icons.js';
 import { GENERAL_TEAM_KEY } from '../teams/team-key.js';
 import { API_KEY_LENGTH, API_KEY_PREFIX, API_KEY_START_LENGTH } from './api-key-header.js';
 import { CLIENT_IP_HEADER } from './client-ip.js';
@@ -267,6 +268,7 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
                 rootId: job.generalRootId,
                 isGeneral: true,
                 key: GENERAL_TEAM_KEY,
+                icon: GENERAL_TEAM_ICON,
                 updatedAt: new Date(),
               },
             };
@@ -298,6 +300,8 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
               },
               // The prefix of the team's task IDs (GEN-1); see teams/team-key.ts.
               key: { type: 'string', required: false, input: false, fieldName: 'key' },
+              // What the team's square shows; see teams/team-icons.ts.
+              icon: { type: 'string', required: false, defaultValue: GENERAL_TEAM_ICON, input: false, fieldName: 'icon' },
             },
           },
           teamMember: { modelName: AUTH_TABLES.teamMember, fields: columns.teamMember },

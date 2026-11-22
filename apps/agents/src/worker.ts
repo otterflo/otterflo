@@ -328,7 +328,10 @@ export class Worker {
   private async runSegment(ctx: RunContext, state: RunState, mode: SegmentMode): Promise<void> {
     const runId = ctx.run.id;
     const events = new EventSink(this.writer, runId);
-    const segment = new RunSegment(ctx, mode, state, events, { wait: (id, signal) => this.waitForApproval(id, signal) });
+    const segment = new RunSegment(ctx, mode, state, events, {
+      wait: (id, signal) => this.waitForApproval(id, signal),
+      expire: (id) => this.api.expireApproval(runId, id),
+    });
     this.active.set(runId, segment);
     let result: SegmentResult;
     try {

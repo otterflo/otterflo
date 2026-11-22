@@ -72,6 +72,14 @@ export class CreateMessageDto {
   agent?: MessageAgentDto;
 }
 
+export class ChatActiveRunDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ enum: ['queued', 'running', 'waiting_approval'] })
+  status: string;
+}
+
 export class ChatDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -93,6 +101,13 @@ export class ChatDto {
 
   @ApiProperty({ type: String, format: 'date-time', description: 'Moves forward with every message.' })
   updatedAt: Date;
+
+  @ApiProperty({
+    type: ChatActiveRunDto,
+    nullable: true,
+    description: "The chat's run that is still going (queued, running or waiting for an approval), or null.",
+  })
+  activeRun: ChatActiveRunDto | null;
 }
 
 class AgentDto {

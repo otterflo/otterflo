@@ -45,6 +45,9 @@ echo "Otterflo smoke test on port $PORT"
 STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$API/health"); [ "$STATUS" = 200 ] || fail "API health"; ok "API health"
 STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$ST/health"); [ "$STATUS" = 200 ] || fail "storage health"; ok "storage health"
 STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$WEB/"); [ "$STATUS" = 200 ] || fail "web app"; ok "web app serves"
+# The sign-in page asks, before anyone signs in, which other sign-in methods there are.
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$API/v1/auth/providers")
+[ "$STATUS" = 200 ] && [ "$(get 'type(d["google"]).__name__')" = bool ] || fail "auth providers"; ok "auth providers (public): google is $(get 'd["google"]')"
 
 email="smoke-$(date +%s)-$RANDOM@example.com"
 api POST /api/auth/sign-up/email "{\"name\":\"Priya Shah\",\"email\":\"$email\",\"password\":\"correct-horse-battery-staple\"}"
@@ -175,6 +178,16 @@ api GET "/v1/workspaces/$WS/agent-settings"
 [ "$STATUS" = 200 ] && [ "$(get 'd["defaultAgent"]')" = None ] || fail "agent settings"
 ok "agent settings: no default agent, budget $(get 'd["defaultBudget"]["maxCostCents"]') cents and $(get 'd["defaultBudget"]["maxMinutes"]') minutes"
 
+# Every agent the registry knows, with what this server can start and the workspace's switch.
+api GET "/v1/workspaces/$WS/agents"
+[ "$STATUS" = 200 ] || fail "agents list"
+[ "$(get '[(a["kind"], a["available"], a["enabled"], a["logo"]) for a in d if a["id"] == "otterflo"][0]')" = "('builtin', True, True, None)" ] || fail "the built-in agent is listed, available and on"
+[ "$(get '[(a["kind"], a["available"], a["unavailableReason"], a["personalSignIn"]) for a in d if a["id"] == "chatgpt"][0]')" = "('mcp', False, None, True)" ] || fail "ChatGPT is listed as an MCP assistant"
+[ "$(get '[(a["available"], a["unavailableReason"]) for a in d if a["id"] == "codex"][0]')" = "(False, 'unverified')" ] || fail "Codex stays off until it has run a task end to end"
+ok "agents list: $(get 'len(d)') agents ($(get 'sum(a["kind"] == "mcp" for a in d)') over MCP), Codex unverified"
+api PATCH "/v1/workspaces/$WS/agents/otterflo" '{"enabled":false}'
+[ "$STATUS" = 400 ] || fail "the built-in agent can't be turned off"; ok "the built-in agent can't be turned off"
+
 api POST "/v1/workspaces/$WS/chats" '{"title":"Smoke chat"}'
 [ "$STATUS" = 201 ] || fail "create chat"; CHAT=$(get 'd["id"]')
 api POST "/v1/chats/$CHAT/messages" '{"content":"Just a note to self."}'
@@ -230,7 +243,8 @@ api GET "/v1/runs/$TASK_RUN"
 
 api GET "/v1/tasks/$AGENT_TASK?workspaceId=$WS"
 [ "$(get 'd["status"]')" = in_progress ] && [ "$(get 'd["running"]')" = None ] || fail "a failed run leaves the task In progress, with no run on it"
-ok "a failed run leaves $AGENT_TASK In progress, with no run on it"
+[ "$(get 'd["assignee"]["type"]')" = user ] || fail "a failed run gives the task back to the person who started it"
+ok "a failed run leaves $AGENT_TASK In progress with no run on it, assigned back to $(get 'd["assignee"]["name"]')"
 api GET "/v1/tasks/$AGENT_TASK/activity?workspaceId=$WS"
 [ "$STATUS" = 200 ] && [ "$(get "[i['run']['status'] for i in d if i['type'] == 'run' and i['run']['id'] == '$TASK_RUN']")" = "['failed']" ] || fail "the task's activity shows the run"
 ok "the activity shows the run: $(get "' · '.join(i['type'] for i in d)")"
@@ -256,9 +270,9 @@ else
   $compose exec -d -T -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_WRITE=$NOTES" agents node /repo/packages/sandbox/test/fixtures/scripted-model.mjs
   ok "start the scripted model in the agents container"
 
-  api GET "/v1/workspaces/$WS/agent-settings"
-  [ "$(get '[a["enabled"] for a in d["agents"] if a["id"] == "opencode"][0]')" = True ] || fail "OpenCode is enabled (is the agents container up, with the image?)"
-  ok "OpenCode is enabled: the worker reports its image"
+  api GET "/v1/workspaces/$WS/agents"
+  [ "$(get '[a["available"] for a in d if a["id"] == "opencode"][0]')" = True ] || fail "OpenCode is available (is the agents container up, with the image?)"
+  ok "OpenCode is available: the worker reports its image"
 
   api POST "/v1/workspaces/$WS/model-providers" '{"provider":"openai-compatible","label":"Scripted","baseUrl":"http://127.0.0.1:9999/v1","models":["scripted-model"]}'
   [ "$STATUS" = 201 ] || fail "add the scripted model"; SCRIPTED=$(get 'd["id"]')
@@ -271,13 +285,23 @@ else
   [ "$(get 'd["status"]')" = in_progress ] && [ "$(get 'd["assignee"]["type"] + ":" + d["assignee"]["id"]')" = agent:opencode ] || fail "$CODE_TASK is In progress, assigned to OpenCode"
   ok "start OpenCode on $CODE_TASK: In progress, assigned to OpenCode"
 
-  # Answer the approval cards as they come: the shell (the worker asks), then write_file (the MCP server holds it).
+  # Answer the approval cards as they come: the shell (the worker asks), then write_file (the MCP
+  # server holds it). Both expire if nobody answers in time.
   asked=""
+  network=""
   for _ in $(seq 1 180); do
     api GET "/v1/workspaces/$WS/approvals?status=pending"
     for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$CODE_RUN"'")'); do
+      # While the run waits, its sandbox has a network of its own, with the MCP gateway and the worker on it.
+      if [ -z "$network" ]; then
+        network=$(docker network ls -q --filter "label=dev.otterflo.run=$CODE_RUN")
+        [ -n "$network" ] || fail "the run's sandbox has a network of its own"
+        on=$(docker network inspect "$network" --format '{{range .Containers}}{{.Name}} {{end}}')
+        case "$on" in *otterflo-mcp-gateway-1*otterflo-agents-1*|*otterflo-agents-1*otterflo-mcp-gateway-1*) ;; *) fail "the gateway and the worker are on the run's network (it has: $on)" ;; esac
+        [ "$(docker network inspect "$network" --format '{{.Internal}}')" = true ] || fail "the run's network has no route out"
+      fi
       api GET "/v1/workspaces/$WS/approvals?status=pending"
-      asked="$asked $(get '[a["tool"] + ("(held)" if a["expiresAt"] else "") for a in d if a["id"] == "'"$id"'"][0]')"
+      asked="$asked $(get '[a["tool"] + ("" if a["expiresAt"] else "(no expiry)") for a in d if a["id"] == "'"$id"'"][0]')"
       api POST "/v1/approvals/$id" '{"decision":"allow_once"}'
       [ "$STATUS" = 200 ] || fail "allow an approval"
     done
@@ -286,8 +310,8 @@ else
     sleep 1
   done
   [ "$(get 'd["status"]')" = finished ] || fail "OpenCode finishes the task (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
-  [ "$asked" = " shell write_file(held)" ] || fail "the approval cards were: $asked"
-  ok "approve the cards:$asked"
+  [ "$asked" = " shell write_file" ] || fail "the approval cards were: $asked"
+  ok "approve the cards:$asked (each expires if nobody answers); the sandbox had a network of its own"
   [ "$(get '"/Marketing/Spring launch/hello.txt" in d["changedFiles"]')" = True ] || fail "the run changed hello.txt"
   [ "$(get 'd["usage"]["inputTokens"] > 0')" = True ] || fail "the model proxy counted tokens"
   ok "OpenCode finished: $(get 'd["summary"]') ($(get 'd["usage"]["inputTokens"]') tokens in, counted by the model proxy)"
@@ -303,7 +327,8 @@ else
   [ "$(get 'd["status"]')" = in_review ] && [ "$(get 'd["assignee"]["type"]')" = user ] || fail "$CODE_TASK is In review, back with Priya"
   ok "$CODE_TASK is In review, assigned back to $(get 'd["assignee"]["name"]')"
   [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's sandbox is gone"
-  ok "the run's sandbox was removed"
+  [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's network is gone"
+  ok "the run's sandbox and its network were removed"
 
   api DELETE "/v1/workspaces/$WS/model-providers/$SCRIPTED"
   stop_model

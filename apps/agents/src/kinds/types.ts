@@ -20,8 +20,11 @@ export interface Segment {
   text(delta: string): void;
   stepStarted(step: { stepId: string; tool: { name: string; server: string }; title: string }): void;
   stepFinished(step: { stepId: string; status: 'ok' | 'error' | 'denied'; summary: string }): void;
-  /** A finished model call's tokens. Stops the run when its cost reaches the budget. */
-  modelStep(usage: StepUsage | undefined): void;
+  /**
+   * A finished model call's tokens. Stops the run when its cost reaches the budget. `modelId`: the
+   * model that made the call, when it isn't the run's (a fast model call).
+   */
+  modelStep(usage: StepUsage | undefined, modelId?: string): void;
   /** The tokens of a model call that is paused for an approval; they are counted when it finishes. */
   pausedStep(usage: StepUsage | undefined): void;
   /** Usage a harness reports for its whole session. */
@@ -36,9 +39,16 @@ export interface Segment {
   overBudget(): boolean;
   /**
    * For kinds that wait in their own process (coding harnesses): asks the person and waits for
-   * the answer. Time spent waiting doesn't count against the budget. Rejects when the run stops.
+   * the answer, up to the approval timeout. `expired`: nobody answered in time, and `message`
+   * tells the agent to carry on. Time spent waiting doesn't count against the budget. Rejects
+   * when the run stops.
    */
-  requestApproval(request: { tool: string; title: string; details: string; input: unknown }): Promise<{ decision: Decision; message?: string }>;
+  requestApproval(request: {
+    tool: string;
+    title: string;
+    details: string;
+    input: unknown;
+  }): Promise<{ decision: Decision; message?: string; expired?: boolean }>;
 }
 
 /** A tool call the run is suspended on, durably, until the person answers. */

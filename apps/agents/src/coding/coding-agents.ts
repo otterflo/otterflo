@@ -10,15 +10,16 @@ import {
   findDockerSocket,
   type Harness,
   HARNESS_IDS,
-  type SandboxNetwork,
+  type RunNetworks,
 } from '@otterflo/sandbox';
+import { hostname } from 'node:os';
 import type { Redis } from 'ioredis';
 import type { ApiClient } from '../api-client.js';
 import type { Env } from '../env.js';
 import { harnessKind } from '../kinds/harness-kind.js';
 import type { AgentKind } from '../kinds/types.js';
 import { describeError, type Logger } from '../log.js';
-import { AGENTS_AVAILABLE_KEY } from '../protocol.js';
+import { AGENTS_AVAILABLE_KEY, SANDBOX_REPORT } from '../protocol.js';
 import type { ModelProxy } from '../proxy/model-proxy.js';
 
 /** A report lasts this long; the worker renews it twice as often. */
@@ -32,6 +33,24 @@ export const DEFAULT_IMAGES: Record<string, string> = {
   'claude-code': CLAUDE_CODE.image,
   codex: CODEX.image,
 };
+
+/**
+ * Each sandbox's own network, from the environment: the MCP gateway and this worker join it
+ * under the host names sandboxes use (SANDBOX_MCP_URL and MODEL_PROXY_URL). Undefined without
+ * SANDBOX_NETWORK=per-run.
+ */
+export function runNetworksFrom(env: Env): RunNetworks | undefined {
+  if (env.SANDBOX_NETWORK !== 'per-run' || !env.SANDBOX_MCP_GATEWAY || !env.SANDBOX_MCP_URL || !env.MODEL_PROXY_URL) return undefined;
+  const worker = env.SANDBOX_WORKER_CONTAINER ?? hostname();
+  return {
+    attach: [
+      { container: env.SANDBOX_MCP_GATEWAY, alias: new URL(env.SANDBOX_MCP_URL).hostname },
+      { container: worker, alias: new URL(env.MODEL_PROXY_URL).hostname },
+    ],
+    worker,
+    subnets: env.SANDBOX_SUBNETS,
+  };
+}
 
 /** `opencode=image,claude-code=image` over the defaults. */
 export function parseImages(value: string | undefined): Record<string, string> {
@@ -63,15 +82,14 @@ export class CodingAgents {
   readonly provider: DockerSandboxProvider | null;
   private readonly options: CodingAgentsOptions;
   private readonly images: Record<string, string>;
-  private readonly network: SandboxNetwork;
   private readonly harnesses = new Map<string, Harness>();
+  /** Docker answered at the last check, so this worker can start sandboxes. */
+  private dockerUp = false;
 
   private constructor(options: CodingAgentsOptions, provider: DockerSandboxProvider | null) {
     this.options = options;
     this.provider = provider;
     this.images = parseImages(options.env.SANDBOX_IMAGES);
-    // With an internal network, sandboxes reach the MCP endpoint and the model proxy only; egress adds the internet.
-    this.network = options.env.SANDBOX_NETWORK ? (options.env.SANDBOX_EGRESS ? 'egress' : 'internal') : 'egress';
     for (const harness of options.harnesses ?? []) this.harnesses.set(harness.id, harness);
   }
 
@@ -85,12 +103,13 @@ export class CodingAgents {
       .split(',')
       .map((entry) => entry.trim())
       .filter(Boolean);
+    const runNetworks = runNetworksFrom(env);
     const provider = new DockerSandboxProvider({
       ...target,
       // Our images are built on this machine (docs/development.md); never pulled.
       pull: 'never',
       egressNetwork: env.SANDBOX_EGRESS_NETWORK,
-      ...(env.SANDBOX_NETWORK ? { internalNetwork: env.SANDBOX_NETWORK, endpointNetwork: env.SANDBOX_NETWORK } : {}),
+      ...(runNetworks ? { runNetworks } : {}),
       ...(extraHosts.length ? { extraHosts } : {}),
     });
     if (!(await provider.engine.ping())) log.warn(`Coding agents: Docker is not reachable at ${provider.engine.address}. They stay off until it is.`);
@@ -109,6 +128,7 @@ export class CodingAgents {
       return;
     }
     const reachable = await this.provider.engine.ping();
+    this.dockerUp = reachable;
     for (const id of HARNESS_IDS) {
       const image = this.images[id];
       let present = false;
@@ -121,13 +141,14 @@ export class CodingAgents {
         const harness = createHarness(id, {
           sandboxes: this.provider,
           images: this.images,
-          network: this.network,
+          // Each run picks its own network (src/kinds/harness-kind.ts); this is the fallback.
+          network: 'internal',
           labels: { [WORKER_LABEL]: this.options.env.consumer },
           log: (message, details) => this.options.log.info(`Sandbox: ${message}${details ? ` ${JSON.stringify(details)}` : ''}`),
         });
         if (harness) {
           this.kinds.set(id, this.kind(harness));
-          this.options.log.info(`Coding agents: ${id} is available (${image}, network ${this.network})`);
+          this.options.log.info(`Coding agents: ${id} is available (${image})`);
         }
       } else if (!present && this.kinds.has(id)) {
         this.kinds.delete(id);
@@ -136,12 +157,15 @@ export class CodingAgents {
     }
   }
 
-  /** Tells the API what this worker can run, for the next 90 seconds, and drops lapsed reports. */
+  /**
+   * Tells the API what this worker can run, for the next 90 seconds, and drops lapsed reports:
+   * each harness it can run, and `sandbox:docker` while Docker answers.
+   */
   async report(): Promise<void> {
     const { redis, env } = this.options;
     const now = Date.now();
     const until = String(now + AVAILABILITY_TTL_MS);
-    const mine = new Set(this.available.map((id) => `${id}|${env.consumer}`));
+    const mine = new Set([...this.available, ...(this.provider && this.dockerUp ? [SANDBOX_REPORT] : [])].map((id) => `${id}|${env.consumer}`));
     const reported = await redis.hgetall(AGENTS_AVAILABLE_KEY);
     const stale = Object.entries(reported)
       .filter(([field, at]) => Number(at) <= now || (field.endsWith(`|${env.consumer}`) && !mine.has(field)))
@@ -154,7 +178,7 @@ export class CodingAgents {
 
   /** Takes this worker's reports back, when it stops. */
   async withdraw(): Promise<void> {
-    const fields = this.available.map((id) => `${id}|${this.options.env.consumer}`);
+    const fields = [...this.available, SANDBOX_REPORT].map((id) => `${id}|${this.options.env.consumer}`);
     if (fields.length) await this.options.redis.hdel(AGENTS_AVAILABLE_KEY, ...fields);
   }
 
@@ -178,6 +202,8 @@ export class CodingAgents {
       devKeys: { ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY, OPENAI_API_KEY: env.OPENAI_API_KEY },
       anthropicUrl: env.MODEL_PROXY_ANTHROPIC_URL,
       ...(env.SANDBOX_MCP_URL ? { mcpUrl: env.SANDBOX_MCP_URL } : {}),
+      // Without a network per sandbox (a worker on the host), sandboxes need egress to reach the host.
+      networks: this.provider && !runNetworksFrom(env) ? 'egress-only' : { egress: env.SANDBOX_EGRESS },
       log,
     });
   }

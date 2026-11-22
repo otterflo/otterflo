@@ -23,7 +23,7 @@ export interface LifecycleOptions {
   ports?: number[];
   limits?: SandboxLimits;
   env?: Record<string, string>;
-  /** The sandbox's network. Default `egress`. */
+  /** The sandbox's network, unless the run names one. Default `egress`. */
   network?: SandboxNetwork;
   /** More labels for the sandbox, such as the worker that started it. */
   labels?: Record<string, string>;
@@ -130,7 +130,7 @@ export async function runInSandbox(
     prepare?.();
     sandbox = await options.sandboxes.create({
       image: options.image,
-      network: options.network ?? 'egress',
+      network: run.network ?? options.network ?? 'egress',
       workdir: run.workdir,
       ...(options.ports ? { ports: options.ports } : {}),
       ...(options.limits ? { limits: options.limits } : {}),

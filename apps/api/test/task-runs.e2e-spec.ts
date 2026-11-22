@@ -246,14 +246,16 @@ describe('agents working on tasks (e2e)', () => {
     expect(await ids(marcus, '?status=in_review&startedBy=me')).toEqual([]);
   });
 
-  it('leaves the status alone when a run fails or is stopped, and shows the run in the activity', async () => {
+  it('leaves the status alone when a run fails or is stopped, gives the task back, and shows the run in the activity', async () => {
     const failing = (await start(priya, 'MKT-2').expect(201)).body;
+    expect((await task('MKT-2')).assignee).toMatchObject({ type: 'agent', id: 'otterflo' });
     await emit(failing.id, 'run.started');
     await emit(failing.id, 'run.failed', { error: 'The model provider refused the key.' });
     await waitForRun(failing.id, 'failed');
-    // The hook has run once the run's last event is stored; give it a moment anyway.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(await task('MKT-2')).toMatchObject({ status: 'in_progress', running: null });
+    // The task goes back to the person who started the run, as it does when one finishes.
+    const back = { type: 'user', id: priya.userId, name: 'Priya Shah' };
+    await eventually(async () => ((await task('MKT-2')).assignee?.type === 'user' ? true : undefined));
+    expect(await task('MKT-2')).toMatchObject({ status: 'in_progress', running: null, assignee: back });
     const failedItem = (await activity('MKT-2')).find((item) => item.run?.id === failing.id);
     expect(failedItem).toMatchObject({ type: 'run', run: { status: 'failed', error: 'The model provider refused the key.' } });
 
@@ -263,8 +265,8 @@ describe('agents working on tasks (e2e)', () => {
     expect((await task('MKT-2')).status).toBe('in_progress');
     await priya.agent.post(`/v1/runs/${stopping.id}/stop`).expect(202);
     await waitForRun(stopping.id, 'stopped');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(await task('MKT-2')).toMatchObject({ status: 'in_progress', running: null });
+    await eventually(async () => ((await task('MKT-2')).assignee?.type === 'user' ? true : undefined));
+    expect(await task('MKT-2')).toMatchObject({ status: 'in_progress', running: null, assignee: back });
     expect((await activity('MKT-2')).filter((item) => item.type === 'run').map((item) => item.run.status)).toEqual(['stopped', 'failed', 'stopped']);
   });
 

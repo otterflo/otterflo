@@ -159,7 +159,8 @@ describe.skipIf(!enabled)('coding agents on tasks, in real sandboxes (opt in)', 
     const deadline = Date.now() + 150_000;
     while (Date.now() < deadline) {
       for (const card of (await priya.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body) {
-        answered.push(`${card.tool}${card.expiresAt ? ' (held)' : ''}`);
+        // Both expire if nobody answers: the shell's in the worker, write_file's in the MCP server.
+        answered.push(`${card.tool}${card.expiresAt ? ' (expires)' : ''}`);
         await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
       }
       run = (await priya.agent.get(`/v1/runs/${created.id}`).expect(200)).body;
@@ -178,7 +179,7 @@ describe.skipIf(!enabled)('coding agents on tasks, in real sandboxes (opt in)', 
       { provider: 'openai-compatible', label: 'Scripted', baseUrl: `http://127.0.0.1:${openaiPort}/v1`, models: ['scripted-model'] },
       { provider: 'openai-compatible', id: 'scripted-model' },
     );
-    expect(answered).toEqual(['shell', 'write_file (held)']);
+    expect(answered).toEqual(['shell (expires)', 'write_file (expires)']);
     expect(run).toMatchObject({
       summary: 'All done. I wrote hello.txt and saved the notes.',
       changedFiles: [`${FOLDER}/hello.txt`],
@@ -204,7 +205,7 @@ describe.skipIf(!enabled)('coding agents on tasks, in real sandboxes (opt in)', 
       { provider: 'anthropic', apiKey: 'sk-ant-scripted-not-a-real-key' },
       { provider: 'anthropic', id: 'claude-opus-5-5' },
     );
-    expect(answered).toEqual(['shell', 'write_file (held)']);
+    expect(answered).toEqual(['shell (expires)', 'write_file (expires)']);
     expect(run).toMatchObject({ summary: 'All done. I wrote hello.txt and saved the notes.', changedFiles: [`${FOLDER}/hello.txt`] });
     // Counted by the proxy and priced with the worker's table: claude-opus-5-5 has a price.
     expect(run.usage.inputTokens).toBeGreaterThan(0);

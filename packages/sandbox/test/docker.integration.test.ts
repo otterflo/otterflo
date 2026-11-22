@@ -125,6 +125,50 @@ describe.skipIf(!engine)('DockerSandboxProvider with real Docker', () => {
     const response = await engine!.request('GET', `/containers/${sandbox.id}/json`);
     expect(response.status).toBe(404);
   });
+
+  it('gives each sandbox a network of its own: the gateway by name, no other sandbox, no internet', async () => {
+    // A stand-in for the MCP gateway: a web server that says who it is.
+    const gateway = `otterflo-sandbox-test-gateway-${Date.now()}`;
+    await engine!.json('POST', '/containers/create', {
+      query: { name: gateway },
+      json: { Image: 'busybox:1.37.0', Cmd: ['sh', '-c', 'mkdir -p /www && echo gateway > /www/index.html && httpd -f -p 80 -h /www'] },
+    });
+    await engine!.ok('POST', `/containers/${gateway}/start`);
+    const perRun = new DockerSandboxProvider({
+      ...(socketPath ? { socketPath } : {}),
+      image: 'busybox:1.37.0',
+      command: ['sleep', '86400'],
+      init: true,
+      namePrefix: 'otterflo-sandbox-test-',
+      limits: { cpus: 1, memoryMb: 256, pids: 64 },
+      runNetworks: { attach: [{ container: gateway, alias: 'mcp.otterflo.internal' }] },
+    });
+    const fetchIn = async (sandbox: Sandbox, url: string) => (await sandbox.exec(['sh', '-c', `wget -q -T 3 -O- ${url} 2>/dev/null || echo unreachable`])).stdout.trim();
+    const a = await perRun.create({ network: 'internal' });
+    const b = await perRun.create({ network: 'internal' });
+    try {
+      expect(await fetchIn(a, 'http://mcp.otterflo.internal/')).toBe('gateway');
+      expect(await fetchIn(b, 'http://mcp.otterflo.internal/')).toBe('gateway');
+      // b serves a page too, but a can't reach it.
+      await b.writeFiles([{ path: '/tmp/www/index.html', content: 'sandbox b' }]);
+      await b.spawn(['httpd', '-f', '-p', '8080', '-h', '/tmp/www']);
+      const inspect = await engine!.json<{ Name: string; NetworkSettings: { Networks: Record<string, { IPAddress: string }> } }>('GET', `/containers/${b.id}/json`);
+      const address = inspect.NetworkSettings.Networks[inspect.Name.replace(/^\//, '')]!.IPAddress;
+      expect(address).toMatch(/^10\.213\./);
+      expect(await fetchIn(b, 'http://127.0.0.1:8080/')).toBe('sandbox b');
+      expect(await fetchIn(a, `http://${address}:8080/`)).toBe('unreachable');
+      expect(await fetchIn(a, 'http://example.com/')).toBe('unreachable');
+    } finally {
+      await a.stop();
+      await b.stop();
+      await engine!.request('DELETE', `/containers/${gateway}`, { query: { force: true } });
+    }
+    // Their networks went with them.
+    for (const sandbox of [a, b]) {
+      const name = (sandbox as unknown as { name: string }).name;
+      expect((await engine!.request('GET', `/networks/${name}`)).status).toBe(404);
+    }
+  });
 });
 
 describe.skipIf(!hasSandboxImage)(`The sandbox image (${DEFAULT_SANDBOX_IMAGE})`, () => {

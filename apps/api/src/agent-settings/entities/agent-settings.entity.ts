@@ -28,6 +28,17 @@ export class AgentSettings {
   @Column({ type: 'text', nullable: true })
   maxRunMode: RunMode | null;
 
+  /**
+   * The model for an agent's small, quick calls (Claude Code's "small fast model"). Null: the
+   * run's provider's small model, else the run's model.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  fastModel: RunModel | null;
+
+  /** Agents turned off for this workspace, by id. Agents added to the registry later start on. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  disabledAgents: string[];
+
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 }

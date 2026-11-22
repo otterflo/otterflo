@@ -13,3 +13,8 @@ export type { AgentDefinition };
 export function sandboxFor(agent: AgentDefinition, where?: SandboxKind | null): RunSandbox | null {
   return agent.builtIn ? null : { kind: where ?? 'docker' };
 }
+
+/** Why an agent a workspace turned off can't start. */
+export function turnedOffMessage(agentName: string): string {
+  return `${agentName} is turned off for this workspace. An owner or admin can turn it on in the agent settings.`;
+}

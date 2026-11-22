@@ -74,6 +74,7 @@ export interface RequestedApproval {
   input: Record<string, unknown>;
   /** `mcp`: the MCP server holds the agent's tool call until `expiresAt`. */
   source: 'worker' | 'mcp';
+  /** When the card expires if nobody answers: calls the MCP server holds, and coding agents' own asks. */
   expiresAt: Date | null;
 }
 
@@ -94,6 +95,6 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
     details: text(approval.details, 500) || `The agent wants to use ${tool}.`,
     input,
     source,
-    expiresAt: source === 'mcp' && expires && !Number.isNaN(expires.getTime()) ? expires : null,
+    expiresAt: expires && !Number.isNaN(expires.getTime()) ? expires : null,
   };
 }
