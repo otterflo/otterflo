@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# End-to-end smoke test against the running dev stack (`make up`), through nginx.
+# Signs up a new person, creates a workspace and a team folder, uploads and edits
+# files, hits a save conflict, rewinds, drives the MCP server like Claude Code, and
+# hands chat messages and a task to the agent worker.
+set -euo pipefail
+
+PORT="${NGINX_PORT:-4300}"
+API="http://api.otterflo.localhost:$PORT"
+ST="http://storage.otterflo.localhost:$PORT"
+WEB="http://app.otterflo.localhost:$PORT"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+jar="$work/cookies"
+passed=0
+
+ok() { passed=$((passed + 1)); printf '  ok    %s\n' "$1"; }
+fail() { printf '  FAIL  %s (HTTP %s)\n' "$1" "${STATUS:-?}" >&2; sed -n '1,20p' "$work/body" >&2 2>/dev/null || true; exit 1; }
+get() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$work/body" "$1"; }
+
+# Product API with the session cookie.
+api() {
+  local args=(-sS -o "$work/body" -w '%{http_code}' -X "$1" -b "$jar" -c "$jar" -H "Origin: $WEB")
+  if [ "$#" -ge 3 ]; then args+=(-H 'Content-Type: application/json' --data "$3"); fi
+  STATUS=$(curl "${args[@]}" "$API$2")
+}
+
+# Storage service with the access token. Optional third argument: a file to send as the body.
+st() {
+  local args=(-sS -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN")
+  if [ "$#" -ge 3 ]; then args+=(-H "Content-Type: ${CT:-application/octet-stream}" --data-binary "@$3"); fi
+  STATUS=$(curl "${args[@]}" "$ST$2")
+}
+
+# MCP over Streamable HTTP with a workspace API key.
+mcp() {
+  local headers=(-H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
+  if [ -n "${SESSION:-}" ]; then headers+=(-H "Mcp-Session-Id: $SESSION"); fi
+  STATUS=$(curl -sS -o "$work/body" -D "$work/headers" -w '%{http_code}' -X POST "${headers[@]}" --data "$1" "$API/mcp")
+}
+
+echo "Otterflo smoke test on port $PORT"
+
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$API/health"); [ "$STATUS" = 200 ] || fail "API health"; ok "API health"
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$ST/health"); [ "$STATUS" = 200 ] || fail "storage health"; ok "storage health"
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$WEB/"); [ "$STATUS" = 200 ] || fail "web app"; ok "web app serves"
+
+email="smoke-$(date +%s)-$RANDOM@example.com"
+api POST /api/auth/sign-up/email "{\"name\":\"Priya Shah\",\"email\":\"$email\",\"password\":\"correct-horse-battery-staple\"}"
+[ "$STATUS" = 200 ] || fail "sign up"; ok "sign up as Priya Shah"
+
+api POST /v1/workspaces '{"name":"Northwind"}'
+[ "$STATUS" = 201 ] || fail "create workspace"; WS=$(get 'd["id"]'); ok "create workspace Northwind"
+
+api POST "/v1/workspaces/$WS/teams" '{"name":"Marketing","color":"indigo"}'
+[ "$STATUS" = 201 ] || fail "create team"; ROOT=$(get 'd["rootId"]'); ok "create team folder Marketing"
+
+api POST "/v1/workspaces/$WS/storage-token"
+[ "$STATUS" = 200 ] || fail "storage token"; TOKEN=$(get 'd["token"]'); ok "mint storage token"
+
+st GET /v1/tree
+[ "$STATUS" = 200 ] || fail "tree"; CURSOR=$(get 'd["cursor"]')
+roots=$(get '",".join(sorted(n["name"] for n in d["nodes"] if n["parentId"] is None))')
+[ "$roots" = "General,Marketing" ] || fail "tree roots are $roots"; ok "tree shows General and Marketing"
+
+printf '# Launch plan\n' > "$work/plan.md"
+CT=text/markdown st POST "/v1/files?parentId=$ROOT&name=plan.md" "$work/plan.md"
+[ "$STATUS" = 201 ] || fail "upload small file"; FILE=$(get 'd["node"]["id"]'); ok "upload plan.md (inline)"
+
+head -c 3145728 /dev/urandom > "$work/big.bin"
+st POST "/v1/files?parentId=$ROOT&name=big.bin" "$work/big.bin"
+[ "$STATUS" = 201 ] || fail "upload 3 MiB file"; BIG=$(get 'd["node"]["id"]')
+st GET "/v1/nodes/$BIG/content"
+cmp -s "$work/body" "$work/big.bin" || fail "3 MiB file reads back identical"; ok "upload and read back a 3 MiB file (chunked)"
+
+printf '# Launch plan\n\nShip on Friday.\n' > "$work/plan2.md"
+CT=text/markdown st PUT "/v1/nodes/$FILE/content?baseVersion=1" "$work/plan2.md"
+[ "$STATUS" = 200 ] || fail "save version 2"; ok "save version 2"
+
+CT=text/markdown st PUT "/v1/nodes/$FILE/content?baseVersion=1" "$work/plan.md"
+[ "$STATUS" = 409 ] || fail "stale save should conflict"; ok "stale save returns 409 conflict"
+
+st GET "/v1/nodes/$FILE/versions"
+[ "$(get 'len(d["versions"])')" = 2 ] || fail "two versions"; ok "version history has 2 versions"
+
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data '{"version":1}' "$ST/v1/nodes/$FILE/restore")
+[ "$STATUS" = 200 ] || fail "rewind"; st GET "/v1/nodes/$FILE/content"
+cmp -s "$work/body" "$work/plan.md" || fail "rewound content matches version 1"; ok "Rewind to version 1"
+
+st GET "/v1/tree?since=$CURSOR"
+[ "$(get 'd["full"]')" = False ] || fail "incremental tree"; ok "tree since cursor returns only changes ($(get 'len(d["nodes"])') nodes)"
+
+api POST "/v1/workspaces/$WS/api-keys" '{"name":"Laptop"}'
+[ "$STATUS" = 201 ] || fail "create API key"; KEY=$(get 'd["key"]'); ok "create workspace API key"
+
+SESSION=""
+mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"1.0.0"}}}'
+[ "$STATUS" = 200 ] || fail "MCP initialize"
+SESSION=$(grep -i '^mcp-session-id:' "$work/headers" | tr -d '\r' | awk '{print $2}'); ok "MCP initialize as claude-code"
+mcp '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+
+mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+missing=$(get '",".join(sorted({"list_files","list_versions","read_file","restore_version","search_files","write_file"} - {t["name"] for t in d["result"]["tools"]}))')
+[ -z "$missing" ] || fail "MCP tools lack $missing"; ok "MCP lists the six file tools"
+
+mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write_file","arguments":{"path":"/Marketing/notes-from-agent.md","content":"Drafted by the agent."}}}'
+[ "$(get 'd["result"].get("isError", False)')" = False ] || fail "MCP write_file"; ok "MCP write_file"
+
+mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"/Marketing/notes-from-agent.md"}}}'
+grep -q "Drafted by the agent." "$work/body" || fail "MCP read_file"; ok "MCP read_file"
+
+st GET /v1/resolve?path=/Marketing/notes-from-agent.md
+AGENT_FILE=$(get 'd["id"]'); st GET "/v1/nodes/$AGENT_FILE/versions"
+who=$(get 'd["versions"][0]["createdBy"]["name"] + " / agent " + str((d["versions"][0]["createdBy"].get("agent") or {}).get("name"))')
+ok "agent write recorded as: $who"
+
+# The live feed, from inside the Docker network (Node's WebSocket can't set a Host header for nginx).
+compose="docker compose -f $(cd "$(dirname "$0")/.." && pwd)/.docker/docker-compose.dev.yml"
+feed=$($compose exec -T app node -e '
+const ws = new WebSocket(`ws://storage:4303/v1/feed?since=0&access_token=${process.argv[1]}`);
+const kinds = [];
+ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.type === "event") kinds.push(d.event.kind); };
+setTimeout(() => { console.log(kinds.join(",")); process.exit(0); }, 2000);
+' "$TOKEN")
+count=$(printf '%s' "$feed" | tr ',' '\n' | grep -c . || true)
+[ "$count" -ge 7 ] || { STATUS="feed"; echo "$feed" > "$work/body"; fail "live feed replays every change"; }
+ok "live feed replays $count changes in order ($feed)"
+
+# --- Tasks: projects and tasks are Markdown files; the board is an index of them ---------------
+urlpath() { python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$1"; }
+
+api GET "/v1/workspaces/$WS/teams"
+MKT_TEAM=$(get '[t["id"] for t in d if t["name"] == "Marketing"][0]')
+[ "$(get '[t["key"] for t in d if t["name"] == "Marketing"][0]')" = MKT ] || fail "Marketing's key is MKT"; ok "team key: Marketing is MKT"
+
+api POST "/v1/workspaces/$WS/projects" "{\"teamId\":\"$MKT_TEAM\",\"name\":\"Spring launch\"}"
+[ "$STATUS" = 201 ] || fail "create project"; PROJECT=$(get 'd["id"]')
+st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/project.md')"
+[ "$STATUS" = 200 ] || fail "project.md was written"
+st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/tasks')"
+[ "$STATUS" = 200 ] && [ "$(get 'd["kind"]')" = folder ] || fail "tasks/ folder was created"
+ok "create project: /Marketing/Spring launch/ with project.md and tasks/"
+
+api POST "/v1/workspaces/$WS/tasks" "{\"teamId\":\"$MKT_TEAM\",\"projectId\":\"$PROJECT\",\"title\":\"Draft launch emails\"}"
+[ "$STATUS" = 201 ] || fail "create task"; TASK=$(get 'd["id"]'); TASK_PATH=$(get 'd["path"]')
+[ "$TASK" = MKT-1 ] || fail "the first Marketing task is MKT-1, not $TASK"
+st GET "/v1/resolve?path=$(urlpath "$TASK_PATH")"
+[ "$STATUS" = 200 ] || fail "task file was written"; TASK_FILE=$(get 'd["id"]'); ok "create task $TASK: $TASK_PATH"
+
+api GET "/v1/workspaces/$WS/tasks?teamId=$MKT_TEAM"
+[ "$STATUS" = 200 ] && [ "$(get '",".join(t["id"] or "?" for t in d)')" = "$TASK" ] || fail "board lists $TASK"; ok "board lists $TASK"
+
+api PATCH "/v1/tasks/$TASK?workspaceId=$WS" '{"status":"in_progress","baseVersion":1}'
+[ "$STATUS" = 200 ] && [ "$(get 'd["status"]')" = in_progress ] && [ "$(get 'd["version"]')" = 2 ] || fail "status change"
+st GET "/v1/nodes/$TASK_FILE/content"
+grep -q '^status: in_progress$' "$work/body" || fail "task file says in_progress"; ok "status change: $TASK is in progress (file version 2)"
+
+api PATCH "/v1/tasks/$TASK?workspaceId=$WS" '{"title":"A stale write","baseVersion":1}'
+[ "$STATUS" = 409 ] && [ "$(get 'd["error"]["current"]["version"]')" = 2 ] || fail "stale write should get 409"; ok "stale write returns 409 with the current task"
+
+mcp '{"jsonrpc":"2.0","id":10,"method":"tools/list"}'
+missing=$(get '",".join(sorted({"create_task","get_task","list_tasks","next_task","update_task"} - {t["name"] for t in d["result"]["tools"]}))')
+[ -z "$missing" ] || fail "MCP tools lack $missing"; ok "MCP lists the five task tools"
+
+mcp '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"list_tasks","arguments":{"team":"Marketing"}}}'
+[ "$(get 'd["result"].get("isError", False)')" = False ] || fail "MCP list_tasks"
+listed=$(get '",".join(t["id"] for t in __import__("json").loads(d["result"]["content"][0]["text"])["tasks"])')
+[ "$listed" = "$TASK" ] || fail "MCP list_tasks lists $listed"; ok "MCP list_tasks lists $listed"
+
+# --- Agent runs: chat messages start runs, the agent worker runs them --------------------------
+# Needs no model key, and never calls a paid model: the run below uses a model provider at an
+# address nothing listens on, so it fails at once, after going all the way through the worker.
+api GET "/v1/workspaces/$WS/agent-settings"
+[ "$STATUS" = 200 ] && [ "$(get 'd["defaultAgent"]')" = None ] || fail "agent settings"
+ok "agent settings: no default agent, budget $(get 'd["defaultBudget"]["maxCostCents"]') cents and $(get 'd["defaultBudget"]["maxMinutes"]') minutes"
+
+api POST "/v1/workspaces/$WS/chats" '{"title":"Smoke chat"}'
+[ "$STATUS" = 201 ] || fail "create chat"; CHAT=$(get 'd["id"]')
+api POST "/v1/chats/$CHAT/messages" '{"content":"Just a note to self."}'
+[ "$STATUS" = 201 ] && [ "$(get 'd["runId"]')" = None ] || fail "a message with no agent starts no run"; ok "chat message with no agent starts no run"
+
+api POST "/v1/workspaces/$WS/model-providers" '{"provider":"openai-compatible","label":"Nowhere","baseUrl":"http://127.0.0.1:9/v1","models":["smoke-model"],"apiKey":"smoke-not-a-real-key"}'
+[ "$STATUS" = 201 ] && [ "$(get 'd["hasKey"]')" = True ] && ! grep -q smoke-not-a-real-key "$work/body" || fail "add a model provider"
+PROVIDER=$(get 'd["id"]'); ok "add a model provider (its key is never returned)"
+api GET "/v1/workspaces/$WS/model-providers"
+[ "$STATUS" = 200 ] && [ "$(get 'len(d)')" = 1 ] && ! grep -q smoke-not-a-real-key "$work/body" || fail "list model providers"; ok "list model providers"
+
+api GET "/v1/workspaces/$WS/approvals?status=pending"
+[ "$STATUS" = 200 ] && [ "$(get 'len(d)')" = 0 ] || fail "approvals list"; ok "approvals list is empty"
+
+api POST "/v1/chats/$CHAT/messages" '{"content":"Say hello.","agent":{"id":"otterflo","model":{"provider":"openai-compatible","id":"smoke-model"}}}'
+[ "$STATUS" = 201 ] || fail "a message with an agent"; RUN=$(get 'd["runId"]'); ok "chat message with the Otterflo agent starts a run"
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' --max-time 120 -b "$jar" "$API/v1/runs/$RUN/events")
+[ "$STATUS" = 200 ] && grep -q '^event: run.started' "$work/body" && grep -Eq '^event: run\.(finished|failed)' "$work/body" || fail "run events (is the agent worker running? see make logs)"
+ok "the agent worker ran it, as server-sent events: $(grep -E '^event: ' "$work/body" | sed 's/^event: //' | tr '\n' ' ')"
+api GET "/v1/runs/$RUN"
+[ "$STATUS" = 200 ] && [ "$(get 'd["status"]')" = failed ] || fail "the run fails without a reachable model"; ok "run ended: $(get 'd["error"]')"
+
+# --- Agents on tasks: a run moves its task to In progress and shows in the task's activity -----
+# The same provider at an address nothing listens on: the run fails cleanly, with no model key.
+api POST "/v1/workspaces/$WS/tasks" "{\"teamId\":\"$MKT_TEAM\",\"projectId\":\"$PROJECT\",\"title\":\"Write the launch FAQ\"}"
+[ "$STATUS" = 201 ] && [ "$(get 'd["status"]')" = todo ] || fail "create a task for the agent"; AGENT_TASK=$(get 'd["id"]'); ok "create task $AGENT_TASK in Todo"
+
+api POST "/v1/tasks/$AGENT_TASK/runs?workspaceId=$WS" '{"agent":"otterflo","model":{"provider":"openai-compatible","id":"smoke-model"}}'
+[ "$STATUS" = 201 ] && [ "$(get 'd["kind"]')" = task ] && [ "$(get 'd["taskId"]')" = "$AGENT_TASK" ] || fail "start an agent on the task"
+TASK_RUN=$(get 'd["id"]'); ok "start Otterflo on $AGENT_TASK"
+
+api GET "/v1/tasks/$AGENT_TASK?workspaceId=$WS"
+[ "$STATUS" = 200 ] && [ "$(get 'd["status"]')" = in_progress ] || fail "the task moves to In progress"
+[ "$(get '(d["running"] or {}).get("runId")')" = "$TASK_RUN" ] || fail "the task shows the run (running)"
+ok "$AGENT_TASK is In progress, saved by $(get 'd["updatedBy"]["agent"]["name"] + " for " + d["updatedBy"]["name"]'), running: $(get 'd["running"]["agentName"] + " for " + d["running"]["startedFor"]')"
+
+api POST "/v1/tasks/$AGENT_TASK/runs?workspaceId=$WS" '{"agent":"otterflo"}'
+[ "$STATUS" = 409 ] || fail "a second run on the task should get 409"; ok "a second run on $AGENT_TASK gets 409"
+
+# The worker reads run contexts at http://api:4302/internal inside Docker. nginx never serves
+# /internal on the public host, even with the right token and in any case.
+for path in "/internal/runs/$TASK_RUN/context" "/INTERNAL/runs/$TASK_RUN/context"; do
+  STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' -H 'Authorization: Bearer local-only-agents-service-token' "$API$path")
+  [ "$STATUS" = 404 ] || fail "nginx should not serve $path"
+done
+ok "nginx answers 404 for /internal on the public API host"
+
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' --max-time 120 -b "$jar" "$API/v1/runs/$TASK_RUN/events")
+[ "$STATUS" = 200 ] && grep -q '^event: run.started' "$work/body" && grep -Eq '^event: run\.(finished|failed)' "$work/body" || fail "task run events (is the agent worker running? see make logs)"
+ok "the worker ran it, reaching the API inside Docker: $(grep -E '^event: ' "$work/body" | sed 's/^event: //' | tr '\n' ' ')"
+api GET "/v1/runs/$TASK_RUN"
+[ "$STATUS" = 200 ] && [ "$(get 'd["status"]')" = failed ] || fail "the task run fails without a reachable model"; ok "task run ended: $(get 'd["error"]')"
+
+api GET "/v1/tasks/$AGENT_TASK?workspaceId=$WS"
+[ "$(get 'd["status"]')" = in_progress ] && [ "$(get 'd["running"]')" = None ] || fail "a failed run leaves the task In progress, with no run on it"
+ok "a failed run leaves $AGENT_TASK In progress, with no run on it"
+api GET "/v1/tasks/$AGENT_TASK/activity?workspaceId=$WS"
+[ "$STATUS" = 200 ] && [ "$(get "[i['run']['status'] for i in d if i['type'] == 'run' and i['run']['id'] == '$TASK_RUN']")" = "['failed']" ] || fail "the task's activity shows the run"
+ok "the activity shows the run: $(get "' · '.join(i['type'] for i in d)")"
+api GET "/v1/workspaces/$WS/tasks?startedBy=me"
+[ "$STATUS" = 200 ] && [ "$(get '",".join(t["id"] for t in d)')" = "$AGENT_TASK" ] || fail "startedBy=me lists the task"; ok "startedBy=me lists $AGENT_TASK"
+
+api DELETE "/v1/workspaces/$WS/model-providers/$PROVIDER"
+[ "$STATUS" = 204 ] || fail "delete the model provider"; ok "delete the model provider"
+
+# --- Coding agents: OpenCode on a task, in a real sandbox, against a scripted model ------------
+# Opt in with SMOKE_OPENCODE=1. It needs the OpenCode image (make sandbox-image). No model key and
+# no paid calls: the model is a script in the agent worker's container, behind its model proxy.
+OPENCODE_IMAGE=otterflo-sandbox:opencode-2.3.2
+if [ "${SMOKE_OPENCODE:-0}" != 1 ]; then
+  echo "  skip  OpenCode in a sandbox (opt in with SMOKE_OPENCODE=1)"
+elif ! docker image inspect "$OPENCODE_IMAGE" >/dev/null 2>&1; then
+  echo "  skip  OpenCode in a sandbox: build its image first (make sandbox-image)"
+else
+  NOTES="/Marketing/Spring launch/notes-from-opencode.md"
+  stop_model() { $compose exec -T agents pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
+  trap 'stop_model; rm -rf "$work"' EXIT
+  stop_model
+  $compose exec -d -T -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_WRITE=$NOTES" agents node /repo/packages/sandbox/test/fixtures/scripted-model.mjs
+  ok "start the scripted model in the agents container"
+
+  api GET "/v1/workspaces/$WS/agent-settings"
+  [ "$(get '[a["enabled"] for a in d["agents"] if a["id"] == "opencode"][0]')" = True ] || fail "OpenCode is enabled (is the agents container up, with the image?)"
+  ok "OpenCode is enabled: the worker reports its image"
+
+  api POST "/v1/workspaces/$WS/model-providers" '{"provider":"openai-compatible","label":"Scripted","baseUrl":"http://127.0.0.1:9999/v1","models":["scripted-model"]}'
+  [ "$STATUS" = 201 ] || fail "add the scripted model"; SCRIPTED=$(get 'd["id"]')
+
+  api POST "/v1/workspaces/$WS/tasks" "{\"teamId\":\"$MKT_TEAM\",\"projectId\":\"$PROJECT\",\"title\":\"Say hello from a sandbox\"}"
+  [ "$STATUS" = 201 ] || fail "create a task for OpenCode"; CODE_TASK=$(get 'd["id"]')
+  api POST "/v1/tasks/$CODE_TASK/runs?workspaceId=$WS" '{"agent":"opencode","model":{"provider":"openai-compatible","id":"scripted-model"}}'
+  [ "$STATUS" = 201 ] && [ "$(get 'd["sandbox"]["kind"]')" = docker ] || fail "start OpenCode on $CODE_TASK"; CODE_RUN=$(get 'd["id"]')
+  api GET "/v1/tasks/$CODE_TASK?workspaceId=$WS"
+  [ "$(get 'd["status"]')" = in_progress ] && [ "$(get 'd["assignee"]["type"] + ":" + d["assignee"]["id"]')" = agent:opencode ] || fail "$CODE_TASK is In progress, assigned to OpenCode"
+  ok "start OpenCode on $CODE_TASK: In progress, assigned to OpenCode"
+
+  # Answer the approval cards as they come: the shell (the worker asks), then write_file (the MCP server holds it).
+  asked=""
+  for _ in $(seq 1 180); do
+    api GET "/v1/workspaces/$WS/approvals?status=pending"
+    for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$CODE_RUN"'")'); do
+      api GET "/v1/workspaces/$WS/approvals?status=pending"
+      asked="$asked $(get '[a["tool"] + ("(held)" if a["expiresAt"] else "") for a in d if a["id"] == "'"$id"'"][0]')"
+      api POST "/v1/approvals/$id" '{"decision":"allow_once"}'
+      [ "$STATUS" = 200 ] || fail "allow an approval"
+    done
+    api GET "/v1/runs/$CODE_RUN"
+    case "$(get 'd["status"]')" in finished|failed|stopped) break ;; esac
+    sleep 1
+  done
+  [ "$(get 'd["status"]')" = finished ] || fail "OpenCode finishes the task (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
+  [ "$asked" = " shell write_file(held)" ] || fail "the approval cards were: $asked"
+  ok "approve the cards:$asked"
+  [ "$(get '"/Marketing/Spring launch/hello.txt" in d["changedFiles"]')" = True ] || fail "the run changed hello.txt"
+  [ "$(get 'd["usage"]["inputTokens"] > 0')" = True ] || fail "the model proxy counted tokens"
+  ok "OpenCode finished: $(get 'd["summary"]') ($(get 'd["usage"]["inputTokens"]') tokens in, counted by the model proxy)"
+
+  st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/hello.txt')"
+  [ "$STATUS" = 200 ] || fail "hello.txt was saved back"; st GET "/v1/nodes/$(get 'd["id"]')/content"
+  grep -q 'hello from the sandbox' "$work/body" || fail "hello.txt holds what the agent wrote"
+  st GET "/v1/resolve?path=$(urlpath "$NOTES")"
+  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = OpenCode ] || fail "the MCP write was saved as OpenCode for Priya Shah"
+  ok "files saved back: hello.txt from the sandbox, the notes through MCP as OpenCode for Priya Shah"
+
+  api GET "/v1/tasks/$CODE_TASK?workspaceId=$WS"
+  [ "$(get 'd["status"]')" = in_review ] && [ "$(get 'd["assignee"]["type"]')" = user ] || fail "$CODE_TASK is In review, back with Priya"
+  ok "$CODE_TASK is In review, assigned back to $(get 'd["assignee"]["name"]')"
+  [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's sandbox is gone"
+  ok "the run's sandbox was removed"
+
+  api DELETE "/v1/workspaces/$WS/model-providers/$SCRIPTED"
+  stop_model
+fi
+
+echo "All $passed checks passed."

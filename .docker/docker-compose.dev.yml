@@ -1,0 +1,288 @@
+# Dev stack for Otterflo on port block 4300 (docs/development.md lists every port).
+# Start it with `make up`.
+#
+# Sources are bind-mounted. node_modules, cargo caches and build output live in named
+# volumes, so the container's Linux binaries never mix with the host's.
+# Adding a workspace package with dependencies? Add a node_modules volume for it below.
+
+name: otterflo
+
+x-node-env: &node-env
+  NODE_ENV: development
+  DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
+  REDIS_URL: redis://redis:6379
+  API_PORT: "4302"
+  API_PUBLIC_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
+  WEB_URL: http://app.otterflo.localhost:${NGINX_PORT:-4300}
+  CORS_ORIGINS: http://app.otterflo.localhost:${NGINX_PORT:-4300}
+  AUTH_COOKIE_DOMAIN: otterflo.localhost
+  AUTH_COOKIE_PREFIX: otterflo
+  TRUST_PROXY: uniquelocal
+  STORAGE_INTERNAL_URL: http://storage:4303
+  STORAGE_PUBLIC_URL: http://storage.otterflo.localhost:${NGINX_PORT:-4300}
+  STORAGE_SERVICE_TOKEN: local-only-service-token
+  # The agent worker (apps/agents) and the API share this secret for /internal/runs. Local only.
+  AGENTS_SERVICE_TOKEN: local-only-agents-service-token
+  # How the worker reaches the API, and the API's MCP server.
+  API_INTERNAL_URL: http://api:4302
+  SMTP_URL: smtp://mailpit:1025
+  MAIL_FROM: Otterflo <hello@otterflo.localhost>
+  VITE_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
+  VITE_STORAGE_URL: http://storage.otterflo.localhost:${NGINX_PORT:-4300}
+  VITE_HMR_CLIENT_PORT: ${NGINX_PORT:-4300}
+
+x-node: &node
+  build:
+    context: ..
+    dockerfile: .docker/Dockerfile
+    target: dev
+  image: otterflo-dev:local
+  working_dir: /repo
+  # Local secrets (BETTER_AUTH_SECRET, OAuth clients) live in apps/api/.env; the values below win.
+  env_file:
+    - path: ../apps/api/.env
+      required: false
+  environment: *node-env
+  volumes:
+    - ..:/repo
+    - pnpm-store:/pnpm/store
+    - node-modules-root:/repo/node_modules
+    - node-modules-api:/repo/apps/api/node_modules
+    - node-modules-web:/repo/apps/web/node_modules
+    - node-modules-ui:/repo/packages/ui/node_modules
+    - node-modules-agents:/repo/apps/agents/node_modules
+    - api-dist:/repo/apps/api/dist
+
+# Sandboxes for coding agent runs join otterflo-sandbox, which has no route out. On it they
+# reach two names and nothing else: mcp.otterflo.internal (the gateway below, which forwards
+# only /mcp to the API) and models.otterflo.internal (the agent worker's model proxy).
+networks:
+  default: {}
+  sandbox:
+    name: otterflo-sandbox
+    internal: true
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: otterflo
+      POSTGRES_PASSWORD: otterflo
+      POSTGRES_DB: otterflo
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-4332}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U otterflo -d otterflo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-4379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # S3-compatible object storage, standing in for Cloudflare R2 in development.
+  # versitygw keeps each object as a plain file under /data/<bucket>/<key>.
+  objects:
+    image: versity/versitygw:v1.8.0
+    entrypoint: ["sh", "-c", "mkdir -p /data/otterflo-dev && exec versitygw --port :7070 posix /data"]
+    environment:
+      ROOT_ACCESS_KEY_ID: otterflo
+      ROOT_SECRET_ACCESS_KEY: local-only-objects-secret
+    ports:
+      - "127.0.0.1:${OBJECTS_PORT:-4371}:7070"
+    volumes:
+      - objects-data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7070"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Catches every email (sign-up, invitations) in a local inbox. Nothing leaves the machine.
+  mailpit:
+    image: axllent/mailpit:v1.31.4
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-4325}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-4326}:8025"
+
+  # Installs dependencies for Linux and runs pending API migrations. `make deps` re-runs it.
+  deps:
+    <<: *node
+    command: >-
+      sh -c "pnpm install --frozen-lockfile
+      && pnpm --filter @otterflo/api db:migrate"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The Rust storage service, rebuilt on change by cargo-watch.
+  storage:
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile
+      target: rust-dev
+    image: otterflo-rust-dev:local
+    working_dir: /repo
+    command: ["cargo", "watch", "-w", "crates", "-w", "apps/storage", "-x", "run -p otterflo-storage"]
+    environment:
+      RUST_LOG: info,otterflo_storage=debug
+      STORAGE_PORT: "4303"
+      DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://objects:7070
+      S3_BUCKET: otterflo-dev
+      # versitygw accepts only its own region (us-east-1 by default) and rejects "auto".
+      # Cloudflare R2 treats us-east-1 as an alias of "auto".
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY_ID: otterflo
+      S3_SECRET_ACCESS_KEY: local-only-objects-secret
+      JWKS_URL: http://api:4302/.well-known/jwks.json
+      TOKEN_ISSUER: otterflo-api
+      TOKEN_AUDIENCE: otterflo-storage
+      SERVICE_TOKEN: local-only-service-token
+      CORS_ORIGINS: http://app.otterflo.localhost:${NGINX_PORT:-4300}
+    volumes:
+      - ..:/repo
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/repo/target
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4303/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 600s
+      retries: 10
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      objects:
+        condition: service_healthy
+
+  # One container runs the API and the web app under pm2 (ecosystem.dev.config.cjs).
+  app:
+    <<: *node
+    command: [node, node_modules/pm2/bin/pm2-runtime, --formatted, ecosystem.dev.config.cjs]
+    # tini as PID 1 reaps exited child processes (pm2-runtime does not).
+    init: true
+    networks:
+      default:
+        aliases: [api, web]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          Promise.all(['http://127.0.0.1:4302/health', 'http://127.0.0.1:4301/'].map((u) => fetch(u)))
+          .then((rs) => process.exit(rs.every((r) => r.ok) ? 0 : 1), () => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 10
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  # The agent worker (apps/agents). It starts a sandbox container for each coding agent run, so
+  # it has the Docker socket, which is root on the Docker host. It runs in its own container,
+  # so the API and the web app never see the socket. tsx restarts it on change (the
+  # @otterflo/source condition loads packages/sandbox from its source); a restart ends the runs
+  # it was working on, but the built-in agent's runs waiting for an approval carry on.
+  agents:
+    <<: *node
+    working_dir: /repo/apps/agents
+    command: [node, node_modules/tsx/dist/cli.mjs, watch, --clear-screen=false, src/main.ts]
+    init: true
+    environment:
+      <<: *node-env
+      NODE_OPTIONS: --conditions=@otterflo/source
+      SANDBOX_PROVIDER: docker
+      DOCKER_HOST: unix:///var/run/docker.sock
+      SANDBOX_NETWORK: otterflo-sandbox
+      # true: sandboxes also get the internet (package installs, web fetches).
+      SANDBOX_EGRESS: ${SANDBOX_EGRESS:-false}
+      SANDBOX_MCP_URL: http://mcp.otterflo.internal/mcp
+      MODEL_PROXY_HOST: 0.0.0.0
+      MODEL_PROXY_PORT: "4310"
+      MODEL_PROXY_URL: http://models.otterflo.internal:4310
+    volumes:
+      - ..:/repo
+      - pnpm-store:/pnpm/store
+      - node-modules-root:/repo/node_modules
+      - node-modules-api:/repo/apps/api/node_modules
+      - node-modules-web:/repo/apps/web/node_modules
+      - node-modules-ui:/repo/packages/ui/node_modules
+      - node-modules-agents:/repo/apps/agents/node_modules
+      - api-dist:/repo/apps/api/dist
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      default: {}
+      sandbox:
+        aliases: [models.otterflo.internal]
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # The one way from a sandbox to the API: /mcp with a run token, and nothing else.
+  mcp-gateway:
+    image: nginx:1.30.5-alpine
+    volumes:
+      - ./mcp-gateway:/etc/nginx/conf.d:ro
+    networks:
+      default: {}
+      sandbox:
+        aliases: [mcp.otterflo.internal]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.30.5-alpine
+    ports:
+      - "${NGINX_PORT:-4300}:80"
+    volumes:
+      # Mount the directory, not the file, so edits show up on `nginx -s reload`.
+      - ./nginx:/etc/nginx/conf.d:ro
+    depends_on:
+      app:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  objects-data:
+  pnpm-store:
+  node-modules-root:
+  node-modules-api:
+  node-modules-web:
+  node-modules-ui:
+  node-modules-agents:
+  api-dist:
+  cargo-registry:
+  cargo-target:

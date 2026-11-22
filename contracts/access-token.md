@@ -1,0 +1,76 @@
+# Access tokens
+
+The product API (`apps/api`) issues short-lived access tokens. Clients send them to the storage service (`apps/storage`), which checks the signature with the API's public keys. The hot path never calls the API.
+
+## Format
+
+A JWT signed with Ed25519: header `{ "alg": "EdDSA", "typ": "JWT", "kid": "<key id>" }`.
+
+| Claim | Type | Meaning |
+|---|---|---|
+| `iss` | string | Always `otterflo-api` |
+| `aud` | string | Always `otterflo-storage` |
+| `sub` | string | The person the token acts for (Better Auth user id) |
+| `ws` | string (uuid) | The workspace. A token is valid for one workspace only |
+| `name` | string | The person's display name, recorded on versions and events |
+| `act` | object, optional | Set when an agent acts for `sub`: `{ "type": "agent", "id": "claude-code", "name": "Claude Code" }` |
+| `roots` | object | Share root id → allowed actions, for example `{ "6f1c…": ["list", "read", "write"] }`. The key `"*"` means every root in the workspace |
+| `fork` | string, optional | Reserved for agent sandboxes (forks). Not used yet |
+| `iat`, `exp` | number | Seconds since the epoch. Tokens live 10 minutes |
+| `jti` | string | Unique id |
+
+Actions:
+
+| Action | Allows |
+|---|---|
+| `list` | Seeing nodes in the tree with their metadata, and their change events |
+| `read` | Reading content, manifests, chunks and versions |
+| `write` | Creating, uploading, renaming, moving within the root, deleting and restoring |
+
+Every node belongs to exactly one share root (its `rootId`, the top-level folder it sits in). Access to a root covers everything inside it. The storage service rejects a request when the token lacks the action for the node's root (`403`, code `forbidden`), and hides nodes the token can't `list`.
+
+## Keys
+
+- The API keeps Ed25519 key pairs in its database (table `signing_key`) and creates the first one on boot. Rotation adds a new key and keeps the old public key in the set until every token signed with it has expired.
+- The API serves the public keys as a JWK Set at `GET /.well-known/jwks.json` (public, no auth). Each key: `{ "kty": "OKP", "crv": "Ed25519", "x": "<base64url>", "kid": "<key id>", "alg": "EdDSA", "use": "sig" }`.
+- The storage service fetches the set from `JWKS_URL`, caches it, and refetches when it sees an unknown `kid` (at most once every 30 seconds).
+- Leeway for clock skew: 30 seconds.
+
+## Passing the token
+
+| Transport | How |
+|---|---|
+| HTTP | `Authorization: Bearer <token>` |
+| WebSocket (browsers can't set headers) | `?access_token=<token>` on the feed URL |
+
+## Service token
+
+The `/internal/v1/*` routes take `Authorization: Bearer <service token>`: a shared secret from the environment (`STORAGE_SERVICE_TOKEN` in the API, `SERVICE_TOKEN` in the storage service). Only the API calls them. In production they are not reachable through the public proxy.
+
+## Agents
+
+An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya".
+
+## Move tickets
+
+Moving a node into another share root needs a move ticket from the product API, so the API decides moves that change who can see something. Moves inside one root need none.
+
+1. The client asks the API: `POST /v1/workspaces/:id/move-tickets` with `{ nodeId, parentId }` (`contracts/product-api.md`, "Move tickets"). The API checks that the person can write both roots and answers `{ ticket, expiresAt }`.
+2. The client moves the node on the storage service with its access token, as usual, and adds the ticket: `PATCH /v1/nodes/{nodeId}` with `{ parentId, moveTicket }`.
+
+A ticket is a JWT signed like an access token (EdDSA, the same keys and JWK Set):
+
+| Claim | Meaning |
+|---|---|
+| `iss` | `otterflo-api` |
+| `aud` | `otterflo-storage:move`. Not the access tokens' audience, so neither works as the other |
+| `sub` | The person. Must be the access token's `sub` |
+| `ws` | The workspace. Must be the access token's `ws` |
+| `node` | The node to move |
+| `fromRoot` | The share root the node is in now |
+| `to` | The folder it moves into |
+| `toRoot` | The share root of that folder |
+| `iat`, `exp` | Tickets live 2 minutes. Leeway 30 seconds |
+| `jti` | Unique id |
+
+The storage service makes a cross-root move only when the ticket is valid, names this node, this folder and both roots as they are now, and the access token can `write` both roots. Otherwise it answers `403`: `cross_root_move` without a ticket, `invalid_move_ticket` for a ticket that is expired, badly signed or for another move, and `forbidden` when the token can't write one of the roots. A ticket allows its one move, as often as asked, until it expires.

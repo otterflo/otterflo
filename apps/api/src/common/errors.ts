@@ -1,0 +1,145 @@
+import { HttpException } from '@nestjs/common';
+
+/**
+ * Error codes in `{ "error": { "code", "message" } }` (contracts/product-api.md).
+ * `rate_limited` and `internal` are additions for 429 and 500 responses.
+ */
+export type ErrorCode =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'not_found'
+  | 'invalid'
+  | 'conflict'
+  | 'last_owner'
+  | 'storage_unavailable'
+  | 'rate_limited'
+  | 'internal';
+
+/** An error with a contract code. Extra `details` are added next to `code` and `message`. */
+export class AppError extends HttpException {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    status: number,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super({ error: { code, message, ...details } }, status);
+    // HttpException would otherwise name the message after the class.
+    this.message = message;
+  }
+}
+
+export const unauthorized = (message = 'Sign in, or send a workspace API key as a bearer token.') =>
+  new AppError('unauthorized', message, 401);
+
+export const forbidden = (message: string) => new AppError('forbidden', message, 403);
+
+export const notFound = (message = 'Not found.') => new AppError('not_found', message, 404);
+
+export const invalid = (message: string, details?: Record<string, unknown>) =>
+  new AppError('invalid', message, 400, details);
+
+export const conflict = (message: string, details?: Record<string, unknown>) =>
+  new AppError('conflict', message, 409, details);
+
+/** 409: the change would leave a workspace without an owner. */
+export const lastOwner = (message = 'A workspace needs an owner. Make someone else an owner first.') =>
+  new AppError('last_owner', message, 409);
+
+export const rateLimited = (message = 'Too many requests. Slow down and try again.') =>
+  new AppError('rate_limited', message, 429);
+
+export const storageUnavailable = (message = 'The storage service is unavailable. Try again shortly.') =>
+  new AppError('storage_unavailable', message, 503);
+
+const CODE_BY_STATUS: Record<number, ErrorCode> = {
+  400: 'invalid',
+  401: 'unauthorized',
+  403: 'forbidden',
+  404: 'not_found',
+  405: 'not_found',
+  409: 'conflict',
+  413: 'invalid',
+  415: 'invalid',
+  422: 'invalid',
+  429: 'rate_limited',
+};
+
+export function codeForStatus(status: number): ErrorCode {
+  return CODE_BY_STATUS[status] ?? (status >= 500 ? 'internal' : 'invalid');
+}
+
+export interface ErrorBody {
+  status: number;
+  code: ErrorCode;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+function firstMessage(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.filter((v) => typeof v === 'string').join('; ') || undefined;
+  return undefined;
+}
+
+/** Better Auth's APIError, matched by shape so a second copy of the package still matches. */
+function isBetterAuthError(error: unknown): error is { statusCode: number; message: string; body?: { message?: string } } {
+  return (
+    !!error &&
+    typeof error === 'object' &&
+    (error as { name?: unknown }).name === 'APIError' &&
+    typeof (error as { statusCode?: unknown }).statusCode === 'number'
+  );
+}
+
+/** The status, code and message for anything a request can throw. */
+export function toErrorBody(exception: unknown): ErrorBody {
+  if (exception instanceof AppError) {
+    return {
+      status: exception.getStatus(),
+      code: exception.code,
+      message: exception.message,
+      details: exception.details,
+    };
+  }
+  if (exception instanceof HttpException) {
+    const status = exception.getStatus();
+    const response = exception.getResponse();
+    const message =
+      (typeof response === 'object' && response !== null
+        ? firstMessage((response as { message?: unknown }).message)
+        : firstMessage(response)) ?? exception.message;
+    return { status, code: codeForStatus(status), message: status >= 500 ? 'Something went wrong.' : message };
+  }
+  if (isBetterAuthError(exception)) {
+    const status = exception.statusCode;
+    return {
+      status,
+      code: codeForStatus(status),
+      message: exception.body?.message ?? exception.message ?? 'Request failed.',
+    };
+  }
+  // body-parser and other http-errors: { status, expose, message }.
+  if (exception && typeof exception === 'object') {
+    const { status, statusCode, expose, message, type } = exception as {
+      status?: unknown;
+      statusCode?: unknown;
+      expose?: unknown;
+      message?: unknown;
+      type?: unknown;
+    };
+    const httpStatus = typeof status === 'number' ? status : typeof statusCode === 'number' ? statusCode : undefined;
+    if (httpStatus && httpStatus >= 400 && httpStatus < 500 && expose !== false) {
+      const text =
+        type === 'entity.too.large'
+          ? 'The request body is too large.'
+          : type === 'entity.parse.failed'
+            ? 'The request body is not valid JSON.'
+            : typeof message === 'string'
+              ? message
+              : 'Bad request.';
+      return { status: httpStatus, code: codeForStatus(httpStatus), message: text };
+    }
+  }
+  return { status: 500, code: 'internal', message: 'Something went wrong.' };
+}

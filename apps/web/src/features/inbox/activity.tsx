@@ -1,0 +1,29 @@
+import { createRoute, type AnyRoute } from "@tanstack/react-router";
+import { InboxIcon } from "@otterflo/ui/lib/icons";
+import { useRunsActivitySync } from "@/features/chats/use-runs";
+import { defineActivity } from "@/shell/activity";
+import { InboxPage, InboxSidePanel, validateInboxSearch } from "./inbox-page";
+import { useInboxItems } from "./use-inbox";
+
+/**
+ * The Inbox's activity bar count: what needs the person (W24). Every shell page shows the
+ * activity bar, so this hook also keeps the status bar and the files' "agent at work" marks on
+ * the workspace's real runs.
+ */
+function useInboxBadge(): number | null {
+  useRunsActivitySync();
+  const inbox = useInboxItems();
+  return inbox.loaded ? inbox.needsYou.length : null;
+}
+
+export const inboxActivity = defineActivity({
+  id: "inbox",
+  label: "Inbox",
+  icon: InboxIcon,
+  path: "/inbox",
+  useBadge: useInboxBadge,
+  sidePanel: InboxSidePanel,
+  routes: (parent: AnyRoute) => [
+    createRoute({ getParentRoute: () => parent, path: "/inbox", validateSearch: validateInboxSearch, component: InboxPage }),
+  ],
+});

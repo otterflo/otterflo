@@ -1,0 +1,462 @@
+/**
+ * What the settings screens read and change through the product API (contracts/product-api.md),
+ * beyond lib/api. Fields the API is still adding are optional here: a screen leaves out the
+ * column they feed until the API sends them, so nothing on screen is made up.
+ */
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { membersQuery, queryKeys, teamsQuery } from "@/lib/api/queries";
+import { isApiError } from "@/lib/http/errors";
+import type {
+  CreateInvitationInput,
+  Invitation,
+  Member,
+  Team,
+  TeamColor,
+  Workspace,
+  WorkspaceRole,
+} from "@/lib/api/types";
+
+const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
+
+// Types -----------------------------------------------------------------------------------
+
+export interface PersonRef {
+  userId: string;
+  name: string;
+}
+
+export interface SettingsMember extends Member {
+  /** The teams besides General they belong to, among those the caller can see. */
+  teamIds?: string[];
+  /** When they last used Otterflo. */
+  lastActiveAt?: string | null;
+}
+
+export interface SettingsTeam extends Team {
+  /** The prefix of the team's task IDs: MKT in MKT-12. */
+  key: string;
+}
+
+export interface SettingsInvitation extends Invitation {
+  createdAt?: string;
+}
+
+export interface TeamInput {
+  name?: string;
+  color?: TeamColor;
+  /** Left out on create, the API makes one from the name. */
+  key?: string;
+}
+
+export interface SettingsApiKey {
+  id: string;
+  name: string;
+  /** The key's first characters, such as `ofk_3f9a1b`. */
+  start: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  /** The agent that last used it, from its MCP client. */
+  lastUsedBy?: { id: string; name: string } | null;
+  createdBy?: PersonRef;
+}
+
+/** A key just made. `key` is shown once. */
+export interface CreatedApiKey {
+  id: string;
+  name: string;
+  key: string;
+  createdAt: string;
+}
+
+/** Owners and admins see everyone's keys; members see their own. */
+export type ApiKeyScope = "mine" | "all";
+
+export type ModelProviderKind = "anthropic" | "openai" | "google" | "mistral" | "openai-compatible";
+
+/** A model provider (contracts/agent-runs.md). Its key is never sent back; `hasKey` says one is saved. */
+export interface ModelProvider {
+  id: string;
+  provider: ModelProviderKind;
+  label: string;
+  baseUrl: string | null;
+  models: string[];
+  /** It serves the workspace's default model. */
+  isDefault: boolean;
+  hasKey: boolean;
+  createdAt: string;
+  addedBy?: PersonRef | null;
+}
+
+export interface AddProviderInput {
+  provider: ModelProviderKind;
+  apiKey?: string;
+  baseUrl?: string;
+  label?: string;
+  models?: string[];
+}
+
+export interface ModelRef {
+  provider: string;
+  id: string;
+}
+
+export interface RunBudget {
+  maxCostCents: number;
+  maxMinutes: number;
+}
+
+export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+
+/** An agent from the registry, as agent-settings lists it. `enabled`: this server can run it now. */
+export interface RegistryAgent {
+  id: string;
+  name: string;
+  harness: string;
+  builtIn: boolean;
+  enabled: boolean;
+}
+
+export interface AgentSettings {
+  defaultAgent: string | null;
+  defaultModel: ModelRef;
+  /** The model for quick, small steps. */
+  fastModel?: ModelRef | null;
+  defaultBudget: RunBudget;
+  maxRunMode: RunMode;
+  agents: RegistryAgent[];
+}
+
+export type AgentSettingsInput = Partial<{
+  defaultAgent: string | null;
+  defaultModel: ModelRef | null;
+  fastModel: ModelRef | null;
+  defaultBudget: RunBudget | null;
+  maxRunMode: RunMode | null;
+}>;
+
+export type ToolRuleValue = "allowed" | "ask" | "off";
+
+export interface ToolRule {
+  tool: string;
+  rule: ToolRuleValue;
+  personal: boolean;
+  updatedAt: string;
+}
+
+/** A tool the rules cover, as the settings page lists them. */
+export interface ToolInfo {
+  tool: string;
+  title: string;
+  source: "otterflo" | "sandbox";
+  readOnly: boolean;
+  /** With no rule of its own, it follows this tool's rule. */
+  follows?: string;
+}
+
+/** Someone's own rule for a tool (owners and admins see everyone's). */
+export interface ToolRuleOverride {
+  tool: string;
+  rule: ToolRuleValue;
+  user: { userId: string; name: string; image: string | null };
+}
+
+export interface ToolRules {
+  workspace: ToolRule[];
+  personal: ToolRule[];
+  defaults: string;
+  tools: ToolInfo[];
+  overrides?: ToolRuleOverride[];
+}
+
+/**
+ * An agent and whether this workspace runs it (`GET /v1/workspaces/:id/agents`, which the API is
+ * adding). Fields are optional until it lands.
+ */
+export interface WorkspaceAgent {
+  id: string;
+  name: string;
+  /** `builtin` and `coding` agents run on tasks; `mcp` assistants work over MCP. */
+  kind?: "builtin" | "coding" | "mcp";
+  logo?: string | null;
+  builtIn: boolean;
+  /** This server can run it now. */
+  available?: boolean;
+  unavailableReason?: "not_installed" | "unverified" | "no_sandbox" | null;
+  /** On for this workspace. */
+  enabled: boolean;
+  /** It runs on each person's own plan (their sign-in), not a workspace key. */
+  personalSignIn?: boolean;
+  models?: { id: string; name: string }[];
+}
+
+// Queries ---------------------------------------------------------------------------------
+
+export const settingsKeys = {
+  invitations: (workspaceId: string) => ["workspaces", workspaceId, "invitations"] as const,
+  apiKeys: (workspaceId: string, scope: ApiKeyScope) => [...queryKeys.apiKeys(workspaceId), scope] as const,
+  modelProviders: (workspaceId: string) => ["workspaces", workspaceId, "model-providers"] as const,
+  agentSettings: (workspaceId: string) => ["workspaces", workspaceId, "agent-settings"] as const,
+  toolRules: (workspaceId: string) => ["workspaces", workspaceId, "tool-rules"] as const,
+  agents: (workspaceId: string) => ["workspaces", workspaceId, "agents"] as const,
+};
+
+const asSettingsMembers = (members: Member[]) => members as SettingsMember[];
+const asSettingsTeams = (teams: Team[]) => teams as SettingsTeam[];
+
+/** The members, with the fields the settings screens read. Shares lib/api's cache. */
+export const settingsMembersQuery = (workspaceId: string) => ({
+  ...membersQuery(workspaceId),
+  select: asSettingsMembers,
+});
+
+/** The teams, General first, with their keys. Shares lib/api's cache. */
+export const settingsTeamsQuery = (workspaceId: string) => ({
+  ...teamsQuery(workspaceId),
+  select: asSettingsTeams,
+});
+
+/** Pending invitations, newest first. Owners and admins only. */
+export const invitationsQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.invitations(workspaceId),
+    queryFn: () => api.request<SettingsInvitation[]>("GET", `${ws(workspaceId)}/invitations`),
+  });
+
+export const apiKeysQuery = (workspaceId: string, scope: ApiKeyScope) =>
+  queryOptions({
+    queryKey: settingsKeys.apiKeys(workspaceId, scope),
+    queryFn: () =>
+      api.request<SettingsApiKey[]>("GET", `${ws(workspaceId)}/api-keys${scope === "all" ? "?scope=all" : ""}`),
+  });
+
+export const modelProvidersQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.modelProviders(workspaceId),
+    queryFn: () => api.request<ModelProvider[]>("GET", `${ws(workspaceId)}/model-providers`),
+  });
+
+export const agentSettingsQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.agentSettings(workspaceId),
+    queryFn: () => api.request<AgentSettings>("GET", `${ws(workspaceId)}/agent-settings`),
+  });
+
+export const toolRulesQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.toolRules(workspaceId),
+    queryFn: () => api.request<ToolRules>("GET", `${ws(workspaceId)}/tool-rules`),
+  });
+
+/** The task agents and whether this workspace runs each. `null` while the API doesn't serve the list yet. */
+export const workspaceAgentsQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.agents(workspaceId),
+    queryFn: async () => {
+      try {
+        return await api.request<WorkspaceAgent[]>("GET", `${ws(workspaceId)}/agents`);
+      } catch (error) {
+        if (isApiError(error, "not_found")) return null;
+        throw error;
+      }
+    },
+  });
+
+// Mutations -------------------------------------------------------------------------------
+
+/**
+ * A 403 means the caller's role changed since the page loaded (an owner demoted them). Reload
+ * `me`, so the app frame and the page redraw for the role they have now.
+ */
+export function refreshRoleOnForbidden(queryClient: QueryClient, error: unknown) {
+  if (isApiError(error, "forbidden")) void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+}
+
+/** Renames the workspace or changes its slug (owners and admins). The switcher reads `me`. */
+export function useUpdateWorkspace(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (input: { name?: string; slug?: string }) => api.request<Workspace>("PATCH", ws(workspaceId), input),
+    onSuccess: (workspace) => {
+      queryClient.setQueryData(queryKeys.workspace(workspaceId), workspace);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+    },
+  });
+}
+
+export function useChangeRole(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) =>
+      api.request<SettingsMember>("PATCH", `${ws(workspaceId)}/members/${encodeURIComponent(userId)}`, { role }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.members(workspaceId) }),
+  });
+}
+
+/** Removes someone from the workspace. Their teams, keys and runs go with them (the API's job). */
+export function useRemoveMember(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (userId: string) =>
+      api.request<void>("DELETE", `${ws(workspaceId)}/members/${encodeURIComponent(userId)}`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.members(workspaceId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.teams(workspaceId) });
+    },
+  });
+}
+
+/** Invites people by email. Settles every address, so one bad address doesn't stop the rest. */
+export function useInvitePeople(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (invitations: CreateInvitationInput[]) =>
+      Promise.allSettled(invitations.map((input) => api.createInvitation(workspaceId, input))),
+    onSuccess: (results) => {
+      for (const result of results) if (result.status === "rejected") refreshRoleOnForbidden(queryClient, result.reason);
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: settingsKeys.invitations(workspaceId) }),
+  });
+}
+
+export function useCancelInvitation(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (invitationId: string) =>
+      api.request<void>("DELETE", `${ws(workspaceId)}/invitations/${encodeURIComponent(invitationId)}`),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: settingsKeys.invitations(workspaceId) }),
+  });
+}
+
+export function useCreateTeam(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (input: TeamInput & { name: string; color: TeamColor }) =>
+      api.request<SettingsTeam>("POST", `${ws(workspaceId)}/teams`, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.teams(workspaceId) });
+      // The creator joins the team they made.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.members(workspaceId) });
+    },
+  });
+}
+
+/** Renames (its folder too), recolours or re-keys a team. A key another team uses answers 409. */
+export function useUpdateTeam(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: ({ teamId, ...input }: TeamInput & { teamId: string }) =>
+      api.request<SettingsTeam>("PATCH", `${ws(workspaceId)}/teams/${encodeURIComponent(teamId)}`, input),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.teams(workspaceId) }),
+  });
+}
+
+/** Adds people to a team, or takes one out. */
+export function useTeamMembers(workspaceId: string) {
+  const queryClient = useQueryClient();
+  const path = (teamId: string) => `${ws(workspaceId)}/teams/${encodeURIComponent(teamId)}/members`;
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: async ({ teamId, add = [], remove = [] }: { teamId: string; add?: string[]; remove?: string[] }) => {
+      for (const userId of add) await api.request<void>("POST", path(teamId), { userId });
+      for (const userId of remove) await api.request<void>("DELETE", `${path(teamId)}/${encodeURIComponent(userId)}`);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.teams(workspaceId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.members(workspaceId) });
+    },
+  });
+}
+
+export function useCreateApiKey(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (name: string) => api.request<CreatedApiKey>("POST", `${ws(workspaceId)}/api-keys`, { name }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys(workspaceId) }),
+  });
+}
+
+export function useRevokeApiKey(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (keyId: string) =>
+      api.request<void>("DELETE", `${ws(workspaceId)}/api-keys/${encodeURIComponent(keyId)}`),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys(workspaceId) }),
+  });
+}
+
+export function useAddProvider(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (input: AddProviderInput) =>
+      api.request<ModelProvider>("POST", `${ws(workspaceId)}/model-providers`, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.modelProviders(workspaceId) });
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
+    },
+  });
+}
+
+export function useRemoveProvider(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (providerId: string) =>
+      api.request<void>("DELETE", `${ws(workspaceId)}/model-providers/${encodeURIComponent(providerId)}`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.modelProviders(workspaceId) });
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
+    },
+  });
+}
+
+/** Changes the agent defaults (owners and admins). `null` puts a field back to the built-in default. */
+export function useUpdateAgentSettings(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: (input: AgentSettingsInput) =>
+      api.request<AgentSettings>("PATCH", `${ws(workspaceId)}/agent-settings`, input),
+    onSuccess: (settings) => {
+      queryClient.setQueryData(settingsKeys.agentSettings(workspaceId), settings);
+      // Which provider serves the default model may have changed.
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.modelProviders(workspaceId) });
+    },
+  });
+}
+
+/** Sets a workspace rule for a tool, or takes it away (`rule: null`), back to the default. */
+export function useSetToolRule(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: async ({ tool, rule }: { tool: string; rule: ToolRuleValue | null }): Promise<void> => {
+      if (rule === null) await api.request<void>("DELETE", `${ws(workspaceId)}/tool-rules/${encodeURIComponent(tool)}`);
+      else await api.request<ToolRule>("PUT", `${ws(workspaceId)}/tool-rules`, { tool, rule });
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: settingsKeys.toolRules(workspaceId) }),
+  });
+}
+
+/** Turns a task agent on or off for the workspace (owners and admins). */
+export function useSetAgentEnabled(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    onError: (error) => refreshRoleOnForbidden(queryClient, error),
+    mutationFn: ({ agentId, enabled }: { agentId: string; enabled: boolean }) =>
+      api.request<WorkspaceAgent>("PATCH", `${ws(workspaceId)}/agents/${encodeURIComponent(agentId)}`, { enabled }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.agents(workspaceId) });
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
+    },
+  });
+}

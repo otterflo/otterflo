@@ -1,0 +1,105 @@
+# Architecture
+
+## The split in one line
+
+The **storage service** (Rust) owns bytes, the file tree and its history. The **product API** (TypeScript, NestJS) owns people, permissions and everything else. They meet in three places:
+
+1. signed access tokens ([contracts/access-token.md](../contracts/access-token.md));
+2. a small internal API ([contracts/storage-api.yaml](../contracts/storage-api.yaml), routes under `/internal`);
+3. a stream of change events ([contracts/change-events.md](../contracts/change-events.md)).
+
+```
+ Clients                                   Services
+┌────────────────┐   REST, MCP         ┌──────────────────────────┐
+│ Web app        │ ──────────────────▶ │ Product API (NestJS)     │
+│ Desktop app    │                     │ people, workspaces,      │
+│ Mobile apps    │ ◀── access token ── │ teams, chats, approvals, │
+│ CLI            │                     │ connections, MCP         │
+│ Agents (MCP)   │                     └─────┬──────────▲─────────┘
+│                │                           │ internal │ change
+│                │   tree, content,          │ API      │ events
+│                │   live feed         ┌─────▼──────────┴─────────┐
+│                │ ──────────────────▶ │ Storage service (Rust)   │
+└────────────────┘                     │ tree, versions, chunks,  │
+                                       │ change journal           │
+                                       └─────┬────────────────────┘
+                                             │
+                              ┌──────────────▼───┐   ┌──────────────────────┐
+                              │ Object storage   │   │ Postgres             │
+                              │ (chunks)         │   │ (one schema per      │
+                              └──────────────────┘   │  service)            │
+                                                     └──────────────────────┘
+```
+
+## Who owns what
+
+| Concern | Storage service | Product API |
+|---|---|---|
+| File and folder tree | Owns it | Reads it through the storage API |
+| File contents (chunks) | Owns them | Never stores bytes |
+| Versions and Rewind | Owns them | Shows them in the UI |
+| Live change feed | Owns it | Consumes it as events |
+| Share roots (the permission unit, below) | Records which root each node is under | Owns who can access each root |
+| People, workspaces, teams, roles | No | Owns them |
+| Chats, approvals, inbox | No | Owns them |
+| Connections, runners, mounted tools | No | Owns them |
+| Search index, audit log | Emits events | Builds them from events |
+
+**Rule of thumb:** if it streams bytes or must agree byte for byte with the desktop sync engine, it goes in the storage service. Everything else goes in the API.
+
+## Share roots: the permission unit
+
+Permissions attach to **share roots**, not to individual files. A share root is a top-level folder: a team folder today, and later a channel's folder or a folder shared on its own.
+
+- The storage service records, for every node, which share root it sits under, and keeps that correct when things move.
+- The product API decides who can do what in each root, and puts it in the access token.
+- Moves inside a root need no extra check. Moves across roots will need a move ticket from the API, so the API can ask the data owner first when a move widens who can see something.
+
+## Clients
+
+- **Web app** (`apps/web`): a static React bundle built with Vite. It talks to the API for people and chats, and to the storage service for files.
+- **Desktop app** (later): a Tauri shell around the same web bundle, plus a Rust sync engine that mounts the workspace as a folder. It shares `crates/otterflo-chunk` with the server, so client and server always agree on how a file is split.
+- **Agents:** Claude Code, Codex and other MCP clients connect to the API's MCP server with a workspace API key and work with the access of the person who owns the key.
+
+## Storing files
+
+- Small files (64 KiB or less) are stored inline with their version.
+- Larger files are split into content-defined chunks (FastCDC, about 1 MiB on average) and hashed with BLAKE3. Saving a changed file uploads only the chunks that changed.
+- Chunks live in S3-compatible object storage (Cloudflare R2 in production, versitygw in development). R2 charges no egress, which matters for a sync product: every device and teammate downloads the files.
+- Chunks are kept per workspace. There is no deduplication across workspaces, so nothing about one workspace's files can be learned from another's.
+- Every change adds a version and an event. Rewind adds a version with the old content, so history is never rewritten.
+
+## Agents
+
+Otterflo is agent-neutral, down to its built-in agent. No model vendor is wired into the core.
+
+| Piece | How it works |
+|---|---|
+| Agent runtime | One interface for runs: start, stream events, ask for approval, resume, stop, enforce a budget. Agent kinds plug into it |
+| Built-in agent | Otterflo's own agent, built on Mastra (Apache-2.0 core, on top of the Vercel AI SDK). Mastra provides:<br>• routing across model providers (Anthropic, OpenAI, Google, Mistral, Bedrock, Azure, and any OpenAI-compatible endpoint, including local models), with fallbacks<br>• durable workflows that pause for approvals and resume after restarts, with state in Postgres<br>• an MCP client, tracing and evals<br>Mastra's state lives in its own `agents` schema. Chats, runs, approvals and permissions stay in the product API. We use Mastra as a library: not its server or auth, and never anything under its `ee/` folder, which has a separate, non-open-source licence |
+| Coding agents | Otterflo starts the popular coding agents on a task, the way T3 Code does: Claude Code, Codex, OpenCode (the default), Cursor, Gemini CLI, Grok Build, Kiro, Pi, Muse Code, Antigravity, fx, GitHub Copilot, and any agent that speaks the Agent Client Protocol (ACP). Each runs in the run's sandbox through the best interface it offers:<br>• ACP where it exists<br>• its own SDK or server where that gives better events and permission control (for example the Codex app-server or the Claude Agent SDK)<br>• its CLI otherwise<br>Open-source agents such as OpenClaw, Hermes Agent and nanoclaw run the same way. Mastra workflows run each run (sandbox, progress, approvals, budget), and the agent does the work. Every agent is an entry in one registry, so adding one needs no migration |
+| Agents over MCP | ChatGPT, Claude, Gemini, Grok, Muse, Manus, Perplexity and any other MCP client connect to the MCP server with a workspace key or OAuth, and work with their owner's access. Otterflo can't start them: a task assigned to one waits until it next checks in (`next_task`), so the picker says "Assign" instead of "Start" |
+| Sign-in | On the person's own Mac (desktop app) or on a runner, a coding agent can use the person's own subscription: they sign in once with the agent's CLI, as in T3 Code, and the run uses their plan instead of credits. In the cloud, agents use the workspace's API keys |
+| Models | Workspace admins add providers with their own keys, or use the hosted cloud's included models. Each agent has a default model, and a run can pick another |
+| Sandboxes | Pluggable: Docker on a self-hosted install, the runner inside a customer's network, the desktop app on a person's own machine, or a hosted sandbox provider for the cloud. A sandbox sits on an internal network where it reaches two things only: the API's MCP endpoint and the worker's model proxy. Internet access ("egress") is a setting |
+| Approvals and budgets | Part of the loop. The workspace's Allowed / Ask / Off rules decide whether a tool call runs, pauses for an approval card, or is never offered. A run picks one of three modes on top: Ask before changes (the default), Accept edits, or Full access, up to the highest mode the workspace allows. Every run has a time budget, plus a spend budget when it uses the workspace's keys, and can be stopped |
+| Keys and rules for coding agents | Nothing in a sandbox is trusted: the agent's shell can read whatever is there. So the real model key never enters it: the agent calls its model through the worker's model proxy with a token for the run, and the proxy adds the key and counts the tokens against the budget. And the MCP server applies the run's rules to every call made with the run's token, so a call can't skip its approval by going around the agent's own checks |
+
+Every run gets an access token narrowed to what it needs, acts for the person who started it, and records each step in the activity of its chat or task.
+
+## Mounted tools
+
+Connected tools such as a production database, GitHub or Google Drive will appear in the tree as mounts. A mount entry holds names and sizes only. Opening one goes through the API's source gateway (a connection, or a runner inside the customer's network), never through the storage service. The storage service never holds database rows.
+
+## Deploying
+
+- Both services start on one Postgres cluster, in separate schemas with no cross-schema queries. Either can move to its own database later without code changes.
+- The storage service keeps no state of its own, so it scales by adding instances. Instances share live events through Postgres `LISTEN`/`NOTIFY`.
+
+## Build order
+
+1. Storage service: tree, uploads, versions, Rewind, live feed. Product API: accounts, workspaces, team folders, tokens, chats, MCP. Web workbench.
+2. Agent chat: agents that answer in chats and work on files, with approvals, Keep and Rewind.
+3. Runner: read-only, masked access to a production Postgres, mounted in the tree.
+4. Desktop app and sync engine, Mac first.
+5. More mounted tools and connections.

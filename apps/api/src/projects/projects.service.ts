@@ -1,0 +1,211 @@
+import { Injectable } from '@nestjs/common';
+import type { Actor } from '../auth/actor.js';
+import { conflict, invalid, notFound } from '../common/errors.js';
+import { decodeText, mediaTypeFor } from '../mcp/paths.js';
+import { StorageError } from '../storage/storage-http.js';
+import type { StorageNode } from '../storage/storage.types.js';
+import { type ProjectRow, TaskIndexService } from '../tasks/task-index.service.js';
+import { type RefResolver, TaskAccessService, type TaskScope } from '../tasks/task-access.service.js';
+import { basename, dirname, joinPath, TASKS_FOLDER } from '../tasks/task-paths.js';
+import { storageProblem, type TaskStorage, TaskStorageService } from '../tasks/task-storage.js';
+import { readFrontMatter } from '../tasks/front-matter.js';
+import {
+  DEFAULT_PROJECT_STATUS,
+  PROJECT_FILE_NAME,
+  type ProjectStatus,
+  parseProjectFile,
+  renderProjectFile,
+  updateProjectFile,
+} from './project-file.js';
+import type { CreateProjectDto, ProjectDto, UpdateProjectDto } from './projects.dto.js';
+
+const MARKDOWN = mediaTypeFor(PROJECT_FILE_NAME);
+/** Saves retried when someone else saves project.md at the same moment. */
+const SAVE_ATTEMPTS = 3;
+
+/**
+ * Projects: a folder in a team folder, with its details in project.md and its tasks in tasks/.
+ * Every change goes through the storage service as the person acting.
+ */
+@Injectable()
+export class ProjectsService {
+  constructor(
+    private readonly index: TaskIndexService,
+    private readonly files: TaskStorageService,
+    private readonly access: TaskAccessService,
+  ) {}
+
+  async list(actor: Actor, workspaceId: string, teamId?: string): Promise<ProjectDto[]> {
+    const scope = await this.access.scope(actor, workspaceId);
+    const team = teamId ? await this.access.team(scope, teamId) : null;
+    const rows = await this.index.listProjects(workspaceId, scope.rootIds, team?.rootId);
+    const refs = await this.access.refs(rows.map((row) => row.lead));
+    return rows.map((row) => toProjectDto(row, refs));
+  }
+
+  async get(actor: Actor, projectId: string): Promise<ProjectDto> {
+    const { row } = await this.find(actor, projectId);
+    return toProjectDto(row, await this.access.refs([row.lead]));
+  }
+
+  /**
+   * Creates /<Team>/<Project>/ with project.md and an empty tasks/ folder. A folder that
+   * already exists without a project.md becomes the project.
+   */
+  async create(actor: Actor, workspaceId: string, input: CreateProjectDto): Promise<ProjectDto> {
+    const scope = await this.access.scope(actor, workspaceId);
+    const team = await this.access.team(scope, input.teamId);
+    const lead = input.lead ? await this.leadRef(scope, input.lead) : null;
+    const storage = await this.files.as(actor, workspaceId);
+
+    try {
+      const root = await storage.node(team.rootId);
+      if (!root) throw notFound(`The ${team.name} team folder was not found.`);
+      const folder = await this.projectFolder(storage, root, input.name);
+      if (await storage.files.resolve(joinPath(folder.path, PROJECT_FILE_NAME))) {
+        throw conflict(`${folder.path} is already a project.`);
+      }
+      const text = renderProjectFile(folder.name, {
+        status: input.status ?? DEFAULT_PROJECT_STATUS,
+        lead,
+        targetDate: input.targetDate ?? null,
+      });
+      const created = await storage.files.createFile(folder.id, PROJECT_FILE_NAME, Buffer.from(text), MARKDOWN);
+      await storage.folderIn(folder, TASKS_FOLDER);
+      const id = await this.index.writeProject(
+        {
+          workspaceId,
+          nodeId: created.node.id,
+          rootId: created.node.rootId,
+          parentId: created.node.parentId,
+          path: created.node.path,
+          version: created.version.version,
+          updatedAt: created.node.updatedAt,
+          updatedBy: created.version.createdBy,
+        },
+        parseProjectFile(text),
+      );
+      return this.get(actor, id!);
+    } catch (error) {
+      throw storageProblem(error, `The project "${input.name}"`);
+    }
+  }
+
+  /** Changes a project. Renaming renames its folder; the rest is saved in project.md. */
+  async update(actor: Actor, projectId: string, input: UpdateProjectDto): Promise<ProjectDto> {
+    const { row, scope } = await this.find(actor, projectId);
+    const lead = input.lead === undefined ? undefined : input.lead === null ? null : await this.leadRef(scope, input.lead);
+    const storage = await this.files.as(actor, row.workspace_id);
+
+    try {
+      let file = await storage.node(row.file_node_id);
+      if (!file) throw notFound(`The project's project.md was not found. It may have been moved or deleted.`);
+      let folderPath = dirname(file.path);
+
+      if (input.name !== undefined && input.name !== basename(folderPath)) {
+        if (!file.parentId) throw invalid('This project has no folder.');
+        let renamed: StorageNode;
+        try {
+          renamed = await storage.rename(file.parentId, input.name);
+        } catch (error) {
+          if (error instanceof StorageError && error.status === 409) {
+            throw conflict(`A folder named "${input.name}" already exists next to ${folderPath}.`);
+          }
+          throw error;
+        }
+        await this.index.renameFolder(row.workspace_id, folderPath, renamed.path);
+        folderPath = renamed.path;
+        file = { ...file, path: joinPath(renamed.path, file.name) };
+      }
+
+      const changes = {
+        name: input.name === undefined ? undefined : basename(folderPath),
+        status: input.status as ProjectStatus | undefined,
+        lead,
+        targetDate: input.targetDate,
+      };
+      for (let attempt = 1; ; attempt++) {
+        const content = await storage.files.readContent(file.id);
+        const text = decodeText(content.bytes);
+        if (text === null) throw invalid(`${file.path} is not a text file.`);
+        const problem = readFrontMatter(text).error;
+        if (problem) throw invalid(`${file.path} can't be changed until its front matter is fixed. ${problem}`);
+        const next = updateProjectFile(text, changes);
+        const version = content.version ?? file.version ?? 1;
+        if (next === text) {
+          await this.index.writeProject(this.fileRef(row.workspace_id, file, version), parseProjectFile(text));
+          break;
+        }
+        try {
+          const saved = await storage.files.saveContent(file.id, version, Buffer.from(next), MARKDOWN);
+          await this.index.writeProject(
+            { ...this.fileRef(row.workspace_id, saved.node, saved.version.version), updatedBy: saved.version.createdBy },
+            parseProjectFile(next),
+          );
+          break;
+        } catch (error) {
+          // Someone saved project.md at the same moment: apply the change to their version.
+          if (error instanceof StorageError && error.status === 409 && attempt < SAVE_ATTEMPTS) continue;
+          throw error;
+        }
+      }
+      return this.get(actor, projectId);
+    } catch (error) {
+      throw storageProblem(error, `The project "${row.name}"`);
+    }
+  }
+
+  /** A project the caller can reach (404 otherwise). */
+  async find(actor: Actor, projectId: string): Promise<{ row: ProjectRow; scope: TaskScope }> {
+    const row = await this.index.findProject(projectId);
+    if (!row) throw notFound('Project not found.');
+    const scope = await this.access.scope(actor, row.workspace_id).catch(() => {
+      throw notFound('Project not found.');
+    });
+    if (!this.access.canReach(scope, row.root_id)) throw notFound('Project not found.');
+    return { row, scope };
+  }
+
+  /** The project folder in a team folder: an existing folder of that name, or a new one. */
+  private async projectFolder(storage: TaskStorage, root: StorageNode, name: string): Promise<StorageNode> {
+    const existing = await storage.files.resolve(joinPath(root.path, name));
+    if (existing) {
+      if (existing.kind === 'file') throw conflict(`${existing.path} is a file. Pick another name for the project.`);
+      return existing;
+    }
+    return storage.folderIn(root, name);
+  }
+
+  private async leadRef(scope: TaskScope, userId: string): Promise<string> {
+    if (!(await this.access.isMember(scope.workspaceId, userId))) throw invalid('The lead must be a member of the workspace.');
+    return `user:${userId}`;
+  }
+
+  private fileRef(workspaceId: string, node: StorageNode, version: number) {
+    return {
+      workspaceId,
+      nodeId: node.id,
+      rootId: node.rootId,
+      parentId: node.parentId,
+      path: node.path,
+      version,
+      updatedAt: node.updatedAt,
+      updatedBy: node.updatedBy ?? null,
+    };
+  }
+}
+
+export function toProjectDto(row: ProjectRow, refs: RefResolver): ProjectDto {
+  return {
+    id: row.id,
+    teamId: row.team_id,
+    name: row.name,
+    status: (row.status as ProjectStatus | null) ?? null,
+    lead: refs(row.lead),
+    targetDate: row.target_date,
+    path: row.path,
+    nodeId: row.folder_node_id,
+    progress: { done: Number(row.done), total: Number(row.total) },
+    error: row.error,
+  };
+}

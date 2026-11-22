@@ -1,0 +1,78 @@
+import type { AgentRef, Version } from "@/lib/storage/types";
+
+/**
+ * An agent's changes waiting for Keep or Rewind (W05): the newest versions of a file, all made
+ * by one agent for one person, after the last version someone kept.
+ */
+export interface AgentChanges {
+  agent: AgentRef;
+  userId: string;
+  userName: string;
+  /** The agent's versions, newest first. */
+  versions: Version[];
+  /** The version before them: Rewind restores it. Null when the agent created the file. */
+  baseVersion: number | null;
+  latestVersion: number;
+}
+
+function sameAgentAuthor(a: Version, b: Version): boolean {
+  return a.createdBy.userId === b.createdBy.userId && a.createdBy.agent?.id === b.createdBy.agent?.id;
+}
+
+/**
+ * The agent's pending changes, or null when the newest version is a person's (they wrote or
+ * rewound it) or was kept. `keptVersion` is the newest version the person kept.
+ */
+export function pendingAgentChanges(versions: readonly Version[], keptVersion: number | null): AgentChanges | null {
+  const sorted = [...versions].sort((a, b) => b.version - a.version);
+  const latest = sorted[0];
+  const agent = latest?.createdBy.agent;
+  if (!latest || !agent) return null;
+  if (keptVersion !== null && keptVersion >= latest.version) return null;
+
+  const run: Version[] = [];
+  for (const version of sorted) {
+    if (keptVersion !== null && version.version <= keptVersion) break;
+    if (!sameAgentAuthor(version, latest)) break;
+    run.push(version);
+  }
+  return {
+    agent,
+    userId: latest.createdBy.userId,
+    userName: latest.createdBy.name,
+    versions: run,
+    baseVersion: sorted[run.length]?.version ?? null,
+    latestVersion: latest.version,
+  };
+}
+
+/**
+ * Whether a file shows the "agent edited" dot without loading its history: its newest change
+ * came from an agent, and that version wasn't kept.
+ */
+export function showsAgentEdit(
+  node: { kind: string; version?: number | null; updatedBy: { agent?: AgentRef | null } },
+  keptVersion: number | null,
+): boolean {
+  if (node.kind !== "file" || !node.updatedBy.agent) return false;
+  const version = node.version ?? null;
+  return version === null || keptVersion === null || keptVersion < version;
+}
+
+/** Versions kept per file: `{ [nodeId]: version }`. */
+export type KeptVersions = Readonly<Record<string, number>>;
+
+/** Records Keep: the file's version `version` and everything before it are reviewed. */
+export function keepVersion(kept: KeptVersions, nodeId: string, version: number): KeptVersions {
+  if ((kept[nodeId] ?? 0) >= version) return kept;
+  return { ...kept, [nodeId]: version };
+}
+
+export function parseKept(value: unknown): KeptVersions {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, number> = {};
+  for (const [nodeId, version] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof version === "number" && Number.isInteger(version) && version > 0) out[nodeId] = version;
+  }
+  return out;
+}

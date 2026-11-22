@@ -1,0 +1,54 @@
+import { timingSafeEqual } from 'node:crypto';
+import { Controller, Get, Header, HttpCode, Param, Post, Req } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
+import type { Request } from 'express';
+import { Public } from '../auth/actor.js';
+import { InjectEnv } from '../config/config.module.js';
+import type { Env } from '../config/env.js';
+import { AppError, unauthorized } from '../common/errors.js';
+import { type RunContext, RunsService } from './runs.service.js';
+
+function sameSecret(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+/**
+ * For the agent worker only: `Authorization: Bearer <AGENTS_SERVICE_TOKEN>`. In production,
+ * `/internal` is not reachable through the public proxy.
+ */
+@ApiExcludeController()
+@Public()
+@Controller('internal/runs')
+export class RunsInternalController {
+  constructor(
+    private readonly runs: RunsService,
+    @InjectEnv() private readonly env: Env,
+  ) {}
+
+  @Get(':runId/context')
+  // It holds a model key: no caching anywhere.
+  @Header('Cache-Control', 'no-store')
+  context(@Req() req: Request, @Param('runId') runId: string): Promise<RunContext> {
+    this.checkServiceToken(req);
+    return this.runs.context(runId);
+  }
+
+  /** A storage token for a task run's agent, for the share root of its folder. */
+  @Post(':runId/storage-token')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  storageToken(@Req() req: Request, @Param('runId') runId: string): Promise<{ token: string; expiresAt: Date }> {
+    this.checkServiceToken(req);
+    return this.runs.storageToken(runId);
+  }
+
+  private checkServiceToken(req: Request): void {
+    const expected = this.env.AGENTS_SERVICE_TOKEN;
+    if (!expected) throw new AppError('forbidden', 'Agent runs are off: set AGENTS_SERVICE_TOKEN in the API and the agent worker.', 403);
+    const header = req.header('authorization') ?? '';
+    const token = /^bearer\s+/i.test(header) ? header.replace(/^bearer\s+/i, '').trim() : '';
+    if (!token || !sameSecret(token, expected)) throw unauthorized('Send the agents service token: Authorization: Bearer <AGENTS_SERVICE_TOKEN>.');
+  }
+}

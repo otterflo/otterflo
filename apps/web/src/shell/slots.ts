@@ -1,0 +1,38 @@
+import { createContext, useContext, type ComponentType } from "react";
+
+/** The file open in the editor, as the chat panel sees it. */
+export interface ChatPanelFile {
+  nodeId: string;
+  name: string;
+  /** Workspace path, such as `/Marketing/plan.md`. */
+  path: string;
+  version: number | null;
+}
+
+/** What the files workbench (W04) passes to the chat panel. */
+export interface ChatPanelProps {
+  workspaceId: string;
+  /** The file in view in the editor, to offer as context; null when none is open. */
+  activeFile: ChatPanelFile | null;
+  /** Opens a file in the editor, for example from a message, a tool step or an attachment. */
+  openFile: (nodeId: string) => void;
+  /** The chat to show, from the URL (`?chat=`); null for a new chat. */
+  chatId: string | null;
+  /** Shows another chat, or a new one with null, and updates the URL. */
+  setChatId: (chatId: string | null) => void;
+}
+
+/** Parts of a screen that another feature fills in. The registry (`shell/registry.ts`) sets them. */
+export interface ShellSlots {
+  /** The chat column in the files workbench: chats, runs and approval cards. */
+  chatPanel: ComponentType<ChatPanelProps>;
+}
+
+export const ShellSlotsContext = createContext<ShellSlots | null>(null);
+
+/** A slot's component, as the registry set it. */
+export function useShellSlot<K extends keyof ShellSlots>(name: K): ShellSlots[K] {
+  const slots = useContext(ShellSlotsContext);
+  if (!slots) throw new Error("useShellSlot must be used inside the app shell.");
+  return slots[name];
+}

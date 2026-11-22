@@ -1,0 +1,51 @@
+import { createRoute, lazyRouteComponent, redirect, type AnyRoute, type RouteComponent } from "@tanstack/react-router";
+import { Settings01Icon } from "@otterflo/ui/lib/icons";
+import { defineActivity } from "@/shell/activity";
+import { SettingsLayout } from "./settings-layout";
+
+/** `/settings/teams?team=<id>`: the team open on the right. */
+function validateTeamsSearch(search: Record<string, unknown>): { team?: string } {
+  return { team: typeof search.team === "string" ? search.team : undefined };
+}
+
+/**
+ * Settings (W09–W12, W22, W23) fill the window under the title bar, with their own navigation. Each page
+ * loads when it's first opened.
+ */
+export const settingsActivity = defineActivity({
+  id: "settings",
+  label: "Settings",
+  icon: Settings01Icon,
+  path: "/settings",
+  position: "bottom",
+  placement: "page",
+  routes: (parent: AnyRoute) => {
+    const settings = createRoute({ getParentRoute: () => parent, path: "/settings", component: SettingsLayout });
+    const page = (path: string, component: RouteComponent) =>
+      createRoute({ getParentRoute: () => settings, path, component });
+    return [
+      settings.addChildren([
+        createRoute({
+          getParentRoute: () => settings,
+          path: "/",
+          beforeLoad: () => {
+            throw redirect({ to: "/settings/account" });
+          },
+        }),
+        page("account", lazyRouteComponent(() => import("./account-page"), "AccountPage")),
+        page("workspace", lazyRouteComponent(() => import("./general-page"), "GeneralPage")),
+        page("members", lazyRouteComponent(() => import("./members-page"), "MembersPage")),
+        createRoute({
+          getParentRoute: () => settings,
+          path: "teams",
+          validateSearch: validateTeamsSearch,
+          component: lazyRouteComponent(() => import("./teams-page"), "TeamsPage"),
+        }),
+        page("api-keys", lazyRouteComponent(() => import("./api-keys-page"), "ApiKeysPage")),
+        page("connections", lazyRouteComponent(() => import("./connections-page"), "ConnectionsPage")),
+        page("models", lazyRouteComponent(() => import("./models-page"), "ModelsPage")),
+        page("agent-rules", lazyRouteComponent(() => import("./agent-rules-page"), "AgentRulesPage")),
+      ]),
+    ];
+  },
+});

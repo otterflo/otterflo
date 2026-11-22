@@ -1,0 +1,187 @@
+/**
+ * Product API types, from contracts/product-api.md. Times are ISO 8601 strings.
+ */
+
+export type WorkspaceRole = "owner" | "admin" | "member";
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  image: string | null;
+}
+
+/** A workspace as listed in `GET /v1/me`. */
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  slug: string;
+  role: WorkspaceRole;
+}
+
+export interface Me {
+  user: User;
+  workspaces: WorkspaceSummary[];
+  activeWorkspaceId: string | null;
+}
+
+export interface Workspace extends WorkspaceSummary {
+  createdAt: string;
+}
+
+export interface CreateWorkspaceInput {
+  name: string;
+  slug?: string;
+}
+
+export interface Member {
+  userId: string;
+  name: string;
+  email: string;
+  image: string | null;
+  role: WorkspaceRole;
+}
+
+/** The six team colours; packages/ui `team-colors` maps each to its gradient. */
+export type TeamColor = "indigo" | "violet" | "magenta" | "red" | "orange" | "saffron";
+
+export interface Team {
+  id: string;
+  name: string;
+  color: TeamColor;
+  /** The team's folder: its share root in the storage service. */
+  rootId: string;
+  /** General is the team every member belongs to. */
+  isGeneral: boolean;
+  memberCount: number;
+  /** Whether the caller belongs to the team. */
+  isMember: boolean;
+}
+
+export interface CreateTeamInput {
+  name: string;
+  color: TeamColor;
+}
+
+export interface UpdateTeamInput {
+  name?: string;
+  color?: TeamColor;
+}
+
+/** `POST /v1/workspaces/:id/storage-token` (contracts/access-token.md). */
+export interface StorageToken {
+  token: string;
+  expiresAt: string;
+  storageUrl: string;
+}
+
+export interface Chat {
+  id: string;
+  workspaceId: string;
+  title: string | null;
+  createdBy: string;
+  /** The agent that answers here: the last one a message named; null for the workspace's default. */
+  agentId?: string | null;
+  /** The run going in the chat, in the list (`GET /v1/workspaces/:id/chats`); older servers leave it out. */
+  activeRun?: { id: string; status: "queued" | "running" | "waiting_approval" } | null;
+  /** The caller's access (contracts/chat-sharing.md); servers without sharing leave it out. */
+  access?: "owner" | "reply" | "view";
+  /** People it is shared with, not counting its creator. */
+  memberCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateChatInput {
+  title?: string;
+}
+
+export type MessageRole = "user" | "assistant" | "tool";
+
+/** An agent acting for a person, as on versions and change events. */
+export interface AgentRef {
+  id: string;
+  name: string;
+}
+
+export interface MessageAuthor {
+  userId: string | null;
+  agent: AgentRef | null;
+  name: string;
+}
+
+export interface MessageAttachment {
+  nodeId: string;
+}
+
+export interface Message {
+  id: string;
+  chatId: string;
+  role: MessageRole;
+  content: string;
+  attachments: MessageAttachment[];
+  author: MessageAuthor;
+  /** The run a person's message started, or the run an agent's message came from. */
+  runId?: string | null;
+  createdAt: string;
+}
+
+export interface PostMessageInput {
+  content: string;
+  attachments?: MessageAttachment[];
+  /** Starts a run with this agent; it becomes the chat's agent (contracts/agent-runs.md). */
+  agent?: { id: string; model?: { provider: string; id: string } };
+}
+
+export type InvitationRole = "admin" | "member";
+
+/** `POST /v1/workspaces/:id/invitations`. */
+export interface CreateInvitationInput {
+  email: string;
+  role: InvitationRole;
+  /** Teams the invitee joins on accepting, besides General. */
+  teamIds?: string[];
+}
+
+export interface Invitation {
+  id: string;
+  email: string;
+  role: InvitationRole;
+  teamIds: string[];
+  status: "pending" | "accepted" | "rejected" | "canceled";
+  expiresAt: string;
+  invitedBy: { userId: string; name: string };
+}
+
+/** An approval as listed for the Inbox (contracts/agent-runs.md). Only what the shell reads. */
+export interface ApprovalSummary {
+  id: string;
+  runId: string;
+  title: string;
+  status: "pending" | "allowed" | "denied" | "canceled";
+  createdAt: string;
+}
+
+/**
+ * Sign-in methods the API offers besides email and password. Proposed endpoint
+ * `GET /v1/auth/providers`; until the API serves it, none.
+ */
+export interface AuthProviders {
+  google: boolean;
+}
+
+/** An API key as listed (no secret). */
+export interface ApiKeySummary {
+  id: string;
+  name: string | null;
+  createdAt: string;
+}
+
+/** A newly created API key. `key` (`ofk_…`) is shown once. */
+export interface CreatedApiKey extends ApiKeySummary {
+  key: string;
+}
+
+export interface CreateApiKeyInput {
+  name: string;
+}

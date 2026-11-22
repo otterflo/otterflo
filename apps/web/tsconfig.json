@@ -1,0 +1,10 @@
+{
+  "extends": "@otterflo/typescript-config/vite.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "@otterflo/ui/*": ["../../packages/ui/src/*"]
+    }
+  },
+  "include": ["src"]
+}

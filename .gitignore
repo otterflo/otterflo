@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+.vite/
+*.tsbuildinfo
+target/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.idea/
+.pnpm-mutex/

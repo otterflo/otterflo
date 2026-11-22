@@ -1,0 +1,543 @@
+//! Access tokens (`contracts/access-token.md`) and the service token for `/internal`.
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
+
+use axum::extract::FromRequestParts;
+use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jsonwebtoken::errors::ErrorKind;
+use jsonwebtoken::{Algorithm, DecodingKey, Validation};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::error::ApiError;
+use crate::model::{Agent, Author};
+
+/// Allowed clock skew for `exp` and `nbf`.
+pub const LEEWAY_SECS: u64 = 30;
+
+/// At most one key-set fetch per this interval when a token names an unknown key.
+const REFETCH_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    List,
+    Read,
+    Write,
+}
+
+/// What a token may do in one share root.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Actions {
+    pub list: bool,
+    pub read: bool,
+    pub write: bool,
+}
+
+impl Actions {
+    pub const ALL: Self = Self {
+        list: true,
+        read: true,
+        write: true,
+    };
+
+    fn parse(names: &[String]) -> Self {
+        let mut actions = Self::default();
+        for name in names {
+            match name.as_str() {
+                "list" => actions.list = true,
+                "read" => actions.read = true,
+                "write" => actions.write = true,
+                // Unknown actions come from newer API versions: ignore them.
+                _ => {}
+            }
+        }
+        actions
+    }
+
+    pub fn allows(self, action: Action) -> bool {
+        match action {
+            Action::List => self.list,
+            Action::Read => self.read,
+            Action::Write => self.write,
+        }
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            list: self.list || other.list,
+            read: self.read || other.read,
+            write: self.write || other.write,
+        }
+    }
+}
+
+/// The `roots` claim: share root id → allowed actions, with `"*"` for every root.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Grants {
+    pub every_root: Actions,
+    pub roots: HashMap<Uuid, Actions>,
+}
+
+/// Which roots a query may see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootFilter {
+    All,
+    Only(Vec<Uuid>),
+}
+
+impl RootFilter {
+    pub fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+
+    /// The listed roots (empty for [`RootFilter::All`]), for binding as `uuid[]`.
+    pub fn ids(&self) -> Vec<Uuid> {
+        match self {
+            Self::All => Vec::new(),
+            Self::Only(ids) => ids.clone(),
+        }
+    }
+}
+
+impl Grants {
+    pub fn from_claim(claim: &HashMap<String, Vec<String>>) -> Self {
+        let mut grants = Self::default();
+        for (key, names) in claim {
+            let actions = Actions::parse(names);
+            if key == "*" {
+                grants.every_root = grants.every_root.union(actions);
+            } else if let Ok(root) = key.parse::<Uuid>() {
+                let entry = grants.roots.entry(root).or_default();
+                *entry = entry.union(actions);
+            }
+        }
+        grants
+    }
+
+    pub fn full() -> Self {
+        Self {
+            every_root: Actions::ALL,
+            roots: HashMap::new(),
+        }
+    }
+
+    pub fn can(&self, root: Uuid, action: Action) -> bool {
+        self.every_root.allows(action) || self.roots.get(&root).is_some_and(|a| a.allows(action))
+    }
+
+    /// Whether the token may do `action` in at least one root.
+    pub fn can_anywhere(&self, action: Action) -> bool {
+        self.every_root.allows(action) || self.roots.values().any(|a| a.allows(action))
+    }
+
+    pub fn roots_with(&self, action: Action) -> RootFilter {
+        if self.every_root.allows(action) {
+            RootFilter::All
+        } else {
+            let mut ids: Vec<Uuid> = self
+                .roots
+                .iter()
+                .filter(|(_, a)| a.allows(action))
+                .map(|(id, _)| *id)
+                .collect();
+            ids.sort();
+            RootFilter::Only(ids)
+        }
+    }
+}
+
+/// A verified access token: who is acting, in which workspace, with which grants.
+#[derive(Debug, Clone)]
+pub struct Access {
+    pub workspace_id: Uuid,
+    pub author: Author,
+    pub grants: Grants,
+    /// `exp`, in seconds since the epoch.
+    pub expires_at: u64,
+}
+
+impl Access {
+    pub fn can(&self, root: Uuid, action: Action) -> bool {
+        self.grants.can(root, action)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Claims {
+    sub: String,
+    ws: Uuid,
+    name: String,
+    #[serde(default)]
+    act: Option<Actor>,
+    #[serde(default)]
+    roots: HashMap<String, Vec<String>>,
+    exp: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct Actor {
+    #[serde(rename = "type")]
+    kind: String,
+    id: String,
+    name: String,
+}
+
+/// Why a token was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenError {
+    Missing,
+    Expired,
+    UnknownKey,
+    Invalid(String),
+    /// The key set could not be fetched, so the token could not be checked.
+    KeysUnavailable,
+}
+
+impl From<TokenError> for ApiError {
+    fn from(err: TokenError) -> Self {
+        match err {
+            TokenError::Missing => ApiError::unauthorized("An access token is required"),
+            TokenError::Expired => ApiError::unauthorized("The access token has expired"),
+            TokenError::UnknownKey => {
+                ApiError::unauthorized("The access token is signed with an unknown key")
+            }
+            TokenError::Invalid(why) => {
+                ApiError::unauthorized(format!("Invalid access token: {why}"))
+            }
+            TokenError::KeysUnavailable => {
+                ApiError::unavailable("The signing keys are not available; try again shortly")
+            }
+        }
+    }
+}
+
+enum KeySource {
+    /// Fetched from the product API's JWKS endpoint.
+    Remote { url: String, http: reqwest::Client },
+    /// A fixed set (`DEV_JWKS_JSON` and tests).
+    Fixed,
+}
+
+#[derive(Default)]
+struct FetchState {
+    last_attempt: Option<Instant>,
+    last_failed: bool,
+}
+
+/// Checks access tokens against the product API's public keys.
+///
+/// The key set is fetched on first use (the service starts without the API running), cached,
+/// and fetched again when a token names an unknown `kid`, at most once every 30 seconds.
+pub struct TokenVerifier {
+    source: KeySource,
+    keys: RwLock<HashMap<String, DecodingKey>>,
+    fetch: tokio::sync::Mutex<FetchState>,
+    validation: Validation,
+}
+
+impl TokenVerifier {
+    pub fn remote(
+        jwks_url: impl Into<String>,
+        issuer: &str,
+        audience: &str,
+    ) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()?;
+        Ok(Self::with_source(
+            KeySource::Remote {
+                url: jwks_url.into(),
+                http,
+            },
+            HashMap::new(),
+            issuer,
+            audience,
+            LEEWAY_SECS,
+        ))
+    }
+
+    /// A verifier with a fixed key set, given as JWKS JSON.
+    pub fn fixed(jwks_json: &str, issuer: &str, audience: &str) -> anyhow::Result<Self> {
+        Self::fixed_with_leeway(jwks_json, issuer, audience, LEEWAY_SECS)
+    }
+
+    pub fn fixed_with_leeway(
+        jwks_json: &str,
+        issuer: &str,
+        audience: &str,
+        leeway: u64,
+    ) -> anyhow::Result<Self> {
+        let keys = parse_jwks(jwks_json)?;
+        anyhow::ensure!(!keys.is_empty(), "the key set has no Ed25519 signing keys");
+        Ok(Self::with_source(
+            KeySource::Fixed,
+            keys,
+            issuer,
+            audience,
+            leeway,
+        ))
+    }
+
+    fn with_source(
+        source: KeySource,
+        keys: HashMap<String, DecodingKey>,
+        issuer: &str,
+        audience: &str,
+        leeway: u64,
+    ) -> Self {
+        let mut validation = Validation::new(Algorithm::EdDSA);
+        validation.leeway = leeway;
+        validation.validate_nbf = true;
+        validation.set_issuer(&[issuer]);
+        validation.set_audience(&[audience]);
+        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        Self {
+            source,
+            keys: RwLock::new(keys),
+            fetch: tokio::sync::Mutex::new(FetchState::default()),
+            validation,
+        }
+    }
+
+    pub fn leeway(&self) -> u64 {
+        self.validation.leeway
+    }
+
+    pub async fn verify(&self, token: &str) -> Result<Access, TokenError> {
+        if token.is_empty() {
+            return Err(TokenError::Missing);
+        }
+        let header = jsonwebtoken::decode_header(token)
+            .map_err(|_| TokenError::Invalid("malformed".into()))?;
+        if header.alg != Algorithm::EdDSA {
+            return Err(TokenError::Invalid("not signed with EdDSA".into()));
+        }
+        let kid = header
+            .kid
+            .ok_or_else(|| TokenError::Invalid("no key id".into()))?;
+        let key = self.key(&kid).await?;
+        let data = jsonwebtoken::decode::<Claims>(token, &key, &self.validation).map_err(
+            |err| match err.kind() {
+                ErrorKind::ExpiredSignature => TokenError::Expired,
+                ErrorKind::InvalidSignature => TokenError::Invalid("bad signature".into()),
+                ErrorKind::InvalidIssuer => TokenError::Invalid("wrong issuer".into()),
+                ErrorKind::InvalidAudience => TokenError::Invalid("wrong audience".into()),
+                ErrorKind::ImmatureSignature => TokenError::Invalid("not valid yet".into()),
+                ErrorKind::MissingRequiredClaim(claim) => {
+                    TokenError::Invalid(format!("missing claim {claim}"))
+                }
+                ErrorKind::Json(_) => TokenError::Invalid("unexpected claims".into()),
+                _ => TokenError::Invalid("rejected".into()),
+            },
+        )?;
+        let claims = data.claims;
+        let agent = claims
+            .act
+            .filter(|act| act.kind == "agent")
+            .map(|act| Agent {
+                id: act.id,
+                name: act.name,
+            });
+        Ok(Access {
+            workspace_id: claims.ws,
+            author: Author {
+                user_id: claims.sub,
+                name: claims.name,
+                agent,
+            },
+            grants: Grants::from_claim(&claims.roots),
+            expires_at: claims.exp,
+        })
+    }
+
+    fn cached(&self, kid: &str) -> Option<DecodingKey> {
+        self.keys.read().ok()?.get(kid).cloned()
+    }
+
+    async fn key(&self, kid: &str) -> Result<DecodingKey, TokenError> {
+        if let Some(key) = self.cached(kid) {
+            return Ok(key);
+        }
+        let KeySource::Remote { url, http } = &self.source else {
+            return Err(TokenError::UnknownKey);
+        };
+        // One fetch at a time; requests waiting here see its result.
+        let mut state = self.fetch.lock().await;
+        if let Some(key) = self.cached(kid) {
+            return Ok(key);
+        }
+        if let Some(at) = state.last_attempt
+            && at.elapsed() < REFETCH_INTERVAL
+        {
+            return Err(if state.last_failed {
+                TokenError::KeysUnavailable
+            } else {
+                TokenError::UnknownKey
+            });
+        }
+        state.last_attempt = Some(Instant::now());
+        match fetch_jwks(http, url).await {
+            Ok(keys) => {
+                tracing::info!(keys = keys.len(), "fetched the token signing keys");
+                state.last_failed = false;
+                if let Ok(mut cache) = self.keys.write() {
+                    *cache = keys;
+                }
+                self.cached(kid).ok_or(TokenError::UnknownKey)
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, url, "could not fetch the token signing keys");
+                state.last_failed = true;
+                Err(TokenError::KeysUnavailable)
+            }
+        }
+    }
+}
+
+async fn fetch_jwks(
+    http: &reqwest::Client,
+    url: &str,
+) -> anyhow::Result<HashMap<String, DecodingKey>> {
+    let response = http.get(url).send().await?.error_for_status()?;
+    let text = response.text().await?;
+    parse_jwks(&text)
+}
+
+/// Reads the Ed25519 keys of a JWK Set. Keys of other types are skipped.
+pub fn parse_jwks(json: &str) -> anyhow::Result<HashMap<String, DecodingKey>> {
+    #[derive(Deserialize)]
+    struct Set {
+        keys: Vec<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Okp {
+        kty: String,
+        crv: String,
+        x: String,
+        kid: String,
+        #[serde(default)]
+        alg: Option<String>,
+        #[serde(default, rename = "use")]
+        usage: Option<String>,
+    }
+    let set: Set = serde_json::from_str(json)?;
+    let mut keys = HashMap::new();
+    for value in set.keys {
+        let Ok(key) = serde_json::from_value::<Okp>(value) else {
+            continue;
+        };
+        if key.kty != "OKP"
+            || key.crv != "Ed25519"
+            || key.alg.as_deref().is_some_and(|alg| alg != "EdDSA")
+            || key.usage.as_deref().is_some_and(|usage| usage != "sig")
+        {
+            continue;
+        }
+        // An Ed25519 public key is 32 bytes. Checked here because a shorter key would make
+        // signature verification panic.
+        let raw = URL_SAFE_NO_PAD
+            .decode(key.x.trim_end_matches('='))
+            .map_err(|_| anyhow::anyhow!("key {} has an invalid x", key.kid))?;
+        anyhow::ensure!(raw.len() == 32, "key {} is not 32 bytes", key.kid);
+        keys.insert(key.kid, DecodingKey::from_ed_der(&raw));
+    }
+    Ok(keys)
+}
+
+fn bearer(parts: &Parts) -> Option<&str> {
+    let value = parts.headers.get(AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+impl FromRequestParts<AppState> for Access {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = bearer(parts).ok_or(TokenError::Missing)?;
+        Ok(state.tokens.verify(token).await?)
+    }
+}
+
+/// The caller presented the service token (`/internal/v1/*`).
+#[derive(Debug, Clone, Copy)]
+pub struct Service;
+
+impl FromRequestParts<AppState> for Service {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token =
+            bearer(parts).ok_or_else(|| ApiError::unauthorized("The service token is required"))?;
+        // Comparing BLAKE3 hashes is constant-time and hides the token's length.
+        if blake3::hash(token.as_bytes()) == blake3::hash(state.service_token.as_bytes()) {
+            Ok(Service)
+        } else {
+            Err(ApiError::unauthorized("Invalid service token"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grants() {
+        let root = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let claim: HashMap<String, Vec<String>> = [
+            (root.to_string(), vec!["list".into(), "read".into()]),
+            ("not-a-uuid".into(), vec!["write".into()]),
+            (other.to_string(), vec!["list".into(), "fly".into()]),
+        ]
+        .into();
+        let grants = Grants::from_claim(&claim);
+        assert!(grants.can(root, Action::List));
+        assert!(grants.can(root, Action::Read));
+        assert!(!grants.can(root, Action::Write));
+        assert!(grants.can(other, Action::List));
+        assert!(!grants.can(other, Action::Read));
+        assert!(!grants.can(Uuid::new_v4(), Action::List));
+        assert!(!grants.can_anywhere(Action::Write));
+        assert_eq!(
+            grants.roots_with(Action::Read),
+            RootFilter::Only(vec![root])
+        );
+
+        let all = Grants::from_claim(&[("*".to_string(), vec!["list".to_string()])].into());
+        assert!(all.can(Uuid::new_v4(), Action::List));
+        assert!(!all.can(Uuid::new_v4(), Action::Read));
+        assert_eq!(all.roots_with(Action::List), RootFilter::All);
+    }
+
+    #[test]
+    fn jwks_parsing() {
+        let x = URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let json = serde_json::json!({ "keys": [
+            { "kty": "OKP", "crv": "Ed25519", "x": x, "kid": "k1", "alg": "EdDSA", "use": "sig" },
+            { "kty": "RSA", "n": "abc", "e": "AQAB", "kid": "rsa" },
+            { "kty": "OKP", "crv": "X25519", "x": x, "kid": "dh" },
+        ]});
+        let keys = parse_jwks(&json.to_string()).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(keys.contains_key("k1"));
+
+        let short = serde_json::json!({ "keys": [
+            { "kty": "OKP", "crv": "Ed25519", "x": URL_SAFE_NO_PAD.encode([7u8; 31]), "kid": "k" },
+        ]});
+        assert!(parse_jwks(&short.to_string()).is_err());
+    }
+}

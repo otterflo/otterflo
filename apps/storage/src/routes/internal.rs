@@ -1,0 +1,156 @@
+//! `/internal/v1/*`: called only by the product API, with the service token.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+use super::{ApiJson, ApiPath};
+use crate::AppState;
+use crate::auth::Service;
+use crate::db;
+use crate::error::{ApiError, ApiResult};
+use crate::model::{Author, Node};
+use crate::ops::{self, Caller, Roots};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateWorkspace {
+    workspace_id: Uuid,
+    name: String,
+}
+
+/// Creates the storage side of a workspace: `201`, or `200` if it already existed.
+pub async fn create_workspace(
+    _: Service,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<CreateWorkspace>,
+) -> ApiResult<StatusCode> {
+    if body.name.trim().is_empty() {
+        return Err(ApiError::invalid("A workspace needs a name"));
+    }
+    let created = db::create_workspace(
+        &mut *state.db.acquire().await?,
+        body.workspace_id,
+        &body.name,
+    )
+    .await?;
+    Ok(if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    })
+}
+
+pub async fn roots(
+    _: Service,
+    State(state): State<AppState>,
+    ApiPath(workspace_id): ApiPath<Uuid>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let mut conn = state.db.acquire().await?;
+    if !db::workspace_exists(&mut conn, workspace_id).await? {
+        return Err(ApiError::workspace_not_found());
+    }
+    let roots: Vec<Node> = db::live_roots(&mut conn, workspace_id)
+        .await?
+        .iter()
+        .map(|row| row.to_node(format!("/{}", row.name)))
+        .collect();
+    Ok(Json(json!({ "roots": roots })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateRoot {
+    root_id: Option<Uuid>,
+    name: String,
+    by: Option<Author>,
+}
+
+/// Creates a share root (a team folder): `201`, or `200` with the existing root when `rootId`
+/// already exists.
+pub async fn create_root(
+    _: Service,
+    State(state): State<AppState>,
+    ApiPath(workspace_id): ApiPath<Uuid>,
+    ApiJson(body): ApiJson<CreateRoot>,
+) -> ApiResult<(StatusCode, Json<Node>)> {
+    let by = body.by.unwrap_or_else(Author::system);
+    let (written, created) =
+        ops::create_root(&state, workspace_id, body.root_id, &body.name, &by).await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(written.node_json())))
+}
+
+#[derive(Deserialize)]
+pub struct RenameRoot {
+    name: String,
+    /// Not in the contract yet: who renamed it. Defaults to the system author.
+    by: Option<Author>,
+}
+
+pub async fn rename_root(
+    _: Service,
+    State(state): State<AppState>,
+    ApiPath((workspace_id, root_id)): ApiPath<(Uuid, Uuid)>,
+    ApiJson(body): ApiJson<RenameRoot>,
+) -> ApiResult<Json<Node>> {
+    let by = body.by.unwrap_or_else(Author::system);
+    let caller = Caller::service(workspace_id, &by);
+    let written = ops::rename(
+        &state,
+        &caller,
+        root_id,
+        Some(&body.name),
+        None,
+        Roots::Only,
+    )
+    .await?;
+    Ok(Json(written.node_json()))
+}
+
+/// Archives (soft-deletes) a share root and everything in it. Archiving twice is fine.
+pub async fn archive_root(
+    _: Service,
+    State(state): State<AppState>,
+    ApiPath((workspace_id, root_id)): ApiPath<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let existing = db::any_node(&mut *state.db.acquire().await?, root_id).await?;
+    match existing {
+        Some(root) if root.workspace_id == workspace_id && root.is_root() => {
+            if root.deleted_at.is_some() {
+                return Ok(StatusCode::NO_CONTENT);
+            }
+        }
+        _ => return Err(ApiError::not_found("Team folder not found")),
+    }
+    let by = Author::system();
+    ops::delete(
+        &state,
+        &Caller::service(workspace_id, &by),
+        root_id,
+        Roots::Only,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Bytes and files stored: the latest versions of live files.
+pub async fn usage(
+    _: Service,
+    State(state): State<AppState>,
+    ApiPath(workspace_id): ApiPath<Uuid>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let mut conn = state.db.acquire().await?;
+    if !db::workspace_exists(&mut conn, workspace_id).await? {
+        return Err(ApiError::workspace_not_found());
+    }
+    let (bytes, files) = db::usage(&mut conn, workspace_id).await?;
+    Ok(Json(json!({ "bytes": bytes, "files": files })))
+}

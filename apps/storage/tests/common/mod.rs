@@ -1,0 +1,414 @@
+//! Test harness: a fresh Postgres database per test (never the dev database), an in-memory
+//! object store, and tokens signed with a throwaway key.
+//!
+//! Postgres comes from `DATABASE_URL`, or the `make infra` default below. Each test creates its
+//! own database on that server and drops it afterwards, even when the test fails.
+
+#![allow(dead_code)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use bytes::Bytes;
+use http_body_util::BodyExt;
+use object_store::memory::InMemory;
+use otterflo_storage::auth::TokenVerifier;
+use otterflo_storage::dev::{DevSigner, TokenSpec, all_actions};
+use otterflo_storage::{AppState, db, feed, router};
+use serde_json::{Value, json};
+use sqlx::{Connection, Executor, PgConnection, PgPool};
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+pub const DEFAULT_DATABASE_URL: &str = "postgres://otterflo:otterflo@localhost:4332/otterflo";
+pub const SERVICE_TOKEN: &str = "test-service-token";
+pub const ISSUER: &str = "otterflo-api";
+pub const AUDIENCE: &str = "otterflo-storage";
+
+/// Test databases alive at once, to stay well inside Postgres' connection limit.
+static SLOTS: Semaphore = Semaphore::const_new(6);
+
+pub struct TestDb {
+    pub pool: PgPool,
+    name: String,
+    admin_url: String,
+    _slot: SemaphorePermit<'static>,
+}
+
+impl TestDb {
+    pub async fn new() -> Self {
+        let slot = SLOTS.acquire().await.expect("semaphore closed");
+        let admin_url =
+            std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.into());
+        let mut admin = PgConnection::connect(&admin_url)
+            .await
+            .unwrap_or_else(|err| {
+                panic!("these tests need Postgres: run `make infra` or set DATABASE_URL ({err})")
+            });
+        let name = format!("otterflo_storage_test_{}", Uuid::new_v4().simple());
+        admin
+            .execute(format!("CREATE DATABASE \"{name}\"").as_str())
+            .await
+            .expect("create the test database");
+        let _ = admin.close().await;
+        let options = db::connect_options(&admin_url).unwrap().database(&name);
+        let pool = db::connect(options, 5)
+            .await
+            .expect("connect to the test database");
+        db::migrate(&pool).await.expect("migrate the test database");
+        Self {
+            pool,
+            name,
+            admin_url,
+            _slot: slot,
+        }
+    }
+}
+
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        let name = self.name.clone();
+        let url = self.admin_url.clone();
+        // Drop runs inside the test's runtime, so use a thread with its own.
+        let _ = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                if let Ok(mut admin) = PgConnection::connect(&url).await {
+                    let _ = admin
+                        .execute(
+                            format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)").as_str(),
+                        )
+                        .await;
+                }
+            });
+        })
+        .join();
+    }
+}
+
+pub struct TestApp {
+    pub state: AppState,
+    pub router: Router,
+    pub signer: DevSigner,
+    pub workspace_id: Uuid,
+    pub objects: Arc<InMemory>,
+    pub db: TestDb,
+}
+
+pub struct Options {
+    pub relay: bool,
+    pub leeway: u64,
+    pub ping: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            relay: false,
+            leeway: 30,
+            ping: Duration::from_secs(25),
+        }
+    }
+}
+
+impl TestApp {
+    pub async fn new() -> Self {
+        Self::with(Options::default()).await
+    }
+
+    /// A service with a workspace created through the internal API.
+    pub async fn with(options: Options) -> Self {
+        let db = TestDb::new().await;
+        let signer = DevSigner::generate().unwrap();
+        let tokens =
+            TokenVerifier::fixed_with_leeway(&signer.jwks_json(), ISSUER, AUDIENCE, options.leeway)
+                .unwrap();
+        let objects = Arc::new(InMemory::new());
+        let mut state = AppState::new(
+            db.pool.clone(),
+            objects.clone(),
+            tokens,
+            SERVICE_TOKEN,
+            options.relay,
+        );
+        state.feed_ping = options.ping;
+        tokio::spawn(feed::listen(
+            db.pool.clone(),
+            state.hub.clone(),
+            None,
+            state.shutdown.clone(),
+        ));
+        wait_for_listeners(&db.pool, 1).await;
+        let app = Self {
+            router: router(state.clone()),
+            state,
+            signer,
+            workspace_id: Uuid::new_v4(),
+            objects,
+            db,
+        };
+        let created = app
+            .internal(
+                Method::POST,
+                "/internal/v1/workspaces",
+                json!({ "workspaceId": app.workspace_id, "name": "Northwind" }),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+        app
+    }
+
+    pub fn spec(&self) -> TokenSpec {
+        TokenSpec::new(self.workspace_id)
+    }
+
+    /// A token with every action in every root.
+    pub fn token(&self) -> String {
+        self.signer.mint(&self.spec()).unwrap()
+    }
+
+    /// A token with `actions` in `root` only.
+    pub fn token_for(&self, root: Uuid, actions: &[&str]) -> String {
+        let mut spec = self.spec();
+        spec.roots = [(
+            root.to_string(),
+            actions.iter().map(|a| a.to_string()).collect(),
+        )]
+        .into();
+        self.signer.mint(&spec).unwrap()
+    }
+
+    pub fn agent_token(&self) -> String {
+        let mut spec = self.spec();
+        spec.agent = Some(otterflo_storage::model::Agent {
+            id: "claude-code".into(),
+            name: "Claude Code".into(),
+        });
+        spec.roots = [("*".to_string(), all_actions())].into();
+        self.signer.mint(&spec).unwrap()
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        uri: &str,
+        auth: Option<&str>,
+        content_type: Option<&str>,
+        body: impl Into<Body>,
+    ) -> TestResponse {
+        let mut request = Request::builder().method(method).uri(uri);
+        if let Some(token) = auth {
+            request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some(content_type) = content_type {
+            request = request.header(CONTENT_TYPE, content_type);
+        }
+        self.request(request.body(body.into()).unwrap()).await
+    }
+
+    pub async fn request(&self, request: Request<Body>) -> TestResponse {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        TestResponse {
+            status,
+            headers,
+            body,
+        }
+    }
+
+    pub async fn get(&self, uri: &str, token: &str) -> TestResponse {
+        self.send(Method::GET, uri, Some(token), None, Body::empty())
+            .await
+    }
+
+    pub async fn json(&self, method: Method, uri: &str, token: &str, body: Value) -> TestResponse {
+        self.send(
+            method,
+            uri,
+            Some(token),
+            Some("application/json"),
+            body.to_string(),
+        )
+        .await
+    }
+
+    pub async fn internal(&self, method: Method, uri: &str, body: Value) -> TestResponse {
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        self.send(
+            method,
+            uri,
+            Some(SERVICE_TOKEN),
+            Some("application/json"),
+            body,
+        )
+        .await
+    }
+
+    /// Creates a share root through the internal API and returns its id.
+    pub async fn root(&self, name: &str) -> Uuid {
+        let response = self
+            .internal(
+                Method::POST,
+                &format!("/internal/v1/workspaces/{}/roots", self.workspace_id),
+                json!({ "name": name, "by": { "userId": "u_admin", "name": "Ada Admin" } }),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        id(&response.json()["id"])
+    }
+
+    pub async fn folder(&self, token: &str, parent: Uuid, name: &str) -> Value {
+        let response = self
+            .json(
+                Method::POST,
+                "/v1/nodes",
+                token,
+                json!({ "parentId": parent, "name": name, "kind": "folder" }),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        response.json()
+    }
+
+    /// `POST /v1/files`; returns the CommitResult.
+    pub async fn upload(
+        &self,
+        token: &str,
+        parent: Uuid,
+        name: &str,
+        content_type: Option<&str>,
+        data: &[u8],
+    ) -> Value {
+        let response = self
+            .upload_raw(token, parent, name, content_type, data)
+            .await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        response.json()
+    }
+
+    pub async fn upload_raw(
+        &self,
+        token: &str,
+        parent: Uuid,
+        name: &str,
+        content_type: Option<&str>,
+        data: &[u8],
+    ) -> TestResponse {
+        let uri = format!("/v1/files?parentId={parent}&name={}", encode(name));
+        self.send(Method::POST, &uri, Some(token), content_type, data.to_vec())
+            .await
+    }
+
+    /// The journal, oldest first: `(seq, kind)`.
+    pub async fn journal(&self) -> Vec<(i64, String)> {
+        sqlx::query_as("SELECT seq, kind FROM storage.changes WHERE workspace_id = $1 ORDER BY seq")
+            .bind(self.workspace_id)
+            .fetch_all(&self.db.pool)
+            .await
+            .unwrap()
+    }
+}
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        self.state.shutdown.cancel();
+    }
+}
+
+pub struct TestResponse {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+}
+
+impl TestResponse {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|err| panic!("not JSON ({err}): {}", self.text()))
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .map(|v| v.to_str().unwrap())
+            .unwrap_or_else(|| panic!("no {name} header"))
+    }
+
+    pub fn error_code(&self) -> String {
+        self.json()["error"]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
+/// Waits until `count` change listeners are subscribed to `otterflo_changes` in this database.
+pub async fn wait_for_listeners(pool: &PgPool, count: i64) {
+    for _ in 0..500 {
+        let listening: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'LISTEN%'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if listening >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the change listener did not start");
+}
+
+pub fn id(value: &Value) -> Uuid {
+    value
+        .as_str()
+        .unwrap_or_else(|| panic!("not an id: {value}"))
+        .parse()
+        .unwrap()
+}
+
+/// Percent-encodes a query value.
+pub fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Deterministic pseudo-random bytes (SplitMix64).
+pub fn random_bytes(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        out.extend_from_slice(&(z ^ (z >> 31)).to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}

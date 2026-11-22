@@ -1,0 +1,29 @@
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { clientIpMiddleware } from './auth/client-ip.js';
+import { ErrorFilter } from './common/error.filter.js';
+import { createValidationPipe } from './common/validation.js';
+import { type Env, trustedOrigins, trustProxySetting } from './config/env.js';
+import { setupOpenApi } from './openapi.js';
+
+/**
+ * HTTP settings shared by main.ts and the e2e tests. Call before `listen()`/`init()`: the
+ * middleware registered here runs before Better Auth's handler, which mounts on init.
+ */
+export function configureApp(app: NestExpressApplication, env: Env): void {
+  // nginx sits in front: trust its X-Forwarded-* headers as TRUST_PROXY says.
+  app.set('trust proxy', trustProxySetting(env.TRUST_PROXY));
+  app.disable('x-powered-by');
+  app.use(clientIpMiddleware);
+  app.enableCors({
+    origin: trustedOrigins(env),
+    credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['authorization', 'content-type', 'x-api-key', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'],
+    exposedHeaders: ['mcp-session-id'],
+    maxAge: 600,
+  });
+  app.useGlobalPipes(createValidationPipe());
+  app.useGlobalFilters(new ErrorFilter());
+  setupOpenApi(app, env);
+  app.enableShutdownHooks();
+}

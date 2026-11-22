@@ -1,0 +1,144 @@
+import { useNavigate } from "@tanstack/react-router";
+import { Spinner } from "@otterflo/ui/components/spinner";
+import { StatusDot, StatusItem } from "@otterflo/ui/components/status-bar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import {
+  AlertCircleIcon,
+  ArrowReloadHorizontalIcon,
+  CloudOffIcon,
+  CloudSavingDone01Icon,
+  HugeiconsIcon,
+} from "@otterflo/ui/lib/icons";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { authorLabel, firstName } from "@/lib/storage/authors";
+import { useTreeSyncStatus } from "@/lib/storage/workspace-storage";
+import { useAgentActivity, useSyncActivity } from "./runtime/workspace-runtime";
+
+/*
+ * The status bar's items (W04). Each renders nothing when it has nothing to say, so the bar
+ * reads "All files synced" on a quiet day and grows only for exceptions.
+ */
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** File sync: synced, syncing N files, N files didn't sync, reconnecting. */
+export function SyncStatus() {
+  const tree = useTreeSyncStatus();
+  const sync = useSyncActivity();
+
+  if (sync.failed.length > 0) {
+    const count = sync.failed.length;
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <StatusItem
+              tone="destructive"
+              render={<button type="button" />}
+              onClick={() => {
+                for (const task of sync.failed) task.retry?.();
+              }}
+            />
+          }
+        >
+          <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden />
+          {plural(count, "file didn't sync", "files didn't sync")}
+        </TooltipTrigger>
+        <TooltipContent side="top">Try again</TooltipContent>
+      </Tooltip>
+    );
+  }
+  if (sync.running > 0) {
+    return (
+      <StatusItem>
+        <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.75} aria-hidden />
+        Syncing {plural(sync.running, "file", "files")}
+      </StatusItem>
+    );
+  }
+  if (tree.status === "error") {
+    return (
+      <StatusItem tone="destructive">
+        <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden />
+        Can't reach file storage
+      </StatusItem>
+    );
+  }
+  if (tree.status === "loading" || tree.status === "idle" || tree.feed === "connecting") {
+    return (
+      <StatusItem>
+        <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.75} aria-hidden />
+        Loading files
+      </StatusItem>
+    );
+  }
+  if (tree.feed === "reconnecting") {
+    return (
+      <StatusItem>
+        <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.75} aria-hidden />
+        Offline, reconnecting
+      </StatusItem>
+    );
+  }
+  return (
+    <StatusItem>
+      <HugeiconsIcon icon={CloudSavingDone01Icon} strokeWidth={1.75} aria-hidden />
+      All files synced
+    </StatusItem>
+  );
+}
+
+/**
+ * The runner that reaches the company's own tools (green dot and name). Runners aren't served
+ * by the API yet, so this shows nothing.
+ */
+export function RunnerStatus() {
+  return null;
+}
+
+/**
+ * Agents at work (W04, W24): the orange spinner and "Claude Code for Priya", or "2 agents for
+ * Priya". A run waiting for the person's answer comes first (W06): an orange dot and "Claude Code
+ * is waiting for you", which opens the Inbox.
+ */
+export function AgentStatus() {
+  const { agents } = useAgentActivity();
+  const { me } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const waiting = agents.find((entry) => entry.waiting && entry.userId === me.user.id);
+  if (waiting) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={<StatusItem tone="agent" render={<button type="button" />} onClick={() => void navigate({ to: "/inbox" })} />}
+        >
+          <StatusDot tone="agent" />
+          {waiting.agent.name} is waiting for you
+        </TooltipTrigger>
+        <TooltipContent side="top">Open the Inbox</TooltipContent>
+      </Tooltip>
+    );
+  }
+  const first = agents[0];
+  if (!first) return null;
+  const onePerson = agents.length > 1 && agents.every((entry) => entry.userName === first.userName);
+  const label = onePerson
+    ? `${agents.length} agents for ${firstName(first.userName)}`
+    : authorLabel({ name: first.userName, agent: first.agent });
+  return (
+    <StatusItem tone="agent">
+      <Spinner className="size-3" aria-label="Working" />
+      {label}
+      {agents.length > 1 && !onePerson ? <span className="text-muted-foreground">+{agents.length - 1}</span> : null}
+    </StatusItem>
+  );
+}
+
+/**
+ * Who else is here ("3 here"). The API has no presence yet, so this shows nothing.
+ */
+export function PresenceStatus() {
+  return null;
+}

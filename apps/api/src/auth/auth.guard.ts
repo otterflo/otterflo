@@ -1,0 +1,80 @@
+import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { fromNodeHeaders } from 'better-auth/node';
+import { InjectEnv } from '../config/config.module.js';
+import { type Env, trustedOrigins } from '../config/env.js';
+import { forbidden, unauthorized } from '../common/errors.js';
+import { type Actor, IS_PUBLIC, type RequestWithActor } from './actor.js';
+import { apiKeyFromHeaders } from './api-key-header.js';
+import { ApiKeyAuthService } from './api-key-auth.service.js';
+import { ApiKeyUsageService } from './api-key-usage.service.js';
+import type { Auth } from './auth.options.js';
+import { AUTH } from './auth.tokens.js';
+import { activityWorkspaceId, MemberActivityService } from './member-activity.service.js';
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Global guard: every route needs a Better Auth session cookie or a workspace API key,
+ * unless it is marked @Public(). It also notes the person's activity in the workspace the
+ * request counts for, and that a key was last used over plain REST.
+ */
+@Injectable()
+export class AuthGuard implements CanActivate {
+  private readonly origins: Set<string>;
+
+  constructor(
+    private readonly reflector: Reflector,
+    @Inject(AUTH) private readonly auth: Auth,
+    private readonly apiKeys: ApiKeyAuthService,
+    private readonly activity: MemberActivityService,
+    private readonly keyUsage: ApiKeyUsageService,
+    @InjectEnv() env: Env,
+  ) {
+    this.origins = new Set([...trustedOrigins(env), new URL(env.API_PUBLIC_URL).origin]);
+  }
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    if (context.getType() !== 'http') return true;
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [context.getHandler(), context.getClass()]);
+    if (isPublic) return true;
+    const req = context.switchToHttp().getRequest<RequestWithActor>();
+    const actor = await this.authenticate(req);
+    req.actor = actor;
+    await this.noteUse(req, actor);
+    return true;
+  }
+
+  /** `lastActiveAt` for the person, and `lastUsedBy: null` for a key. Never fails the request. */
+  private async noteUse(req: RequestWithActor, actor: Actor): Promise<void> {
+    const path = (req.originalUrl ?? req.url ?? '').split('?')[0]!;
+    const workspaceId = activityWorkspaceId(path, actor);
+    await Promise.all([
+      workspaceId ? this.activity.touch(workspaceId, actor.userId) : undefined,
+      actor.apiKey && !actor.run ? this.keyUsage.record(actor.apiKey.id, null) : undefined,
+    ]);
+  }
+
+  async authenticate(req: RequestWithActor): Promise<Actor> {
+    const key = apiKeyFromHeaders(req.headers);
+    if (key) return this.apiKeys.authenticate(key);
+
+    // Cookies ride along on cross-site requests too: refuse changes from untrusted origins.
+    const origin = req.headers.origin;
+    if (origin && !SAFE_METHODS.has(req.method) && !this.origins.has(origin)) {
+      throw forbidden(`Requests from ${origin} are not allowed.`);
+    }
+    // No session is null; a database failure throws and answers 500, not "signed out".
+    const session = await this.auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+    if (!session) throw unauthorized();
+    const activeWorkspaceId = (session.session as { activeOrganizationId?: string | null }).activeOrganizationId;
+    return {
+      userId: session.user.id,
+      name: session.user.name,
+      email: session.user.email,
+      image: session.user.image ?? null,
+      apiKey: null,
+      activeWorkspaceId: activeWorkspaceId ?? null,
+    };
+  }
+}

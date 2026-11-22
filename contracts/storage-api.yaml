@@ -1,0 +1,648 @@
+openapi: 3.1.0
+info:
+  title: Otterflo storage API
+  version: 0.1.0
+  description: |
+    The storage service owns the file tree, file contents and their history.
+
+    - Public routes (`/v1/*`) take an access token: see `contracts/access-token.md`.
+      The workspace comes from the token's `ws` claim.
+    - Internal routes (`/internal/v1/*`) take the service token. Only the product API calls them.
+    - Errors look like `{ "error": { "code": "not_found", "message": "…" } }`.
+      Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `name_taken`, `conflict`,
+      `missing_chunks`, `hash_mismatch`, `too_large`.
+
+    Rules shared by every route:
+    - Names are 1–255 bytes of UTF-8, with no `/` or NUL, and not `.` or `..`.
+      Names are unique within a folder, compared case-insensitively.
+    - Paths are `/` + names joined by `/`, starting with the share root: `/Marketing/plan.md`.
+    - Versions count from 1 per file. Creating a file makes version 1 (empty if no content).
+      Every change to content adds a version; Rewind (restore) adds a version too.
+    - Hashes are BLAKE3, lowercase hex (64 characters). `contentHash` is the hash of the whole file.
+    - Content of 64 KiB or less is stored inline with the version. Larger content is split with
+      FastCDC (chunker "v1": min 256 KiB, average 1 MiB, max 4 MiB) by `crates/otterflo-chunk`.
+    - Chunks are stored per workspace at `ws/<workspaceId>/chunks/<hash[0..2]>/<hash>` in the
+      bucket. There is no deduplication across workspaces.
+    - Deleting a node is a soft delete: it disappears from the tree and gets a `delete` event.
+    - Every change records who made it (`Author`) and produces one change event
+      (`contracts/change-events.md`).
+servers:
+  - url: http://storage.otterflo.localhost:4300
+    description: Local development (through nginx)
+  - url: http://localhost:4303
+    description: Local development (direct)
+security:
+  - accessToken: []
+
+paths:
+  /health:
+    get:
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+
+  /v1/tree:
+    get:
+      summary: The whole tree, or the nodes changed since a cursor
+      description: |
+        Without `since`: every node the token can list, plus the current cursor (`full: true`).
+        With `since`: nodes created or changed after the cursor, and the ids of nodes removed
+        (`full: false`). This is what makes files appear instantly on every device.
+      parameters:
+        - name: since
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tree
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TreeResponse" }
+
+  /v1/resolve:
+    get:
+      summary: Find a node by path
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string, examples: ["/Marketing/plan.md"] }
+      responses:
+        "200":
+          description: The node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/nodes:
+    post:
+      summary: Create a folder, or an empty file
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parentId, name, kind]
+              properties:
+                parentId: { type: string, format: uuid }
+                name: { type: string }
+                kind: { type: string, enum: [folder, file] }
+                mediaType: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/nodes/{nodeId}:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+    get:
+      summary: One node
+      responses:
+        "200":
+          description: The node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Rename, or move within the same share root
+      description: |
+        Moving to a folder in another share root returns `403` with code `cross_root_move`.
+        Cross-root moves need a move ticket from the product API; they come later.
+        Share roots themselves are renamed through the internal API.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                parentId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The updated node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete (soft) a file or a folder and everything in it
+      responses:
+        "204": { description: Deleted }
+
+  /v1/nodes/{nodeId}/content:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+    get:
+      summary: Read a file's content
+      description: |
+        Streams the content of the latest version, or of `version`. Supports a single
+        `Range: bytes=…` request (206). Headers: `Content-Type` (the version's media type),
+        `ETag: "<contentHash>"`, `X-Otterflo-Version`.
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The content
+          content:
+            application/octet-stream: {}
+        "206":
+          description: Part of the content
+          content:
+            application/octet-stream: {}
+    put:
+      summary: Save new content for an existing file
+      description: |
+        The server chunks the body itself. Use this from the web app and the MCP server;
+        sync clients use uploads + commit instead. `baseVersion` is the version the client
+        last saw. If someone saved after it, the reply is `409` with the current version.
+        The request's `Content-Type` becomes the version's media type.
+      parameters:
+        - name: baseVersion
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommitResult" }
+        "409":
+          description: Someone else saved first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Conflict" }
+
+  /v1/files:
+    post:
+      summary: Create a file with content
+      description: The server chunks the body. `Content-Type` becomes the media type.
+      parameters:
+        - name: parentId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: name
+          in: query
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommitResult" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/nodes/{nodeId}/versions:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+    get:
+      summary: A file's version history, newest first
+      responses:
+        "200":
+          description: Versions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  versions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Version" }
+
+  /v1/nodes/{nodeId}/restore:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+    post:
+      summary: Rewind a file to an earlier version
+      description: Adds a new version with the old content and `restoredFrom` set.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommitResult" }
+
+  /v1/nodes/{nodeId}/manifest:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+    get:
+      summary: How a version is stored (for sync clients)
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Manifest
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Manifest" }
+
+  /v1/uploads:
+    post:
+      summary: Ask which chunks the server is missing
+      description: Sync clients chunk files locally with `crates/otterflo-chunk`, then upload only what is missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chunks]
+              properties:
+                chunks:
+                  type: array
+                  items: { $ref: "#/components/schemas/ChunkRef" }
+      responses:
+        "200":
+          description: The hashes to upload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  missing:
+                    type: array
+                    items: { type: string }
+
+  /v1/chunks/{hash}:
+    parameters:
+      - name: hash
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+    put:
+      summary: Upload one chunk
+      description: The server checks that the body hashes to `hash` (`422 hash_mismatch` if not).
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "201": { description: Stored }
+        "204": { description: Already stored }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      summary: Download one chunk
+      description: "Chunks never change, so responses carry `Cache-Control: private, max-age=31536000, immutable`."
+      responses:
+        "200":
+          description: The chunk
+          content:
+            application/octet-stream: {}
+
+  /v1/commit:
+    post:
+      summary: Commit a new version from uploaded chunks or inline content
+      description: |
+        Either `nodeId` (an existing file) or `parentId` + `name` (a new file).
+        Either `inline` (base64, at most 64 KiB) or `chunks` (all already uploaded).
+        For a new file, `baseVersion` is null.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Commit" }
+      responses:
+        "200":
+          description: New version of an existing file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommitResult" }
+        "201":
+          description: New file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommitResult" }
+        "409":
+          description: Someone else saved first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Conflict" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/feed:
+    get:
+      summary: Live change feed (WebSocket)
+      description: See `contracts/change-events.md`. The token goes in `access_token`.
+      security: []
+      parameters:
+        - name: since
+          in: query
+          schema: { type: string }
+        - name: access_token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "101": { description: Switching protocols }
+
+  /internal/v1/workspaces:
+    post:
+      summary: Create the storage side of a workspace
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspaceId, name]
+              properties:
+                workspaceId: { type: string, format: uuid }
+                name: { type: string }
+      responses:
+        "201": { description: Created }
+        "200": { description: Already existed (idempotent) }
+
+  /internal/v1/workspaces/{workspaceId}/roots:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      summary: List the share roots
+      security:
+        - serviceToken: []
+      responses:
+        "200":
+          description: Roots
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  roots:
+                    type: array
+                    items: { $ref: "#/components/schemas/Node" }
+    post:
+      summary: Create a share root (a team folder)
+      description: Idempotent when `rootId` is given and already exists.
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                rootId: { type: string, format: uuid }
+                name: { type: string }
+                by: { $ref: "#/components/schemas/Author" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+
+  /internal/v1/workspaces/{workspaceId}/roots/{rootId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - name: rootId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      summary: Rename a share root
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+    delete:
+      summary: Archive a share root (soft delete)
+      security:
+        - serviceToken: []
+      responses:
+        "204": { description: Archived }
+
+  /internal/v1/workspaces/{workspaceId}/usage:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      summary: Bytes and files stored
+      security:
+        - serviceToken: []
+      responses:
+        "200":
+          description: Usage
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bytes: { type: integer }
+                  files: { type: integer }
+
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serviceToken:
+      type: http
+      scheme: bearer
+
+  parameters:
+    NodeId:
+      name: nodeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    WorkspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+
+    Author:
+      type: object
+      required: [userId, name]
+      properties:
+        userId: { type: string }
+        name: { type: string }
+        agent:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, name]
+              properties:
+                id: { type: string }
+                name: { type: string }
+
+    Node:
+      type: object
+      required: [id, parentId, rootId, kind, name, path, updatedAt, updatedBy]
+      properties:
+        id: { type: string, format: uuid }
+        parentId: { type: [string, "null"], format: uuid, description: null for share roots }
+        rootId: { type: string, format: uuid, description: The share root; equals id for a root }
+        kind: { type: string, enum: [folder, file] }
+        name: { type: string }
+        path: { type: string, examples: ["/Marketing/plan.md"] }
+        size: { type: [integer, "null"], description: Bytes; null for folders }
+        version: { type: [integer, "null"], description: Latest version; null for folders }
+        mediaType: { type: [string, "null"] }
+        contentHash: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { $ref: "#/components/schemas/Author" }
+
+    TreeResponse:
+      type: object
+      required: [cursor, full, nodes, removed]
+      properties:
+        cursor: { type: string }
+        full: { type: boolean }
+        nodes:
+          type: array
+          items: { $ref: "#/components/schemas/Node" }
+        removed:
+          type: array
+          description: Ids of nodes deleted since the cursor (always empty when `full`)
+          items: { type: string, format: uuid }
+
+    Version:
+      type: object
+      required: [nodeId, version, size, contentHash, createdAt, createdBy]
+      properties:
+        nodeId: { type: string, format: uuid }
+        version: { type: integer }
+        size: { type: integer }
+        contentHash: { type: string }
+        mediaType: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { $ref: "#/components/schemas/Author" }
+        restoredFrom: { type: [integer, "null"] }
+
+    CommitResult:
+      type: object
+      required: [node, version]
+      properties:
+        node: { $ref: "#/components/schemas/Node" }
+        version: { $ref: "#/components/schemas/Version" }
+
+    Conflict:
+      type: object
+      required: [error, current]
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, const: conflict }
+            message: { type: string }
+        current: { $ref: "#/components/schemas/Version" }
+
+    ChunkRef:
+      type: object
+      required: [hash, size]
+      properties:
+        hash: { type: string, pattern: "^[0-9a-f]{64}$" }
+        size: { type: integer }
+
+    Manifest:
+      type: object
+      required: [nodeId, version, size, contentHash]
+      properties:
+        nodeId: { type: string, format: uuid }
+        version: { type: integer }
+        size: { type: integer }
+        contentHash: { type: string }
+        inline: { type: [string, "null"], contentEncoding: base64 }
+        chunks:
+          type: array
+          items:
+            type: object
+            required: [hash, size, offset]
+            properties:
+              hash: { type: string }
+              size: { type: integer }
+              offset: { type: integer }
+
+    Commit:
+      type: object
+      required: [size]
+      properties:
+        nodeId: { type: string, format: uuid }
+        parentId: { type: string, format: uuid }
+        name: { type: string }
+        baseVersion: { type: [integer, "null"] }
+        size: { type: integer }
+        mediaType: { type: string }
+        contentHash: { type: string, description: Optional; the server verifies it when given }
+        inline: { type: string, contentEncoding: base64 }
+        chunks:
+          type: array
+          items: { $ref: "#/components/schemas/ChunkRef" }

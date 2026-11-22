@@ -1,0 +1,416 @@
+import type { RunStreamStatus } from "./run-stream";
+import {
+  isActiveRunStatus,
+  type Approval,
+  type ApprovalDecision,
+  type PersonRef,
+  type Run,
+  type RunEvent,
+  type RunStatus,
+  type RunUsage,
+  type StepStatus,
+} from "./run-types";
+
+/**
+ * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
+ * tool steps grouped into lists, approval cards where it stopped to ask, and how it ended.
+ * Plain data, rebuilt immutably on each event, so React can compare snapshots.
+ */
+
+export interface StepView {
+  stepId: string;
+  tool: { name: string; server: string };
+  /** Short and plain: "Read Q4 roadmap.md". */
+  title: string;
+  /** `interrupted`: the run ended while the step ran (stopped or failed). */
+  status: "running" | StepStatus | "interrupted";
+  /** "Saved version 3", "12 cells", the error, or "Denied: …". */
+  summary: string | null;
+  /** In a shared chat: the folder this step used, which the reader can't open. */
+  hidden?: string;
+}
+
+export type RunBlock =
+  | {
+      kind: "text";
+      key: string;
+      text: string;
+      completed: boolean;
+      messageId: string | null;
+      /** In a shared chat: the folders this text drew on, which the reader can't open. */
+      hidden?: string[];
+    }
+  | { kind: "steps"; key: string; steps: StepView[] }
+  | { kind: "approval"; key: string; approvalId: string };
+
+export interface RunState {
+  runId: string;
+  /** From `run.started` or `GET /v1/runs/:runId`. */
+  run: Run | null;
+  /** Null until the run or one of its events says. */
+  status: RunStatus | null;
+  /** The last event applied: the stream reconnects with `?since=` this. */
+  lastSeq: number;
+  blocks: RunBlock[];
+  approvals: Readonly<Record<string, Approval>>;
+  /** Who answered each approval (null when it expired or was canceled). */
+  decidedBy: Readonly<Record<string, PersonRef | null>>;
+  /** The running step each approval holds, for its "Waiting for you" row. */
+  stepApproval: Readonly<Record<string, string>>;
+  summary: string | null;
+  error: string | null;
+  usage: RunUsage | null;
+  changedFiles: string[];
+  conflicts: string[];
+  /** Who stopped the run (`run.stopped`). */
+  stoppedBy: PersonRef | null;
+  /** The run's last event (`run.finished` or `run.failed`) was applied. */
+  ended: boolean;
+  /** Set by the store: how its event stream is doing. */
+  stream: RunStreamStatus;
+  /** Set by the store: 403 on the events, someone else's chat run seen by an owner or admin. */
+  hidden: boolean;
+  /** Set by the store: Stop was pressed and the API hasn't confirmed it yet. */
+  stopping: boolean;
+  /** Set by the store: answers on their way to the API, by approval id. */
+  deciding: Readonly<Record<string, ApprovalDecision>>;
+}
+
+export function emptyRunState(runId: string): RunState {
+  return {
+    runId,
+    run: null,
+    status: null,
+    lastSeq: 0,
+    blocks: [],
+    approvals: {},
+    decidedBy: {},
+    stepApproval: {},
+    summary: null,
+    error: null,
+    usage: null,
+    changedFiles: [],
+    conflicts: [],
+    stoppedBy: null,
+    ended: false,
+    stream: "idle",
+    hidden: false,
+    stopping: false,
+    deciding: {},
+  };
+}
+
+/** Queued, then working (running or waiting), then ended. Status only moves forward. */
+function rank(status: RunStatus | null): number {
+  if (status === null) return -1;
+  if (status === "queued") return 0;
+  if (status === "running" || status === "waiting_approval") return 1;
+  return 2;
+}
+
+export function isTerminalStatus(status: RunStatus | null): boolean {
+  return rank(status) === 2;
+}
+
+/** Fills in what `GET /v1/runs/:runId` knows. Events win; the run fills the gaps. */
+export function withRun(state: RunState, run: Run): RunState {
+  const next: RunState = { ...state, run, hidden: state.hidden || run.contentHidden };
+  const runRank = rank(run.status);
+  const stateRank = rank(state.status);
+  if (runRank > stateRank || (runRank === stateRank && state.lastSeq === 0)) next.status = run.status;
+  if (isTerminalStatus(run.status) && !state.ended) {
+    next.summary = state.summary ?? run.summary;
+    next.error = state.error ?? run.error;
+    next.usage = state.usage ?? run.usage;
+    if (state.changedFiles.length === 0) next.changedFiles = run.changedFiles;
+    if (state.conflicts.length === 0) next.conflicts = run.conflicts;
+    // With no events to come (hidden, or nothing stored), the run itself says it ended.
+    if (state.hidden || run.contentHidden) next.ended = true;
+  }
+  if (state.ended && state.usage === null) next.usage = run.usage;
+  return next;
+}
+
+function union(a: readonly string[], b: readonly string[]): string[] {
+  return [...new Set([...a, ...b])];
+}
+
+function textBlocksSinceLastCompleted(blocks: RunBlock[]): number[] {
+  const indexes: number[] = [];
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]!;
+    if (block.kind !== "text") continue;
+    if (block.completed) break;
+    indexes.unshift(index);
+  }
+  return indexes;
+}
+
+/** The newest step still running that no approval holds yet. */
+function runningStep(state: RunState): StepView | null {
+  const held = new Set(Object.keys(state.stepApproval));
+  for (let block = state.blocks.length - 1; block >= 0; block--) {
+    const candidate = state.blocks[block]!;
+    if (candidate.kind !== "steps") continue;
+    for (let step = candidate.steps.length - 1; step >= 0; step--) {
+      const item = candidate.steps[step]!;
+      if (item.status === "running" && !held.has(item.stepId)) return item;
+    }
+  }
+  return null;
+}
+
+function findStep(blocks: RunBlock[], stepId: string): { block: number; step: number } | null {
+  for (let block = blocks.length - 1; block >= 0; block--) {
+    const candidate = blocks[block]!;
+    if (candidate.kind !== "steps") continue;
+    const step = candidate.steps.findIndex((item) => item.stepId === stepId);
+    if (step !== -1) return { block, step };
+  }
+  return null;
+}
+
+function updateStep(blocks: RunBlock[], at: { block: number; step: number }, change: Partial<StepView>): RunBlock[] {
+  const block = blocks[at.block] as Extract<RunBlock, { kind: "steps" }>;
+  const steps = block.steps.slice();
+  steps[at.step] = { ...steps[at.step]!, ...change };
+  const next = blocks.slice();
+  next[at.block] = { ...block, steps };
+  return next;
+}
+
+/** Steps still running when the run ended show as interrupted. */
+function interruptSteps(blocks: RunBlock[]): RunBlock[] {
+  let changed = false;
+  const next = blocks.map((block) => {
+    if (block.kind !== "steps" || !block.steps.some((step) => step.status === "running")) return block;
+    changed = true;
+    return { ...block, steps: block.steps.map((step) => (step.status === "running" ? { ...step, status: "interrupted" as const } : step)) };
+  });
+  return changed ? next : blocks;
+}
+
+/** Approvals nobody answered before the run ended are canceled. */
+function cancelPending(approvals: Readonly<Record<string, Approval>>): Readonly<Record<string, Approval>> {
+  if (!Object.values(approvals).some((approval) => approval.status === "pending")) return approvals;
+  const next: Record<string, Approval> = {};
+  for (const [id, approval] of Object.entries(approvals)) {
+    next[id] = approval.status === "pending" ? { ...approval, status: "canceled" } : approval;
+  }
+  return next;
+}
+
+/** Applies one event. Events at or below `lastSeq` were applied already and change nothing. */
+export function applyRunEvent(state: RunState, event: RunEvent): RunState {
+  if (event.seq <= state.lastSeq) return state;
+  const next: RunState = { ...state, lastSeq: event.seq };
+
+  switch (event.type) {
+    case "run.started": {
+      if (event.run) next.run = event.run;
+      if (rank(state.status) < 1) next.status = "running";
+      return next;
+    }
+
+    case "message.delta": {
+      if (rank(state.status) < 1) next.status = "running";
+      const last = state.blocks[state.blocks.length - 1];
+      const open = last?.kind === "text" && !last.completed ? last : null;
+      if (event.hidden) {
+        if (open?.hidden) {
+          const blocks = state.blocks.slice();
+          blocks[blocks.length - 1] = { ...open, hidden: union(open.hidden, event.hidden) };
+          next.blocks = blocks;
+        } else {
+          next.blocks = [
+            ...state.blocks,
+            { kind: "text", key: `text-${event.seq}`, text: "", completed: false, messageId: null, hidden: event.hidden },
+          ];
+        }
+        return next;
+      }
+      if (!event.text) return next;
+      if (open && !open.hidden) {
+        const blocks = state.blocks.slice();
+        blocks[blocks.length - 1] = { ...open, text: open.text + event.text };
+        next.blocks = blocks;
+      } else {
+        next.blocks = [...state.blocks, { kind: "text", key: `text-${event.seq}`, text: event.text, completed: false, messageId: null }];
+      }
+      return next;
+    }
+
+    case "message.completed": {
+      if (event.hidden) {
+        const open = textBlocksSinceLastCompleted(state.blocks);
+        const blocks = state.blocks.filter((_, index) => !open.includes(index));
+        const sources = open.reduce<string[]>(
+          (all, index) => union(all, (state.blocks[index] as Extract<RunBlock, { kind: "text" }>).hidden ?? []),
+          event.hidden,
+        );
+        blocks.push({ kind: "text", key: `text-${event.seq}`, text: "", completed: true, messageId: event.messageId, hidden: sources });
+        next.blocks = blocks;
+        return next;
+      }
+      const open = textBlocksSinceLastCompleted(state.blocks);
+      const written = open.map((index) => (state.blocks[index] as Extract<RunBlock, { kind: "text" }>).text).join("");
+      if (open.length === 0 || (!written.trim() && event.text.trim())) {
+        // No deltas came (or only blank ones): the message's text stands on its own.
+        const blocks = state.blocks.filter((_, index) => !open.includes(index));
+        if (event.text.trim()) {
+          blocks.push({ kind: "text", key: `text-${event.seq}`, text: event.text, completed: true, messageId: event.messageId });
+        }
+        next.blocks = blocks;
+        return next;
+      }
+      const blocks = state.blocks.slice();
+      for (const index of open) {
+        const block = blocks[index] as Extract<RunBlock, { kind: "text" }>;
+        blocks[index] = { ...block, completed: true, messageId: index === open[open.length - 1] ? event.messageId : block.messageId };
+      }
+      next.blocks = blocks;
+      return next;
+    }
+
+    case "step.started": {
+      const at = findStep(state.blocks, event.stepId);
+      if (at) {
+        next.blocks = updateStep(state.blocks, at, { title: event.title, tool: event.tool });
+        return next;
+      }
+      const step: StepView = {
+        stepId: event.stepId,
+        tool: event.tool,
+        title: event.title,
+        status: "running",
+        summary: null,
+        ...(event.hidden !== undefined ? { hidden: event.hidden } : {}),
+      };
+      const last = state.blocks[state.blocks.length - 1];
+      if (last?.kind === "steps") {
+        const blocks = state.blocks.slice();
+        blocks[blocks.length - 1] = { ...last, steps: [...last.steps, step] };
+        next.blocks = blocks;
+      } else {
+        next.blocks = [...state.blocks, { kind: "steps", key: `steps-${event.seq}`, steps: [step] }];
+      }
+      if (rank(state.status) < 1) next.status = "running";
+      return next;
+    }
+
+    case "step.finished": {
+      const at = findStep(state.blocks, event.stepId);
+      if (!at) return next;
+      next.blocks = updateStep(state.blocks, at, { status: event.status, summary: event.summary || null });
+      return next;
+    }
+
+    case "approval.requested": {
+      const { approval } = event;
+      next.approvals = { ...state.approvals, [approval.id]: approval };
+      if (!state.blocks.some((block) => block.kind === "approval" && block.approvalId === approval.id)) {
+        // The step the agent was about to take waits for this answer: the newest one still running.
+        const held = runningStep(state);
+        if (held && !Object.values(state.stepApproval).includes(approval.id)) {
+          next.stepApproval = { ...state.stepApproval, [held.stepId]: approval.id };
+        }
+        next.blocks = [...state.blocks, { kind: "approval", key: `approval-${approval.id}`, approvalId: approval.id }];
+      }
+      if (approval.status === "pending" && isActiveRunStatus(state.status ?? "queued")) next.status = "waiting_approval";
+      return next;
+    }
+
+    case "approval.resolved": {
+      const approval = state.approvals[event.approvalId];
+      if (approval) {
+        next.approvals = {
+          ...state.approvals,
+          [event.approvalId]: { ...approval, status: event.status, decision: event.decision ?? approval.decision },
+        };
+      }
+      next.decidedBy = { ...state.decidedBy, [event.approvalId]: event.by };
+      const stillPending = Object.values(next.approvals).some((item) => item.status === "pending");
+      if (state.status === "waiting_approval" && !stillPending) next.status = "running";
+      return next;
+    }
+
+    case "run.stopped": {
+      next.stoppedBy = event.by;
+      next.approvals = cancelPending(state.approvals);
+      if (rank(state.status) < 2) next.status = "stopped";
+      return next;
+    }
+
+    case "run.finished": {
+      next.status = event.status;
+      next.summary = event.summary;
+      next.usage = event.usage ?? state.usage;
+      next.changedFiles = event.changedFiles;
+      next.conflicts = event.conflicts;
+      next.approvals = cancelPending(state.approvals);
+      next.blocks = interruptSteps(state.blocks);
+      next.ended = true;
+      return next;
+    }
+
+    case "run.failed": {
+      next.status = "failed";
+      next.error = event.error;
+      next.summary = event.summary ?? state.summary;
+      next.usage = event.usage ?? state.usage;
+      if (event.changedFiles.length) next.changedFiles = event.changedFiles;
+      if (event.conflicts.length) next.conflicts = event.conflicts;
+      next.approvals = cancelPending(state.approvals);
+      next.blocks = interruptSteps(state.blocks);
+      next.ended = true;
+      return next;
+    }
+  }
+}
+
+export function applyRunEvents(state: RunState, events: readonly RunEvent[]): RunState {
+  return events.reduce(applyRunEvent, state);
+}
+
+/**
+ * The API's answer to `POST /v1/approvals/:id`, applied before `approval.resolved` arrives on
+ * the stream, so the card settles at once. The event changes nothing it doesn't confirm.
+ */
+export function withApprovalAnswer(state: RunState, answer: Approval, by: PersonRef | null): RunState {
+  const current = state.approvals[answer.id];
+  const approvals = { ...state.approvals, [answer.id]: current ? { ...current, ...answer } : answer };
+  const stillPending = Object.values(approvals).some((approval) => approval.status === "pending");
+  return {
+    ...state,
+    approvals,
+    decidedBy: { ...state.decidedBy, [answer.id]: state.decidedBy[answer.id] ?? by },
+    status: state.status === "waiting_approval" && !stillPending ? "running" : state.status,
+  };
+}
+
+/** Queued, running or waiting: Stop applies. */
+export function isRunActive(state: Pick<RunState, "status" | "ended">): boolean {
+  return !state.ended && isActiveRunStatus(state.status);
+}
+
+/** The approvals still waiting for an answer, in the order they were asked. */
+export function pendingApprovals(state: RunState): Approval[] {
+  const pending: Approval[] = [];
+  for (const block of state.blocks) {
+    if (block.kind !== "approval") continue;
+    const approval = state.approvals[block.approvalId];
+    if (approval?.status === "pending") pending.push(approval);
+  }
+  return pending;
+}
+
+/** The newest approval waiting for this person's answer, if any. */
+export function pendingApprovalFor(state: RunState, userId: string): Approval | null {
+  const pending = pendingApprovals(state).filter((approval) => approval.requestedFor.userId === userId);
+  return pending[pending.length - 1] ?? null;
+}
+
+/** Whether the agent wrote anything a person can read. */
+export function hasText(state: RunState): boolean {
+  return state.blocks.some((block) => block.kind === "text" && block.text.trim() !== "");
+}

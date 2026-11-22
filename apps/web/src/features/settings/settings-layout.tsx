@@ -1,0 +1,111 @@
+import { Link, Outlet } from "@tanstack/react-router";
+import {
+  ArrowLeft01Icon,
+  ConnectIcon,
+  CpuIcon,
+  FilterHorizontalIcon,
+  Folder01Icon,
+  HugeiconsIcon,
+  Key01Icon,
+  SecurityCheckIcon,
+  UserCircleIcon,
+  UserMultipleIcon,
+  type IconSvgElement,
+} from "@otterflo/ui/lib/icons";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: IconSvgElement;
+}
+
+interface NavGroup {
+  label: string | null;
+  items: NavItem[];
+}
+
+/** The settings pages, in the order of the side navigation (W09, with W22 and W23 under Access). */
+export const SETTINGS_NAV: readonly NavGroup[] = [
+  { label: null, items: [{ to: "/settings/account", label: "Account", icon: UserCircleIcon }] },
+  {
+    label: "Workspace",
+    items: [
+      { to: "/settings/workspace", label: "General", icon: FilterHorizontalIcon },
+      { to: "/settings/members", label: "Members", icon: UserMultipleIcon },
+      { to: "/settings/teams", label: "Teams", icon: Folder01Icon },
+    ],
+  },
+  {
+    label: "Access",
+    items: [
+      { to: "/settings/api-keys", label: "API keys and agents", icon: Key01Icon },
+      { to: "/settings/connections", label: "Connections", icon: ConnectIcon },
+      { to: "/settings/models", label: "Models", icon: CpuIcon },
+      { to: "/settings/agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
+    ],
+  },
+];
+
+/**
+ * Settings (W09–W12): a 240 navigation column on the sidebar grey, and the open page, which
+ * scrolls on its own and centres an 896 column.
+ */
+export function SettingsLayout() {
+  const { workspace } = useActiveWorkspace();
+  return (
+    <div className="flex min-h-0 flex-1">
+      <nav
+        aria-label="Settings"
+        className="flex w-60 shrink-0 flex-col gap-px overflow-y-auto border-r border-border bg-sidebar px-2 pt-2.5 pb-4 text-sidebar-foreground"
+      >
+        <Link
+          to="/"
+          className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
+        >
+          <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
+          <span className="truncate">Back to {workspace.name}</span>
+        </Link>
+        <div aria-hidden className="h-2.5 shrink-0" />
+        {SETTINGS_NAV.map((group) => (
+          <div
+            key={group.label ?? "top"}
+            role={group.label ? "group" : undefined}
+            aria-label={group.label ?? undefined}
+            className="flex flex-col gap-px"
+          >
+            {group.label ? (
+              <div aria-hidden className="pt-3.5 pb-1 pl-2 text-xs font-medium text-muted-foreground">
+                {group.label}
+              </div>
+            ) : null}
+            {group.items.map((item) => (
+              <NavLink key={item.to} item={item} />
+            ))}
+          </div>
+        ))}
+      </nav>
+      <main className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-background">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+/** A 26 row: a 16px muted icon and 13px text; the open page is indigo on the tint. */
+function NavLink({ item }: { item: NavItem }) {
+  return (
+    <Link
+      to={item.to}
+      className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:font-medium data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint"
+    >
+      <HugeiconsIcon
+        icon={item.icon}
+        strokeWidth={1.5}
+        aria-hidden
+        className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-tint-foreground"
+      />
+      <span className="truncate">{item.label}</span>
+    </Link>
+  );
+}

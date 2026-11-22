@@ -1,0 +1,91 @@
+import { Link } from "@tanstack/react-router";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { activityBarOrder, type ActivityDefinition } from "./activity";
+
+/**
+ * The activity bar (W04): 44 wide on the sidebar grey, 32px items with 18px muted icons, 4px
+ * apart. The open activity is tinted with an indigo icon. Settings sits at the bottom.
+ * Clicking the open activity again hides or shows its side panel.
+ */
+export function ActivityBar({
+  activities,
+  activeId,
+  onToggleSidePanel,
+}: {
+  activities: readonly ActivityDefinition[];
+  activeId: string | null;
+  onToggleSidePanel: () => void;
+}) {
+  const { top, bottom } = activityBarOrder(activities);
+  const item = (activity: ActivityDefinition) => (
+    <ActivityBarItem
+      key={activity.id}
+      activity={activity}
+      active={activity.id === activeId}
+      onToggleSidePanel={onToggleSidePanel}
+    />
+  );
+  return (
+    <nav
+      aria-label="Activities"
+      className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
+    >
+      <div className="flex flex-col items-center gap-1">{top.map(item)}</div>
+      <div className="flex flex-col items-center gap-1">{bottom.map(item)}</div>
+    </nav>
+  );
+}
+
+function ActivityBarItem({
+  activity,
+  active,
+  onToggleSidePanel,
+}: {
+  activity: ActivityDefinition;
+  active: boolean;
+  onToggleSidePanel: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Link
+            to={activity.path}
+            aria-label={activity.label}
+            aria-current={active ? "page" : undefined}
+            data-active={active ? "" : undefined}
+            onClick={(event) => {
+              if (!active || !activity.sidePanel) return;
+              event.preventDefault();
+              onToggleSidePanel();
+            }}
+            className={cn(
+              "relative flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
+              "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint",
+            )}
+          />
+        }
+      >
+        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-[18px]" />
+        {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} /> : null}
+      </TooltipTrigger>
+      <TooltipContent side="right">{activity.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The count over an item: indigo with a 2px ring in the bar's grey, 10px bold. */
+function ActivityBadge({ useBadge }: { useBadge: () => number | null | undefined }) {
+  const count = useBadge();
+  if (!count) return null;
+  return (
+    <span
+      aria-label={`${count} new`}
+      className="absolute top-px left-[17px] flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 border-sidebar bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums"
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}

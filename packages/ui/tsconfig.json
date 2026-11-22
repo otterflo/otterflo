@@ -1,0 +1,10 @@
+{
+  "extends": "@otterflo/typescript-config/react-library.json",
+  "compilerOptions": {
+    "paths": {
+      "@otterflo/ui/*": ["./src/*"]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
+}

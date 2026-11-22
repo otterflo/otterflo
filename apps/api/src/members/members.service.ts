@@ -1,0 +1,206 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
+import { type Actor, displayName } from '../auth/actor.js';
+import { MemberActivityService } from '../auth/member-activity.service.js';
+import { forbidden, lastOwner, notFound } from '../common/errors.js';
+import { isUuid } from '../common/ids.js';
+import { RunsService } from '../runs/runs.service.js';
+import { primaryRole, WorkspaceAccessService } from '../workspaces/workspace-access.service.js';
+import type { MemberDto, MemberRole } from './members.dto.js';
+
+/** Changes to one workspace's members take turns on this advisory lock (two-key form, "ofmb"). */
+const MEMBERS_LOCK = 0x6f66_6d62;
+
+const lockMembers = (tx: EntityManager, workspaceId: string) =>
+  tx.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [MEMBERS_LOCK, workspaceId]);
+
+const NOT_A_MEMBER = 'No member of this workspace has that userId.';
+
+interface MemberRow {
+  user_id: string;
+  role: string;
+  last_active_at: Date | null;
+  name: string;
+  email: string;
+  image: string | null;
+}
+
+interface Membership {
+  userId: string;
+  /** As stored: Better Auth allows several roles, comma-separated. */
+  raw: string;
+  role: MemberRole;
+}
+
+/**
+ * A workspace's members: listing them, changing roles and removing people (leaving included).
+ * Here rather than in WorkspacesModule because removing someone stops their runs, and
+ * RunsModule imports WorkspacesModule.
+ *
+ * Owners change or remove anyone. Admins change or remove members and admins, but not owners,
+ * and make nobody an owner. Members change nothing, but anyone can leave. A workspace always
+ * keeps an owner (409 `last_owner`).
+ */
+@Injectable()
+export class MembersService {
+  private readonly logger = new Logger(MembersService.name);
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly access: WorkspaceAccessService,
+    private readonly runs: RunsService,
+    private readonly activity: MemberActivityService,
+  ) {}
+
+  /** The workspace's members, oldest membership first. */
+  async list(actor: Actor, id: string): Promise<MemberDto[]> {
+    const { workspace, role } = await this.access.membership(actor, id);
+    return this.views(this.dataSource.manager, workspace.id, { userId: actor.userId, role });
+  }
+
+  async updateRole(actor: Actor, id: string, userId: string, role: MemberRole): Promise<MemberDto> {
+    // The stored id, whatever the path's letter case: it keys the lock.
+    const workspaceId = (await this.access.membership(actor, id)).workspace.id;
+    if (actor.apiKey) throw forbidden('Roles are changed by a signed-in person, not an API key.');
+    return this.dataSource.transaction(async (tx) => {
+      await lockMembers(tx, workspaceId);
+      const caller = await this.membershipOf(tx, workspaceId, actor.userId);
+      if (!caller) throw notFound('Workspace not found.');
+      if (caller.role === 'member') throw forbidden('Only owners and admins can change roles.');
+      const target = isUuid(userId) ? await this.membershipOf(tx, workspaceId, userId) : null;
+      if (!target) throw notFound(NOT_A_MEMBER);
+      if (caller.role === 'admin' && target.role === 'owner') throw forbidden("Only owners can change an owner's role.");
+      if (caller.role === 'admin' && role === 'owner') throw forbidden('Only owners can make someone an owner.');
+      if (target.role === 'owner' && role !== 'owner' && (await this.ownerCount(tx, workspaceId)) <= 1) {
+        throw lastOwner();
+      }
+      if (target.raw !== role) {
+        await tx.query(`UPDATE "workspace_members" SET "role" = $3 WHERE "workspace_id" = $1 AND "user_id" = $2`, [
+          workspaceId,
+          target.userId,
+          role,
+        ]);
+      }
+      const viewer = { userId: caller.userId, role: target.userId === caller.userId ? role : caller.role };
+      const [member] = await this.views(tx, workspaceId, viewer, target.userId);
+      return member!;
+    });
+  }
+
+  /**
+   * Removes someone from the workspace, or the caller themselves (leaving). Their team rows go,
+   * and the runs they started there stop. Their API keys and sessions stay, but stop working here.
+   */
+  async remove(actor: Actor, id: string, userId: string): Promise<void> {
+    const workspaceId = (await this.access.membership(actor, id)).workspace.id;
+    if (actor.apiKey) throw forbidden('People are removed by a signed-in person, not an API key.');
+    const self = isUuid(userId) && userId.toLowerCase() === actor.userId.toLowerCase();
+    const removedId = await this.dataSource.transaction(async (tx) => {
+      await lockMembers(tx, workspaceId);
+      const caller = await this.membershipOf(tx, workspaceId, actor.userId);
+      if (!caller) throw notFound('Workspace not found.');
+      if (!self && caller.role === 'member') throw forbidden('Only owners and admins can remove people from the workspace.');
+      const target = self ? caller : isUuid(userId) ? await this.membershipOf(tx, workspaceId, userId) : null;
+      if (!target) throw notFound(NOT_A_MEMBER);
+      if (!self && caller.role === 'admin' && target.role === 'owner') throw forbidden('Only owners can remove an owner.');
+      if (target.role === 'owner' && (await this.ownerCount(tx, workspaceId)) <= 1) {
+        throw lastOwner(self ? 'You are the only owner. Make someone else an owner before you leave.' : undefined);
+      }
+      await this.deleteMembership(tx, workspaceId, target.userId);
+      return target.userId;
+    });
+
+    this.activity.forget(workspaceId, removedId);
+    try {
+      await this.runs.stopStartedBy(workspaceId, removedId, { userId: actor.userId, name: displayName(actor) });
+    } catch (error) {
+      // They are out already, so their runs can't reach the workspace; they end when they next try.
+      this.logger.error(`Could not stop the runs of ${removedId} in workspace ${workspaceId}: ${String(error)}`);
+    }
+  }
+
+  /** Their team rows (keeping Better Auth's counters in step), the membership, and their sessions' active workspace. */
+  private async deleteMembership(tx: EntityManager, workspaceId: string, userId: string): Promise<void> {
+    const rows: Array<{ team_id: string }> = await tx.query(
+      `SELECT tm."team_id" FROM "team_members" tm JOIN "teams" t ON t."id" = tm."team_id"
+       WHERE t."workspace_id" = $1 AND tm."user_id" = $2`,
+      [workspaceId, userId],
+    );
+    const teamIds = rows.map((row) => row.team_id);
+    if (teamIds.length) {
+      await tx.query(`DELETE FROM "team_members" WHERE "user_id" = $1 AND "team_id" = ANY($2::uuid[])`, [userId, teamIds]);
+      // Better Auth's member counter, recounted as TeamsService does.
+      await tx.query(
+        `UPDATE "teams" SET "member_count" = (SELECT count(*) FROM "team_members" tm WHERE tm."team_id" = "teams"."id")
+         WHERE "id" = ANY($1::uuid[])`,
+        [teamIds],
+      );
+    }
+    await tx.query(`DELETE FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [workspaceId, userId]);
+    // As Better Auth does when someone leaves: the workspace is no longer active in their sessions.
+    await tx.query(`UPDATE "sessions" SET "active_workspace_id" = NULL WHERE "user_id" = $1 AND "active_workspace_id" = $2`, [
+      userId,
+      workspaceId,
+    ]);
+  }
+
+  private async membershipOf(tx: EntityManager, workspaceId: string, userId: string): Promise<Membership | null> {
+    const rows: Array<{ user_id: string; role: string }> = await tx.query(
+      `SELECT "user_id", "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`,
+      [workspaceId, userId],
+    );
+    const row = rows[0];
+    return row ? { userId: row.user_id, raw: row.role, role: primaryRole(row.role) } : null;
+  }
+
+  private async ownerCount(tx: EntityManager, workspaceId: string): Promise<number> {
+    const rows: Array<{ owners: number }> = await tx.query(
+      `SELECT count(*)::int AS "owners" FROM "workspace_members"
+       WHERE "workspace_id" = $1 AND 'owner' = ANY (string_to_array(replace("role", ' ', ''), ','))`,
+      [workspaceId],
+    );
+    return rows[0]?.owners ?? 0;
+  }
+
+  /**
+   * Members as `viewer` sees them. `teamIds` leaves out General, and for a member viewer every
+   * team they aren't in: owners and admins see all teams' members, as with folder access.
+   */
+  private async views(
+    manager: EntityManager,
+    workspaceId: string,
+    viewer: { userId: string; role: MemberRole },
+    onlyUserId?: string,
+  ): Promise<MemberDto[]> {
+    const only = onlyUserId ?? null;
+    const rows: MemberRow[] = await manager.query(
+      `SELECT m."user_id", m."role", m."last_active_at", u."name", u."email", u."image"
+       FROM "workspace_members" m JOIN "users" u ON u."id" = m."user_id"
+       WHERE m."workspace_id" = $1 AND ($2::uuid IS NULL OR m."user_id" = $2::uuid)
+       ORDER BY m."created_at", m."id"`,
+      [workspaceId, only],
+    );
+    const teams: Array<{ user_id: string; team_id: string }> = await manager.query(
+      `SELECT tm."user_id", tm."team_id"
+       FROM "team_members" tm JOIN "teams" t ON t."id" = tm."team_id"
+       WHERE t."workspace_id" = $1 AND NOT t."is_general"
+         AND ($2::uuid IS NULL OR tm."user_id" = $2::uuid)
+         AND ($3::uuid IS NULL OR EXISTS (
+           SELECT 1 FROM "team_members" mine WHERE mine."team_id" = tm."team_id" AND mine."user_id" = $3::uuid))
+       ORDER BY lower(t."name"), t."created_at", t."id"`,
+      [workspaceId, only, viewer.role === 'member' ? viewer.userId : null],
+    );
+    const teamIds = new Map<string, string[]>();
+    for (const row of teams) teamIds.set(row.user_id, [...(teamIds.get(row.user_id) ?? []), row.team_id]);
+    return rows.map((row) => ({
+      userId: row.user_id,
+      name: row.name,
+      email: row.email,
+      image: row.image,
+      role: primaryRole(row.role),
+      teamIds: teamIds.get(row.user_id) ?? [],
+      lastActiveAt: row.last_active_at,
+    }));
+  }
+}

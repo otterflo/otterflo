@@ -1,0 +1,330 @@
+import { useState, type ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import { Card } from "@otterflo/ui/components/card";
+import { RunStatusIcon } from "@otterflo/ui/components/run-row";
+import { Spinner } from "@otterflo/ui/components/spinner";
+import {
+  Alert02Icon,
+  AlertCircleIcon,
+  ArrowDown01Icon,
+  ArrowUp01Icon,
+  CheckmarkSquare02Icon,
+  CloudIcon,
+  ComputerTerminal01Icon,
+  FileEditIcon,
+  Globe02Icon,
+  HistoryIcon,
+  HugeiconsIcon,
+  PencilEdit02Icon,
+  Wrench01Icon,
+  type IconSvgElement,
+} from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { agentName } from "./agent-catalog";
+import { dollars, duration, firstName, plural, timeAgo } from "./format";
+import { useAnswerApproval } from "./queries";
+import type { RunApproval, RunView } from "./run-events";
+import { AgentTile } from "./task-bits";
+import type { ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
+
+/*
+ * An agent run in a task's activity (W17 working, W18 finished): who works for whom, the steps,
+ * what it asks for, how it ended, where it runs and what it spent. Live while the run goes.
+ */
+
+const placeLabels: Record<SandboxKind, string> = {
+  docker: "This server",
+  runner: "Runner",
+  desktop: "Desktop app",
+  hosted: "Otterflo cloud",
+};
+
+/** What a run looks like now: its events when followed, else the run as the activity has it. */
+export interface RunNow {
+  status: RunStatus;
+  summary: string | null;
+  error: string | null;
+  changedFiles: string[];
+  conflicts: string[];
+  usage: Run["usage"];
+}
+
+export function runNow(run: Run, live: RunView | null | undefined): RunNow {
+  const ended = live?.ended ?? false;
+  return {
+    status: live?.status ?? run.status,
+    summary: (ended ? live?.summary : null) ?? run.summary,
+    error: (ended ? live?.error : null) ?? run.error,
+    changedFiles: ended && live ? live.changedFiles : run.changedFiles,
+    conflicts: ended && live ? live.conflicts : run.conflicts,
+    usage: live?.usage ?? run.usage,
+  };
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+export function RunCard({
+  run,
+  live,
+  me,
+  now,
+  onRetry,
+  onMoveBack,
+}: {
+  run: Run;
+  live?: RunView | null;
+  /** The person viewing: a run waiting for them says so. */
+  me: string;
+  now: Date;
+  /** For a failed run: start it again. */
+  onRetry?: () => void;
+  /** For a failed run that left the task in progress with the agent: give it back. */
+  onMoveBack?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const state = runNow(run, live);
+  const forMe = run.startedBy.userId === me;
+  const name = agentName(run.agent.id, run.agent.name);
+  const who = firstName(run.startedBy.name);
+  const steps = live?.steps ?? [];
+  const done = steps.filter((step) => step.status !== "running");
+  const current = [...steps].reverse().find((step) => step.status === "running");
+  const asking = (live?.approvals ?? []).filter((approval) => !approval.resolved);
+  const active = state.status === "queued" || state.status === "running" || state.status === "waiting_approval";
+
+  const right =
+    state.status === "waiting_approval" ? (
+      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-agent-foreground">
+        <span className="size-1.5 rounded-full bg-agent" aria-hidden />
+        {forMe ? "Waiting for you" : `Waiting for ${who}`}
+      </span>
+    ) : state.status === "running" ? (
+      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-agent-foreground">
+        <Spinner className="size-3" aria-hidden />
+        {duration(run.startedAt ?? run.createdAt, null, now)}
+      </span>
+    ) : state.status === "queued" ? (
+      <span className="text-xs whitespace-nowrap text-muted-foreground">Queued</span>
+    ) : state.status === "failed" ? (
+      <span className="text-xs font-medium whitespace-nowrap text-destructive">Failed</span>
+    ) : state.status === "stopped" ? (
+      <span className="text-xs whitespace-nowrap text-muted-foreground">Stopped</span>
+    ) : (
+      <span className="text-xs whitespace-nowrap text-muted-foreground">{duration(run.startedAt ?? run.createdAt, run.finishedAt, now)}</span>
+    );
+
+  const files = state.changedFiles.length;
+  const spend =
+    state.usage.costCents !== null && state.usage.costCents !== undefined
+      ? `${dollars(Math.round(state.usage.costCents))} of ${dollars(run.budget.maxCostCents)}`
+      : `${run.budget.maxMinutes} min budget`;
+
+  return (
+    <div className="flex w-full flex-col rounded-xl border border-border bg-background">
+      <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5">
+        <AgentTile size="sm" variant={active || state.status === "finished" ? "default" : "muted"} />
+        <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+          <span className="font-semibold text-foreground">{name}</span> for {who}
+        </span>
+        {right}
+      </div>
+
+      <div className="flex flex-col px-3 pb-1.5">
+        {done.length > 0 ? (
+          <button
+            type="button"
+            className="flex h-7 items-center gap-2 rounded-sm text-left text-sm outline-none focus-visible:bg-accent"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <span className="flex w-5 shrink-0 justify-center">
+              <RunStatusIcon status="finished" className="size-3.5" />
+            </span>
+            <span className="min-w-0 flex-1 truncate">
+              {plural(done.length, "step done", "steps done")}
+              {state.status === "finished" && files > 0 ? ` · ${plural(files, "file changed", "files changed")}` : null}
+            </span>
+            <HugeiconsIcon icon={open ? ArrowUp01Icon : ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+          </button>
+        ) : null}
+        {open
+          ? done.map((step) => (
+              <div key={step.stepId} className="flex min-h-6 items-center gap-2 pl-7 text-xs text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate">{step.title}</span>
+                {step.status === "error" ? <span className="text-destructive">Error</span> : null}
+                {step.status === "denied" ? <span>Not allowed</span> : null}
+              </div>
+            ))
+          : null}
+
+        {current && state.status === "running" ? (
+          <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
+            {current.title}
+          </Line>
+        ) : null}
+
+        {asking.map((approval) => (
+          <Line key={approval.id} icon={<span className="size-1.5 rounded-full bg-agent" />} className="text-agent-foreground">
+            Asks to {lowerFirst(approval.title)}
+          </Line>
+        ))}
+
+        {state.status === "queued" ? (
+          <Line icon={<RunStatusIcon status="queued" />} className="text-muted-foreground">
+            Waiting for an agent worker
+          </Line>
+        ) : null}
+
+        {state.status === "running" && !current && asking.length === 0 ? (
+          <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
+            {live?.streaming ? "Writing" : "Working"}
+          </Line>
+        ) : null}
+
+        {state.status === "finished" && done.length === 0 ? (
+          <Line icon={<RunStatusIcon status="finished" className="size-3.5" />}>
+            {files > 0 ? `Finished · ${plural(files, "file changed", "files changed")}` : "Finished · no files changed"}
+          </Line>
+        ) : null}
+
+        {state.status === "stopped" ? (
+          <>
+            <Line icon={<RunStatusIcon status="stopped" />} className="text-muted-foreground">
+              {live?.stoppedBy ? `Stopped by ${firstName(live.stoppedBy)}` : (state.summary ?? "Stopped")}
+            </Line>
+            {forMe && onMoveBack ? (
+              <div className="flex gap-1.5 pb-1.5 pl-7">
+                {onRetry ? (
+                  <Button size="sm" variant="outline" onClick={onRetry}>
+                    Start again
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="ghost" onClick={onMoveBack}>
+                  Move back to Todo
+                </Button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {state.status === "failed" ? (
+          <div className="flex flex-col gap-2 pt-0.5 pb-1.5">
+            <div className="flex gap-2 text-sm">
+              <span className="flex h-[18px] w-5 shrink-0 items-center justify-center">
+                <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} aria-hidden className="size-3.5 text-destructive" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="font-medium text-destructive">{name} stopped with an error.</span>{" "}
+                <span className="text-foreground">{state.error ?? "It didn't say why."}</span>
+              </span>
+            </div>
+            {forMe && (onRetry || onMoveBack) ? (
+              <div className="flex gap-1.5 pl-7">
+                {onRetry ? (
+                  <Button size="sm" variant="outline" onClick={onRetry}>
+                    Try again
+                  </Button>
+                ) : null}
+                {onMoveBack ? (
+                  <Button size="sm" variant="ghost" onClick={onMoveBack}>
+                    Move back to Todo
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {state.conflicts.length > 0 ? (
+          <div className="flex gap-2 py-1 text-xs text-warning">
+            <span className="flex w-5 shrink-0 justify-center pt-px">
+              <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3" />
+            </span>
+            <span>
+              {plural(state.conflicts.length, "file was", "files were")} saved by someone else meanwhile, so {name}'s version wasn't kept.
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex h-9 shrink-0 items-center gap-1.5 border-t border-border px-3 text-xs text-muted-foreground">
+        <HugeiconsIcon icon={CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+        <span className="min-w-0 flex-1 truncate">
+          {run.sandbox ? placeLabels[run.sandbox.kind] : "Otterflo"} · {spend}
+        </span>
+        {!active && run.finishedAt ? <span className="shrink-0">{timeAgo(run.finishedAt, now)}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+function Line({ icon, children, className }: { icon: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("flex min-h-7 items-center gap-2 text-sm", className)}>
+      <span className="flex w-5 shrink-0 items-center justify-center">{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+    </div>
+  );
+}
+
+function toolIcon(tool: string): IconSvgElement {
+  if (tool === "shell" || tool === "bash") return ComputerTerminal01Icon;
+  if (tool === "edit" || tool === "write" || tool === "patch") return PencilEdit02Icon;
+  if (tool === "webfetch") return Globe02Icon;
+  if (tool === "write_file") return FileEditIcon;
+  if (tool === "restore_version") return HistoryIcon;
+  if (tool === "create_task" || tool === "update_task") return CheckmarkSquare02Icon;
+  return Wrench01Icon;
+}
+
+/**
+ * An approval card (W17): what the agent wants to do, for the person it works for. Deny ⌘⌫,
+ * Always allow ⌥⌘↵, Allow once ⌘↵, while focus is in the card.
+ */
+export function ApprovalCard({ approval, workspaceId, now }: { approval: RunApproval; workspaceId: string; now: Date }) {
+  const answer = useAnswerApproval(workspaceId);
+  const [sent, setSent] = useState<ApprovalDecision | null>(null);
+  const decide = (decision: ApprovalDecision) => {
+    setSent(decision);
+    answer.mutate({ approvalId: approval.id, decision }, { onError: () => setSent(null) });
+  };
+  const minutesLeft = approval.expiresAt ? Math.max(0, Math.round((new Date(approval.expiresAt).getTime() - now.getTime()) / 60_000)) : null;
+  return (
+    <Card tabIndex={-1} className="w-full border-border">
+      <div className="flex items-start gap-3 p-3.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-foreground">
+          <HugeiconsIcon icon={toolIcon(approval.tool)} strokeWidth={1.5} aria-hidden className="size-4" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="text-sm font-semibold text-foreground">{approval.title}</div>
+          <div className="text-xs text-muted-foreground">{approval.details}</div>
+          {minutesLeft !== null ? (
+            <div className="pt-1 text-xs text-muted-foreground">
+              {minutesLeft <= 1 ? "Expires in about a minute" : `Expires in ${minutesLeft} min`}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div className="flex items-center gap-2 px-3.5 pb-3.5">
+        <Button variant="ghost" shortcut="mod+backspace" loading={sent === "deny"} disabled={sent !== null} onClick={() => decide("deny")}>
+          Deny
+        </Button>
+        <span className="flex-1" />
+        <Button
+          variant="outline"
+          shortcut="alt+mod+enter"
+          loading={sent === "always_allow"}
+          disabled={sent !== null}
+          onClick={() => decide("always_allow")}
+        >
+          Always allow
+        </Button>
+        <Button shortcut="mod+enter" loading={sent === "allow_once"} disabled={sent !== null} onClick={() => decide("allow_once")}>
+          Allow once
+        </Button>
+      </div>
+    </Card>
+  );
+}

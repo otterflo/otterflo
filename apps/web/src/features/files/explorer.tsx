@@ -1,0 +1,743 @@
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
+  AlertDialogTitle,
+} from "@otterflo/ui/components/alert-dialog";
+import { Button } from "@otterflo/ui/components/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@otterflo/ui/components/dropdown-menu";
+import { SidebarContent, SidebarHeader, SidebarMenuSkeleton, SidebarTitle } from "@otterflo/ui/components/sidebar";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import {
+  Tree,
+  TreeAgentDot,
+  TreeAgentWorking,
+  TreeReadOnly,
+  TreeRow,
+  TreeRowInput,
+  TreeSyncing,
+} from "@otterflo/ui/components/tree";
+import {
+  Add01Icon,
+  ArrowReloadHorizontalIcon,
+  Delete02Icon,
+  Download04Icon,
+  FileAddIcon,
+  FolderAddIcon,
+  HistoryIcon,
+  HugeiconsIcon,
+  Link01Icon,
+  MoreHorizontalIcon,
+  PencilEdit02Icon,
+  Upload01Icon,
+} from "@otterflo/ui/lib/icons";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
+import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
+import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
+import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
+import { filesStore, useFilesState } from "./files-store";
+import { showsAgentEdit } from "./review";
+import { checkMove, targetFolderId } from "./tree-ops";
+import { useFileActions } from "./use-file-actions";
+import { useCanWrite, useTeamsByRoot } from "./use-teams";
+
+const NODE_DRAG_TYPE = "application/x-otterflo-node";
+
+/** A link that opens a file in the workbench. */
+export function fileLink(nodeId: string): string {
+  return `${window.location.origin}/?file=${encodeURIComponent(nodeId)}`;
+}
+
+/**
+ * The Files side panel (W04): team folders and their files. Click a file to open it, a folder
+ * to open or close it. Drag to move within a team folder, drop files from the computer to
+ * upload, right-click for more. Keys: arrows move, Enter opens, F2 renames, ⌫ deletes.
+ */
+export function FilesSidePanel() {
+  const { workspace } = useActiveWorkspace();
+  const session = useWorkspaceStorage();
+  const state = useTreeState();
+  const sync = useTreeSyncStatus();
+  const files = useFilesState(workspace.id);
+  const store = filesStore(workspace.id);
+  const actions = useFileActions();
+  const { byRoot, order } = useTeamsByRoot();
+  const canWrite = useCanWrite();
+  const agents = useAgentActivity();
+  const syncing = useSyncActivity();
+
+  const roots = useMemo(() => orderedRoots(state, order), [state, order]);
+  const rows = useMemo(() => explorerRows(state, roots, files.expanded, files.edit), [state, roots, files.expanded, files.edit]);
+  const general = roots.find((root) => byRoot.get(root.id)?.isGeneral) ?? roots[0] ?? null;
+
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<TreeNode | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const uploadTarget = useRef<string | null>(null);
+  const expandTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+
+  // A first visit opens General, as on the first-run board (W03).
+  useEffect(() => {
+    if (!state.loaded || !general || files.selectedId !== null || files.tabs.tabs.length > 0) return;
+    store.expand([general.id]);
+    store.select(general.id);
+  }, [state.loaded, general, files.selectedId, files.tabs.tabs.length, store]);
+
+  // Files that were deleted or moved out of reach leave their tabs and selection.
+  useEffect(() => {
+    if (state.loaded) store.prune((id) => state.nodes.has(id));
+  }, [state, store]);
+
+  const busyFolders = useMemo(() => {
+    const folders = new Set<string>();
+    for (const task of syncing.tasks) if (task.status === "running" && task.parentId) folders.add(task.parentId);
+    return folders;
+  }, [syncing.tasks]);
+
+  const folderFor = (nodeId: string | null) => targetFolderId(state, nodeId) ?? general?.id ?? null;
+  const writable = (nodeId: string | null) => {
+    const node = nodeId ? getNode(state, nodeId) : null;
+    return node ? canWrite(node.rootId) : true;
+  };
+
+  function startCreate(kind: "file" | "folder", nodeId: string | null = files.selectedId) {
+    const parentId = folderFor(nodeId);
+    if (!parentId) return;
+    if (!writable(parentId)) {
+      toast.error("You can read this folder, not change it.");
+      return;
+    }
+    store.startEdit({ mode: "create", parentId, kind });
+  }
+
+  function startUpload(nodeId: string | null = files.selectedId) {
+    uploadTarget.current = folderFor(nodeId);
+    uploadInput.current?.click();
+  }
+
+  function startRename(node: TreeNode) {
+    if (node.parentId === null) {
+      toast("Rename team folders in Settings, under Teams.");
+      return;
+    }
+    store.startEdit({ mode: "rename", nodeId: node.id });
+  }
+
+  function activate(node: TreeNode) {
+    setFocusId(node.id);
+    if (node.kind === "folder") {
+      store.select(node.id);
+      store.setExpanded(node.id, !files.expanded.has(node.id));
+    } else {
+      actions.open(node.id);
+    }
+  }
+
+  // Keyboard: a roving focus over the visible rows.
+  const nodeRows = rows.filter((row): row is Extract<ExplorerRow, { type: "node" }> => row.type === "node");
+  const currentFocus = focusId && nodeRows.some((row) => row.node.id === focusId) ? focusId : (files.selectedId ?? nodeRows[0]?.node.id ?? null);
+
+  function focusRow(id: string | null | undefined) {
+    if (!id) return;
+    setFocusId(id);
+    requestAnimationFrame(() => {
+      treeRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.focus();
+    });
+  }
+
+  function onTreeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
+    const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
+    const index = nodeRows.findIndex((row) => row.node.id === id);
+    const row = nodeRows[index];
+    if (!row) return;
+    const node = row.node;
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusRow(nodeRows[index + 1]?.node.id);
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        focusRow(nodeRows[index - 1]?.node.id);
+        return;
+      case "Home":
+        event.preventDefault();
+        focusRow(nodeRows[0]?.node.id);
+        return;
+      case "End":
+        event.preventDefault();
+        focusRow(nodeRows[nodeRows.length - 1]?.node.id);
+        return;
+      case "ArrowRight":
+        if (node.kind !== "folder") return;
+        event.preventDefault();
+        if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
+        else focusRow(childrenOf(state, node.id)[0]?.id);
+        return;
+      case "ArrowLeft":
+        event.preventDefault();
+        if (node.kind === "folder" && files.expanded.has(node.id)) store.setExpanded(node.id, false);
+        else focusRow(node.parentId);
+        return;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        activate(node);
+        return;
+      case "F2":
+        event.preventDefault();
+        startRename(node);
+        return;
+      case "Delete":
+      case "Backspace":
+        if (node.parentId === null || !writable(node.id)) return;
+        event.preventDefault();
+        setConfirmDelete(node);
+        return;
+    }
+  }
+
+  // Dragging: rows move within their team folder; files from the computer upload.
+  function dragKind(event: DragEvent): "node" | "files" | null {
+    const types = Array.from(event.dataTransfer.types);
+    if (types.includes(NODE_DRAG_TYPE)) return "node";
+    if (types.includes("Files")) return "files";
+    return null;
+  }
+
+  function onRowDragOver(event: DragEvent, node: TreeNode) {
+    const kind = dragKind(event);
+    if (!kind) return;
+    const folderId = node.kind === "folder" ? node.id : node.parentId;
+    if (!folderId || !writable(folderId)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = kind === "node" ? "move" : "copy";
+    setDropTargetId(folderId);
+    if (node.kind === "folder" && !files.expanded.has(node.id) && expandTimer.current?.id !== node.id) {
+      if (expandTimer.current) clearTimeout(expandTimer.current.timer);
+      expandTimer.current = { id: node.id, timer: setTimeout(() => store.setExpanded(node.id, true), 600) };
+    }
+  }
+
+  function endDrag() {
+    setDropTargetId(null);
+    if (expandTimer.current) clearTimeout(expandTimer.current.timer);
+    expandTimer.current = null;
+  }
+
+  function onRowDrop(event: DragEvent, node: TreeNode) {
+    const folderId = node.kind === "folder" ? node.id : node.parentId;
+    endDrag();
+    if (!folderId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const dragged = event.dataTransfer.getData(NODE_DRAG_TYPE);
+    if (dragged) {
+      const problem = checkMove(state, dragged, folderId);
+      if (problem === "unchanged") return;
+      if (problem) {
+        toast.error(problem);
+        return;
+      }
+      void actions.move(dragged, folderId);
+      return;
+    }
+    const dropped = Array.from(event.dataTransfer.files);
+    if (dropped.length > 0) void actions.upload(folderId, dropped);
+  }
+
+  const menuNode = menuNodeId ? getNode(state, menuNodeId) ?? null : null;
+  const loading = !state.loaded && (sync.status === "loading" || sync.status === "idle");
+
+  return (
+    <>
+      <SidebarHeader>
+        <SidebarTitle>
+          Files
+          <div className="flex items-center gap-0.5">
+            <Tooltip>
+              <TooltipTrigger
+                render={<Button variant="ghost" size="icon-sm" aria-label="New file" onClick={() => startCreate("file")} />}
+              >
+                <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
+              </TooltipTrigger>
+              <TooltipContent>New file</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={<Button variant="ghost" size="icon-sm" aria-label="Upload files" onClick={() => startUpload()} />}
+              >
+                <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} className="size-4" />
+              </TooltipTrigger>
+              <TooltipContent>Upload files</TooltipContent>
+            </Tooltip>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
+                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onClick={() => startCreate("folder")}>
+                  <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
+                  New folder
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void session?.sync.refresh().catch(() => {})}>
+                  <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
+                  Refresh
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => {
+                    for (const id of files.expanded) store.setExpanded(id, false);
+                  }}
+                >
+                  Close all folders
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </SidebarTitle>
+      </SidebarHeader>
+
+      <SidebarContent
+        className="px-2 pb-2"
+        onDragOver={(event) => {
+          if (dragKind(event) !== "files" || !general) return;
+          event.preventDefault();
+          setDropTargetId(general.id);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) endDrag();
+        }}
+        onDrop={(event) => {
+          endDrag();
+          if (!general || event.dataTransfer.files.length === 0) return;
+          event.preventDefault();
+          void actions.upload(general.id, Array.from(event.dataTransfer.files));
+        }}
+      >
+        {loading ? (
+          <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading files">
+            {Array.from({ length: 6 }, (_, index) => (
+              <SidebarMenuSkeleton key={index} showIcon />
+            ))}
+          </div>
+        ) : sync.status === "error" && !state.loaded ? (
+          <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
+            Can't load the files.
+            <Button size="sm" variant="outline" onClick={() => session?.sync.reconnectNow()}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <ContextMenu
+            onOpenChange={(open) => {
+              if (!open) setMenuNodeId(null);
+            }}
+          >
+            <ContextMenuTrigger
+              render={
+                <Tree
+                  ref={treeRef}
+                  aria-label="Files"
+                  onKeyDown={onTreeKeyDown}
+                  onContextMenu={(event) => {
+                    const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
+                    setMenuNodeId(id ?? null);
+                  }}
+                />
+              }
+            >
+              {rows.map((row) =>
+                row.type === "create" ? (
+                  <TreeRow
+                    key={`create-${row.parentId}`}
+                    depth={row.depth}
+                    icon={row.kind === "folder" ? <FolderIcon /> : <FileIcon name="new.md" />}
+                  >
+                    <NameField
+                      initial={row.kind === "folder" ? "New folder" : "Untitled.md"}
+                      label={row.kind === "folder" ? "Folder name" : "File name"}
+                      onCommit={async (name) => {
+                        store.startEdit(null);
+                        if (name) await actions.create(row.parentId, name, row.kind);
+                      }}
+                      onCancel={() => store.startEdit(null)}
+                    />
+                  </TreeRow>
+                ) : (
+                  <ExplorerNodeRow
+                    key={row.node.id}
+                    node={row.node}
+                    depth={row.depth}
+                    team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
+                    expanded={row.node.kind === "folder" ? files.expanded.has(row.node.id) : undefined}
+                    selected={files.selectedId === row.node.id}
+                    focusable={currentFocus === row.node.id}
+                    renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
+                    dropTarget={dropTargetId === row.node.id}
+                    trailing={
+                      agents.nodes.has(row.node.id) ? (
+                        <TreeAgentWorking />
+                      ) : syncing.busyNodes.has(row.node.id) || busyFolders.has(row.node.id) ? (
+                        <TreeSyncing />
+                      ) : showsAgentEdit(row.node, files.kept[row.node.id] ?? null) ? (
+                        <TreeAgentDot />
+                      ) : row.node.parentId === null && !canWrite(row.node.id) ? (
+                        <TreeReadOnly />
+                      ) : null
+                    }
+                    onActivate={() => activate(row.node)}
+                    onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
+                    onRename={async (name) => {
+                      store.startEdit(null);
+                      await actions.rename(row.node.id, name);
+                    }}
+                    onCancelRename={() => store.startEdit(null)}
+                    onDragOver={(event) => onRowDragOver(event, row.node)}
+                    onDrop={(event) => onRowDrop(event, row.node)}
+                    onDragEnd={endDrag}
+                  />
+                ),
+              )}
+            </ContextMenuTrigger>
+            <ContextMenuContent className="w-56">
+              <ExplorerMenu
+                node={menuNode}
+                writable={writable(menuNode?.id ?? general?.id ?? null)}
+                onOpen={(node) => actions.open(node.id)}
+                onNewFile={(node) => startCreate("file", node?.id ?? null)}
+                onNewFolder={(node) => startCreate("folder", node?.id ?? null)}
+                onUpload={(node) => startUpload(node?.id ?? null)}
+                onRename={startRename}
+                onHistory={(node) => {
+                  actions.open(node.id);
+                  store.setHistoryOpen(true);
+                }}
+                onDownload={(node) => void actions.download(node.id)}
+                onCopyLink={(node) => {
+                  void navigator.clipboard
+                    .writeText(fileLink(node.id))
+                    .then(() => toast.success("Link copied"))
+                    .catch(() => toast.error("Couldn't copy the link"));
+                }}
+                onDelete={(node) => setConfirmDelete(node)}
+              />
+            </ContextMenuContent>
+          </ContextMenu>
+        )}
+      </SidebarContent>
+
+      <input
+        ref={uploadInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const chosen = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          const target = uploadTarget.current ?? general?.id;
+          if (target && chosen.length > 0) void actions.upload(target, chosen);
+        }}
+      />
+
+      <DeleteDialog
+        node={confirmDelete}
+        teamName={confirmDelete ? (byRoot.get(confirmDelete.rootId)?.name ?? getNode(state, confirmDelete.rootId)?.name ?? "") : ""}
+        onClose={() => setConfirmDelete(null)}
+        onDelete={async (node) => {
+          const ok = await actions.remove(node.id);
+          if (ok) setConfirmDelete(null);
+        }}
+      />
+    </>
+  );
+}
+
+function ExplorerNodeRow({
+  node,
+  depth,
+  team,
+  expanded,
+  selected,
+  focusable,
+  renaming,
+  dropTarget,
+  trailing,
+  onActivate,
+  onToggle,
+  onRename,
+  onCancelRename,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: {
+  node: TreeNode;
+  depth: number;
+  team: Parameters<typeof TeamFolderSquare>[0]["team"];
+  expanded: boolean | undefined;
+  selected: boolean;
+  focusable: boolean;
+  renaming: boolean;
+  dropTarget: boolean;
+  trailing: ReactNode;
+  onActivate: () => void;
+  onToggle: () => void;
+  onRename: (name: string) => Promise<void>;
+  onCancelRename: () => void;
+  onDragOver: (event: DragEvent) => void;
+  onDrop: (event: DragEvent) => void;
+  onDragEnd: () => void;
+}) {
+  const isRoot = node.parentId === null;
+  const icon = isRoot ? (
+    <TeamFolderSquare team={team ?? { name: node.name, isGeneral: false, color: "indigo" }} size={16} />
+  ) : node.kind === "folder" ? (
+    <FolderIcon />
+  ) : (
+    <FileIcon name={node.name} mediaType={node.mediaType} />
+  );
+
+  return (
+    <TreeRow
+      data-node-id={node.id}
+      tabIndex={focusable ? 0 : -1}
+      depth={depth}
+      expanded={expanded}
+      selected={selected}
+      strong={isRoot}
+      dropTarget={dropTarget}
+      icon={icon}
+      trailing={trailing}
+      title={node.name}
+      draggable={!isRoot && !renaming}
+      onToggle={onToggle}
+      onClick={onActivate}
+      onDragStart={(event) => {
+        event.dataTransfer.setData(NODE_DRAG_TYPE, node.id);
+        event.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
+      {renaming ? (
+        <NameField initial={node.name} label="New name" onCommit={(name) => (name ? onRename(name) : Promise.resolve(onCancelRename()))} onCancel={onCancelRename} />
+      ) : (
+        <span className="truncate">{node.name}</span>
+      )}
+    </TreeRow>
+  );
+}
+
+/** Naming in place: Enter or leaving the field saves, Esc cancels. The name before the extension starts selected. */
+function NameField({
+  initial,
+  label,
+  onCommit,
+  onCancel,
+}: {
+  initial: string;
+  label: string;
+  onCommit: (name: string) => Promise<void> | void;
+  onCancel: () => void;
+}) {
+  const done = useRef(false);
+  const finish = (value: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    if (value === null) onCancel();
+    else void onCommit(value.trim());
+  };
+  return (
+    <TreeRowInput
+      aria-label={label}
+      defaultValue={initial}
+      autoFocus
+      onClick={(event) => event.stopPropagation()}
+      onFocus={(event) => {
+        const dot = initial.lastIndexOf(".");
+        event.currentTarget.setSelectionRange(0, dot > 0 ? dot : initial.length);
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finish(event.currentTarget.value);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          finish(null);
+        }
+      }}
+      onBlur={(event) => finish(event.currentTarget.value === "" ? null : event.currentTarget.value)}
+    />
+  );
+}
+
+function ExplorerMenu({
+  node,
+  writable,
+  onOpen,
+  onNewFile,
+  onNewFolder,
+  onUpload,
+  onRename,
+  onHistory,
+  onDownload,
+  onCopyLink,
+  onDelete,
+}: {
+  node: TreeNode | null;
+  writable: boolean;
+  onOpen: (node: TreeNode) => void;
+  onNewFile: (node: TreeNode | null) => void;
+  onNewFolder: (node: TreeNode | null) => void;
+  onUpload: (node: TreeNode | null) => void;
+  onRename: (node: TreeNode) => void;
+  onHistory: (node: TreeNode) => void;
+  onDownload: (node: TreeNode) => void;
+  onCopyLink: (node: TreeNode) => void;
+  onDelete: (node: TreeNode) => void;
+}) {
+  if (node?.kind === "file") {
+    return (
+      <>
+        <DropdownMenuItem inset onClick={() => onOpen(node)}>
+          Open
+          <DropdownMenuShortcut>↵</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onDownload(node)}>
+          <HugeiconsIcon icon={Download04Icon} strokeWidth={1.5} />
+          Download
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onCopyLink(node)}>
+          <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
+          Copy link
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
+          <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
+          Rename
+          <DropdownMenuShortcut>F2</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onHistory(node)}>
+          <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
+          Version history
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" disabled={!writable} onClick={() => onDelete(node)}>
+          <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+          Delete
+          <DropdownMenuShortcut>⌫</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </>
+    );
+  }
+  const isRoot = node?.parentId === null;
+  return (
+    <>
+      <DropdownMenuItem disabled={!writable} onClick={() => onNewFile(node)}>
+        <HugeiconsIcon icon={FileAddIcon} strokeWidth={1.5} />
+        New file
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!writable} onClick={() => onNewFolder(node)}>
+        <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
+        New folder
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!writable} onClick={() => onUpload(node)}>
+        <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} />
+        Upload files
+      </DropdownMenuItem>
+      {node && !isRoot ? (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
+            <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
+            Rename
+            <DropdownMenuShortcut>F2</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" disabled={!writable} onClick={() => onDelete(node)}>
+            <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+            Delete
+            <DropdownMenuShortcut>⌫</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function DeleteDialog({
+  node,
+  teamName,
+  onClose,
+  onDelete,
+}: {
+  node: TreeNode | null;
+  teamName: string;
+  onClose: () => void;
+  onDelete: (node: TreeNode) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const shown = useRef<TreeNode | null>(null);
+  if (node) shown.current = node;
+  const current = node ?? shown.current;
+  return (
+    <AlertDialog open={node !== null} onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogMedia className="text-destructive">
+            <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle>Delete “{current?.name}”?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {current?.kind === "folder"
+              ? `The folder and everything in it go away for everyone in ${teamName}.`
+              : `It goes away for everyone in ${teamName}.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            shortcut="mod+backspace"
+            loading={busy}
+            onClick={async () => {
+              if (!node) return;
+              setBusy(true);
+              try {
+                await onDelete(node);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

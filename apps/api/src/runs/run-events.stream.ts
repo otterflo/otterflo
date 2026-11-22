@@ -1,0 +1,126 @@
+import type { Request, Response } from 'express';
+import { FINAL_EVENT_TYPES, sseFrame, type StoredRunEvent } from './run-events.js';
+import type { RunEventsHub } from './run-events.hub.js';
+
+/** Events read from the table per query. */
+export const REPLAY_PAGE = 500;
+/** A comment line every so often keeps proxies from closing an idle stream. */
+const PING_MS = 25_000;
+
+export interface RunEventStreamOptions {
+  req: Request;
+  res: Response;
+  runId: string;
+  /** The last `seq` the client has; 0 replays everything. */
+  since: number;
+  /** Stored events after `seq`, oldest first, at most REPLAY_PAGE. */
+  load: (afterSeq: number) => Promise<StoredRunEvent[]>;
+  /** Whether the run's last event is stored. */
+  isEnded: () => Promise<boolean>;
+  hub: RunEventsHub;
+  pingMs?: number;
+}
+
+/**
+ * Serves a run's events as server-sent events: first every stored event after `since`, then new
+ * ones as they are stored, in order and without gaps. The stream ends after the run's last event
+ * (`run.finished` or `run.failed`); clients reconnect with `?since=<last seq>` or Last-Event-ID.
+ */
+export async function streamRunEvents(options: RunEventStreamOptions): Promise<void> {
+  const { res, runId, load, isEnded, hub } = options;
+  let lastSeq = options.since;
+  let closed = false;
+  let busy = false;
+  const queue: StoredRunEvent[] = [];
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  // nginx: pass events through as they come.
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  res.write(': connected\n\n');
+
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    unsubscribe();
+    clearInterval(ping);
+    res.end();
+  };
+
+  const send = (event: StoredRunEvent) => {
+    if (closed || event.seq <= lastSeq) return;
+    res.write(sseFrame(event));
+    lastSeq = event.seq;
+    if ((FINAL_EVENT_TYPES as readonly string[]).includes(event.type)) finish();
+  };
+
+  const catchUp = async () => {
+    for (;;) {
+      const page = await load(lastSeq);
+      for (const event of page) send(event);
+      if (closed || page.length < REPLAY_PAGE) return;
+    }
+  };
+
+  /** Live events go out in order; a gap (a dropped live message) is filled from the table first. */
+  const drain = async () => {
+    if (busy || closed) return;
+    busy = true;
+    try {
+      while (queue.length && !closed) {
+        const event = queue.shift()!;
+        if (event.seq <= lastSeq) continue;
+        if (event.seq > lastSeq + 1) await catchUp();
+        send(event);
+      }
+    } catch {
+      finish();
+    } finally {
+      busy = false;
+    }
+  };
+
+  // Listen first, so nothing stored during the replay is missed.
+  const unsubscribe = hub.subscribe(runId, (event) => {
+    queue.push(event);
+    void drain();
+  });
+  const ping = setInterval(() => {
+    if (closed || busy) return;
+    res.write(': ping\n\n');
+    // Also a safety net for live messages pub/sub dropped.
+    busy = true;
+    catchUp()
+      .then(async () => {
+        if (!closed && (await isEnded())) {
+          await catchUp();
+          finish();
+        }
+      })
+      .catch(() => finish())
+      .finally(() => {
+        busy = false;
+        void drain();
+      });
+  }, options.pingMs ?? PING_MS);
+  // The response closes when the client goes away (or when the stream ends).
+  res.on('close', finish);
+
+  busy = true;
+  try {
+    await catchUp();
+    // A run that already ended, with nothing newer than `since`: say nothing more.
+    if (!closed && (await isEnded())) {
+      await catchUp();
+      finish();
+    }
+  } catch {
+    finish();
+  } finally {
+    busy = false;
+  }
+  void drain();
+}

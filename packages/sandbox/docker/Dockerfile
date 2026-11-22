@@ -1,0 +1,98 @@
+# syntax=docker/dockerfile:1
+#
+# Sandbox images for agent runs (packages/sandbox). One container per run.
+#
+# Every image has a non-root user, `agent` (uid 1000), the workdir /workspace, and tini as
+# PID 1, so background processes are reaped and `docker stop` is quick. Each target adds one
+# coding agent at a pinned version. Change a version here, in src/opencode/version.ts or
+# src/agents/acp-agents.ts, and in the Makefile together.
+#
+# Targets (from the repository root):
+#   opencode     make sandbox-image
+#                (docker build -t otterflo-sandbox:opencode-2.3.2 packages/sandbox/docker)
+#   claude-code  make sandbox-image-claude-code
+#   codex        make sandbox-image-codex
+#
+# OpenCode is MIT, so its image may be published. Claude Code and the Codex CLI are
+# installed from npm at build time under their own licenses: build those images on your
+# own machine and never publish them. This file does not include them.
+
+ARG NODE_IMAGE=node:24.22.1-trixie-slim
+
+# ---------------------------------------------------------------------------------------
+# Shared base: tools agents use, and the agent user
+# ---------------------------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS base
+
+# git: agents use it, and OpenCode needs it for snapshots. ripgrep: agents' search tools.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git procps ripgrep tini \
+ && rm -rf /var/lib/apt/lists/*
+
+# The base image's `node` user (uid 1000) becomes `agent`.
+# /etc/otterflo is owned by root: the harness writes the run's agent config there, so the
+# agent can read it but not change it.
+RUN groupmod --new-name agent node \
+ && usermod --login agent --home /home/agent --move-home node \
+ && mkdir -p /workspace /etc/otterflo/opencode \
+ && chown agent:agent /workspace
+
+LABEL org.opencontainers.image.title="Otterflo sandbox" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["sleep", "infinity"]
+
+# ---------------------------------------------------------------------------------------
+# Claude Code, through the ACP adapter for the Claude Agent SDK (Apache-2.0)
+# ---------------------------------------------------------------------------------------
+FROM base AS claude-code
+ARG CLAUDE_AGENT_ACP_VERSION=0.109.1
+RUN npm install --global --no-fund --no-audit --no-update-notifier "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+ && npm cache clean --force \
+ && mkdir -p /etc/claude-code
+# The harness writes the run's rules to /etc/claude-code/managed-settings.json, which outranks
+# any .claude/settings.json in the workspace files. No self-updates, telemetry or error
+# reports from inside a sandbox.
+ENV DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+LABEL dev.otterflo.agent="claude-code" dev.otterflo.agent.version="${CLAUDE_AGENT_ACP_VERSION}"
+USER agent
+WORKDIR /workspace
+
+# ---------------------------------------------------------------------------------------
+# Codex, through the ACP adapter for the Codex app server (Apache-2.0)
+# ---------------------------------------------------------------------------------------
+FROM base AS codex
+ARG CODEX_ACP_VERSION=2.9.0
+RUN npm install --global --no-fund --no-audit --no-update-notifier "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
+ && npm cache clean --force
+# No browser sign-in inside a sandbox: API keys only.
+ENV NO_BROWSER=1
+LABEL dev.otterflo.agent="codex" dev.otterflo.agent.version="${CODEX_ACP_VERSION}"
+USER agent
+WORKDIR /workspace
+
+# ---------------------------------------------------------------------------------------
+# OpenCode (MIT). The last stage, so it is what a plain `docker build` makes.
+# ---------------------------------------------------------------------------------------
+FROM base AS opencode
+ARG OPENCODE_VERSION=2.3.2
+# The npm package links the native binary for the platform into bin/ in a postinstall
+# script. npm also installs the other libc variant, so the platform packages are removed
+# once the binary is in place (about 240 MB).
+RUN npm install --global --no-fund --no-audit --no-update-notifier "@opencode/cli@${OPENCODE_VERSION}" \
+ && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules \
+ && npm cache clean --force \
+ && opencode --version
+# OpenCode defaults for every run. The harness adds the run's own config file.
+# - No self-updates and no free hosted models.
+# - No project config from the workspace files: it could add plugins, providers or MCP
+#   servers to someone else's run.
+# - Its global config folder is a root-owned empty folder.
+ENV OPENCODE_DISABLE_AUTOUPDATE=1 \
+    OPENCODE_DISABLE_FREE_MODELS=1 \
+    OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+    OPENCODE_CONFIG_DIR=/etc/otterflo/opencode
+LABEL dev.otterflo.agent="opencode" dev.otterflo.agent.version="${OPENCODE_VERSION}"
+USER agent
+WORKDIR /workspace

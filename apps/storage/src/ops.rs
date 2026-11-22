@@ -1,0 +1,518 @@
+//! Changes to the tree, shared by the public and internal routes.
+//!
+//! Each change is one transaction: take the workspace's next `seq` (which serialises writers in
+//! the workspace), check and apply the change, record its event, commit. A change that fails or
+//! turns out to be a no-op rolls back, `seq` included, so the sequence never has gaps.
+
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use otterflo_chunk::Content;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::auth::{Access, Action, Grants};
+use crate::db::{self, FileState, NewNode, NewVersion, NodeRow, Stamp, VersionRow};
+use crate::error::{ApiError, ApiResult};
+use crate::model::{self, Author, ChangeKind, CommitResult, Event, Node, NodeKind};
+use crate::names;
+
+/// Who is making a change, and what they may touch.
+#[derive(Debug, Clone, Copy)]
+pub struct Caller<'a> {
+    pub workspace_id: Uuid,
+    pub author: &'a Author,
+    /// `None` for the product API (service token): every root, every action.
+    pub grants: Option<&'a Grants>,
+}
+
+impl<'a> Caller<'a> {
+    pub fn token(access: &'a Access) -> Self {
+        Self {
+            workspace_id: access.workspace_id,
+            author: &access.author,
+            grants: Some(&access.grants),
+        }
+    }
+
+    pub fn service(workspace_id: Uuid, author: &'a Author) -> Self {
+        Self {
+            workspace_id,
+            author,
+            grants: None,
+        }
+    }
+
+    /// Nodes in roots the caller can't `list` don't exist for them (404); lacking the action
+    /// itself is a 403.
+    pub fn authorize(&self, node: &NodeRow, action: Action) -> ApiResult<()> {
+        if node.workspace_id != self.workspace_id {
+            return Err(ApiError::node_not_found());
+        }
+        let Some(grants) = self.grants else {
+            return Ok(());
+        };
+        if !grants.can(node.root_id, Action::List) {
+            return Err(ApiError::node_not_found());
+        }
+        if !grants.can(node.root_id, action) {
+            return Err(ApiError::forbidden(match action {
+                Action::Read => "You can't read files in this team folder",
+                Action::Write | Action::List => "You can't change this team folder",
+            }));
+        }
+        Ok(())
+    }
+}
+
+/// A live node the caller may do `action` with.
+pub async fn node_for(
+    conn: &mut sqlx::PgConnection,
+    caller: &Caller<'_>,
+    id: Uuid,
+    action: Action,
+) -> ApiResult<NodeRow> {
+    let node = db::live_node(conn, caller.workspace_id, id)
+        .await?
+        .ok_or_else(ApiError::node_not_found)?;
+    caller.authorize(&node, action)?;
+    Ok(node)
+}
+
+/// A live file the caller may do `action` with.
+pub async fn file_for(
+    conn: &mut sqlx::PgConnection,
+    caller: &Caller<'_>,
+    id: Uuid,
+    action: Action,
+) -> ApiResult<NodeRow> {
+    let node = node_for(conn, caller, id, action).await?;
+    if !node.is_file() {
+        return Err(ApiError::invalid("That is a folder, not a file"));
+    }
+    Ok(node)
+}
+
+/// A live folder the caller may add to.
+pub async fn folder_for(
+    conn: &mut sqlx::PgConnection,
+    caller: &Caller<'_>,
+    id: Uuid,
+) -> ApiResult<NodeRow> {
+    let node = db::live_node(conn, caller.workspace_id, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Parent folder not found"))?;
+    caller.authorize(&node, Action::Write)?;
+    if !node.is_folder() {
+        return Err(ApiError::invalid("The parent is a file, not a folder"));
+    }
+    Ok(node)
+}
+
+/// A node after a change, with its path (and new version, for content changes).
+#[derive(Debug)]
+pub struct Written {
+    pub node: NodeRow,
+    pub path: String,
+    pub version: Option<VersionRow>,
+}
+
+impl Written {
+    pub fn node_json(&self) -> Node {
+        self.node.to_node(self.path.clone())
+    }
+
+    pub fn commit_result(&self) -> ApiResult<CommitResult> {
+        let version = self.version.as_ref().ok_or_else(ApiError::internal)?;
+        Ok(CommitResult {
+            node: self.node_json(),
+            version: version.to_version(),
+        })
+    }
+}
+
+/// A write transaction holding the workspace's next `seq`.
+struct Change {
+    tx: Transaction<'static, Postgres>,
+    seq: i64,
+    at: DateTime<Utc>,
+}
+
+impl Change {
+    async fn begin(state: &AppState, workspace_id: Uuid) -> ApiResult<Self> {
+        let mut tx = state.db.begin().await?;
+        let seq = db::next_seq(&mut tx, workspace_id).await?;
+        Ok(Self {
+            tx,
+            seq,
+            at: model::now(),
+        })
+    }
+
+    fn stamp<'a>(&self, by: &'a Author) -> Stamp<'a> {
+        Stamp {
+            seq: self.seq,
+            at: self.at,
+            by,
+        }
+    }
+
+    fn event(&self, node: &NodeRow, kind: ChangeKind, path: &str, by: &Author) -> Event {
+        node.event(self.seq, kind, path.to_string(), by, self.at)
+    }
+
+    async fn commit(mut self, state: &AppState, event: &Event) -> ApiResult<()> {
+        db::record_change(&mut self.tx, event, state.relay).await?;
+        self.tx.commit().await?;
+        Ok(())
+    }
+}
+
+/// A folder or file to create inside a folder.
+pub struct NewChild<'a> {
+    pub parent_id: Uuid,
+    pub name: &'a str,
+    pub kind: NodeKind,
+    /// The first version of a file; `None` for an empty file (or a folder).
+    pub content: Option<&'a Content>,
+    pub media_type: Option<&'a str>,
+}
+
+pub async fn create_child(
+    state: &AppState,
+    caller: &Caller<'_>,
+    new: NewChild<'_>,
+) -> ApiResult<Written> {
+    names::validate(new.name)?;
+    let key = names::name_key(new.name);
+    let mut change = Change::begin(state, caller.workspace_id).await?;
+    let parent = folder_for(&mut change.tx, caller, new.parent_id).await?;
+    if db::child_by_key(&mut change.tx, parent.id, &key)
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::name_taken(new.name));
+    }
+    let stamp = change.stamp(caller.author);
+    let empty = Content::empty();
+    let content = match new.kind {
+        NodeKind::File => Some(new.content.unwrap_or(&empty)),
+        NodeKind::Folder => None,
+    };
+    let media_type = content.and(new.media_type);
+    let node = db::insert_node(
+        &mut change.tx,
+        NewNode {
+            id: Uuid::new_v4(),
+            workspace_id: caller.workspace_id,
+            parent: Some(&parent),
+            kind: new.kind,
+            name: new.name,
+            name_key: &key,
+            file: content.map(|c| FileState {
+                version: 1,
+                size: c.size as i64,
+                content_hash: &c.hash,
+                media_type,
+            }),
+        },
+        stamp,
+    )
+    .await?;
+    let version = match content {
+        Some(content) => Some(
+            db::insert_version(
+                &mut change.tx,
+                NewVersion {
+                    workspace_id: caller.workspace_id,
+                    node_id: node.id,
+                    version: 1,
+                    content,
+                    media_type,
+                    restored_from: None,
+                },
+                stamp,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    let path = names::join(&db::path_of(&mut change.tx, parent.id).await?, &node.name);
+    let event = change.event(&node, ChangeKind::Create, &path, caller.author);
+    change.commit(state, &event).await?;
+    Ok(Written {
+        node,
+        path,
+        version,
+    })
+}
+
+/// Creates a share root. Returns the existing root (and `false`) when `root_id` exists.
+pub async fn create_root(
+    state: &AppState,
+    workspace_id: Uuid,
+    root_id: Option<Uuid>,
+    name: &str,
+    by: &Author,
+) -> ApiResult<(Written, bool)> {
+    names::validate(name)?;
+    let key = names::name_key(name);
+    let mut change = Change::begin(state, workspace_id).await?;
+    if let Some(id) = root_id
+        && let Some(existing) = db::any_node(&mut change.tx, id).await?
+    {
+        if existing.workspace_id != workspace_id || !existing.is_root() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "That id is already in use",
+            ));
+        }
+        if existing.deleted_at.is_some() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "That team folder was archived",
+            ));
+        }
+        let path = format!("/{}", existing.name);
+        return Ok((
+            Written {
+                node: existing,
+                path,
+                version: None,
+            },
+            false,
+        ));
+    }
+    if db::root_by_key(&mut change.tx, workspace_id, &key)
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::name_taken(name));
+    }
+    let stamp = change.stamp(by);
+    let node = db::insert_node(
+        &mut change.tx,
+        NewNode {
+            id: root_id.unwrap_or_else(Uuid::new_v4),
+            workspace_id,
+            parent: None,
+            kind: NodeKind::Folder,
+            name,
+            name_key: &key,
+            file: None,
+        },
+        stamp,
+    )
+    .await?;
+    let path = format!("/{}", node.name);
+    let event = change.event(&node, ChangeKind::Create, &path, by);
+    change.commit(state, &event).await?;
+    Ok((
+        Written {
+            node,
+            path,
+            version: None,
+        },
+        true,
+    ))
+}
+
+/// New content for an existing file.
+pub struct SaveVersion<'a> {
+    pub node_id: Uuid,
+    /// The version the client last saw; `None` skips the check (restore).
+    pub base_version: Option<i32>,
+    pub content: &'a Content,
+    pub media_type: Option<&'a str>,
+    /// Set for Rewind: the version whose content this is.
+    pub restored_from: Option<i32>,
+}
+
+pub async fn save_version(
+    state: &AppState,
+    caller: &Caller<'_>,
+    save: SaveVersion<'_>,
+) -> ApiResult<Written> {
+    let mut change = Change::begin(state, caller.workspace_id).await?;
+    let node = file_for(&mut change.tx, caller, save.node_id, Action::Write).await?;
+    let current = node.version.unwrap_or(0);
+    if let Some(base) = save.base_version
+        && base != current
+    {
+        let latest = db::version(&mut change.tx, node.id, current)
+            .await?
+            .ok_or_else(ApiError::internal)?;
+        return Err(ApiError::conflict(latest.to_version()));
+    }
+    let unchanged = node.content_hash.as_deref() == Some(save.content.hash.as_bytes().as_slice())
+        && node.media_type.as_deref() == save.media_type;
+    if unchanged && save.restored_from.is_none() {
+        // Same bytes and media type as the latest version: nothing to save.
+        let latest = db::version(&mut change.tx, node.id, current)
+            .await?
+            .ok_or_else(ApiError::internal)?;
+        let path = db::path_of(&mut change.tx, node.id).await?;
+        return Ok(Written {
+            node,
+            path,
+            version: Some(latest),
+        });
+    }
+    let stamp = change.stamp(caller.author);
+    let number = current + 1;
+    let version = db::insert_version(
+        &mut change.tx,
+        NewVersion {
+            workspace_id: caller.workspace_id,
+            node_id: node.id,
+            version: number,
+            content: save.content,
+            media_type: save.media_type,
+            restored_from: save.restored_from,
+        },
+        stamp,
+    )
+    .await?;
+    let node = db::set_latest_version(
+        &mut change.tx,
+        node.id,
+        FileState {
+            version: number,
+            size: save.content.size as i64,
+            content_hash: &save.content.hash,
+            media_type: save.media_type,
+        },
+        stamp,
+    )
+    .await?;
+    let path = db::path_of(&mut change.tx, node.id).await?;
+    let kind = if save.restored_from.is_some() {
+        ChangeKind::Restore
+    } else {
+        ChangeKind::Update
+    };
+    let event = change.event(&node, kind, &path, caller.author);
+    change.commit(state, &event).await?;
+    Ok(Written {
+        node,
+        path,
+        version: Some(version),
+    })
+}
+
+/// Which nodes a route may rename, move or delete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Roots {
+    /// The public API: share roots are managed through the product API.
+    Excluded,
+    /// The internal API: share roots only.
+    Only,
+}
+
+fn check_roots(node: &NodeRow, roots: Roots, what: &str) -> ApiResult<()> {
+    match roots {
+        Roots::Excluded if node.is_root() => Err(ApiError::forbidden(format!(
+            "Team folders are {what} through the product API"
+        ))),
+        Roots::Only if !node.is_root() => Err(ApiError::not_found("Team folder not found")),
+        _ => Ok(()),
+    }
+}
+
+/// Renames a node and/or moves it to another folder in the same share root.
+pub async fn rename(
+    state: &AppState,
+    caller: &Caller<'_>,
+    node_id: Uuid,
+    name: Option<&str>,
+    parent_id: Option<Uuid>,
+    roots: Roots,
+) -> ApiResult<Written> {
+    if let Some(name) = name {
+        names::validate(name)?;
+    }
+    let mut change = Change::begin(state, caller.workspace_id).await?;
+    let node = node_for(&mut change.tx, caller, node_id, Action::Write).await?;
+    check_roots(&node, roots, "renamed")?;
+    let new_name = name.unwrap_or(&node.name).to_string();
+
+    let moved_to = match parent_id {
+        Some(target) if Some(target) != node.parent_id => {
+            if node.is_root() {
+                return Err(ApiError::invalid("A team folder can't move into a folder"));
+            }
+            let parent = db::live_node(&mut change.tx, caller.workspace_id, target)
+                .await?
+                .ok_or_else(|| ApiError::not_found("Parent folder not found"))?;
+            caller.authorize(&parent, Action::List)?;
+            if parent.root_id != node.root_id {
+                return Err(ApiError::cross_root_move());
+            }
+            if !parent.is_folder() {
+                return Err(ApiError::invalid("You can only move into a folder"));
+            }
+            if node.is_folder()
+                && db::is_self_or_ancestor(&mut change.tx, node.id, parent.id).await?
+            {
+                return Err(ApiError::invalid("A folder can't move into itself"));
+            }
+            Some(parent)
+        }
+        _ => None,
+    };
+
+    if moved_to.is_none() && new_name == node.name {
+        // Nothing changes.
+        let path = db::path_of(&mut change.tx, node.id).await?;
+        return Ok(Written {
+            node,
+            path,
+            version: None,
+        });
+    }
+
+    let key = names::name_key(&new_name);
+    let new_parent = moved_to.as_ref().map(|p| p.id).or(node.parent_id);
+    let clash = match new_parent {
+        Some(parent) => db::child_by_key(&mut change.tx, parent, &key).await?,
+        None => db::root_by_key(&mut change.tx, caller.workspace_id, &key).await?,
+    };
+    if clash.is_some_and(|other| other.id != node.id) {
+        return Err(ApiError::name_taken(&new_name));
+    }
+    let stamp = change.stamp(caller.author);
+    let node = db::rename_node(&mut change.tx, node.id, new_parent, &new_name, &key, stamp).await?;
+    let path = db::path_of(&mut change.tx, node.id).await?;
+    let kind = if moved_to.is_some() {
+        ChangeKind::Move
+    } else {
+        ChangeKind::Rename
+    };
+    let event = change.event(&node, kind, &path, caller.author);
+    change.commit(state, &event).await?;
+    Ok(Written {
+        node,
+        path,
+        version: None,
+    })
+}
+
+/// Soft-deletes a node and everything in it.
+pub async fn delete(
+    state: &AppState,
+    caller: &Caller<'_>,
+    node_id: Uuid,
+    roots: Roots,
+) -> ApiResult<()> {
+    let mut change = Change::begin(state, caller.workspace_id).await?;
+    let node = node_for(&mut change.tx, caller, node_id, Action::Write).await?;
+    check_roots(&node, roots, "archived")?;
+    let path = db::path_of(&mut change.tx, node.id).await?;
+    let stamp = change.stamp(caller.author);
+    db::delete_subtree(&mut change.tx, node.id, stamp).await?;
+    let event = change.event(&node, ChangeKind::Delete, &path, caller.author);
+    change.commit(state, &event).await?;
+    Ok(())
+}

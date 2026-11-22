@@ -1,0 +1,17 @@
+{
+  "extends": "@otterflo/typescript-config/nestjs.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist",
+    "types": [
+      "node"
+    ],
+    "incremental": false,
+    "declaration": false
+  },
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "vitest.config*.ts"
+  ]
+}

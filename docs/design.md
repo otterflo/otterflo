@@ -1,0 +1,167 @@
+# Design system
+
+The product UI is built from [shadcn/ui](https://ui.shadcn.com) components (style `base-nova`, on Base UI) with the Otterflo theme. The components live in `packages/ui`; the web app and, later, the desktop app use the same ones.
+
+## Colour
+
+Indigo is the main colour of the product. The four Spectrum colours appear together only in brand moments (the app icon, posters, the sign-in page art).
+
+| Role | Value | Use |
+|---|---|---|
+| Primary | `#4A12E0` indigo | Buttons, links, the selected tab, focus outlines on cells. 8.6:1 on white, so it is safe for text |
+| Primary foreground | `#FFFFFF` | Text on indigo |
+| Tint | `#F0ECFE` | Selected rows (file tree, lists) with indigo text |
+| Agent | `#EA580C` orange | The dot, spinner and wand for agent activity (3.6:1 on white) |
+| Agent tint | `#FFF3EA` | Background of content an agent changed |
+| Agent text | `#C2410C` | Text about agent activity (5.2:1 on white, 4.75:1 on the agent tint) |
+| Ink | `#0E0F12` | Headings and primary text |
+| Neutral base | shadcn `neutral` | Everything else: backgrounds, borders, muted text |
+| Sidebar | `#FAFAFA` | Explorer and side panels |
+
+Status colours: destructive `#C10007` (red-700, readable on white and on its own light tint), green `#15803D`, and yellow `#A16207` for warnings. A warning always carries a warning-triangle icon, so it never reads as agent orange.
+
+### Dark mode
+
+Dark mode keeps the same roles with calmer colours, and no pink:
+
+| Role | Value | Use |
+|---|---|---|
+| Background, sidebar, card, popover | `#191A1B`, `#121314`, `#202123`, `#242527` | Near-black ground; panels step up in lightness |
+| Primary | `#5437EB` with white text (6.7:1) | Filled buttons and controls stay a saturated indigo |
+| Primary hover and focus | `#685EF7` | Clearly lighter, so keyboard focus is visible (white text 4.6:1) |
+| Link | `#9BABFD` (8.0:1) | Links, the selected tab and indigo text |
+| Tint | `#212538` with `#A4BBFF` text | Selected rows |
+| Agent | `#FF8A3D` orange | Dots, spinners, wands and agent text |
+| Agent tint | `#2B2019` | Barely there, on content an agent changed |
+| Destructive | `#FA695C` | Warm red for text and icons (5.3:1 in dialogs); redder than the agent orange and never pink |
+
+### Team colours
+
+Each team folder shows a small rounded square with its colour as a gradient (`linear-gradient(in oklab 135deg, from, to)`) and a white icon. Saffron takes an ink icon, because white on yellow fails contrast.
+
+| Key | From | To |
+|---|---|---|
+| `indigo` | `#4A12E0` | `#6A22EC` |
+| `violet` | `#8A24E6` | `#B01ED0` |
+| `magenta` | `#D81FB0` | `#FF2E8A` |
+| `red` | `#FF3A64` | `#FF4A2A` |
+| `orange` | `#FF7A30` | `#FF9636` |
+| `saffron` | `#FFC23D` | `#FFD24D` |
+
+### The brand blend
+
+Brand moments use one smooth blend of the four Spectrum colours, roughly equal in share:
+
+`linear-gradient(in oklab 135deg, #4A12E0 4%, #FF2E8A 43%, #FF4A2A 56%, #FFD24D 85%)`
+
+with a fine grain overlay (`mix-blend-mode: overlay`, opacity 0.26–0.32).
+
+## Type
+
+| Font | Use |
+|---|---|
+| Inter | All UI text. Weights 400, 500, 600 and 700 |
+| Bricolage Grotesque 800 | The "Otterflo" wordmark only |
+| Geist Mono | Code, terminal output, API keys and file contents shown as code. Nothing else |
+
+Labels are sentence case in Inter. No uppercase, letter-spaced or monospace labels.
+
+## Sizes and density
+
+The product UI is dense, like a code editor, so the space goes to content. Marketing pages use their own, larger scale.
+
+### Web and desktop
+
+| Role | Size |
+|---|---|
+| Body, table and tree text | 13px, line height 18px |
+| Long-form reading text: agent answers in chat, document bodies in previews | 13px, line height 20px |
+| Secondary text and metadata | 12px, line height 16px |
+| Badges, keyboard hints, tiny labels | 11px, line height 14px |
+| Panel and section titles | 13px semibold |
+| Dialog titles | 15px semibold |
+| Settings page titles | 18px semibold |
+| Sign-in and onboarding headings | 20–22px semibold |
+| Document headings in previews | H1 20px, H2 15px, H3 13px semibold |
+
+| Control | Height | Label | Radius |
+|---|---|---|---|
+| Button, default | 28px | 13px medium, 10px side padding | 8px |
+| Button, small | 24px | 12px medium, 8px side padding | 6px |
+| Button, large (sign-in and onboarding only) | 32px | 13px medium | 10px |
+| Icon button | 28px (16px icon), small 24px (14px icon) | | 8px, small 6px |
+| Input and select in the app | 28px | 13px | 8px |
+| Input in forms (settings, sign-in) | 32px | 13px | 10px |
+| File tree row | 26px, 14–16px icons | 13px | 6px |
+| Table and list row | 34–36px | 13px | |
+| Title bar | 38px | | |
+| Tab bar | 32px | | |
+| Status bar | 22px | 12px | |
+| Activity bar | 44px wide, 32px items, 18px icons | | 8px |
+
+### Mobile (iOS)
+
+| Role | Size |
+|---|---|
+| Large title | 28px bold |
+| Navigation title | 16px semibold |
+| Body | 15px, line height 20px |
+| Secondary | 13px, line height 18px |
+| Caption | 12px |
+| List row | about 48px (52px with two lines) |
+| Primary button | 44px tall, 15px semibold label, 10px radius |
+| Inline button | 32–36px visual, with a 44px tap area |
+| Tab bar | 22px icons, 10px labels |
+
+Spacing between groups stays generous: tighter controls should turn into breathing room, not more content.
+
+## Keyboard shortcuts on buttons
+
+On web and desktop, action buttons show their shortcut as a key chip inside the button. Mobile doesn't.
+
+| Action | Mac | Windows and Linux |
+|---|---|---|
+| Main action: Allow once, Create, Save, Share, Invite, Start, Go, Continue, Keep | ⌘↵ | Ctrl ↵ |
+| Cancel, close, dismiss | Esc | Esc |
+| Deny, reject, Rewind, discard | ⌘⌫ | Ctrl ⌫ |
+| Always allow (deliberately harder to press) | ⌥⌘↵ | Ctrl Alt ↵ |
+| Send a message | ↵ (⇧↵ adds a line) | ↵ |
+| Stop a running agent | ⌘. | Ctrl . |
+| Command palette | ⌘K | Ctrl K |
+
+- Shortcuts act on whatever has focus: an open dialog first, then the focused card, bar or form. So ⌘↵ in an approval card and ⌘↵ in the Keep / Rewind bar never collide.
+- Shortcuts never bind page-wide implicitly. A button's shortcut works only inside a scope: dialogs, alert dialogs, sheets and cards are scopes, and any other panel, bar or form opts in with `ShortcutScope`. A page opts in by wrapping its main content in `<ShortcutScope page>`, which also takes keys while nothing has focus. Use one page scope per page.
+- Cancel in an alert dialog shows Esc on its chip by default.
+- The chip sits after the label with a 6px gap. It is 16px tall in 28px buttons and 14px in 24px buttons, with 4px side padding, 4px radius and Inter 11px medium.
+- On filled buttons the chip is white at 18% with white text, in both themes. On outline, secondary, ghost and soft destructive buttons it is `#F0F0F3` with muted text; in dark mode those chips are white at 12% with `#C4C4C9` text (6.9:1).
+- An approval card needs about 408px for its three buttons with chips; don't make it narrower.
+- Mac shows symbols with no plus signs (`⌘↵`). Windows and Linux show `Ctrl ↵`. Esc is written as "Esc".
+
+## Components and icons
+
+- Use a shadcn component wherever one fits. Customise with variants, CSS variables and `className`, not one-off components.
+- Icons are [Hugeicons](https://hugeicons.com) (`@hugeicons/react` with `@hugeicons/core-free-icons`), never Lucide. Add `aria-hidden` to decorative icons.
+- Ghost icon buttons (panel toolbars) use muted grey icons that turn ink on hover, on keyboard focus, and while open or pressed.
+- AI agents are shown with a magic wand with sparkles, never a robot.
+- Third-party tools (GitHub, Postgres, Google Drive…) are shown with their real logos on a rounded tile in the brand's colour.
+
+Base UI differs from the Radix-era shadcn:
+- Links styled as buttons: put `cn(buttonVariants({ variant, size }))` on the link. Always wrap `buttonVariants` in `cn()`.
+- There is no `asChild`; use `render={<Component />}`.
+- Menu items use `onClick`. `DropdownMenuLabel` must sit inside a `DropdownMenuGroup`.
+- `AlertDialogAction` does not close the dialog; close it from state.
+
+## Shape and spacing
+
+- Corner radius follows control height: 16–24px → 6px, 26–30px → 8px, 32–48px → 10px, 52px and up → 12px. A shape inside a container's corner is concentric (inner radius = outer radius − gap).
+- Rows that stack edge to edge in a column take one step less: tree rows (26px) use 6px, activity-bar items (32px) use 8px.
+- Grey surfaces (`#F5F5F7`) always carry a 1px border a step darker (`#E8E8EC`).
+- Fields, selects and search boxes show focus with a darker border only, never a glow or ring.
+- No focus rings or glows anywhere. Keyboard focus (`:focus-visible` only) makes a control one shade darker, like hover: filled controls use `#3F00CB` (dark mode `#685EF7`), outline buttons and fields darken their border to `#8E8E96`.
+
+## Density
+
+- Each fact appears once on a screen, and each screen has one main action.
+- Detail lives behind menus, tabs and drawers.
+- Status badges are for exceptions.
+- Explain with icons and small diagrams, not sentences.

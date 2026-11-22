@@ -1,0 +1,58 @@
+import { Module } from '@nestjs/common';
+import { ActivityModule } from './activity/activity.module.js';
+import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
+import { ApiKeysModule } from './api-keys/api-keys.module.js';
+import { ApprovalsModule } from './approvals/approvals.module.js';
+import { AuthModule, AuthRoutesModule } from './auth/auth.module.js';
+import { ChatsModule } from './chats/chats.module.js';
+import { AppConfigModule } from './config/config.module.js';
+import { DatabaseModule } from './database/database.module.js';
+import { HealthModule } from './health/health.controller.js';
+import { InvitationsModule } from './invitations/invitations.module.js';
+import { McpModule } from './mcp/mcp.module.js';
+import { MeModule } from './me/me.module.js';
+import { MembersModule } from './members/members.module.js';
+import { ModelProvidersModule } from './model-providers/model-providers.module.js';
+import { RedisModule } from './redis/redis.module.js';
+import { RunsModule } from './runs/runs.module.js';
+import { StorageModule } from './storage/storage.module.js';
+import { TasksModule } from './tasks/tasks.module.js';
+import { TeamsModule } from './teams/teams.module.js';
+import { TokensModule } from './tokens/tokens.module.js';
+import { ToolRulesModule } from './tool-rules/tool-rules.module.js';
+import { WorkspacesModule } from './workspaces/workspaces.module.js';
+
+/**
+ * The product API: Better Auth at /api/auth, REST at /v1, the MCP server at /mcp, the JWK Set
+ * at /.well-known/jwks.json, OpenAPI at /docs, and /health.
+ */
+@Module({
+  imports: [
+    AppConfigModule,
+    DatabaseModule,
+    RedisModule,
+    StorageModule,
+    AuthModule,
+    AuthRoutesModule,
+    MeModule,
+    WorkspacesModule,
+    // Members: their list, role changes and removal (which stops their runs).
+    MembersModule,
+    InvitationsModule,
+    TeamsModule,
+    TokensModule,
+    ChatsModule,
+    ApiKeysModule,
+    McpModule,
+    ActivityModule,
+    TasksModule,
+    // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
+    RunsModule,
+    ApprovalsModule,
+    ToolRulesModule,
+    ModelProvidersModule,
+    AgentSettingsModule,
+    HealthModule,
+  ],
+})
+export class AppModule {}

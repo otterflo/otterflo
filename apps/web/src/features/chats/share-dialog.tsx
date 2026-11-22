@@ -1,0 +1,417 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
+import { Button } from "@otterflo/ui/components/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { Cancel01Icon, Folder01Icon, HugeiconsIcon, InformationCircleIcon, Link01Icon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { CommandHighlight } from "@otterflo/ui/components/command";
+import type { Member } from "@/lib/api/types";
+import { initials } from "@/lib/api/use-workspace";
+import { rankByMatch } from "@/shell/commands";
+import { chatKeys, chatMembersQuery, chatsApi, membersQuery, type ChatAccess, type ChatMember, type ChatMembers } from "./api";
+import { firstName, plural } from "./format";
+import { queryKeys } from "@/lib/api/queries";
+
+/*
+ * Share a chat (W07; contracts/chat-sharing.md). People from the workspace as chips, what they
+ * may do (reply or view), and, before sharing, what will stay hidden from each: the folders the
+ * chat used that they can't open. Hiding happens whenever they read, so there's nothing to choose.
+ * The creator manages who's in; a member can leave. Share stays off until the API serves it.
+ */
+
+const ACCESS: Record<ChatAccess, string> = { reply: "Can reply", view: "Can view" };
+export const SHARING_OFF = "Sharing chats isn't on this server yet";
+
+export function chatLink(chatId: string): string {
+  return `${window.location.origin}/chats/${encodeURIComponent(chatId)}`;
+}
+
+export function copyChatLink(chatId: string): void {
+  void navigator.clipboard
+    .writeText(chatLink(chatId))
+    .then(() => toast.success("Link copied"))
+    .catch(() => toast.error("Couldn't copy the link"));
+}
+
+function PersonAvatar({ name, image, size = "2xs" }: { name: string; image?: string | null; size?: "2xs" | "xs" | "sm" }) {
+  return (
+    <Avatar size={size} aria-hidden>
+      {image ? <AvatarImage src={image} alt="" /> : null}
+      <AvatarFallback>{initials(name)}</AvatarFallback>
+    </Avatar>
+  );
+}
+
+export function ShareDialog({
+  open,
+  onOpenChange,
+  chatId,
+  chatTitle,
+  workspaceId,
+  viewerId,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  chatId: string;
+  chatTitle: string;
+  workspaceId: string;
+  viewerId: string;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-0 p-0">
+        {open ? (
+          <ShareForm chatId={chatId} chatTitle={chatTitle} workspaceId={workspaceId} viewerId={viewerId} close={() => onOpenChange(false)} />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ShareForm({
+  chatId,
+  chatTitle,
+  workspaceId,
+  viewerId,
+  close,
+}: {
+  chatId: string;
+  chatTitle: string;
+  workspaceId: string;
+  viewerId: string;
+  close: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const people = useQuery(membersQuery(workspaceId));
+  const sharing = useQuery({ ...chatMembersQuery(chatId), retry: false });
+  const [picked, setPicked] = useState<Member[]>([]);
+  const [access, setAccess] = useState<ChatAccess>("reply");
+  const [typed, setTyped] = useState("");
+  const [highlight, setHighlight] = useState(0);
+  const [focused, setFocused] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  // Null: the server can't share chats yet. Undefined: still asking.
+  const current: ChatMembers | null | undefined = sharing.data;
+  const available = current !== null && current !== undefined;
+  const creatorId = current?.creator.userId ?? viewerId;
+  const isCreator = creatorId === viewerId;
+
+  const taken = useMemo(() => {
+    const ids = new Set<string>([viewerId, creatorId, ...picked.map((person) => person.userId)]);
+    for (const member of current?.members ?? []) ids.add(member.userId);
+    return ids;
+  }, [viewerId, creatorId, picked, current]);
+
+  const suggestions = useMemo(() => {
+    const choosable = (people.data ?? []).filter((person) => !taken.has(person.userId));
+    if (!typed.trim()) return choosable.slice(0, 6).map((person) => ({ person, ranges: [] as Array<[number, number]> }));
+    return rankByMatch(choosable, typed, (person) => `${person.name} ${person.email}`, 6).map(({ item, match }) => ({
+      person: item,
+      ranges: match.ranges.filter(([, end]) => end <= item.name.length),
+    }));
+  }, [people.data, taken, typed]);
+
+  const pickedIds = picked.map((person) => person.userId);
+  const check = useQuery({
+    queryKey: ["chats", chatId, "share-check", pickedIds],
+    queryFn: () => chatsApi.shareCheck(chatId, pickedIds),
+    enabled: available && isCreator && pickedIds.length > 0,
+    retry: false,
+  });
+
+  const add = (person: Member) => {
+    setPicked((previous) => (previous.some((item) => item.userId === person.userId) ? previous : [...previous, person]));
+    setTyped("");
+    setHighlight(0);
+    input.current?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setHighlight((index) => Math.min(index + 1, Math.max(suggestions.length - 1, 0)));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setHighlight((index) => Math.max(index - 1, 0));
+    } else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && typed.trim()) {
+      const choice = suggestions[highlight];
+      if (choice) {
+        event.preventDefault();
+        add(choice.person);
+      }
+    } else if (event.key === "Backspace" && !typed && picked.length > 0) {
+      setPicked((previous) => previous.slice(0, -1));
+    }
+  };
+
+  const share = async () => {
+    if (!available || picked.length === 0) return;
+    setSaving(true);
+    try {
+      const updated = await chatsApi.putChatMembers(
+        chatId,
+        picked.map((person) => ({ userId: person.userId, access })),
+      );
+      queryClient.setQueryData(chatKeys.chatMembers(chatId), updated);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
+      toast.success(`Shared with ${picked.map((person) => firstName(person.name)).join(" and ")}`);
+      close();
+    } catch (error) {
+      toast.error("Couldn't share the chat", { description: error instanceof Error ? error.message : undefined });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const hiddenFor = (userId: string) => check.data?.people.find((person) => person.userId === userId)?.hidden ?? [];
+  const blocked = picked.filter((person) => hiddenFor(person.userId).length > 0);
+  const showList = focused && (typed.trim() !== "" || picked.length === 0) && suggestions.length > 0;
+
+  return (
+    <>
+      <DialogHeader className="pt-4 pr-12 pl-4.5">
+        <DialogTitle>Share this chat</DialogTitle>
+        <DialogDescription className="truncate">{chatTitle}</DialogDescription>
+      </DialogHeader>
+
+      <div className="flex flex-col gap-3.5 px-4.5 pt-3.5 pb-4.5">
+        {isCreator ? (
+          <div className="flex gap-2">
+            <div className="relative min-w-0 flex-1">
+              <div
+                className="flex min-h-7 flex-wrap items-center gap-1 rounded-md border border-input bg-field py-[3px] pr-2.5 pl-1 focus-within:border-border-focus"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) {
+                    event.preventDefault();
+                    input.current?.focus();
+                  }
+                }}
+              >
+                {picked.map((person) => (
+                  <span
+                    key={person.userId}
+                    className="flex h-5 items-center gap-1 rounded-sm border border-border bg-muted pr-1.25 pl-0.75 text-xs text-foreground"
+                  >
+                    <PersonAvatar name={person.name} image={person.image} />
+                    {person.name}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${person.name}`}
+                      onClick={() => setPicked((previous) => previous.filter((item) => item.userId !== person.userId))}
+                      className="flex size-3.5 items-center justify-center rounded-[3px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+                    >
+                      <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  ref={input}
+                  autoFocus
+                  value={typed}
+                  aria-label="People to share with"
+                  role="combobox"
+                  aria-expanded={showList}
+                  aria-autocomplete="list"
+                  placeholder={picked.length ? "" : "Add people from the workspace"}
+                  onChange={(event) => {
+                    setTyped(event.target.value);
+                    setHighlight(0);
+                  }}
+                  onKeyDown={onKeyDown}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  className="h-5 min-w-24 flex-1 bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                />
+              </div>
+              {showList ? (
+                <div
+                  role="listbox"
+                  aria-label="People"
+                  className="absolute top-full right-0 left-0 z-10 mt-1 flex flex-col rounded-lg border border-foreground/10 bg-popover p-1 shadow-popover"
+                >
+                  {suggestions.map(({ person, ranges }, index) => (
+                    <button
+                      key={person.userId}
+                      type="button"
+                      role="option"
+                      aria-selected={index === highlight}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => add(person)}
+                      className={cn(
+                        "flex h-7 items-center gap-2 rounded-sm px-1.5 text-left text-sm outline-none",
+                        index === highlight ? "bg-accent" : "hover:bg-accent",
+                      )}
+                    >
+                      <PersonAvatar name={person.name} image={person.image} size="xs" />
+                      <span className="truncate">
+                        <CommandHighlight text={person.name} ranges={ranges} />
+                      </span>
+                      <span className="ml-auto truncate pl-3 text-xs text-muted-foreground">{person.email}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <Select value={access} onValueChange={(value) => setAccess(value as ChatAccess)} items={ACCESS}>
+              <SelectTrigger aria-label="What they can do" className="shrink-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="reply">Can reply</SelectItem>
+                <SelectItem value="view">Can view</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+
+        {blocked.map((person) => {
+          const hidden = hiddenFor(person.userId);
+          const items = hidden.reduce((sum, folder) => sum + folder.items, 0);
+          const folders = hidden.map((folder) => folder.name);
+          return (
+            <div key={person.userId} className="flex flex-col gap-2">
+              <div className="flex items-center gap-2.5 pt-1 pb-0.5">
+                <span className="flex items-center gap-0.75" aria-hidden>
+                  <PersonAvatar name={person.name} image={person.image} size="xs" />
+                  <span className="h-px w-1.5 bg-border-focus" />
+                  <span className="flex size-4.5 items-center justify-center rounded-full bg-warning/12">
+                    <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2.25} className="size-[11px] text-warning" />
+                  </span>
+                  <span className="h-px w-1.5 bg-border-focus" />
+                  <span className="flex size-5 items-center justify-center rounded-[5px] border border-border bg-muted">
+                    <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} className="size-3 text-muted-foreground" />
+                  </span>
+                </span>
+                <span className="text-sm font-semibold text-foreground">
+                  {firstName(person.name)} can't see {folders.join(", ")}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5 rounded-xl border border-primary bg-tint px-3 py-2.5">
+                <span className="text-sm font-medium text-foreground">Shared with those parts hidden</span>
+                <span className="text-xs text-muted-foreground">
+                  {firstName(person.name)} sees the answers, not the {plural(items, "item", "items")} from {folders.join(" and ")}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+
+        {current && current.members.length > 0 ? (
+          <MemberList
+            members={current.members}
+            chatId={chatId}
+            workspaceId={workspaceId}
+            viewerId={viewerId}
+            isCreator={isCreator}
+            close={close}
+          />
+        ) : null}
+
+        {!available && !sharing.isLoading ? (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+            {SHARING_OFF}. Copy link opens it for you on another device.
+          </p>
+        ) : null}
+      </div>
+
+      <DialogFooter className="mx-0 mb-0 gap-2 rounded-b-xl bg-sidebar px-3.5 py-2.5 sm:justify-start">
+        <Button variant="link" className="px-1" onClick={() => copyChatLink(chatId)}>
+          <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} data-icon="inline-start" />
+          Copy link
+        </Button>
+        <span className="flex-1" />
+        <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
+        {available ? (
+          <Button shortcut="mod+enter" loading={saving} disabled={!isCreator || picked.length === 0} onClick={() => void share()}>
+            Share
+          </Button>
+        ) : (
+          <Tooltip>
+            <TooltipTrigger render={<span tabIndex={0} className="rounded-md outline-none" />}>
+              <Button shortcut="mod+enter" disabled>
+                Share
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{SHARING_OFF}</TooltipContent>
+          </Tooltip>
+        )}
+      </DialogFooter>
+    </>
+  );
+}
+
+function MemberList({
+  members,
+  chatId,
+  workspaceId,
+  viewerId,
+  isCreator,
+  close,
+}: {
+  members: readonly ChatMember[];
+  chatId: string;
+  workspaceId: string;
+  viewerId: string;
+  isCreator: boolean;
+  close: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: chatKeys.chatMembers(chatId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
+  };
+  const change = async (member: ChatMember, access: ChatAccess) => {
+    try {
+      queryClient.setQueryData(chatKeys.chatMembers(chatId), await chatsApi.putChatMembers(chatId, [{ userId: member.userId, access }]));
+    } catch (error) {
+      toast.error("Couldn't change their access", { description: error instanceof Error ? error.message : undefined });
+    }
+  };
+  const remove = async (member: ChatMember) => {
+    try {
+      await chatsApi.removeChatMember(chatId, member.userId);
+      refresh();
+      if (member.userId === viewerId) close();
+    } catch (error) {
+      toast.error(member.userId === viewerId ? "Couldn't leave the chat" : "Couldn't remove them", {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-xs font-medium text-muted-foreground">Shared with</span>
+      {members.map((member) => (
+        <div key={member.userId} className="flex h-8 items-center gap-2">
+          <PersonAvatar name={member.name} image={member.image} size="xs" />
+          <span className="min-w-0 flex-1 truncate text-sm">{member.userId === viewerId ? `${member.name} (you)` : member.name}</span>
+          {isCreator ? (
+            <Select value={member.access} onValueChange={(value) => void change(member, value as ChatAccess)} items={ACCESS}>
+              <SelectTrigger size="sm" aria-label={`What ${firstName(member.name)} can do`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="reply">Can reply</SelectItem>
+                <SelectItem value="view">Can view</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="text-xs text-muted-foreground">{ACCESS[member.access]}</span>
+          )}
+          {isCreator || member.userId === viewerId ? (
+            <Button size="sm" variant="ghost" onClick={() => void remove(member)}>
+              {member.userId === viewerId ? "Leave" : "Remove"}
+            </Button>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -1,0 +1,65 @@
+import { Button } from "@otterflo/ui/components/button";
+import { Download04Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { fileIcon } from "../file-icon";
+
+/** An image, scaled to fit. */
+export function ImagePreview({ url, name }: { url: string; name: string }) {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/40 p-6">
+      <img src={url} alt={name} className="max-h-full max-w-full rounded-md border border-border object-contain" />
+    </div>
+  );
+}
+
+/** A PDF in the browser's own viewer. */
+export function PdfPreview({ url, name }: { url: string; name: string }) {
+  return <iframe src={url} title={name} className="min-h-0 w-full flex-1 border-0 bg-muted/40" />;
+}
+
+function formatBytes(bytes: number | null | undefined): string | null {
+  if (bytes === null || bytes === undefined) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+/** Files the browser can't show: what it is, and a download. */
+export function FileCard({
+  name,
+  mediaType,
+  size,
+  note = "No preview for this kind of file",
+  onDownload,
+}: {
+  name: string;
+  mediaType?: string | null;
+  size?: number | null;
+  note?: string;
+  onDownload: () => void;
+}) {
+  const meta = [formatBytes(size), mediaType && mediaType !== "application/octet-stream" ? mediaType : null]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 pb-16 text-center">
+      <span className="flex size-8 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+        <HugeiconsIcon icon={fileIcon(name, mediaType)} strokeWidth={1.5} aria-hidden className="size-[18px]" />
+      </span>
+      <div className="flex flex-col items-center gap-1">
+        <span className="max-w-80 truncate text-md font-semibold">{name}</span>
+        <span className="text-xs text-muted-foreground">{meta || note}</span>
+        {meta ? <span className="text-xs text-muted-foreground">{note}</span> : null}
+      </div>
+      <Button variant="outline" onClick={onDownload}>
+        <HugeiconsIcon icon={Download04Icon} strokeWidth={1.5} data-icon="inline-start" />
+        Download
+      </Button>
+    </div>
+  );
+}

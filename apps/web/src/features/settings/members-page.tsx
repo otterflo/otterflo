@@ -1,0 +1,456 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
+  AlertDialogTitle,
+} from "@otterflo/ui/components/alert-dialog";
+import { Button } from "@otterflo/ui/components/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@otterflo/ui/components/dropdown-menu";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { TeamSquare } from "@otterflo/ui/components/team-square";
+import {
+  ArrowDown01Icon,
+  Cancel01Icon,
+  HugeiconsIcon,
+  Link01Icon,
+  Mail01Icon,
+  MailSend01Icon,
+  UserAdd01Icon,
+  UserRemove01Icon,
+} from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import type { WorkspaceRole } from "@/lib/api/types";
+import { roleLabel, useActiveWorkspace } from "@/lib/api/use-workspace";
+import { isApiError } from "@/lib/http/errors";
+import {
+  invitationsQuery,
+  refreshRoleOnForbidden,
+  settingsMembersQuery,
+  settingsTeamsQuery,
+  useCancelInvitation,
+  useChangeRole,
+  useInvitePeople,
+  useRemoveMember,
+  type SettingsInvitation,
+  type SettingsMember,
+  type SettingsTeam,
+} from "./api";
+import { dayLabel, expiresLabel, lastSeenLabel } from "./format";
+import { InviteDialog } from "./invite-dialog";
+import { canManageWorkspace, memberControls, ROLE_OPTIONS } from "./permissions";
+import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
+
+/** Teams shown in a member's row before "+2": two short names, or one long one. */
+function teamsShown(teams: readonly SettingsTeam[]): number {
+  const [first, second] = teams;
+  if (!first || !second) return teams.length;
+  return first.name.length + second.name.length <= 24 ? 2 : 1;
+}
+
+function errorText(error: unknown, workspaceName: string): string {
+  if (isApiError(error, "last_owner")) return `${workspaceName} needs an owner. Make someone else an owner first.`;
+  return error instanceof Error ? error.message : "Something went wrong. Try again.";
+}
+
+/**
+ * W09, Members: who is in the workspace, their teams, role and when they were last active, and
+ * the invitations still open. Owners and admins invite, change roles and remove people.
+ */
+export function MembersPage() {
+  const { me, workspace } = useActiveWorkspace();
+  const manage = canManageWorkspace(workspace.role);
+  const members = useQuery(settingsMembersQuery(workspace.id));
+  const teams = useQuery(settingsTeamsQuery(workspace.id));
+  const invitations = useQuery({ ...invitationsQuery(workspace.id), enabled: manage });
+  const queryClient = useQueryClient();
+  const [inviting, setInviting] = useState(false);
+
+  // Invitations are for owners and admins: a 403 means this person's role just changed.
+  useEffect(() => refreshRoleOnForbidden(queryClient, invitations.error), [queryClient, invitations.error]);
+  const [removing, setRemoving] = useState<SettingsMember | null>(null);
+
+  return (
+    <SettingsPage
+      title="Members"
+      action={
+        manage ? (
+          <Button shortcut="mod+enter" onClick={() => setInviting(true)}>
+            <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+            Invite people
+          </Button>
+        ) : null
+      }
+    >
+      {members.isPending ? (
+        <SkeletonRows rows={4} />
+      ) : members.isError ? (
+        <LoadError error={members.error} onRetry={() => void members.refetch()} />
+      ) : (
+        <MembersTable
+          members={members.data}
+          teams={teams.data ?? []}
+          viewer={{ userId: me.user.id, role: workspace.role }}
+          workspaceId={workspace.id}
+          workspaceName={workspace.name}
+          onRemove={setRemoving}
+        />
+      )}
+
+      {manage && !invitations.isError && invitations.data && invitations.data.length > 0 ? (
+        <PendingInvitations invitations={invitations.data} workspaceId={workspace.id} />
+      ) : null}
+      {manage && invitations.isError && !isApiError(invitations.error, "forbidden") ? (
+        <LoadError error={invitations.error} onRetry={() => void invitations.refetch()} />
+      ) : null}
+
+      {manage ? (
+        <InviteDialog open={inviting} onOpenChange={setInviting} workspaceId={workspace.id} teams={teams.data ?? []} />
+      ) : null}
+      <RemoveMemberDialog
+        member={removing}
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        onClose={() => setRemoving(null)}
+      />
+    </SettingsPage>
+  );
+}
+
+function MembersTable({
+  members,
+  teams,
+  viewer,
+  workspaceId,
+  workspaceName,
+  onRemove,
+}: {
+  members: SettingsMember[];
+  teams: SettingsTeam[];
+  viewer: { userId: string; role: WorkspaceRole };
+  workspaceId: string;
+  workspaceName: string;
+  onRemove: (member: SettingsMember) => void;
+}) {
+  // Columns the API doesn't fill yet stay out, rather than showing made-up values.
+  const showTeams = members.some((member) => Array.isArray(member.teamIds));
+  const showLastActive = members.some((member) => member.lastActiveAt !== undefined);
+  const teamsById = new Map(teams.map((team) => [team.id, team]));
+
+  if (members.length === 0) return <EmptyBox icon={UserAdd01Icon}>No members yet.</EmptyBox>;
+
+  return (
+    <Table className="table-fixed">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className={cn("pl-2 font-normal", showTeams && "w-[300px]")}>Name</TableHead>
+          {showTeams ? <TableHead className="px-0 font-normal">Teams</TableHead> : null}
+          <TableHead className="w-32 px-0 font-normal">Role</TableHead>
+          {/* Kept, empty, until the API sends lastActiveAt: Role stays in line with the invitations below. */}
+          <TableHead className="w-[120px] px-0 font-normal">{showLastActive ? "Last active" : null}</TableHead>
+          <TableHead className="w-10 px-0">
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {members.map((member) => (
+          <MemberRow
+            key={member.userId}
+            member={member}
+            teams={(member.teamIds ?? []).flatMap((id) => teamsById.get(id) ?? [])}
+            showTeams={showTeams}
+            showLastActive={showLastActive}
+            viewer={viewer}
+            workspaceId={workspaceId}
+            workspaceName={workspaceName}
+            onRemove={() => onRemove(member)}
+          />
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+function MemberRow({
+  member,
+  teams,
+  showTeams,
+  showLastActive,
+  viewer,
+  workspaceId,
+  workspaceName,
+  onRemove,
+}: {
+  member: SettingsMember;
+  teams: SettingsTeam[];
+  showTeams: boolean;
+  showLastActive: boolean;
+  viewer: { userId: string; role: WorkspaceRole };
+  workspaceId: string;
+  workspaceName: string;
+  onRemove: () => void;
+}) {
+  const changeRole = useChangeRole(workspaceId);
+  const controls = memberControls(viewer, member);
+  const isYou = member.userId === viewer.userId;
+  const name = member.name || member.email;
+  const shown = teamsShown(teams);
+
+  function setRole(role: WorkspaceRole) {
+    if (role === member.role) return;
+    changeRole.mutate(
+      { userId: member.userId, role },
+      {
+        onSuccess: () => toast.success(`${name} is now ${ROLE_OPTIONS[role].article}`),
+        onError: (error) => toast.error(`Couldn't change ${name}'s role`, { description: errorText(error, workspaceName) }),
+      },
+    );
+  }
+
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell className="h-12 pr-3 pl-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <PersonAvatar name={name} image={member.image} />
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate font-medium">
+              {name}
+              {isYou ? <span className="font-normal text-muted-foreground"> (you)</span> : null}
+            </span>
+            {member.name ? <span className="truncate text-xs text-muted-foreground">{member.email}</span> : null}
+          </div>
+        </div>
+      </TableCell>
+      {showTeams ? (
+        <TableCell className="h-12 px-0 pr-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {teams.slice(0, shown).map((team) => (
+              <span key={team.id} className="flex min-w-0 items-center gap-1.5">
+                <TeamSquare color={team.color} size={12} />
+                <span className="truncate">{team.name}</span>
+              </span>
+            ))}
+            {teams.length > shown ? (
+              <span
+                className="shrink-0 text-xs text-muted-foreground"
+                title={teams
+                  .slice(shown)
+                  .map((team) => team.name)
+                  .join(", ")}
+              >
+                +{teams.length - shown}
+              </span>
+            ) : null}
+          </div>
+        </TableCell>
+      ) : null}
+      <TableCell className="h-12 px-0">
+        {controls.roles.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label={`${name}'s role: ${roleLabel(member.role)}`}
+              disabled={changeRole.isPending}
+              className="-ml-2 inline-flex h-7 items-center gap-1 rounded-md pr-1.5 pl-2 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50 aria-expanded:bg-accent"
+            >
+              {roleLabel(member.role)}
+              <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-40">
+              <DropdownMenuRadioGroup value={member.role} onValueChange={(value) => setRole(value as WorkspaceRole)}>
+                {controls.roles.map((role) => (
+                  <DropdownMenuRadioItem key={role} value={role}>
+                    {ROLE_OPTIONS[role].label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          roleLabel(member.role)
+        )}
+      </TableCell>
+      <TableCell className="h-12 px-0 text-xs text-muted-foreground">
+        {showLastActive ? (isYou ? "Now" : lastSeenLabel(member.lastActiveAt)) : null}
+      </TableCell>
+      <TableCell className="h-12 px-0 text-center">
+        {controls.canRemove ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<RowMenuButton label={`More for ${name}`} />} />
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem variant="destructive" onClick={onRemove}>
+                <HugeiconsIcon icon={UserRemove01Icon} strokeWidth={1.5} />
+                Remove from workspace
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function PendingInvitations({ invitations, workspaceId }: { invitations: SettingsInvitation[]; workspaceId: string }) {
+  return (
+    <SettingsSection title="Pending invitations" count={invitations.length} inset="md">
+      <Table aria-label="Pending invitations" className="table-fixed border-t border-border">
+        <TableBody>
+          {invitations.map((invitation) => (
+            <InvitationRow key={invitation.id} invitation={invitation} workspaceId={workspaceId} />
+          ))}
+        </TableBody>
+      </Table>
+    </SettingsSection>
+  );
+}
+
+function InvitationRow({ invitation, workspaceId }: { invitation: SettingsInvitation; workspaceId: string }) {
+  const cancel = useCancelInvitation(workspaceId);
+  const resend = useInvitePeople(workspaceId);
+  const inviter = invitation.invitedBy.name.split(/\s+/)[0] || invitation.invitedBy.name;
+
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell className="h-10 w-[300px] pr-3 pl-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <span
+            aria-hidden
+            className="flex size-7 shrink-0 items-center justify-center rounded-full border border-dashed border-border-focus"
+          >
+            <HugeiconsIcon icon={Mail01Icon} strokeWidth={1.5} className="size-[15px] text-muted-foreground" />
+          </span>
+          <span className="truncate">{invitation.email}</span>
+        </div>
+      </TableCell>
+      <TableCell className="h-10 truncate px-0 pr-3 text-xs text-muted-foreground">
+        Invited by {inviter}
+        {invitation.createdAt ? ` · ${dayLabel(invitation.createdAt)}` : null}
+      </TableCell>
+      <TableCell className="h-10 w-32 px-0">{roleLabel(invitation.role)}</TableCell>
+      <TableCell className="h-10 w-[120px] px-0 text-xs text-muted-foreground">{expiresLabel(invitation.expiresAt)}</TableCell>
+      <TableCell className="h-10 w-10 px-0 text-center">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<RowMenuButton label={`More for ${invitation.email}`} disabled={cancel.isPending || resend.isPending} />}
+          />
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(`${window.location.origin}/invite/${invitation.id}`)
+                  .then(() => toast.success("Invite link copied"))
+                  .catch(() => toast.error("Couldn't copy the link"));
+              }}
+            >
+              <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
+              Copy invite link
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() =>
+                resend.mutate(
+                  [{ email: invitation.email, role: invitation.role, teamIds: invitation.teamIds }],
+                  {
+                    onSuccess: ([result]) => {
+                      if (result?.status === "fulfilled") toast.success(`Sent a new invitation to ${invitation.email}`);
+                      else {
+                        const reason = result?.reason instanceof Error ? result.reason.message : undefined;
+                        toast.error(`Couldn't invite ${invitation.email} again`, { description: reason });
+                      }
+                    },
+                  },
+                )
+              }
+            >
+              <HugeiconsIcon icon={MailSend01Icon} strokeWidth={1.5} />
+              Send again
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() =>
+                cancel.mutate(invitation.id, {
+                  onSuccess: () => toast.success(`Canceled the invitation to ${invitation.email}`),
+                  onError: (error) => toast.error("Couldn't cancel the invitation", { description: error.message }),
+                })
+              }
+            >
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
+              Cancel invitation
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function RemoveMemberDialog({
+  member,
+  workspaceId,
+  workspaceName,
+  onClose,
+}: {
+  member: SettingsMember | null;
+  workspaceId: string;
+  workspaceName: string;
+  onClose: () => void;
+}) {
+  const remove = useRemoveMember(workspaceId);
+  // Keep the last person on screen while the dialog closes.
+  const shown = useRef<SettingsMember | null>(null);
+  if (member) shown.current = member;
+  const current = member ?? shown.current;
+  const name = current ? current.name || current.email : "";
+
+  return (
+    <AlertDialog open={member !== null} onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogMedia className="text-destructive">
+            <HugeiconsIcon icon={UserRemove01Icon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            They lose {workspaceName}'s files, chats and tasks, and their API keys stop working.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            shortcut="mod+backspace"
+            loading={remove.isPending}
+            onClick={() => {
+              if (!member) return;
+              remove.mutate(member.userId, {
+                onSuccess: () => {
+                  toast.success(`Removed ${name}`);
+                  onClose();
+                },
+                onError: (error) => toast.error(`Couldn't remove ${name}`, { description: errorText(error, workspaceName) }),
+              });
+            }}
+          >
+            Remove
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+

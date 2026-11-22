@@ -1,0 +1,88 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCookieAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { type Actor, CurrentActor } from '../auth/actor.js';
+import { ErrorResponse } from '../common/dto.js';
+import { AddTeamMemberDto, CreateTeamDto, TeamDto, UpdateTeamDto } from './teams.dto.js';
+import { TeamsService } from './teams.service.js';
+
+@ApiTags('Teams')
+@ApiCookieAuth()
+@ApiBearerAuth()
+@Controller('v1/workspaces/:id/teams')
+export class TeamsController {
+  constructor(private readonly teams: TeamsService) {}
+
+  @Get()
+  @ApiOperation({ summary: "The workspace's teams (team folders), General first" })
+  @ApiOkResponse({ type: TeamDto, isArray: true })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  list(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<TeamDto[]> {
+    return this.teams.list(actor, id);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Create a team and its folder', description: 'Owners and admins. The creator joins the team.' })
+  @ApiCreatedResponse({ type: TeamDto })
+  @ApiForbiddenResponse({ type: ErrorResponse })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'A team with that name exists.' })
+  create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CreateTeamDto): Promise<TeamDto> {
+    return this.teams.create(actor, id, body);
+  }
+
+  @Patch(':teamId')
+  @ApiOperation({ summary: 'Rename or recolour a team', description: 'Owners and admins. Renaming renames its folder.' })
+  @ApiOkResponse({ type: TeamDto })
+  @ApiForbiddenResponse({ type: ErrorResponse })
+  @ApiConflictResponse({ type: ErrorResponse })
+  update(
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Param('teamId') teamId: string,
+    @Body() body: UpdateTeamDto,
+  ): Promise<TeamDto> {
+    return this.teams.update(actor, id, teamId, body);
+  }
+
+  @Post(':teamId/members')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Add a workspace member to a team', description: 'Owners and admins. Idempotent.' })
+  @ApiNoContentResponse()
+  @ApiForbiddenResponse({ type: ErrorResponse })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  async addMember(
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Param('teamId') teamId: string,
+    @Body() body: AddTeamMemberDto,
+  ): Promise<void> {
+    await this.teams.addMember(actor, id, teamId, body.userId);
+  }
+
+  @Delete(':teamId/members/:userId')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Remove someone from a team',
+    description: 'Owners and admins. Idempotent. Nobody can be removed from General.',
+  })
+  @ApiNoContentResponse()
+  @ApiForbiddenResponse({ type: ErrorResponse })
+  async removeMember(
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Param('teamId') teamId: string,
+    @Param('userId') userId: string,
+  ): Promise<void> {
+    await this.teams.removeMember(actor, id, teamId, userId);
+  }
+}

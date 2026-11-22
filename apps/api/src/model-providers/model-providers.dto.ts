@@ -1,0 +1,93 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUrl, Length, Matches } from 'class-validator';
+import { Trim } from '../common/dto.js';
+import { MODEL_PROVIDERS, type ModelProviderKind } from './model-catalog.js';
+
+/** Model ids such as `claude-sonnet-5-5`, `gpt-6.2-sol` or `llama3.3:70b`. */
+export const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$/;
+
+export class CreateModelProviderDto {
+  @ApiProperty({ enum: MODEL_PROVIDERS, example: 'anthropic' })
+  @IsIn(MODEL_PROVIDERS)
+  provider: ModelProviderKind;
+
+  @ApiPropertyOptional({
+    description: 'Stored encrypted and never returned. Required except for openai-compatible endpoints that take none.',
+    writeOnly: true,
+    maxLength: 500,
+  })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @Length(1, 500)
+  apiKey?: string;
+
+  @ApiPropertyOptional({
+    example: 'http://localhost:11434/v1',
+    description: 'Required for openai-compatible, optional for openai (a proxy), not used by the others.',
+  })
+  @IsOptional()
+  @Trim()
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true, require_tld: false }, { message: 'baseUrl must be an http or https URL' })
+  baseUrl?: string;
+
+  @ApiPropertyOptional({ example: 'Anthropic (team key)', maxLength: 80, description: "Defaults to the provider's name." })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @Length(1, 80)
+  label?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    isArray: true,
+    example: ['llama3.3:70b'],
+    description: 'The models an openai-compatible endpoint serves. Known providers list their own.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @Matches(MODEL_ID_PATTERN, { each: true, message: 'each model must be a model id such as llama3.3:70b' })
+  models?: string[];
+}
+
+class ModelProviderAdderDto {
+  @ApiProperty({ format: 'uuid' })
+  userId: string;
+
+  @ApiProperty({ example: 'Priya Shah' })
+  name: string;
+}
+
+export class ModelProviderDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ enum: MODEL_PROVIDERS })
+  provider: ModelProviderKind;
+
+  @ApiProperty({ example: 'Anthropic' })
+  label: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  baseUrl: string | null;
+
+  @ApiProperty({ type: String, isArray: true, example: ['claude-sonnet-5-5', 'claude-opus-5-5'] })
+  models: string[];
+
+  @ApiProperty({ description: "True for the provider that serves the workspace's default model." })
+  isDefault: boolean;
+
+  @ApiProperty({ description: 'Whether a key is stored. The key itself is never returned.' })
+  hasKey: boolean;
+
+  @ApiProperty({
+    type: ModelProviderAdderDto,
+    nullable: true,
+    description: 'Who added it. Null for providers added before this was recorded, or when that person was deleted.',
+  })
+  addedBy: ModelProviderAdderDto | null;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt: Date;
+}

@@ -1,0 +1,106 @@
+import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, type Relation } from 'typeorm';
+import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+
+/** Who saved a change, as the storage service records it. */
+export interface IndexedAuthor {
+  userId: string;
+  name: string;
+  agent: { id: string; name: string } | null;
+}
+
+/**
+ * One task file (a Markdown file in a tasks/ folder), as the board reads it. The files are the truth: rows are
+ * rebuilt from storage change events, and from the files by a reindex. A file that doesn't
+ * parse keeps its row, with `error` set.
+ */
+@Entity({ name: 'task_index' })
+@Index(['workspaceId', 'taskId'])
+@Index(['workspaceId', 'rootId', 'status'])
+@Index(['workspaceId', 'projectKey'])
+export class TaskIndexRow {
+  /** The file's node in the storage service. */
+  @PrimaryColumn({ type: 'uuid' })
+  nodeId: string;
+
+  @Column({ type: 'uuid' })
+  workspaceId: string;
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'workspace_id' })
+  workspace?: Relation<Workspace>;
+
+  /** The team folder the file is in. */
+  @Column({ type: 'uuid' })
+  rootId: string;
+
+  /** The tasks/ folder. */
+  @Column({ type: 'uuid', nullable: true })
+  parentId: string | null;
+
+  @Column({ type: 'text' })
+  path: string;
+
+  /** The lower-cased path of the folder that holds tasks/: matches `project_index.folder_key`. */
+  @Column({ type: 'text' })
+  projectKey: string;
+
+  /** The file version this row was read from. */
+  @Column({ type: 'integer' })
+  version: number;
+
+  /** The readable ID, "MKT-12". Null when the file has none. */
+  @Column({ type: 'text', nullable: true })
+  taskId: string | null;
+
+  @Column({ type: 'integer', nullable: true })
+  taskNumber: number | null;
+
+  @Column({ type: 'text' })
+  title: string;
+
+  @Column({ type: 'text', nullable: true })
+  status: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  priority: string | null;
+
+  /** "user:<id>" or "agent:<id>". */
+  @Column({ type: 'text', nullable: true })
+  assignee: string | null;
+
+  /** "user:<id>". */
+  @Column({ type: 'text', nullable: true })
+  startedBy: string | null;
+
+  @Column({ type: 'text', array: true, default: '{}' })
+  labels: string[];
+
+  /** YYYY-MM-DD. */
+  @Column({ type: 'text', nullable: true })
+  due: string | null;
+
+  /** A fractional index; compare with COLLATE "C". */
+  @Column({ type: 'text', nullable: true })
+  rank: string | null;
+
+  @Column({ type: 'text', default: '' })
+  description: string;
+
+  /** Why the file is not a valid task, or null. */
+  @Column({ type: 'text', nullable: true })
+  error: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  createdAt: Date | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  createdBy: IndexedAuthor | null;
+
+  @Column({ type: 'timestamptz' })
+  updatedAt: Date;
+
+  @Column({ type: 'jsonb', nullable: true })
+  updatedBy: IndexedAuthor | null;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  indexedAt: Date;
+}

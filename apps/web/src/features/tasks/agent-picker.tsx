@@ -1,0 +1,446 @@
+import { useQuery } from "@tanstack/react-query";
+import { useReducer, useState, type ReactElement, type ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import { Popover, PopoverContent, PopoverFooter, PopoverTitle, PopoverTrigger } from "@otterflo/ui/components/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { ArrowDown01Icon, ArrowUp01Icon, HugeiconsIcon, Search01Icon, SquareLock02Icon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { readStored, writeStored } from "@/lib/local-storage";
+import { conflictingRunId, errorMessage } from "./api";
+import {
+  budgetChoices,
+  budgetKey,
+  filterAgents,
+  initialPickerState,
+  modeAllowed,
+  modelChoices,
+  pickerAgents,
+  pickerReducer,
+  pickerRows,
+  PLACES,
+  primaryAction,
+  RUN_MODES,
+  runModeHints,
+  runModeLabels,
+  startRunInput,
+  type PickerAgent,
+  type PickerContext,
+  type PickerMemory,
+} from "./picker-state";
+import { agentSettingsQuery, modelProvidersQuery, useStartRun, useUpdateTask } from "./queries";
+import { AgentLogo } from "./task-bits";
+import type { AgentSettings, ModelProvider, RunMode, Task } from "./types";
+
+/*
+ * Start with an agent (W21): every agent, the ones this server can't run greyed out with the
+ * reason; assistants that work over MCP below, which are assigned instead of started; then the
+ * model, where it runs, the approvals mode (up to the workspace's cap) and the budget.
+ */
+
+const isMemory = (value: unknown): value is PickerMemory => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+export function AgentPicker({
+  task,
+  place,
+  open,
+  onOpenChange,
+  trigger,
+}: {
+  task: Task;
+  /** Where the agent works: the project's or the team's name. */
+  place: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The button that opens the picker. */
+  trigger: ReactElement;
+}) {
+  const { workspace } = useActiveWorkspace();
+  const settings = useQuery({ ...agentSettingsQuery(workspace.id), enabled: open });
+  const providers = useQuery({ ...modelProvidersQuery(workspace.id), enabled: open });
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger render={trigger} />
+      <PopoverContent align="end" className="w-[520px] max-w-[calc(100vw-24px)] p-1.5">
+        <PopoverTitle className="sr-only">Start with an agent</PopoverTitle>
+        {settings.data ? (
+          <PickerBody
+            task={task}
+            place={place}
+            context={pickerContext(settings.data, providers.data)}
+            onClose={() => onOpenChange(false)}
+          />
+        ) : settings.isError ? (
+          <p className="px-2 py-6 text-center text-sm text-muted-foreground">{errorMessage(settings.error, "Can't load the agents.")}</p>
+        ) : (
+          <div className="flex flex-col gap-1.5 p-1" aria-busy="true" aria-label="Loading the agents">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="h-[30px] animate-pulse rounded-md bg-muted" />
+            ))}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function pickerContext(settings: AgentSettings, providers: ModelProvider[] | undefined): PickerContext {
+  const { runners, assistants } = pickerAgents(settings);
+  return {
+    agents: [...runners, ...assistants],
+    models: modelChoices(providers, settings.defaultModel),
+    budgets: budgetChoices(settings.defaultBudget),
+    maxRunMode: settings.maxRunMode,
+    defaultAgent: settings.defaultAgent,
+    defaultBudgetKey: budgetKey(settings.defaultBudget),
+  };
+}
+
+function PickerBody({ task, place, context, onClose }: { task: Task; place: string; context: PickerContext; onClose: () => void }) {
+  const { workspace } = useActiveWorkspace();
+  const memoryKey = `otterflo.tasks.${workspace.id}.picker`;
+  const [state, dispatch] = useReducer(
+    (current: ReturnType<typeof initialPickerState>, action: Parameters<typeof pickerReducer>[1]) => pickerReducer(current, action, context),
+    undefined,
+    () => initialPickerState(context, readStored<PickerMemory>(memoryKey, {}, isMemory)),
+  );
+  const start = useStartRun(workspace.id, task.id ?? "");
+  const assign = useUpdateTask(workspace.id);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  const runners = context.agents.filter((agent) => agent.kind !== "assistant");
+  const assistants = context.agents.filter((agent) => agent.kind === "assistant");
+  const searching = state.query.trim().length > 0;
+  const shownRunners = searching ? filterAgents(runners, state.query) : runners.filter((agent) => !agent.more || state.showMoreRunners);
+  const shownAssistants = searching ? filterAgents(assistants, state.query) : assistants.filter((agent) => !agent.more || state.showMoreAssistants);
+  const moreRunners = runners.filter((agent) => agent.more);
+  const moreAssistants = assistants.filter((agent) => agent.more);
+  const action = primaryAction(state, context.agents);
+  const rows = pickerRows(state, context.agents);
+  const selected = context.agents.find((agent) => agent.id === state.agentId);
+  const busy = start.isPending || assign.isPending;
+
+  function remember() {
+    writeStored(memoryKey, {
+      agentId: state.agentId ?? undefined,
+      mode: state.mode,
+      budgetKey: state.budgetKey ?? undefined,
+      modelKey: state.modelKey ?? undefined,
+    } satisfies PickerMemory);
+  }
+
+  function submit() {
+    if (action.disabled || busy || !selected) return;
+    setFailed(null);
+    if (action.kind === "assign") {
+      assign.mutate(
+        { task, input: { assignee: `agent:${selected.id}` } },
+        {
+          onSuccess: () => {
+            remember();
+            onClose();
+            toast.success(`Assigned to ${selected.name}`, { description: "It picks the task up the next time it checks in." });
+          },
+        },
+      );
+      return;
+    }
+    const input = startRunInput(state, context);
+    if (!input) return;
+    start.mutate(input, {
+      onSuccess: () => {
+        remember();
+        onClose();
+      },
+      onError: (error) => {
+        if (conflictingRunId(error)) {
+          onClose();
+          toast("An agent is already working on this task", { description: "Its card is in the activity." });
+          return;
+        }
+        setFailed(errorMessage(error, "The agent couldn't start. Try again."));
+      },
+    });
+  }
+
+  return (
+    <>
+      <div className="flex h-[30px] shrink-0 items-center gap-2 rounded-md border border-border bg-muted px-2.5">
+        <HugeiconsIcon icon={Search01Icon} strokeWidth={2} aria-hidden className="size-3.5 text-muted-foreground" />
+        <input
+          autoFocus
+          value={state.query}
+          onChange={(event) => dispatch({ type: "query", query: event.target.value })}
+          placeholder="Find an agent"
+          aria-label="Find an agent"
+          className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+        />
+      </div>
+
+      <GroupLabel title="Runs on this task" note="Starts now" />
+      {shownRunners.length > 0 ? (
+        <div role="radiogroup" aria-label="Agents that run on the task" className="grid grid-cols-2 gap-1 pt-1 pb-0.5">
+          {shownRunners.map((agent) => (
+            <AgentOption key={agent.id} agent={agent} selected={state.agentId === agent.id} onPick={() => dispatch({ type: "agent", id: agent.id })} />
+          ))}
+        </div>
+      ) : (
+        <p className="px-1.5 py-1.5 text-xs text-muted-foreground">No agent by that name runs here.</p>
+      )}
+      {!searching && moreRunners.length > 0 ? (
+        <button
+          type="button"
+          aria-expanded={state.showMoreRunners}
+          onClick={() => dispatch({ type: "more", group: "runners" })}
+          className="mt-0.5 flex h-7 shrink-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent"
+        >
+          <HugeiconsIcon icon={state.showMoreRunners ? ArrowUp01Icon : ArrowDown01Icon} strokeWidth={2} aria-hidden className="size-3.5 text-muted-foreground" />
+          <span className="text-xs font-medium whitespace-nowrap text-foreground/80">
+            {state.showMoreRunners ? "Fewer" : `${moreRunners.length} more`}
+          </span>
+          {state.showMoreRunners ? null : (
+            <>
+              <span className="flex items-center gap-[3px]">
+                {moreRunners.slice(0, 3).map((agent) => (
+                  <AgentLogo key={agent.id} logo={agent.logo} size={16} />
+                ))}
+              </span>
+              <span className="min-w-0 truncate text-xs text-muted-foreground">
+                {moreRunners.map((agent) => agent.name).join(", ")}, any ACP agent
+              </span>
+            </>
+          )}
+        </button>
+      ) : null}
+
+      <Divider />
+      <GroupLabel title="Works over MCP" note="Picks it up next time it checks in" />
+      <div role="radiogroup" aria-label="Assistants that work over MCP" className="flex flex-wrap gap-1 pt-1 pb-1.5">
+        {shownAssistants.map((agent) => {
+          const active = state.agentId === agent.id;
+          return (
+            <button
+              key={agent.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => dispatch({ type: "agent", id: agent.id })}
+              className={cn(
+                "flex h-[26px] items-center gap-1.5 rounded-md border pr-[9px] pl-1 text-xs outline-none transition-colors",
+                active
+                  ? "border-primary/25 bg-tint font-medium text-tint-foreground"
+                  : "border-border text-foreground hover:bg-accent focus-visible:border-border-focus",
+              )}
+            >
+              <AgentLogo logo={agent.logo} size={18} />
+              {agent.name}
+            </button>
+          );
+        })}
+        {!searching && moreAssistants.length > 0 ? (
+          <button
+            type="button"
+            aria-expanded={state.showMoreAssistants}
+            onClick={() => dispatch({ type: "more", group: "assistants" })}
+            className="flex h-[26px] items-center rounded-md border border-dashed border-border-focus/60 px-[9px] text-xs font-medium text-foreground/80 outline-none hover:bg-accent focus-visible:border-border-focus"
+          >
+            {state.showMoreAssistants ? "Fewer" : `${moreAssistants.length} more`}
+          </button>
+        ) : null}
+        {searching && shownAssistants.length === 0 ? <span className="px-0.5 text-xs text-muted-foreground">No assistant by that name.</span> : null}
+      </div>
+
+      <Divider className="mt-0.5" />
+      {rows.settings ? (
+        <div className="flex flex-col px-1">
+          <SettingRow label="Model">
+            <Select value={state.modelKey} onValueChange={(value) => value && dispatch({ type: "model", key: String(value) })}>
+              <SelectTrigger className="w-full" aria-label="Model">
+                <SelectValue>
+                  {(value: string | null) => {
+                    const model = context.models.find((choice) => choice.key === value);
+                    return model ? (
+                      <span className="truncate">
+                        {model.label} <span className="text-muted-foreground">· {model.detail}</span>
+                      </span>
+                    ) : (
+                      "Pick a model"
+                    );
+                  }}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {context.models.map((model) => (
+                  <SelectItem key={model.key} value={model.key}>
+                    {model.label} <span className="text-muted-foreground">· {model.detail}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          {rows.where ? (
+            <SettingRow label="Runs on">
+              <div role="radiogroup" aria-label="Runs on" className="flex h-7 flex-1 items-center gap-0.5 rounded-md border border-border bg-muted p-0.5">
+                {PLACES.map((choice) => {
+                  const active = state.where === choice.kind;
+                  const segment = (
+                    <button
+                      key={choice.kind}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-disabled={choice.reason ? true : undefined}
+                      onClick={() => dispatch({ type: "where", where: choice.kind })}
+                      className={cn(
+                        "flex h-[22px] flex-1 items-center justify-center rounded-sm text-xs outline-none transition-colors",
+                        active ? "bg-background font-medium text-foreground shadow-segment" : "text-muted-foreground",
+                        choice.reason ? "cursor-not-allowed opacity-60" : "hover:text-foreground focus-visible:bg-accent",
+                      )}
+                    >
+                      {choice.label}
+                    </button>
+                  );
+                  return choice.reason ? (
+                    <Tooltip key={choice.kind}>
+                      <TooltipTrigger render={segment} />
+                      <TooltipContent>{choice.reason}</TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    segment
+                  );
+                })}
+              </div>
+            </SettingRow>
+          ) : null}
+          <SettingRow label="Approvals">
+            <Select value={state.mode} onValueChange={(value) => value && dispatch({ type: "mode", mode: value as RunMode })}>
+              <SelectTrigger className="w-full" aria-label="Approvals">
+                <SelectValue>{(value: RunMode) => runModeLabels[value] ?? "Ask before changes"}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {RUN_MODES.map((mode) => {
+                  const allowed = modeAllowed(mode, context.maxRunMode);
+                  return (
+                    <SelectItem key={mode} value={mode} disabled={!allowed}>
+                      {runModeLabels[mode]}
+                      <span className="text-muted-foreground">· {allowed ? runModeHints[mode] : "off in this workspace"}</span>
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingRow label="Budget">
+            <Select value={state.budgetKey} onValueChange={(value) => value && dispatch({ type: "budget", key: String(value) })}>
+              <SelectTrigger className="w-full" aria-label="Budget">
+                <SelectValue>
+                  {(value: string | null) => context.budgets.find((budget) => budget.key === value)?.label ?? "Pick a budget"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {context.budgets.map((budget) => (
+                  <SelectItem key={budget.key} value={budget.key}>
+                    {budget.label}
+                    {budget.key === context.defaultBudgetKey ? <span className="text-muted-foreground">· default</span> : null}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingRow>
+        </div>
+      ) : selected?.kind === "assistant" ? (
+        <p className="px-1.5 py-2 text-xs text-muted-foreground">
+          {selected.name} picks the task up with <code className="font-mono">next_task</code> the next time it checks in, with the access of
+          the person who connected it.
+        </p>
+      ) : (
+        <p className="px-1.5 py-2 text-xs text-muted-foreground">Pick an agent above.</p>
+      )}
+
+      {failed ? (
+        <p role="alert" className="mx-1 mt-1 rounded-md bg-destructive/8 px-2.5 py-2 text-xs text-destructive">
+          {failed}
+        </p>
+      ) : null}
+
+      <PopoverFooter>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate">Works with your access, in {place}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <Button variant="outline" shortcut="escape" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button shortcut="mod+enter" disabled={action.disabled} loading={busy} onClick={submit}>
+            {action.label}
+          </Button>
+        </span>
+      </PopoverFooter>
+    </>
+  );
+}
+
+function GroupLabel({ title, note }: { title: string; note: string }) {
+  return (
+    <div className="flex h-7 shrink-0 items-center justify-between px-1.5 pt-1.5">
+      <span className="text-xs font-medium text-muted-foreground">{title}</span>
+      <span className="text-xs text-muted-foreground/80">{note}</span>
+    </div>
+  );
+}
+
+function Divider({ className }: { className?: string }) {
+  return <div aria-hidden className={cn("-mx-1.5 my-1 h-px shrink-0 bg-border", className)} />;
+}
+
+function SettingRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex h-8 shrink-0 items-center gap-2">
+      <span className="w-[84px] shrink-0 text-sm text-foreground/80">{label}</span>
+      <div className="flex min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+function AgentOption({ agent, selected, onPick }: { agent: PickerAgent; selected: boolean; onPick: () => void }) {
+  const button = (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      aria-disabled={agent.available ? undefined : true}
+      onClick={onPick}
+      className={cn(
+        "flex h-[30px] min-w-0 items-center gap-2 rounded-md border px-2 text-left text-sm outline-none transition-colors",
+        selected
+          ? "border-primary/25 bg-tint font-medium text-tint-foreground"
+          : "border-border bg-background text-foreground focus-visible:border-border-focus",
+        agent.available ? (selected ? "" : "hover:bg-accent") : "cursor-not-allowed",
+      )}
+    >
+      <AgentLogo logo={agent.logo} builtIn={agent.kind === "builtin"} size={18} className={cn(!agent.available && "opacity-50 grayscale")} />
+      <span className={cn("min-w-0 flex-1 truncate", !agent.available && "text-muted-foreground")}>{agent.name}</span>
+      {selected ? (
+        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.25} aria-hidden className="size-3.5 shrink-0 text-tint-foreground" />
+      ) : agent.kind === "builtin" ? (
+        <span className="shrink-0 text-xs text-muted-foreground">Built in</span>
+      ) : !agent.available ? (
+        <span className="shrink-0 truncate text-xs text-muted-foreground">{agent.reason === "Not set up on this server" ? "Not set up" : "Soon"}</span>
+      ) : null}
+    </button>
+  );
+  if (agent.available || !agent.reason) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent>
+        {agent.reason === "Not set up on this server"
+          ? `${agent.name} can't run tasks on this server yet. An agent worker with Docker and its sandbox image turns it on.`
+          : `${agent.name} isn't available in Otterflo yet.`}
+      </TooltipContent>
+    </Tooltip>
+  );
+}

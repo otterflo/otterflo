@@ -1,1 +1,52 @@
-# otterflo
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-banner-dark.png">
+    <img alt="Otterflo: files, tools and agents, in one place." src="docs/brand/readme-banner-light.png" width="100%">
+  </picture>
+</p>
+
+# Otterflo
+
+One shared workspace for a team and its AI agents. Team folders, synced tools and chats live in one file tree. Any agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI or your own) works in it with the access of the person who asked, and every change can be kept or rewound.
+
+**Status:** pre-alpha. Expect breaking changes.
+
+## Repository layout
+
+Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust) and `packages/` (TypeScript).
+
+| Path | What it is | Stack | Status |
+|---|---|---|---|
+| `apps/web` | The workbench: file tree, chat and previews. The same bundle runs inside the desktop app | React, Vite, shadcn/ui | In progress |
+| `apps/api` | Product API: accounts, workspaces, teams, chats, access tokens and the MCP server | NestJS | In progress |
+| `apps/storage` | Storage service: file tree, uploads, versions, Rewind and the live change feed | Rust, axum | In progress |
+| `apps/runner` | Runs inside a company's own network, next to its database and tools, and gives agents read-only, masked access | Rust | Planned |
+| `apps/desktop` | Desktop app for macOS, Windows and Linux: the workbench, with the workspace mounted as a folder | Tauri, Rust | Planned |
+| `apps/ios` | iPhone and iPad app | SwiftUI | Planned |
+| `apps/android` | Android app | Kotlin, Jetpack Compose | Planned |
+| `apps/cli` | Command line: sign in, mount, sync and run agents | Rust | Planned |
+| `apps/website` | Website and documentation | Next.js | Planned |
+| `crates/otterflo-chunk` | Chunking, hashing and the version format, shared by every client and the server | Rust | In progress |
+| `crates/otterflo-sync` | Sync engine shared by the desktop app and the CLI | Rust | Planned |
+| `crates/otterflo-core` | Client core for the desktop and mobile apps, with Swift and Kotlin bindings | Rust, UniFFI | Planned |
+| `packages/ui` | shadcn/ui components with the Otterflo theme | React, Tailwind | In progress |
+| `packages/typescript-config` | Shared TypeScript settings | | |
+| `ee/` | Enterprise features under a commercial licence | | Planned |
+| `contracts/` | Wire contracts between the services | OpenAPI, Markdown | |
+| `docs/` | Architecture, design and development notes | | |
+
+## Running it locally
+
+Everything runs in Docker. You need Docker (Docker Desktop or OrbStack) and `make`.
+
+| Command | What it does |
+|---|---|
+| `make up` | Builds and starts the whole stack |
+| `make logs` | Follows the logs |
+| `make down` | Stops the stack |
+
+Then open http://app.otterflo.localhost:4300. [docs/development.md](docs/development.md) lists the ports, hostnames and environment variables.
+
+## License
+
+Otterflo is licensed under the [GNU Affero General Public License v3.0](LICENSE). Libraries meant to be embedded in other software, such as `crates/otterflo-chunk`, are MIT-licensed. [LICENSING.md](LICENSING.md) lists what is under which licence, and [TRADEMARK.md](TRADEMARK.md) covers the name and logo.

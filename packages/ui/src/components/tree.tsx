@@ -1,0 +1,202 @@
+"use client"
+
+import * as React from "react"
+import { mergeProps } from "@base-ui/react/merge-props"
+import { useRender } from "@base-ui/react/use-render"
+import { cn } from "cn"
+import { HugeiconsIcon } from "@hugeicons/react"
+import {
+  ArrowDown01Icon,
+  ArrowReloadHorizontalIcon,
+  ArrowRight01Icon,
+  SquareLock02Icon,
+} from "@hugeicons/core-free-icons"
+
+import { Spinner } from "@otterflo/ui/components/spinner"
+
+/*
+ * File tree rows (Paper board 05, File tree rows; W04): 26 high, radius 6, 16px per level.
+ * Fixed slots: chevron, icon, name, one trailing signal. Team folders are medium, files regular.
+ * The selected row is the indigo tint with indigo text and icon; hover fills grey.
+ */
+
+/** The tree: rows stacked 1px apart. */
+function Tree({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      role="tree"
+      data-slot="tree"
+      className={cn("flex min-w-0 flex-col gap-px", className)}
+      {...props}
+    />
+  )
+}
+
+const INDENT = 16
+const BASE_PADDING = 4
+
+type TreeRowProps = useRender.ComponentProps<"div"> & {
+  /** Nesting level: 0 for team folders. Each level indents 16px. */
+  depth?: number
+  /** `true` or `false` for folders (the chevron points down or right); leave out for files. */
+  expanded?: boolean
+  selected?: boolean
+  /** A drop target while something is dragged over it. */
+  dropTarget?: boolean
+  /** Team folders and folders with something new read medium. */
+  strong?: boolean
+  /** The 16px icon: a team square, a tool tile or a file icon. */
+  icon?: React.ReactNode
+  /** One signal at the right: `TreeAgentDot`, `TreeAgentWorking`, `TreeSyncing` or `TreeReadOnly`. */
+  trailing?: React.ReactNode
+  /** Called when the chevron is clicked. Without it, the chevron is only drawn. */
+  onToggle?: (event: React.MouseEvent) => void
+}
+
+function TreeRow({
+  className,
+  depth = 0,
+  expanded,
+  selected = false,
+  dropTarget = false,
+  strong = false,
+  icon,
+  trailing,
+  onToggle,
+  children,
+  render,
+  style,
+  ...props
+}: TreeRowProps) {
+  const chevron =
+    expanded === undefined ? null : (
+      <HugeiconsIcon
+        icon={expanded ? ArrowDown01Icon : ArrowRight01Icon}
+        strokeWidth={1.75}
+        aria-hidden
+        className="size-3.5 text-muted-foreground"
+      />
+    )
+
+  return useRender({
+    defaultTagName: "div",
+    props: mergeProps<"div">(
+      {
+        role: "treeitem",
+        "aria-level": depth + 1,
+        "aria-expanded": expanded,
+        "aria-selected": selected,
+        className: cn(
+          "group/tree-row flex h-[26px] min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          strong && "font-medium",
+          selected &&
+            "bg-tint font-medium text-tint-foreground hover:bg-tint focus-visible:bg-tint [&_[data-slot=tree-icon]>svg]:text-tint-foreground",
+          dropTarget && "bg-tint hover:bg-tint",
+          className
+        ),
+        style: { paddingLeft: BASE_PADDING + depth * INDENT, ...style },
+        children: (
+          <>
+            <span
+              data-slot="tree-chevron"
+              className="flex w-4 shrink-0 items-center justify-center"
+              onClick={
+                onToggle
+                  ? (event) => {
+                      event.stopPropagation()
+                      onToggle(event)
+                    }
+                  : undefined
+              }
+            >
+              {chevron}
+            </span>
+            {icon ? (
+              <span
+                data-slot="tree-icon"
+                className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4 [&>svg:not([class*='text-'])]:text-muted-foreground"
+              >
+                {icon}
+              </span>
+            ) : null}
+            <span data-slot="tree-label" className="flex min-w-0 flex-1 items-center truncate">
+              {children}
+            </span>
+            <span data-slot="tree-trailing" className="flex w-4 shrink-0 items-center justify-center">
+              {trailing}
+            </span>
+          </>
+        ),
+      },
+      props
+    ),
+    render,
+    state: {
+      slot: "tree-row",
+      selected,
+    },
+  })
+}
+
+/** Renaming or naming a new item in place: a 20px field inside the row. */
+function TreeRowInput({ className, ...props }: React.ComponentProps<"input">) {
+  return (
+    <input
+      data-slot="tree-row-input"
+      spellCheck={false}
+      autoComplete="off"
+      className={cn(
+        "-ml-1 h-5 w-full min-w-0 rounded-[4px] border border-border-focus bg-background px-1 text-sm font-normal text-foreground outline-none selection:bg-tint",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+/** An agent changed the file and it waits for Keep or Rewind: a 6px orange dot. */
+function TreeAgentDot({ className, label = "Changed by an agent", ...props }: React.ComponentProps<"span"> & { label?: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      data-slot="tree-agent-dot"
+      className={cn("size-1.5 shrink-0 rounded-full bg-agent", className)}
+      {...props}
+    />
+  )
+}
+
+/** An agent is writing the file now: the 12px orange spinner. */
+function TreeAgentWorking({ className, label = "An agent is working on this" }: { className?: string; label?: string }) {
+  return <Spinner className={cn("size-3", className)} aria-label={label} />
+}
+
+/** Coming in from a tool, a laptop or an upload. */
+function TreeSyncing({ className, label = "Syncing" }: { className?: string; label?: string }) {
+  return (
+    <HugeiconsIcon
+      icon={ArrowReloadHorizontalIcon}
+      strokeWidth={1.75}
+      role="img"
+      aria-label={label}
+      className={cn("size-3.5 text-muted-foreground", className)}
+    />
+  )
+}
+
+/** You can read it, not change it. */
+function TreeReadOnly({ className, label = "Read-only" }: { className?: string; label?: string }) {
+  return (
+    <HugeiconsIcon
+      icon={SquareLock02Icon}
+      strokeWidth={2}
+      role="img"
+      aria-label={label}
+      className={cn("size-3 text-muted-foreground", className)}
+    />
+  )
+}
+
+export { Tree, TreeAgentDot, TreeAgentWorking, TreeReadOnly, TreeRow, TreeRowInput, TreeSyncing }
+export type { TreeRowProps }

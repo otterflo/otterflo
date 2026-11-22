@@ -1,0 +1,149 @@
+// Starts real containers through the Docker socket. Skipped when Docker isn't available.
+// Containers are named otterflo-sandbox-test-* and removed by each test; the test network is
+// removed at the end.
+import { afterAll, describe, expect, it } from 'vitest';
+import { DockerEngine, findDockerSocket } from '../src/docker/engine.js';
+import { DockerSandboxProvider } from '../src/docker/provider.js';
+import { DEFAULT_SANDBOX_IMAGE } from '../src/opencode/version.js';
+import type { Sandbox } from '../src/types.js';
+
+const socketPath = await findDockerSocket();
+const engine = socketPath ? new DockerEngine({ socketPath }) : undefined;
+const hasSandboxImage = engine ? (await engine.request('GET', `/images/${encodeURIComponent(DEFAULT_SANDBOX_IMAGE)}/json`)).status === 200 : false;
+const NETWORK = 'otterflo-sandbox-test-egress';
+
+// BusyBox's own command exits at once, so the test keeps it running like the sandbox images do.
+const provider = new DockerSandboxProvider({
+  ...(socketPath ? { socketPath } : {}),
+  image: 'busybox:1.37.0',
+  command: ['sleep', '86400'],
+  init: true,
+  namePrefix: 'otterflo-sandbox-test-',
+  egressNetwork: NETWORK,
+  limits: { cpus: 1, memoryMb: 256, pids: 64 },
+});
+
+async function withSandbox(options: Parameters<DockerSandboxProvider['create']>[0], body: (sandbox: Sandbox) => Promise<void>) {
+  const sandbox = await provider.create(options);
+  try {
+    await body(sandbox);
+  } finally {
+    await sandbox.stop();
+  }
+}
+
+describe.skipIf(!engine)('DockerSandboxProvider with real Docker', () => {
+  afterAll(async () => {
+    await engine?.request('DELETE', `/networks/${NETWORK}`);
+  });
+
+  it('runs commands with output, exit codes, env, cwd, stdin and a timeout', async () => {
+    await withSandbox({ network: 'none', workdir: '/work' }, async (sandbox) => {
+      expect(sandbox.workdir).toBe('/work');
+      expect(await sandbox.exec(['sh', '-c', 'echo out; echo err >&2; exit 3'])).toEqual({ exitCode: 3, stdout: 'out\n', stderr: 'err\n' });
+      expect((await sandbox.exec(['sh', '-c', 'echo "$GREETING from $(pwd)"'], { env: { GREETING: 'Hello Priya' } })).stdout).toBe('Hello Priya from /work\n');
+      expect((await sandbox.exec(['pwd'], { cwd: '/tmp' })).stdout).toBe('/tmp\n');
+      expect((await sandbox.exec(['wc', '-c'], { stdin: 'twelve bytes' })).stdout.trim()).toBe('12');
+      const started = Date.now();
+      const slow = await sandbox.exec(['sleep', '30'], { timeoutMs: 1_000 });
+      expect(slow.exitCode).toBe(124);
+      expect(slow.stderr).toMatch(/Stopped after 1 seconds/);
+      expect(Date.now() - started).toBeLessThan(10_000);
+    });
+  });
+
+  it('writes files through an archive and reads them back', async () => {
+    await withSandbox({ network: 'none' }, async (sandbox) => {
+      const bytes = new Uint8Array(200_000).map((_, i) => i % 251);
+      await sandbox.writeFiles([
+        { path: 'notes/plan.md', content: '# Plan for Marcus\n' },
+        { path: '/tmp/deep/very/long/path/'.padEnd(150, 'x') + '/data.bin', content: bytes },
+      ]);
+      expect(new TextDecoder().decode(await sandbox.readFile('notes/plan.md'))).toBe('# Plan for Marcus\n');
+      const back = await sandbox.readFile('/tmp/deep/very/long/path/'.padEnd(150, 'x') + '/data.bin');
+      expect(Buffer.from(back).equals(Buffer.from(bytes))).toBe(true);
+      await expect(sandbox.readFile('missing.txt')).rejects.toMatchObject({ code: 'not_found' });
+    });
+  });
+
+  it('starts a process with open streams', async () => {
+    await withSandbox({ network: 'none' }, async (sandbox) => {
+      const process = await sandbox.spawn(['sh', '-c', 'while read line; do echo "got $line"; done; echo bye >&2']);
+      let stdout = '';
+      let stderr = '';
+      process.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
+      process.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+      process.stdin.write('one\n');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(stdout).toBe('got one\n');
+      process.stdin.write('two\n');
+      process.stdin.end();
+      expect(await process.exit).toBe(0);
+      expect(stdout).toBe('got one\ngot two\n');
+      expect(stderr).toBe('bye\n');
+    });
+  });
+
+  it('applies the limits, the locked-down settings and no network', async () => {
+    await withSandbox({ network: 'none', limits: { memoryMb: 128 } }, async (sandbox) => {
+      const inspect = await engine!.json<{ HostConfig: Record<string, unknown> }>('GET', `/containers/${sandbox.id}/json`);
+      expect(inspect.HostConfig).toMatchObject({
+        NetworkMode: 'none',
+        Memory: 128 * 1024 * 1024,
+        NanoCpus: 1e9,
+        PidsLimit: 64,
+        CapDrop: ['ALL'],
+        SecurityOpt: ['no-new-privileges:true'],
+      });
+      const ping = await sandbox.exec(['sh', '-c', 'wget -q -T 2 -O- http://example.com >/dev/null 2>&1; echo $?']);
+      expect(ping.stdout.trim()).not.toBe('0');
+    });
+  });
+
+  it('reaches a port inside an egress sandbox through endpoint()', async () => {
+    await withSandbox({ network: 'egress', ports: [8080] }, async (sandbox) => {
+      await sandbox.writeFiles([{ path: '/tmp/www/index.html', content: 'hello from the sandbox' }]);
+      await sandbox.spawn(['httpd', '-f', '-p', '8080', '-h', '/tmp/www']);
+      const url = await sandbox.endpoint(8080);
+      expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      let body = '';
+      for (let attempt = 0; attempt < 40 && !body; attempt++) {
+        body = await fetch(url)
+          .then((response) => response.text())
+          .catch(() => '');
+        if (!body) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(body).toBe('hello from the sandbox');
+    });
+    const network = await engine!.json<{ Options: Record<string, string> }>('GET', `/networks/${NETWORK}`);
+    expect(network.Options['com.docker.network.bridge.enable_icc']).toBe('false');
+  });
+
+  it('removes the container when stopped', async () => {
+    const sandbox = await provider.create({ network: 'none' });
+    await sandbox.stop();
+    const response = await engine!.request('GET', `/containers/${sandbox.id}/json`);
+    expect(response.status).toBe(404);
+  });
+});
+
+describe.skipIf(!hasSandboxImage)(`The sandbox image (${DEFAULT_SANDBOX_IMAGE})`, () => {
+  it('runs as a non-root user, and read-only files are root-owned', async () => {
+    const sandboxes = new DockerSandboxProvider({ ...(socketPath ? { socketPath } : {}), namePrefix: 'otterflo-sandbox-test-' });
+    const sandbox = await sandboxes.create({ image: DEFAULT_SANDBOX_IMAGE, network: 'none' });
+    try {
+      expect((await sandbox.exec(['id', '-un'])).stdout.trim()).toBe('agent');
+      await sandbox.writeFiles([
+        { path: 'mine.txt', content: 'x' },
+        { path: '/etc/otterflo/opencode.json', content: '{}', readOnly: true },
+      ]);
+      const owners = await sandbox.exec(['stat', '-c', '%U %a', '/workspace/mine.txt', '/etc/otterflo/opencode.json']);
+      expect(owners.stdout).toBe('agent 644\nroot 640\n');
+      const change = await sandbox.exec(['sh', '-c', 'echo tampered > /etc/otterflo/opencode.json']);
+      expect(change.exitCode).not.toBe(0);
+      expect((await sandbox.exec(['opencode', '--version'])).stdout).toMatch(/2\.3\.2/);
+    } finally {
+      await sandbox.stop();
+    }
+  });
+});

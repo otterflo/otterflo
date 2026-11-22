@@ -1,0 +1,1298 @@
+//! The storage API against a real Postgres (contracts/storage-api.yaml).
+
+mod common;
+
+use axum::http::{Method, Request, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use common::*;
+use object_store::ObjectStoreExt;
+use otterflo_chunk::{Hash, INLINE_MAX, Layout, ReadChunker, scan};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+#[tokio::test]
+async fn internal_workspaces_and_roots() {
+    let app = TestApp::new().await;
+    let ws = app.workspace_id;
+
+    let again = app
+        .internal(
+            Method::POST,
+            "/internal/v1/workspaces",
+            json!({ "workspaceId": ws, "name": "Northwind" }),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::OK);
+
+    let wrong = app
+        .send(
+            Method::GET,
+            &format!("/internal/v1/workspaces/{ws}/roots"),
+            Some("nope"),
+            None,
+            "",
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.error_code(), "unauthorized");
+
+    let root_id = Uuid::new_v4();
+    let roots = format!("/internal/v1/workspaces/{ws}/roots");
+    let created = app
+        .internal(
+            Method::POST,
+            &roots,
+            json!({ "rootId": root_id, "name": "Marketing" }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let node = created.json();
+    assert_eq!(id(&node["id"]), root_id);
+    assert_eq!(id(&node["rootId"]), root_id);
+    assert_eq!(node["parentId"], Value::Null);
+    assert_eq!(node["path"], "/Marketing");
+    assert_eq!(node["kind"], "folder");
+    assert_eq!(node["updatedBy"]["userId"], "system");
+
+    // Idempotent with the same rootId; a clashing name is refused.
+    let repeat = app
+        .internal(
+            Method::POST,
+            &roots,
+            json!({ "rootId": root_id, "name": "Marketing" }),
+        )
+        .await;
+    assert_eq!(repeat.status, StatusCode::OK);
+    assert_eq!(id(&repeat.json()["id"]), root_id);
+    let clash = app
+        .internal(Method::POST, &roots, json!({ "name": "MARKETING" }))
+        .await;
+    assert_eq!(clash.status, StatusCode::CONFLICT);
+    assert_eq!(clash.error_code(), "name_taken");
+
+    let general = app.root("General").await;
+    let listed = app.internal(Method::GET, &roots, Value::Null).await.json();
+    let names: Vec<&str> = listed["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["General", "Marketing"]);
+
+    let renamed = app
+        .internal(
+            Method::PATCH,
+            &format!("{roots}/{root_id}"),
+            json!({ "name": "Brand" }),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+    assert_eq!(renamed.json()["path"], "/Brand");
+
+    let usage_uri = format!("/internal/v1/workspaces/{ws}/usage");
+    let token = app.token();
+    app.upload(&token, general, "a.txt", Some("text/plain"), b"hello")
+        .await;
+    app.upload(&token, general, "b.bin", None, &random_bytes(1, 100_000))
+        .await;
+    let usage = app
+        .internal(Method::GET, &usage_uri, Value::Null)
+        .await
+        .json();
+    assert_eq!(usage, json!({ "bytes": 100_005, "files": 2 }));
+
+    let archived = app
+        .internal(Method::DELETE, &format!("{roots}/{general}"), Value::Null)
+        .await;
+    assert_eq!(archived.status, StatusCode::NO_CONTENT);
+    let twice = app
+        .internal(Method::DELETE, &format!("{roots}/{general}"), Value::Null)
+        .await;
+    assert_eq!(twice.status, StatusCode::NO_CONTENT);
+    let usage = app
+        .internal(Method::GET, &usage_uri, Value::Null)
+        .await
+        .json();
+    assert_eq!(usage, json!({ "bytes": 0, "files": 0 }));
+    let listed = app.internal(Method::GET, &roots, Value::Null).await.json();
+    assert_eq!(listed["roots"].as_array().unwrap().len(), 1);
+
+    // Re-creating an archived root id conflicts; unknown workspaces are 404.
+    let archived_again = app
+        .internal(
+            Method::POST,
+            &roots,
+            json!({ "rootId": general, "name": "General" }),
+        )
+        .await;
+    assert_eq!(archived_again.status, StatusCode::CONFLICT);
+    let unknown = app
+        .internal(
+            Method::GET,
+            &format!("/internal/v1/workspaces/{}/roots", Uuid::new_v4()),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn tokens_and_permissions() {
+    let app = TestApp::new().await;
+    let marketing = app.root("Marketing").await;
+    let finance = app.root("Finance").await;
+    let full = app.token();
+    let plan = app
+        .upload(&full, marketing, "plan.md", None, b"# Plan")
+        .await;
+    let plan_id = id(&plan["node"]["id"]);
+    let budget = app.upload(&full, finance, "budget.csv", None, b"a,b").await;
+    let budget_id = id(&budget["node"]["id"]);
+
+    let none = app.send(Method::GET, "/v1/tree", None, None, "").await;
+    assert_eq!(none.status, StatusCode::UNAUTHORIZED);
+    let garbage = app.get("/v1/tree", "not-a-jwt").await;
+    assert_eq!(garbage.status, StatusCode::UNAUTHORIZED);
+
+    // Signed by a key the service doesn't know.
+    let stranger = otterflo_storage::dev::DevSigner::generate()
+        .unwrap()
+        .mint(&app.spec())
+        .unwrap();
+    assert_eq!(
+        app.get("/v1/tree", &stranger).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let mut spec = app.spec();
+    spec.issued_at = Some(jsonwebtoken::get_current_timestamp() - 3600);
+    let expired = app.signer.mint(&spec).unwrap();
+    let response = app.get("/v1/tree", &expired).await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    assert!(response.text().contains("expired"));
+
+    let mut spec = app.spec();
+    spec.workspace_id = Uuid::new_v4();
+    let elsewhere = app.signer.mint(&spec).unwrap();
+    assert_eq!(
+        app.get("/v1/tree", &elsewhere).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{plan_id}"), &elsewhere)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Listing only: metadata yes, content no; other roots are invisible.
+    let lister = app.token_for(marketing, &["list"]);
+    let tree = app.get("/v1/tree", &lister).await.json();
+    let paths: Vec<&str> = tree["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["/Marketing", "/Marketing/plan.md"]);
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{plan_id}"), &lister)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let content = app
+        .get(&format!("/v1/nodes/{plan_id}/content"), &lister)
+        .await;
+    assert_eq!(content.status, StatusCode::FORBIDDEN);
+    assert_eq!(content.error_code(), "forbidden");
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{budget_id}"), &lister)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let resolve = app
+        .get("/v1/resolve?path=/Finance/budget.csv", &lister)
+        .await;
+    assert_eq!(resolve.status, StatusCode::NOT_FOUND);
+
+    // Reading without writing.
+    let reader = app.token_for(marketing, &["list", "read"]);
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{plan_id}/content"), &reader)
+            .await
+            .body,
+        "# Plan"
+    );
+    let write = app
+        .send(
+            Method::PUT,
+            &format!("/v1/nodes/{plan_id}/content?baseVersion=1"),
+            Some(&reader),
+            None,
+            "x",
+        )
+        .await;
+    assert_eq!(write.status, StatusCode::FORBIDDEN);
+    let mkdir = app
+        .json(
+            Method::POST,
+            "/v1/nodes",
+            &reader,
+            json!({ "parentId": marketing, "name": "x", "kind": "folder" }),
+        )
+        .await;
+    assert_eq!(mkdir.status, StatusCode::FORBIDDEN);
+    let uploads = app
+        .json(
+            Method::POST,
+            "/v1/uploads",
+            &reader,
+            json!({ "chunks": [] }),
+        )
+        .await;
+    assert_eq!(uploads.status, StatusCode::FORBIDDEN);
+
+    // Agents are recorded with the person they act for.
+    let agent = app.agent_token();
+    let saved = app
+        .send(
+            Method::PUT,
+            &format!("/v1/nodes/{plan_id}/content?baseVersion=1"),
+            Some(&agent),
+            None,
+            "# Plan v2",
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+    let by = &saved.json()["version"]["createdBy"];
+    assert_eq!(by["userId"], "u_dev");
+    assert_eq!(
+        by["agent"],
+        json!({ "id": "claude-code", "name": "Claude Code" })
+    );
+}
+
+#[tokio::test]
+async fn folders_files_and_names() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let folder = app.folder(&token, root, "Q3 plans").await;
+    assert_eq!(folder["path"], "/Marketing/Q3 plans");
+    assert_eq!(folder["version"], Value::Null);
+    assert_eq!(folder["size"], Value::Null);
+    let folder_id = id(&folder["id"]);
+
+    let empty = app
+        .json(
+            Method::POST,
+            "/v1/nodes",
+            &token,
+            json!({ "parentId": folder_id, "name": "notes.md", "kind": "file" }),
+        )
+        .await;
+    assert_eq!(empty.status, StatusCode::CREATED, "{}", empty.text());
+    let empty = empty.json();
+    assert_eq!(empty["version"], 1);
+    assert_eq!(empty["size"], 0);
+    assert_eq!(empty["mediaType"], "text/markdown");
+    assert_eq!(empty["contentHash"], Hash::of(b"").to_hex());
+    assert_eq!(empty["path"], "/Marketing/Q3 plans/notes.md");
+    let versions = app
+        .get(
+            &format!("/v1/nodes/{}/versions", empty["id"].as_str().unwrap()),
+            &token,
+        )
+        .await
+        .json();
+    assert_eq!(versions["versions"].as_array().unwrap().len(), 1);
+
+    // Names are unique per folder, ignoring case and Unicode normalisation.
+    for clash in ["NOTES.md", "Notes.MD"] {
+        let response = app
+            .json(
+                Method::POST,
+                "/v1/nodes",
+                &token,
+                json!({ "parentId": folder_id, "name": clash, "kind": "folder" }),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::CONFLICT, "{clash}");
+        assert_eq!(response.error_code(), "name_taken");
+    }
+    app.folder(&token, folder_id, "Caf\u{e9}").await;
+    let decomposed = app
+        .json(
+            Method::POST,
+            "/v1/nodes",
+            &token,
+            json!({ "parentId": folder_id, "name": "Cafe\u{301}", "kind": "folder" }),
+        )
+        .await;
+    assert_eq!(decomposed.status, StatusCode::CONFLICT);
+    let taken = app
+        .upload_raw(&token, folder_id, "notes.MD", None, b"x")
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    // The same name in another folder is fine.
+    app.folder(&token, root, "notes.md").await;
+
+    for bad in ["", ".", "..", "a/b", "nul\u{0}", &"x".repeat(256)] {
+        let response = app
+            .json(
+                Method::POST,
+                "/v1/nodes",
+                &token,
+                json!({ "parentId": folder_id, "name": bad, "kind": "folder" }),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{bad:?}");
+        assert_eq!(response.error_code(), "invalid");
+    }
+    let into_file = app
+        .json(
+            Method::POST,
+            "/v1/nodes",
+            &token,
+            json!({ "parentId": empty["id"], "name": "x", "kind": "folder" }),
+        )
+        .await;
+    assert_eq!(into_file.status, StatusCode::BAD_REQUEST);
+    let missing_parent = app
+        .json(
+            Method::POST,
+            "/v1/nodes",
+            &token,
+            json!({ "parentId": Uuid::new_v4(), "name": "x", "kind": "folder" }),
+        )
+        .await;
+    assert_eq!(missing_parent.status, StatusCode::NOT_FOUND);
+    let bad_kind = app
+        .json(
+            Method::POST,
+            "/v1/nodes",
+            &token,
+            json!({ "parentId": folder_id, "name": "x", "kind": "link" }),
+        )
+        .await;
+    assert_eq!(bad_kind.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_kind.error_code(), "invalid");
+
+    let resolved = app
+        .get("/v1/resolve?path=/marketing/q3%20PLANS/NOTES.md", &token)
+        .await;
+    assert_eq!(resolved.status, StatusCode::OK, "{}", resolved.text());
+    assert_eq!(resolved.json()["path"], "/Marketing/Q3 plans/notes.md");
+    assert_eq!(
+        app.get("/v1/resolve?path=/Marketing/nope", &token)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get("/v1/resolve?path=Marketing", &token).await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    let bad_id = app.get("/v1/nodes/not-a-uuid", &token).await;
+    assert_eq!(bad_id.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_id.error_code(), "invalid");
+    let unknown_route = app.get("/v1/nope", &token).await;
+    assert_eq!(unknown_route.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown_route.error_code(), "not_found");
+}
+
+#[tokio::test]
+async fn upload_and_read_back() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+
+    let small = b"# Plan\n\nShip it.\n".to_vec();
+    let created = app.upload(&token, root, "plan.md", None, &small).await;
+    assert_eq!(created["node"]["mediaType"], "text/markdown");
+    assert_eq!(created["node"]["size"], small.len());
+    assert_eq!(created["version"]["version"], 1);
+    assert_eq!(created["version"]["contentHash"], Hash::of(&small).to_hex());
+    let small_id = id(&created["node"]["id"]);
+
+    let large = random_bytes(7, 3 * 1024 * 1024 + 12_345);
+    let created = app
+        .upload(
+            &token,
+            root,
+            "deck.bin",
+            Some("application/vnd.otterflo.test"),
+            &large,
+        )
+        .await;
+    assert_eq!(
+        created["node"]["mediaType"],
+        "application/vnd.otterflo.test"
+    );
+    assert_eq!(created["node"]["contentHash"], Hash::of(&large).to_hex());
+    let large_id = id(&created["node"]["id"]);
+
+    // Exactly the bytes, with the contract's headers.
+    let read = app
+        .get(&format!("/v1/nodes/{small_id}/content"), &token)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body, small);
+    assert_eq!(read.header("content-type"), "text/markdown");
+    assert_eq!(read.header("etag"), format!("\"{}\"", Hash::of(&small)));
+    assert_eq!(read.header("x-otterflo-version"), "1");
+    let read = app
+        .get(&format!("/v1/nodes/{large_id}/content"), &token)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body.len(), large.len());
+    assert!(read.body == large, "large content differs");
+    assert_eq!(read.header("content-length"), large.len().to_string());
+
+    // Single ranges, across chunk boundaries too.
+    let expected_chunks = scan(&large[..]).unwrap();
+    let Layout::Chunks(chunks) = &expected_chunks.layout else {
+        panic!("expected chunks")
+    };
+    assert!(chunks.len() >= 2, "test data should span several chunks");
+    let boundary = chunks[0].size as usize;
+    for (header, from, to) in [
+        (
+            format!("bytes={}-{}", boundary - 10, boundary + 9),
+            boundary - 10,
+            boundary + 10,
+        ),
+        ("bytes=0-0".to_string(), 0, 1),
+        ("bytes=-100".to_string(), large.len() - 100, large.len()),
+        (
+            format!("bytes={}-", large.len() - 5),
+            large.len() - 5,
+            large.len(),
+        ),
+    ] {
+        let response = app
+            .request(
+                Request::get(format!("/v1/nodes/{large_id}/content"))
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("range", &header)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::PARTIAL_CONTENT, "{header}");
+        assert!(response.body == large[from..to], "{header}");
+        assert_eq!(
+            response.header("content-range"),
+            format!("bytes {from}-{}/{}", to - 1, large.len())
+        );
+    }
+    let range = |value: &str| {
+        Request::get(format!("/v1/nodes/{small_id}/content"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("range", value)
+            .body(axum::body::Body::empty())
+            .unwrap()
+    };
+    let part = app.request(range("bytes=2-5")).await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.body, small[2..6]);
+    let beyond = app.request(range("bytes=1000-")).await;
+    assert_eq!(beyond.status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        beyond.header("content-range"),
+        format!("bytes */{}", small.len())
+    );
+
+    let cached = app
+        .request(
+            Request::get(format!("/v1/nodes/{small_id}/content"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("if-none-match", format!("\"{}\"", Hash::of(&small)))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(cached.status, StatusCode::NOT_MODIFIED);
+    assert!(cached.body.is_empty());
+
+    // Manifests: inline for small content, chunks with offsets for large.
+    let manifest = app
+        .get(&format!("/v1/nodes/{small_id}/manifest"), &token)
+        .await
+        .json();
+    assert_eq!(manifest["inline"], STANDARD.encode(&small));
+    assert_eq!(manifest["chunks"], json!([]));
+    assert_eq!(manifest["size"], small.len());
+    let manifest = app
+        .get(&format!("/v1/nodes/{large_id}/manifest"), &token)
+        .await
+        .json();
+    assert_eq!(manifest["inline"], Value::Null);
+    let listed = manifest["chunks"].as_array().unwrap();
+    assert_eq!(listed.len(), chunks.len());
+    let mut offset = 0;
+    for (entry, chunk) in listed.iter().zip(chunks) {
+        assert_eq!(entry["hash"], chunk.hash.to_hex());
+        assert_eq!(entry["size"], chunk.size);
+        assert_eq!(entry["offset"], offset);
+        offset += chunk.size;
+        // Stored per workspace at ws/<workspaceId>/chunks/<hash[0..2]>/<hash>.
+        let hex = chunk.hash.to_hex();
+        let key = format!("ws/{}/chunks/{}/{hex}", app.workspace_id, &hex[..2]);
+        let object = app
+            .objects
+            .get(&key.into())
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(object.len() as u64, chunk.size);
+    }
+
+    // A file of exactly the inline threshold is inline; one byte more is chunked.
+    let at_limit = random_bytes(8, INLINE_MAX);
+    let node = app.upload(&token, root, "limit.bin", None, &at_limit).await;
+    let manifest = app
+        .get(
+            &format!(
+                "/v1/nodes/{}/manifest",
+                node["node"]["id"].as_str().unwrap()
+            ),
+            &token,
+        )
+        .await;
+    assert!(manifest.json()["inline"].is_string());
+    let over = random_bytes(9, INLINE_MAX + 1);
+    let node = app.upload(&token, root, "over.bin", None, &over).await;
+    let manifest = app
+        .get(
+            &format!(
+                "/v1/nodes/{}/manifest",
+                node["node"]["id"].as_str().unwrap()
+            ),
+            &token,
+        )
+        .await;
+    assert_eq!(manifest.json()["chunks"].as_array().unwrap().len(), 1);
+    let read = app
+        .get(
+            &format!("/v1/nodes/{}/content", node["node"]["id"].as_str().unwrap()),
+            &token,
+        )
+        .await;
+    assert!(read.body == over);
+
+    // Empty uploads make an empty version 1.
+    let empty = app.upload(&token, root, "empty.txt", None, b"").await;
+    assert_eq!(empty["version"]["size"], 0);
+    let read = app
+        .get(
+            &format!(
+                "/v1/nodes/{}/content",
+                empty["node"]["id"].as_str().unwrap()
+            ),
+            &token,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert!(read.body.is_empty());
+
+    let folder = app.get(&format!("/v1/nodes/{root}/content"), &token).await;
+    assert_eq!(folder.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn saving_conflicts_versions_and_rewind() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let created = app.upload(&token, root, "plan.md", None, b"one").await;
+    let node = id(&created["node"]["id"]);
+    let content = format!("/v1/nodes/{node}/content");
+
+    let put = |base: i64, body: &'static [u8]| {
+        let token = token.clone();
+        let uri = format!("{content}?baseVersion={base}");
+        let app = &app;
+        async move {
+            app.send(Method::PUT, &uri, Some(&token), Some("text/markdown"), body)
+                .await
+        }
+    };
+
+    let saved = put(1, b"two").await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+    assert_eq!(saved.json()["version"]["version"], 2);
+    assert_eq!(saved.json()["node"]["version"], 2);
+
+    // A stale baseVersion: 409 with the current version, and nothing saved.
+    let stale = put(1, b"three").await;
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    let body = stale.json();
+    assert_eq!(body["error"]["code"], "conflict");
+    assert_eq!(body["current"]["version"], 2);
+    assert_eq!(body["current"]["contentHash"], Hash::of(b"two").to_hex());
+    assert_eq!(app.get(&content, &token).await.body, "two");
+
+    // Saving the same bytes again adds no version.
+    let same = put(2, b"two").await;
+    assert_eq!(same.status, StatusCode::OK);
+    assert_eq!(same.json()["version"]["version"], 2);
+
+    let large = random_bytes(3, 2 * 1024 * 1024);
+    let uri = format!("{content}?baseVersion=2");
+    let saved = app
+        .send(Method::PUT, &uri, Some(&token), None, large.clone())
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+    assert_eq!(saved.json()["version"]["version"], 3);
+    // No Content-Type: the media type is guessed from the name.
+    assert_eq!(saved.json()["version"]["mediaType"], "text/markdown");
+
+    let versions = app
+        .get(&format!("/v1/nodes/{node}/versions"), &token)
+        .await
+        .json();
+    let numbers: Vec<i64> = versions["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["version"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers, [3, 2, 1]);
+    assert_eq!(versions["versions"][2]["size"], 3);
+    assert_eq!(versions["versions"][0]["restoredFrom"], Value::Null);
+
+    // Rewind adds a version with the old content.
+    let restored = app
+        .json(
+            Method::POST,
+            &format!("/v1/nodes/{node}/restore"),
+            &token,
+            json!({ "version": 1 }),
+        )
+        .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.text());
+    let restored = restored.json();
+    assert_eq!(restored["version"]["version"], 4);
+    assert_eq!(restored["version"]["restoredFrom"], 1);
+    assert_eq!(restored["node"]["contentHash"], Hash::of(b"one").to_hex());
+    assert_eq!(app.get(&content, &token).await.body, "one");
+    // Old versions stay readable; chunked ones too.
+    assert_eq!(
+        app.get(&format!("{content}?version=2"), &token).await.body,
+        "two"
+    );
+    let old = app.get(&format!("{content}?version=3"), &token).await;
+    assert!(old.body == large);
+    assert_eq!(old.header("x-otterflo-version"), "3");
+    assert!(old.header("cache-control").contains("immutable"));
+    // Rewinding to a chunked version reuses its chunks.
+    let back = app
+        .json(
+            Method::POST,
+            &format!("/v1/nodes/{node}/restore"),
+            &token,
+            json!({ "version": 3 }),
+        )
+        .await;
+    assert_eq!(back.json()["version"]["version"], 5);
+    assert!(app.get(&content, &token).await.body == large);
+
+    let missing = app
+        .json(
+            Method::POST,
+            &format!("/v1/nodes/{node}/restore"),
+            &token,
+            json!({ "version": 99 }),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.get(&format!("{content}?version=99"), &token)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&format!("{content}?version=0"), &token)
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    let no_base = app
+        .send(Method::PUT, &content, Some(&token), None, "x")
+        .await;
+    assert_eq!(no_base.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn rename_move_and_delete() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await;
+    let finance = app.root("Finance").await;
+    let plans = id(&app.folder(&token, marketing, "Plans").await["id"]);
+    let q3 = id(&app.folder(&token, plans, "Q3").await["id"]);
+    let file = app.upload(&token, q3, "plan.md", None, b"x").await;
+    let file_id = id(&file["node"]["id"]);
+    let node_uri = format!("/v1/nodes/{file_id}");
+
+    // Renaming a folder changes the paths below it.
+    let renamed = app
+        .json(
+            Method::PATCH,
+            &format!("/v1/nodes/{plans}"),
+            &token,
+            json!({ "name": "Roadmap" }),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+    assert_eq!(renamed.json()["path"], "/Marketing/Roadmap");
+    assert_eq!(
+        app.get(&node_uri, &token).await.json()["path"],
+        "/Marketing/Roadmap/Q3/plan.md"
+    );
+    // Changing only the case is a rename too.
+    let case = app
+        .json(
+            Method::PATCH,
+            &node_uri,
+            &token,
+            json!({ "name": "Plan.md" }),
+        )
+        .await;
+    assert_eq!(case.json()["name"], "Plan.md");
+
+    let moved = app
+        .json(
+            Method::PATCH,
+            &node_uri,
+            &token,
+            json!({ "parentId": plans }),
+        )
+        .await;
+    assert_eq!(moved.status, StatusCode::OK);
+    assert_eq!(moved.json()["path"], "/Marketing/Roadmap/Plan.md");
+    assert_eq!(id(&moved.json()["parentId"]), plans);
+
+    let cross = app
+        .json(
+            Method::PATCH,
+            &node_uri,
+            &token,
+            json!({ "parentId": finance }),
+        )
+        .await;
+    assert_eq!(cross.status, StatusCode::FORBIDDEN);
+    assert_eq!(cross.error_code(), "cross_root_move");
+    let into_self = app
+        .json(
+            Method::PATCH,
+            &format!("/v1/nodes/{plans}"),
+            &token,
+            json!({ "parentId": q3 }),
+        )
+        .await;
+    assert_eq!(into_self.status, StatusCode::BAD_REQUEST);
+    let into_file = app
+        .json(
+            Method::PATCH,
+            &format!("/v1/nodes/{q3}"),
+            &token,
+            json!({ "parentId": file_id }),
+        )
+        .await;
+    assert_eq!(into_file.status, StatusCode::BAD_REQUEST);
+    let root = app
+        .json(
+            Method::PATCH,
+            &format!("/v1/nodes/{marketing}"),
+            &token,
+            json!({ "name": "Brand" }),
+        )
+        .await;
+    assert_eq!(root.status, StatusCode::FORBIDDEN);
+    let nothing = app.json(Method::PATCH, &node_uri, &token, json!({})).await;
+    assert_eq!(nothing.status, StatusCode::BAD_REQUEST);
+    app.upload(&token, plans, "other.md", None, b"y").await;
+    let clash = app
+        .json(
+            Method::PATCH,
+            &node_uri,
+            &token,
+            json!({ "name": "OTHER.md" }),
+        )
+        .await;
+    assert_eq!(clash.status, StatusCode::CONFLICT);
+    assert_eq!(clash.error_code(), "name_taken");
+
+    // Deleting a folder removes everything in it.
+    let gone = app
+        .send(
+            Method::DELETE,
+            &format!("/v1/nodes/{plans}"),
+            Some(&token),
+            None,
+            "",
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.get(&node_uri, &token).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{q3}"), &token).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get(&format!("{node_uri}/content"), &token).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let again = app
+        .send(
+            Method::DELETE,
+            &format!("/v1/nodes/{plans}"),
+            Some(&token),
+            None,
+            "",
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    let root = app
+        .send(
+            Method::DELETE,
+            &format!("/v1/nodes/{marketing}"),
+            Some(&token),
+            None,
+            "",
+        )
+        .await;
+    assert_eq!(root.status, StatusCode::FORBIDDEN);
+    // The name is free again.
+    app.folder(&token, marketing, "Roadmap").await;
+}
+
+#[tokio::test]
+async fn tree_full_and_since() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await;
+    let a = id(&app.folder(&token, marketing, "A").await["id"]);
+    app.upload(&token, a, "one.txt", None, b"1").await;
+
+    let full = app.get("/v1/tree", &token).await.json();
+    assert_eq!(full["full"], true);
+    assert_eq!(full["removed"], json!([]));
+    let cursor = full["cursor"].as_str().unwrap().to_string();
+    assert_eq!(cursor, "3");
+    let paths: Vec<&str> = full["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        ["/Marketing", "/Marketing/A", "/Marketing/A/one.txt"]
+    );
+
+    // Changes after the cursor: two new nodes, a rename, a delete.
+    let b = id(&app.folder(&token, marketing, "B").await["id"]);
+    let two = app.upload(&token, b, "two.txt", None, b"2").await;
+    app.json(
+        Method::PATCH,
+        &format!("/v1/nodes/{b}"),
+        &token,
+        json!({ "name": "Bee" }),
+    )
+    .await;
+    app.send(
+        Method::DELETE,
+        &format!("/v1/nodes/{a}"),
+        Some(&token),
+        None,
+        "",
+    )
+    .await;
+
+    let delta = app
+        .get(&format!("/v1/tree?since={cursor}"), &token)
+        .await
+        .json();
+    assert_eq!(delta["full"], false);
+    assert_eq!(delta["cursor"], "7");
+    let paths: Vec<&str> = delta["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["/Marketing/Bee", "/Marketing/Bee/two.txt"]);
+    assert_eq!(id(&delta["nodes"][1]["id"]), id(&two["node"]["id"]));
+    let mut removed: Vec<Uuid> = delta["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(id)
+        .collect();
+    removed.sort();
+    let one = full["nodes"][2]["id"].clone();
+    let mut expected = vec![a, id(&one)];
+    expected.sort();
+    assert_eq!(removed, expected);
+
+    let none = app.get("/v1/tree?since=7", &token).await.json();
+    assert_eq!(none["nodes"], json!([]));
+    assert_eq!(none["removed"], json!([]));
+    // A cursor ahead of the journal can't be replayed: the full tree comes back.
+    let ahead = app.get("/v1/tree?since=999", &token).await.json();
+    assert_eq!(ahead["full"], true);
+    assert_eq!(ahead["cursor"], "7");
+    assert_eq!(ahead["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        app.get("/v1/tree?since=abc", &token).await.status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn sync_uploads_and_commit() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let other = app.root("Finance").await;
+
+    // The client chunks locally.
+    let data = random_bytes(11, 5 * 1024 * 1024 + 99);
+    let chunks: Vec<_> = ReadChunker::new(&data[..]).map(|c| c.unwrap()).collect();
+    let content = scan(&data[..]).unwrap();
+    let refs: Vec<Value> = chunks
+        .iter()
+        .map(|c| json!({ "hash": c.hash, "size": c.size() }))
+        .collect();
+
+    let asked = app
+        .json(
+            Method::POST,
+            "/v1/uploads",
+            &token,
+            json!({ "chunks": refs }),
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::OK, "{}", asked.text());
+    assert_eq!(
+        asked.json()["missing"].as_array().unwrap().len(),
+        chunks.len()
+    );
+
+    // Committing before uploading: missing_chunks.
+    let commit = json!({ "parentId": root, "name": "video.bin", "baseVersion": null, "size": data.len(),
+        "contentHash": content.hash, "chunks": refs });
+    let early = app
+        .json(Method::POST, "/v1/commit", &token, commit.clone())
+        .await;
+    assert_eq!(early.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(early.error_code(), "missing_chunks");
+
+    let chunk_uri = |hash: &Hash| format!("/v1/chunks/{hash}");
+    for chunk in &chunks {
+        let put = app
+            .send(
+                Method::PUT,
+                &chunk_uri(&chunk.hash),
+                Some(&token),
+                None,
+                chunk.data.clone(),
+            )
+            .await;
+        assert_eq!(put.status, StatusCode::CREATED, "{}", put.text());
+    }
+    let again = app
+        .send(
+            Method::PUT,
+            &chunk_uri(&chunks[0].hash),
+            Some(&token),
+            None,
+            chunks[0].data.clone(),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::NO_CONTENT);
+    let wrong = app
+        .send(
+            Method::PUT,
+            &chunk_uri(&Hash::of(b"other")),
+            Some(&token),
+            None,
+            "not other",
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong.error_code(), "hash_mismatch");
+    let huge = vec![0u8; 4 * 1024 * 1024 + 1];
+    let too_large = app
+        .send(
+            Method::PUT,
+            &chunk_uri(&Hash::of(&huge)),
+            Some(&token),
+            None,
+            huge,
+        )
+        .await;
+    assert_eq!(too_large.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(too_large.error_code(), "too_large");
+    let bad_hash = app
+        .send(Method::PUT, "/v1/chunks/ABC", Some(&token), None, "x")
+        .await;
+    assert_eq!(bad_hash.status, StatusCode::BAD_REQUEST);
+
+    let asked = app
+        .json(
+            Method::POST,
+            "/v1/uploads",
+            &token,
+            json!({ "chunks": refs }),
+        )
+        .await;
+    assert_eq!(asked.json()["missing"], json!([]));
+
+    let committed = app.json(Method::POST, "/v1/commit", &token, commit).await;
+    assert_eq!(
+        committed.status,
+        StatusCode::CREATED,
+        "{}",
+        committed.text()
+    );
+    let result = committed.json();
+    assert_eq!(result["version"]["version"], 1);
+    assert_eq!(result["node"]["contentHash"], content.hash.to_hex());
+    assert_eq!(result["node"]["mediaType"], "application/octet-stream");
+    let node = id(&result["node"]["id"]);
+    let read = app.get(&format!("/v1/nodes/{node}/content"), &token).await;
+    assert!(read.body == data);
+    let manifest = app
+        .get(&format!("/v1/nodes/{node}/manifest"), &token)
+        .await
+        .json();
+    let listed: Vec<String> = manifest["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["hash"].as_str().unwrap().to_string())
+        .collect();
+    let expected: Vec<String> = chunks.iter().map(|c| c.hash.to_hex()).collect();
+    assert_eq!(listed, expected);
+
+    // Chunks download with an immutable cache policy, to tokens that can read a file using them.
+    let chunk = app.get(&chunk_uri(&chunks[1].hash), &token).await;
+    assert_eq!(chunk.status, StatusCode::OK);
+    assert_eq!(chunk.body, chunks[1].data);
+    assert_eq!(
+        chunk.header("cache-control"),
+        "private, max-age=31536000, immutable"
+    );
+    let outsider = app.token_for(other, &["list", "read", "write"]);
+    assert_eq!(
+        app.get(&chunk_uri(&chunks[1].hash), &outsider).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let insider = app.token_for(root, &["list", "read"]);
+    assert_eq!(
+        app.get(&chunk_uri(&chunks[1].hash), &insider).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.get(&chunk_uri(&Hash::of(b"nope")), &token).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A new version of an existing file, inline this time.
+    let inline = json!({ "nodeId": node, "baseVersion": 1, "size": 5, "inline": STANDARD.encode(b"hello"),
+        "mediaType": "text/plain" });
+    let saved = app
+        .json(Method::POST, "/v1/commit", &token, inline.clone())
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+    assert_eq!(saved.json()["version"]["version"], 2);
+    assert_eq!(saved.json()["version"]["mediaType"], "text/plain");
+    let stale = app.json(Method::POST, "/v1/commit", &token, inline).await;
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    assert_eq!(stale.json()["current"]["version"], 2);
+
+    let bad_hash = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &token,
+            json!({ "nodeId": node, "baseVersion": 2, "size": 2,
+            "inline": STANDARD.encode(b"hi"), "contentHash": Hash::of(b"ho") }),
+        )
+        .await;
+    assert_eq!(bad_hash.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_hash.error_code(), "hash_mismatch");
+    let wrong_size = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &token,
+            json!({ "nodeId": node, "baseVersion": 2, "size": 3,
+            "inline": STANDARD.encode(b"hi") }),
+        )
+        .await;
+    assert_eq!(wrong_size.status, StatusCode::BAD_REQUEST);
+    let small_chunks = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &token,
+            json!({ "nodeId": node, "baseVersion": 2, "size": 10,
+            "chunks": [{ "hash": Hash::of(b"0123456789"), "size": 10 }] }),
+        )
+        .await;
+    assert_eq!(small_chunks.status, StatusCode::BAD_REQUEST);
+    let both = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &token,
+            json!({ "parentId": root, "nodeId": node, "size": 0 }),
+        )
+        .await;
+    assert_eq!(both.status, StatusCode::BAD_REQUEST);
+    let empty = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &token,
+            json!({ "parentId": root, "name": "empty.txt", "size": 0 }),
+        )
+        .await;
+    assert_eq!(empty.status, StatusCode::CREATED, "{}", empty.text());
+    assert_eq!(empty.json()["node"]["mediaType"], "text/plain");
+}
+
+#[tokio::test]
+async fn every_change_is_one_gap_free_event() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let folder = id(&app.folder(&token, root, "Docs").await["id"]);
+    let file = app.upload(&token, folder, "a.md", None, b"a").await;
+    let file_id = id(&file["node"]["id"]);
+
+    // Failed writes take no sequence number.
+    assert_eq!(
+        app.upload_raw(&token, folder, "A.md", None, b"x")
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    let stale = app
+        .send(
+            Method::PUT,
+            &format!("/v1/nodes/{file_id}/content?baseVersion=9"),
+            Some(&token),
+            None,
+            "x",
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    // No-ops neither.
+    app.json(
+        Method::PATCH,
+        &format!("/v1/nodes/{file_id}"),
+        &token,
+        json!({ "name": "a.md" }),
+    )
+    .await;
+
+    app.send(
+        Method::PUT,
+        &format!("/v1/nodes/{file_id}/content?baseVersion=1"),
+        Some(&token),
+        None,
+        "b",
+    )
+    .await;
+    app.json(
+        Method::PATCH,
+        &format!("/v1/nodes/{file_id}"),
+        &token,
+        json!({ "name": "b.md" }),
+    )
+    .await;
+    app.json(
+        Method::PATCH,
+        &format!("/v1/nodes/{file_id}"),
+        &token,
+        json!({ "parentId": root }),
+    )
+    .await;
+    app.json(
+        Method::POST,
+        &format!("/v1/nodes/{file_id}/restore"),
+        &token,
+        json!({ "version": 1 }),
+    )
+    .await;
+    app.send(
+        Method::DELETE,
+        &format!("/v1/nodes/{folder}"),
+        Some(&token),
+        None,
+        "",
+    )
+    .await;
+    app.send(
+        Method::DELETE,
+        &format!("/v1/nodes/{file_id}"),
+        Some(&token),
+        None,
+        "",
+    )
+    .await;
+
+    let journal = app.journal().await;
+    let kinds: Vec<&str> = journal.iter().map(|(_, kind)| kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "create", "create", "create", "update", "rename", "move", "restore", "delete", "delete"
+        ]
+    );
+    let seqs: Vec<i64> = journal.iter().map(|(seq, _)| *seq).collect();
+    assert_eq!(seqs, (1..=9).collect::<Vec<_>>());
+
+    /// node_kind, version, size, media_type, path
+    type Row = (String, Option<i32>, Option<i64>, Option<String>, String);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT node_kind, version, size, media_type, path FROM storage.changes WHERE workspace_id = $1 ORDER BY seq",
+    )
+    .bind(app.workspace_id)
+    .fetch_all(&app.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows[1],
+        ("folder".into(), None, None, None, "/Marketing/Docs".into())
+    );
+    assert_eq!(
+        rows[3],
+        (
+            "file".into(),
+            Some(2),
+            Some(1),
+            Some("text/markdown".into()),
+            "/Marketing/Docs/a.md".into()
+        )
+    );
+    assert_eq!(rows[5].4, "/Marketing/b.md");
+    assert_eq!(rows[6].1, Some(3));
+}

@@ -1,0 +1,82 @@
+import { Global, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule as BetterAuthModule } from '@thallesp/nestjs-better-auth';
+import pg from 'pg';
+import { ENV } from '../config/config.module.js';
+import type { Env } from '../config/env.js';
+import { MailModule } from '../mail/mail.module.js';
+import { MailService } from '../mail/mail.service.js';
+import { ApiKeyAuthService } from './api-key-auth.service.js';
+import { ApiKeyUsageService } from './api-key-usage.service.js';
+import { AuthGuard } from './auth.guard.js';
+import { type Auth, createAuth } from './auth.options.js';
+import { AUTH, AUTH_PG_POOL } from './auth.tokens.js';
+import { MemberActivityService } from './member-activity.service.js';
+import { RunTokensService } from './run-tokens.service.js';
+import { Account } from './entities/account.entity.js';
+import { Session } from './entities/session.entity.js';
+import { User } from './entities/user.entity.js';
+import { Verification } from './entities/verification.entity.js';
+
+/**
+ * The Better Auth instance (AUTH), its Postgres pool, and the global AuthGuard, which also notes
+ * members' activity and API keys' use. Better Auth's routes are mounted at /api/auth by
+ * AuthRoutesModule.
+ */
+@Global()
+@Module({
+  imports: [MailModule, TypeOrmModule.forFeature([User, Session, Account, Verification])],
+  providers: [
+    {
+      provide: AUTH_PG_POOL,
+      inject: [ENV],
+      useFactory: (env: Env) => new pg.Pool({ connectionString: env.DATABASE_URL, max: 10 }),
+    },
+    {
+      provide: AUTH,
+      inject: [ENV, AUTH_PG_POOL, MailService],
+      useFactory: (env: Env, pool: pg.Pool, mailer: MailService): Auth => {
+        const logger = new Logger('BetterAuth');
+        return createAuth({
+          env,
+          pool,
+          mailer,
+          onBackgroundError: (error) => logger.error(`Background task failed: ${String(error)}`),
+        });
+      },
+    },
+    RunTokensService,
+    ApiKeyAuthService,
+    MemberActivityService,
+    ApiKeyUsageService,
+    { provide: APP_GUARD, useClass: AuthGuard },
+  ],
+  exports: [AUTH, AUTH_PG_POOL, ApiKeyAuthService, RunTokensService, MemberActivityService, ApiKeyUsageService, TypeOrmModule],
+})
+export class AuthModule implements OnApplicationShutdown {
+  constructor(@Inject(AUTH_PG_POOL) private readonly pool: pg.Pool) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.pool.end();
+  }
+}
+
+/**
+ * Serves Better Auth at /api/auth and parses request bodies for every other route
+ * (Better Auth reads its own). CORS is set up in configureApp().
+ */
+export const AuthRoutesModule = BetterAuthModule.forRootAsync({
+  isGlobal: false,
+  disableGlobalAuthGuard: true,
+  inject: [AUTH],
+  useFactory: (auth: Auth) => ({
+    auth,
+    disableTrustedOriginsCors: true,
+    // MCP write_file sends whole files as JSON, so allow more than the usual 100 KB.
+    bodyParser: {
+      json: { limit: '10mb' },
+      urlencoded: { limit: '1mb', extended: true },
+    },
+  }),
+});

@@ -1,0 +1,114 @@
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryColumn,
+  type Relation,
+} from 'typeorm';
+import { User } from '../../auth/entities/user.entity.js';
+import { Run } from '../../runs/entities/run.entity.js';
+import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+
+export const APPROVAL_STATUSES = ['pending', 'allowed', 'denied', 'canceled', 'expired'] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+
+export const APPROVAL_DECISIONS = ['allow_once', 'always_allow', 'deny'] as const;
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+
+/**
+ * Who waits for the answer: the agent worker (the run waits, as long as it takes), or the MCP
+ * server, which holds the agent's tool call until `expiresAt`.
+ */
+export const APPROVAL_SOURCES = ['worker', 'mcp'] as const;
+export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
+
+const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
+
+/**
+ * A tool call waiting for the person a run acts for (contracts/agent-runs.md, "Approvals").
+ * The agent worker, or the MCP server for a call it holds, picks the id and sends it in
+ * `approval.requested`; the API stores it. `canceled` means the run ended before anyone
+ * answered, and `expired` that nobody answered a held call in time.
+ */
+@Entity({ name: 'approvals' })
+@Index(['workspaceId', 'requestedFor', 'status', 'createdAt'])
+@Check(`"status" IN (${list(APPROVAL_STATUSES)})`)
+@Check(`"decision" IS NULL OR "decision" IN (${list(APPROVAL_DECISIONS)})`)
+@Check(`"source" IN (${list(APPROVAL_SOURCES)})`)
+export class Approval {
+  @PrimaryColumn({ type: 'uuid' })
+  id: string;
+
+  /** The tool's name, as the agent sees it: `write_file`. */
+  @Column({ type: 'text' })
+  tool: string;
+
+  /** Short and plain: "Save plan.md". */
+  @Column({ type: 'text' })
+  title: string;
+
+  /** One plain sentence. */
+  @Column({ type: 'text' })
+  details: string;
+
+  /** The tool's input, with secrets removed. */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  input: Record<string, unknown>;
+
+  @Column({ type: 'text', default: 'pending' })
+  status: ApprovalStatus;
+
+  @Column({ type: 'text', nullable: true })
+  decision: ApprovalDecision | null;
+
+  /** What the person said with the decision; a denial's reason goes back to the agent. */
+  @Column({ type: 'text', nullable: true })
+  message: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  decidedAt: Date | null;
+
+  @Column({ type: 'text', default: 'worker' })
+  source: ApprovalSource;
+
+  /** For a call the MCP server holds: when it stops waiting and answers the agent with an error. */
+  @Column({ type: 'timestamptz', nullable: true })
+  expiresAt: Date | null;
+
+  /** When the call an allowed approval let through ran. An approval lets one call through. */
+  @Column({ type: 'timestamptz', nullable: true })
+  usedAt: Date | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+
+  @Index()
+  @Column({ type: 'uuid' })
+  runId: string;
+  @ManyToOne(() => Run, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'run_id' })
+  run?: Relation<Run>;
+
+  @Column({ type: 'uuid' })
+  workspaceId: string;
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'workspace_id' })
+  workspace?: Relation<Workspace>;
+
+  /** The person the run acts for. Only they can decide. */
+  @Column({ type: 'uuid' })
+  requestedFor: string;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'requested_for' })
+  requester?: Relation<User>;
+
+  @Column({ type: 'uuid', nullable: true })
+  decidedBy: string | null;
+  @ManyToOne(() => User, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'decided_by' })
+  decider?: Relation<User>;
+}

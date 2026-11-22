@@ -1,0 +1,163 @@
+//! Starting and stopping the service.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::header::{
+    ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
+    IF_RANGE, RANGE,
+};
+use axum::http::{HeaderName, HeaderValue, Method};
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+use crate::auth::TokenVerifier;
+use crate::config::{Config, KeyConfig};
+use crate::{AppState, db, feed, objects, relay, router};
+
+/// How long open requests get to finish after a shutdown signal.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+
+pub async fn run(config: Config) -> anyhow::Result<()> {
+    let pool = connect(&config).await?;
+    db::migrate(&pool).await?;
+    tracing::info!("database ready");
+
+    let objects = objects::from_config(&config.s3)?;
+    let tokens = match &config.keys {
+        // The key set is fetched on first use, so the service starts without the product API.
+        KeyConfig::Url(url) => {
+            TokenVerifier::remote(url, &config.token_issuer, &config.token_audience)?
+        }
+        KeyConfig::DevJwks(json) => {
+            tracing::warn!(
+                "DEV_JWKS_JSON is set: access tokens are checked against that key set instead of JWKS_URL. \
+                 Development only."
+            );
+            TokenVerifier::fixed(json, &config.token_issuer, &config.token_audience)?
+        }
+    };
+    let state = AppState::new(
+        pool.clone(),
+        objects,
+        tokens,
+        config.service_token.as_str(),
+        config.redis_url.is_some(),
+    );
+
+    let relay_wake = Arc::new(Notify::new());
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(feed::listen(
+        pool.clone(),
+        state.hub.clone(),
+        config.redis_url.as_ref().map(|_| relay_wake.clone()),
+        state.shutdown.clone(),
+    ));
+    match &config.redis_url {
+        Some(url) => {
+            tasks.spawn(relay::run(
+                pool.clone(),
+                url.clone(),
+                relay::STREAM_KEY.to_string(),
+                relay_wake,
+                state.shutdown.clone(),
+            ));
+        }
+        None => {
+            tracing::warn!("REDIS_URL is not set: change events are not added to the Redis Stream")
+        }
+    }
+
+    let app = with_cors(router(state.clone()), &config.cors_origins)?;
+    let listener = TcpListener::bind(("0.0.0.0", config.port)).await?;
+    tracing::info!(port = config.port, "storage service listening");
+
+    let shutdown = state.shutdown.clone();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        wait_for_signal().await;
+        tracing::info!("shutting down");
+        shutdown.cancel();
+    });
+    let grace = state.shutdown.clone();
+    tokio::select! {
+        result = std::future::IntoFuture::into_future(server) => result?,
+        _ = async move {
+            grace.cancelled().await;
+            tokio::time::sleep(SHUTDOWN_GRACE).await;
+        } => tracing::warn!("requests still open after the grace period; stopping anyway"),
+    }
+    tasks.shutdown().await;
+    pool.close().await;
+    Ok(())
+}
+
+/// Connects to Postgres, waiting for it to come up.
+async fn connect(config: &Config) -> anyhow::Result<sqlx::PgPool> {
+    let options = db::connect_options(&config.database_url)?;
+    loop {
+        match db::connect(options.clone(), 20).await {
+            Ok(pool) => return Ok(pool),
+            Err(err) => {
+                tracing::warn!(error = %err, "waiting for Postgres");
+                tokio::select! {
+                    _ = wait_for_signal() => anyhow::bail!("stopped while waiting for Postgres"),
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                }
+            }
+        }
+    }
+}
+
+/// CORS for the web app's origins (`CORS_ORIGINS`). Tokens travel in headers, not cookies.
+pub fn with_cors(router: Router, origins: &[String]) -> anyhow::Result<Router> {
+    if origins.is_empty() {
+        return Ok(router);
+    }
+    let origins = origins
+        .iter()
+        .map(|origin| HeaderValue::from_str(origin))
+        .collect::<Result<Vec<_>, _>>()?;
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([AUTHORIZATION, CONTENT_TYPE, RANGE, IF_NONE_MATCH, IF_RANGE])
+        .expose_headers([
+            ETAG,
+            CONTENT_RANGE,
+            CONTENT_LENGTH,
+            ACCEPT_RANGES,
+            HeaderName::from_static("x-otterflo-version"),
+        ])
+        .max_age(Duration::from_secs(3600));
+    Ok(router.layer(cors))
+}
+
+async fn wait_for_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+}

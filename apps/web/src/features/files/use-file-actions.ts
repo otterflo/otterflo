@@ -1,0 +1,257 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { toast } from "@otterflo/ui/components/sonner";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { mediaTypeFromName } from "@/lib/files/media-types";
+import { isApiError } from "@/lib/http/errors";
+import { ConflictError } from "@/lib/storage/client";
+import type { CommitResult, StorageNode } from "@/lib/storage/types";
+import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
+import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
+import { filesStore } from "./files-store";
+import { checkCreate, checkMove, checkRename, nodeDelta, removedDelta, uploadNames } from "./tree-ops";
+
+/** Readable messages for the storage service's errors. */
+function storageMessage(error: unknown): string {
+  if (isApiError(error, "cross_root_move")) return "Moving between team folders isn't available yet.";
+  if (isApiError(error, "name_taken")) return "Something with that name is already there.";
+  if (isApiError(error, "forbidden")) return "You can read this folder, not change it.";
+  if (isApiError(error, "too_large")) return "That file is too large.";
+  return error instanceof Error ? error.message : "Something went wrong. Try again.";
+}
+
+export interface SaveOutcome {
+  result?: CommitResult;
+  /** Someone saved first; the save didn't happen. */
+  conflict?: ConflictError;
+}
+
+/**
+ * Everything the files screen changes: create, rename, move, delete, upload, save and rewind.
+ * Each write shows in the status bar while it runs, updates the tree as soon as the storage
+ * service answers, and explains failures in a toast.
+ */
+export function useFileActions() {
+  const session = useWorkspaceStorage();
+  const { workspace } = useActiveWorkspace();
+  const { syncActivity } = useWorkspaceRuntime();
+  const queryClient = useQueryClient();
+
+  return useMemo(() => {
+    const store = filesStore(workspace.id);
+    const tree = () => session?.tree.getState();
+
+    function applyNode(node: StorageNode) {
+      const state = tree();
+      if (!session || !state) return;
+      const delta = nodeDelta(state, node);
+      if (delta) session.tree.load(delta);
+    }
+
+    function reveal(nodeId: string): string[] {
+      const state = tree();
+      return state ? ancestorsOf(state, nodeId).map((ancestor) => ancestor.id) : [];
+    }
+
+    /** Opens a file in the editor and shows it in the tree. */
+    function open(nodeId: string, options: { background?: boolean } = {}) {
+      store.openFile(nodeId, { ...options, reveal: reveal(nodeId) });
+    }
+
+    async function create(parentId: string, name: string, kind: "file" | "folder"): Promise<StorageNode | null> {
+      const state = tree();
+      if (!session || !state) return null;
+      const problem = checkCreate(state, parentId, name);
+      if (problem) {
+        toast.error(problem);
+        return null;
+      }
+      try {
+        const node = await syncActivity.track({ kind: "create", label: name, parentId }, () =>
+          session.storage.createNode({
+            parentId,
+            name,
+            kind,
+            mediaType: kind === "file" ? mediaTypeFromName(name) : undefined,
+          }),
+        );
+        applyNode(node);
+        if (kind === "file") {
+          store.setMode(node.id, "edit");
+          open(node.id);
+        } else {
+          store.expand([parentId, node.id]);
+          store.select(node.id);
+        }
+        return node;
+      } catch (error) {
+        toast.error(`Couldn't create “${name}”`, { description: storageMessage(error) });
+        return null;
+      }
+    }
+
+    async function rename(nodeId: string, name: string): Promise<boolean> {
+      const state = tree();
+      if (!session || !state) return false;
+      const problem = checkRename(state, nodeId, name);
+      if (problem === "unchanged") return true;
+      if (problem) {
+        toast.error(problem);
+        return false;
+      }
+      try {
+        const node = await syncActivity.track({ kind: "rename", label: name, nodeId }, () =>
+          session.storage.updateNode(nodeId, { name }),
+        );
+        applyNode(node);
+        return true;
+      } catch (error) {
+        toast.error(`Couldn't rename to “${name}”`, { description: storageMessage(error) });
+        return false;
+      }
+    }
+
+    async function move(nodeId: string, targetId: string): Promise<boolean> {
+      const state = tree();
+      if (!session || !state) return false;
+      const problem = checkMove(state, nodeId, targetId);
+      if (problem === "unchanged") return true;
+      if (problem) {
+        toast.error(problem);
+        return false;
+      }
+      const name = getNode(state, nodeId)?.name ?? "file";
+      try {
+        const node = await syncActivity.track({ kind: "move", label: name, nodeId }, () =>
+          session.storage.updateNode(nodeId, { parentId: targetId }),
+        );
+        applyNode(node);
+        store.expand([targetId]);
+        return true;
+      } catch (error) {
+        toast.error(`Couldn't move “${name}”`, { description: storageMessage(error) });
+        return false;
+      }
+    }
+
+    async function remove(nodeId: string): Promise<boolean> {
+      const state = tree();
+      if (!session || !state) return false;
+      const name = getNode(state, nodeId)?.name ?? "file";
+      try {
+        await syncActivity.track({ kind: "delete", label: name, nodeId }, () => session.storage.deleteNode(nodeId));
+        const latest = tree();
+        const delta = latest ? removedDelta(latest, nodeId) : null;
+        if (delta) session.tree.load(delta);
+        return true;
+      } catch (error) {
+        toast.error(`Couldn't delete “${name}”`, { description: storageMessage(error) });
+        return false;
+      }
+    }
+
+    /** Uploads files into a folder. Names that are taken get " 2", " 3"… */
+    async function upload(parentId: string, files: readonly File[]): Promise<StorageNode[]> {
+      const state = tree();
+      if (!session || !state || files.length === 0) return [];
+      const names = uploadNames(
+        state,
+        parentId,
+        files.map((file) => file.name),
+      );
+      store.expand([parentId]);
+      const created: StorageNode[] = [];
+      // A few at a time, so big batches don't flood the connection.
+      const queue = files.map((file, index) => ({ file, name: names[index]! }));
+      const worker = async () => {
+        for (let item = queue.shift(); item; item = queue.shift()) {
+          const { file, name } = item;
+          try {
+            const result = await syncActivity.track({ kind: "upload", label: name, parentId }, () =>
+              session.storage.createFile({
+                parentId,
+                name,
+                body: file,
+                mediaType: file.type || mediaTypeFromName(name),
+              }),
+            );
+            applyNode(result.node);
+            created.push(result.node);
+          } catch (error) {
+            toast.error(`Couldn't upload “${name}”`, { description: storageMessage(error) });
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      if (created.length === 1) store.select(created[0]!.id);
+      return created;
+    }
+
+    /** Saves text. A save after someone else's comes back as a conflict, not an error. */
+    async function save(nodeId: string, text: string, baseVersion: number, mediaType?: string | null): Promise<SaveOutcome> {
+      const state = tree();
+      if (!session || !state) return {};
+      const node = getNode(state, nodeId);
+      const name = node?.name ?? "file";
+      try {
+        const result = await syncActivity.track({ kind: "save", label: name, nodeId }, () =>
+          session.storage.saveContent(nodeId, text, {
+            baseVersion,
+            mediaType: mediaType || node?.mediaType || mediaTypeFromName(name),
+          }),
+        );
+        applyNode(result.node);
+        syncActivity.dismissFailed();
+        return { result };
+      } catch (error) {
+        if (error instanceof ConflictError) return { conflict: error };
+        toast.error(`Couldn't save “${name}”`, { description: storageMessage(error) });
+        return {};
+      }
+    }
+
+    /** Rewinds a file to an earlier version (adds a version with the old content). */
+    async function restore(nodeId: string, version: number): Promise<boolean> {
+      const state = tree();
+      if (!session || !state) return false;
+      const name = getNode(state, nodeId)?.name ?? "file";
+      try {
+        const result = await syncActivity.track({ kind: "rewind", label: name, nodeId }, () =>
+          session.storage.restore(nodeId, version),
+        );
+        applyNode(result.node);
+        store.view(nodeId, null);
+        store.setDraft(nodeId, null);
+        void queryClient.invalidateQueries({ queryKey: ["files", workspace.id, nodeId, "versions"] });
+        return true;
+      } catch (error) {
+        toast.error(`Couldn't rewind “${name}”`, { description: storageMessage(error) });
+        return false;
+      }
+    }
+
+    /** Saves a copy to the computer. */
+    async function download(nodeId: string, version?: number) {
+      const state = tree();
+      if (!session || !state) return;
+      const node = getNode(state, nodeId);
+      if (!node || node.kind !== "file") return;
+      try {
+        const { blob } = await session.storage.getContent(nodeId, { version });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = node.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      } catch (error) {
+        toast.error(`Couldn't download “${node.name}”`, { description: storageMessage(error) });
+      }
+    }
+
+    return { open, create, rename, move, remove, upload, save, restore, download };
+  }, [session, workspace.id, syncActivity, queryClient]);
+}
+
+export type FileActions = ReturnType<typeof useFileActions>;

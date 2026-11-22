@@ -1,0 +1,151 @@
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  type Relation,
+  UpdateDateColumn,
+} from 'typeorm';
+import { User } from '../../auth/entities/user.entity.js';
+import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { Chat } from '../../chats/entities/chat.entity.js';
+import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import {
+  type PersonRef,
+  RUN_KINDS,
+  RUN_MODES,
+  RUN_STATUSES,
+  type RunAgent,
+  type RunBudget,
+  type RunKind,
+  type RunMode,
+  type RunModel,
+  type RunSandbox,
+  type RunStatus,
+  type RunUsage,
+} from '../run-types.js';
+
+const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
+
+/**
+ * One agent working for one person, on a chat message or a task (contracts/agent-runs.md).
+ * The agent worker drives it; the API records it from the worker's events.
+ */
+@Entity({ name: 'runs' })
+@Index(['workspaceId', 'createdAt'])
+@Index(['chatId', 'createdAt'])
+@Index(['workspaceId', 'taskId'])
+@Check(`"kind" IN (${list(RUN_KINDS)})`)
+@Check(`"status" IN (${list(RUN_STATUSES)})`)
+@Check(`"mode" IN (${list(RUN_MODES)})`)
+export class Run {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ type: 'text' })
+  kind: RunKind;
+
+  /** The readable task ID (`MKT-12`) for task runs. Tasks live in files, so there is no foreign key. */
+  @Column({ type: 'text', nullable: true })
+  taskId: string | null;
+
+  @Column({ type: 'jsonb' })
+  agent: RunAgent;
+
+  @Column({ type: 'jsonb' })
+  model: RunModel;
+
+  @Column({ type: 'text', default: 'queued' })
+  status: RunStatus;
+
+  @Column({ type: 'jsonb' })
+  budget: RunBudget;
+
+  /** Ask before changes, Accept edits or Full access, on top of the workspace's tool rules. */
+  @Column({ type: 'text', default: 'ask_before_changes' })
+  mode: RunMode;
+
+  // Written as Postgres prints it (keys sorted), so migration:generate sees no change.
+  @Column({ type: 'jsonb', default: () => `'{"costCents": 0, "inputTokens": 0, "outputTokens": 0}'` })
+  usage: RunUsage;
+
+  /** Null for the built-in agent, which needs no sandbox. */
+  @Column({ type: 'jsonb', nullable: true })
+  sandbox: RunSandbox | null;
+
+  /** What to do, in plain words: the chat message, or the task as the tasks backend wrote it. */
+  @Column({ type: 'text' })
+  instruction: string;
+
+  /** Set when the run ends. */
+  @Column({ type: 'text', nullable: true })
+  summary: string | null;
+
+  /** Set when the run failed. */
+  @Column({ type: 'text', nullable: true })
+  error: string | null;
+
+  /** Workspace paths the agent changed. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  changedFiles: string[];
+
+  /** Workspace paths someone else saved during the run, so the agent's version was not saved. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  conflicts: string[];
+
+  /** The person who asked the run to stop. */
+  @Column({ type: 'jsonb', nullable: true })
+  stoppedBy: PersonRef | null;
+
+  /** The last event number (`seq`) stored for this run. */
+  @Column({ type: 'integer', default: 0 })
+  lastSeq: number;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  startedAt: Date | null;
+
+  /** When the run's last event (`run.finished` or `run.failed`) was stored. */
+  @Column({ type: 'timestamptz', nullable: true })
+  finishedAt: Date | null;
+
+  /** When the run-ended listeners were called; null until they have been. */
+  @Column({ type: 'timestamptz', nullable: true })
+  endedHookAt: Date | null;
+
+  @UpdateDateColumn({ type: 'timestamptz' })
+  updatedAt: Date;
+
+  @Column({ type: 'uuid' })
+  workspaceId: string;
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'workspace_id' })
+  workspace?: Relation<Workspace>;
+
+  @Column({ type: 'uuid', nullable: true })
+  chatId: string | null;
+  @ManyToOne(() => Chat, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'chat_id' })
+  chat?: Relation<Chat>;
+
+  /** The chat message that started the run. */
+  @Column({ type: 'uuid', nullable: true })
+  messageId: string | null;
+  @ManyToOne(() => ChatMessage, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'message_id' })
+  message?: Relation<ChatMessage>;
+
+  /** The person the run acts for. Their access is the ceiling for the agent's. */
+  @Index()
+  @Column({ type: 'uuid' })
+  startedBy: string;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'started_by' })
+  starter?: Relation<User>;
+}

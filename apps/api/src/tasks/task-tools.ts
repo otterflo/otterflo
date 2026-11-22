@@ -1,0 +1,311 @@
+import { Injectable } from '@nestjs/common';
+import type { Actor } from '../auth/actor.js';
+import { AppError } from '../common/errors.js';
+import { isUuid } from '../common/ids.js';
+import { ToolError } from '../mcp/paths.js';
+import { describeAuthor } from '../mcp/workspace-files.js';
+import type { ProjectDto } from '../projects/projects.dto.js';
+import { ProjectsService } from '../projects/projects.service.js';
+import type { ActingAgent } from '../tokens/access-token.js';
+import { TaskAccessService, type TeamRef } from './task-access.service.js';
+import type { TaskPriority, TaskStatus } from './task-file.js';
+import type { ActivityItemDto, RefDto, TaskDto, TaskSummaryDto } from './tasks.dto.js';
+import { TasksService } from './tasks.service.js';
+
+/** Activity items get_task shows. */
+const RECENT_ACTIVITY = 10;
+const DEFAULT_LIST_LIMIT = 50;
+
+export interface ListTasksInput {
+  team?: string;
+  project?: string;
+  status?: TaskStatus[];
+  assignee?: string;
+  query?: string;
+  limit?: number;
+}
+
+export interface CreateTaskInput {
+  team: string;
+  project?: string;
+  title: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  assignee?: string | null;
+  labels?: string[];
+  due?: string | null;
+}
+
+export interface UpdateTaskInput {
+  id: string;
+  status?: TaskStatus;
+  assignee?: string | null;
+  priority?: TaskPriority;
+  title?: string;
+  description?: string;
+  labels?: string[];
+  due?: string | null;
+  comment?: string;
+  baseVersion?: number;
+}
+
+const ref = (value: RefDto | null) => (value ? { id: `${value.type}:${value.id}`, name: value.name } : null);
+
+const who = (by: { name: string; agent: { id: string; name: string } | null } | null) =>
+  by ? describeAuthor({ userId: '', name: by.name, agent: by.agent }) : null;
+
+const RUN_STATUS_TEXT: Record<string, string> = {
+  queued: 'waiting to start',
+  running: 'working',
+  waiting_approval: 'waiting for an approval',
+  finished: 'finished',
+  failed: 'failed',
+  stopped: 'stopped',
+};
+
+function describeActivity(item: ActivityItemDto): string {
+  if (item.type === 'comment') return item.comment!.content;
+  if (item.type === 'run') {
+    const run = item.run!;
+    const changed = run.changedFiles.length ? ` Changed: ${run.changedFiles.join(', ')}.` : '';
+    const outcome = run.status === 'failed' ? (run.error ?? '') : (run.summary ?? '');
+    return `Agent run, ${RUN_STATUS_TEXT[run.status] ?? run.status}.${outcome ? ` ${outcome}` : ''}${changed}`;
+  }
+  if (item.restoredFrom) return `Rewound to version ${item.restoredFrom}.`;
+  if (!item.changes) return `Saved version ${item.version}.`;
+  if (!item.changes.length) return 'Created the task.';
+  return item.changes
+    .map((change) => {
+      if (change.field === 'description') return 'description changed';
+      const show = (value: unknown) =>
+        value === null || value === undefined ? 'none' : typeof value === 'object' && 'name' in value ? String(value.name) : JSON.stringify(value);
+      return `${change.field}: ${show(change.from)} → ${show(change.to)}`;
+    })
+    .join('; ');
+}
+
+/**
+ * The task tools for one MCP session: one person, one agent, one workspace. Teams and projects
+ * can be named the way an agent sees them in paths (Marketing, Spring launch) or by key (MKT).
+ * Problems come back as ToolErrors the agent can act on.
+ */
+export class TaskTools {
+  private teamsCache: Promise<TeamRef[]> | null = null;
+
+  constructor(
+    private readonly tasks: TasksService,
+    private readonly projects: ProjectsService,
+    private readonly access: TaskAccessService,
+    private readonly actor: Actor,
+    readonly agent: ActingAgent,
+    readonly workspaceId: string,
+  ) {}
+
+  private get acting() {
+    return { actor: this.actor, agent: this.agent };
+  }
+
+  async list(input: ListTasksInput) {
+    return this.explain(async () => {
+      const team = input.team ? await this.team(input.team) : null;
+      const project = input.project ? await this.project(input.project, team) : null;
+      const tasks = await this.tasks.list(this.actor, this.workspaceId, {
+        teamId: team?.id,
+        projectId: project?.id,
+        status: input.status?.length ? input.status.join(',') : undefined,
+        assignee: this.assignee(input.assignee) ?? undefined,
+        q: input.query,
+      });
+      const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+      const names = await this.names();
+      return {
+        tasks: tasks.slice(0, limit).map((task) => this.summary(task, names)),
+        total: tasks.length,
+        truncated: tasks.length > limit,
+      };
+    });
+  }
+
+  async get(input: { id: string }) {
+    return this.explain(async () => {
+      const task = await this.tasks.get(this.actor, input.id, this.workspaceId);
+      const activity = await this.tasks.activity(this.actor, input.id, this.workspaceId);
+      return {
+        ...(await this.detail(task)),
+        recentActivity: activity.slice(-RECENT_ACTIVITY).map((item) => ({
+          at: item.at,
+          by: who(item.by),
+          type: item.type,
+          text: describeActivity(item),
+        })),
+      };
+    });
+  }
+
+  async create(input: CreateTaskInput) {
+    return this.explain(async () => {
+      const team = await this.team(input.team);
+      const project = input.project ? await this.project(input.project, team) : null;
+      const task = await this.tasks.create(this.acting, this.workspaceId, {
+        teamId: team.id,
+        projectId: project?.id,
+        title: input.title,
+        description: input.description,
+        status: input.status,
+        priority: input.priority,
+        assignee: this.assignee(input.assignee),
+        labels: input.labels,
+        due: input.due,
+      });
+      return this.detail(task);
+    });
+  }
+
+  async update(input: UpdateTaskInput) {
+    return this.explain(async () => {
+      const { id, comment, baseVersion, ...fields } = input;
+      const changes = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+      if (!Object.keys(changes).length && !comment) {
+        throw new ToolError('Nothing to change. Give a status, assignee, priority, title, description, labels, due date or a comment.');
+      }
+      let task: TaskDto | null = null;
+      if (Object.keys(changes).length) {
+        task = await this.tasks.update(
+          this.acting,
+          id,
+          { ...changes, ...(fields.assignee !== undefined ? { assignee: this.assignee(fields.assignee) } : {}), baseVersion },
+          this.workspaceId,
+        );
+      }
+      // A comment sent with a change comes after that change in the task's activity.
+      const added = comment ? await this.tasks.addComment(this.acting, id, comment, this.workspaceId, { after: task?.updatedAt }) : null;
+      task ??= await this.tasks.get(this.actor, id, this.workspaceId);
+      return { ...(await this.detail(task)), ...(added ? { comment: { id: added.id, createdAt: added.createdAt } } : {}) };
+    });
+  }
+
+  async next(input: { team?: string; project?: string }) {
+    return this.explain(async () => {
+      const team = input.team ? await this.team(input.team) : null;
+      const project = input.project ? await this.project(input.project, team) : null;
+      const task = await this.tasks.next(this.acting, this.workspaceId, { teamId: team?.id, projectId: project?.id });
+      if (!task) {
+        return {
+          task: null,
+          you: `agent:${this.agent.id}`,
+          message: `Nothing is assigned to you (agent:${this.agent.id}) in Todo or In progress. Use list_tasks to find work.`,
+        };
+      }
+      return { task: await this.detail(task), you: `agent:${this.agent.id}` };
+    });
+  }
+
+  // --- helpers -------------------------------------------------------------------------------
+
+  /** "me" is this agent. */
+  private assignee(value: string | null | undefined): string | null | undefined {
+    return value === 'me' ? `agent:${this.agent.id}` : value;
+  }
+
+  private allTeams(): Promise<TeamRef[]> {
+    this.teamsCache ??= this.access.scope(this.actor, this.workspaceId).then((scope) => this.access.reachableTeams(scope));
+    return this.teamsCache;
+  }
+
+  /** A team by name, key or id. */
+  private async team(name: string): Promise<TeamRef> {
+    const teams = await this.allTeams();
+    const wanted = name.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+    const team = teams.find((t) => t.name.toLowerCase() === wanted || t.key.toLowerCase() === wanted || t.id === name.trim());
+    if (!team) {
+      const list = teams.map((t) => `${t.name} (${t.key})`).join(', ');
+      throw new ToolError(`No team "${name}" that you can use. Teams: ${list}.`);
+    }
+    return team;
+  }
+
+  /** A project by name or id, in `team` when given. */
+  private async project(name: string, team: TeamRef | null): Promise<ProjectDto> {
+    const projects = await this.projects.list(this.actor, this.workspaceId, team?.id);
+    const wanted = name.trim().toLowerCase();
+    const found = projects.filter((p) => p.id === name.trim() || p.name.toLowerCase() === wanted);
+    if (found.length === 1) return found[0]!;
+    if (found.length > 1) throw new ToolError(`More than one project is called "${name}". Give the team too.`);
+    const where = team ? ` in ${team.name}` : '';
+    const list = projects.map((p) => p.name).join(', ') || 'none yet';
+    throw new ToolError(`No project "${name}"${where}. Projects: ${list}.`);
+  }
+
+  private async names() {
+    const teams = new Map((await this.allTeams()).map((team) => [team.id, team.name]));
+    const projects = new Map((await this.projects.list(this.actor, this.workspaceId)).map((project) => [project.id, project.name]));
+    return { teams, projects };
+  }
+
+  private summary(task: TaskSummaryDto, names: { teams: Map<string, string>; projects: Map<string, string> }) {
+    return {
+      id: task.id,
+      title: task.title,
+      status: task.status,
+      priority: task.priority,
+      assignee: ref(task.assignee),
+      labels: task.labels,
+      due: task.due,
+      team: task.teamId ? (names.teams.get(task.teamId) ?? null) : null,
+      project: task.projectId ? (names.projects.get(task.projectId) ?? null) : null,
+      path: task.path,
+      ...(task.error ? { error: task.error } : {}),
+      ...(task.running ? { running: `${task.running.agentName} for ${task.running.startedFor}` } : {}),
+    };
+  }
+
+  private async detail(task: TaskDto) {
+    const names = await this.names();
+    return {
+      ...this.summary(task, names),
+      version: task.version,
+      description: task.description,
+      startedBy: ref(task.startedBy),
+      createdBy: who(task.createdBy),
+      updatedBy: who(task.updatedBy),
+      updatedAt: task.updatedAt,
+    };
+  }
+
+  /** Runs a tool body, turning API errors into messages an agent can act on. */
+  private async explain<T>(body: () => Promise<T>): Promise<T> {
+    try {
+      return await body();
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      if (error.code === 'conflict' && error.details?.current) {
+        const current = error.details.current as TaskDto;
+        throw new ToolError(
+          `Not saved: ${current.id} changed after the version you sent. It is now at version ${current.version} ` +
+            `(saved by ${who(current.updatedBy) ?? 'someone'} at ${new Date(current.updatedAt).toISOString()}). ` +
+            `Read it with get_task, then try again with baseVersion ${current.version}.`,
+        );
+      }
+      if (error.code === 'not_found' && /^Task /.test(error.message)) {
+        throw new ToolError(`${error.message} Use list_tasks to find tasks; IDs look like MKT-12.`);
+      }
+      throw new ToolError(error.message);
+    }
+  }
+}
+
+/** Makes the task tools for an MCP session. */
+@Injectable()
+export class TaskToolsFactory {
+  constructor(
+    private readonly tasks: TasksService,
+    private readonly projects: ProjectsService,
+    private readonly access: TaskAccessService,
+  ) {}
+
+  for(actor: Actor, agent: ActingAgent, workspaceId: string): TaskTools {
+    if (!isUuid(workspaceId)) throw new ToolError('This session has no workspace.');
+    return new TaskTools(this.tasks, this.projects, this.access, actor, agent, workspaceId);
+  }
+}

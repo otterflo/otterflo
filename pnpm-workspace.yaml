@@ -1,0 +1,14 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Hold TypeScript on 6.x until typescript-eslint and @nestjs/cli support TypeScript 7.
+overrides:
+  typescript: 6.0.3
+
+allowBuilds:
+  '@scarf/scarf': false
+  '@swc/core': true
+  esbuild: true
+  sharp: false
+  unrs-resolver: false

@@ -1,0 +1,68 @@
+// Storage access tokens: contracts/access-token.md.
+
+export const TOKEN_ISSUER = 'otterflo-api';
+export const TOKEN_AUDIENCE = 'otterflo-storage';
+/** Tokens live 10 minutes. */
+export const TOKEN_TTL_SECONDS = 600;
+/** Clock skew the storage service allows. */
+export const TOKEN_LEEWAY_SECONDS = 30;
+
+export const STORAGE_ACTIONS = ['list', 'read', 'write'] as const;
+export type StorageAction = (typeof STORAGE_ACTIONS)[number];
+
+/** Share root id (or "*" for every root) → allowed actions. */
+export type RootGrants = Record<string, StorageAction[]>;
+
+export type WorkspaceRole = 'owner' | 'admin' | 'member';
+
+/** An agent acting for the person (`act` claim). */
+export interface ActingAgent {
+  id: string;
+  name: string;
+}
+
+export interface AccessTokenClaims {
+  iss: typeof TOKEN_ISSUER;
+  aud: typeof TOKEN_AUDIENCE;
+  sub: string;
+  ws: string;
+  name: string;
+  act?: { type: 'agent'; id: string; name: string };
+  roots: RootGrants;
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+/**
+ * Roots per role: owners and admins get every root ("*"); members get General plus each
+ * team they belong to (`rootIds`), with every action.
+ */
+export function rootGrants(role: WorkspaceRole, rootIds: string[]): RootGrants {
+  if (role === 'owner' || role === 'admin') return { '*': [...STORAGE_ACTIONS] };
+  return Object.fromEntries([...new Set(rootIds)].map((rootId) => [rootId, [...STORAGE_ACTIONS]]));
+}
+
+export function accessTokenClaims(input: {
+  userId: string;
+  name: string;
+  workspaceId: string;
+  roots: RootGrants;
+  agent?: ActingAgent | null;
+  jti: string;
+  now?: number;
+}): AccessTokenClaims {
+  const iat = input.now ?? Math.floor(Date.now() / 1000);
+  return {
+    iss: TOKEN_ISSUER,
+    aud: TOKEN_AUDIENCE,
+    sub: input.userId,
+    ws: input.workspaceId,
+    name: input.name,
+    ...(input.agent ? { act: { type: 'agent' as const, id: input.agent.id, name: input.agent.name } } : {}),
+    roots: input.roots,
+    iat,
+    exp: iat + TOKEN_TTL_SECONDS,
+    jti: input.jti,
+  };
+}

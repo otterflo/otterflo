@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/storage"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+
+[workspace.dependencies]
+otterflo-chunk = { path = "crates/otterflo-chunk" }
+
+# Chunking and hashing. Chunk boundaries are a wire format (chunker "v1"): the golden tests in
+# crates/otterflo-chunk fail if an upgrade moves them.
+fastcdc = { version = "5.0.0", default-features = false }
+blake3 = "1.8.7"
+base64 = "0.23.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+# Storage service
+anyhow = "1.0.104"
+axum = { version = "0.8.9", features = ["ws", "macros"] }
+bytes = "1.12.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
+dotenvy = "0.15.7"
+futures = "0.3.34"
+http-body-util = "0.1.5"
+# TLS and crypto use aws-lc-rs throughout: object_store requires it, so nothing pulls in a second provider.
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+mime = "0.3.17"
+mime_guess = "2.0.5"
+object_store = { version = "0.14.2", default-features = false, features = ["aws"] }
+redis = { version = "1.8.2", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "connection-manager", "streams"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio-tungstenite = "0.29.0"
+tokio-util = "0.7.20"
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["cors", "trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+unicode-normalization = "0.1.26"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+
+# Dependencies build faster than they would at opt-level 0, and our own code stays debuggable.
+[profile.dev.package."*"]
+opt-level = 1
