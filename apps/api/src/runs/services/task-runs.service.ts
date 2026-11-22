@@ -1,0 +1,186 @@
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import type { DataSource, EntityManager, Repository } from 'typeorm';
+import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
+import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { AppError, conflict, invalid } from '../../common/lib/errors.js';
+import type { TaskDto } from '../../tasks/dto/tasks.dto.js';
+import { type TaskFolder, TasksService } from '../../tasks/services/tasks.service.js';
+import { Run } from '../entities/run.entity.js';
+import type { RunEndedEvent } from './run-hooks.js';
+import { toRunDto } from '../lib/run-mapper.js';
+import type { RunDto } from '../dto/runs.dto.js';
+import { RunsService } from './runs.service.js';
+import type { StartTaskRunDto } from '../dto/task-runs.dto.js';
+
+/**
+ * Starts and run-ended hooks on one task take turns on a Postgres advisory lock. This is the
+ * first key of the two-key form ("ofrt"), so it never meets the run-events leader lock.
+ */
+const TASK_LOCK = 0x6f66_7274;
+
+function lockTask(manager: EntityManager, workspaceId: string, taskId: string): Promise<unknown> {
+  return manager.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [TASK_LOCK, `${workspaceId}:${taskId}`]);
+}
+
+/** What a task run is asked to do: the task, its file, and the folder to work in. */
+export function taskInstruction(task: Pick<TaskDto, 'title' | 'description' | 'path'> & { id: string }, folder: TaskFolder): string {
+  const where = folder.kind === 'project' ? 'the project folder' : folder.kind === 'team' ? 'the team folder' : 'the folder';
+  const parts = [`Work on the task ${task.id}: ${task.title}`];
+  if (task.description.trim()) parts.push(task.description.trim());
+  parts.push(
+    `The task's file is ${task.path}. Work in ${where} ${folder.path}, and save what you make there. ` +
+      "Don't change the task's status: it moves to In review when you finish.",
+  );
+  return parts.join('\n\n');
+}
+
+/**
+ * Agents working on tasks (docs/specs/tasks-and-projects.md, "Agents working on tasks"). A run
+ * moves its task to In progress as "<agent> for <person>", and to In review when it finishes.
+ * One run at a time per task.
+ */
+@Injectable()
+export class TaskRunsService implements OnModuleInit {
+  private readonly logger = new Logger(TaskRunsService.name);
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    @InjectRepository(Run) private readonly runRows: Repository<Run>,
+    private readonly runs: RunsService,
+    private readonly tasks: TasksService,
+    private readonly availability: AgentAvailabilityService,
+  ) {}
+
+  onModuleInit(): void {
+    this.runs.onRunEnded((event) => this.ended(event));
+  }
+
+  /**
+   * Starts an agent on a task: a run with `kind: "task"`, then the task moves to In progress as
+   * the agent for the person, assigned to the agent, then the run is queued. 409 while another
+   * run is on the task. When the run can't be queued, the task goes back to where it was.
+   */
+  async start(actor: Actor, taskId: string, input: StartTaskRunDto, workspaceId?: string): Promise<RunDto> {
+    const target = await this.tasks.forRun(actor, taskId, workspaceId);
+    const { task } = target;
+    const agent = await this.availability.find(input.agent);
+    if (!agent) {
+      throw invalid(`There is no agent "${input.agent}". To hand the task to an assistant that works over MCP, assign it to them instead.`);
+    }
+    if (agent.kind === 'mcp') {
+      throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Assign the task to ${agent.name} instead: it picks the task up with next_task.`);
+    }
+    if (!agent.available) {
+      throw invalid(
+        `${agent.name} can't run tasks on this server yet. Pick another agent, or assign the task to ${agent.name} so it picks the task up over MCP.`,
+      );
+    }
+    const prepared = await this.runs.prepare({
+      workspaceId: target.workspaceId,
+      kind: 'task',
+      startedBy: actor,
+      instruction: taskInstruction(task, target.folder),
+      agent: agent.id,
+      model: input.model ?? null,
+      budget: input.budget ?? null,
+      mode: input.mode ?? null,
+      where: input.where ?? null,
+      taskId: task.id,
+    });
+
+    // Starts on one task take turns, so two at once can't both pass the check.
+    const outcome = await this.dataSource.transaction(async (tx): Promise<{ created: Run } | { busy: Run }> => {
+      await lockTask(tx, target.workspaceId, task.id);
+      const active = await this.runs.activeOnTask(target.workspaceId, task.id, tx);
+      return active ? { busy: active } : { created: await this.runs.insert(prepared, tx) };
+    });
+    if ('busy' in outcome) {
+      const { busy } = outcome;
+      const person = await this.runs.personName(busy, actor);
+      throw conflict(`${busy.agent.name} is already working on ${task.id} for ${person}. Wait for it to finish, or stop it.`, { runId: busy.id });
+    }
+    const run = outcome.created;
+    const acting = { id: agent.id, name: agent.name };
+
+    try {
+      await this.tasks.setStatusAs({
+        workspaceId: target.workspaceId,
+        taskId: task.id,
+        userId: actor.userId,
+        status: 'in_progress',
+        agent: acting,
+        startedBy: actor.userId,
+        // The agent works on it now, so the board and "assigned to" show the agent.
+        assignee: `agent:${agent.id}`,
+      });
+    } catch (error) {
+      // The run never started: take it back, so the task doesn't show it.
+      await this.runRows.delete({ id: run.id }).catch(() => undefined);
+      throw error;
+    }
+    try {
+      await this.runs.enqueue(run);
+    } catch (error) {
+      // No agent will work on it: the task goes back to its status and assignee from before.
+      await this.tasks
+        .setStatusAs({
+          workspaceId: target.workspaceId,
+          taskId: task.id,
+          userId: actor.userId,
+          status: task.status ?? 'todo',
+          agent: acting,
+          onlyFrom: ['in_progress'],
+          assignee: task.assignee ? `${task.assignee.type}:${task.assignee.id}` : null,
+          assigneeIf: `agent:${agent.id}`,
+        })
+        .catch((revertError: unknown) =>
+          this.logger.error(`Run ${run.id} could not be queued, and ${task.id} could not go back to ${task.status}: ${String(revertError)}`),
+        );
+      throw error;
+    }
+    return toRunDto(run, displayName(actor));
+  }
+
+  /**
+   * When a run ends, its task goes back to the person who started it (unless someone assigned it
+   * elsewhere meanwhile), so it shows in their My tasks. A finished run also moves the task to In
+   * review, as the agent for the person; failed and stopped runs leave its status where it is.
+   * The hook fires at least once, so this is safe to repeat: the task moves only while it is still
+   * In progress and assigned to the agent, and only for the task's latest run.
+   */
+  private async ended(event: RunEndedEvent): Promise<void> {
+    if (event.kind !== 'task' || !event.taskId) return;
+    const finished = event.status === 'finished';
+    if (!finished && event.status !== 'failed' && event.status !== 'stopped') return;
+    const taskId = event.taskId;
+    const run = await this.runRows.findOneBy({ id: event.runId });
+    if (!run) return;
+    await this.dataSource.transaction(async (tx) => {
+      await lockTask(tx, event.workspaceId, taskId);
+      // A newer run on the task has the say over its status now.
+      const newer: unknown[] = await tx.query(
+        `SELECT 1 FROM runs WHERE workspace_id = $1 AND task_id = $2 AND id <> $3
+           AND created_at > (SELECT created_at FROM runs WHERE id = $3) LIMIT 1`,
+        [event.workspaceId, taskId, event.runId],
+      );
+      if (newer.length) return;
+      try {
+        await this.tasks.setStatusAs({
+          workspaceId: event.workspaceId,
+          taskId,
+          userId: event.startedBy.userId,
+          ...(finished ? { status: 'in_review' as const, onlyFrom: ['in_progress' as const] } : {}),
+          agent: { id: run.agent.id, name: run.agent.name },
+          assignee: `user:${event.startedBy.userId}`,
+          assigneeIf: `agent:${run.agent.id}`,
+        });
+      } catch (error) {
+        // The person left, lost access to the team, or the file is gone or broken.
+        if (!(error instanceof AppError)) throw error;
+        const what = finished ? 'move to In review' : `go back to ${event.startedBy.name}`;
+        this.logger.warn(`Run ${event.runId} ${event.status}, but ${taskId} could not ${what}: ${error.message}`);
+      }
+    });
+  }
+}

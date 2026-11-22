@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { decodeJwt, type JwkSet, verifyJwt } from '../src/tokens/jwt.js';
+import { decodeJwt, type JwkSet, verifyJwt } from '../src/tokens/lib/jwt.js';
 import { startTestApp, type TestApp } from './setup/test-app.js';
 
 const verify = (token: string, jwks: JwkSet) =>
@@ -59,7 +59,7 @@ describe('storage access tokens and API keys (e2e)', () => {
   });
 
   it('rotates signing keys and keeps the old public key in the JWK Set', async () => {
-    const { SigningKeysService } = await import('../src/tokens/signing-keys.service.js');
+    const { SigningKeysService } = await import('../src/tokens/services/signing-keys.service.js');
     const owner = await t.signUp();
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Rotating');
     const before = (await owner.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(200)).body.token;

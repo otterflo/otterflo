@@ -1,0 +1,401 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  buildMessage,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  MaxLength,
+  Min,
+  ValidateBy,
+} from 'class-validator';
+import { Trim } from '../../common/dto/common.dto.js';
+import { RunDto } from '../../runs/dto/runs.dto.js';
+import { isIsoDate } from '../lib/fields.js';
+import { isRank } from '../lib/rank.js';
+import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority, type TaskStatus } from '../lib/task-file.js';
+
+/** YYYY-MM-DD, a date that exists. */
+export const IsCalendarDate = () =>
+  ValidateBy({
+    name: 'isCalendarDate',
+    validator: {
+      validate: (value) => isIsoDate(value),
+      defaultMessage: buildMessage((each) => `${each}$property must be a date such as 2026-12-04`),
+    },
+  });
+
+const IsRank = () =>
+  ValidateBy({
+    name: 'isRank',
+    validator: {
+      validate: (value) => isRank(value),
+      defaultMessage: buildMessage((each) => `${each}$property must be a fractional index rank, such as a0V`),
+    },
+  });
+
+/** "me", "user:<id>" or "agent:<id>". */
+export const ASSIGNEE_PATTERN = '^(me|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$';
+const ASSIGNEE_MESSAGE = 'assignee must be "me", "user:<id>" or "agent:<id>"';
+const STATUS_LIST = new RegExp(`^(${TASK_STATUSES.join('|')})(,(${TASK_STATUSES.join('|')}))*$`);
+const ONE_LINE = /^[^\r\n]*$/;
+const LABEL = /^[^,\r\n]+$/;
+
+/** Labels: trimmed, without duplicates. */
+const Labels = () =>
+  Transform(({ value }) =>
+    Array.isArray(value) ? [...new Set(value.map((label) => (typeof label === 'string' ? label.trim() : label)))] : value,
+  );
+
+export class CreateTaskDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  teamId: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: "A project in the team. Without one, the task goes in the team folder's tasks/." })
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
+
+  @ApiProperty({ example: 'Draft launch emails', maxLength: 200 })
+  @Trim()
+  @IsString()
+  @Length(1, 200)
+  @Matches(ONE_LINE, { message: 'title must be one line' })
+  title: string;
+
+  @ApiPropertyOptional({ description: 'Markdown. Saved as the body of the task file.', maxLength: 100_000 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100_000)
+  description?: string;
+
+  @ApiPropertyOptional({ enum: TASK_STATUSES, default: 'todo' })
+  @IsOptional()
+  @IsIn(TASK_STATUSES)
+  status?: TaskStatus;
+
+  @ApiPropertyOptional({ enum: TASK_PRIORITIES, default: 'none' })
+  @IsOptional()
+  @IsIn(TASK_PRIORITIES)
+  priority?: TaskPriority;
+
+  @ApiPropertyOptional({ type: String, nullable: true, pattern: ASSIGNEE_PATTERN, example: 'agent:claude-code', description: '"me", "user:<id>" (a workspace member) or "agent:<id>".' })
+  @IsOptional()
+  @IsString()
+  @Matches(new RegExp(ASSIGNEE_PATTERN), { message: ASSIGNEE_MESSAGE })
+  assignee?: string | null;
+
+  @ApiPropertyOptional({ type: String, isArray: true, example: ['email', 'launch'], maxItems: 20 })
+  @IsOptional()
+  @Labels()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @Length(1, 50, { each: true })
+  @Matches(LABEL, { each: true, message: 'labels can\'t contain commas or line breaks' })
+  labels?: string[];
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: '2026-12-04' })
+  @IsOptional()
+  @IsCalendarDate()
+  due?: string | null;
+}
+
+export class UpdateTaskDto {
+  @ApiPropertyOptional({ example: 'Draft launch emails', maxLength: 200, description: 'Renames the file too.' })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @Length(1, 200)
+  @Matches(ONE_LINE, { message: 'title must be one line' })
+  title?: string;
+
+  @ApiPropertyOptional({ maxLength: 100_000 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100_000)
+  description?: string;
+
+  @ApiPropertyOptional({ enum: TASK_STATUSES, description: 'Without a rank, the task goes to the end of its new column.' })
+  @IsOptional()
+  @IsIn(TASK_STATUSES)
+  status?: TaskStatus;
+
+  @ApiPropertyOptional({ enum: TASK_PRIORITIES })
+  @IsOptional()
+  @IsIn(TASK_PRIORITIES)
+  priority?: TaskPriority;
+
+  @ApiPropertyOptional({ type: String, nullable: true, pattern: ASSIGNEE_PATTERN, description: 'null unassigns.' })
+  @IsOptional()
+  @IsString()
+  @Matches(new RegExp(ASSIGNEE_PATTERN), { message: ASSIGNEE_MESSAGE })
+  assignee?: string | null;
+
+  @ApiPropertyOptional({ type: String, isArray: true, maxItems: 20, description: 'Replaces the labels.' })
+  @IsOptional()
+  @Labels()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @Length(1, 50, { each: true })
+  @Matches(LABEL, { each: true, message: 'labels can\'t contain commas or line breaks' })
+  labels?: string[];
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: '2026-12-04', description: 'null clears it.' })
+  @IsOptional()
+  @IsCalendarDate()
+  due?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'a0V',
+    description:
+      'Order within the column: a fractional index between the neighbours (the fractional-indexing package makes them).',
+  })
+  @IsOptional()
+  @IsString()
+  @IsRank()
+  rank?: string;
+
+  @ApiPropertyOptional({ minimum: 1, description: 'The version you based the change on. If the file changed since, the answer is 409 with the current task.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  baseVersion?: number;
+}
+
+export class CreateCommentDto {
+  @ApiProperty({ example: 'The reminder email can go a day later.', maxLength: 20_000 })
+  @IsString()
+  @MaxLength(20_000)
+  @Matches(/\S/, { message: 'content must not be empty' })
+  content: string;
+}
+
+export class ListTasksQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  teamId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
+
+  @ApiPropertyOptional({ example: 'todo,in_progress', description: 'One status, or several separated by commas.' })
+  @IsOptional()
+  @Matches(STATUS_LIST, { message: `status must be one or more of ${TASK_STATUSES.join(', ')}, separated by commas` })
+  status?: string;
+
+  @ApiPropertyOptional({ example: 'me', description: '"me", "user:<id>", "agent:<id>", or "none" for unassigned tasks.' })
+  @IsOptional()
+  @Matches(/^(me|none|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/, { message: 'assignee must be "me", "none", "user:<id>" or "agent:<id>"' })
+  assignee?: string;
+
+  @ApiPropertyOptional({
+    example: 'me',
+    description: '"me" or "user:<id>": tasks whose latest agent run that person started. With status=in_review, the Inbox.',
+  })
+  @IsOptional()
+  @Matches(/^(me|user:[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/, { message: 'startedBy must be "me" or "user:<id>"' })
+  startedBy?: string;
+
+  @ApiPropertyOptional({ example: 'launch', description: 'Matches the ID, the title or the description, regardless of case.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  q?: string;
+}
+
+export class TaskWorkspaceQueryDto {
+  @ApiPropertyOptional({ format: 'uuid', description: "The task's workspace. Defaults to the active workspace (an API key's workspace)." })
+  @IsOptional()
+  @IsUUID()
+  workspaceId?: string;
+}
+
+// --- responses -----------------------------------------------------------------------------
+
+export class RefDto {
+  @ApiProperty({ enum: ['user', 'agent'] })
+  type: 'user' | 'agent';
+
+  @ApiProperty({ example: 'claude-code' })
+  id: string;
+
+  @ApiProperty({ example: 'Claude Code' })
+  name: string;
+}
+
+class AgentDto {
+  @ApiProperty({ example: 'claude-code' })
+  id: string;
+
+  @ApiProperty({ example: 'Claude Code' })
+  name: string;
+}
+
+/** The agent run working on a task (queued, running or waiting for approval). */
+export class TaskRunningDto {
+  @ApiProperty({ format: 'uuid', description: 'Follow it with GET /v1/runs/{runId}/events.' })
+  runId: string;
+
+  @ApiProperty({ example: 'Otterflo' })
+  agentName: string;
+
+  @ApiProperty({ example: 'Priya Shah', description: 'The person the run acts for: the board shows "<agentName> for <startedFor>".' })
+  startedFor: string;
+
+  @ApiProperty({ type: String, format: 'date-time', description: 'When the person started the run.' })
+  startedAt: Date;
+}
+
+export class AuthorDto {
+  @ApiProperty({ example: 'u_8d2…' })
+  userId: string;
+
+  @ApiProperty({ example: 'Priya Shah' })
+  name: string;
+
+  @ApiProperty({ type: AgentDto, nullable: true, description: 'Set when an agent acted for the person.' })
+  agent: AgentDto | null;
+}
+
+export class TaskSummaryDto {
+  @ApiProperty({ type: String, nullable: true, example: 'MKT-12', description: 'Null only for a file without an ID (see error).' })
+  id: string | null;
+
+  @ApiProperty({ example: 'Draft launch emails' })
+  title: string;
+
+  @ApiProperty({ enum: TASK_STATUSES, nullable: true, description: 'Null when the file has a status this API does not know (see error).' })
+  status: TaskStatus | null;
+
+  @ApiProperty({ enum: TASK_PRIORITIES, nullable: true })
+  priority: TaskPriority | null;
+
+  @ApiProperty({ type: RefDto, nullable: true })
+  assignee: RefDto | null;
+
+  @ApiProperty({ type: String, isArray: true })
+  labels: string[];
+
+  @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
+  due: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'a0V' })
+  rank: string | null;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  teamId: string | null;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  projectId: string | null;
+
+  @ApiProperty({ example: '/Marketing/Spring launch/tasks/MKT-12 Draft launch emails.md' })
+  path: string;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  updatedAt: Date;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Why the file is not a valid task. The other fields hold what could be read.' })
+  error: string | null;
+
+  @ApiProperty({ type: TaskRunningDto, nullable: true, description: 'The agent run working on the task, or null when none is.' })
+  running: TaskRunningDto | null;
+}
+
+export class TaskDto extends TaskSummaryDto {
+  @ApiProperty({ description: 'Markdown, from the body of the file.' })
+  description: string;
+
+  @ApiProperty({ format: 'uuid', description: 'The task file in the storage service.' })
+  nodeId: string;
+
+  @ApiProperty({ example: 3, description: 'The file version. Send it back as baseVersion.' })
+  version: number;
+
+  @ApiProperty({ type: RefDto, nullable: true, description: "Who started the task's latest agent run." })
+  startedBy: RefDto | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  createdAt: Date | null;
+
+  @ApiProperty({ type: AuthorDto, nullable: true })
+  createdBy: AuthorDto | null;
+
+  @ApiProperty({ type: AuthorDto, nullable: true })
+  updatedBy: AuthorDto | null;
+}
+
+export class CommentDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ example: 'MKT-12' })
+  taskId: string;
+
+  @ApiProperty()
+  content: string;
+
+  @ApiProperty({ type: AuthorDto })
+  author: AuthorDto;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt: Date;
+}
+
+export class ChangeDto {
+  @ApiProperty({ example: 'status', description: 'title, status, priority, assignee, labels, due, rank, description or id.' })
+  field: string;
+
+  @ApiProperty({ nullable: true, example: 'todo', description: 'Left out for description.' })
+  from?: unknown;
+
+  @ApiProperty({ nullable: true, example: 'in_progress' })
+  to?: unknown;
+}
+
+export class ActivityItemDto {
+  @ApiProperty({ enum: ['comment', 'version', 'run'] })
+  type: 'comment' | 'version' | 'run';
+
+  @ApiProperty({ type: String, format: 'date-time', description: 'For runs: when the run started.' })
+  at: Date;
+
+  @ApiProperty({ type: AuthorDto, description: 'For runs: the person the run acts for, with its agent.' })
+  by: AuthorDto;
+
+  @ApiPropertyOptional({ type: CommentDto, description: 'For comments.' })
+  comment?: CommentDto;
+
+  @ApiPropertyOptional({ type: RunDto, description: 'For runs: the run as it is now, with its status, summary and changed files.' })
+  run?: RunDto;
+
+  @ApiPropertyOptional({ example: 4, description: 'For versions: the file version.' })
+  version?: number;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'For versions made by Rewind: the version restored.' })
+  restoredFrom?: number | null;
+
+  @ApiPropertyOptional({
+    type: ChangeDto,
+    isArray: true,
+    nullable: true,
+    description: 'For versions: what changed. Null for versions too old to compare; empty for the first version.',
+  })
+  changes?: ChangeDto[] | null;
+}
+
+export class ReindexDto {
+  @ApiProperty({ enum: ['started'] })
+  status: 'started';
+}

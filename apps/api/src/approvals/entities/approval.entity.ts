@@ -9,7 +9,7 @@ import {
   PrimaryColumn,
   type Relation,
 } from 'typeorm';
-import { User } from '../../auth/entities/user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 

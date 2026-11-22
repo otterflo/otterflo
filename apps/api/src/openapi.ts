@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import type { Env } from './config/env.js';
+import type { Env } from './config/lib/env.js';
 
 const DESCRIPTION = `The Otterflo product API: workspaces, teams and their folders, invitations, chats, API keys
 and storage access tokens. The wire contract is contracts/product-api.md.

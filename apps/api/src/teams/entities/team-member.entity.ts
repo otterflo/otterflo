@@ -9,7 +9,7 @@ import {
   type Relation,
   Unique,
 } from 'typeorm';
-import { User } from '../../auth/entities/user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 import { Team } from './team.entity.js';
 
 /**

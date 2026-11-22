@@ -1,8 +1,8 @@
 // Model prices, in US dollars per million tokens, read from each provider's own pricing page.
 // Every price names its source and the day it was checked. A model that isn't here has no
 // price: its runs report costCents as null, and only their time budget applies. Never guess a
-// price; leave the model out instead. Keep the model lists in apps/api/src/model-providers/
-// model-catalog.ts in step with this file.
+// price; leave the model out instead. Keep the model lists in
+// apps/api/src/model-providers/lib/model-catalog.ts in step with this file.
 
 export interface Rates {
   input: number;

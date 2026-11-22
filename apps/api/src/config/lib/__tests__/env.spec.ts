@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { parseEnv, trustedOrigins, trustProxySetting } from '../env.js';
+
+const valid = {
+  API_PUBLIC_URL: 'http://localhost:4302/',
+  WEB_URL: 'http://localhost:4301',
+  CORS_ORIGINS: 'http://localhost:4301, http://app.otterflo.localhost:4300',
+  DATABASE_URL: 'postgres://otterflo:otterflo@localhost:4332/otterflo',
+  REDIS_URL: 'redis://localhost:4379',
+  BETTER_AUTH_SECRET: 'x'.repeat(32),
+  STORAGE_INTERNAL_URL: 'http://localhost:4303',
+  STORAGE_PUBLIC_URL: 'http://localhost:4303',
+  STORAGE_SERVICE_TOKEN: 'local-only-service-token',
+};
+
+describe('parseEnv', () => {
+  it('applies defaults and normalises values', () => {
+    const env = parseEnv({ ...valid, SMTP_URL: '', GOOGLE_CLIENT_ID: '' });
+    expect(env).toMatchObject({
+      NODE_ENV: 'development',
+      API_PORT: 4302,
+      API_PUBLIC_URL: 'http://localhost:4302',
+      CORS_ORIGINS: ['http://localhost:4301', 'http://app.otterflo.localhost:4300'],
+      AUTH_COOKIE_PREFIX: 'otterflo',
+      TRUST_PROXY: 'loopback',
+      MAIL_FROM: 'Otterflo <hello@otterflo.localhost>',
+    });
+    expect(env.SMTP_URL).toBeUndefined();
+    expect(env.GOOGLE_CLIENT_ID).toBeUndefined();
+    expect(env.ALLOW_PRIVATE_MODEL_ENDPOINTS).toBe(true);
+    expect(parseEnv({ ...valid, ALLOW_PRIVATE_MODEL_ENDPOINTS: ' FALSE ' }).ALLOW_PRIVATE_MODEL_ENDPOINTS).toBe(false);
+    expect(() => parseEnv({ ...valid, ALLOW_PRIVATE_MODEL_ENDPOINTS: 'no' })).toThrow(/ALLOW_PRIVATE_MODEL_ENDPOINTS: must be true or false/);
+  });
+
+  it('lists every problem at once', () => {
+    const { BETTER_AUTH_SECRET: _secret, ...rest } = valid;
+    let message = '';
+    try {
+      parseEnv({ ...rest, WEB_URL: 'not a url' });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/BETTER_AUTH_SECRET/);
+    expect(message).toMatch(/WEB_URL/);
+    expect(() => parseEnv({ ...valid, GOOGLE_CLIENT_ID: 'id' })).toThrow(/GOOGLE_CLIENT_SECRET/);
+    expect(() => parseEnv({ ...valid, BETTER_AUTH_SECRET: 'short' })).toThrow(/openssl rand -base64 32/);
+  });
+
+  it('trusts the web app and CORS origins', () => {
+    expect(trustedOrigins(parseEnv(valid))).toEqual(['http://localhost:4301', 'http://app.otterflo.localhost:4300']);
+  });
+});
+
+describe('trustProxySetting', () => {
+  it('maps TRUST_PROXY to what Express expects', () => {
+    expect(trustProxySetting('true')).toBe(true);
+    expect(trustProxySetting('false')).toBe(false);
+    expect(trustProxySetting('2')).toBe(2);
+    expect(trustProxySetting('uniquelocal')).toBe('uniquelocal');
+  });
+});

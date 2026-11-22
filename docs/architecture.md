@@ -75,21 +75,87 @@ Otterflo is agent-neutral, down to its built-in agent. No model vendor is wired 
 
 | Piece | How it works |
 |---|---|
-| Agent runtime | One interface for runs: start, stream events, ask for approval, resume, stop, enforce a budget. Agent kinds plug into it |
-| Built-in agent | Otterflo's own agent, built on Mastra (Apache-2.0 core, on top of the Vercel AI SDK). Mastra provides:<br>• routing across model providers (Anthropic, OpenAI, Google, Mistral, Bedrock, Azure, and any OpenAI-compatible endpoint, including local models), with fallbacks<br>• durable workflows that pause for approvals and resume after restarts, with state in Postgres<br>• an MCP client, tracing and evals<br>Mastra's state lives in its own `agents` schema. Chats, runs, approvals and permissions stay in the product API. We use Mastra as a library: not its server or auth, and never anything under its `ee/` folder, which has a separate, non-open-source licence |
-| Coding agents | Otterflo starts the popular coding agents on a task, the way T3 Code does: Claude Code, Codex, OpenCode (the default), Cursor, Gemini CLI, Grok Build, Kiro, Pi, Muse Code, Antigravity, fx, GitHub Copilot, and any agent that speaks the Agent Client Protocol (ACP). Each runs in the run's sandbox through the best interface it offers:<br>• ACP where it exists<br>• its own SDK or server where that gives better events and permission control (for example the Codex app-server or the Claude Agent SDK)<br>• its CLI otherwise<br>Open-source agents such as OpenClaw, Hermes Agent and nanoclaw can run the same way later; for now they work over MCP. Mastra workflows run each run (sandbox, progress, approvals, budget), and the agent does the work. Every agent is an entry in one registry, so adding one needs no migration. An agent starts only once it has run a task end to end through Otterflo (the registry's `verified`): Codex is wired but stays off until then |
+| Agent runtime | One interface for runs: start, stream events, ask for approval, resume, stop, enforce a budget. Agent kinds plug into it. Runners carry it out ("Runners", below) |
+| Built-in agent | Otterflo's own agent, built on Mastra (Apache-2.0 core, on top of the Vercel AI SDK). Mastra provides:<br>• routing across model providers (Anthropic, OpenAI, Google, Mistral, Bedrock, Azure, and any OpenAI-compatible endpoint, including local models), with fallbacks<br>• an MCP client, tracing and evals<br>We use Mastra as a library: not its server or auth, and never anything under its `ee/` folder, which has a separate, non-open-source licence. Chats, runs, approvals and permissions stay in the product API.<br>Today it runs inside the TypeScript worker (`apps/agents`) and waits for approvals with Mastra's durable workflows. Next, it ships as its own sandbox image that speaks ACP, so the runner starts it like any coding agent and keeps its waits in the run record |
+| Coding agents | Otterflo starts the popular coding agents on a task, the way T3 Code does: Claude Code, Codex, OpenCode (the default), Cursor, Gemini CLI, Grok Build, Kiro, Pi, Muse Code, Antigravity, fx, GitHub Copilot, and any agent that speaks the Agent Client Protocol (ACP). Each runs in the run's sandbox through the best interface it offers:<br>• ACP where it exists<br>• its own SDK or server where that gives better events and permission control (for example the Codex app-server or the Claude Agent SDK)<br>• its CLI otherwise<br>Open-source agents such as OpenClaw, Hermes Agent and nanoclaw can run the same way later; for now they work over MCP. The runner runs each run (sandbox, progress, approvals, budget), and the agent does the work. Every agent is an entry in one registry, so adding one needs no migration. An agent starts only once it has run a task end to end through Otterflo (the registry's `verified`): Codex is wired but stays off until then |
 | Agents over MCP | ChatGPT, Claude, Gemini, Grok, Muse, Manus, Perplexity and any other MCP client connect to the MCP server with a workspace key or OAuth, and work with their owner's access. Otterflo can't start them: a task assigned to one waits until it next checks in (`next_task`), so the picker says "Assign" instead of "Start". The ones Otterflo knows are in the registry too, so pickers can list them |
 | Sign-in | On the person's own Mac (desktop app) or on a runner, a coding agent can use the person's own subscription: they sign in once with the agent's CLI, as in T3 Code, and the run uses their plan instead of credits. In the cloud, agents use the workspace's API keys |
 | Models | Workspace admins add providers with their own keys, or use the hosted cloud's included models. Each agent has a default model, and a run can pick another. An agent's small, quick calls (Claude Code's small fast model) go to the workspace's fast model |
-| Sandboxes | Pluggable: Docker on a self-hosted install, the runner inside a customer's network, the desktop app on a person's own machine, or a hosted sandbox provider for the cloud. Each sandbox sits on an internal network of its own, where it reaches two things only: the API's MCP endpoint and the worker's model proxy. Sandboxes can't reach each other. Internet access ("egress") follows the run's `webfetch` rule, up to the server's own setting |
+| Sandboxes | Pluggable: Docker on a self-hosted install, on a customer's runner or on a person's Mac, and a hosted microVM provider in the cloud, where many customers' code shares machines. Each sandbox sits on an internal network of its own, where it reaches two things only: the API's MCP endpoint and the runner's model proxy. Sandboxes can't reach each other. Internet access ("egress") follows the run's `webfetch` rule, up to the server's own setting |
 | Approvals and budgets | Part of the loop. The workspace's Allowed / Ask / Off rules decide whether a tool call runs, pauses for an approval card, or is never offered. A run picks one of three modes on top: Ask before changes (the default), Accept edits, or Full access, up to the highest mode the workspace allows. A coding agent's card that nobody answers expires after a few minutes, and the agent carries on without the tool. Every run has a time budget, plus a spend budget when it uses the workspace's keys, and can be stopped |
-| Keys and rules for coding agents | Nothing in a sandbox is trusted: the agent's shell can read whatever is there. So the real model key never enters it: the agent calls its model through the worker's model proxy with a token for the run, and the proxy adds the key and counts the tokens against the budget. And the MCP server applies the run's rules to every call made with the run's token, so a call can't skip its approval by going around the agent's own checks |
+| Keys and rules for coding agents | Nothing in a sandbox is trusted: the agent's shell can read whatever is there. So the real model key never enters it: the agent calls its model through the runner's model proxy with a token for the run, and the proxy adds the key and counts the tokens against the budget. And the MCP server applies the run's rules to every call made with the run's token, so a call can't skip its approval by going around the agent's own checks |
 
 Every run gets an access token narrowed to what it needs, acts for the person who started it, and records each step in the activity of its chat or task.
+
+## Runners
+
+One Rust program, the runner (`apps/runner`), carries out every agent run. It replaces the TypeScript worker (`apps/agents`) step by step.
+
+A runner holds **connections**, of one kind or both:
+
+- **Server:** the runner sits inside an Otterflo deployment (our cloud, or a self-hosted install) and takes runs for every workspace from the deployment's job queue. It is trusted.
+- **Remote:** the runner dials out to the API with a token for one workspace. It runs on a customer's own machine or network, or as the desktop app on a person's Mac (a token for one person). It is not trusted: it only ever sees runs sent to it, and gets tokens scoped to each run.
+
+One runner can hold both at once, for example a machine that runs a self-hosted install's jobs and is also the runner for a cloud workspace.
+
+```
+                    ┌─────────────────────────────┐
+                    │ Product API                 │
+                    └──▲───────────────────▲──────┘
+          job queue    │                   │  outbound HTTPS
+   (server connection) │                   │  (remote connection)
+   ┌───────────────────┴──────┐   ┌────────┴───────────────────────┐
+   │ Runner in the deployment │   │ Runner on a customer's network │
+   │ every workspace          │   │ or the desktop app on a Mac    │
+   └──┬───────────────────────┘   └──┬─────────────────────────────┘
+      │ a sandbox per run            │ a sandbox per run, plus the
+      ▼ (microVMs in the cloud)      ▼ workspace's private connections
+```
+
+**Where a run goes.** Every run has a `where`: the deployment's runners, a named runner, or a person's Mac. A workspace can use hosted runners, its own, or both. It sets a default per workspace or team, and a run can pick another ("Runs on" in the agent picker).
+
+**What a runner does for a run:**
+
+1. Claims the run and fetches its context from the API.
+2. Starts a sandbox on a network of its own, then starts the agent inside it. Every agent, the built-in one included, is started through the best interface it offers, ACP first. The built-in agent ships as its own image, so the runner treats every agent the same way.
+3. Serves the model proxy: the agent's model calls go through the runner with a token for the run, and the runner adds the key and counts the tokens against the budget. On a remote runner the person can also use their own agent sign-in or a local model.
+4. Sends the agent's MCP calls to the API with the run's token, so the API's rules apply to every call.
+5. Streams the run's events to the API, relays approval cards and answers, and stops the run when asked.
+6. Keeps a record of each run, so it can pick its runs back up after a restart.
+
+A remote runner also holds the workspace's private connections (a production database, say) and serves them as mounts, so their credentials never leave the customer's network ("Mounted tools").
+
+**One protocol.** Claiming runs, context, events, approvals and stop are API calls, so a remote runner uses the same calls over its outbound connection. Server runners start on the internal job queue, and move to the same calls later, so there is one path and no runner needs a token that opens every run.
+
+**Moving from the TypeScript worker:**
+
+1. Build the runner beside today's worker. Coding agents move first: sandboxes, harnesses and the model proxy are ported from `packages/sandbox` and `apps/agents`, with their tests as the spec.
+2. Move the built-in agent into its own image, speaking ACP. Its approval waits move from Mastra's durable workflows to the runner's run record.
+3. Retire `apps/agents`.
 
 ## Mounted tools
 
 Connected tools such as a production database, GitHub or Google Drive will appear in the tree as mounts. A mount entry holds names and sizes only. Opening one goes through the API's source gateway (a connection, or a runner inside the customer's network), never through the storage service. The storage service never holds database rows.
+
+### Databases and warehouses
+
+The runner reads databases and warehouses through one source interface. For each source it can:
+- list what's there (schemas, tables, columns) for the tree;
+- run read-only queries, with row and time limits;
+- return results with masking applied.
+
+Agents use sources through MCP tools (describe a table, run a read-only query). People see them as mounts.
+
+| | Sources |
+|---|---|
+| First | PostgreSQL, MySQL (MariaDB and PlanetScale speak it too), SQL Server, and Supabase (Postgres underneath, with its own setup) |
+| Next: databases | CockroachDB, Oracle, MongoDB, DynamoDB, Firebase, Elasticsearch, Spanner, Convex, Athena |
+| Next: warehouses | BigQuery, Snowflake, Databricks, Redshift, ClickHouse, MotherDuck, PostHog |
+
+- **Read-only and masking are enforced by the database first.** The runner connects with a read-only account for each audience. Masked columns come from views (Postgres, MySQL) or from the database's own masking (SQL Server's dynamic data masking). Hidden rows come from row-level security (Postgres, Supabase, SQL Server).
+- **The runner adds a second layer:** only reads pass its SQL check, results are capped, and the masking rules apply again to what it returns.
+- **Warehouses bill by the query.** A query that would cost more than a set limit asks first, using the same Allowed / Ask / Off rules and budgets as other tools.
+- **The same connectors run in two places:** in a remote runner, for private databases whose credentials never leave the customer's network; or in our cloud, as a direct connection to a database that is reachable from the internet.
 
 ## Deploying
 
@@ -100,6 +166,6 @@ Connected tools such as a production database, GitHub or Google Drive will appea
 
 1. Storage service: tree, uploads, versions, Rewind, live feed. Product API: accounts, workspaces, team folders, tokens, chats, MCP. Web workbench.
 2. Agent chat: agents that answer in chats and work on files, with approvals, Keep and Rewind.
-3. Runner: read-only, masked access to a production Postgres, mounted in the tree.
+3. Runner (Rust): agent runs in server mode first, replacing the TypeScript worker. Then remote mode on a customer's machine, with read-only, masked databases mounted in the tree: PostgreSQL, MySQL, SQL Server and Supabase first, then more databases and warehouses.
 4. Desktop app and sync engine, Mac first.
 5. More mounted tools and connections.

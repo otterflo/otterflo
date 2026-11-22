@@ -3,16 +3,14 @@ import { ActivityModule } from './activity/activity.module.js';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
 import { ApiKeysModule } from './api-keys/api-keys.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
-import { AuthProvidersModule } from './auth/auth-providers.controller.js';
-import { AuthModule, AuthRoutesModule } from './auth/auth.module.js';
+import { AuthModule, AuthProvidersModule, AuthRoutesModule } from './auth/auth.module.js';
 import { ChatsModule } from './chats/chats.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
-import { HealthModule } from './health/health.controller.js';
+import { HealthModule } from './health/health.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { McpModule } from './mcp/mcp.module.js';
-import { MeModule } from './me/me.module.js';
 import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -22,6 +20,7 @@ import { TasksModule } from './tasks/tasks.module.js';
 import { TeamsModule } from './teams/teams.module.js';
 import { TokensModule } from './tokens/tokens.module.js';
 import { ToolRulesModule } from './tool-rules/tool-rules.module.js';
+import { UsersModule } from './users/users.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
 
 /**
@@ -37,7 +36,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     AuthModule,
     AuthRoutesModule,
     AuthProvidersModule,
-    MeModule,
+    UsersModule,
     WorkspacesModule,
     // Members: their list, role changes and removal (which stops their runs).
     MembersModule,

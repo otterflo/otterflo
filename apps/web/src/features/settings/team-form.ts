@@ -28,7 +28,7 @@ export function teamKeyProblem(key: string): string | null {
   return null;
 }
 
-/** Keys for common team names, where the first letters would read badly (apps/api/src/teams/team-key.ts). */
+/** Keys for common team names, where the first letters would read badly (apps/api/src/teams/lib/team-key.ts). */
 const KNOWN_KEYS: Record<string, string> = {
   general: "GEN",
   marketing: "MKT",

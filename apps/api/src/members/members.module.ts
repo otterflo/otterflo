@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 import { RunsModule } from '../runs/runs.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
-import { MembersController } from './members.controller.js';
-import { MembersService } from './members.service.js';
+import { MembersController } from './controllers/members.controller.js';
+import { MembersService } from './services/members.service.js';
 
 /**
  * A workspace's members: the list, role changes and removal. Removal stops the person's runs

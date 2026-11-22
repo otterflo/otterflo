@@ -1,7 +1,7 @@
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation } from 'typeorm';
-import { User } from '../../auth/entities/user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
-import { MODEL_PROVIDERS, type ModelProviderKind } from '../model-catalog.js';
+import { MODEL_PROVIDERS, type ModelProviderKind } from '../lib/model-catalog.js';
 
 /**
  * A model provider a workspace added, with its own key. The key is encrypted at rest

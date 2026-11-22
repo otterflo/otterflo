@@ -9,7 +9,7 @@ import {
   type Relation,
   UpdateDateColumn,
 } from 'typeorm';
-import { User } from '../../auth/entities/user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 
 /**
  * Better Auth API key plugin `apikey`. Each key belongs to one person (`referenceId`) and one
@@ -71,7 +71,7 @@ export class ApiKey {
 
   /**
    * The MCP client (agent) that last used the key, from its `clientInfo`; null when that was
-   * plain REST. Written by auth/api-key-usage.service.ts, not by Better Auth.
+   * plain REST. Written by auth/services/api-key-usage.service.ts, not by Better Auth.
    */
   @Column({ type: 'jsonb', nullable: true })
   lastUsedBy: { id: string; name: string } | null;

@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { type JwkSet, verifyJwt } from '../../src/tokens/jwt.js';
+import { type JwkSet, verifyJwt } from '../../src/tokens/lib/jwt.js';
 
 type Action = 'list' | 'read' | 'write';
 

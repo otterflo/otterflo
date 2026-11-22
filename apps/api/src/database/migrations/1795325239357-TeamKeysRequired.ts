@@ -1,5 +1,5 @@
 import { MigrationInterface, QueryRunner } from "typeorm";
-import { deriveTeamKey, GENERAL_TEAM_KEY } from "../../teams/team-key.js";
+import { deriveTeamKey, GENERAL_TEAM_KEY } from "../../teams/lib/team-key.js";
 
 /** Every team has a key from now on: fills in any team created without one, then requires it. */
 export class TeamKeysRequired1795325239357 implements MigrationInterface {

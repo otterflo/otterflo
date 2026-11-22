@@ -9,7 +9,7 @@ import {
   type Relation,
   UpdateDateColumn,
 } from 'typeorm';
-import { User } from './user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 
 /** Better Auth `account`: a user's sign-in methods (password, Google). */
 @Entity({ name: 'accounts' })

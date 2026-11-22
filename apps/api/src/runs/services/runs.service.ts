@@ -1,0 +1,574 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { type DataSource, type EntityManager, In, LessThan, MoreThan, type Repository } from 'typeorm';
+import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
+import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
+import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { User } from '../../users/entities/user.entity.js';
+import { RunTokensService } from '../../auth/services/run-tokens.service.js';
+import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
+import { AppError, conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { isUuid } from '../../common/lib/ids.js';
+import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
+import { storageJson } from '../../storage/lib/storage-http.js';
+import type { StorageNode } from '../../storage/lib/storage.types.js';
+import { TasksService } from '../../tasks/services/tasks.service.js';
+import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
+import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
+import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
+import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
+import { RunEvent } from '../entities/run-event.entity.js';
+import { Run } from '../entities/run.entity.js';
+import type { StoredRunEvent } from '../lib/run-events.js';
+import { REPLAY_PAGE } from '../lib/run-events.stream.js';
+import { type RunEndedListener, RunHooks } from './run-hooks.js';
+import { toRunDto } from '../lib/run-mapper.js';
+import { RunStreamsService } from './run-streams.service.js';
+import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
+import {
+  ACTIVE_RUN_STATUSES,
+  BUDGET_LIMITS,
+  DEFAULT_RUN_MODE,
+  isActiveStatus,
+  type PersonRef,
+  RUN_STATUSES,
+  type RunBudget,
+  type RunKind,
+  type RunMode,
+  type RunModel,
+  type RunStatus,
+  type SandboxKind,
+} from '../lib/run-types.js';
+import type { RunDto } from '../dto/runs.dto.js';
+
+/** Plain names for run modes, for messages. */
+const MODE_NAMES: Record<RunMode, string> = {
+  ask_before_changes: 'Ask before changes',
+  accept_edits: 'Accept edits',
+  full_access: 'Full access',
+};
+
+/** A run as one person may see it. `contentHidden`: an owner or admin looking at someone else's chat run. */
+export interface RunView {
+  run: Run;
+  contentHidden: boolean;
+}
+
+/** How long the MCP token of a run in a sandbox lives: the agent can't fetch a new one mid-run. */
+const SANDBOX_TOKEN_HOURS = 24;
+
+/** What starts a run. `startedBy` is the person the run acts for; their access is the agent's ceiling. */
+export interface StartRunInput {
+  workspaceId: string;
+  kind: RunKind;
+  startedBy: Actor;
+  /** What to do, in plain words. */
+  instruction: string;
+  /** An agent id (`otterflo`, `opencode`). Default: the workspace's default agent, else `otterflo`. */
+  agent?: string | null;
+  /** Default: the workspace's default model. */
+  model?: RunModel | null;
+  /** Merged over the workspace's default budget. */
+  budget?: Partial<RunBudget> | null;
+  chatId?: string | null;
+  /** The chat message that started the run. */
+  messageId?: string | null;
+  /** The readable task ID (`MKT-12`). */
+  taskId?: string | null;
+  /** Default: Ask before changes. */
+  mode?: RunMode | null;
+  /** Where a coding agent runs: its sandbox kind (default `docker`). The built-in agent takes none. */
+  where?: SandboxKind | null;
+}
+
+/** A run that was checked and filled in with the workspace's defaults, ready to save. */
+export type PreparedRun = Pick<
+  Run,
+  'workspaceId' | 'kind' | 'chatId' | 'messageId' | 'taskId' | 'agent' | 'model' | 'budget' | 'mode' | 'sandbox' | 'instruction' | 'startedBy' | 'status'
+>;
+
+/** What the caller wants to do with a run: see it, read its events, or stop it. */
+export type RunAccess = 'see' | 'events' | 'stop';
+
+export interface HistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  /** The person, or for an agent's message the agent. */
+  name: string;
+}
+
+/** `GET /internal/runs/:runId/context` (contracts/agent-runs.md, "Worker protocol"). */
+export interface RunContext {
+  run: RunDto;
+  instruction: string;
+  history: HistoryMessage[];
+  model: ModelCredentials;
+  mcp: { url: string; token: string; expiresAt: Date };
+  /** The person's tool rules, with the run's mode on top. */
+  rules: Record<string, ToolRuleValue>;
+  budget: RunBudget;
+  /** The person the run acts for, and the workspace, for the agent's instructions. */
+  person: PersonRef;
+  workspace: { id: string; name: string };
+  /** The workspace folder a task run works in (its project folder, or team folder). Null for chat runs. */
+  folder: string | null;
+  /** The storage service as the API reaches it. The worker copies `folder` from it. */
+  storageUrl: string;
+  /** Where an agent's small, quick calls go: the workspace's fast model on the run's provider, else the provider's small model, else the run's model. */
+  fastModel: RunModel;
+  /** How long a coding agent's approval card waits for the person before it expires (MCP_APPROVAL_TIMEOUT_SECONDS). */
+  approvalTimeoutSeconds: number;
+}
+
+/** What became of a coding agent's approval that timed out: it expired, or the person answered just in time. */
+export interface ExpiredApproval {
+  status: 'expired' | 'allowed' | 'denied';
+  decision: 'allow_once' | 'always_allow' | 'deny' | null;
+  message: string | null;
+  /** How many of the run's approvals expired, this one included. */
+  expired: number;
+}
+
+const HISTORY_MESSAGES = 40;
+const HISTORY_CHARS = 100_000;
+const MESSAGE_CHARS = 20_000;
+
+/**
+ * Agent runs: starting them, reading them, stopping them, and the context the agent worker
+ * reads to run one. The worker's events are stored by RunEventsConsumer.
+ */
+@Injectable()
+export class RunsService {
+  private readonly logger = new Logger(RunsService.name);
+  private readonly mcpUrl: string;
+  private readonly storageUrl: string;
+  private readonly approvalTimeoutSeconds: number;
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    @InjectRepository(Run) private readonly runs: Repository<Run>,
+    @InjectRepository(RunEvent) private readonly events: Repository<RunEvent>,
+    @InjectRepository(ChatMessage) private readonly messages: Repository<ChatMessage>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Workspace) private readonly workspaces: Repository<Workspace>,
+    private readonly access: WorkspaceAccessService,
+    private readonly settings: AgentSettingsService,
+    private readonly providers: ModelProvidersService,
+    private readonly toolRules: ToolRulesService,
+    private readonly runTokens: RunTokensService,
+    private readonly storageAccess: StorageAccessService,
+    private readonly streams: RunStreamsService,
+    private readonly hooks: RunHooks,
+    private readonly tasks: TasksService,
+    private readonly availability: AgentAvailabilityService,
+    @InjectEnv() env: Env,
+  ) {
+    this.mcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/mcp`;
+    this.storageUrl = env.STORAGE_INTERNAL_URL;
+    this.approvalTimeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
+  }
+
+  /**
+   * Calls `listener` whenever a run ends (`finished`, `failed` or `stopped`), on the API instance
+   * that stores its last event. Returns a function that removes the listener.
+   */
+  onRunEnded(listener: RunEndedListener): () => void {
+    return this.hooks.add(listener);
+  }
+
+  /** Creates a run and queues it for the agent worker. */
+  async start(input: StartRunInput): Promise<RunDto> {
+    await this.access.membership(input.startedBy, input.workspaceId);
+    const run = await this.create(input);
+    await this.enqueue(run);
+    return toRunDto(run, displayName(input.startedBy));
+  }
+
+  /**
+   * Creates a run without queuing it, in `manager`'s transaction when given. Call `enqueue`
+   * after the transaction commits.
+   */
+  async create(input: StartRunInput, manager: EntityManager = this.dataSource.manager): Promise<Run> {
+    return this.insert(await this.prepare(input), manager);
+  }
+
+  /** Checks a run's input and fills in the workspace's defaults. Saves nothing. */
+  async prepare(input: StartRunInput): Promise<PreparedRun> {
+    const settings = await this.settings.resolved(input.workspaceId);
+    const agentId = input.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
+    const agent = await this.availability.find(agentId);
+    if (!agent) throw invalid(`There is no agent "${agentId}".`);
+    if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
+    if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
+    if (agent.builtIn && input.where) throw invalid(`${agent.name} runs inside the agent worker, so it takes no where.`);
+    const mode = input.mode ?? DEFAULT_RUN_MODE;
+    if (modeRank(mode) > modeRank(settings.maxRunMode)) {
+      throw forbidden(
+        `This workspace lets runs go up to ${MODE_NAMES[settings.maxRunMode]}, so a run can't start in ${MODE_NAMES[mode]}. ` +
+          'Pick a lower mode, or ask an owner or admin to allow it.',
+      );
+    }
+    const instruction = input.instruction.trim();
+    if (!instruction) throw invalid('A run needs an instruction.');
+    const budget: RunBudget = {
+      maxCostCents: clamp(input.budget?.maxCostCents ?? settings.defaultBudget.maxCostCents, 1, BUDGET_LIMITS.maxCostCents),
+      maxMinutes: clamp(input.budget?.maxMinutes ?? settings.defaultBudget.maxMinutes, 1, BUDGET_LIMITS.maxMinutes),
+    };
+    const model = input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    return {
+      workspaceId: input.workspaceId,
+      kind: input.kind,
+      chatId: input.chatId ?? null,
+      messageId: input.messageId ?? null,
+      taskId: input.taskId ?? null,
+      agent: { id: agent.id, name: agent.name, harness: agent.harness },
+      model,
+      budget,
+      mode,
+      sandbox: sandboxFor(agent, input.where),
+      instruction,
+      startedBy: input.startedBy.userId,
+      status: 'queued',
+    };
+  }
+
+  /** Saves a prepared run, in `manager`'s transaction when given. Call `enqueue` after it commits. */
+  insert(prepared: PreparedRun, manager: EntityManager = this.dataSource.manager): Promise<Run> {
+    return manager.save(manager.create(Run, prepared));
+  }
+
+  /** Puts a created run on `otterflo:runs`. If Redis is down, the run fails at once and this throws. */
+  async enqueue(run: Run): Promise<void> {
+    try {
+      await this.streams.enqueue(run.id);
+    } catch (error) {
+      this.logger.error(`Could not queue run ${run.id}: ${String(error)}`);
+      await this.runs.update(
+        { id: run.id },
+        { status: 'failed', error: 'The run could not be queued. Try again in a moment.', finishedAt: () => 'now()' },
+      );
+      throw new AppError('internal', 'The agent queue is unavailable. Try again in a moment.', 503);
+    }
+  }
+
+  async get(actor: Actor, runId: string): Promise<RunDto> {
+    const { run, contentHidden } = await this.findForActor(actor, runId);
+    return toRunDto(run, await this.personName(run, actor), { contentHidden });
+  }
+
+  /**
+   * A run the caller may see, read the events of, or stop, in a workspace they belong to.
+   * - The person the run acts for sees and stops it.
+   * - Task runs: owners and admins see and stop them; anyone who can reach the task's team sees
+   *   them (403 when they try to stop one).
+   * - Chat runs stay with their person, like chats. Owners and admins see that one exists, with
+   *   its agent, status and cost (`contentHidden`), and can stop it, but not read its events.
+   * Anyone else gets 404, so a run they can't see stays unknown to them.
+   */
+  async findForActor(actor: Actor, runId: string, access: RunAccess = 'see'): Promise<RunView> {
+    const missing = notFound('Run not found.');
+    const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
+    if (!run) throw missing;
+    const membership = await this.access.membership(actor, run.workspaceId).catch(() => null);
+    if (!membership) throw missing;
+    if (run.startedBy === actor.userId) return { run, contentHidden: false };
+    if (run.kind !== 'task' || !run.taskId) {
+      if (membership.role === 'member') throw missing;
+      if (access === 'events') {
+        throw forbidden(`Only ${await this.personName(run)} can see what happens in their chat runs. Owners and admins see the run and can stop it.`);
+      }
+      return { run, contentHidden: true };
+    }
+    if (membership.role !== 'member') return { run, contentHidden: false };
+    if (!(await this.tasks.canSeeRuns(actor, run.workspaceId, run.taskId))) throw missing;
+    if (access === 'stop') throw forbidden('Only the person this run works for, or an owner or admin, can stop it.');
+    return { run, contentHidden: false };
+  }
+
+  /**
+   * The workspace's runs, newest first, for owners and admins: what is running, for whom, and what
+   * it costs. Someone else's chat runs come with their content hidden.
+   */
+  async list(actor: Actor, workspaceId: string, query: { status?: string; limit?: number; startedBy?: 'me' } = {}): Promise<RunDto[]> {
+    const own = query.startedBy === 'me';
+    // Everyone sees their own runs; only owners and admins see the rest.
+    if (own) await this.access.membership(actor, workspaceId);
+    else await this.access.requireAdmin(actor, workspaceId, "see the workspace's runs. Ask for your own with startedBy=me");
+    const statuses = parseStatuses(query.status);
+    const rows = await this.runs.find({
+      where: { workspaceId, ...(own ? { startedBy: actor.userId } : {}), ...(statuses ? { status: In(statuses) } : {}) },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      take: Math.min(Math.max(query.limit ?? 100, 1), 200),
+    });
+    const names = new Map<string, string>();
+    for (const userId of new Set(rows.map((row) => row.startedBy))) names.set(userId, await this.personName({ startedBy: userId }, actor));
+    return rows.map((row) =>
+      toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }),
+    );
+  }
+
+  /** A run by id, or null. No access checks: for the MCP server, which has checked the run token. */
+  async byId(runId: string): Promise<Run | null> {
+    return isUuid(runId) ? this.runs.findOneBy({ id: runId }) : null;
+  }
+
+  /** Whether a run is still going on a task, and which one. */
+  async activeOnTask(workspaceId: string, taskId: string, manager: EntityManager = this.dataSource.manager): Promise<Run | null> {
+    return manager.findOne(Run, { where: { workspaceId, taskId, status: In([...ACTIVE_RUN_STATUSES]) }, order: { createdAt: 'DESC' } });
+  }
+
+  /** The display name of the person a run acts for. */
+  async personName(run: Pick<Run, 'startedBy'>, actor?: Actor): Promise<string> {
+    if (actor && actor.userId === run.startedBy) return displayName(actor);
+    const user = await this.users.findOneBy({ id: run.startedBy });
+    return user ? displayName(user) : run.startedBy;
+  }
+
+  /** Whether a run is still going in a chat. */
+  async activeInChat(chatId: string, manager: EntityManager = this.dataSource.manager): Promise<boolean> {
+    return manager.existsBy(Run, { chatId, status: In([...ACTIVE_RUN_STATUSES]) });
+  }
+
+  /** The run still going in each of these chats (the newest, if several): chat id → run. */
+  async activeInChats(chatIds: string[]): Promise<Map<string, { id: string; status: RunStatus }>> {
+    const active = new Map<string, { id: string; status: RunStatus }>();
+    if (!chatIds.length) return active;
+    const rows = await this.runs.find({
+      where: { chatId: In(chatIds), status: In([...ACTIVE_RUN_STATUSES]) },
+      select: { id: true, chatId: true, status: true, createdAt: true },
+      order: { createdAt: 'DESC' },
+    });
+    for (const row of rows) if (row.chatId && !active.has(row.chatId)) active.set(row.chatId, { id: row.id, status: row.status });
+    return active;
+  }
+
+  /**
+   * Asks a run to stop. The person is recorded right away (`run.stopped`); the worker ends the
+   * run with `run.finished` (status `stopped`). A queued run that no worker has started ends at once.
+   */
+  async stop(actor: Actor, runId: string): Promise<void> {
+    const { run } = await this.findForActor(actor, runId, 'stop');
+    if (!isActiveStatus(run.status)) return;
+    await this.requestStop(run, { userId: actor.userId, name: displayName(actor) });
+  }
+
+  /**
+   * Stops every active run a person started in a workspace, recorded as stopped by `by`: for
+   * someone who leaves or is removed. Returns how many runs were asked to stop.
+   */
+  async stopStartedBy(workspaceId: string, userId: string, by: PersonRef): Promise<number> {
+    const active = await this.runs.find({ where: { workspaceId, startedBy: userId, status: In([...ACTIVE_RUN_STATUSES]) } });
+    for (const run of active) await this.requestStop(run, by);
+    return active.length;
+  }
+
+  private async requestStop(run: Run, by: PersonRef): Promise<void> {
+    await this.streams.appendEvent(run.id, 'run.stopped', { by });
+    await this.streams.stop(run.id);
+    if (run.status === 'queued') {
+      await this.streams.appendEvent(run.id, 'run.finished', {
+        status: 'stopped',
+        summary: `Stopped by ${by.name} before it started.`,
+        usage: run.usage,
+        changedFiles: [],
+      });
+    }
+  }
+
+  /** Stored events after `afterSeq`, oldest first. */
+  async eventsAfter(runId: string, afterSeq: number): Promise<StoredRunEvent[]> {
+    const rows = await this.events.find({ where: { runId, seq: MoreThan(afterSeq) }, order: { seq: 'ASC' }, take: REPLAY_PAGE });
+    return rows.map((row) => ({ runId: row.runId, seq: row.seq, type: row.type, data: row.data }));
+  }
+
+  async hasEnded(runId: string): Promise<boolean> {
+    const run = await this.runs.findOne({ where: { id: runId }, select: { id: true, finishedAt: true } });
+    return !run || run.finishedAt !== null;
+  }
+
+  /** What the agent worker needs to run a run. It holds a decrypted model key: never log it. */
+  async context(runId: string): Promise<RunContext> {
+    const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
+    if (!run) throw notFound('Run not found.');
+    const [user, workspace] = await Promise.all([
+      this.users.findOneBy({ id: run.startedBy }),
+      this.workspaces.findOneBy({ id: run.workspaceId }),
+    ]);
+    if (!user || !workspace) throw notFound('Run not found.');
+    if (!(await this.access.isMember(run.workspaceId, run.startedBy))) {
+      throw forbidden(`${user.name || user.email} is no longer a member of this workspace, so the run can't act for them.`);
+    }
+    const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
+    const personName = displayName(actor);
+    const [instruction, history, model, rules, folder, fastModel] = await Promise.all([
+      this.instructionFor(run, actor),
+      run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
+      this.providers.credentialsFor(run.workspaceId, run.model),
+      this.rulesFor(run),
+      run.kind === 'task' && run.taskId ? this.tasks.folderOf(run.workspaceId, run.taskId) : Promise.resolve(null),
+      this.settings.fastModel(run.workspaceId, run.model),
+    ]);
+    // Lives as long as the run may work, plus a margin; it stops working when the run ends. A
+    // coding agent in a sandbox gets one token for the whole run, so approval waits fit in it.
+    const ttlSeconds = run.sandbox
+      ? (SANDBOX_TOKEN_HOURS * 60 + run.budget.maxMinutes) * 60
+      : (Math.min(run.budget.maxMinutes, 240) + 10) * 60;
+    const { token, expiresAt } = this.runTokens.mint({
+      runId: run.id,
+      userId: run.startedBy,
+      workspaceId: run.workspaceId,
+      agent: { id: run.agent.id, name: run.agent.name },
+      ttlSeconds,
+    });
+    return {
+      run: toRunDto(run, personName),
+      instruction,
+      history,
+      model,
+      mcp: { url: this.mcpUrl, token, expiresAt },
+      rules,
+      budget: run.budget,
+      person: { userId: user.id, name: personName },
+      workspace: { id: workspace.id, name: workspace.name },
+      folder: folder?.path ?? null,
+      storageUrl: this.storageUrl,
+      fastModel,
+      approvalTimeoutSeconds: this.approvalTimeoutSeconds,
+    };
+  }
+
+  /**
+   * The rules a run follows now: the person's rules (the workspace's and their own), with the
+   * run's mode on top, capped at the workspace's highest mode. The worker's context and the MCP
+   * server both use it, so they agree.
+   */
+  async rulesFor(run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'>): Promise<Record<string, ToolRuleValue>> {
+    const [rules, cap] = await Promise.all([this.toolRules.rulesFor(run.workspaceId, run.startedBy), this.settings.maxRunMode(run.workspaceId)]);
+    return rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules);
+  }
+
+  /**
+   * A storage token for a task run's agent: the person, recorded as "<agent> for <person>", for
+   * the share root of the run's folder only. The worker copies the folder in with it and saves
+   * the changed files back. It works until the run's last event is stored. Tokens live 10 minutes.
+   */
+  async storageToken(runId: string): Promise<{ token: string; expiresAt: Date }> {
+    const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
+    if (!run) throw notFound('Run not found.');
+    if (run.finishedAt) throw conflict('This run has ended, so it gets no more storage tokens.');
+    if (run.kind !== 'task' || !run.taskId) throw invalid('Only task runs work on a workspace folder.');
+    const user = await this.users.findOneBy({ id: run.startedBy });
+    if (!user || !(await this.access.isMember(run.workspaceId, run.startedBy))) {
+      throw forbidden("The person this run works for is no longer a member of the workspace, so the run can't act for them.");
+    }
+    const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
+    if (!folder) throw notFound(`${run.taskId}'s file was not found, so the run has no folder to work in.`);
+    const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
+    const access = await this.storageAccess.issue(actor, run.workspaceId, { id: run.agent.id, name: run.agent.name }, { onlyRoots: [folder.rootId] });
+    if (!Object.keys(access.roots).length) throw forbidden(`${displayName(actor)} can no longer reach ${folder.path}.`);
+    return { token: access.token, expiresAt: access.expiresAt };
+  }
+
+  /**
+   * Ends a coding agent's approval card nobody answered within MCP_APPROVAL_TIMEOUT_SECONDS: it
+   * expires, unless the person decided at the last moment, and then their decision counts.
+   * `expired` counts the run's expired approvals, this one included.
+   */
+  async expireApproval(runId: string, approvalId: string): Promise<ExpiredApproval> {
+    if (!isUuid(runId) || !isUuid(approvalId)) throw notFound('Approval not found.');
+    const updated: Array<{ id: string }> = await this.dataSource
+      .query(
+        `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now()
+         WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending' RETURNING "id"`,
+        [approvalId, runId],
+      )
+      .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as Array<{ id: string }>) : (result as Array<{ id: string }>)));
+    const rows: Array<{ status: string; decision: string | null; message: string | null }> = updated.length
+      ? []
+      : await this.dataSource.query(`SELECT "status", "decision", "message" FROM "approvals" WHERE "id" = $1 AND "run_id" = $2`, [approvalId, runId]);
+    const decided = rows[0];
+    if (decided && (decided.status === 'allowed' || decided.status === 'denied') && decided.decision) {
+      return { status: decided.status, decision: decided.decision as ExpiredApproval['decision'], message: decided.message, expired: await this.expiredCount(runId) };
+    }
+    // Also when the card isn't stored yet: this event comes after it, so it expires when it is.
+    const notStored = !updated.length && !decided;
+    if (updated.length || notStored) await this.streams.appendEvent(runId, 'approval.resolved', { approvalId, status: 'expired', decision: null, by: null });
+    return { status: 'expired', decision: null, message: null, expired: (await this.expiredCount(runId)) + (notStored ? 1 : 0) };
+  }
+
+  private async expiredCount(runId: string): Promise<number> {
+    const rows: Array<{ count: number }> = await this.dataSource.query(
+      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'expired'`,
+      [runId],
+    );
+    return rows[0]?.count ?? 0;
+  }
+
+  /** The run's instruction, with the paths of files attached to the chat message. */
+  private async instructionFor(run: Run, actor: Actor): Promise<string> {
+    if (!run.messageId) return run.instruction;
+    const message = await this.messages.findOneBy({ id: run.messageId });
+    const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
+    if (!nodeIds.length) return run.instruction;
+    try {
+      const { token } = await this.storageAccess.issue(actor, run.workspaceId);
+      const paths = await Promise.all(
+        nodeIds.map((nodeId) =>
+          storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${nodeId}`, { token }).then(
+            (node) => node.path,
+            () => null,
+          ),
+        ),
+      );
+      const found = paths.filter((path): path is string => !!path);
+      return found.length ? `${run.instruction}\n\nAttached: ${found.join(', ')}` : run.instruction;
+    } catch (error) {
+      this.logger.warn(`Could not look up the attachments of run ${run.id}: ${String(error)}`);
+      return run.instruction;
+    }
+  }
+
+  /** Earlier messages in the run's chat, oldest first, trimmed to a budget. */
+  private async historyFor(run: Run): Promise<HistoryMessage[]> {
+    const start = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
+    const before = start?.createdAt ?? run.createdAt;
+    const rows = await this.messages.find({
+      where: { chatId: run.chatId!, role: In(['user', 'assistant']), createdAt: LessThan(before) },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      take: HISTORY_MESSAGES,
+    });
+    const history: HistoryMessage[] = [];
+    let chars = 0;
+    for (const row of rows) {
+      if (row.id === run.messageId) continue;
+      const content = row.content.length > MESSAGE_CHARS ? `${row.content.slice(0, MESSAGE_CHARS)}…` : row.content;
+      chars += content.length;
+      if (chars > HISTORY_CHARS) break;
+      history.push({
+        role: row.role === 'assistant' ? 'assistant' : 'user',
+        content,
+        name: row.role === 'assistant' && row.authorAgent ? row.authorAgent.name : row.authorName,
+      });
+    }
+    return history.reverse();
+  }
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(Math.round(value), min), max);
+}
+
+/** `?status=` for run lists: `active`, `all`, or statuses separated by commas. Null: every status. */
+function parseStatuses(value: string | undefined): RunStatus[] | null {
+  const text = value?.trim();
+  if (!text || text === 'all') return null;
+  if (text === 'active') return [...ACTIVE_RUN_STATUSES];
+  const statuses = text.split(',').map((status) => status.trim());
+  const unknown = statuses.filter((status) => !(RUN_STATUSES as readonly string[]).includes(status));
+  if (unknown.length) throw invalid(`status must be active, all, or one or more of ${RUN_STATUSES.join(', ')}.`);
+  return statuses as RunStatus[];
+}

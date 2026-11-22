@@ -3,9 +3,9 @@ import { RunsModule } from '../runs/runs.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
-import { McpApprovalsService } from './mcp-approvals.service.js';
-import { McpController } from './mcp.controller.js';
-import { McpSessionsService } from './mcp-sessions.service.js';
+import { McpApprovalsService } from './services/mcp-approvals.service.js';
+import { McpController } from './controllers/mcp.controller.js';
+import { McpSessionsService } from './services/mcp-sessions.service.js';
 
 /** The MCP server at /mcp, with agent runs' rules applied to their calls (RunsModule). */
 @Module({

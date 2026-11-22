@@ -3,8 +3,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettings } from '../agent-settings/entities/agent-settings.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ModelProvider } from './entities/model-provider.entity.js';
-import { ModelProvidersController } from './model-providers.controller.js';
-import { ModelProvidersService } from './model-providers.service.js';
+import { ModelProvidersController } from './controllers/model-providers.controller.js';
+import { ModelProvidersService } from './services/model-providers.service.js';
 
 /** Model providers a workspace adds with its own keys. */
 @Module({

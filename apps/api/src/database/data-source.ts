@@ -3,7 +3,7 @@
 // the environment (Docker) win.
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
-import { buildDataSourceOptions } from './database.config.js';
+import { buildDataSourceOptions } from './lib/database.config.js';
 
 // Entity files must only use relative imports, so the CLI can load them on its own.
 const src = `${import.meta.dirname}/..`;

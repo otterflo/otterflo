@@ -1,21 +1,21 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { User } from '../auth/entities/user.entity.js';
-import { ProjectIndexRow } from '../projects/entities/project-index-row.entity.js';
-import { ProjectsController } from '../projects/projects.controller.js';
-import { ProjectsService } from '../projects/projects.service.js';
+import { User } from '../users/entities/user.entity.js';
+import { ProjectIndexRow } from './entities/project-index-row.entity.js';
+import { ProjectsController } from './controllers/projects.controller.js';
+import { ProjectsService } from './services/projects.service.js';
 import { TeamsModule } from '../teams/teams.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { TaskComment } from './entities/task-comment.entity.js';
 import { TaskIndexRow } from './entities/task-index-row.entity.js';
-import { TaskAccessService } from './task-access.service.js';
-import { TaskIndexConsumer } from './task-index.consumer.js';
-import { TaskIndexService } from './task-index.service.js';
-import { TaskStorageService } from './task-storage.js';
-import { TaskToolsFactory } from './task-tools.js';
-import { TasksController } from './tasks.controller.js';
-import { TasksService } from './tasks.service.js';
+import { TaskAccessService } from './services/task-access.service.js';
+import { TaskIndexConsumer } from './services/task-index.consumer.js';
+import { TaskIndexService } from './services/task-index.service.js';
+import { TaskStorageService } from './services/task-storage.js';
+import { TaskToolsFactory } from './services/task-tools.js';
+import { TasksController } from './controllers/tasks.controller.js';
+import { TasksService } from './services/tasks.service.js';
 
 /**
  * Projects and tasks: Markdown files in the workspace (project.md, tasks/*.md), an index of them

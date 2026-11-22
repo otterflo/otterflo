@@ -1,8 +1,8 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { clientIpMiddleware } from './auth/client-ip.js';
-import { ErrorFilter } from './common/error.filter.js';
-import { createValidationPipe } from './common/validation.js';
-import { type Env, trustedOrigins, trustProxySetting } from './config/env.js';
+import { clientIpMiddleware } from './auth/lib/client-ip.js';
+import { ErrorFilter } from './common/filters/error.filter.js';
+import { createValidationPipe } from './common/lib/validation.js';
+import { type Env, trustedOrigins, trustProxySetting } from './config/lib/env.js';
 import { setupOpenApi } from './openapi.js';
 
 /**

@@ -1,5 +1,5 @@
 import { MigrationInterface, QueryRunner } from "typeorm";
-import { deriveTeamKey, GENERAL_TEAM_KEY } from "../../teams/team-key.js";
+import { deriveTeamKey, GENERAL_TEAM_KEY } from "../../teams/lib/team-key.js";
 
 /**
  * Team keys (MKT in MKT-12) and the per-team task counter. Existing teams get keys derived

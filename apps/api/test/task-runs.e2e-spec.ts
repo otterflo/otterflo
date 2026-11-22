@@ -83,7 +83,7 @@ describe('agents working on tasks (e2e)', () => {
     await create({ teamId: marketing.id, projectId: project.id, title: 'Design the banner' });
     await create({ teamId: general.id, title: 'Order team lunch' });
 
-    const { RunHooks } = await import('../src/runs/run-hooks.js');
+    const { RunHooks } = await import('../src/runs/services/run-hooks.js');
     const hooks = t.app.get(RunHooks);
     fireEnded = (event) => hooks.ended(event as never);
   });
@@ -301,7 +301,7 @@ describe('agents working on tasks (e2e)', () => {
     expect(await ids(priya, '?status=in_review&startedBy=me')).toEqual([]);
     expect(await ids(marcus, '?status=in_review&startedBy=me')).toEqual(['MKT-1']);
     expect(await ids(priya, `?status=in_review&startedBy=user:${marcus.userId}`)).toEqual(['MKT-1']);
-    const { TasksService } = await import('../src/tasks/tasks.service.js');
+    const { TasksService } = await import('../src/tasks/services/tasks.service.js');
     expect((await t.app.get(TasksService).listInReviewStartedBy(ws, marcus.userId)).map((found) => found.id)).toEqual(['MKT-1']);
     // The Inbox is the pending approvals next to those tasks.
     expect((await marcus.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body).toEqual([]);

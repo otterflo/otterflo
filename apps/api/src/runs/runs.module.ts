@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
-import { User } from '../auth/entities/user.entity.js';
+import { User } from '../users/entities/user.entity.js';
 import { ChatMessage } from '../chats/entities/chat-message.entity.js';
 import { Chat } from '../chats/entities/chat.entity.js';
 import { ModelProvidersModule } from '../model-providers/model-providers.module.js';
@@ -12,16 +12,16 @@ import { Workspace } from '../workspaces/entities/workspace.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { RunEvent } from './entities/run-event.entity.js';
 import { Run } from './entities/run.entity.js';
-import { RunEventsConsumer } from './run-events.consumer.js';
-import { RunEventsHub } from './run-events.hub.js';
-import { RunHooks } from './run-hooks.js';
-import { RunStreamsService } from './run-streams.service.js';
-import { RunsInternalController } from './runs-internal.controller.js';
-import { RunsController } from './runs.controller.js';
-import { RunsService } from './runs.service.js';
-import { TaskRunsController } from './task-runs.controller.js';
-import { TaskRunsService } from './task-runs.service.js';
-import { WorkspaceRunsController } from './workspace-runs.controller.js';
+import { RunEventsConsumer } from './services/run-events.consumer.js';
+import { RunEventsHub } from './services/run-events.hub.js';
+import { RunHooks } from './services/run-hooks.js';
+import { RunStreamsService } from './services/run-streams.service.js';
+import { RunsInternalController } from './controllers/runs-internal.controller.js';
+import { RunsController } from './controllers/runs.controller.js';
+import { RunsService } from './services/runs.service.js';
+import { TaskRunsController } from './controllers/task-runs.controller.js';
+import { TaskRunsService } from './services/task-runs.service.js';
+import { WorkspaceRunsController } from './controllers/workspace-runs.controller.js';
 
 /**
  * Agent runs (contracts/agent-runs.md): the Run and its events, the worker protocol's streams,

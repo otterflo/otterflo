@@ -1,6 +1,6 @@
 // Model endpoints on private networks, for ALLOW_PRIVATE_MODEL_ENDPOINTS=false.
 // The product API checks when a provider is saved; the worker checks before each call. Keep this
-// file in step with apps/api/src/model-providers/private-endpoints.ts.
+// file in step with apps/api/src/model-providers/lib/private-endpoints.ts.
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 

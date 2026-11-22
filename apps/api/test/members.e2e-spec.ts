@@ -1,7 +1,7 @@
 // Members: their teams and when they were last active, role changes, removal and leaving.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MemberActivityService } from '../src/auth/member-activity.service.js';
-import { RunTokensService } from '../src/auth/run-tokens.service.js';
+import { MemberActivityService } from '../src/members/services/member-activity.service.js';
+import { RunTokensService } from '../src/auth/services/run-tokens.service.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 type Person = Awaited<ReturnType<TestApp['signUp']>>;

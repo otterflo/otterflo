@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { accessTokenClaims, rootGrants, TOKEN_TTL_SECONDS } from '../access-token.js';
+import { decodeJwt, generateSigningKeyPair, jwkThumbprint, signJwt, verifyJwt } from '../jwt.js';
+import { deriveKeyEncryptionKey, openPrivateKey, sealPrivateKey } from '../key-crypto.js';
+
+const options = { issuer: 'otterflo-api', audience: 'otterflo-storage' };
+
+describe('jwt', () => {
+  it('computes RFC 7638 thumbprints (RFC 8037 A.3 vector)', () => {
+    expect(jwkThumbprint({ kty: 'OKP', crv: 'Ed25519', x: '11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo' })).toBe(
+      'kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k',
+    );
+  });
+
+  it('signs EdDSA tokens that verify against the JWK Set', () => {
+    const key = generateSigningKeyPair();
+    const jwks = { keys: [{ ...key.publicJwk, kid: key.kid, alg: 'EdDSA' as const, use: 'sig' as const }] };
+    const claims = accessTokenClaims({
+      userId: 'user-1',
+      name: 'Priya Shah',
+      workspaceId: '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41',
+      roots: { '*': ['list', 'read', 'write'] },
+      agent: { id: 'claude-code', name: 'Claude Code' },
+      jti: 'jti-1',
+    });
+    const token = signJwt({ ...claims }, key);
+
+    expect(decodeJwt(token).header).toEqual({ alg: 'EdDSA', typ: 'JWT', kid: key.kid });
+    expect(verifyJwt(token, jwks, options)).toEqual({ ...claims });
+    expect(claims.exp - claims.iat).toBe(TOKEN_TTL_SECONDS);
+    expect(claims.act).toEqual({ type: 'agent', id: 'claude-code', name: 'Claude Code' });
+  });
+
+  it('rejects tampered, foreign, expired and misaddressed tokens', () => {
+    const key = generateSigningKeyPair();
+    const other = generateSigningKeyPair();
+    const jwks = { keys: [{ ...key.publicJwk, kid: key.kid, alg: 'EdDSA' as const, use: 'sig' as const }] };
+    const now = Math.floor(Date.now() / 1000);
+    const base = { iss: 'otterflo-api', aud: 'otterflo-storage', sub: 'u', iat: now, exp: now + 600 };
+
+    const token = signJwt(base, key);
+    const [h, , s] = token.split('.');
+    const forged = `${h}.${Buffer.from(JSON.stringify({ ...base, sub: 'someone-else' })).toString('base64url')}.${s}`;
+    expect(() => verifyJwt(forged, jwks, options)).toThrow('Bad signature');
+    expect(() => verifyJwt(signJwt(base, { ...other, kid: key.kid }), jwks, options)).toThrow('Bad signature');
+    expect(() => verifyJwt(signJwt(base, other), jwks, options)).toThrow('Unknown kid');
+    expect(() => verifyJwt(signJwt({ ...base, exp: now - 31 }, key), jwks, options)).toThrow('Expired');
+    expect(() => verifyJwt(signJwt({ ...base, exp: now - 29 }, key), jwks, options)).not.toThrow();
+    expect(() => verifyJwt(signJwt({ ...base, aud: 'elsewhere' }, key), jwks, options)).toThrow('Wrong audience');
+  });
+});
+
+describe('root grants', () => {
+  it('gives owners and admins every root, and members their roots', () => {
+    expect(rootGrants('owner', ['a'])).toEqual({ '*': ['list', 'read', 'write'] });
+    expect(rootGrants('admin', [])).toEqual({ '*': ['list', 'read', 'write'] });
+    expect(rootGrants('member', ['general', 'marketing', 'general'])).toEqual({
+      general: ['list', 'read', 'write'],
+      marketing: ['list', 'read', 'write'],
+    });
+    expect(accessTokenClaims({ userId: 'u', name: 'n', workspaceId: 'w', roots: {}, jti: 'j' })).not.toHaveProperty('act');
+  });
+});
+
+describe('signing key encryption', () => {
+  it('round-trips, and fails with another secret or key id', () => {
+    const kek = deriveKeyEncryptionKey('a-secret-that-is-at-least-32-characters');
+    const plaintext = Buffer.from('private key bytes');
+    const sealed = sealPrivateKey(plaintext, kek, 'kid-1');
+    expect(sealed).toMatch(/^v1\./);
+    expect(sealed).not.toContain(plaintext.toString('base64url'));
+    expect(openPrivateKey(sealed, kek, 'kid-1')).toEqual(plaintext);
+    expect(() => openPrivateKey(sealed, deriveKeyEncryptionKey('another-secret-that-is-32-characters-long'), 'kid-1')).toThrow();
+    expect(() => openPrivateKey(sealed, kek, 'kid-2')).toThrow();
+    expect(sealPrivateKey(plaintext, kek, 'kid-1')).not.toBe(sealed);
+  });
+});

@@ -1,0 +1,89 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
+import { conflict, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
+import { StorageError, storageFetch, storageJson } from '../lib/storage-http.js';
+import type { Author, StorageNode } from '../lib/storage.types.js';
+
+/**
+ * The storage service's internal API (`/internal/v1/*`, service token): workspaces and
+ * share roots. Errors come out as contract errors, ready for a REST response.
+ */
+@Injectable()
+export class StorageInternalClient {
+  private readonly logger = new Logger(StorageInternalClient.name);
+  private readonly baseUrl: string;
+  private readonly token: string;
+
+  constructor(@InjectEnv() env: Env) {
+    this.baseUrl = env.STORAGE_INTERNAL_URL;
+    this.token = env.STORAGE_SERVICE_TOKEN;
+  }
+
+  /** Creates the storage side of a workspace. Idempotent. */
+  async createWorkspace(workspaceId: string, name: string): Promise<void> {
+    await this.run('create the workspace', () =>
+      storageFetch(this.baseUrl, '/internal/v1/workspaces', {
+        method: 'POST',
+        token: this.token,
+        json: { workspaceId, name },
+      }),
+    );
+  }
+
+  /** Creates a share root (a team folder). Idempotent for the same `rootId`. */
+  createRoot(workspaceId: string, root: { rootId: string; name: string; by: Author }): Promise<StorageNode> {
+    return this.run(
+      'create the team folder',
+      () =>
+        storageJson<StorageNode>(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/roots`, {
+          method: 'POST',
+          token: this.token,
+          json: root,
+        }),
+      `A folder named "${root.name}" already exists in this workspace.`,
+    );
+  }
+
+  renameRoot(workspaceId: string, rootId: string, name: string): Promise<StorageNode> {
+    return this.run(
+      'rename the team folder',
+      () =>
+        storageJson<StorageNode>(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/roots/${rootId}`, {
+          method: 'PATCH',
+          token: this.token,
+          json: { name },
+        }),
+      `A folder named "${name}" already exists in this workspace.`,
+    );
+  }
+
+  /** Archives (soft-deletes) a share root. */
+  async archiveRoot(workspaceId: string, rootId: string): Promise<void> {
+    await this.run('archive the team folder', () =>
+      storageFetch(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/roots/${rootId}`, {
+        method: 'DELETE',
+        token: this.token,
+      }),
+    );
+  }
+
+  private async run<T>(action: string, call: () => Promise<T>, conflictMessage?: string): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      if (!(error instanceof StorageError)) throw error;
+      if (error.unavailable) {
+        this.logger.warn(`Could not ${action}: ${error.message}`);
+        throw storageUnavailable();
+      }
+      if (error.status === 401 || error.status === 403) {
+        this.logger.error(`The storage service refused the service token (${action}): ${error.message}`);
+        throw storageUnavailable('The storage service refused this API. Check STORAGE_SERVICE_TOKEN.');
+      }
+      if (error.status === 409) throw conflict(conflictMessage ?? error.message);
+      if (error.status === 404) throw notFound(error.message);
+      throw invalid(error.message);
+    }
+  }
+}

@@ -3,8 +3,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { FileReview } from './entities/file-review.entity.js';
-import { FileReviewsController } from './file-reviews.controller.js';
-import { FileReviewsService } from './file-reviews.service.js';
+import { FileReviewsController } from './controllers/file-reviews.controller.js';
+import { FileReviewsService } from './services/file-reviews.service.js';
 
 /** Keep and Rewind, recorded per person and file. */
 @Module({

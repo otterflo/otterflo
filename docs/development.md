@@ -208,6 +208,45 @@ One Postgres database, three owners:
 
 Neither service queries the other's schema. They talk through the contracts in `contracts/`.
 
+## Code layout
+
+### Product API (`apps/api/src`)
+
+Each module is a folder with `<name>.module.ts` at its root. Inside it, one folder per kind of file, made only when the module has that kind:
+
+| Folder | What goes in it |
+|---|---|
+| `controllers/` | `*.controller.ts` |
+| `services/` | Anything `@Injectable()` that isn't a guard, interceptor or filter: services, consumers, factories and clients. A file that exports an injectable and plain helpers goes here too |
+| `entities/` | `*.entity.ts`. The TypeORM CLI finds them with `src/**/*.entity.{ts,js}` |
+| `dto/` | `*.dto.ts`: every request and response class, never one inside a controller file |
+| `guards/`, `decorators/`, `interceptors/`, `filters/` | As needed |
+| `lib/` | Plain TypeScript with no Nest decorators: helpers, parsers, constants and types |
+
+For example:
+
+```
+src/users/
+  users.module.ts
+  controllers/me.controller.ts
+  services/users.service.ts
+  dto/me.dto.ts
+  entities/user.entity.ts
+```
+
+- `src/common/` follows the same layout.
+- `main.ts`, `app.module.ts`, `app.setup.ts` and `openapi.ts` stay at the top of `src/`.
+- `src/database/` keeps `data-source.ts` and `migrations/` in place: the CLI's globs are relative to `data-source.ts`. Never rename a migration.
+- Imports are relative and end in `.js`. There are no path aliases.
+
+### Tests
+
+- A unit test goes in a `__tests__` folder inside the folder that holds the file it tests, in every TypeScript app and package. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
+- Test files are named `*.spec.ts` in `apps/api` and `apps/agents`, and `*.test.ts` in `apps/web` and `packages/sandbox`.
+- Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`), the worker's run tests (`apps/agents/test`) and the sandbox tests that start real containers (`packages/sandbox/test`).
+- Builds leave tests out.
+- Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.
+
 ## Rules for this repository
 
 - This repository will be public. Never commit secrets, real customer names or internal business notes. Sample data uses invented names.

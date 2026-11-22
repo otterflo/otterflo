@@ -12,8 +12,8 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
-import { TEAM_COLORS, type TeamColor } from '../team-colors.js';
-import type { TeamIcon } from '../team-icons.js';
+import { TEAM_COLORS, type TeamColor } from '../lib/team-colors.js';
+import type { TeamIcon } from '../lib/team-icons.js';
 
 /**
  * Better Auth `team` (organization plugin, teams enabled), plus the team's folder:

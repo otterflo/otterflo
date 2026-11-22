@@ -1,5 +1,5 @@
 import { Check, Column, Entity, JoinColumn, OneToOne, PrimaryColumn, type Relation, UpdateDateColumn } from 'typeorm';
-import { RUN_MODES, type RunBudget, type RunMode, type RunModel } from '../../runs/run-types.js';
+import { RUN_MODES, type RunBudget, type RunMode, type RunModel } from '../../runs/lib/run-types.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
 /** A workspace's agent defaults. A workspace without a row uses the built-in defaults. */

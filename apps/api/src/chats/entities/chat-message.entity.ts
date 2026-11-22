@@ -9,7 +9,7 @@ import {
   PrimaryGeneratedColumn,
   type Relation,
 } from 'typeorm';
-import { User } from '../../auth/entities/user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 import { Chat } from './chat.entity.js';
 
 export const MESSAGE_ROLES = ['user', 'assistant', 'tool'] as const;

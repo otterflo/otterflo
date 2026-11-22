@@ -1,0 +1,98 @@
+// The worker protocol (contracts/agent-runs.md, "Worker protocol" and "Events"). Framework-free.
+import { isUuid } from '../../common/lib/ids.js';
+
+/** API → worker (consumer group `agents`): `runId`. */
+export const RUNS_STREAM = 'otterflo:runs';
+/** API → worker: `runId`, `type` (`resume` or `stop`), and for `resume` `approvalId`, `decision`, `message`, `by`. */
+export const RUN_CONTROL_STREAM = 'otterflo:run-control';
+/** Worker → API (consumer group `api`): `runId`, `type`, `data` (JSON). The API appends its own events here too. */
+export const RUN_EVENTS_STREAM = 'otterflo:run-events';
+export const RUN_EVENTS_GROUP = 'api';
+/** Redis pub/sub: every stored event, for the API instances serving server-sent events. */
+export const RUN_EVENTS_LIVE_CHANNEL = 'otterflo:run-events:live';
+/**
+ * Redis hash the agent workers keep: `<harness id>|<worker>` → until when (ms since the epoch)
+ * that worker can run it. A coding agent is enabled while one of its entries is current.
+ */
+export const AGENTS_AVAILABLE_KEY = 'otterflo:agents:available';
+/** In that hash, `sandbox:<provider>|<worker>` says the worker can start sandboxes (`sandbox:docker`). */
+export const SANDBOX_REPORT_PREFIX = 'sandbox:';
+/** Redis pub/sub: decisions on approvals the MCP server holds a tool call for. */
+export const MCP_APPROVALS_CHANNEL = 'otterflo:mcp-approvals';
+
+export const RUN_EVENT_TYPES = [
+  'run.started',
+  'message.delta',
+  'message.completed',
+  'step.started',
+  'step.finished',
+  'approval.requested',
+  'approval.resolved',
+  'run.finished',
+  'run.failed',
+  'run.stopped',
+] as const;
+export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
+
+/** The events after which a run sends nothing more. */
+export const FINAL_EVENT_TYPES: readonly RunEventType[] = ['run.finished', 'run.failed'];
+
+export function isRunEventType(value: unknown): value is RunEventType {
+  return typeof value === 'string' && (RUN_EVENT_TYPES as readonly string[]).includes(value);
+}
+
+/** A stream entry as ioredis returns it: [id, [field, value, field, value, …]]. */
+export type StreamEntry = [id: string, fields: string[]];
+
+export interface RunEventEntry {
+  runId: string;
+  type: RunEventType;
+  data: Record<string, unknown>;
+}
+
+/** Larger `data` is not stored: the worker keeps events small (approval inputs are trimmed). */
+export const MAX_EVENT_DATA_BYTES = 512 * 1024;
+
+export function entryFields(fields: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i + 1 < fields.length; i += 2) out[fields[i]!] = fields[i + 1]!;
+  return out;
+}
+
+/** The event in a `otterflo:run-events` entry, or null with the reason it was skipped. */
+export function parseRunEventEntry(fields: string[]): { event: RunEventEntry } | { skip: string } {
+  const { runId, type, data } = entryFields(fields);
+  if (!isUuid(runId)) return { skip: 'no runId' };
+  if (!isRunEventType(type)) return { skip: `unknown type ${String(type).slice(0, 40)}` };
+  if ((data?.length ?? 0) > MAX_EVENT_DATA_BYTES) return { skip: `data is larger than ${MAX_EVENT_DATA_BYTES} bytes` };
+  let parsed: unknown = {};
+  if (data) {
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return { skip: 'data is not JSON' };
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { skip: 'data is not an object' };
+  return { event: { runId, type, data: parsed as Record<string, unknown> } };
+}
+
+/** A stored event, as sent to clients and over the live channel. */
+export interface StoredRunEvent {
+  runId: string;
+  seq: number;
+  type: string;
+  data: Record<string, unknown>;
+}
+
+/** One server-sent event: `id` and `event`, and the data with its `seq`. */
+export function sseFrame(event: StoredRunEvent): string {
+  return `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify({ seq: event.seq, ...event.data })}\n\n`;
+}
+
+/** `?since=` or `Last-Event-ID` as a sequence number (0 replays everything). */
+export function parseSince(value: unknown): number {
+  const text = Array.isArray(value) ? value[0] : value;
+  if (typeof text !== 'string' || !/^\d{1,9}$/.test(text.trim())) return 0;
+  return Number(text.trim());
+}

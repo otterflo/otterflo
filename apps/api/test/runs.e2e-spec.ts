@@ -71,7 +71,7 @@ describe('agent runs (e2e)', () => {
     workspaceId = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     ownerKey = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Scripts' }).expect(201)).body.key;
-    const { RunsService } = await import('../src/runs/runs.service.js');
+    const { RunsService } = await import('../src/runs/services/runs.service.js');
     ended = [];
     t.app.get(RunsService).onRunEnded((event) => {
       ended.push(event as unknown as Record<string, unknown>);

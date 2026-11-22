@@ -114,7 +114,7 @@ Team: `{ id, name, key, color, icon, rootId, isGeneral, memberCount, isMember }`
 | Operations, business | `briefcase` |
 | Anything else | `people` |
 
-New icons need no migration: the API checks the list (`src/teams/team-icons.ts`).
+New icons need no migration: the API checks the list (`src/teams/lib/team-icons.ts`).
 
 ## Storage access tokens
 

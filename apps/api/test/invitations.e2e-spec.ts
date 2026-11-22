@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MailService } from '../src/mail/mail.service.js';
+import { MailService } from '../src/mail/services/mail.service.js';
 import { startTestApp, type TestApp } from './setup/test-app.js';
 import { WEB_ORIGIN } from './setup/test-env.js';
 

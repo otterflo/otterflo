@@ -340,7 +340,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
 
   it("puts the task back where it was when the run can't be queued", async () => {
     const taskId = await newTask('Order banners', { assignee: `user:${marcus.userId}`, status: 'backlog' });
-    const { RunStreamsService } = await import('../src/runs/run-streams.service.js');
+    const { RunStreamsService } = await import('../src/runs/services/run-streams.service.js');
     const streams = t.app.get(RunStreamsService);
     const enqueue = streams.enqueue.bind(streams);
     streams.enqueue = async () => {

@@ -2,7 +2,7 @@
  * Ranks order tasks within a board column (contracts/tasks-api.md, "Defaults and ordering").
  * They are fractional index strings in the format of the `fractional-indexing` package: base 62,
  * an integer part then a fraction ("a0", "a0V", "a1"). This is that package's algorithm, the
- * same one the API checks ranks with (apps/api/src/tasks/rank.ts), kept here so the web app
+ * same one the API checks ranks with (apps/api/src/tasks/lib/rank.ts), kept here so the web app
  * needs no new dependency. Ranks compare by plain character codes.
  */
 

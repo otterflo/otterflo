@@ -100,4 +100,4 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 ## Checks
 
-`src/shell/registry.test.ts` checks the registry (unique ids and paths, Settings at the bottom) and that each activity's routes report the right open activity. Run `pnpm --filter @otterflo/web test` after editing the registry.
+`src/shell/__tests__/registry.test.ts` checks the registry (unique ids and paths, Settings at the bottom) and that each activity's routes report the right open activity. Run `pnpm --filter @otterflo/web test` after editing the registry.

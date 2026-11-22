@@ -4,19 +4,20 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule as BetterAuthModule } from '@thallesp/nestjs-better-auth';
 import pg from 'pg';
 import { ENV } from '../config/config.module.js';
-import type { Env } from '../config/env.js';
+import type { Env } from '../config/lib/env.js';
 import { MailModule } from '../mail/mail.module.js';
-import { MailService } from '../mail/mail.service.js';
-import { ApiKeyAuthService } from './api-key-auth.service.js';
-import { ApiKeyUsageService } from './api-key-usage.service.js';
-import { AuthGuard } from './auth.guard.js';
-import { type Auth, createAuth } from './auth.options.js';
-import { AUTH, AUTH_PG_POOL } from './auth.tokens.js';
-import { MemberActivityService } from './member-activity.service.js';
-import { RunTokensService } from './run-tokens.service.js';
+import { MailService } from '../mail/services/mail.service.js';
+import { AuthProvidersController } from './controllers/auth-providers.controller.js';
+import { ApiKeyAuthService } from './services/api-key-auth.service.js';
+import { ApiKeyUsageService } from './services/api-key-usage.service.js';
+import { AuthGuard } from './guards/auth.guard.js';
+import { type Auth, createAuth } from './lib/auth.options.js';
+import { AUTH, AUTH_PG_POOL } from './lib/auth.tokens.js';
+import { MemberActivityService } from '../members/services/member-activity.service.js';
+import { RunTokensService } from './services/run-tokens.service.js';
 import { Account } from './entities/account.entity.js';
 import { Session } from './entities/session.entity.js';
-import { User } from './entities/user.entity.js';
+import { User } from '../users/entities/user.entity.js';
 import { Verification } from './entities/verification.entity.js';
 
 /**
@@ -80,3 +81,6 @@ export const AuthRoutesModule = BetterAuthModule.forRootAsync({
     },
   }),
 });
+
+@Module({ controllers: [AuthProvidersController] })
+export class AuthProvidersModule {}

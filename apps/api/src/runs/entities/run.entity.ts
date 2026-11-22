@@ -10,7 +10,7 @@ import {
   type Relation,
   UpdateDateColumn,
 } from 'typeorm';
-import { User } from '../../auth/entities/user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
@@ -27,7 +27,7 @@ import {
   type RunSandbox,
   type RunStatus,
   type RunUsage,
-} from '../run-types.js';
+} from '../lib/run-types.js';
 
 const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
 

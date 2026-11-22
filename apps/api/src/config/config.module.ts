@@ -1,6 +1,6 @@
 import { Global, Inject, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { type Env, parseEnv } from './env.js';
+import { type Env, parseEnv } from './lib/env.js';
 
 /** Injection token for the validated environment (`Env`). */
 export const ENV = Symbol('ENV');

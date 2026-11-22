@@ -9,7 +9,7 @@ import {
   type Relation,
   UpdateDateColumn,
 } from 'typeorm';
-import { User } from './user.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 
 /** Better Auth `session`, with the organization plugin's active workspace and team. */
 @Entity({ name: 'sessions' })

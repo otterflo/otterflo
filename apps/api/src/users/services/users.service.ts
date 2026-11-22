@@ -1,0 +1,20 @@
+import { Injectable } from '@nestjs/common';
+import type { Actor } from '../../auth/lib/actor.js';
+import { WorkspacesService } from '../../workspaces/services/workspaces.service.js';
+import type { MeDto } from '../dto/me.dto.js';
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly workspaces: WorkspacesService) {}
+
+  /** The signed-in person, their workspaces and the active one (`GET /v1/me`). */
+  async me(actor: Actor): Promise<MeDto> {
+    const workspaces = await this.workspaces.listForActor(actor);
+    const active = workspaces.some((w) => w.id === actor.activeWorkspaceId) ? actor.activeWorkspaceId : null;
+    return {
+      user: { id: actor.userId, name: actor.name, email: actor.email, image: actor.image },
+      workspaces,
+      activeWorkspaceId: active,
+    };
+  }
+}

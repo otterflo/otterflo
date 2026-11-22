@@ -389,7 +389,7 @@ describe('team keys, projects and tasks (e2e)', () => {
     });
 
     it('gives agent runs a status change as a person, and their Inbox', async () => {
-      const { TasksService } = await import('../src/tasks/tasks.service.js');
+      const { TasksService } = await import('../src/tasks/services/tasks.service.js');
       const tasks = t.app.get(TasksService);
       const claude = { id: 'claude-code', name: 'Claude Code' };
 
