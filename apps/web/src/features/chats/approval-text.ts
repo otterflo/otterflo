@@ -19,12 +19,25 @@ export function previewLines(text: string, max = PREVIEW_LINES): { text: string;
   return { text: lines.slice(0, max).join("\n"), more: lines.length - max };
 }
 
+/** The API's mark on an input it had to cut (contracts/agent-runs.md, "Approvals"). */
+const cutInput = (input: unknown): boolean =>
+  Boolean(input && typeof input === "object" && (input as { inputTruncated?: unknown }).inputTruncated === true);
+
 /**
- * Allow is off when the API cut the input short: the person can't check what the agent would
- * really send. Deny always works.
+ * The API cut the input short: the card says so. The API marks the input itself
+ * (`input.inputTruncated`), which `parseApproval` copies to `inputTruncated`; an approval that
+ * didn't go through it counts too.
+ */
+export function inputWasCut(approval: Pick<Approval, "inputTruncated">): boolean {
+  return approval.inputTruncated === true || cutInput((approval as { input?: unknown }).input);
+}
+
+/**
+ * Allow is off when the person can't check what the agent would really send: the API cut the
+ * input short, or the card is hidden from them (a shared chat). Deny always works.
  */
 export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
-  return approval.inputTruncated !== true;
+  return !inputWasCut(approval) && (approval as { hidden?: unknown }).hidden !== true;
 }
 
 /** The tool's rule key without a server prefix: `otterflo:write_file` → `write_file`. */
@@ -42,7 +55,8 @@ export function isSandboxTool(tool: string): boolean {
  * The box shows its first lines (`previewLines`) until the person opens it all.
  */
 export function approvalInputText(approval: Pick<Approval, "tool" | "input">): string | null {
-  const input = approval.input ?? {};
+  // The cut mark is the card's to say (`canAllow`), not part of the request.
+  const { inputTruncated: _cut, ...input } = approval.input ?? {};
   const name = toolName(approval.tool);
   const command = str(input.command) ?? str(input.cmd);
   if (command) return command.trimEnd();
@@ -78,6 +92,15 @@ export function approvalPlace(approval: Pick<Approval, "tool" | "input">): strin
   const parts = path.split("/").filter(Boolean);
   if (parts.length === 0) return null;
   return parts.length === 1 ? parts[0]! : `${parts[0]} / ${baseName(path)}`;
+}
+
+/**
+ * What a list names an approval by: its question, or for a card hidden from the reader the folders
+ * it used (the minimal wording until the hidden states have their board).
+ */
+export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources">): string {
+  if (approval.hidden) return `Hidden${approval.sources?.length ? `: used ${approval.sources.join(", ")}` : ""}`;
+  return approvalQuestion(approval.title);
 }
 
 /** The card's question: "Save plan.md?". Titles that already end a sentence keep theirs. */

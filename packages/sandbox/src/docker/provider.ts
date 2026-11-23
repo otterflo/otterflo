@@ -22,19 +22,39 @@ export const SANDBOX_LABEL = 'dev.otterflo.sandbox';
 export const RUN_NETWORK_LABEL = 'dev.otterflo.sandbox.network';
 export const DEFAULT_EGRESS_NETWORK = 'otterflo-sandbox-egress';
 export const DEFAULT_LIMITS: Required<SandboxLimits> = { cpus: 2, memoryMb: 2048, pids: 512 };
+/**
+ * A kept sandbox (`DockerSandbox.keep`) is renamed `<name>-kept-<until, ms since the epoch>`:
+ * Docker can't change a container's labels once it exists, but it can change its name.
+ */
+const KEPT_NAME = /^\/?(.+)-kept-(\d+)$/;
 
 /**
- * The size of the sandbox's writable folders, in MiB: `/workspace` (owned by `owner`, the sandbox
- * images' `agent` user) and `/tmp`. Each is a tmpfs volume of its own, removed with the sandbox,
- * so its contents count toward the sandbox's memory limit and can't fill the Docker host's disk.
+ * The size of the folders the sandbox user can write, in MiB: `/workspace` and `home` (owned by
+ * `owner`, the sandbox images' `agent` user), `/tmp`, `/var/tmp`, and `/run/lock` (1 MiB; Debian's
+ * `/var/lock` points there). Each is a tmpfs volume of its own, removed with the sandbox, and what
+ * it holds counts toward the sandbox's memory limit. In the sandbox images (docker/Dockerfile)
+ * these are the only folders on the container's own filesystem the sandbox user can write, and
+ * Docker's `/dev/shm` is 64 MiB, so a run can't fill the Docker host's disk. An image whose user
+ * can write elsewhere, such as one that runs as root, is not bounded by this.
  */
 export interface SandboxDisk {
   workspaceMb: number;
   tmpMb: number;
+  /** The sandbox user's home. Docker doesn't copy the image's home into the volume; `/etc/skel` is copied in when the sandbox starts. */
+  homeMb?: number;
+  varTmpMb?: number;
+  home?: string;
   owner?: { uid: number; gid: number };
 }
 
-export const DEFAULT_DISK: Required<SandboxDisk> = { workspaceMb: 1024, tmpMb: 512, owner: { uid: 1000, gid: 1000 } };
+export const DEFAULT_DISK: Required<SandboxDisk> = {
+  workspaceMb: 1024,
+  tmpMb: 512,
+  homeMb: 512,
+  varTmpMb: 128,
+  home: '/home/agent',
+  owner: { uid: 1000, gid: 1000 },
+};
 
 const DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 /** The largest file `readFile` reads unless told otherwise. */
@@ -237,7 +257,8 @@ export class DockerSandboxProvider implements SandboxProvider {
 
   /**
    * Removes sandbox containers older than `olderThanMs`, such as those left by a worker that
-   * stopped mid-run, and their networks. Returns how many sandboxes were removed.
+   * stopped mid-run, and their networks. A kept sandbox (`DockerSandbox.keep`) stays until its
+   * time is up. Returns how many sandboxes were removed.
    */
   async removeStale(olderThanMs: number): Promise<number> {
     const cutoff = Date.now() - olderThanMs;
@@ -247,20 +268,46 @@ export class DockerSandboxProvider implements SandboxProvider {
   /**
    * Removes the sandbox containers that carry all of `labels`, such as every sandbox a worker
    * started (`dev.otterflo.worker`) or the one of a run (`dev.otterflo.run`), and their networks.
-   * Returns how many sandboxes were removed.
+   * A kept sandbox (`DockerSandbox.keep`) stays until its time is up. Returns how many sandboxes
+   * were removed.
    */
   async removeWhere(labels: Record<string, string>): Promise<number> {
     if (Object.keys(labels).length === 0) throw new SandboxError('invalid', 'Name at least one label, so this never removes every sandbox.');
     return this.#remove(labels, () => true);
   }
 
-  /** `keep` says, from when it was created (ms since the epoch), whether to remove a sandbox or network. */
-  async #remove(labels: Record<string, string>, keep: (createdMs: number) => boolean): Promise<number> {
+  /**
+   * Removes the kept sandboxes whose time is up (`DockerSandbox.keep`), whoever kept them, and
+   * their networks. Their worker removes them on time unless it stopped meanwhile. Returns how
+   * many sandboxes were removed.
+   */
+  async removeExpiredKept(): Promise<number> {
+    return this.#remove({}, () => false);
+  }
+
+  /**
+   * `due` says, from when it was created (ms since the epoch), whether to remove a sandbox or
+   * network. A kept sandbox goes by its own time instead: left alone (with its network) until
+   * then, removed after.
+   */
+  async #remove(labels: Record<string, string>, due: (createdMs: number) => boolean): Promise<number> {
     const filters = JSON.stringify({ label: [`${SANDBOX_LABEL}=1`, ...Object.entries(labels).map(([key, value]) => `${key}=${value}`)] });
-    const containers = await this.engine.json<{ Id: string; Created: number }[]>('GET', '/containers/json', { query: { all: true, filters } });
+    const containers = await this.engine.json<{ Id: string; Created: number; Names?: string[] }[]>('GET', '/containers/json', {
+      query: { all: true, filters },
+    });
+    const now = Date.now();
+    // Run networks are named like their sandbox was before it was kept.
+    const keptNetworks = new Set<string>();
+    const expiredNetworks = new Set<string>();
     let removed = 0;
     for (const container of containers) {
-      if (!keep(container.Created * 1000)) continue;
+      const kept = keptUntil(container.Names);
+      if (kept && kept.until > now) {
+        keptNetworks.add(kept.name);
+        continue;
+      }
+      if (kept) expiredNetworks.add(kept.name);
+      else if (!due(container.Created * 1000)) continue;
       const response = await this.engine.request('DELETE', `/containers/${container.Id}`, { query: { force: true, v: true } });
       if (response.status < 400 || response.status === 404) removed++;
     }
@@ -268,7 +315,8 @@ export class DockerSandboxProvider implements SandboxProvider {
     if (this.#options.runNetworks) {
       const networks = await this.engine.json<{ Name: string; Created: string; Labels?: Record<string, string> }[]>('GET', '/networks', { query: { filters } });
       for (const network of networks) {
-        if (network.Labels?.[RUN_NETWORK_LABEL] !== '1' || !keep(Date.parse(network.Created))) continue;
+        if (network.Labels?.[RUN_NETWORK_LABEL] !== '1' || keptNetworks.has(network.Name)) continue;
+        if (!expiredNetworks.has(network.Name) && !due(Date.parse(network.Created))) continue;
         await this.#removeNetwork(network.Name).catch(() => undefined);
       }
     }
@@ -409,9 +457,13 @@ export class DockerSandbox implements Sandbox {
     this.#onStop = options.onStop;
   }
 
-  /** Learns the sandbox user's ids and makes sure the workdir exists. */
+  /**
+   * Learns the sandbox user's ids and makes sure the workdir exists. A home that is a volume of
+   * its own starts empty, so it gets the image's skeleton (`/etc/skel`): its dotfiles.
+   */
   async prepare(): Promise<void> {
-    const result = await this.exec(['sh', '-c', 'id -u && id -g && mkdir -p -- "$1"', 'sh', this.workdir], { cwd: '/' });
+    const script = 'id -u && id -g && mkdir -p -- "$1" && { [ ! -d /etc/skel ] || cp -an /etc/skel/. "$HOME"/ 2>/dev/null || true; }';
+    const result = await this.exec(['sh', '-c', script, 'sh', this.workdir], { cwd: '/' });
     if (result.exitCode !== 0) {
       throw new SandboxError('docker_error', `The sandbox could not create its workdir ${this.workdir}: ${result.stderr.trim()}`);
     }
@@ -597,6 +649,21 @@ export class DockerSandbox implements Sandbox {
     return `http://${this.#endpointHost}:${hostPort}`;
   }
 
+  /**
+   * Keeps the sandbox until `until`, such as when its changed files could not be saved: the
+   * provider's clean-ups (`removeWhere`, `removeStale`) leave it and its network alone until then,
+   * and `removeExpiredKept` removes it after. It is renamed `<name>-kept-<until>`. Calling
+   * `stop` still removes it at once.
+   */
+  async keep(until: Date): Promise<void> {
+    this.#assertRunning();
+    const name = `${this.name}-kept-${until.getTime()}`;
+    const response = await this.#engine.request('POST', `/containers/${this.id}/rename`, { query: { name } });
+    if (response.status >= 400) {
+      throw new SandboxError('docker_error', `Docker could not mark the sandbox ${this.name} as kept.`, { status: response.status });
+    }
+  }
+
   async stop(): Promise<void> {
     if (this.#stopped) return;
     this.#stopped = true;
@@ -631,7 +698,16 @@ function imageMissing(image: string): SandboxError {
   return new SandboxError('image_missing', `The sandbox image ${image} is not on this machine and could not be pulled. ${how}`);
 }
 
-/** The tmpfs volumes for `/workspace` and `/tmp`, removed with the sandbox (they are anonymous). */
+/** The name a kept sandbox had, and until when it is kept (ms since the epoch). */
+function keptUntil(names: string[] | undefined): { name: string; until: number } | null {
+  for (const name of names ?? []) {
+    const match = KEPT_NAME.exec(name);
+    if (match) return { name: match[1] as string, until: Number(match[2]) };
+  }
+  return null;
+}
+
+/** The tmpfs volumes for every folder the sandbox user can write, removed with the sandbox (they are anonymous). */
 function diskMounts(disk: Required<SandboxDisk>, labels: Record<string, string>): Record<string, unknown>[] {
   const volume = (target: string, options: string) => ({
     Type: 'volume',
@@ -639,9 +715,13 @@ function diskMounts(disk: Required<SandboxDisk>, labels: Record<string, string>)
     VolumeOptions: { Labels: labels, DriverConfig: { Name: 'local', Options: { type: 'tmpfs', device: 'tmpfs', o: options } } },
   });
   const megabytes = (value: number) => `${Math.max(1, Math.round(value))}m`;
+  const owned = `uid=${disk.owner.uid},gid=${disk.owner.gid}`;
   return [
-    volume('/workspace', `size=${megabytes(disk.workspaceMb)},uid=${disk.owner.uid},gid=${disk.owner.gid},mode=0755`),
+    volume('/workspace', `size=${megabytes(disk.workspaceMb)},${owned},mode=0755`),
+    volume(disk.home, `size=${megabytes(disk.homeMb)},${owned},mode=0700`),
     volume('/tmp', `size=${megabytes(disk.tmpMb)},mode=1777`),
+    volume('/var/tmp', `size=${megabytes(disk.varTmpMb)},mode=1777`),
+    volume('/run/lock', 'size=1m,mode=1777'),
   ];
 }
 

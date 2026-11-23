@@ -33,7 +33,7 @@ Every node belongs to exactly one share root (its `rootId`, the top-level folder
 
 - The API keeps Ed25519 key pairs in its database (table `signing_key`) and creates the first one on boot. Rotation adds a new key and keeps the old public key in the set until every token signed with it has expired.
 - The API serves the public keys as a JWK Set at `GET /.well-known/jwks.json` (public, no auth). Each key: `{ "kty": "OKP", "crv": "Ed25519", "x": "<base64url>", "kid": "<key id>", "alg": "EdDSA", "use": "sig" }`.
-- The storage service fetches the set from `JWKS_URL` and caches it. It fetches it again once the cached set is 10 minutes old, so a key dropped from the set stops working within 10 minutes, and when it sees an unknown `kid` (at most once every 30 seconds). While the set can't be fetched, the keys fetched before stay in use.
+- The storage service fetches the set from `JWKS_URL` and caches it. Once the cached set is 10 minutes old it is fetched again in the background, while requests go on using it, so a key dropped from the set stops working about 10 minutes later and a slow API never holds requests up. A token naming an unknown `kid` waits for one fetch (at most once every 30 seconds). While the set can't be fetched, the keys fetched before stay in use.
 - Leeway for clock skew: 30 seconds.
 
 ## Passing the token
@@ -41,7 +41,7 @@ Every node belongs to exactly one share root (its `rootId`, the top-level folder
 | Transport | How |
 |---|---|
 | HTTP | `Authorization: Bearer <token>` |
-| WebSocket (browsers can't set headers) | `?access_token=<token>` on the feed URL |
+| WebSocket (browsers can't set headers) | A second subprotocol: `new WebSocket(url, ["otterflo.feed", "bearer.<token>"])` sends `Sec-WebSocket-Protocol: otterflo.feed, bearer.<token>`, and the server answers with `otterflo.feed`. The token stays out of the URL, which proxies log. Deprecated: `?access_token=<token>` on the feed URL, accepted for one more release |
 
 ## Service token
 

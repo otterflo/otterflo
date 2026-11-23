@@ -34,6 +34,13 @@ export interface TaskRunning {
   startedAt: string;
 }
 
+/** The task's newest agent run, of any status, from the list's own query (contracts/tasks-api.md). */
+export interface TaskLastRun {
+  status: RunStatus;
+  /** How many files the run changed. */
+  changedFiles: number;
+}
+
 export interface TaskSummary {
   /** `MKT-12`. Null only for a file without an ID (see `error`). */
   id: string | null;
@@ -53,6 +60,8 @@ export interface TaskSummary {
   /** Why the file is not a valid task, or null. */
   error: string | null;
   running: TaskRunning | null;
+  /** The newest agent run on the task, or null when it has none. Only the file that owns the ID has one. */
+  lastRun: TaskLastRun | null;
 }
 
 export interface Task extends TaskSummary {

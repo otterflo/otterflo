@@ -273,6 +273,27 @@ describe('coding agents in the worker (fake harness)', () => {
     );
   });
 
+  it('says after the summary that the agent stopped at its limit for one turn, however the run ends', async () => {
+    await startWorker();
+    const limit = 'The agent stopped at its limit for one turn, so the work may be unfinished.';
+    const notSaved = ' Not saved: /Marketing/Spring launch/export.csv (Larger than 100 MiB).';
+    const ending = (status: HarnessResult['status']) => async (): Promise<HarnessResult> => ({
+      status,
+      summary: 'Exported half the data.\n\nThen it ran out of room.',
+      usage: EMPTY,
+      changedFiles: [],
+      skipped: [{ path: '/Marketing/Spring launch/export.csv', reason: 'Larger than 100 MiB.' }],
+      notes: [limit],
+    });
+    const finished = await queueRun(ending('finished'));
+    const failed = await queueRun(ending('failed'));
+    const stopped = await queueRun(ending('stopped'));
+    // A finished run's summary keeps the first paragraph only; the note comes after it.
+    expect((await waitFor(finished, 'run.finished')).data).toMatchObject({ status: 'finished', summary: `Exported half the data. ${limit}${notSaved}` });
+    expect((await waitFor(failed, 'run.failed')).data.error).toBe(`Exported half the data.\n\nThen it ran out of room. ${limit}${notSaved}`);
+    expect((await waitFor(stopped, 'run.finished')).data).toMatchObject({ status: 'stopped', summary: `Stopped before it finished. ${limit}${notSaved}` });
+  });
+
   it("expires an approval nobody answered in time, and tells the agent to carry on", async () => {
     await startWorker();
     let answer: Awaited<ReturnType<HarnessCallbacks['requestApproval']>> | undefined;

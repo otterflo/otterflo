@@ -34,7 +34,7 @@ export interface FeedClientOptions {
    * handler the feed keeps retrying.
    */
   onReloadRequired?: () => void;
-  createSocket?: (url: string) => FeedSocket;
+  createSocket?: (url: string, protocols: string[]) => FeedSocket;
   /** Reconnect delays: doubling from `initialMs` up to `maxMs`, with jitter. */
   backoff?: { initialMs?: number; maxMs?: number };
   /** No message (not even a ping, sent every 25 s) for this long means the link is dead. */
@@ -46,13 +46,23 @@ export interface FeedClientOptions {
 /** A connection that lasted this long and then got 4401 simply outlived its token. */
 const TOKEN_LIFETIME_HINT_MS = 5_000;
 
-/** `ws(s)://…/v1/feed?since=<cursor>&access_token=<token>`. */
-export function feedUrl(storageUrl: string, token: string, cursor: string | null): string {
+/** The subprotocol the feed speaks; the server answers with it. */
+export const FEED_PROTOCOL = "otterflo.feed";
+
+/** `ws(s)://…/v1/feed?since=<cursor>`. The token never goes in the URL, which proxies log. */
+export function feedUrl(storageUrl: string, cursor: string | null): string {
   const url = new URL(`${storageUrl.replace(/\/+$/, "")}/v1/feed`);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   if (cursor) url.searchParams.set("since", cursor);
-  url.searchParams.set("access_token", token);
   return url.toString();
+}
+
+/**
+ * The subprotocols to offer. A browser can't set headers on a WebSocket, so the access token
+ * rides along as a second one, `bearer.<token>`, in the `Sec-WebSocket-Protocol` header.
+ */
+export function feedProtocols(token: string): string[] {
+  return [FEED_PROTOCOL, `bearer.${token}`];
 }
 
 /**
@@ -66,7 +76,7 @@ export class FeedClient {
   readonly #onEvent: (event: FeedEvent) => void;
   readonly #onStatusChange: ((status: FeedStatus) => void) | undefined;
   readonly #onReloadRequired: (() => void) | undefined;
-  readonly #createSocket: (url: string) => FeedSocket;
+  readonly #createSocket: (url: string, protocols: string[]) => FeedSocket;
   readonly #initialDelay: number;
   readonly #maxDelay: number;
   readonly #idleTimeout: number;
@@ -93,7 +103,8 @@ export class FeedClient {
     this.#onEvent = options.onEvent;
     this.#onStatusChange = options.onStatusChange;
     this.#onReloadRequired = options.onReloadRequired;
-    this.#createSocket = options.createSocket ?? ((url) => new WebSocket(url) as unknown as FeedSocket);
+    this.#createSocket =
+      options.createSocket ?? ((url, protocols) => new WebSocket(url, protocols) as unknown as FeedSocket);
     this.#initialDelay = options.backoff?.initialMs ?? 1_000;
     this.#maxDelay = options.backoff?.maxMs ?? 30_000;
     this.#idleTimeout = options.idleTimeoutMs ?? 60_000;
@@ -150,7 +161,7 @@ export class FeedClient {
 
     let socket: FeedSocket;
     try {
-      socket = this.#createSocket(feedUrl(credentials.storageUrl, credentials.token, this.#getCursor()));
+      socket = this.#createSocket(feedUrl(credentials.storageUrl, this.#getCursor()), feedProtocols(credentials.token));
     } catch {
       this.#scheduleRetry();
       return;

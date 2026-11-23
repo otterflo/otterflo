@@ -5,7 +5,7 @@ import { parseEnv } from '../env.js';
 import { EventSink } from '../events.js';
 import { providerWebAllowed, proxyRoute, sandboxNetwork, storageTokens } from '../kinds/harness-kind.js';
 import type { RunContext } from '../protocol.js';
-import { type ApprovalWaiter, expiredMessage, MAX_EXPIRED_APPROVALS, MAX_HOLD_MS, RunSegment } from '../segment.js';
+import { type ApprovalWaiter, expiredMessage, MAX_EXPIRED_APPROVALS, MAX_HOLD_MS, MAX_MESSAGE_CHARS, MESSAGE_CUT_NOTE, RunSegment } from '../segment.js';
 import { addStep, stepCostCents } from '../models/cost.js';
 import { describeModelError, modelFor, modelKey, RunError } from '../models/model.js';
 import { highestRates, PRICES, ratesFor } from '../models/prices.js';
@@ -386,7 +386,9 @@ describe('environment and the agent registry', () => {
     expect(findAgent('claude-code')).toMatchObject({ kind: 'coding', logo: 'claude-code', modelProviders: ['anthropic'], verified: true });
     expect(findAgent('grok')).toMatchObject({ kind: 'mcp', logo: 'grok-app', personalSignIn: true, modelProviders: [] });
     expect(agentForClient('codex-mcp-client')?.id).toBe('codex');
-    expect(agentForClient('claude-desktop')?.id).toBe('claude');
+    expect(agentForClient('claude-ai')?.id).toBe('claude');
+    // No Claude product sends "claude-desktop", so it is nobody in particular.
+    expect(agentForClient('claude-desktop')).toBeUndefined();
     expect(agentForClient('somebody-else')).toBeUndefined();
   });
 
@@ -553,5 +555,50 @@ describe('sandbox networks without SANDBOX_NETWORK', () => {
     expect(parseEnv({ ...docker, SANDBOX_EGRESS: 'true' }).SANDBOX_EGRESS).toBe(true);
     // A worker that leaves coding agents to the Rust runner runs no sandboxes.
     expect(parseEnv({ ...docker, CODING_RUNNER: 'rust' }).SANDBOX_PROVIDER).toBe('docker');
+  });
+});
+
+describe('a message without end', () => {
+  const ctx = { run: { id: runId }, model: { provider: 'anthropic', id: 'claude-sonnet-5-5' }, budget: { maxCostCents: 500, maxMinutes: 30 }, person: { userId: 'u1', name: 'Priya' } } as unknown as RunContext;
+  const state = () => ({ runId, status: 'running' as const, owner: 'w', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, pendingUsage: null, activeMs: 0, changedFiles: [], approval: null });
+
+  it('is kept and sent up to MAX_MESSAGE_CHARS, then says it was cut and drops the rest', async () => {
+    const sent: Array<{ type: string; data: Record<string, unknown> }> = [];
+    const events = new EventSink({ write: async (_runId, type, data) => void sent.push({ type, data: data as Record<string, unknown> }) }, runId);
+    const segment = new RunSegment(ctx, { type: 'start' }, state(), events, { wait: () => new Promise(() => {}), expire: async () => ({ status: 'expired', decision: null, message: null, expired: 0 }) });
+    // 20 pieces of a million characters: 20 MB the worker used to keep, twice, per message.
+    const piece = 'x'.repeat(1_000_000);
+    for (let i = 0; i < 20; i++) segment.text(piece);
+    await segment.completeMessage();
+    await events.flush();
+    const deltas = sent.filter((event) => event.type === 'message.delta').map((event) => String(event.data.text));
+    const completed = String(sent.find((event) => event.type === 'message.completed')!.data.text);
+    expect(completed).toBe(`${'x'.repeat(MAX_MESSAGE_CHARS)}\n\n${MESSAGE_CUT_NOTE}`);
+    expect(deltas.join('')).toBe(completed);
+    expect(segment.lastMessage.length).toBeLessThan(MAX_MESSAGE_CHARS + 200);
+    // The next message starts afresh, and a cut never leaves half an emoji.
+    segment.text('y'.repeat(MAX_MESSAGE_CHARS - 1) + '😀 and more');
+    await segment.completeMessage();
+    const next = String(sent.filter((event) => event.type === 'message.completed').at(-1)!.data.text);
+    expect(next).toBe(`${'y'.repeat(MAX_MESSAGE_CHARS - 1)}\n\n${MESSAGE_CUT_NOTE}`);
+    segment.dispose();
+  });
+
+  it('is read only from its start for the summary', () => {
+    // How much text the summary searches for its first paragraph.
+    const searched: number[] = [];
+    const split = String.prototype.split as (this: string, separator: string | RegExp, limit?: number) => string[];
+    const spy = vi.spyOn(String.prototype, 'split').mockImplementation(function (this: string, separator: string | RegExp, limit?: number) {
+      searched.push(this.length);
+      return split.call(this, separator, limit);
+    } as unknown as typeof String.prototype.split);
+    let summaries: string[];
+    try {
+      summaries = [finishSummary(`First paragraph.\n\n${'z'.repeat(20_000_000)}`, []), finishSummary('w'.repeat(20_000_000), [])];
+    } finally {
+      spy.mockRestore();
+    }
+    expect(summaries).toEqual(['First paragraph.', `${'w'.repeat(279)}…`]);
+    expect(Math.max(...searched)).toBeLessThanOrEqual(10_000);
   });
 });

@@ -2,7 +2,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -12,12 +14,21 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { Trim } from '../../common/dto/common.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
+import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
 import { MESSAGE_ROLES, type MessageRole } from '../entities/chat-message.entity.js';
+
+/** The most messages one page holds, and the page's size when `limit` is left out. */
+export const MESSAGES_PAGE = 200;
+
+/** A person's access to a chat: `owner` (they started it), or `reply` or `view` (it is shared with them). */
+export const CHAT_ACCESS = ['owner', ...CHAT_MEMBER_ACCESS] as const;
+export type ChatAccessDto = (typeof CHAT_ACCESS)[number];
 
 export class CreateChatDto {
   @ApiPropertyOptional({ example: 'Launch plan', maxLength: 200 })
@@ -26,6 +37,16 @@ export class CreateChatDto {
   @IsString()
   @Length(1, 200)
   title?: string;
+}
+
+/** `PATCH /v1/chats/:chatId`. */
+export class UpdateChatDto {
+  @ApiProperty({ type: String, nullable: true, example: 'Launch plan', maxLength: 200, description: 'The new title; null clears it (the UI shows "New chat").' })
+  @Trim()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @Length(1, 200)
+  title: string | null;
 }
 
 export class AttachmentDto {
@@ -75,7 +96,7 @@ export class CreateMessageDto {
   agent?: MessageAgentDto;
 }
 
-/** `GET /v1/chats/:chatId/messages`: without either, every message, oldest first. */
+/** `GET /v1/chats/:chatId/messages`: a page of the newest messages, oldest first. */
 export class ListMessagesQueryDto {
   @ApiPropertyOptional({
     format: 'uuid',
@@ -87,8 +108,9 @@ export class ListMessagesQueryDto {
 
   @ApiPropertyOptional({
     minimum: 1,
-    maximum: 200,
-    description: 'At most this many messages: the newest ones (before `before`), still oldest first. Default 50 with `before`.',
+    maximum: MESSAGES_PAGE,
+    default: MESSAGES_PAGE,
+    description: 'At most this many messages: the newest ones (before `before`), still oldest first. Default 200.',
   })
   @IsOptional()
   @Type(() => Number)
@@ -134,6 +156,15 @@ export class ChatDto {
     description: "The chat's run that is still going (queued, running or waiting for an approval), or null.",
   })
   activeRun: ChatActiveRunDto | null;
+
+  @ApiProperty({
+    enum: CHAT_ACCESS,
+    description: "The caller's access: `owner` (they started the chat), or `reply` or `view` (it is shared with them). See contracts/chat-sharing.md.",
+  })
+  access: ChatAccessDto;
+
+  @ApiProperty({ example: 2, description: 'How many people the chat is shared with, not counting its creator.' })
+  memberCount: number;
 }
 
 class AgentDto {
@@ -155,6 +186,23 @@ class MessageAuthorDto {
   name: string;
 }
 
+/** An attachment as the reader sees it: `{ nodeId }`, or `{ hidden: true, name }` when they can't open its folder. */
+export class MessageAttachmentDto {
+  @ApiPropertyOptional({ format: 'uuid', description: 'Left out when the attachment is hidden from the caller.' })
+  nodeId?: string;
+
+  @ApiPropertyOptional({ enum: [true], description: "Set when the caller can't open the attachment's folder." })
+  hidden?: true;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: 'Finance',
+    description: 'For a hidden attachment: the folder it is in. Null for one attached before chats could be shared.',
+  })
+  name?: string | null;
+}
+
 export class MessageDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -165,11 +213,20 @@ export class MessageDto {
   @ApiProperty({ enum: MESSAGE_ROLES })
   role: MessageRole;
 
-  @ApiProperty()
+  @ApiProperty({ description: "Empty when the message is hidden from the caller (`hidden`)." })
   content: string;
 
-  @ApiProperty({ type: AttachmentDto, isArray: true })
-  attachments: AttachmentDto[];
+  @ApiPropertyOptional({
+    enum: [true],
+    description: "An agent's message whose run used a folder the caller can't open: `content` is empty, and `sources` names the folders.",
+  })
+  hidden?: true;
+
+  @ApiPropertyOptional({ type: String, isArray: true, example: ['Finance'], description: 'For a hidden message: the folders it came from.' })
+  sources?: string[];
+
+  @ApiProperty({ type: MessageAttachmentDto, isArray: true })
+  attachments: MessageAttachmentDto[];
 
   @ApiProperty({ type: MessageAuthorDto })
   author: MessageAuthorDto;
@@ -184,4 +241,98 @@ export class MessageDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
+}
+
+// --- sharing (contracts/chat-sharing.md) -----------------------------------------------------
+
+export class ChatPersonDto {
+  @ApiProperty({ format: 'uuid' })
+  userId: string;
+
+  @ApiProperty({ example: 'Priya Shah' })
+  name: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  image: string | null;
+}
+
+class ChatAdderDto {
+  @ApiProperty({ format: 'uuid' })
+  userId: string;
+
+  @ApiProperty({ example: 'Priya Shah' })
+  name: string;
+}
+
+export class ChatMemberDto extends ChatPersonDto {
+  @ApiProperty({ enum: CHAT_MEMBER_ACCESS, description: '`view` reads the chat; `reply` also posts in it.' })
+  access: ChatMemberAccess;
+
+  @ApiProperty({ type: ChatAdderDto, nullable: true, description: 'Who shared the chat with them. Null once that person is deleted.' })
+  addedBy: ChatAdderDto | null;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  addedAt: Date;
+}
+
+export class ChatMembersDto {
+  @ApiProperty({ type: ChatPersonDto, description: 'The person who started the chat. They own it, and are not one of `members`.' })
+  creator: ChatPersonDto;
+
+  @ApiProperty({ type: ChatMemberDto, isArray: true, description: 'The people the chat is shared with, in the order they were added.' })
+  members: ChatMemberDto[];
+}
+
+export class ShareChatPersonDto {
+  @ApiProperty({ format: 'uuid', description: 'A member of the chat\'s workspace.' })
+  @IsUUID()
+  userId: string;
+
+  @ApiProperty({ enum: CHAT_MEMBER_ACCESS })
+  @IsIn(CHAT_MEMBER_ACCESS)
+  access: ChatMemberAccess;
+}
+
+/** `PUT /v1/chats/:chatId/members`. */
+export class PutChatMembersDto {
+  @ApiProperty({ type: ShareChatPersonDto, isArray: true, maxItems: 100, description: 'People to add, or whose access changes. People not listed stay as they are.' })
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ShareChatPersonDto)
+  people: ShareChatPersonDto[];
+}
+
+/** `POST /v1/chats/:chatId/share-check`. */
+export class ShareCheckDto {
+  @ApiProperty({ type: String, isArray: true, format: 'uuid', minItems: 1, maxItems: 100, description: 'Members of the chat\'s workspace.' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsUUID('all', { each: true })
+  userIds: string[];
+}
+
+class ShareCheckFolderDto {
+  @ApiProperty({ format: 'uuid', description: 'The folder\'s share root.' })
+  rootId: string;
+
+  @ApiProperty({ example: 'Finance' })
+  name: string;
+
+  @ApiProperty({ example: 3, description: 'How many of the chat\'s attachments, steps and agent messages used it, and will be hidden.' })
+  items: number;
+}
+
+class ShareCheckPersonDto {
+  @ApiProperty({ format: 'uuid' })
+  userId: string;
+
+  @ApiProperty({ type: ShareCheckFolderDto, isArray: true, description: 'Folders the chat used that they can\'t open. Empty: they will see everything.' })
+  hidden: ShareCheckFolderDto[];
+}
+
+export class ShareCheckResultDto {
+  @ApiProperty({ type: ShareCheckPersonDto, isArray: true })
+  people: ShareCheckPersonDto[];
 }

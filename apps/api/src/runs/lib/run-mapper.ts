@@ -56,6 +56,8 @@ export function rowToRun(row: Record<string, unknown>): Run {
     error: row.error ?? null,
     changedFiles: row.changed_files ?? [],
     conflicts: row.conflicts ?? [],
+    fileChanges: row.file_changes ?? null,
+    reviewDoneAt: row.review_done_at ?? null,
     stoppedBy: row.stopped_by ?? null,
     lastSeq: row.last_seq,
     createdAt: row.created_at,

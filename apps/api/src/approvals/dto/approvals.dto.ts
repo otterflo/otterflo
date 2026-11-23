@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { APPROVAL_DECISIONS, APPROVAL_STATUSES, type ApprovalDecision, type ApprovalStatus } from '../entities/approval.entity.js';
 
@@ -83,11 +84,32 @@ export class ApprovalDto {
   run: ApprovalRunDto;
 }
 
-const STATUS_FILTERS = [...APPROVAL_STATUSES, 'all'] as const;
-
 export class ListApprovalsQuery {
-  @ApiPropertyOptional({ enum: STATUS_FILTERS, default: 'pending' })
+  @ApiPropertyOptional({
+    default: 'pending',
+    example: 'allowed,denied,expired',
+    description: `\`pending\` (the default), \`all\`, or statuses separated by commas: ${APPROVAL_STATUSES.join(', ')}. \`allowed,denied,expired\` lists what the caller handled.`,
+  })
   @IsOptional()
-  @IsIn(STATUS_FILTERS)
-  status?: ApprovalStatus | 'all';
+  @IsString()
+  @MaxLength(200)
+  status?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: 'date-time',
+    example: '2026-11-23T00:00:00.000Z',
+    description: 'Only approvals answered or ended at or after this time (pending ones: asked then), such as the start of today for Handled today.',
+  })
+  @IsOptional()
+  @IsISO8601()
+  since?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
 }

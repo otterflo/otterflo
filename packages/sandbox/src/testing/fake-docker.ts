@@ -154,7 +154,7 @@ export class FakeDocker {
           const [key, value] = filter.split('=');
           return (container.body.Labels as Record<string, string> | undefined)?.[key as string] === value;
         });
-      return send(res, 200, [...this.containers.values()].filter(matches).map((container) => ({ Id: container.id, Created: 0 })));
+      return send(res, 200, [...this.containers.values()].filter(matches).map((container) => ({ Id: container.id, Names: [`/${container.name}`], Created: 0 })));
     }
     if (req.method === 'POST' && path === '/containers/create') {
       const body = json();
@@ -181,6 +181,10 @@ export class FakeDocker {
 
     if (req.method === 'POST' && action === '/start') {
       found.running = true;
+      return void res.writeHead(204).end();
+    }
+    if (req.method === 'POST' && action === '/rename') {
+      found.name = url.searchParams.get('name') ?? found.name;
       return void res.writeHead(204).end();
     }
     if (req.method === 'GET' && action === '/json') {

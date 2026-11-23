@@ -8,6 +8,31 @@ type Args = Record<string, unknown>;
 const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 const num = (value: unknown): number | null => (Number.isFinite(value) ? (value as number) : null);
 
+/** The most characters each value of a step's `input` keeps. */
+export const STEP_INPUT_CHARS = 4096;
+/** A list with more items than this is left out of a step's `input` whole, never cut. */
+export const STEP_INPUT_ITEMS = 100;
+
+/**
+ * A tool call's arguments as `step.started` carries them in `input`: every argument that is a
+ * string or a list of strings, each value cut to 4,096 characters. The API reads where the call
+ * works from it (paths, teams, task IDs) to record the share roots a chat's steps use, and never
+ * stores or forwards it (contracts/agent-runs.md, "Events"). Other values are left out, and so
+ * is a list of more than 100 items, so the API never works from part of a list: a location it
+ * needs and doesn't find counts as every folder the person can open.
+ */
+export function stepInput(args: Args): Record<string, string | string[]> {
+  const input: Record<string, string | string[]> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (typeof value === 'string') {
+      input[key] = clipText(value, STEP_INPUT_CHARS);
+    } else if (Array.isArray(value) && value.length <= STEP_INPUT_ITEMS && value.every((item) => typeof item === 'string')) {
+      input[key] = value.map((item: string) => clipText(item, STEP_INPUT_CHARS));
+    }
+  }
+  return input;
+}
+
 /** "/General/notes/Q4 roadmap.md" → "Q4 roadmap.md"; the team folders for "/". */
 export function fileName(path: string | null): string {
   if (!path || path === '/') return 'the team folders';

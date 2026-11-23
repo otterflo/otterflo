@@ -373,3 +373,81 @@ async fn listing_part_of_the_tree() {
     let after = list(format!("under={docs}"), member).await.json();
     assert_eq!(paths(&after), ["/Marketing/Docs/Plan.md"]);
 }
+
+#[tokio::test]
+async fn deleted_files_move_with_their_folder() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await;
+    let finance = app.root("Finance").await;
+    let plans = id(&app.folder(&token, marketing, "Plans").await["id"]);
+    let data = random_bytes(21, 100 * 1024);
+    let file = id(&app.upload(&token, plans, "q3.bin", None, &data).await["node"]["id"]);
+    let manifest = app
+        .get(&format!("/v1/nodes/{file}/manifest"), &token)
+        .await
+        .json();
+    assert_eq!(manifest["chunks"].as_array().unwrap().len(), 1);
+    let chunk = manifest["chunks"][0]["hash"].as_str().unwrap().to_string();
+    let refs = json!([{ "hash": chunk, "size": data.len() }]);
+
+    // The file is deleted, then its folder moves to Finance: the deleted file goes with it.
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("/v1/nodes/{file}"),
+            Some(&token),
+            None,
+            "",
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let ticket = app.ticket(plans, marketing, finance, finance);
+    let moved = app.move_node(&token, plans, finance, Some(&ticket)).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    let root: Uuid = sqlx::query_scalar("SELECT root_id FROM storage.nodes WHERE id = $1")
+        .bind(file)
+        .fetch_one(&app.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(root, finance);
+
+    // Marketing's members can no longer read it, or commit its content.
+    let old_team = app.token_for(marketing, &["list", "read", "write"]);
+    let read = app.get(&format!("/v1/chunks/{chunk}"), &old_team).await;
+    assert_eq!(read.status, StatusCode::NOT_FOUND);
+    let copied = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &old_team,
+            json!({ "parentId": marketing, "name": "q3.bin", "size": data.len(), "chunks": refs }),
+        )
+        .await;
+    assert_eq!(
+        copied.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        copied.text()
+    );
+
+    // Finance's members can read it, and bring it back from its chunks.
+    let new_team = app.token_for(finance, &["list", "read", "write"]);
+    let read = app.get(&format!("/v1/chunks/{chunk}"), &new_team).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert!(read.body == data);
+    let restored = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &new_team,
+            json!({ "parentId": plans, "name": "q3.bin", "size": data.len(), "chunks": refs }),
+        )
+        .await;
+    assert_eq!(restored.status, StatusCode::CREATED, "{}", restored.text());
+    let node = id(&restored.json()["node"]["id"]);
+    let content = app
+        .get(&format!("/v1/nodes/{node}/content"), &new_team)
+        .await;
+    assert!(content.body == data);
+}

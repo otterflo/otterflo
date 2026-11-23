@@ -9,7 +9,8 @@ describe("the agent picker's caches", () => {
   it("are the settings screens' own, so their changes refresh the picker", async () => {
     const queryClient = new QueryClient();
     const queries = Object.values(pickerQueries(WORKSPACE));
-    for (const query of queries) queryClient.setQueryData(query.queryKey, null);
+    // Any data will do: the test watches whether each cache is marked stale.
+    for (const query of queries) queryClient.setQueryData(query.queryKey as readonly unknown[], []);
 
     // What the settings mutations invalidate: agents turned on or off, providers, defaults.
     await queryClient.invalidateQueries({ queryKey: settingsKeys.agents(WORKSPACE) }, { cancelRefetch: false });

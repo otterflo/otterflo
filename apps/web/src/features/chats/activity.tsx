@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRoute, Link, useNavigate, useParams, type AnyRoute } from "@tanstack/react-router";
+import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import {
   SidebarContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -14,9 +16,9 @@ import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, HugeiconsIcon, MessageCircleIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import type { Chat } from "@/lib/api/types";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { defineActivity } from "@/shell/activity";
-import { chatsListQuery } from "./api";
+import { chatsListQuery, membersQuery } from "./api";
 import { ChatPanel } from "./chat-panel";
 import { shortTimeAgo } from "./format";
 
@@ -31,6 +33,11 @@ function ChatsSidePanel() {
   const navigate = useNavigate();
   const params = useParams({ strict: false }) as { chatId?: string };
   const chats = useQuery(chatsListQuery(workspace.id));
+  const members = useQuery(membersQuery(workspace.id));
+  // W08's side panel: chats others shared with the person, then their own.
+  const shared = (chats.data ?? []).filter((chat) => chat.access && chat.access !== "owner");
+  const own = (chats.data ?? []).filter((chat) => !chat.access || chat.access === "owner");
+  const creatorName = (chat: Chat) => members.data?.find((member) => member.userId === chat.createdBy)?.name ?? "";
   return (
     <>
       <SidebarHeader>
@@ -57,19 +64,39 @@ function ChatsSidePanel() {
           <p className="px-1.5 pt-2 text-xs text-muted-foreground">Can't load your chats.</p>
         ) : (chats.data ?? []).length === 0 ? (
           <p className="px-1.5 pt-2 text-xs text-muted-foreground">No chats yet. Ask an agent something to start one.</p>
-        ) : (
+        ) : shared.length === 0 ? (
           <SidebarMenu aria-label="Chats">
-            {(chats.data ?? []).map((chat) => (
+            {own.map((chat) => (
               <ChatRow key={chat.id} chat={chat} active={chat.id === params.chatId} />
             ))}
           </SidebarMenu>
+        ) : (
+          <>
+            <SidebarGroupLabel>Shared with you</SidebarGroupLabel>
+            <SidebarMenu aria-label="Shared with you">
+              {shared.map((chat) => (
+                <ChatRow key={chat.id} chat={chat} active={chat.id === params.chatId} sharedBy={creatorName(chat)} />
+              ))}
+            </SidebarMenu>
+            {own.length > 0 ? (
+              <>
+                <SidebarGroupLabel>Your chats</SidebarGroupLabel>
+                <SidebarMenu aria-label="Your chats">
+                  {own.map((chat) => (
+                    <ChatRow key={chat.id} chat={chat} active={chat.id === params.chatId} />
+                  ))}
+                </SidebarMenu>
+              </>
+            ) : null}
+          </>
         )}
       </SidebarContent>
     </>
   );
 }
 
-function ChatRow({ chat, active }: { chat: Chat; active: boolean }) {
+/** A chat in the list; one shared with the person shows who shared it (W08), unless an agent is at work. */
+function ChatRow({ chat, active, sharedBy }: { chat: Chat; active: boolean; sharedBy?: string }) {
   const run = chat.activeRun;
   return (
     <SidebarMenuItem>
@@ -82,6 +109,10 @@ function ChatRow({ chat, active }: { chat: Chat; active: boolean }) {
           <span className="flex size-4 shrink-0 items-center justify-center">
             <Spinner className="size-3" />
           </span>
+        ) : sharedBy !== undefined ? (
+          <Avatar size="2xs" className="mx-px" aria-label={sharedBy ? `Shared by ${sharedBy}` : "Shared with you"}>
+            <AvatarFallback>{sharedBy ? initials(sharedBy) : "?"}</AvatarFallback>
+          </Avatar>
         ) : (
           <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden />
         )}

@@ -283,7 +283,8 @@ describe('agent runs (e2e)', () => {
     // Always allow saved a personal rule, which the next context carries.
     const rules = await owner.agent.get(`/v1/workspaces/${workspaceId}/tool-rules`).expect(200);
     expect(rules.body.personal).toEqual([{ tool: 'write_file', rule: 'allowed', personal: true, updatedAt: expect.any(String) }]);
-    expect((await contextJson(runId)).rules).toEqual({ write_file: 'allowed' });
+    // webfetch is settled: Off unless something allows it.
+    expect((await contextJson(runId)).rules).toEqual({ write_file: 'allowed', webfetch: 'off' });
 
     await emit(runId, 'step.finished', { stepId: 'call-2', status: 'ok', summary: 'Saved version 4' });
     await emit(runId, 'message.completed', { text: 'Updated the launch plan.' });
@@ -325,7 +326,8 @@ describe('agent runs (e2e)', () => {
     expect(events.map((e) => e.id)).toEqual(events.map((_, i) => i + 1));
     expect(events[0]!.data).toMatchObject({ run: { id: runId, status: 'running' } });
     expect(events[7]!.data).toMatchObject({ approval: { id: approvalId, status: 'pending' } });
-    expect(events[8]!.data).toEqual({ seq: 9, approvalId, status: 'allowed', decision: 'always_allow', by: { userId: owner.userId, name: 'Priya Shah' } });
+    // `message`: what the person said with the answer (a denial's reason); none here.
+    expect(events[8]!.data).toEqual({ seq: 9, approvalId, status: 'allowed', decision: 'always_allow', by: { userId: owner.userId, name: 'Priya Shah' }, message: null });
     expect(events[11]!.data).toMatchObject({ status: 'finished', changedFiles: ['/General/plan.md'] });
 
     // Replay from a sequence number.
@@ -474,7 +476,7 @@ describe('agent runs (e2e)', () => {
 
     const chatId = (await member.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body.id;
     const runId = (await member.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo' } }).expect(201)).body.runId;
-    expect((await contextJson(runId)).rules).toEqual({ '*': 'ask', restore_version: 'off', write_file: 'allowed' });
+    expect((await contextJson(runId)).rules).toEqual({ '*': 'ask', restore_version: 'off', write_file: 'allowed', webfetch: 'off' });
 
     await member.agent.delete(`${path}/write_file?personal=true`).expect(204);
     await member.agent.delete(`${path}/write_file?personal=true`).expect(404);
@@ -754,7 +756,7 @@ describe('agent runs (e2e)', () => {
     await sweep();
     await waitForStatus(runId, 'running');
     expect((await t.db.query('SELECT status FROM approvals WHERE id = $1', [card])).rows[0].status).toBe('expired');
-    expect((await storedEvents(runId)).at(-1)).toEqual({ type: 'approval.resolved', data: { approvalId: card, status: 'expired', decision: null, by: null } });
+    expect((await storedEvents(runId)).at(-1)).toEqual({ type: 'approval.resolved', data: { approvalId: card, status: 'expired', decision: null, by: null, message: null } });
     const inbox = (await owner.agent.get(`/v1/workspaces/${workspaceId}/approvals?status=pending`).expect(200)).body as Array<{ id: string }>;
     expect(inbox.some((approval) => approval.id === card)).toBe(false);
     await owner.agent.post(`/v1/runs/${runId}/stop`).expect(202);

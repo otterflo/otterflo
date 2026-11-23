@@ -55,6 +55,7 @@ describe('runInSandbox', () => {
   });
 
   it('keeps the sandbox for a while when the files could not be saved, and says why', async () => {
+    const before = Date.now();
     const result = await runInSandbox(
       options({ workspace: { retry: { attempts: 2, delayMs: 1 } }, keepFailedMs: 200 }),
       run(),
@@ -73,6 +74,9 @@ describe('runInSandbox', () => {
     });
     const box = provider.created[0]!.sandbox;
     expect(box.stopped).toBe(false);
+    // Marked as kept, until when: a worker that starts again meanwhile leaves it alone.
+    expect(box.keptUntil!.getTime()).toBeGreaterThanOrEqual(before + 200);
+    expect(box.keptUntil!.getTime()).toBeLessThanOrEqual(Date.now() + 200);
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(box.stopped).toBe(true);
   });

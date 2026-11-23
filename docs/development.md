@@ -63,6 +63,7 @@ Each app reads a `.env` file next to it. Its `.env.example` holds working host v
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
 | `ALLOW_PRIVATE_MODEL_ENDPOINTS` | unset (`true`) | unset (`true`). See "Private model endpoints" below |
 | `MCP_APPROVAL_TIMEOUT_SECONDS` | unset (`300`) | unset (`300`). How long the MCP server holds an agent's tool call under Ask for the person's answer; at most 540 |
+| `DEV_VERIFIED_AGENTS` | unset | unset. Development only: coding agents to treat as verified, comma-separated (`codex`), so a run can start them before the registry marks them verified. Ignored when `NODE_ENV=production` |
 
 ### Storage service (`apps/storage`)
 
@@ -117,7 +118,7 @@ The agent worker runs agent runs (`contracts/agent-runs.md`). In Docker it runs 
 
 ## Sandboxes
 
-Coding agents (OpenCode, Claude Code, Codex) run in a Docker container per run, made from a sandbox image (`packages/sandbox/docker/Dockerfile`). The worker tells the API which agents it can run: those whose image is on the machine, with `SANDBOX_PROVIDER=docker`. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image.
+Coding agents (OpenCode, Claude Code, Codex) run in a Docker container per run, made from a sandbox image (`packages/sandbox/docker/Dockerfile`). The worker tells the API which agents it can run: those whose image is on the machine, with `SANDBOX_PROVIDER=docker`. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image. To try it end to end in development, set `DEV_VERIFIED_AGENTS=codex` for the API (in `apps/api/.env`); production ignores it.
 
 Build the OpenCode image with:
 
@@ -133,7 +134,7 @@ Each sandbox gets an internal Docker network of its own (`SANDBOX_NETWORK=per-ru
 
 | Name | What answers |
 |---|---|
-| `mcp.otterflo.internal` | The `mcp-gateway` container (nginx, `.docker/mcp-gateway`), attached as the host of `SANDBOX_MCP_URL`. It forwards `/mcp` with a run token (`Bearer ofr_…`) to the API, and answers `401` or `404` for anything else |
+| `mcp.otterflo.internal` | The `mcp-gateway` container (nginx, `.docker/mcp-gateway`), attached as the host of `SANDBOX_MCP_URL`. It forwards `/mcp` with a run token (`Bearer ofr_…`) to the API's internal path, `http://api:4302/internal/mcp`, and answers `401` or `404` for anything else. The API refuses a sandboxed run's token on its public `/mcp` (`403`) |
 | `models.otterflo.internal:4310` | The worker's model proxy: the worker attaches its own container, as the host of `MODEL_PROXY_URL`. It takes the run's proxy token and calls the model with the workspace's real key |
 
 Sandboxes never share a network, so they can't reach each other. The API, storage, Postgres, Redis, the host and the internet are out of reach.
@@ -141,8 +142,8 @@ Sandboxes never share a network, so they can't reach each other. The API, storag
 - **Subnets.** Each network is a /28 from `SANDBOX_SUBNETS` (default `10.213.0.0/16`, 4096 networks), not from Docker's address pools, which hold only a few dozen networks. Pick another range if that one is in use on your network.
 - **The worker** reaches the agent's server in a sandbox (OpenCode's, on port 4096) at the sandbox's address on its network, so no port is published on the host.
 - **Internet access follows the run's `webfetch` rule.** With `SANDBOX_EGRESS=true` (for example `SANDBOX_EGRESS=true make up`), a run whose `webfetch` rule is Allowed (or whose mode allows every tool) also joins `otterflo-sandbox-egress`, a bridge network with the internet and with traffic between its containers off. Ask and Off mean no internet: a sandbox can't ask before each connection. `SANDBOX_EGRESS` stays the ceiling: without it, no sandbox gets the internet. Egress reaches the open internet, the host's network and cloud metadata addresses too, so keep it off unless runs need it (package installs, web fetches). The model provider's web search and fetch follow the same rule: the model proxy refuses them otherwise (`contracts/agent-runs.md`, "Model proxy").
-- **Disk.** A sandbox's `/workspace` (1 GiB) and `/tmp` (512 MiB) are tmpfs volumes of their own, removed with it, so a run can't fill the host's disk. What they hold counts toward the sandbox's memory limit (2 GiB). They are volumes, not tmpfs mounts, because Docker's archive API, which copies files in and out, can't reach a tmpfs mount.
-- **Leftovers.** A worker that starts again removes the sandboxes and networks it left behind, by its label.
+- **Disk.** Every folder the sandbox user can write is a tmpfs volume of its own, removed with the sandbox: `/workspace` (1 GiB), the home `/home/agent` (512 MiB), `/tmp` (512 MiB), `/var/tmp` (128 MiB) and `/run/lock` (1 MiB). So a run can't fill the host's disk. What they hold counts toward the sandbox's memory limit (2 GiB). They are volumes, not tmpfs mounts, because Docker's archive API, which copies files in and out, can't reach a tmpfs mount. Docker doesn't copy the image's home into its volume, so the sandbox copies in `/etc/skel` when it starts.
+- **Leftovers.** A worker that starts again removes the sandboxes and networks it left behind, by its label. A sandbox kept because its files could not be saved (renamed `<name>-kept-<until>`) stays for its hour; every worker removes the ones whose time is up every 5 minutes.
 
 No model key and no MCP token for another run ever enters a sandbox. The run's MCP token does: the agent's shell can read it, and the MCP server applies the run's rules to every call made with it.
 
@@ -152,9 +153,11 @@ To run coding agents from `pnpm --filter @otterflo/agents dev` on the host, set 
 
 ```
 SANDBOX_EGRESS=true
-SANDBOX_MCP_URL=http://host.docker.internal:4302/mcp
+SANDBOX_MCP_URL=http://host.docker.internal:4302/internal/mcp
 MODEL_PROXY_URL=http://host.docker.internal:4310
 ```
+
+`/internal/mcp` is the MCP server's path for sandboxes, which reach the API directly here with no gateway in between. The API refuses a sandboxed run's token on the public `/mcp`.
 
 The worker reaches OpenCode's server through a port published on `127.0.0.1`.
 

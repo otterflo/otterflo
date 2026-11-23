@@ -106,15 +106,6 @@ export interface RunBudget {
 
 export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
 
-/** An agent from the registry, as agent-settings lists it. `enabled`: this server can run it now. */
-export interface RegistryAgent {
-  id: string;
-  name: string;
-  harness: string;
-  builtIn: boolean;
-  enabled: boolean;
-}
-
 export interface AgentSettings {
   defaultAgent: string | null;
   defaultModel: ModelRef;
@@ -122,7 +113,6 @@ export interface AgentSettings {
   fastModel?: ModelRef | null;
   defaultBudget: RunBudget;
   maxRunMode: RunMode;
-  agents: RegistryAgent[];
 }
 
 export type AgentSettingsInput = Partial<{
@@ -150,6 +140,12 @@ export interface ToolInfo {
   readOnly: boolean;
   /** With no rule of its own, it follows this tool's rule. */
   follows?: string;
+  /** The section of Agent rules it belongs in; `tools` comes by group, in the page's order. */
+  group?: { id: string; title: string };
+  /** Its rule when nothing is set: no rule of its own, none it follows, no `*`. */
+  default?: ToolRuleValue;
+  /** The rules it can be set to (`webfetch`: Allowed or Off). */
+  takes?: ToolRuleValue[];
 }
 
 /** Someone's own rule for a tool (owners and admins see everyone's). */
@@ -226,18 +222,11 @@ export const toolRulesQuery = (workspaceId: string) =>
     queryFn: () => api.request<ToolRules>("GET", `${ws(workspaceId)}/tool-rules`),
   });
 
-/** The task agents and whether this workspace runs each. `null` while the API doesn't serve the list yet. */
+/** Every agent Otterflo knows, and whether this workspace runs it (contracts/agent-runs.md, "Agents list"). */
 export const workspaceAgentsQuery = (workspaceId: string) =>
   queryOptions({
     queryKey: settingsKeys.agents(workspaceId),
-    queryFn: async () => {
-      try {
-        return await api.request<AgentEntry[]>("GET", `${ws(workspaceId)}/agents`);
-      } catch (error) {
-        if (isApiError(error, "not_found")) return null;
-        throw error;
-      }
-    },
+    queryFn: () => api.request<AgentEntry[]>("GET", `${ws(workspaceId)}/agents`),
   });
 
 // Mutations -------------------------------------------------------------------------------
@@ -418,13 +407,22 @@ export function useUpdateAgentSettings(workspaceId: string) {
 }
 
 /** Sets a workspace rule for a tool, or takes it away (`rule: null`), back to the default. */
-export function useSetToolRule(workspaceId: string) {
+/**
+ * Sets workspace rules for tools, or takes them away (`rule: null`), back to the default: one
+ * request a tool, as a group's rule sets each of its tools.
+ */
+export function useSetToolRules(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     onError: (error) => refreshRoleOnForbidden(queryClient, error),
-    mutationFn: async ({ tool, rule }: { tool: string; rule: ToolRuleValue | null }): Promise<void> => {
-      if (rule === null) await api.request<void>("DELETE", `${ws(workspaceId)}/tool-rules/${encodeURIComponent(tool)}`);
-      else await api.request<ToolRule>("PUT", `${ws(workspaceId)}/tool-rules`, { tool, rule });
+    mutationFn: async (changes: readonly { tool: string; rule: ToolRuleValue | null }[]): Promise<void> => {
+      await Promise.all(
+        changes.map(({ tool, rule }) =>
+          rule === null
+            ? api.request<void>("DELETE", `${ws(workspaceId)}/tool-rules/${encodeURIComponent(tool)}`)
+            : api.request<ToolRule>("PUT", `${ws(workspaceId)}/tool-rules`, { tool, rule }),
+        ),
+      );
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: settingsKeys.toolRules(workspaceId) }),
   });

@@ -26,12 +26,20 @@ export const WEB_SEARCH_RESULT_TOKENS = 10_000;
 /** A call that may go out, as it goes out. */
 export interface Checked {
   call: Record<string, unknown>;
-  /** The most output tokens it may write, every choice together. Null: it names no limit. */
+  /** The most output tokens one choice may write. Null: it names no limit. */
   maxOutputTokens: number | null;
+  /** The choices it asks for (Chat Completions' `n`): each may write that much. */
+  choices: number;
   /** Input the provider may add on its side: search results and fetched pages. */
   webInputTokens: number;
   /** Web searches it may run. */
   webSearches: number;
+  /**
+   * What it continues on the provider's side, which the provider bills as input although the
+   * call doesn't carry it: a stored response (`previous_response_id`) and stored items
+   * (`item_reference`), by id.
+   */
+  references: { response: string | null; items: string[] };
 }
 
 /** A call the proxy refuses, with the reason the agent gets (400). */
@@ -92,7 +100,7 @@ export function checkCall(shape: Shape, body: Record<string, unknown>, allowance
     if (key === 'service_tier' && !(typeof value === 'string' && TIERS.has(value))) continue;
     call[key] = value;
   }
-  const checked: Checked = { call, maxOutputTokens: null, webInputTokens: 0, webSearches: 0 };
+  const checked: Checked = { call, maxOutputTokens: null, choices: 1, webInputTokens: 0, webSearches: 0, references: { response: null, items: [] } };
   if (shape === 'messages') checkMessages(checked, allowance);
   else if (shape === 'chat') checkChat(checked, allowance);
   else checkResponses(checked, allowance);
@@ -193,9 +201,8 @@ function anthropicSource(source: unknown, allowance: Allowance): void {
 
 function checkChat(checked: Checked, allowance: Allowance): void {
   const { call } = checked;
-  const choices = positive(call.n) ?? 1;
-  const max = positive(call.max_completion_tokens) ?? positive(call.max_tokens);
-  checked.maxOutputTokens = max === null ? null : max * choices;
+  checked.choices = positive(call.n) ?? 1;
+  checked.maxOutputTokens = positive(call.max_completion_tokens) ?? positive(call.max_tokens);
   if (call.tools !== undefined) {
     if (!Array.isArray(call.tools)) refuse('tools must be a list.');
     for (const tool of call.tools as unknown[]) {
@@ -214,25 +221,66 @@ function checkChat(checked: Checked, allowance: Allowance): void {
       if (Array.isArray(content)) for (const part of content) chatPart(part, allowance);
     }
   }
+  // A prediction holds content parts too.
+  const predicted = object(call.prediction)?.content;
+  if (Array.isArray(predicted)) for (const part of predicted) chatPart(part, allowance);
 }
 
 function chatPart(part: unknown, allowance: Allowance): void {
   const type = kind(part);
   const value = object(part) ?? {};
-  if (type === 'text' || type === 'refusal' || type === 'input_audio') return;
-  if (type === 'image_url') return openaiUrl(object(value.image_url)?.url, allowance);
+  if (type === 'text' || type === 'refusal') return;
+  // OpenAI sends { url }; Mistral also takes the URL as a plain string, and fetches it.
+  if (type === 'image_url') {
+    onlyKeys(value.image_url, ['url', 'detail'], 'image_url');
+    return fetchedUrl(urlOf(value.image_url, 'image_url'), allowance);
+  }
+  if (type === 'input_audio') {
+    const audio = value.input_audio;
+    onlyKeys(audio, ['data', 'format'], 'input_audio');
+    return inlineData(typeof audio === 'string' ? audio : object(audio)?.data, allowance);
+  }
   if (type === 'file') {
-    if (object(value.file)?.file_id !== undefined) refuse(FILE_REFUSED);
-    return;
+    const file = object(value.file) ?? {};
+    if (file.file_id !== undefined) refuse(FILE_REFUSED);
+    onlyKeys(file, ['file_data', 'filename'], 'file');
+    return inlineData(file.file_data, allowance);
   }
   if (type === undefined) refuse('Each content part needs a type.');
   refuse(`Otterflo doesn't let ${type} content through to the model provider.`);
 }
 
+/**
+ * An object part holds only the keys the API defines: another key may be one an
+ * OpenAI-compatible provider reads a URL from.
+ */
+function onlyKeys(value: unknown, keys: string[], field: string): void {
+  const fields = object(value);
+  if (!fields) return;
+  const other = Object.keys(fields).find((key) => !keys.includes(key));
+  if (other !== undefined) refuse(`${field} may hold ${keys.join(' and ')} only, not ${other}.`);
+}
+
+/** The URL in a field that holds one as a string or as `{ url }`. Any other shape is refused. */
+function urlOf(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string') return value;
+  const url = object(value)?.url;
+  if (typeof url === 'string') return url;
+  return refuse(`${field} must be a URL, or an object with a url.`);
+}
+
 /** A URL the provider would fetch: inline `data:` URLs pass; others only when the run may use the web. */
-function openaiUrl(url: unknown, allowance: Allowance): void {
-  if (typeof url !== 'string' || url.startsWith('data:') || allowance.web) return;
+function fetchedUrl(url: string | undefined, allowance: Allowance): void {
+  if (url === undefined || /^data:/i.test(url.trim()) || allowance.web) return;
   refuse(`Content the model provider fetches from a URL ${WEB_OFF}`);
+}
+
+/** Inline data (base64): a value that is a URL instead (it has a scheme, which base64 can't) is one the provider would fetch. */
+function inlineData(data: unknown, allowance: Allowance): void {
+  if (data === undefined || data === null) return;
+  if (typeof data !== 'string') return refuse('Inline data must be text: base64, or a data: URL.');
+  if (/^[a-z][a-z0-9+.-]*:/i.test(data.trim())) fetchedUrl(data, allowance);
 }
 
 // --- OpenAI Responses --------------------------------------------------------------------------
@@ -240,6 +288,11 @@ function openaiUrl(url: unknown, allowance: Allowance): void {
 function checkResponses(checked: Checked, allowance: Allowance): void {
   const { call } = checked;
   checked.maxOutputTokens = positive(call.max_output_tokens);
+  const previous = call.previous_response_id;
+  if (previous !== undefined && previous !== null) {
+    if (typeof previous !== 'string' || !previous) refuse('previous_response_id must be the id of a response.');
+    checked.references.response = previous as string;
+  }
   if (call.tools !== undefined) {
     if (!Array.isArray(call.tools)) refuse('tools must be a list.');
     for (const tool of call.tools as unknown[]) {
@@ -252,18 +305,24 @@ function checkResponses(checked: Checked, allowance: Allowance): void {
       refuse(`${type} tools are not let through: in a run, an agent uses its own function and custom tools only.`);
     }
   }
-  if (Array.isArray(call.input)) for (const item of call.input) responsesItem(item, allowance);
+  if (Array.isArray(call.input)) for (const item of call.input) responsesItem(item, checked, allowance);
   else if (call.input !== undefined && typeof call.input !== 'string') refuse('input must be text or a list of items.');
 }
 
-const RESPONSES_ITEMS = new Set(['function_call', 'reasoning', 'item_reference', 'custom_tool_call', 'custom_tool_call_output']);
+const RESPONSES_ITEMS = new Set(['function_call', 'reasoning', 'custom_tool_call']);
 
-function responsesItem(item: unknown, allowance: Allowance): void {
+function responsesItem(item: unknown, checked: Checked, allowance: Allowance): void {
   const value = object(item) ?? {};
   const type = kind(item) ?? (value.role !== undefined ? 'message' : '');
-  if (type === 'message' || type === 'function_call_output') {
+  // A tool's output may be a list of parts too: images and files among them.
+  if (type === 'message' || type === 'function_call_output' || type === 'custom_tool_call_output') {
     const parts = type === 'message' ? value.content : value.output;
     if (Array.isArray(parts)) for (const part of parts) responsesPart(part, allowance);
+    return;
+  }
+  if (type === 'item_reference') {
+    if (typeof value.id !== 'string' || !value.id) refuse('An item_reference needs the id of an item.');
+    checked.references.items.push(value.id as string);
     return;
   }
   if (RESPONSES_ITEMS.has(type)) return;
@@ -276,10 +335,19 @@ function responsesItem(item: unknown, allowance: Allowance): void {
 function responsesPart(part: unknown, allowance: Allowance): void {
   const type = kind(part);
   const value = object(part) ?? {};
-  if (type === 'input_text' || type === 'output_text' || type === 'refusal' || type === 'input_audio') return;
-  if (type === 'input_image' || type === 'input_file') {
+  if (type === 'input_text' || type === 'output_text' || type === 'refusal') return;
+  if (type === 'input_audio') {
+    const audio = value.input_audio;
+    return inlineData(typeof audio === 'string' ? audio : object(audio)?.data, allowance);
+  }
+  if (type === 'input_image') {
     if (value.file_id !== undefined) refuse(FILE_REFUSED);
-    return openaiUrl(type === 'input_image' ? value.image_url : value.file_url, allowance);
+    return fetchedUrl(urlOf(value.image_url, 'image_url'), allowance);
+  }
+  if (type === 'input_file') {
+    if (value.file_id !== undefined) refuse(FILE_REFUSED);
+    fetchedUrl(urlOf(value.file_url, 'file_url'), allowance);
+    return inlineData(value.file_data, allowance);
   }
   if (type === undefined) refuse('Each content part needs a type.');
   refuse(`Otterflo doesn't let ${type} content through to the model provider.`);

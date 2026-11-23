@@ -43,6 +43,7 @@ export function Composer({
   running,
   stopping,
   onStop,
+  stopDisabledReason,
   onSend,
   placeholder,
   disabled,
@@ -60,6 +61,11 @@ export function Composer({
   running: boolean;
   stopping: boolean;
   onStop: () => void;
+  /**
+   * This person may not stop the run (a member, someone else's run): Stop shows off, saying who
+   * can stop it. The final look waits for its board.
+   */
+  stopDisabledReason?: string | null;
   /** Resolves once the message is taken (sent or queued); rejects to give the text back. */
   onSend: (message: ComposerSubmit) => Promise<void>;
   placeholder: string;
@@ -78,6 +84,7 @@ export function Composer({
   const [sending, setSending] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const listId = `mentions-${useId().replace(/:/g, "")}`;
+  const stopReasonId = `${listId}-stop`;
   const tree = useTreeState();
 
   // Another chat: a fresh composer.
@@ -290,17 +297,7 @@ export function Composer({
           onModelChange={onModelChange}
           disabled={disabled}
         />
-        {running ? (
-          <Button
-            aria-label="Stop the agent"
-            shortcut={STOP_SHORTCUT}
-            loading={stopping}
-            onClick={onStop}
-            className="pl-2.25"
-          >
-            <span aria-hidden className="size-2.5 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
-          </Button>
-        ) : null}
+        {running ? <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} reasonId={stopReasonId} /> : null}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -328,6 +325,48 @@ export function Composer({
 }
 
 /** The @ list: a listbox whose options the field points at (./combobox.ts). */
+/**
+ * Stop, beside Send while an agent runs (⌘.). For someone who may not stop the run (a member, on
+ * someone else's run) it shows off, saying who can stop it; the final look waits for its board.
+ */
+export function StopButton({
+  stopping,
+  onStop,
+  disabledReason,
+  reasonId,
+}: {
+  stopping: boolean;
+  onStop: () => void;
+  disabledReason?: string | null;
+  reasonId: string;
+}) {
+  const square = <span aria-hidden className="size-2.5 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />;
+  if (!disabledReason) {
+    return (
+      <Button aria-label="Stop the agent" shortcut={STOP_SHORTCUT} loading={stopping} onClick={onStop} className="pl-2.25">
+        {square}
+      </Button>
+    );
+  }
+  // A disabled button takes no pointer, so the hover goes to a plain wrapper; keyboard and screen
+  // reader users get the reason as the button's description.
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger render={<span className="inline-flex" />}>
+          <Button aria-label="Stop the agent" disabled focusableWhenDisabled aria-describedby={reasonId} className="pl-2.25">
+            {square}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{disabledReason}</TooltipContent>
+      </Tooltip>
+      <span id={reasonId} className="sr-only">
+        {disabledReason}
+      </span>
+    </>
+  );
+}
+
 export function MentionList({
   listId,
   matches,

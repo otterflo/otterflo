@@ -79,6 +79,39 @@ describe("a run's events", () => {
     expect(view).toMatchObject({ status: "stopped", stoppedBy: "Dana Ortiz", ended: true });
   });
 
+  it("keeps a stopped run stopped when the stop ends it with run.failed, with the error", () => {
+    // Stopping a coding agent aborts its harness, which can end the run with run.failed.
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.failed", { seq: 3, error: "The agent stopped before it finished.", changedFiles: ["/Marketing/faq.md"] }],
+    ]);
+    expect(view).toMatchObject({
+      status: "stopped",
+      ended: true,
+      stoppedBy: "Dana Ortiz",
+      error: "The agent stopped before it finished.",
+      changedFiles: ["/Marketing/faq.md"],
+    });
+  });
+
+  it("keeps a stopped run stopped when the agent finished as the stop came", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.finished", { seq: 3, status: "finished", summary: "Wrote the FAQ.", changedFiles: [], conflicts: [] }],
+    ]);
+    expect(view).toMatchObject({ status: "stopped", ended: true, summary: "Wrote the FAQ." });
+  });
+
+  it("fails a run nobody stopped", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["run.failed", { seq: 2, error: "There is no Anthropic key for this workspace." }],
+    ]);
+    expect(view.status).toBe("failed");
+  });
+
   it("keeps a stopped run stopped and a canceled card closed", () => {
     const view = play([
       ["run.started", { seq: 1, run: { id: "run-1" } }],
@@ -138,6 +171,13 @@ describe("a run's events", () => {
     expect(furthestStatus("waiting_approval", "running")).toBe("waiting_approval");
     expect(furthestStatus("stopped", "running")).toBe("stopped");
     expect(furthestStatus(null, "queued")).toBe("queued");
+  });
+
+  it("shows a run the API keeps stopped as stopped, whatever its last event said", () => {
+    expect(furthestStatus("failed", "stopped")).toBe("stopped");
+    expect(furthestStatus("finished", "stopped")).toBe("stopped");
+    expect(furthestStatus("stopped", "failed")).toBe("stopped");
+    expect(furthestStatus("failed", "finished")).toBe("failed");
   });
 
   it("doesn't wait on a card asked for after the run ended", () => {

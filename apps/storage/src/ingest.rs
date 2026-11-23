@@ -103,6 +103,13 @@ impl Uploads {
 
 /// Stores one chunk unless the workspace already has it (see [`chunks::store`]).
 pub async fn store_chunk(state: AppState, workspace_id: Uuid, chunk: Chunk) -> ApiResult<()> {
-    chunks::store(&state, workspace_id, &chunk.hash, Bytes::from(chunk.data)).await?;
+    chunks::store(
+        &state,
+        workspace_id,
+        &chunk.hash,
+        Bytes::from(chunk.data),
+        false,
+    )
+    .await?;
     Ok(())
 }

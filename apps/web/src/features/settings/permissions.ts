@@ -29,6 +29,14 @@ export function memberControls(
 }
 
 /** Role names for menus, and for sentences: "Sam is now an admin". */
+/**
+ * Whether a role change asks first. Making someone an owner does: owners can change anyone's
+ * role, the person asking included. Every other change applies at once.
+ */
+export function roleChangeAsksFirst(from: WorkspaceRole, to: WorkspaceRole): boolean {
+  return to === "owner" && from !== "owner";
+}
+
 export const ROLE_OPTIONS: Record<WorkspaceRole, { label: string; article: string }> = {
   owner: { label: "Owner", article: "an owner" },
   admin: { label: "Admin", article: "an admin" },

@@ -4,15 +4,13 @@
 //! the workspace), check and apply the change, record its event, commit. A change that fails or
 //! turns out to be a no-op rolls back, `seq` included, so the sequence never has gaps.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use otterflo_chunk::Content;
 use sqlx::{PgConnection, Postgres, Transaction};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -23,38 +21,10 @@ use crate::model::{self, Author, ChangeKind, CommitResult, Event, Node, NodeKind
 use crate::names::{self, MAX_DEPTH};
 
 /// Changes to one workspace that may hold a database connection at once, on this instance. A
-/// workspace's changes run one at a time anyway (the `seq` row lock), so the others wait here,
-/// without a connection: a busy workspace can't take the connections every workspace needs.
-const WRITERS_PER_WORKSPACE: usize = 2;
-
-/// The per-workspace gates in front of write transactions.
-#[derive(Default)]
-pub struct Writers {
-    gates: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
-}
-
-impl Writers {
-    /// Waits, at most `wait`, for a turn to write in the workspace.
-    async fn enter(&self, workspace_id: Uuid, wait: Duration) -> ApiResult<OwnedSemaphorePermit> {
-        let gate = {
-            let mut gates = self
-                .gates
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            // Gates nobody holds or waits on: only the map has them.
-            gates.retain(|_, gate| Arc::strong_count(gate) > 1);
-            gates
-                .entry(workspace_id)
-                .or_insert_with(|| Arc::new(Semaphore::new(WRITERS_PER_WORKSPACE)))
-                .clone()
-        };
-        match tokio::time::timeout(wait, gate.acquire_owned()).await {
-            Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(_)) => Err(ApiError::internal()),
-            Err(_) => Err(ApiError::busy()),
-        }
-    }
-}
+/// workspace's changes run one at a time anyway (the `seq` row lock), so the others wait at
+/// this gate, without a connection: a busy workspace can't take the connections every
+/// workspace needs.
+pub const WRITERS_PER_WORKSPACE: usize = 2;
 
 /// Who is making a change, and what they may touch.
 #[derive(Debug, Clone, Copy)]
@@ -202,7 +172,8 @@ impl Change {
         let turn = state
             .writers
             .enter(workspace_id, state.timeouts.lock)
-            .await?;
+            .await
+            .ok_or_else(ApiError::busy)?;
         let mut tx = state.db.begin().await?;
         // The wait for the workspace's lock and every statement are bounded, so one slow
         // workspace can't hold connections for long.
@@ -237,8 +208,31 @@ impl Change {
     async fn commit(mut self, state: &AppState, event: &Event) -> ApiResult<()> {
         db::record_change(&mut self.tx, event, state.relay).await?;
         self.tx.commit().await?;
+        announce(state.db.clone(), db::notify_payload(event));
         Ok(())
     }
+}
+
+/// Announces a committed change to every instance, in the background, so the request doesn't
+/// wait on Postgres's notify lock either. A notice that never arrives only costs time: the event
+/// is in the journal, feeds read it there at the workspace's next notice, and the Redis relay
+/// polls its outbox every few seconds.
+fn announce(pool: sqlx::PgPool, payload: String) {
+    tokio::spawn(async move {
+        for attempt in 0..3u32 {
+            let sent = match pool.acquire().await {
+                Ok(mut conn) => db::notify(&mut conn, &payload).await,
+                Err(err) => Err(err),
+            };
+            match sent {
+                Ok(()) => return,
+                Err(err) if attempt == 2 => {
+                    tracing::warn!(error = %err, "could not announce a change; it is in the journal")
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(200 << attempt)).await,
+            }
+        }
+    });
 }
 
 /// A folder or file to create inside a folder.

@@ -32,11 +32,13 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import {
+  automaticFastModel,
   budgetKey,
   budgetLabel,
   budgetOptions,
   isCompatible,
   modelKey,
+  modelName,
   modelOptions,
   parseModelList,
   PROVIDER_KINDS,
@@ -140,21 +142,20 @@ export function ModelsPage() {
                   value={settings.data.defaultModel}
                   options={modelOptions(providers.data ?? [], [settings.data.defaultModel])}
                   disabled={!manage || update.isPending}
-                  onChange={(model) => save({ defaultModel: model }, "Default model")}
+                  onChange={(model) => model && save({ defaultModel: model }, "Default model")}
                 />
               </SettingsRow>
-              {/* Shown once the API has a fast model setting; until then there is nothing true to show. */}
-              {settings.data.fastModel !== undefined ? (
-                <SettingsRow label="Fast model" description="For quick, small steps" labelId="fast-model-label">
-                  <ModelSelect
-                    labelId="fast-model-label"
-                    value={settings.data.fastModel}
-                    options={modelOptions(providers.data ?? [], [settings.data.fastModel])}
-                    disabled={!manage || update.isPending}
-                    onChange={(model) => save({ fastModel: model }, "Fast model")}
-                  />
-                </SettingsRow>
-              ) : null}
+              <SettingsRow label="Fast model" description="For quick, small steps" labelId="fast-model-label">
+                <ModelSelect
+                  labelId="fast-model-label"
+                  value={settings.data.fastModel ?? null}
+                  options={modelOptions(providers.data ?? [], [settings.data.fastModel])}
+                  // None set: runs use their provider's small model (contracts/agent-runs.md, "Fast model").
+                  automatic={automaticFastModel(settings.data.defaultModel)}
+                  disabled={!manage || update.isPending}
+                  onChange={(model) => save({ fastModel: model }, "Fast model")}
+                />
+              </SettingsRow>
               <SettingsRow label="Budget per run" labelId="budget-label">
                 <Select
                   value={budgetKey(settings.data.defaultBudget)}
@@ -255,35 +256,54 @@ function ProviderRow({
   );
 }
 
-/** A model picker: the provider's logo and the model's name, 300 wide. */
+/** The fast model picker's first choice: none set, so runs use this model. */
+const AUTOMATIC = "automatic";
+
+/**
+ * A model picker: the provider's logo and the model's name, 300 wide. With `automatic`, its first
+ * choice is no model at all (`onChange(null)`), shown as the model runs get then.
+ */
 function ModelSelect({
   labelId,
   value,
   options,
+  automatic,
   disabled,
   onChange,
 }: {
   labelId: string;
   value: ModelRef | null | undefined;
   options: ModelOption[];
+  automatic?: ModelRef | null;
   disabled: boolean;
-  onChange: (model: ModelRef) => void;
+  onChange: (model: ModelRef | null) => void;
 }) {
   const byKey = new Map(options.map((option) => [option.key, option]));
+  const auto = automatic !== undefined;
+  const autoLabel = automatic ? `Automatic · ${automatic.provider === "openai-compatible" ? automatic.id : modelName(automatic.id)}` : "Automatic";
   return (
     <Select
-      value={value ? modelKey(value) : null}
-      disabled={disabled || options.length === 0}
+      value={value ? modelKey(value) : auto ? AUTOMATIC : null}
+      disabled={disabled || (options.length === 0 && !auto)}
       onValueChange={(key) => {
+        if (key === AUTOMATIC) return onChange(null);
         const option = byKey.get(String(key));
         if (option) onChange(option.model);
       }}
-      items={Object.fromEntries(options.map((option) => [option.key, option.label]))}
+      items={{ ...(auto ? { [AUTOMATIC]: autoLabel } : {}), ...Object.fromEntries(options.map((option) => [option.key, option.label])) }}
     >
       <SelectTrigger aria-labelledby={labelId} className="w-full">
         <SelectValue placeholder="None">
           {(key: string | null) => {
             const option = key ? byKey.get(key) : undefined;
+            if (key === AUTOMATIC) {
+              return (
+                <span className="flex min-w-0 items-center gap-2">
+                  {automatic ? <ProviderLogo provider={automatic.provider} size={16} /> : null}
+                  <span className="truncate">{autoLabel}</span>
+                </span>
+              );
+            }
             return option ? (
               <span className="flex min-w-0 items-center gap-2">
                 <ProviderLogo provider={option.provider} size={16} />
@@ -296,6 +316,12 @@ function ModelSelect({
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
+        {auto ? (
+          <SelectItem value={AUTOMATIC}>
+            {automatic ? <ProviderLogo provider={automatic.provider} size={16} /> : null}
+            {autoLabel}
+          </SelectItem>
+        ) : null}
         {options.map((option) => (
           <SelectItem key={option.key} value={option.key}>
             <ProviderLogo provider={option.provider} size={16} />

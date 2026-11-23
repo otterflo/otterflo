@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeDocker } from '../../testing/fake-docker.js';
-import { DockerSandboxProvider, imageTarget, RUN_NETWORK_LABEL, SANDBOX_LABEL, subnetPool } from '../provider.js';
+import { type DockerSandbox, DockerSandboxProvider, imageTarget, RUN_NETWORK_LABEL, SANDBOX_LABEL, subnetPool } from '../provider.js';
 
 let docker: FakeDocker;
 let provider: DockerSandboxProvider;
@@ -143,6 +143,30 @@ describe('DockerSandboxProvider.create', () => {
       expect(docker.networks.size).toBe(0);
     });
 
+    it('leaves a kept sandbox and its network to the clean-ups until its time is up, then removes them', async () => {
+      const provider = perRun();
+      const kept = (await provider.create({ network: 'internal', labels: { 'dev.otterflo.worker': 'agents-a' } })) as DockerSandbox;
+      const other = (await provider.create({ network: 'internal', labels: { 'dev.otterflo.worker': 'agents-a' } })) as DockerSandbox;
+      await kept.keep(new Date(Date.now() + 60_000));
+      expect(docker.containers.get(kept.id)!.name).toMatch(new RegExp(`^${kept.name}-kept-\\d+$`));
+      // Only kept sandboxes whose time is up: neither goes.
+      expect(await provider.removeExpiredKept()).toBe(0);
+      expect(docker.containers.size).toBe(2);
+      // A worker that starts again removes what it left behind, but not what it kept.
+      expect(await provider.removeWhere({ 'dev.otterflo.worker': 'agents-a' })).toBe(1);
+      expect(await provider.removeStale(0)).toBe(0);
+      expect([...docker.containers.keys()]).toEqual([kept.id]);
+      expect(docker.networks.has(kept.name)).toBe(true);
+      expect(docker.networks.has(other.name)).toBe(false);
+      // Its time is up: the next sweep removes it, with its network.
+      await kept.keep(new Date(Date.now() - 1));
+      expect(await provider.removeExpiredKept()).toBe(1);
+      expect(docker.containers.size).toBe(0);
+      expect(docker.networks.has(kept.name)).toBe(false);
+      // Stopping it now finds nothing left to remove.
+      await kept.stop();
+    });
+
     it('removes the networks with the sandboxes a worker left behind', async () => {
       const provider = perRun();
       await provider.create({ network: 'internal', labels: { 'dev.otterflo.worker': 'agents-a' } });
@@ -179,28 +203,23 @@ describe('DockerSandboxProvider.create', () => {
     expect(imageTarget('registry.example.com/agents:1')).toBeNull();
   });
 
-  it('limits the disk: /workspace and /tmp are tmpfs volumes of their own, removed with the sandbox', async () => {
+  it('limits the disk: every folder the sandbox user can write is a tmpfs volume of its own, removed with the sandbox', async () => {
     await provider.create({ labels: { 'dev.otterflo.run': 'run-1' } });
     const host = docker.container().body.HostConfig as { Mounts?: unknown[]; Tmpfs?: unknown };
     // Not HostConfig.Tmpfs: Docker's archive API can't reach those, and files go in and out through it.
     expect(host.Tmpfs).toBeUndefined();
+    const volume = (target: string, o: string) => ({
+      Type: 'volume',
+      Target: target,
+      VolumeOptions: { Labels: { 'dev.otterflo.run': 'run-1', [SANDBOX_LABEL]: '1' }, DriverConfig: { Name: 'local', Options: { type: 'tmpfs', device: 'tmpfs', o } } },
+    });
+    // The home and /var/tmp were left on the container's own layer, with no limit.
     expect(host.Mounts).toEqual([
-      {
-        Type: 'volume',
-        Target: '/workspace',
-        VolumeOptions: {
-          Labels: { 'dev.otterflo.run': 'run-1', [SANDBOX_LABEL]: '1' },
-          DriverConfig: { Name: 'local', Options: { type: 'tmpfs', device: 'tmpfs', o: 'size=1024m,uid=1000,gid=1000,mode=0755' } },
-        },
-      },
-      {
-        Type: 'volume',
-        Target: '/tmp',
-        VolumeOptions: {
-          Labels: { 'dev.otterflo.run': 'run-1', [SANDBOX_LABEL]: '1' },
-          DriverConfig: { Name: 'local', Options: { type: 'tmpfs', device: 'tmpfs', o: 'size=512m,mode=1777' } },
-        },
-      },
+      volume('/workspace', 'size=1024m,uid=1000,gid=1000,mode=0755'),
+      volume('/home/agent', 'size=512m,uid=1000,gid=1000,mode=0700'),
+      volume('/tmp', 'size=512m,mode=1777'),
+      volume('/var/tmp', 'size=128m,mode=1777'),
+      volume('/run/lock', 'size=1m,mode=1777'),
     ]);
     // A provider can set other sizes, or leave the image's folders as they are.
     await docker.close();

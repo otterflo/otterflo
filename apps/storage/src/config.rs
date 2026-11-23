@@ -2,6 +2,8 @@
 
 use anyhow::{Context, bail};
 
+use crate::gates::CommitLimits;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub port: u16,
@@ -14,6 +16,8 @@ pub struct Config {
     pub token_audience: String,
     pub service_token: String,
     pub cors_origins: Vec<String>,
+    /// `COMMIT_READBACK_LIMIT` and `COMMIT_READBACK_LIMIT_PER_WORKSPACE`.
+    pub commit_limits: CommitLimits,
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +59,17 @@ fn required(name: &str) -> anyhow::Result<String> {
     var(name).with_context(|| format!("{name} is not set (docs/development.md lists the values)"))
 }
 
+/// A whole number of at least 1, or `default` when unset.
+fn count(name: &str, default: usize) -> anyhow::Result<usize> {
+    match var(name) {
+        Some(value) => match value.parse::<usize>() {
+            Ok(n) if n >= 1 => Ok(n),
+            _ => bail!("{name} must be a whole number of at least 1"),
+        },
+        None => Ok(default),
+    }
+}
+
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let port = match var("STORAGE_PORT") {
@@ -94,6 +109,13 @@ impl Config {
                         .collect()
                 })
                 .unwrap_or_default(),
+            commit_limits: CommitLimits {
+                total: count("COMMIT_READBACK_LIMIT", CommitLimits::default().total)?,
+                per_workspace: count(
+                    "COMMIT_READBACK_LIMIT_PER_WORKSPACE",
+                    CommitLimits::default().per_workspace,
+                )?,
+            },
         })
     }
 }

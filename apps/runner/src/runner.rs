@@ -6,7 +6,7 @@
 use crate::acp::AcpHarness;
 use crate::agents;
 use crate::api::{Api, ApiClient, ApiError, ExpiredApproval};
-use crate::coding::{Coding, Networks, OFFERED, parse_images, report_changes};
+use crate::coding::{Coding, Networks, OFFERED, parse_images, redeliver, report_changes};
 use crate::config::Config;
 use crate::docker::{BollardEngine, DockerProvider, ProviderOptions, RunNetworks, docker_address};
 use crate::events::{EventWriter, RedisEventWriter};
@@ -24,7 +24,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use redis::aio::{ConnectionManager, MultiplexedConnection};
 use redis::streams::{StreamAutoClaimReply, StreamId, StreamReadReply};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -197,6 +197,7 @@ impl Runner {
             },
             allow_private: config.allow_private,
             consumer: config.consumer.clone(),
+            undelivered: Mutex::default(),
         });
         let images = parse_images(config.images.as_deref(), &default_images());
         let approvals = Arc::new(RunnerApprovals {
@@ -273,6 +274,25 @@ impl Runner {
         let me = self.clone();
         self.loops.spawn(async move {
             me.every(SWEEP, |me| async move {
+                for run in redeliver(
+                    &me.coding.undelivered,
+                    me.writer.as_ref(),
+                    me.store.as_ref(),
+                )
+                .await
+                {
+                    tracing::info!("Run {run}: its last event went out");
+                }
+                // Sandboxes kept after a failed save-back, whose hour is up: their runner may
+                // have restarted and lost the timer that would have removed them.
+                if let Some(provider) = &me.provider
+                    && let Err(error) = provider.remove_expired_kept(&BTreeMap::new()).await
+                {
+                    tracing::warn!(
+                        "Removing kept sandboxes whose time is up: {}",
+                        error.message
+                    );
+                }
                 if let Err(error) = end_stale_runs(
                     me.store.as_ref(),
                     me.writer.as_ref(),
@@ -587,7 +607,10 @@ impl Runner {
             };
             me.coding.run(ctx, me.approvals.clone(), track).await;
             me.active.lock().unwrap().remove(&run_id);
-            if let Err(error) = me.store.close(&run_id).await {
+            // A run whose last event is not stored yet stays on record: the sweep sends it
+            // again, and a restart ends the run if it never went out.
+            let undelivered = me.coding.undelivered.lock().unwrap().contains_key(&run_id);
+            if !undelivered && let Err(error) = me.store.close(&run_id).await {
                 tracing::warn!("Run {run_id}: could not forget it: {error}");
             }
         });

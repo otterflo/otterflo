@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/api/queries";
 import type { Chat, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
-import { chatsApi } from "./api";
+import { chatsApi, updateNewestMessages } from "./api";
 import { MessageQueue, type QueuedMessage } from "./queue";
 import type { RunState } from "./run-state";
 import { isActiveRunStatus, type Run } from "./run-types";
@@ -45,11 +45,11 @@ export async function postChatMessage(context: SendContext, chatId: string | nul
     const chat = await api.createChat(workspaceId, titleFromMessage(input.content));
     id = chat.id;
     queryClient.setQueryData<Chat>(queryKeys.chat(chat.id), chat);
-    queryClient.setQueryData<Message[]>(queryKeys.messages(chat.id), []);
+    updateNewestMessages(queryClient, chat.id, () => []);
     queryClient.setQueryData<Chat[]>(queryKeys.chats(workspaceId), (chats) => (chats ? [chat, ...chats] : chats));
   }
   const message = await api.postMessage(id, input);
-  queryClient.setQueryData<Message[]>(queryKeys.messages(id), (messages) =>
+  updateNewestMessages(queryClient, id, (messages) =>
     messages && !messages.some((item) => item.id === message.id) ? [...messages, message] : (messages ?? [message]),
   );
   if (message.runId) {
@@ -123,7 +123,7 @@ export async function findRunningRun(context: SendContext, chatId: string): Prom
   }
   try {
     const messages = await api.listMessages(chatId);
-    context.queryClient.setQueryData<Message[]>(queryKeys.messages(chatId), messages);
+    updateNewestMessages(context.queryClient, chatId, () => messages);
     const runId = latestRunId(messages);
     if (!runId) return null;
     const run = await api.getRun(runId);

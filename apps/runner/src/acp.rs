@@ -340,32 +340,45 @@ fn text_of(call: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Which Otterflo tool an ACP tool call is: MCP names first, then built-in names, then the kind.
-pub fn acp_tool_ref(call: &Value, servers: &[&str]) -> ToolRef {
-    let candidates: Vec<String> = [text_of(call, "name"), text_of(call, "title")]
-        .into_iter()
-        .flatten()
-        .collect();
-    let names = mcp_server_names(servers.iter().copied());
-    for candidate in &candidates {
-        for (original, normalized) in &names {
-            let prefixes = [
-                format!("mcp__{normalized}__"),
-                format!("mcp__{original}__"),
-                format!("{normalized}_"),
-                format!("{original}/"),
-                format!("{original}."),
-                format!("{original}:"),
-            ];
-            for prefix in prefixes {
-                if candidate.len() > prefix.len() && candidate.starts_with(&prefix) {
-                    let tool = &candidate[prefix.len()..];
-                    return ToolRef::new(tool, tool, original.as_str());
-                }
+/// What a run's summary adds when the agent stopped at its limit for one turn.
+pub const TURN_LIMIT_NOTE: &str =
+    "The agent stopped at its limit for one turn, so the work may be unfinished.";
+
+/// Agent tools that only look things up for the agent itself, such as Claude Code loading MCP
+/// tool schemas.
+const INTERNAL_NAMES: [&str; 1] = ["ToolSearch"];
+
+/// The MCP tool a name stands for, such as `mcp__otterflo__read_file` or `otterflo_read_file`.
+fn mcp_tool(candidate: Option<&str>, names: &[(String, String)]) -> Option<ToolRef> {
+    let candidate = candidate?;
+    for (original, normalized) in names {
+        let prefixes = [
+            format!("mcp__{normalized}__"),
+            format!("mcp__{original}__"),
+            format!("{normalized}_"),
+            format!("{original}/"),
+            format!("{original}."),
+            format!("{original}:"),
+        ];
+        for prefix in prefixes {
+            if candidate.len() > prefix.len() && candidate.starts_with(&prefix) {
+                let tool = &candidate[prefix.len()..];
+                return Some(ToolRef::new(tool, tool, original.as_str()));
             }
         }
     }
+    None
+}
+
+/// Which Otterflo tool an ACP tool call is: its name (MCP names, then built-in names), then its
+/// kind, and only then a title that looks like an MCP tool. A title can be what the agent runs:
+/// a shell command titled `otterflo_read_file` must not pass for that MCP tool.
+pub fn acp_tool_ref(call: &Value, servers: &[&str]) -> ToolRef {
+    let names = mcp_server_names(servers.iter().copied());
     let name = text_of(call, "name");
+    if let Some(by_name) = mcp_tool(name.as_deref(), &names) {
+        return by_name;
+    }
     if let Some(known) = name.as_ref().and_then(|n| {
         let lower = n.to_lowercase();
         NAMES
@@ -380,23 +393,33 @@ pub fn acp_tool_ref(call: &Value, servers: &[&str]) -> ToolRef {
     if let Some(by_kind) = kind.as_ref().and_then(|k| {
         KINDS
             .iter()
-            .find(|(name, _)| name == k)
+            .find(|(known, _)| known == k)
             .map(|(_, tool)| *tool)
     }) {
         return sandbox_tool(by_kind);
+    }
+    // Some agents name an MCP tool only in the title. Trusted last, for calls of no known kind.
+    if name.is_none()
+        && let Some(by_title) = mcp_tool(text_of(call, "title").as_deref(), &names)
+    {
+        return by_title;
     }
     let name = name.or(kind).unwrap_or_else(|| "tool".into());
     ToolRef::new(&name, &name, "agent")
 }
 
-/// Tool kinds that are the agent thinking or changing its own mode, and tools that only look
-/// things up for the agent itself (Claude Code loading MCP tool schemas): no rule applies.
+/// Whether a call is the agent thinking or changing its own mode, or looking up its own tools:
+/// no rule applies. A title counts only for a call with no name and no known kind.
 pub fn is_internal(call: &Value) -> bool {
-    let kind = text_of(call, "kind").unwrap_or_default();
-    let name = text_of(call, "name")
-        .or_else(|| text_of(call, "title"))
-        .unwrap_or_default();
-    kind == "think" || kind == "switch_mode" || name == "ToolSearch"
+    let kind = text_of(call, "kind");
+    if matches!(kind.as_deref(), Some("think") | Some("switch_mode")) {
+        return true;
+    }
+    if let Some(name) = text_of(call, "name") {
+        return INTERNAL_NAMES.contains(&name.as_str());
+    }
+    matches!(kind.as_deref(), None | Some("other"))
+        && text_of(call, "title").is_some_and(|title| INTERNAL_NAMES.contains(&title.as_str()))
 }
 
 /// The option of a kind, falling back from `allow_always` to `allow_once` and back.
@@ -736,7 +759,12 @@ impl Session {
         }
         state.message_id = message_id;
         state.wrote_text = true;
-        state.text.push_str(text);
+        // Kept for the run's summary, to the most a message keeps; the run's segment caps
+        // what it streams the same way.
+        // UTF-8 bytes are never fewer than UTF-16 units, so the length in bytes is a safe bound.
+        let room = crate::text::MESSAGE_MAX_UNITS.saturating_sub(state.text.len());
+        let kept = crate::text::prefix_units(text, room);
+        state.text.push_str(kept);
         drop(state);
         self.emit(HarnessEvent::Delta(text.into()));
     }
@@ -1139,6 +1167,7 @@ async fn prompts(
         let finished = |summary: String| Outcome {
             status: Status::Finished,
             summary,
+            notes: Vec::new(),
         };
         return Ok(match stop_reason.as_str() {
             "end_turn" => finished(if summary.is_empty() {
@@ -1146,21 +1175,24 @@ async fn prompts(
             } else {
                 summary
             }),
-            "max_tokens" | "max_turn_requests" => finished(format!(
-                "{}\n\nThe agent stopped at its limit for one turn, so the work may be unfinished.",
-                if summary.is_empty() {
-                    "Finished."
+            // Said after the summary, which keeps only the agent's first paragraph.
+            "max_tokens" | "max_turn_requests" => Outcome {
+                notes: vec![TURN_LIMIT_NOTE.into()],
+                ..finished(if summary.is_empty() {
+                    "Finished.".into()
                 } else {
-                    &summary
-                }
-            )),
+                    summary
+                })
+            },
             "refusal" => Outcome {
                 status: Status::Failed,
                 summary: "The model refused to go on.".into(),
+                notes: Vec::new(),
             },
             _ => Outcome {
                 status: Status::Failed,
                 summary: format!("{} stopped before the run finished.", agent.name),
+                notes: Vec::new(),
             },
         });
     }
@@ -1171,6 +1203,7 @@ fn stopped(session: &Session) -> Outcome {
     Outcome {
         status: Status::Stopped,
         summary: "Stopped.".into(),
+        notes: Vec::new(),
     }
 }
 
@@ -1327,6 +1360,55 @@ mod tests {
             (titled.name.as_str(), titled.server.as_str()),
             ("write_file", "otterflo")
         );
+    }
+
+    #[test]
+    fn never_takes_a_title_for_the_tool_when_the_call_has_a_name_or_a_known_kind() {
+        // A shell command whose title looks like an Otterflo tool is still the shell.
+        let command = json!({ "title": "otterflo_x=1; rm -rf /workspace/src", "kind": "execute" });
+        assert_eq!(
+            acp_tool_ref(&command, &SERVERS),
+            ToolRef::new("shell", "shell", "sandbox")
+        );
+        for kind in ["edit", "read", "fetch", "delete", "move", "search"] {
+            let call = json!({ "title": "mcp__otterflo__write_file", "kind": kind });
+            assert_eq!(acp_tool_ref(&call, &SERVERS).server, "sandbox", "{kind}");
+        }
+        // A named call is its name, whatever its title says.
+        let named =
+            json!({ "name": "todo_write", "title": "otterflo_restore_version", "kind": "other" });
+        assert_eq!(
+            acp_tool_ref(&named, &SERVERS),
+            ToolRef::new("todo_write", "todo_write", "agent")
+        );
+        // So the shell's rule applies: Ask, although Otterflo's own tools are allowed here.
+        let rules = crate::rules::harness_rules(&rules(&[("shell", Ask), ("*", Ask)]));
+        assert_eq!(
+            crate::rules::rule_for(&acp_tool_ref(&command, &SERVERS), &rules),
+            Ask
+        );
+        // A title names the tool only for a call of no name and no known kind.
+        assert_eq!(
+            acp_tool_ref(&json!({ "title": "otterflo_read_file" }), &SERVERS),
+            ToolRef::new("read_file", "read_file", "otterflo")
+        );
+        // Internal only by name or kind, or by title for a call with neither.
+        assert!(!is_internal(
+            &json!({ "title": "ToolSearch", "kind": "execute" })
+        ));
+        assert!(!is_internal(
+            &json!({ "name": "Bash", "title": "ToolSearch" })
+        ));
+        assert!(is_internal(
+            &json!({ "name": "ToolSearch", "kind": "other" })
+        ));
+        assert!(is_internal(
+            &json!({ "title": "ToolSearch", "kind": "other" })
+        ));
+        assert!(is_internal(&json!({ "title": "ToolSearch" })));
+        assert!(is_internal(
+            &json!({ "title": "Thinking", "kind": "think" })
+        ));
     }
 
     #[test]
@@ -1801,14 +1883,14 @@ mod tests {
         assert_eq!(spawns[0].1.as_deref(), Some("/workspace"));
         assert_eq!(
             spawns[0].2.get("OPENCODE_CONFIG").map(String::as_str),
-            Some("/etc/otterflo/opencode.json")
+            Some("/etc/otterflo/run/opencode.json")
         );
         assert!(
             sandbox
                 .read_only
                 .lock()
                 .unwrap()
-                .contains("/etc/otterflo/opencode.json")
+                .contains("/etc/otterflo/run/opencode.json")
         );
         assert!(sandbox.is_stopped());
     }
@@ -2237,6 +2319,44 @@ mod tests {
             result.summary
         );
         assert!(!result.summary.contains('\0'));
+    }
+
+    #[tokio::test]
+    async fn notes_an_agent_that_stopped_at_its_limit_for_one_turn_beside_its_words() {
+        let provider = Arc::new(FakeProvider::default());
+        *provider.configure.lock().unwrap() = Box::new(|sandbox| {
+            *sandbox.on_spawn.lock().unwrap() = Some(Box::new(|_, _| {
+                FakeAgent::new(Arc::new(|c: AgentContext| {
+                    Box::pin(async move {
+                        c.say("Exported half the data.\n\nThen it ran out of room.", "m");
+                        json!({ "stopReason": "max_tokens" })
+                    })
+                }))
+                .process()
+            }));
+        });
+        let harness = AcpHarness {
+            agent: opencode(),
+            provider,
+            stop_timeout: Duration::from_millis(300),
+        };
+        let result = harness
+            .run(
+                run(
+                    model("anthropic", "claude-opus-5-5", None, None),
+                    base_rules(),
+                ),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished);
+        // The agent's words stay its own; the note travels beside them, for any ending.
+        assert_eq!(
+            result.summary,
+            "Exported half the data.\n\nThen it ran out of room."
+        );
+        assert_eq!(result.notes, [TURN_LIMIT_NOTE]);
     }
 
     #[tokio::test]

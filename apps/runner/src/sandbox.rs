@@ -31,6 +31,8 @@ pub enum ErrorCode {
     NotFound,
     Invalid,
     NoNetwork,
+    /// A file is larger than the reader takes.
+    TooLarge,
 }
 
 /// A sandbox operation that failed. The message is plain and safe to show.
@@ -93,7 +95,7 @@ pub struct ExecOptions {
     pub stdin: Option<Vec<u8>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExecResult {
     pub exit_code: i64,
     /// The bytes as the command wrote them, NUL-separated listings included. `stdout_text`
@@ -101,6 +103,8 @@ pub struct ExecResult {
     pub stdout: Vec<u8>,
     /// Safe text: invalid bytes replaced, NUL removed.
     pub stderr: String,
+    /// The output was longer than the sandbox keeps, so it was cut.
+    pub truncated: bool,
 }
 
 impl ExecResult {
@@ -168,8 +172,12 @@ pub trait Sandbox: Send + Sync {
     ) -> Result<SandboxProcess, SandboxError>;
     /// Writes files, creating missing folders.
     async fn write_files(&self, files: Vec<SandboxFile>) -> Result<(), SandboxError>;
-    /// Reads one file. `NotFound` when it is missing.
-    async fn read_file(&self, path: &str) -> Result<Vec<u8>, SandboxError>;
+    /// Reads one file of at most `max_bytes`. `NotFound` when it is missing, `TooLarge` when it
+    /// is bigger, without reading the rest.
+    async fn read_file(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, SandboxError>;
+    /// Marks the sandbox as kept until `until_ms` (ms since the epoch), so the sweeps that clean
+    /// up after a runner leave it alone until then.
+    async fn keep_until(&self, until_ms: i64) -> Result<(), SandboxError>;
     /// Removes the sandbox and its network.
     async fn stop(&self) -> Result<(), SandboxError>;
 }
@@ -205,6 +213,10 @@ pub mod testing {
         pub folders: Mutex<HashSet<String>>,
         pub spawns: Mutex<Vec<Spawned>>,
         pub stopped: Mutex<bool>,
+        /// Until when it was kept, if it was.
+        pub kept_until: Mutex<Option<i64>>,
+        /// Every command it ran, in order.
+        pub execs: Mutex<Vec<Vec<String>>>,
         pub on_exec: Mutex<Option<ExecHandler>>,
         pub on_spawn: Mutex<Option<SpawnHandler>>,
     }
@@ -218,6 +230,8 @@ pub mod testing {
                 folders: Mutex::default(),
                 spawns: Mutex::default(),
                 stopped: Mutex::new(false),
+                kept_until: Mutex::new(None),
+                execs: Mutex::default(),
                 on_exec: Mutex::new(None),
                 on_spawn: Mutex::new(None),
             });
@@ -321,6 +335,7 @@ pub mod testing {
             exit_code: 0,
             stdout: stdout.into(),
             stderr: String::new(),
+            truncated: false,
         }
     }
 
@@ -345,6 +360,7 @@ pub mod testing {
                     "The sandbox has stopped.",
                 ));
             }
+            self.execs.lock().unwrap().push(command.to_vec());
             if let Some(handler) = self.on_exec.lock().unwrap().as_ref()
                 && let Some(result) = handler(command, &options)
             {
@@ -354,6 +370,13 @@ pub mod testing {
             let program = command.first().map(String::as_str).unwrap_or("");
             let args = &command[1.min(command.len())..];
             match program {
+                "rm" => {
+                    let mut files = self.files.lock().unwrap();
+                    for arg in args.iter().filter(|a| !a.starts_with('-')) {
+                        files.remove(&normalize(&format!("{cwd}/{arg}")));
+                    }
+                    Ok(ok(Vec::new()))
+                }
                 "mkdir" => {
                     for arg in args.iter().filter(|a| !a.starts_with('-')) {
                         let path = if arg.starts_with('/') {
@@ -385,6 +408,7 @@ pub mod testing {
                     exit_code: 127,
                     stdout: Vec::new(),
                     stderr: format!("{program}: not found"),
+                    truncated: false,
                 }),
             }
         }
@@ -427,8 +451,9 @@ pub mod testing {
             Ok(())
         }
 
-        async fn read_file(&self, path: &str) -> Result<Vec<u8>, SandboxError> {
-            self.files
+        async fn read_file(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, SandboxError> {
+            let content = self
+                .files
                 .lock()
                 .unwrap()
                 .get(&self.resolve(path))
@@ -438,7 +463,19 @@ pub mod testing {
                         ErrorCode::NotFound,
                         format!("No file at {path} in the sandbox."),
                     )
-                })
+                })?;
+            if content.len() as u64 > max_bytes {
+                return Err(SandboxError::new(
+                    ErrorCode::TooLarge,
+                    format!("Larger than {max_bytes} bytes."),
+                ));
+            }
+            Ok(content)
+        }
+
+        async fn keep_until(&self, until_ms: i64) -> Result<(), SandboxError> {
+            *self.kept_until.lock().unwrap() = Some(until_ms);
+            Ok(())
         }
 
         async fn stop(&self) -> Result<(), SandboxError> {

@@ -111,7 +111,9 @@ export async function startFakeApi(serviceToken: string) {
   const storageTokens: string[] = [];
   const expired: string[] = [];
   const decided = new Map<string, { decision: string; message: string | null }>();
-  const server = createServer((req, res) => {
+  /** A context read for a run waits for its hold: a slow API, or one restarting. */
+  const holds = new Map<string, Promise<void>>();
+  const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${serviceToken}`) {
       res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'unauthorized', message: 'Bad token' } }));
       return;
@@ -140,6 +142,7 @@ export async function startFakeApi(serviceToken: string) {
       return;
     }
     requests.push(match[1]!);
+    await holds.get(match[1]!);
     const ctx = contexts.get(match[1]!);
     if (!ctx) {
       res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'not_found', message: 'Run not found.' } }));
@@ -148,7 +151,7 @@ export async function startFakeApi(serviceToken: string) {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(ctx));
   });
   const url = await listen(server);
-  return { url, contexts, requests, storageTokens, expired, decided, close: () => close(server) };
+  return { url, contexts, requests, storageTokens, expired, decided, holds, close: () => close(server) };
 }
 
 /**

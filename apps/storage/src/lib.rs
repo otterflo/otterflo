@@ -11,6 +11,7 @@ pub mod db;
 pub mod dev;
 pub mod error;
 pub mod feed;
+pub mod gates;
 pub mod ingest;
 pub mod model;
 pub mod names;
@@ -62,7 +63,9 @@ pub struct AppState {
     /// How often the feed sends `{"type":"ping"}`.
     pub feed_ping: Duration,
     /// The gates that keep one workspace's changes from taking every database connection.
-    pub writers: Arc<ops::Writers>,
+    pub writers: Arc<gates::Gates>,
+    /// How many commits may read their chunks back at once.
+    pub commits: Arc<gates::CommitGates>,
     pub timeouts: Timeouts,
     /// Cancelled when the service shuts down; open feeds close.
     pub shutdown: CancellationToken,
@@ -84,7 +87,8 @@ impl AppState {
             hub: Arc::new(feed::Hub::default()),
             relay,
             feed_ping: feed::PING_INTERVAL,
-            writers: Arc::default(),
+            writers: Arc::new(gates::Gates::new(ops::WRITERS_PER_WORKSPACE)),
+            commits: Arc::default(),
             timeouts: Timeouts::default(),
             shutdown: CancellationToken::new(),
         }

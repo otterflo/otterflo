@@ -16,17 +16,7 @@ import { authClient, authErrorMessage } from "@/lib/auth/auth-client";
 import { isApiError } from "@/lib/http/errors";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { peopleLabel } from "./format";
-import {
-  inviteExpiry,
-  inviteView,
-  maskEmail,
-  previewFromBetterAuth,
-  problemFromBetterAuth,
-  unavailableText,
-  type BetterAuthInvitation,
-  type InvitePreview,
-  type InviteProblem,
-} from "./invite";
+import { inviteExpiry, inviteView, maskEmail, unavailableText, type InvitePreview, type InviteProblem } from "./invite";
 import { PersonAvatar } from "./settings-page";
 
 /** Better Auth client calls answer `{ data, error }`; this throws the error with its message. */
@@ -36,29 +26,19 @@ async function unwrap<T>(call: Promise<{ data: T | null; error: { message?: stri
   return result.data as T;
 }
 
-/**
- * The invite, from the API's preview when it serves one (`GET /v1/invitations/:id`), else
- * from Better Auth's `getInvitation`.
- */
-async function loadInvite(
-  invitationId: string,
-  myWorkspaceIds: readonly string[],
-): Promise<{ preview: InvitePreview | null; problem: InviteProblem | null }> {
+/** The invite's preview (works signed out), or why there is none. */
+export async function loadInvite(invitationId: string): Promise<{ preview: InvitePreview | null; problem: InviteProblem | null }> {
   try {
     const preview = await api.request<InvitePreview>("GET", `/v1/invitations/${encodeURIComponent(invitationId)}`);
     return { preview, problem: null };
   } catch (error) {
-    // A route the API doesn't have yet answers "Cannot GET …"; an unknown invite is a plain 404.
-    const missingRoute = isApiError(error, "not_found") && /^Cannot GET/.test(error.message);
-    if (!missingRoute) {
-      if (isApiError(error, "not_found")) return { preview: null, problem: "unavailable" };
-      if (isApiError(error, "unauthorized")) return { preview: null, problem: "signed_out" };
-      throw error;
+    if (isApiError(error, "not_found")) return { preview: null, problem: { kind: "not_found" } };
+    if (isApiError(error, "rate_limited")) {
+      return { preview: null, problem: { kind: "rate_limited", message: "Too many tries. Wait a minute, then try again." } };
     }
+    const message = error instanceof Error ? error.message : "Couldn't load the invite.";
+    return { preview: null, problem: { kind: "failed", message } };
   }
-  const result = await authClient.organization.getInvitation({ query: { id: invitationId } });
-  if (result.error) return { preview: null, problem: problemFromBetterAuth(result.error) };
-  return { preview: previewFromBetterAuth(result.data as unknown as BetterAuthInvitation, myWorkspaceIds), problem: null };
 }
 
 /** W25, /invite/:invitationId: join a workspace from an emailed invite. */
@@ -71,17 +51,18 @@ export function InvitePage() {
   const meKnown = me.data ?? (signedOut ? null : undefined);
   const myWorkspaceIds = me.data?.workspaces.map((workspace) => workspace.id) ?? [];
 
+  // Whether this is the invitee comes from the session, so each person gets their own preview.
   const invite = useQuery({
     queryKey: ["invitations", invitationId, "preview", me.data?.user.id ?? null],
-    queryFn: () => loadInvite(invitationId, myWorkspaceIds),
+    queryFn: () => loadInvite(invitationId),
     enabled: meKnown !== undefined,
     retry: false,
   });
 
   const view = inviteView({
     me: meKnown === undefined ? undefined : meKnown ? { email: me.data!.user.email, workspaceIds: myWorkspaceIds } : null,
-    preview: invite.data?.preview ?? (invite.data ? null : undefined),
-    problem: invite.data?.problem ?? (invite.isError ? "unavailable" : null),
+    preview: invite.data?.preview ?? undefined,
+    problem: invite.data?.problem ?? null,
   });
 
   const [declined, setDeclined] = useState(false);
@@ -172,7 +153,16 @@ export function InvitePage() {
         </InviteCard>
       ) : view.kind === "signed_out" ? (
         <InviteCard>
-          <p className="text-sm text-muted-foreground">Sign in or create an account to see your invite.</p>
+          <p className="text-sm text-muted-foreground">
+            {view.preview.emailHint ? (
+              <>
+                This invite is for <span className="font-medium text-foreground">{maskEmail(view.preview.emailHint)}</span>. Sign in
+                or create an account with that address.
+              </>
+            ) : (
+              "Sign in or create an account to see your invite."
+            )}
+          </p>
           <Link
             to="/sign-in"
             search={{ redirect: here }}
@@ -192,14 +182,21 @@ export function InvitePage() {
         <InviteCard>
           <p className="text-sm">
             This invite is for{" "}
-            {preview?.emailHint ? (
-              <span className="font-medium">{maskEmail(preview.emailHint)}</span>
+            {view.preview.emailHint ? (
+              <span className="font-medium">{maskEmail(view.preview.emailHint)}</span>
             ) : (
               "another email address"
             )}
             .
           </p>
           <p className="text-xs text-muted-foreground">Sign in with that address to accept it.</p>
+        </InviteCard>
+      ) : view.kind === "problem" ? (
+        <InviteCard>
+          <p className="text-sm">{view.problem.message}</p>
+          <Button variant="outline" size="lg" className="w-full" loading={invite.isFetching} onClick={() => void invite.refetch()}>
+            Try again
+          </Button>
         </InviteCard>
       ) : view.kind === "unavailable" ? (
         <InviteCard>
@@ -273,7 +270,7 @@ export function ReadyCard({
               <span className="flex items-center gap-2 font-normal">
                 <span className="flex items-center gap-1">
                   {preview.agents.sample.slice(0, 4).map((agent) => (
-                    <AgentLogo key={agent.id} agent={agent} size={18} />
+                    <AgentLogo key={agent.id} agent={agent} size={18} builtInMark="wand" />
                   ))}
                 </span>
                 {preview.agents.count === 1 ? "1 agent" : `${preview.agents.count} agents`}

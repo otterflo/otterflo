@@ -54,7 +54,7 @@ import {
 } from "./api";
 import { dayLabel, expiresLabel, lastSeenLabel } from "./format";
 import { InviteDialog } from "./invite-dialog";
-import { canManageWorkspace, memberControls, ROLE_OPTIONS } from "./permissions";
+import { canManageWorkspace, memberControls, ROLE_OPTIONS, roleChangeAsksFirst } from "./permissions";
 import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
 
 /** Teams shown in a member's row before "+2": two short names, or one long one. */
@@ -229,7 +229,7 @@ function MemberRow({
   function setRole(role: WorkspaceRole) {
     if (role === member.role) return;
     // Owners can change anyone's role, so making one asks first.
-    if (role === "owner") {
+    if (roleChangeAsksFirst(member.role, role)) {
       onMakeOwner();
       return;
     }
@@ -292,8 +292,9 @@ function MemberRow({
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-40">
               <DropdownMenuRadioGroup value={member.role} onValueChange={(value) => setRole(value as WorkspaceRole)}>
+                {/* Picking a role closes the menu, so "Owner" asks with nothing left open behind it. */}
                 {controls.roles.map((role) => (
-                  <DropdownMenuRadioItem key={role} value={role}>
+                  <DropdownMenuRadioItem key={role} value={role} closeOnClick>
                     {ROLE_OPTIONS[role].label}
                   </DropdownMenuRadioItem>
                 ))}

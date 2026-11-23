@@ -15,17 +15,23 @@ export function safeText(value: string): string {
  * something was cut. Characters are code points, so an emoji counts once.
  */
 export function clipText(value: string, max: number): string {
-  const clean = safeText(value);
-  if (clean.length <= max) return clean;
-  const characters = Array.from(clean);
-  if (characters.length <= max) return clean;
   if (max <= 0) return '';
+  // A character is at most two UTF-16 units, so nothing past 2 × max can be kept: the rest of a
+  // long text is never cleaned or split into characters.
+  const head = value.length > max * 2 ? value.slice(0, max * 2) : value;
+  const clean = safeText(head);
+  const cut = head.length < value.length;
+  if (!cut && clean.length <= max) return clean;
+  const characters = Array.from(clean);
+  if (!cut && characters.length <= max) return clean;
   return `${characters.slice(0, max - 1).join('')}…`;
 }
 
 /** The last `max` characters at most, never starting in the middle of one. */
 export function tailText(value: string, max: number): string {
-  const clean = safeText(value);
+  if (max <= 0) return '';
+  const tail = value.length > max * 2 ? value.slice(value.length - max * 2) : value;
+  const clean = safeText(tail);
   if (clean.length <= max) return clean;
   const characters = Array.from(clean);
   return characters.length <= max ? clean : characters.slice(characters.length - max).join('');

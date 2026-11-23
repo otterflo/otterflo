@@ -21,6 +21,7 @@ import {
   RUN_STATUSES,
   type RunAgent,
   type RunBudget,
+  type RunFileChanges,
   type RunKind,
   type RunMode,
   type RunModel,
@@ -100,6 +101,17 @@ export class Run {
   /** Workspace paths someone else saved during the run, so the agent's version was not saved. */
   @Column({ type: 'jsonb', default: () => "'[]'" })
   conflicts: string[];
+
+  /**
+   * What the run changed in each file, with lines added and removed, counted from the files'
+   * versions once the run ended. Null until then, and for runs that changed nothing.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  fileChanges: RunFileChanges | null;
+
+  /** When the person the run acts for marked its changes reviewed ("done") in their Inbox. */
+  @Column({ type: 'timestamptz', nullable: true })
+  reviewDoneAt: Date | null;
 
   /** The person who asked the run to stop. */
   @Column({ type: 'jsonb', nullable: true })

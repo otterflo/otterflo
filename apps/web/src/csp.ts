@@ -41,6 +41,28 @@ export function contentSecurityPolicy({ apiUrl, storageUrl }: { apiUrl: string; 
   return directives.map(([name, sources]) => `${name} ${[...new Set(sources)].join(" ")}`).join("; ");
 }
 
+/**
+ * The API and storage URLs a production build is for, from its `VITE_*` variables. The policy
+ * lets the app reach only those origins, and the app takes the storage URL from each storage
+ * token at run time, so a build that fell back to the localhost defaults would block every API
+ * and storage call. Without both, the build stops and says what to set.
+ */
+export function productionUrls(env: Record<string, string | undefined>): { apiUrl: string; storageUrl: string } {
+  const apiUrl = env.VITE_API_URL?.trim();
+  const storageUrl = env.VITE_STORAGE_URL?.trim();
+  const missing = [
+    apiUrl ? null : "VITE_API_URL (the product API's public URL)",
+    storageUrl ? null : "VITE_STORAGE_URL (the storage service's public URL, the one the API hands out with storage tokens)",
+  ].filter(Boolean);
+  if (!apiUrl || !storageUrl) {
+    throw new Error(
+      `A production build of the web app needs ${missing.join(" and ")}. Its Content-Security-Policy ` +
+        "only lets the app reach the origins it was built for. Set them in the environment or in apps/web/.env.production.",
+    );
+  }
+  return { apiUrl, storageUrl };
+}
+
 /** `https://storage.example.com` → `wss://storage.example.com`. */
 function socketOrigin(origin: string): string {
   const url = new URL(origin);

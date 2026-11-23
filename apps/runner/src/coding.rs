@@ -12,13 +12,12 @@ use crate::proxy::{Api as ProxyApi, ModelProxy, ProxyRoute, ProxyRun};
 use crate::records::RUNNER_LABEL;
 use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
 use crate::sandbox::SandboxNetwork;
-use crate::segment::{Approvals, Segment, StopReason, stop_summary};
+use crate::segment::{Approvals, SaveReport, Segment, StopReason, stop_summary};
 use crate::storage::Tokens;
 use async_trait::async_trait;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 
 /// Where the agent works in its sandbox. The sandbox images use it as their working directory.
@@ -203,6 +202,58 @@ pub fn finish_summary(last_message: &str, changed: &[String]) -> String {
     }
 }
 
+/// "/a.md", "/a.md, /b.md and 3 more": a few paths, each cut to a readable length.
+fn list_paths(paths: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let listed: Vec<String> = paths
+        .iter()
+        .take(SHOWN)
+        .map(|path| crate::titles::clip(path, 200))
+        .collect();
+    if paths.len() > SHOWN {
+        return format!("{} and {} more", listed.join(", "), paths.len() - SHOWN);
+    }
+    match listed.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// A summary followed by notes, such as that the agent stopped at its limit for one turn.
+pub fn with_notes(summary: &str, notes: &[String]) -> String {
+    notes
+        .iter()
+        .fold(summary.to_string(), |text, note| format!("{text} {note}"))
+}
+
+/// A summary that also says what the run's save-back didn't do: files someone else saved
+/// meanwhile (as `with_conflicts`), files not saved and why, files the agent deleted that were
+/// kept, and why the changed files could not be saved at all. The worker's `withSaveNotes`.
+pub fn with_save_notes(summary: &str, report: &SaveReport) -> String {
+    let mut text = with_conflicts(summary, &report.conflicts);
+    if !report.skipped.is_empty() {
+        let items: Vec<String> = report
+            .skipped
+            .iter()
+            .map(|(path, reason)| {
+                format!("{path} ({})", reason.strip_suffix('.').unwrap_or(reason))
+            })
+            .collect();
+        text.push_str(&format!(" Not saved: {}.", list_paths(&items)));
+    }
+    if !report.deleted.is_empty() {
+        text.push_str(&format!(
+            " Deleted in the sandbox but kept in the workspace: {}.",
+            list_paths(&report.deleted)
+        ));
+    }
+    if let Some(error) = &report.save_error {
+        text.push_str(&format!(" The changed files could not be saved: {error}"));
+    }
+    text
+}
+
 /// A summary that says which files were not saved because someone else saved them during the run.
 pub fn with_conflicts(summary: &str, conflicts: &[String]) -> String {
     match conflicts {
@@ -280,6 +331,35 @@ pub struct Coding {
     pub allow_private: bool,
     /// The runner's name, on its sandboxes.
     pub consumer: String,
+    /// Runs' last events that could not be written yet, by run: (type, data).
+    pub undelivered: Mutex<HashMap<String, (String, Value)>>,
+}
+
+/// Writes the last events that could not be written before, and forgets each run whose event
+/// is now stored. Returns those runs.
+pub async fn redeliver(
+    undelivered: &Mutex<HashMap<String, (String, Value)>>,
+    writer: &dyn EventWriter,
+    store: &dyn crate::records::RunStore,
+) -> Vec<String> {
+    let pending: Vec<(String, (String, Value))> = undelivered
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(run, event)| (run.clone(), event.clone()))
+        .collect();
+    let mut delivered = Vec::new();
+    for (run_id, (kind, mut data)) in pending {
+        crate::events::prepare(&kind, &mut data);
+        if writer.write(&run_id, &kind, &data).await.is_ok() {
+            undelivered.lock().unwrap().remove(&run_id);
+            if let Err(error) = store.close(&run_id).await {
+                tracing::warn!("Run {run_id}: could not forget it: {error}");
+            }
+            delivered.push(run_id);
+        }
+    }
+    delivered
 }
 
 impl Coding {
@@ -385,6 +465,7 @@ impl Coding {
                     storage_url,
                     folder: folder.clone(),
                     tokens: Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
+                    retry: crate::workspace::DEFAULT_RETRY,
                 }),
                 _ => None,
             },
@@ -398,6 +479,12 @@ impl Coding {
         // Tokens and cost come from the proxy, which saw every call.
         segment.changed(&result.changed_files);
         segment.conflicted(&result.conflicts);
+        segment.not_saved(
+            &result.skipped,
+            &result.deleted,
+            result.save_error.as_deref(),
+        );
+        segment.noted(&result.notes);
         if segment.stop.is_cancelled() || result.status == Status::Stopped {
             return Ended::Stopped;
         }
@@ -431,19 +518,27 @@ impl Coding {
         };
         segment.complete_message().await;
         let usage = segment.usage().rounded();
-        let conflicts = segment.conflicts();
-        match &result {
+        let report = segment.save_report();
+        let conflicts = report.conflicts.clone();
+        let notes = segment.notes();
+        // The harness's notes, then what save-back didn't do, after whatever the summary is.
+        let explained = |text: &str| with_save_notes(&with_notes(text, &notes), &report);
+        let (kind, data) = match &result {
             Ended::Failed(error) => {
-                events.send("run.failed", json!({ "error": error, "usage": usage, "changedFiles": changed, "conflicts": conflicts }));
+                let error = explained(error);
                 tracing::info!("Run {}: failed ({error})", ctx.run.id);
+                (
+                    "run.failed",
+                    json!({ "error": error, "usage": usage, "changedFiles": changed, "conflicts": conflicts }),
+                )
             }
             Ended::Stopped => {
-                let summary = with_conflicts(
-                    &stop_summary(reason.unwrap_or(StopReason::Stop), ctx),
-                    &conflicts,
-                );
-                events.send("run.finished", json!({ "status": "stopped", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }));
+                let summary = explained(&stop_summary(reason.unwrap_or(StopReason::Stop), ctx));
                 tracing::info!("Run {}: stopped", ctx.run.id);
+                (
+                    "run.finished",
+                    json!({ "status": "stopped", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }),
+                )
             }
             Ended::Finished(summary) => {
                 let base = if summary.trim().is_empty() {
@@ -451,20 +546,25 @@ impl Coding {
                 } else {
                     summary.clone()
                 };
-                let summary = with_conflicts(&finish_summary(&base, &changed), &conflicts);
-                events.send("run.finished", json!({ "status": "finished", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }));
+                let summary = explained(&finish_summary(&base, &changed));
                 tracing::info!("Run {}: finished", ctx.run.id);
+                (
+                    "run.finished",
+                    json!({ "status": "finished", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }),
+                )
             }
-        }
-        // The last event must reach the API, or the run would never end.
-        for attempt in 0..5 {
-            match events.flush().await {
-                Ok(()) => break,
-                Err(error) if attempt == 4 => {
-                    tracing::error!("Run {}: could not send its last event: {error}", ctx.run.id)
-                }
-                Err(_) => tokio::time::sleep(Duration::from_secs(1 << attempt)).await,
-            }
+        };
+        // The last event must reach the API, or the run would never end. One that still can't
+        // be written is kept, and the runner tries it again before it forgets the run.
+        if let Err(error) = events.send_final(kind, data.clone()).await {
+            tracing::error!(
+                "Run {}: could not send its last event ({error}); it will be tried again",
+                ctx.run.id
+            );
+            self.undelivered
+                .lock()
+                .unwrap()
+                .insert(ctx.run.id.clone(), (kind.to_string(), data));
         }
         result
     }
@@ -483,6 +583,7 @@ mod tests {
     use crate::segment::Answer;
     use crate::segment::tests::RUN;
     use serde_json::Value;
+    use std::time::Duration;
     use tokio_util::sync::CancellationToken;
 
     fn context_model(
@@ -734,6 +835,42 @@ mod tests {
         assert!(!web_allowed(&rules(&[("webfetch", Ask)]), true));
     }
 
+    #[tokio::test]
+    async fn sends_a_last_event_again_and_forgets_the_run_only_once_it_is_stored() {
+        use crate::records::{MemoryStore, RunRecord, RunStore};
+        let store = MemoryStore::default();
+        let record = RunRecord {
+            run_id: RUN.into(),
+            owner: "runner-test".into(),
+            agent: "OpenCode".into(),
+            harness: "opencode".into(),
+            started_at: 0,
+        };
+        store.open(&record).await.unwrap();
+        let writer = crate::events::tests::Flaky::default();
+        writer
+            .failing
+            .lock()
+            .unwrap()
+            .insert("run.finished".into(), 1);
+        let undelivered = Mutex::new(HashMap::from([(
+            RUN.to_string(),
+            (
+                "run.finished".to_string(),
+                json!({ "status": "finished", "summary": "Done.\u{0}" }),
+            ),
+        )]));
+        // Redis is still down: the event waits, and so does the run's record.
+        assert!(redeliver(&undelivered, &writer, &store).await.is_empty());
+        assert_eq!(store.list().await.unwrap(), [record]);
+        assert!(undelivered.lock().unwrap().contains_key(RUN));
+        // It is back: the event goes out, made safe, and the run is forgotten.
+        assert_eq!(redeliver(&undelivered, &writer, &store).await, [RUN]);
+        assert!(store.list().await.unwrap().is_empty());
+        assert!(undelivered.lock().unwrap().is_empty());
+        assert_eq!(writer.memory.of(RUN)[0].1["summary"], "Done.");
+    }
+
     #[test]
     fn sums_up_a_run() {
         assert_eq!(
@@ -760,6 +897,40 @@ mod tests {
             with_conflicts("Done.", &["/a.md".into(), "/b.md".into()]),
             "Done. Not saved, because someone else changed them during the run: 2 files."
         );
+        // What save-back didn't do follows the summary, whatever the agent wrote.
+        let report = SaveReport {
+            conflicts: vec!["/Data/plan.md".into()],
+            skipped: vec![
+                ("/Data/export.csv".into(), "Larger than 100 MiB.".into()),
+                (
+                    "/Data/locked.md".into(),
+                    "It could not be read in the sandbox.".into(),
+                ),
+            ],
+            deleted: vec![
+                "/Data/a.md".into(),
+                "/Data/b.md".into(),
+                "/Data/c.md".into(),
+                "/Data/d.md".into(),
+            ],
+            save_error: None,
+        };
+        let summary = finish_summary("Exported the data.\n\nIt took a while.", &[]);
+        assert_eq!(
+            with_save_notes(&summary, &report),
+            "Exported the data. Not saved, because someone else changed it during the run: /Data/plan.md. \
+Not saved: /Data/export.csv (Larger than 100 MiB) and /Data/locked.md (It could not be read in the sandbox). \
+Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/c.md and 1 more."
+        );
+        let failed = SaveReport {
+            save_error: Some("The storage service could not be reached. The run's sandbox is kept for an hour, so they can be recovered.".into()),
+            ..SaveReport::default()
+        };
+        assert_eq!(
+            with_save_notes("Stopped before it finished.", &failed),
+            "Stopped before it finished. The changed files could not be saved: The storage service could not be reached. The run's sandbox is kept for an hour, so they can be recovered."
+        );
+        assert_eq!(with_save_notes("Done.", &SaveReport::default()), "Done.");
     }
 
     #[test]
@@ -961,6 +1132,7 @@ mod tests {
             networks: Networks::PerRun { egress: false },
             allow_private: true,
             consumer: "runner-test".into(),
+            undelivered: Mutex::default(),
         };
         Setup {
             coding,
@@ -1044,6 +1216,10 @@ mod tests {
                     summary: "Drafted the three emails.".into(),
                     changed_files: vec!["/Marketing/Spring launch/emails.md".into()],
                     conflicts: vec!["/Marketing/Spring launch/plan.md".into()],
+                    skipped: vec![],
+                    deleted: vec![],
+                    save_error: None,
+                    notes: vec![],
                 }
             })
         }))
@@ -1154,6 +1330,10 @@ mod tests {
                     summary: "Stopped.".into(),
                     changed_files: vec![],
                     conflicts: vec![],
+                    skipped: vec![],
+                    deleted: vec![],
+                    save_error: None,
+                    notes: vec![],
                 }
             })
         }))
@@ -1178,6 +1358,143 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn says_what_save_back_did_not_do_after_the_summary_however_the_run_ends() {
+        let folder = "/Marketing/Spring launch";
+        let skipped = vec![(
+            format!("{folder}/export.csv"),
+            "Larger than 100 MiB.".to_string(),
+        )];
+        let deleted = vec![format!("{folder}/old.md")];
+        let notes = format!(
+            " Not saved: {folder}/export.csv (Larger than 100 MiB). Deleted in the sandbox but kept in the workspace: {folder}/old.md."
+        );
+        let cases = [
+            (
+                Status::Finished,
+                None,
+                "run.finished",
+                "Exported the data.".to_string() + &notes,
+            ),
+            (
+                Status::Failed,
+                Some(
+                    "The storage service is not reachable. The run's sandbox is kept for an hour, so they can be recovered.",
+                ),
+                "run.failed",
+                "Exported the data.\n\nIt took a while.".to_string()
+                    + &notes
+                    + " The changed files could not be saved: The storage service is not reachable. The run's sandbox is kept for an hour, so they can be recovered.",
+            ),
+            (
+                Status::Stopped,
+                None,
+                "run.finished",
+                "Stopped before it finished.".to_string() + &notes,
+            ),
+        ];
+        for (status, save_error, kind, expected) in cases {
+            let (skipped, deleted) = (skipped.clone(), deleted.clone());
+            let setup = setup(Box::new(move |_run, _callbacks, _stop| {
+                let (skipped, deleted) = (skipped.clone(), deleted.clone());
+                Box::pin(async move {
+                    HarnessResult {
+                        status,
+                        summary: "Exported the data.\n\nIt took a while.".into(),
+                        changed_files: vec![],
+                        conflicts: vec![],
+                        skipped,
+                        deleted,
+                        save_error: save_error.map(str::to_string),
+                        notes: vec![],
+                    }
+                })
+            }))
+            .await;
+            let approvals = Arc::new(TestApprovals {
+                api: setup.api.clone(),
+                answer: Mutex::new(None),
+            });
+            setup
+                .coding
+                .run(
+                    context("http://127.0.0.1:9/v1", (500.0, 30.0), 300.0),
+                    approvals,
+                    |_| {},
+                )
+                .await;
+            let (last, data) = setup.memory.of(RUN).last().unwrap().clone();
+            assert_eq!(last, kind);
+            let text = if kind == "run.failed" {
+                &data["error"]
+            } else {
+                &data["summary"]
+            };
+            assert_eq!(text, &json!(expected), "{status:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn says_the_agent_stopped_at_its_turn_limit_after_the_summary_however_the_run_ends() {
+        let limit = crate::acp::TURN_LIMIT_NOTE;
+        let not_saved = " Not saved: /Marketing/Spring launch/export.csv (Larger than 100 MiB).";
+        let cases = [
+            (
+                Status::Finished,
+                "run.finished",
+                format!("Exported half the data. {limit}{not_saved}"),
+            ),
+            (
+                Status::Failed,
+                "run.failed",
+                format!("Exported half the data.\n\nThen it ran out of room. {limit}{not_saved}"),
+            ),
+            (
+                Status::Stopped,
+                "run.finished",
+                format!("Stopped before it finished. {limit}{not_saved}"),
+            ),
+        ];
+        for (status, kind, expected) in cases {
+            let setup = setup(Box::new(move |_run, _callbacks, _stop| {
+                Box::pin(async move {
+                    HarnessResult {
+                        notes: vec![limit.to_string()],
+                        skipped: vec![(
+                            "/Marketing/Spring launch/export.csv".into(),
+                            "Larger than 100 MiB.".into(),
+                        )],
+                        ..HarnessResult::new(
+                            status,
+                            "Exported half the data.\n\nThen it ran out of room.",
+                        )
+                    }
+                })
+            }))
+            .await;
+            let approvals = Arc::new(TestApprovals {
+                api: setup.api.clone(),
+                answer: Mutex::new(None),
+            });
+            setup
+                .coding
+                .run(
+                    context("http://127.0.0.1:9/v1", (500.0, 30.0), 300.0),
+                    approvals,
+                    |_| {},
+                )
+                .await;
+            let (last, data) = setup.memory.of(RUN).last().unwrap().clone();
+            assert_eq!(last, kind);
+            let text = if kind == "run.failed" {
+                &data["error"]
+            } else {
+                &data["summary"]
+            };
+            assert_eq!(text, &json!(expected), "{status:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn expires_an_approval_nobody_answered_and_tells_the_agent_to_carry_on() {
         let (model_url, _) = fake_model(json!({})).await;
         let answer = Arc::new(Mutex::new(None));
@@ -1197,6 +1514,10 @@ mod tests {
                     summary: "Went on without the tests.".into(),
                     changed_files: vec![],
                     conflicts: vec![],
+                    skipped: vec![],
+                    deleted: vec![],
+                    save_error: None,
+                    notes: vec![],
                 }
             })
         }))
@@ -1237,6 +1558,10 @@ mod tests {
                     summary: "Stopped.".into(),
                     changed_files: vec![],
                     conflicts: vec![],
+                    skipped: vec![],
+                    deleted: vec![],
+                    save_error: None,
+                    notes: vec![],
                 }
             })
         }))
@@ -1288,6 +1613,10 @@ mod tests {
                     summary: "Stopped.".into(),
                     changed_files: vec!["/Marketing/Spring launch/emails.md".into()],
                     conflicts: vec![],
+                    skipped: vec![],
+                    deleted: vec![],
+                    save_error: None,
+                    notes: vec![],
                 }
             })
         }))

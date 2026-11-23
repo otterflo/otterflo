@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { type AgentDefinition, agentsWith, findAgent } from '@otterflo/agent-registry';
+import { type AgentDefinition, findAgent } from '@otterflo/agent-registry';
 import type { Actor } from '../../auth/lib/actor.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { modelName } from '../../model-providers/lib/model-catalog.js';
@@ -76,6 +76,6 @@ export class AgentsService {
       this.settings.resolved(workspaceId),
       this.providers.models(workspaceId),
     ]);
-    return agentsWith(report.harnesses).map((agent) => toAgentEntry(agent, report, resolved.disabledAgents, models));
+    return this.availability.agentsFor(report).map((agent) => toAgentEntry(agent, report, resolved.disabledAgents, models));
   }
 }

@@ -21,7 +21,7 @@ A harness makes one sandbox per run, copies the run's workspace folder in, runs 
 | `internal` | Only its own network (`runNetworks`), with no route out, made with the sandbox and removed with it. The containers in `runNetworks.attach` join it under their alias: the MCP gateway and the worker's model proxy |
 | `egress` | Its own network, when there are `runNetworks`, plus `egressNetwork`: the internet, with traffic between sandboxes off |
 
-Sandboxes never share a network, so they can't reach each other. Each network is a /28 from `runNetworks.subnets` (default `10.213.0.0/16`). With `runNetworks.worker`, the worker's own container is one of those attached, and it reaches ports in a sandbox at its address there; otherwise ports are published on `127.0.0.1`. `removeWhere` and `removeStale` remove the networks with their sandboxes. `docs/development.md`, "Sandboxes", has the development setup.
+Sandboxes never share a network, so they can't reach each other. Each network is a /28 from `runNetworks.subnets` (default `10.213.0.0/16`). With `runNetworks.worker`, the worker's own container is one of those attached, and it reaches ports in a sandbox at its address there; otherwise ports are published on `127.0.0.1`. `removeWhere` and `removeStale` remove the networks with their sandboxes, except a sandbox kept with `keep(until)` (renamed `<name>-kept-<until>`), which stays until then; `removeExpiredKept` removes kept sandboxes whose time is up. `docs/development.md`, "Sandboxes", has the development setup.
 
 ## Images
 

@@ -182,7 +182,12 @@ pub async fn put_chunk(
         if !db::workspace_exists(&mut conn, access.workspace_id).await? {
             return Err(ApiError::workspace_not_found());
         }
-        if !known_chunks(&mut conn, &access, &[hash]).await?.is_empty() {
+        // Uploading it again restarts its clock, if no version uses it yet.
+        if !known_chunks(&mut conn, &access, &[hash]).await?.is_empty()
+            && db::touch_chunk(&mut conn, access.workspace_id, &hash)
+                .await?
+                .is_some()
+        {
             return Ok(StatusCode::NO_CONTENT);
         }
     }
@@ -195,8 +200,10 @@ pub async fn put_chunk(
             "The body does not hash to the chunk's hash",
         ));
     }
-    let stored = chunks::store(&state, access.workspace_id, &hash, data).await?;
     let reads_all = access.grants.roots_with(Action::Read).is_all();
+    // A token that can't read every root gets the same work whether the chunk was there or
+    // not, so neither the answer nor its timing tells it what other team folders hold.
+    let stored = chunks::store(&state, access.workspace_id, &hash, data, !reads_all).await?;
     if !reads_all {
         db::claim_chunk(
             &mut *state.db.acquire().await?,
@@ -487,7 +494,9 @@ async fn chunked_content(
             listed.join(", ")
         )));
     }
-    // contentHash covers the whole file, so the server reads the chunks back to compute it.
+    // contentHash covers the whole file, so the server reads the chunks back to compute it: a
+    // few dozen MiB and a core while it hashes, so only so many commits at once.
+    let _turn = state.commits.try_enter(access.workspace_id)?;
     let hash = hash_chunks(&state.objects, access.workspace_id, &chunks).await?;
     Ok(Content {
         size,

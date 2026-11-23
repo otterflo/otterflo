@@ -1,5 +1,5 @@
 import type { StepUsage } from '../models/cost.js';
-import type { Decision, RunContext, Usage } from '../protocol.js';
+import type { Decision, RunContext, StepStartedData, Usage } from '../protocol.js';
 import type { PendingApproval } from '../state.js';
 
 /** How a segment of a run begins: the run's start, or the answer to an approval it waited on. */
@@ -18,7 +18,8 @@ export interface Segment {
   readonly signal: AbortSignal;
   /** Streamed assistant text. */
   text(delta: string): void;
-  stepStarted(step: { stepId: string; tool: { name: string; server: string }; title: string }): void;
+  /** A tool call starts. `input`: where it works (see StepStartedData), for the API's hidden parts. */
+  stepStarted(step: StepStartedData): void;
   stepFinished(step: { stepId: string; status: 'ok' | 'error' | 'denied'; summary: string }): void;
   /**
    * A finished model call's tokens. Stops the run when its cost reaches the budget. `modelId`: the
@@ -38,6 +39,11 @@ export interface Segment {
    * that were kept, and why nothing more could be saved. They go into the run's summary.
    */
   notSaved(report: { skipped?: { path: string; reason: string }[]; deleted?: string[]; saveError?: string }): void;
+  /**
+   * What the run's summary says after the agent's words, however the run ends, such as that it
+   * stopped at its limit for one turn (a harness's `notes`).
+   */
+  noted(notes: string[]): void;
   /** Stops the run at its spending limit: its next model call could pass it. */
   stopAtCostLimit(): void;
   /** True while the run waits for a person (an approval here, or a call the MCP server holds). */

@@ -6,7 +6,7 @@ import { describeModelError, RunError } from '../models/model.js';
 import type { RunContext } from '../protocol.js';
 import { instructionsFor, messagesFor } from '../otterflo/prompt.js';
 import { redactInput } from '../otterflo/redact.js';
-import { approvalDetails, changedPaths, errorSummary, stepSummary, stepTitle } from '../otterflo/titles.js';
+import { approvalDetails, changedPaths, errorSummary, stepInput, stepSummary, stepTitle } from '../otterflo/titles.js';
 import { connectTools, OTTERFLO_SERVER, type RunTools, toolTimeoutMs } from '../otterflo/tools.js';
 import type { AgentKind, Segment, SegmentResult, SuspendedCall } from './types.js';
 
@@ -131,6 +131,8 @@ async function consume(chunks: AsyncIterable<Chunk>, segment: Segment, tools: Ru
           stepId: str(payload.toolCallId),
           tool: { name, server: OTTERFLO_SERVER },
           title: stepTitle(name, argsOf(payload), tools.info.get(name)?.title),
+          // Where the call works, so the API can hide the step from chat readers who can't open it.
+          input: stepInput(argsOf(payload)),
         });
         break;
       }

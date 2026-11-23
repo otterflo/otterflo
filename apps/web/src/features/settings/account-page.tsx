@@ -18,17 +18,17 @@ import { Label } from "@otterflo/ui/components/label";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { SquareLock02Icon } from "@otterflo/ui/lib/icons";
+import { api } from "@/lib/api";
 import { authProvidersQuery, queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authClient } from "@/lib/auth/auth-client";
 import { GoogleMark } from "@/features/auth/auth-layout";
-import { AuthError, authCall, devicesSummary } from "./account";
+import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
 
 const accountKeys = {
   accounts: ["account", "accounts"] as const,
-  sessions: ["account", "sessions"] as const,
-  session: ["account", "session"] as const,
+  devices: ["account", "devices"] as const,
 };
 
 const THEMES = [
@@ -58,7 +58,8 @@ export function AccountPage() {
             <InlineTextField
               id="account-name"
               value={me.user.name}
-              maxLength={80}
+              // The API caps the length; its message shows under the field.
+              maxLength={256}
               autoComplete="name"
               validate={(next) => (!next ? "Enter your name." : null)}
               onSave={async (name) => {
@@ -90,7 +91,9 @@ export function AccountPage() {
                 <Button variant="outline" onClick={() => setChangingPassword(true)}>
                   Change password
                 </Button>
-              ) : null}
+              ) : (
+                <SetPasswordButton email={me.user.email} />
+              )}
             </SettingsRow>
             {providers.data?.google ? <GoogleRow email={me.user.email} accountId={google?.id ?? null} /> : null}
           </SettingsCard>
@@ -130,8 +133,8 @@ function GoogleRow({ email, accountId }: { email: string; accountId: string | nu
       toast.success("Google disconnected");
       void queryClient.invalidateQueries({ queryKey: accountKeys.accounts });
     },
-    // Better Auth keeps the last way to sign in: its sentence says so.
-    onError: (error) => setProblem(error.message),
+    // Better Auth keeps the last way to sign in, and wants a recent sign-in to unlink at all.
+    onError: (error) => setProblem(disconnectProblem(error)),
   });
 
   return (
@@ -180,36 +183,54 @@ function ThemeRow() {
   );
 }
 
-/** How many devices are signed in, named from their browsers, and signing the others out. */
+/** How many devices are signed in, each named by the API, and signing the others out. */
 function DevicesRow() {
   const queryClient = useQueryClient();
-  const sessions = useQuery({ queryKey: accountKeys.sessions, queryFn: () => authCall(authClient.listSessions()) });
-  const current = useQuery({ queryKey: accountKeys.session, queryFn: () => authCall(authClient.getSession()) });
+  const devices = useQuery({
+    queryKey: accountKeys.devices,
+    queryFn: () => api.request<Devices>("GET", "/v1/me/devices"),
+  });
   const signOutOthers = useMutation({
     mutationFn: () => authCall(authClient.revokeOtherSessions()),
     onSuccess: () => {
       toast.success("Signed out your other devices");
-      void queryClient.invalidateQueries({ queryKey: accountKeys.sessions });
+      void queryClient.invalidateQueries({ queryKey: accountKeys.devices });
     },
     onError: (error) => toast.error("Couldn't sign out your other devices", { description: error.message }),
   });
 
-  if (sessions.isPending || current.isPending) return <SkeletonRows rows={1} height="h-[52px]" />;
-  const summary = devicesSummary(
-    (sessions.data ?? []).map((session) => ({ id: session.id, userAgent: session.userAgent })),
-    current.data?.session.id,
-  );
+  if (devices.isPending) return <SkeletonRows rows={1} height="h-[52px]" />;
+  // Without the list, signing out the others still works, so the button stays.
+  const line = devices.isError ? { ...DEVICES_UNAVAILABLE, others: null } : devicesLine(devices.data);
   return (
-    <SettingsRow label={summary.title} description={summary.detail} height={52} controlWidth="auto">
+    <SettingsRow label={line.title} description={line.detail} height={52} controlWidth="auto">
       <Button
         variant="outline"
-        disabled={summary.others === 0}
+        disabled={line.others === 0}
         loading={signOutOthers.isPending}
         onClick={() => signOutOthers.mutate()}
       >
         Sign out other devices
       </Button>
     </SettingsRow>
+  );
+}
+
+/**
+ * Someone who only signs in with Google sets a password from an emailed link, which also signs
+ * them out everywhere (Better Auth's password reset).
+ */
+function SetPasswordButton({ email }: { email: string }) {
+  const send = useMutation({
+    mutationFn: () =>
+      authCall(authClient.requestPasswordReset({ email, redirectTo: `${window.location.origin}/reset-password` })),
+    onSuccess: () => toast.success("Check your email", { description: `We sent ${email} a link to set a password.` }),
+    onError: (error) => toast.error("Couldn't send the link", { description: error.message }),
+  });
+  return (
+    <Button variant="outline" loading={send.isPending} onClick={() => send.mutate()}>
+      Set a password
+    </Button>
   );
 }
 
@@ -248,7 +269,7 @@ function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     try {
       await change.mutateAsync();
       toast.success(signOutOthers ? "Password changed. Your other devices are signed out." : "Password changed");
-      void queryClient.invalidateQueries({ queryKey: accountKeys.sessions });
+      void queryClient.invalidateQueries({ queryKey: accountKeys.devices });
       onOpenChange(false);
       reset();
     } catch (error) {

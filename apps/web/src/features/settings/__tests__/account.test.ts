@@ -1,51 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { AuthError, authCall, describeDevice, devicesSummary } from "../account";
+import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, lastActiveLabel, type Device } from "../account";
 
-const SAFARI_IPHONE =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Mobile/15E148 Safari/604.1";
-const CHROME_MAC =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
-const EDGE_WINDOWS =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0";
-const FIREFOX_LINUX = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
-const OTTERFLO_MAC =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Tauri/2.0 Otterflo/0.1";
+const now = new Date("2026-11-23T15:00:00");
+const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+const device = (name: string, lastActiveAt: string | null, current = false): Device => ({ name, lastActiveAt, current });
 
 describe("devices", () => {
-  it("names a device from its user agent, as the board does", () => {
-    expect(describeDevice(SAFARI_IPHONE)).toBe("Safari on iPhone");
-    expect(describeDevice(CHROME_MAC)).toBe("Chrome on Mac");
-    expect(describeDevice(EDGE_WINDOWS)).toBe("Edge on Windows");
-    expect(describeDevice(FIREFOX_LINUX)).toBe("Firefox on Linux");
-    expect(describeDevice(OTTERFLO_MAC)).toBe("the Otterflo app on a Mac");
-    expect(describeDevice("curl/8.7.1")).toBeNull();
-    expect(describeDevice(null)).toBeNull();
+  it("says when a device was last active only as finely as the API knows it", () => {
+    expect(lastActiveLabel(daysAgo(0), now)).toBe("today");
+    expect(lastActiveLabel(daysAgo(1), now)).toBe("yesterday");
+    expect(lastActiveLabel(daysAgo(5), now)).toBe("Nov 18");
+    expect(lastActiveLabel("2025-12-30T10:00:00", now)).toBe("Dec 30, 2025");
+    expect(lastActiveLabel(null, now)).toBeNull();
   });
 
-  it("puts this browser first and names the others once each", () => {
-    const summary = devicesSummary(
-      [
-        { id: "a", userAgent: SAFARI_IPHONE },
-        { id: "me", userAgent: CHROME_MAC },
-        { id: "b", userAgent: OTTERFLO_MAC },
-        { id: "c", userAgent: SAFARI_IPHONE },
-      ],
-      "me",
+  it("counts the API's devices, this browser first, the others with when they were last active", () => {
+    const line = devicesLine(
+      {
+        count: 3,
+        devices: [
+          device("Chrome on macOS", daysAgo(0), true),
+          device("Safari on iPhone", daysAgo(1)),
+          device("the Otterflo app", daysAgo(5)),
+        ],
+      },
+      now,
     );
-    expect(summary).toEqual({
-      title: "Signed in on 4 devices",
-      detail: "This browser, Safari on iPhone and the Otterflo app on a Mac",
-      others: 3,
+    expect(line).toEqual({
+      title: "Signed in on 3 devices",
+      detail: "This browser, Safari on iPhone (yesterday) and the Otterflo app (Nov 18)",
+      others: 2,
     });
   });
 
-  it("says one device when it's only this browser", () => {
-    expect(devicesSummary([{ id: "me", userAgent: CHROME_MAC }], "me")).toEqual({
+  it("says one device when it's only this browser, so there's no one to sign out", () => {
+    expect(devicesLine({ count: 1, devices: [device("Chrome on macOS", daysAgo(0), true)] }, now)).toEqual({
       title: "Signed in on 1 device",
       detail: "This browser",
       others: 0,
     });
-    expect(devicesSummary([{ id: "me" }, { id: "x", userAgent: "curl/8" }], "me").detail).toBe("This browser and another device");
+  });
+
+  it("keeps the row when the list can't be read", () => {
+    expect(DEVICES_UNAVAILABLE).toEqual({ title: "Signed-in devices", detail: "Couldn't load the list" });
   });
 });
 
@@ -57,5 +54,15 @@ describe("Better Auth calls", () => {
     );
     await expect(refused).rejects.toBeInstanceOf(AuthError);
     await expect(refused).rejects.toMatchObject({ code: "FAILED_TO_UNLINK_LAST_ACCOUNT", message: "You can't unlink your last account" });
+  });
+});
+
+describe("disconnecting Google", () => {
+  const notFresh = new AuthError({ code: "SESSION_NOT_FRESH", message: "Session is not fresh", status: 403 });
+
+  it("explains why Google can't be disconnected yet, and passes other refusals through", () => {
+    expect(disconnectProblem(notFresh)).toBe("For your security, sign in again before you disconnect Google.");
+    const lastWay = new AuthError({ code: "FAILED_TO_UNLINK_LAST_ACCOUNT", message: "You can't unlink your last account" });
+    expect(disconnectProblem(lastWay)).toBe(lastWay.message);
   });
 });

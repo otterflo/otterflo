@@ -4,7 +4,7 @@ import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Card } from "@otterflo/ui/components/card";
 import { Input } from "@otterflo/ui/components/input";
-import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { Kbd, ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import {
   ArrowRight01Icon,
   CheckmarkSquare02Icon,
@@ -23,6 +23,7 @@ import { FileIcon } from "@/features/files/file-icon";
 import { ApprovalInput } from "./approval-input";
 import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, toolName } from "./approval-text";
 import { baseName, firstName, timeLeft } from "./format";
+import { HiddenLine } from "./hidden-line";
 import { APPROVAL_SHORTCUTS } from "./keys";
 import type { Approval, ApprovalDecision, PersonRef } from "./run-types";
 import { useNow } from "./use-now";
@@ -76,27 +77,12 @@ export function ApprovalCard({
   onDenyingChange: (denying: boolean) => void;
   onDecide: (decision: ApprovalDecision, message?: string) => void;
 }) {
-  const [reason, setReason] = useState("");
-  const platform = useKbdPlatform();
   const mine = approval.requestedFor.userId === viewerId;
   const now = useNow(1_000, Boolean(approval.expiresAt));
   const left = timeLeft(approval.expiresAt, now);
   const busy = deciding !== undefined;
   const allowable = canAllow(approval);
   const place = approvalPlace(approval);
-
-  const deny = (event?: FormEvent) => {
-    event?.preventDefault();
-    onDecide("deny", reason);
-  };
-
-  const onReasonKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    // ⌘⌫ again on an empty reason: deny without one.
-    if (!reason && matchesShortcut(event.nativeEvent, APPROVAL_SHORTCUTS.deny, platform)) {
-      event.preventDefault();
-      onDecide("deny");
-    }
-  };
 
   return (
     <Card data-approval-card={approval.id} aria-label={approvalQuestion(approval.title)} className="gap-0 bg-background">
@@ -143,28 +129,13 @@ export function ApprovalCard({
           Waiting for {firstName(approval.requestedFor.name)}
         </div>
       ) : denying ? (
-        <form onSubmit={deny} className="flex items-center gap-2 px-3.5 pb-3.5">
-          <Input
-            autoFocus
-            aria-label="Why not? Optional, it goes back to the agent"
-            placeholder={`Tell ${agentName} why (optional)`}
-            value={reason}
-            maxLength={2000}
-            onChange={(event) => setReason(event.target.value)}
-            onKeyDown={onReasonKeyDown}
-            disabled={busy}
-            className="h-7 min-w-0 flex-1"
-          />
-          <Button type="button" variant="ghost" shortcut="escape" disabled={busy} onClick={() => onDenyingChange(false)}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="destructive" loading={deciding === "deny"} disabled={busy && deciding !== "deny"}>
-            Deny
-            <Kbd aria-hidden variant="quiet" size="sm">
-              ↵
-            </Kbd>
-          </Button>
-        </form>
+        <DenyForm
+          agentName={agentName}
+          deciding={deciding}
+          onCancel={() => onDenyingChange(false)}
+          onDeny={(message) => onDecide("deny", message)}
+          className="px-3.5 pb-3.5"
+        />
       ) : (
         <div className="flex items-center gap-2 px-3.5 pb-3.5">
           <Button variant="ghost" shortcut={APPROVAL_SHORTCUTS.deny} disabled={busy} onClick={() => onDenyingChange(true)}>
@@ -191,6 +162,95 @@ export function ApprovalCard({
         </div>
       )}
     </Card>
+  );
+}
+
+/** The reason field Deny opens (W06). ⌘⌫ again on an empty reason denies without one. */
+function DenyForm({
+  agentName,
+  deciding,
+  onCancel,
+  onDeny,
+  className,
+}: {
+  agentName: string;
+  deciding: ApprovalDecision | undefined;
+  onCancel: () => void;
+  onDeny: (message?: string) => void;
+  className?: string;
+}) {
+  const [reason, setReason] = useState("");
+  const platform = useKbdPlatform();
+  const busy = deciding !== undefined;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    onDeny(reason);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!reason && matchesShortcut(event.nativeEvent, APPROVAL_SHORTCUTS.deny, platform)) {
+      event.preventDefault();
+      onDeny();
+    }
+  };
+  return (
+    <form onSubmit={submit} className={cn("flex items-center gap-2", className)}>
+      <Input
+        autoFocus
+        aria-label="Why not? Optional, it goes back to the agent"
+        placeholder={`Tell ${agentName} why (optional)`}
+        value={reason}
+        maxLength={2000}
+        onChange={(event) => setReason(event.target.value)}
+        onKeyDown={onKeyDown}
+        disabled={busy}
+        className="h-7 min-w-0 flex-1"
+      />
+      <Button type="button" variant="ghost" shortcut="escape" disabled={busy} onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button type="submit" variant="destructive" loading={deciding === "deny"} disabled={busy && deciding !== "deny"}>
+        Deny
+        <Kbd aria-hidden variant="quiet" size="sm">
+          ↵
+        </Kbd>
+      </Button>
+    </form>
+  );
+}
+
+/**
+ * A card hidden from the very person it waits for (their access changed while the run went on):
+ * they can't see what it asks, so there's no Allow, but Deny (⌘⌫) and the run's Stop still work.
+ * The minimal look until the hidden states have their board.
+ */
+export function HiddenApprovalCard({
+  approval,
+  agentName,
+  deciding,
+  denying,
+  onDenyingChange,
+  onDecide,
+}: {
+  approval: Approval;
+  agentName: string;
+  deciding: ApprovalDecision | undefined;
+  denying: boolean;
+  onDenyingChange: (denying: boolean) => void;
+  onDecide: (decision: ApprovalDecision, message?: string) => void;
+}) {
+  return (
+    <ShortcutScope data-approval-card={approval.id} aria-label="An approval you can't see" className="flex flex-col gap-2">
+      <HiddenLine sources={approval.sources} />
+      {denying ? (
+        <DenyForm agentName={agentName} deciding={deciding} onCancel={() => onDenyingChange(false)} onDeny={(message) => onDecide("deny", message)} />
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" shortcut={APPROVAL_SHORTCUTS.deny} disabled={deciding !== undefined} onClick={() => onDenyingChange(true)}>
+            Deny
+          </Button>
+        </div>
+      )}
+    </ShortcutScope>
   );
 }
 

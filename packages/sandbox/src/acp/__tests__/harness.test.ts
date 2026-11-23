@@ -5,6 +5,7 @@ import { FakeSandboxProvider, type FakeSandbox } from '../../testing/fake-sandbo
 import { FakeStorage } from '../../testing/fake-storage.js';
 import type { ApprovalDecision, ApprovalRequest, HarnessEvent, HarnessRun } from '../../types.js';
 import { AcpHarness } from '../harness.js';
+import { TURN_LIMIT_NOTE } from '../session.js';
 
 let agent: FakeAcpAgent;
 let provider: FakeSandboxProvider;
@@ -303,6 +304,25 @@ describe('AcpHarness', () => {
     const result = await start(baseRun());
     expect(result.status).toBe('failed');
     expect(result.summary).toMatch(/The agent said: Error: ANTHROPIC_API_KEY is not valid/);
+  });
+
+  it('says apart from the summary that the agent stopped at its limit for one turn', async () => {
+    agent.script = async (context) => {
+      context.say('Exported half the data.\n\nThen it ran out of room.', 'msg_1');
+      return { stopReason: 'max_turn_requests' };
+    };
+    const result = await start(baseRun());
+    expect(result).toMatchObject({ status: 'finished', summary: 'Exported half the data.\n\nThen it ran out of room.', notes: [TURN_LIMIT_NOTE] });
+  });
+
+  it('keeps at most 200,000 characters of a message without end for the summary', async () => {
+    agent.script = async (context) => {
+      for (let i = 0; i < 10; i++) context.say('x'.repeat(1_000_000), 'msg_long');
+      return { stopReason: 'end_turn' };
+    };
+    const result = await start(baseRun());
+    expect(result.status).toBe('finished');
+    expect(result.summary).toBe('x'.repeat(200_000));
   });
 
   it('keeps characters whole in what the agent wrote to stderr, and drops NUL', async () => {

@@ -25,6 +25,7 @@ use object_store::{
 };
 use otterflo_storage::auth::TokenVerifier;
 use otterflo_storage::dev::{DevSigner, TokenSpec, all_actions};
+use otterflo_storage::gates::{CommitGates, CommitLimits};
 use otterflo_storage::{AppState, Timeouts, db, feed, router};
 use serde_json::{Value, json};
 use sqlx::{Connection, Executor, PgConnection, PgPool};
@@ -126,6 +127,7 @@ pub struct Options {
     pub leeway: u64,
     pub ping: Duration,
     pub timeouts: Timeouts,
+    pub commit_limits: CommitLimits,
 }
 
 impl Default for Options {
@@ -135,6 +137,7 @@ impl Default for Options {
             leeway: 30,
             ping: Duration::from_secs(25),
             timeouts: Timeouts::default(),
+            commit_limits: CommitLimits::default(),
         }
     }
 }
@@ -144,6 +147,7 @@ impl Default for Options {
 pub struct Watched {
     inner: Arc<InMemory>,
     reads: AtomicUsize,
+    writes: AtomicUsize,
     read_delay: Mutex<Duration>,
 }
 
@@ -152,6 +156,7 @@ impl Watched {
         Self {
             inner,
             reads: AtomicUsize::new(0),
+            writes: AtomicUsize::new(0),
             read_delay: Mutex::new(Duration::ZERO),
         }
     }
@@ -159,6 +164,11 @@ impl Watched {
     /// Object reads (whole or ranges) since the last call.
     pub fn take_reads(&self) -> usize {
         self.reads.swap(0, Ordering::SeqCst)
+    }
+
+    /// Object writes since the last call.
+    pub fn take_writes(&self) -> usize {
+        self.writes.swap(0, Ordering::SeqCst)
     }
 
     pub fn slow_reads(&self, delay: Duration) {
@@ -180,6 +190,7 @@ impl ObjectStore for Watched {
         payload: PutPayload,
         opts: PutOptions,
     ) -> object_store::Result<PutResult> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
         self.inner.put_opts(location, payload, opts).await
     }
 
@@ -252,6 +263,7 @@ impl TestApp {
         );
         state.feed_ping = options.ping;
         state.timeouts = options.timeouts;
+        state.commits = Arc::new(CommitGates::new(options.commit_limits));
         tokio::spawn(feed::listen(
             db.pool.clone(),
             state.hub.clone(),

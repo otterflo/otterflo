@@ -18,6 +18,11 @@ export interface RunEventStreamOptions {
   /** Whether the run's last event is stored. */
   isEnded: () => Promise<boolean>;
   hub: RunEventsHub;
+  /**
+   * What this reader sees of each event, called once per event in order (a shared chat's hidden
+   * parts). It keeps the event's `seq`. Without it, events go out as stored.
+   */
+  transform?: (event: StoredRunEvent) => Promise<StoredRunEvent>;
   pingMs?: number;
 }
 
@@ -50,9 +55,12 @@ export async function streamRunEvents(options: RunEventStreamOptions): Promise<v
     res.end();
   };
 
-  const send = (event: StoredRunEvent) => {
+  const send = async (event: StoredRunEvent) => {
     if (closed || event.seq <= lastSeq) return;
-    res.write(sseFrame(event));
+    const shown = options.transform ? await options.transform(event) : event;
+    // The stream may have closed, or caught up past this event, while it was worked out.
+    if (closed || event.seq <= lastSeq) return;
+    res.write(sseFrame({ ...shown, seq: event.seq }));
     lastSeq = event.seq;
     if ((FINAL_EVENT_TYPES as readonly string[]).includes(event.type)) finish();
   };
@@ -60,7 +68,7 @@ export async function streamRunEvents(options: RunEventStreamOptions): Promise<v
   const catchUp = async () => {
     for (;;) {
       const page = await load(lastSeq);
-      for (const event of page) send(event);
+      for (const event of page) await send(event);
       if (closed || page.length < REPLAY_PAGE) return;
     }
   };
@@ -74,7 +82,7 @@ export async function streamRunEvents(options: RunEventStreamOptions): Promise<v
         const event = queue.shift()!;
         if (event.seq <= lastSeq) continue;
         if (event.seq > lastSeq + 1) await catchUp();
-        send(event);
+        await send(event);
       }
     } catch {
       finish();

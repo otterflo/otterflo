@@ -36,7 +36,7 @@ describe('the MCP tools and the rules that cover them', () => {
       source: 'otterflo',
       readOnly: tool.annotations?.readOnlyHint === true,
     }));
-    expect(tools).toEqual(OTTERFLO_TOOLS.map((tool) => ({ ...tool })));
+    expect(tools).toEqual(OTTERFLO_TOOLS.map(({ tool, title, source, readOnly }) => ({ tool, title, source, readOnly })));
     await client.close();
   });
 

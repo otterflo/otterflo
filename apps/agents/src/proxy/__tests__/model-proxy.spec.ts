@@ -315,6 +315,55 @@ describe('the model proxy', () => {
     expect(upstream.seen).toEqual([]);
   });
 
+  const answerOk = () =>
+    upstream.answer((_call, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ usage: { input_tokens: 10, output_tokens: 1 } })));
+
+  it('finds a URL the provider would fetch in every form it can take, and refuses other shapes', async () => {
+    answerOk();
+    const { token } = open({ api: 'openai' });
+    const chat = (part: unknown, extra: Record<string, unknown> = {}) =>
+      post(token, '/v1/chat/completions', { messages: [{ role: 'user', content: [part] }], ...extra });
+    const responses = (input: unknown) => post(token, '/v1/responses', { input });
+    const url = 'https://example.com/a.png?data=secret';
+    const fetched = /^Content the model provider fetches from a URL would reach the internet/;
+    // Mistral takes image_url as a plain string, and fetches it.
+    expect(await refusedWith(await chat({ type: 'image_url', image_url: url }))).toMatch(fetched);
+    expect(await refusedWith(await chat({ type: 'image_url', image_url: { url } }))).toMatch(fetched);
+    expect(await refusedWith(await chat({ type: 'input_audio', input_audio: { data: url, format: 'wav' } }))).toMatch(fetched);
+    expect(await refusedWith(await chat({ type: 'input_audio', input_audio: url }))).toMatch(fetched);
+    expect(await refusedWith(await chat({ type: 'file', file: { filename: 'a.pdf', file_data: url } }))).toMatch(fetched);
+    expect(await refusedWith(await chat({ type: 'text', text: 'hi' }, { prediction: { type: 'content', content: [{ type: 'image_url', image_url: url }] } }))).toMatch(fetched);
+    expect(await refusedWith(await responses([{ role: 'user', content: [{ type: 'input_image', image_url: url }] }]))).toMatch(fetched);
+    expect(await refusedWith(await responses([{ role: 'user', content: [{ type: 'input_image', image_url: { url } }] }]))).toMatch(fetched);
+    expect(await refusedWith(await responses([{ role: 'user', content: [{ type: 'input_file', file_url: url }] }]))).toMatch(fetched);
+    expect(await refusedWith(await responses([{ role: 'user', content: [{ type: 'input_file', filename: 'a.pdf', file_data: url }] }]))).toMatch(fetched);
+    expect(await refusedWith(await responses([{ type: 'function_call_output', call_id: 'c1', output: [{ type: 'input_image', image_url: url }] }]))).toMatch(fetched);
+    expect(await refusedWith(await responses([{ type: 'custom_tool_call_output', call_id: 'c2', output: [{ type: 'input_image', image_url: url }] }]))).toMatch(fetched);
+    // Shapes with somewhere else to put a URL.
+    expect(await refusedWith(await chat({ type: 'image_url', image_url: { href: url } }))).toBe('image_url may hold url and detail only, not href.');
+    expect(await refusedWith(await chat({ type: 'image_url', image_url: 42 }))).toBe('image_url must be a URL, or an object with a url.');
+    expect(await refusedWith(await chat({ type: 'file', file: { file_url: url } }))).toBe('file may hold file_data and filename only, not file_url.');
+    expect(await refusedWith(await chat({ type: 'input_audio', input_audio: { data: 'AAAA', url } }))).toBe('input_audio may hold data and format only, not url.');
+    expect(await refusedWith(await chat({ type: 'file', file: { file_data: { url } } }))).toBe('Inline data must be text: base64, or a data: URL.');
+    expect(upstream.seen).toEqual([]);
+
+    // Inline content passes.
+    for (const part of [
+      { type: 'image_url', image_url: 'data:image/png;base64,AAAA' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA', detail: 'low' } },
+      { type: 'input_audio', input_audio: { data: 'AAAA', format: 'wav' } },
+      { type: 'file', file: { filename: 'a.pdf', file_data: 'data:application/pdf;base64,AAAA' } },
+    ]) {
+      expect((await chat(part)).status).toBe(200);
+    }
+    expect((await responses([{ role: 'user', content: [{ type: 'input_file', filename: 'a.pdf', file_data: 'JVBERi0x' }] }])).status).toBe(200);
+    // And a URL, when the run may use the web.
+    const web = open({ api: 'openai' }, { web: true });
+    const allowed = await post(web.token, '/v1/chat/completions', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: url }] }] });
+    expect(allowed.status).toBe(200);
+    expect(upstream.seen).toHaveLength(6);
+  });
+
   it("passes the agent's own tools and the known fields, and leaves out the rest", async () => {
     const { token } = open({ api: 'anthropic' });
     upstream.answer((_call, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 } })));
@@ -441,6 +490,70 @@ describe('the model proxy', () => {
     expect(upstream.seen).toHaveLength(3);
   });
 
+  /** A run of gpt-6.2-sol (at most $4 per million tokens in and $15 out) with a spending limit. */
+  const pricedRun = (runId: string, maxCents: number) => {
+    answerOk();
+    const run = { stopped: false, token: '' };
+    run.token = proxy.open({
+      runId,
+      route: { api: 'openai', provider: 'openai', baseUrl: `${upstream.url}/v1`, apiKey: 'k', model: 'gpt-6.2-sol' },
+      onUsage: (usage) => usages.push(usage),
+      refusal: () => null,
+      budget: { spentCents: () => 0, maxCents, stop: () => (run.stopped = true) },
+    }).token;
+    return run;
+  };
+  const costMessage = async (response: Response) => {
+    expect(response.status).toBe(403);
+    return ((await response.json()) as { error: { message: string } }).error.message;
+  };
+
+  it('reserves the output of every choice a call asks for', async () => {
+    const run = pricedRun('run-choices', 500);
+    const messages = [{ role: 'user', content: 'hi' }];
+    // Without max_tokens, one choice may write 128,000 tokens: up to $1.92.
+    expect((await post(run.token, '/v1/chat/completions', { messages })).status).toBe(200);
+    // Three may write three times that, more than the $5.00 limit.
+    expect(await costMessage(await post(run.token, '/v1/chat/completions', { messages, n: 3 }))).toMatch(/^This model call could cost up to \$5\.76, /);
+    expect(run.stopped).toBe(true);
+    expect(upstream.seen).toHaveLength(1);
+  });
+
+  it('counts what a call continues on the provider\'s side, and refuses what it cannot count', async () => {
+    const run = pricedRun('run-stored', 100);
+    // Nothing this run streamed: the proxy can't know what the provider bills for it.
+    expect(await refusedWith(await post(run.token, '/v1/responses', { previous_response_id: 'resp_elsewhere', input: 'go on', max_output_tokens: 100 }))).toBe(
+      "This call refers to the stored response resp_elsewhere the run didn't stream through Otterflo's model proxy, so what it costs can't be counted. Send the conversation in the call instead.",
+    );
+    expect(await refusedWith(await post(run.token, '/v1/responses', { input: [{ type: 'item_reference', id: 'msg_elsewhere' }], max_output_tokens: 100 }))).toMatch(
+      /^This call refers to the stored item msg_elsewhere the run didn't stream/,
+    );
+    expect(await refusedWith(await post(run.token, '/v1/responses', { input: [{ type: 'item_reference' }] }))).toBe('An item_reference needs the id of an item.');
+    expect(await refusedWith(await post(run.token, '/v1/responses', { previous_response_id: { id: 'resp_a' }, input: 'go on' }))).toBe('previous_response_id must be the id of a response.');
+    expect(upstream.seen).toEqual([]);
+
+    // A streamed response that read 300,000 tokens and wrote 1,000.
+    upstream.answer((_call, res) => {
+      sse(res, [
+        ['response.created', { type: 'response.created', response: { id: 'resp_a', output: [], usage: null } }],
+        [
+          'response.completed',
+          { type: 'response.completed', response: { id: 'resp_a', output: [{ id: 'msg_a', type: 'message' }], usage: { input_tokens: 300_000, output_tokens: 1_000 } } },
+        ],
+      ]);
+      res.end();
+    });
+    await (await post(run.token, '/v1/responses', { input: 'hi', stream: true, max_output_tokens: 1_000 })).text();
+    answerOk();
+    // Its items can be referred to now.
+    expect((await post(run.token, '/v1/responses', { input: [{ type: 'item_reference', id: 'msg_a' }], max_output_tokens: 100 })).status).toBe(200);
+    // Continuing it bills its 301,000 tokens again as input: up to $1.22 with this call's output.
+    const more = await post(run.token, '/v1/responses', { previous_response_id: 'resp_a', input: 'go on', max_output_tokens: 1_000 });
+    expect(await costMessage(more)).toMatch(/^This model call could cost up to \$1\.22, more than the \$1\.00 left/);
+    expect(run.stopped).toBe(true);
+    expect(upstream.seen).toHaveLength(2);
+  });
+
   it('counts an answer whose usage it could not read at its worst case', async () => {
     const { token } = open({ api: 'anthropic', provider: 'anthropic', model: 'claude-sonnet-5-5' });
     // An answer without usage, and a stream cut off after message_start.
@@ -525,6 +638,13 @@ describe('usage in responses', () => {
     const nested = new UsageReader('application/json');
     nested.push(Buffer.from(JSON.stringify({ type: 'response.completed', response: { id: 'r', usage: { input_tokens: 11, output_tokens: 2, input_tokens_details: { cached_tokens: 4 } } } })));
     expect(nested.end()).toEqual({ usage: { inputTokens: 11, outputTokens: 2, cachedInputTokens: 4 }, complete: true });
+  });
+
+  it('keeps the id and the output items of a streamed response, which later calls may continue', () => {
+    const reader = new UsageReader('text/event-stream');
+    const response = { id: 'resp_1', output: [{ id: 'rs_1', type: 'reasoning' }, { id: 'msg_1', type: 'message' }, { type: 'other' }], usage: { input_tokens: 7, output_tokens: 3 } };
+    reader.push(Buffer.from(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response })}\n\n`));
+    expect(reader.end()).toEqual({ usage: { inputTokens: 7, outputTokens: 3, cachedInputTokens: 0 }, complete: true, stored: { id: 'resp_1', items: ['rs_1', 'msg_1'] } });
   });
 
   it('says a stream without its final counts is not complete, and splits cache writes', () => {

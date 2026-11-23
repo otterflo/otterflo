@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { event } from "@/test/fixtures";
-import { FeedClient, feedUrl, RELOAD_REQUIRED_CLOSE_CODE, TOKEN_EXPIRED_CLOSE_CODE, type FeedSocket, type FeedStatus } from "../feed";
+import {
+  FEED_PROTOCOL,
+  FeedClient,
+  feedProtocols,
+  feedUrl,
+  RELOAD_REQUIRED_CLOSE_CODE,
+  TOKEN_EXPIRED_CLOSE_CODE,
+  type FeedSocket,
+  type FeedStatus,
+} from "../feed";
 import type { StorageCredentials } from "../token-manager";
 import type { FeedEvent } from "../types";
 
@@ -11,17 +20,20 @@ class FakeSocket implements FeedSocket {
   onerror: FeedSocket["onerror"] = null;
   closedWith: { code?: number; reason?: string } | null = null;
   readonly url: URL;
+  readonly protocols: string[];
 
-  constructor(url: string) {
+  constructor(url: string, protocols: string[]) {
     this.url = new URL(url);
+    this.protocols = protocols;
   }
 
   get since() {
     return this.url.searchParams.get("since");
   }
 
+  /** The token, as the client offers it: the `bearer.<token>` subprotocol. */
   get token() {
-    return this.url.searchParams.get("access_token");
+    return this.protocols.find((p) => p.startsWith("bearer."))?.slice("bearer.".length) ?? null;
   }
 
   open() {
@@ -70,8 +82,8 @@ function setup(options: { cursor?: string | null } = {}) {
       cursor = String(e.seq);
     },
     onStatusChange: (s) => statuses.push(s),
-    createSocket: (url) => {
-      const socket = new FakeSocket(url);
+    createSocket: (url, protocols) => {
+      const socket = new FakeSocket(url, protocols);
       sockets.push(socket);
       return socket;
     },
@@ -99,12 +111,15 @@ afterEach(() => {
 });
 
 describe("feed URL", () => {
-  it("switches to ws(s) and passes the cursor and token", () => {
-    expect(feedUrl("http://localhost:4303", "abc", "42")).toBe("ws://localhost:4303/v1/feed?since=42&access_token=abc");
-    expect(feedUrl("https://storage.example.com/", "abc", null)).toBe("wss://storage.example.com/v1/feed?access_token=abc");
-    expect(feedUrl("https://example.com/storage", "a b", "7")).toBe(
-      "wss://example.com/storage/v1/feed?since=7&access_token=a+b",
-    );
+  it("switches to ws(s) and passes the cursor", () => {
+    expect(feedUrl("http://localhost:4303", "42")).toBe("ws://localhost:4303/v1/feed?since=42");
+    expect(feedUrl("https://storage.example.com/", null)).toBe("wss://storage.example.com/v1/feed");
+    expect(feedUrl("https://example.com/storage", "7")).toBe("wss://example.com/storage/v1/feed?since=7");
+  });
+
+  it("offers the token as a subprotocol, next to the feed's own", () => {
+    expect(feedProtocols("abc.def-ghi_jkl")).toEqual([FEED_PROTOCOL, "bearer.abc.def-ghi_jkl"]);
+    expect(FEED_PROTOCOL).toBe("otterflo.feed");
   });
 });
 
@@ -125,6 +140,16 @@ describe("feed client", () => {
     latest().send({ type: "something-else" });
     expect(events.map((e) => e.seq)).toEqual([11]);
     expect(statuses).toEqual(["connecting", "live"]);
+    feed.stop();
+  });
+
+  it("never puts the token in the URL", async () => {
+    const { feed, latest } = setup();
+    feed.start();
+    await flush();
+    expect(latest().url.toString()).toBe("ws://localhost:4303/v1/feed?since=10");
+    expect(latest().url.toString()).not.toContain("token-1");
+    expect(latest().protocols).toEqual(["otterflo.feed", "bearer.token-1"]);
     feed.stop();
   });
 
@@ -229,8 +254,8 @@ describe("feed client", () => {
       tokens: fakeTokens(),
       getCursor: () => "1",
       onEvent: () => {},
-      createSocket: (url) => {
-        const s = new FakeSocket(url);
+      createSocket: (url, protocols) => {
+        const s = new FakeSocket(url, protocols);
         sockets.push(s);
         return s;
       },
@@ -316,8 +341,8 @@ describe("feed client", () => {
       getCursor: () => "10",
       onEvent: () => {},
       onReloadRequired,
-      createSocket: (url) => {
-        const socket = new FakeSocket(url);
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
         sockets.push(socket);
         return socket;
       },
@@ -360,8 +385,8 @@ describe("feed client", () => {
         seen.push(e.seq);
         if (e.seq === 2) throw new Error("bad handler");
       },
-      createSocket: (url) => {
-        const s = new FakeSocket(url);
+      createSocket: (url, protocols) => {
+        const s = new FakeSocket(url, protocols);
         sockets.push(s);
         return s;
       },

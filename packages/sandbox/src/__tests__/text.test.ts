@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { clipBytes, clipText, safeText, tailText } from '../text.js';
 
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -22,6 +22,17 @@ describe('text that leaves a sandbox', () => {
     expect(tail).toBe('😀'.repeat(5));
     expect(tail).not.toMatch(LONE);
     expect(tailText('short', 10)).toBe('short');
+  });
+
+  it('reads no more of a huge text than it keeps', () => {
+    const huge = 'x\u0000'.repeat(20_000_000);
+    const from = vi.spyOn(Array, 'from');
+    // Only the first 160 units are read: 80 x's once the NULs go, cut to 79 and "…".
+    expect(clipText(huge, 80)).toBe(`${'x'.repeat(79)}…`);
+    expect(tailText(`${huge}${'😀'.repeat(3)}`, 3)).toBe('😀'.repeat(3));
+    const longest = Math.max(0, ...from.mock.calls.map(([value]) => (typeof value === 'string' ? value.length : 0)));
+    from.mockRestore();
+    expect(longest).toBeLessThanOrEqual(160);
   });
 
   it('cuts to a number of UTF-8 bytes between characters', () => {

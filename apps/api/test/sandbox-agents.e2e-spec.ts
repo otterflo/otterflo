@@ -104,8 +104,9 @@ describe.skipIf(!enabled)('coding agents on tasks, in real sandboxes (opt in)', 
         // No network per sandbox here, so the worker needs the explicit opt-in to the egress network.
         SANDBOX_EGRESS: 'true',
         SANDBOX_EGRESS_NETWORK: EGRESS,
-        // Sandboxes reach this machine's API and the worker's proxy as host.docker.internal.
-        SANDBOX_MCP_URL: `http://host.docker.internal:${apiPort}/mcp`,
+        // Sandboxes reach this machine's API and the worker's proxy as host.docker.internal. With
+        // no gateway in between, they use the MCP server's internal path: the public /mcp refuses them.
+        SANDBOX_MCP_URL: `http://host.docker.internal:${apiPort}/internal/mcp`,
         ...(linux ? { SANDBOX_EXTRA_HOSTS: 'host.docker.internal:host-gateway' } : {}),
         MODEL_PROXY_HOST: linux ? '0.0.0.0' : '127.0.0.1',
         MODEL_PROXY_PORT: String(proxyPort),

@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import type { Run } from '../../runs/entities/run.entity.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 
 /** The workspace API key a request authenticated with. */
@@ -16,6 +17,13 @@ export interface RunContext {
   agent: ActingAgent;
   /** When the run token expires, if the run hasn't ended by then. */
   expiresAt: Date;
+  /**
+   * The run as authenticate read it, with the person's membership, in the same request: the MCP
+   * server uses it instead of reading the run again.
+   */
+  record?: Run;
+  /** The person's role in the run's workspace when authenticate read it; null when they're no longer a member. */
+  role?: 'owner' | 'admin' | 'member' | null;
 }
 
 /** Who is calling: a person with a session cookie, or a person's workspace API key. */

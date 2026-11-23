@@ -19,6 +19,7 @@ function task(id: string, status: TaskSummary["status"], rank: string | null, ex
     updatedAt: "2026-11-22T09:00:00.000Z",
     error: null,
     running: null,
+    lastRun: null,
     ...extra,
   };
 }

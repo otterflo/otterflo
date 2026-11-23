@@ -1,10 +1,11 @@
 //! Real sandboxes through the Docker socket. Opt in: `OTTERFLO_RUNNER_DOCKER=1 cargo test -p
-//! otterflo-runner --test docker`. Needs Docker and the busybox:1.37.0 image; the listing test
-//! also needs the OpenCode sandbox image (make sandbox-image) for GNU find and sha256sum, and
-//! skips without it. Containers are named otterflo-runner-test-* and are removed by each test.
+//! otterflo-runner --test docker`. Needs Docker and the busybox:1.37.0 image; the listing and
+//! agent tests also need the sandbox images (make sandbox-image, make sandbox-image-claude-code)
+//! and skip without them. Containers are named otterflo-runner-test-* and are removed by each
+//! test.
 
 use otterflo_runner::docker::{
-    BollardEngine, DockerProvider, Engine, ProviderOptions, RunNetworks, docker_address,
+    BollardEngine, Disk, DockerProvider, Engine, ProviderOptions, RunNetworks, docker_address,
 };
 use otterflo_runner::sandbox::{
     CreateOptions, ExecOptions, ExecResult, Limits, Sandbox, SandboxFile, SandboxNetwork,
@@ -49,6 +50,12 @@ fn provider(engine: &Arc<BollardEngine>, run_networks: Option<RunNetworks>) -> D
                 pids: 64,
             },
             run_networks,
+            // BusyBox runs as root, which owns the writable folders here.
+            disk: Some(Disk {
+                uid: 0,
+                gid: 0,
+                ..Disk::default()
+            }),
             ..Default::default()
         },
     )
@@ -285,7 +292,8 @@ async fn runs_commands_moves_files_and_streams_a_process() {
         ExecResult {
             exit_code: 3,
             stdout: "out\n".into(),
-            stderr: "err\n".into()
+            stderr: "err\n".into(),
+            truncated: false
         }
     );
     let env = BTreeMap::from([("GREETING".to_string(), "Hello Priya".to_string())]);
@@ -357,11 +365,11 @@ async fn runs_commands_moves_files_and_streams_a_process() {
         .await
         .unwrap();
     assert_eq!(
-        sandbox.read_file("notes/plan.md").await.unwrap(),
+        sandbox.read_file("notes/plan.md", 1 << 20).await.unwrap(),
         b"# Plan for Marcus\n"
     );
-    assert_eq!(sandbox.read_file(&deep).await.unwrap(), bytes);
-    assert!(sandbox.read_file("missing.txt").await.is_err());
+    assert_eq!(sandbox.read_file(&deep, 1 << 20).await.unwrap(), bytes);
+    assert!(sandbox.read_file("missing.txt", 1 << 20).await.is_err());
 
     let mut process = sandbox
         .spawn(
@@ -457,8 +465,304 @@ async fn lists_and_hashes_the_workdir_byte_for_byte() {
     assert_eq!(listing.files.len(), 2, "{listing:?}");
     assert_eq!(
         listing.files["notes/plan for Marcus.md"],
-        (7, sha256(b"# Plan\n"))
+        (7, Some(sha256(b"# Plan\n")))
     );
-    assert_eq!(listing.files["two\nlines.md"], (1, sha256(b"x")));
+    assert_eq!(listing.files["two\nlines.md"], (1, Some(sha256(b"x"))));
     assert_eq!(listing.unreadable, ["bad\u{fffd}.txt"]);
+}
+
+/// A sandbox with small writable folders, so filling one is quick.
+fn small_disk(engine: &Arc<BollardEngine>) -> DockerProvider {
+    DockerProvider::new(
+        engine.clone(),
+        ProviderOptions {
+            image: Some(IMAGE.into()),
+            command: Some(command(&["sleep", "86400"])),
+            init: true,
+            name_prefix: "otterflo-runner-test-".into(),
+            egress_network: "otterflo-runner-test-egress".into(),
+            disk: Some(Disk {
+                uid: 0,
+                gid: 0,
+                workdir_mb: 8,
+                home: Some(("/home/agent".into(), 8)),
+                temporary: vec![("/tmp".into(), 8), ("/var/tmp".into(), 8)],
+                config: vec!["/etc/otterflo".into()],
+                config_mb: 1,
+            }),
+            ..Default::default()
+        },
+    )
+}
+
+async fn volumes_labelled(docker: &bollard::Docker, run: &str) -> usize {
+    let filters = std::collections::HashMap::from([(
+        "label".to_string(),
+        vec![format!("dev.otterflo.run={run}")],
+    )]);
+    let options = bollard::query_parameters::ListVolumesOptionsBuilder::default()
+        .filters(&filters)
+        .build();
+    docker
+        .list_volumes(Some(options))
+        .await
+        .unwrap()
+        .volumes
+        .unwrap_or_default()
+        .len()
+}
+
+#[tokio::test]
+async fn bounds_every_folder_a_sandbox_writes_to_and_keeps_the_image_read_only() {
+    if !enabled() {
+        return;
+    }
+    let engine = engine();
+    let docker = docker();
+    let run = format!("test-disk-{}", std::process::id());
+    let sandbox = small_disk(&engine)
+        .create(CreateOptions {
+            network: Some(SandboxNetwork::None),
+            workdir: Some("/workspace".into()),
+            labels: BTreeMap::from([("dev.otterflo.run".to_string(), run.clone())]),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let sh = |script: &str| {
+        let sandbox = sandbox.clone();
+        let script = script.to_string();
+        async move {
+            sandbox
+                .exec(&command(&["sh", "-c", &script]), ExecOptions::default())
+                .await
+                .unwrap()
+        }
+    };
+    // The image's own files can't change, so nothing outside the volumes grows.
+    let usr = sh("touch /usr/bin/planted 2>&1; echo $?")
+        .await
+        .stdout_text();
+    assert!(usr.contains("Read-only file system"), "{usr}");
+    // Each writable folder stops at its size.
+    for folder in ["/workspace", "/tmp", "/var/tmp", "/home/agent"] {
+        let filled = sh(&format!(
+            "dd if=/dev/zero of={folder}/fill bs=1048576 count=16 2>&1; rm -f {folder}/fill"
+        ))
+        .await
+        .stdout_text();
+        assert!(
+            filled.contains("No space left on device"),
+            "{folder}: {filled}"
+        );
+    }
+    // The runner still writes where it needs to: the workdir and the agents' settings.
+    sandbox
+        .write_files(vec![
+            SandboxFile::new("notes.md", "# Notes"),
+            SandboxFile::read_only("/etc/otterflo/opencode.json", "{}"),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        sh("cat /etc/otterflo/opencode.json").await.stdout_text(),
+        "{}"
+    );
+    // A file read back is read only up to its limit.
+    sh("head -c 2097152 /dev/zero > /workspace/big.bin").await;
+    let error = sandbox.read_file("big.bin", 1 << 20).await.unwrap_err();
+    assert_eq!(error.message, "Larger than 1 MiB.");
+    assert_eq!(
+        sandbox.read_file("notes.md", 1 << 20).await.unwrap(),
+        b"# Notes"
+    );
+    // The volumes go with the sandbox.
+    assert!(volumes_labelled(&docker, &run).await >= 4);
+    sandbox.stop().await.unwrap();
+    assert_eq!(volumes_labelled(&docker, &run).await, 0);
+}
+
+#[tokio::test]
+async fn stops_what_the_agent_left_running_before_save_back_reads_the_files() {
+    if !enabled() {
+        return;
+    }
+    let engine = engine();
+    let sandbox = small_disk(&engine)
+        .create(CreateOptions {
+            network: Some(SandboxNetwork::None),
+            workdir: Some("/workspace".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // A dev server the agent left behind, still writing.
+    let _writer = sandbox
+        .spawn(
+            &command(&[
+                "sh",
+                "-c",
+                "while true; do echo x >> /workspace/log.txt; sleep 0.05; done",
+            ]),
+            None,
+            &BTreeMap::new(),
+        )
+        .await
+        .unwrap();
+    let size = || {
+        let sandbox = sandbox.clone();
+        async move {
+            sandbox
+                .exec(
+                    &command(&["sh", "-c", "wc -c < /workspace/log.txt"]),
+                    ExecOptions::default(),
+                )
+                .await
+                .unwrap()
+                .stdout_text()
+                .trim()
+                .parse::<u64>()
+                .unwrap_or(0)
+        }
+    };
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(size().await > 0);
+    otterflo_runner::workspace::freeze_sandbox(sandbox.as_ref()).await;
+    let frozen = size().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(size().await, frozen);
+    sandbox.stop().await.unwrap();
+}
+
+fn request(id: u64, method: &str, params: serde_json::Value) -> String {
+    serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+        .to_string()
+        + "\n"
+}
+
+/// The agent's answer to request `id`, read line by line from its output.
+async fn read_answer(
+    process: &mut otterflo_runner::sandbox::SandboxProcess,
+    lines: &mut String,
+    id: u64,
+) -> serde_json::Value {
+    loop {
+        while let Some(end) = lines.find('\n') {
+            let line: String = lines.drain(..=end).collect();
+            if let Ok(message) = serde_json::from_str::<serde_json::Value>(&line)
+                && message["id"] == id
+            {
+                return message;
+            }
+        }
+        let chunk = tokio::time::timeout(Duration::from_secs(90), process.stdout.recv())
+            .await
+            .expect("the agent answers");
+        let Some(chunk) = chunk else {
+            let mut said = Vec::new();
+            while let Ok(Some(bytes)) =
+                tokio::time::timeout(Duration::from_secs(2), process.stderr.recv()).await
+            {
+                said.extend_from_slice(&bytes);
+            }
+            panic!("The agent stopped: {}", String::from_utf8_lossy(&said));
+        };
+        lines.push_str(&String::from_utf8_lossy(&chunk));
+    }
+}
+
+/// Speaks just enough ACP to see an agent start: `initialize`, then `session/new`.
+async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::AcpAgent) -> String {
+    use otterflo_runner::harness::{HarnessModel, HarnessRun};
+    let run = HarnessRun {
+        run_id: "run-start".into(),
+        instruction: "Say hello.".into(),
+        workdir: "/workspace".into(),
+        model: HarnessModel {
+            provider: "anthropic".into(),
+            id: "claude-sonnet-5-5".into(),
+            api_key: Some("ofp_not-a-real-token".into()),
+            base_url: Some("http://127.0.0.1:9".into()),
+            fast_id: None,
+        },
+        mcp_servers: vec![],
+        rules: otterflo_runner::rules::Rules::new(),
+        files: None,
+        network: SandboxNetwork::None,
+        labels: BTreeMap::new(),
+    };
+    sandbox
+        .write_files((agent.files)(&run).unwrap())
+        .await
+        .unwrap();
+    let mut process = sandbox
+        .spawn(&agent.command, Some("/workspace"), &(agent.env)(&run))
+        .await
+        .unwrap();
+    let mut lines = String::new();
+    let init = request(
+        1,
+        "initialize",
+        serde_json::json!({ "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false } }),
+    );
+    process.stdin.write_all(init.as_bytes()).await.unwrap();
+    let initialized = read_answer(&mut process, &mut lines, 1).await;
+    assert_eq!(initialized["result"]["protocolVersion"], 1, "{initialized}");
+    let new = request(
+        2,
+        "session/new",
+        serde_json::json!({ "cwd": "/workspace", "mcpServers": [] }),
+    );
+    process.stdin.write_all(new.as_bytes()).await.unwrap();
+    let session = read_answer(&mut process, &mut lines, 2).await;
+    session["result"]["sessionId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{} started no session: {session}", agent.name))
+        .to_string()
+}
+
+#[tokio::test]
+async fn opencode_and_claude_code_start_with_only_their_folders_writable() {
+    if !enabled() {
+        return;
+    }
+    let engine = engine();
+    for agent in [
+        otterflo_runner::agents::opencode(),
+        otterflo_runner::agents::claude_code(),
+    ] {
+        if !engine.image_exists(&agent.image).await.unwrap_or(false) {
+            eprintln!("Skipped {}: build {} first", agent.name, agent.image);
+            continue;
+        }
+        // As the runner makes them: the image's user, the default disk, a read-only image.
+        let provider = DockerProvider::new(
+            engine.clone(),
+            ProviderOptions {
+                name_prefix: "otterflo-runner-test-".into(),
+                egress_network: "otterflo-runner-test-egress".into(),
+                ..Default::default()
+            },
+        );
+        let sandbox = provider
+            .create(CreateOptions {
+                image: agent.image.clone(),
+                network: Some(SandboxNetwork::None),
+                workdir: Some("/workspace".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        // The sandbox goes whatever happens, so a failure leaves nothing behind.
+        let session = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(acp_session(
+            sandbox.as_ref(),
+            &agent,
+        )))
+        .await;
+        sandbox.stop().await.unwrap();
+        match session {
+            Ok(session) => assert!(!session.is_empty(), "{}", agent.name),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
 }

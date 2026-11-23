@@ -457,7 +457,7 @@ describe('agents working on tasks (e2e)', () => {
     const edits = (await start(sam, 'GEN-1', { agent: 'otterflo', mode: 'accept_edits', budget: { maxMinutes: 5 } }).expect(201)).body;
     expect(edits).toMatchObject({ mode: 'accept_edits', budget: { maxCostCents: 500, maxMinutes: 5 }, startedBy: { name: 'Sam Okafor' } });
     // Accept edits covers the sandbox's edit tool too, but not its shell.
-    expect((await contextOf(edits.id)).rules).toEqual({ restore_version: 'off', write_file: 'allowed', create_task: 'allowed', update_task: 'allowed', edit: 'allowed' });
+    expect((await contextOf(edits.id)).rules).toEqual({ restore_version: 'off', write_file: 'allowed', create_task: 'allowed', update_task: 'allowed', edit: 'allowed', webfetch: 'off' });
     expect((await contextOf(edits.id)).instruction).toContain('Work in the team folder /General');
     await sam.agent.post(`/v1/runs/${edits.id}/stop`).expect(202);
     await waitForRun(edits.id, 'stopped');

@@ -148,15 +148,27 @@ interface Entry {
   /** Calls waiting for a place or for room in the budget. */
   waiters: Set<() => void>;
   closed: boolean;
+  /**
+   * The Responses answers the run streamed through the proxy, by id: what a call that continues
+   * one is billed as input (its input and output). And their output items, by id: what a call
+   * that refers to one may be billed (its response's output, at most).
+   */
+  stored: Map<string, number>;
+  items: Map<string, number>;
 }
 
 /** A model call as it goes out. */
 interface Outgoing {
   body: Buffer | undefined;
   model: string;
+  /** Per choice; null when the call names no limit. */
   maxOutputTokens: number | null;
+  choices: number;
   webInputTokens: number;
   webSearches: number;
+  /** Input the provider bills from a stored response or items the call refers to. */
+  storedInputTokens: number;
+  shape?: Shape;
 }
 
 /** A model call in flight: its place among the run's calls, and what it reserved. */
@@ -213,9 +225,13 @@ const money = (cents: number) => `$${(Math.max(0, cents) / 100).toFixed(2)}`;
  * if it were all written to Anthropic's prompt cache for an hour, its dearest price. Null cents:
  * the model has no price, so nothing is reserved.
  */
-export function worstCase(route: ProxyRoute, call: Pick<Outgoing, 'body' | 'model' | 'maxOutputTokens' | 'webInputTokens' | 'webSearches'>): { usage: StepUsage; cents: number | null } {
-  const input = Math.ceil((call.body?.length ?? 0) / BYTES_PER_INPUT_TOKEN) + call.webInputTokens;
-  const output = call.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+export function worstCase(
+  route: ProxyRoute,
+  call: Pick<Outgoing, 'body' | 'model' | 'maxOutputTokens' | 'webInputTokens' | 'webSearches'> & Partial<Pick<Outgoing, 'choices' | 'storedInputTokens'>>,
+): { usage: StepUsage; cents: number | null } {
+  const input = Math.ceil((call.body?.length ?? 0) / BYTES_PER_INPUT_TOKEN) + call.webInputTokens + (call.storedInputTokens ?? 0);
+  // Every choice may write the most a call may write.
+  const output = (call.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS) * (call.choices ?? 1);
   const usage: StepUsage = { inputTokens: input, outputTokens: output, ...(call.webSearches > 0 ? { webSearches: call.webSearches } : {}) };
   const rates = highestRates(route.provider, call.model);
   const searchPrice = call.webSearches > 0 ? WEB_SEARCH_DOLLARS[route.provider] : 0;
@@ -291,7 +307,7 @@ export class ModelProxy {
    */
   open(run: ProxyRun, base: string = this.options.publicUrl ?? this.localUrl): { token: string; baseUrl: string } {
     const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
-    this.runs.set(token, { run, calls: 0, reservedCents: 0, waiters: new Set(), closed: false });
+    this.runs.set(token, { run, calls: 0, reservedCents: 0, waiters: new Set(), closed: false, stored: new Map(), items: new Map() });
     const root = base.replace(/\/+$/, '');
     return { token, baseUrl: run.route.api === 'anthropic' ? root : `${root}/v1` };
   }
@@ -325,8 +341,8 @@ export class ModelProxy {
     if (refusal) throw new ProxyError(403, 'permission_error', refusal);
 
     const allowance: Allowance = { web: run.web === true, pricedSearch: WEB_SEARCH_DOLLARS[run.route.provider] !== undefined };
-    let call: Outgoing = { body: undefined, model: run.route.model, maxOutputTokens: null, webInputTokens: 0, webSearches: 0 };
-    if (route.shape) call = this.rewrite(await readBody(req), run.route, path, route.shape, allowance);
+    let call: Outgoing = { body: undefined, model: run.route.model, maxOutputTokens: null, choices: 1, webInputTokens: 0, webSearches: 0, storedInputTokens: 0 };
+    if (route.shape) call = this.rewrite(await readBody(req), run.route, path, route.shape, allowance, entry);
 
     const target = new URL(`${run.route.baseUrl.replace(/\/+$/, '')}${run.route.api === 'anthropic' ? '/v1' : ''}${path}${url.search}`);
     const host = target.hostname.replace(/^\[|\]$/g, '');
@@ -342,8 +358,8 @@ export class ModelProxy {
    * Checks the call (calls.ts), then puts the run's model in it, or its fast model for a call
    * that asks for it; OpenAI-style streams also report their usage at the end.
    */
-  private rewrite(raw: Buffer, route: ProxyRoute, path: string, shape: Shape, allowance: Allowance): Outgoing {
-    if (raw.length === 0) return { body: raw, model: route.model, maxOutputTokens: null, webInputTokens: 0, webSearches: 0 };
+  private rewrite(raw: Buffer, route: ProxyRoute, path: string, shape: Shape, allowance: Allowance, entry: Entry): Outgoing {
+    if (raw.length === 0) return { body: raw, model: route.model, maxOutputTokens: null, choices: 1, webInputTokens: 0, webSearches: 0, storedInputTokens: 0, shape };
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw.toString('utf8')) as unknown;
@@ -365,7 +381,38 @@ export class ModelProxy {
       const options = call.stream_options && typeof call.stream_options === 'object' ? (call.stream_options as Record<string, unknown>) : {};
       call.stream_options = { ...options, include_usage: true };
     }
-    return { body: Buffer.from(JSON.stringify(call)), model, maxOutputTokens: checked.maxOutputTokens, webInputTokens: checked.webInputTokens, webSearches: checked.webSearches };
+    return {
+      body: Buffer.from(JSON.stringify(call)),
+      model,
+      maxOutputTokens: checked.maxOutputTokens,
+      choices: checked.choices,
+      webInputTokens: checked.webInputTokens,
+      webSearches: checked.webSearches,
+      storedInputTokens: this.storedInput(entry, checked.references),
+      shape,
+    };
+  }
+
+  /**
+   * What a call that continues a stored response, or refers to stored items, is billed as input
+   * on top of what it sends. Only answers this run streamed through the proxy can be referred to:
+   * the proxy knows what they hold. Others are refused.
+   */
+  private storedInput(entry: Entry, references: { response: string | null; items: string[] }): number {
+    const unknown = (what: string) =>
+      new ProxyError(400, 'invalid_request_error', `This call refers to ${what} the run didn't stream through Otterflo's model proxy, so what it costs can't be counted. Send the conversation in the call instead.`);
+    let tokens = 0;
+    if (references.response !== null) {
+      const context = entry.stored.get(references.response);
+      if (context === undefined) throw unknown(`the stored response ${references.response}`);
+      tokens += context;
+    }
+    for (const id of new Set(references.items)) {
+      const size = entry.items.get(id);
+      if (size === undefined) throw unknown(`the stored item ${id}`);
+      tokens += size;
+    }
+    return tokens;
   }
 
   /** Waits for a place among the run's calls and for room in its budget, then reserves. */
@@ -468,6 +515,12 @@ export class ModelProxy {
         const usage = reader.status ? charge(reader.status, reading, ticket) : ticket.sent && ticket.priced ? ticket.worst : undefined;
         if (reader.status >= 200 && reader.status < 300 && !reading.complete && ticket.priced) {
           this.options.log.warn(`Run ${run.runId}: a model call ended without its usage, so it counts at its worst case`);
+        }
+        // A response a later call may continue: it bills its input and output again then.
+        if (call.shape === 'responses' && reading.complete && reading.stored && reading.usage) {
+          const output = reading.usage.outputTokens ?? 0;
+          entry.stored.set(reading.stored.id, (reading.usage.inputTokens ?? 0) + output);
+          for (const item of reading.stored.items) entry.items.set(item, output);
         }
         this.settle(entry, ticket, usage, call.model);
       };

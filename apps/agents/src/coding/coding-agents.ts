@@ -182,10 +182,22 @@ export class CodingAgents {
     if (fields.length) await this.options.redis.hdel(AGENTS_AVAILABLE_KEY, ...fields);
   }
 
-  /** Removes the sandboxes this worker left behind when it last stopped. */
+  /**
+   * Removes the sandboxes this worker left behind when it last stopped. A sandbox kept after its
+   * files could not be saved stays until its hour is up (`removeExpired`).
+   */
   async removeLeftovers(): Promise<number> {
     if (!this.provider || !(await this.provider.engine.ping())) return 0;
     return this.provider.removeWhere({ [WORKER_LABEL]: this.options.env.consumer });
+  }
+
+  /**
+   * Removes the kept sandboxes whose time is up, any worker's: their worker removes them on time
+   * unless it stopped meanwhile.
+   */
+  async removeExpired(): Promise<number> {
+    if (!this.provider || !(await this.provider.engine.ping())) return 0;
+    return this.provider.removeExpiredKept();
   }
 
   /** Removes the sandbox of a run that ended without its worker (it crashed). */

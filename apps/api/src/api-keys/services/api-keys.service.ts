@@ -25,6 +25,9 @@ export function keyWorkspaceId(metadata: string | null): string | null {
   }
 }
 
+/** Workspace ids are UUIDs, the same in any letter case. */
+const sameWorkspace = (a: string | null, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
+
 const toDto = (key: ApiKey): ApiKeyDto => ({
   id: key.id,
   name: key.name ?? 'API key',
@@ -48,9 +51,12 @@ export class ApiKeysService {
     private readonly access: WorkspaceAccessService,
   ) {}
 
-  /** The caller's keys for a workspace, or with `all` (owners and admins) everyone's, newest first. */
+  /**
+   * The caller's keys for a workspace, or with `all` (owners and admins) everyone's, newest first.
+   * Only members' keys: removing someone deletes theirs, and a key whose owner left doesn't work.
+   */
   async list(actor: Actor, workspaceId: string, scope: ApiKeyScope = 'mine'): Promise<ApiKeyDto[]> {
-    const { role } = await this.access.membership(actor, workspaceId);
+    const { workspace, role } = await this.access.membership(actor, workspaceId);
     let keys: ApiKey[];
     if (scope === 'all') {
       if (role === 'member') throw forbidden("Only owners and admins can see everyone's API keys.");
@@ -58,13 +64,16 @@ export class ApiKeysService {
       keys = await this.keys
         .createQueryBuilder('k')
         .leftJoinAndSelect('k.user', 'u')
-        .where('k.metadata LIKE :pattern', { pattern: `%${workspaceId}%` })
+        .where('k.metadata ILIKE :pattern', { pattern: `%${workspace.id}%` })
+        .andWhere(`EXISTS (SELECT 1 FROM "workspace_members" m WHERE m."workspace_id" = :workspaceId AND m."user_id" = "k"."reference_id")`, {
+          workspaceId: workspace.id,
+        })
         .orderBy('k.createdAt', 'DESC')
         .getMany();
     } else {
       keys = await this.keys.find({ where: { referenceId: actor.userId }, relations: { user: true }, order: { createdAt: 'DESC' } });
     }
-    return keys.filter((key) => keyWorkspaceId(key.metadata) === workspaceId).map(toDto);
+    return keys.filter((key) => sameWorkspace(keyWorkspaceId(key.metadata), workspace.id)).map(toDto);
   }
 
   async create(actor: Actor, workspaceId: string, name: string): Promise<CreatedApiKeyDto> {
@@ -83,12 +92,12 @@ export class ApiKeysService {
 
   /** Deletes one of the caller's keys, or for owners and admins anyone's key in the workspace. */
   async remove(actor: Actor, workspaceId: string, keyId: string): Promise<void> {
-    const { role } = await this.access.membership(actor, workspaceId);
+    const { workspace, role } = await this.access.membership(actor, workspaceId);
     if (actor.apiKey) throw forbidden('API keys can only be deleted by a signed-in person.');
     const key = isUuid(keyId) ? await this.keys.findOneBy({ id: keyId }) : null;
     // Members don't learn whether someone else's key exists.
     const allowed = key?.referenceId === actor.userId || role !== 'member';
-    if (!key || !allowed || keyWorkspaceId(key.metadata) !== workspaceId) throw notFound('API key not found.');
+    if (!key || !allowed || !sameWorkspace(keyWorkspaceId(key.metadata), workspace.id)) throw notFound('API key not found.');
     await this.keys.delete({ id: key.id });
   }
 }

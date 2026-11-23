@@ -205,6 +205,29 @@ describe("run events reducer", () => {
     });
   });
 
+  it("stays stopped when the stop ends the run with run.failed, as the API keeps it", () => {
+    const aborted = { error: "Claude Code stopped: the run was aborted.", changedFiles: ["/General/plan.md"], usage: { inputTokens: 900, outputTokens: 100, costCents: 1 } };
+    // Someone stopped it (`run.stopped`), then the harness's abort ends the run.
+    const stopped = replay(["run.started", { run: run() }], ["run.stopped", { by: priya }], ["run.failed", aborted]);
+    expect(stopped).toMatchObject({ status: "stopped", ended: true, stoppedBy: priya, changedFiles: ["/General/plan.md"] });
+    expect(runEndParts(stopped)).toMatchObject({ error: null, stopped: true, changedFiles: ["/General/plan.md"] });
+    expect(isRunActive(stopped)).toBe(false);
+
+    // Stop pressed here, and the run ends before `run.stopped` arrives.
+    const pressed: RunState = { ...replay(["run.started", { run: run() }]), stopping: true };
+    expect(applyRunEvent(pressed, parseRunEvent("run.failed", { seq: 2, ...aborted })!).status).toBe("stopped");
+
+    // A run the API already shows stopped (loaded, then streamed from there).
+    const loaded = withRun(emptyRunState("run-1"), run({ status: "stopped" }));
+    expect(applyRunEvents(loaded, events(["run.failed", aborted])).status).toBe("stopped");
+    expect(applyRunEvents(loaded, events(["run.finished", { status: "finished", summary: null, usage: null, changedFiles: [], conflicts: [] }])).status).toBe(
+      "stopped",
+    );
+
+    // Nobody stopped it: it failed.
+    expect(replay(["run.started", { run: run() }], ["run.failed", aborted]).status).toBe("failed");
+  });
+
   it("fails with the worker's reason", () => {
     const state = replay(
       ["run.started", { run: run() }],

@@ -59,6 +59,31 @@ export interface RunSandbox {
   kind: SandboxKind;
 }
 
+/** One file a run changed, as counted once the run ended (`Run.fileChanges`). */
+export interface RunFileChange {
+  /** The workspace path the run changed. */
+  path: string;
+  nodeId: string;
+  /** The run's last version of the file. */
+  version: number;
+  /** The version before the run's first save of it; 0 when the run created the file. */
+  baseVersion: number;
+  /** Lines added and removed from `baseVersion` to `version`; null when the file isn't text or is too large to compare. */
+  added: number | null;
+  removed: number | null;
+}
+
+/** What a run changed, file by file, with line counts: the Inbox's review rows. */
+export interface RunFileChanges {
+  files: RunFileChange[];
+  /** Changed paths that could not be counted: moved or deleted since, or never saved by the run. */
+  missing: string[];
+  /** Lines added and removed across the files that could be compared. */
+  added: number;
+  removed: number;
+  countedAt: string;
+}
+
 /** A person, as shown next to a run or an approval. */
 export interface PersonRef {
   userId: string;

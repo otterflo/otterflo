@@ -85,9 +85,20 @@ function rank(status: RunStatus | null): number {
   return 2;
 }
 
-/** The status further along: what a run's events say, or what the API has stored, if that is later. */
+/**
+ * The status further along: what a run's events say, or what the API has stored, if that is
+ * later. Between two end states, stopped wins: the API keeps a stopped run stopped whatever its
+ * last event says (contracts/agent-runs.md, "Events").
+ */
 export function furthestStatus(live: RunStatus | null | undefined, stored: RunStatus): RunStatus {
-  return live && rank(live) >= rank(stored) ? live : stored;
+  if (!live || rank(live) < rank(stored)) return stored;
+  if (rank(live) > rank(stored)) return live;
+  return rank(live) === 2 && (live === "stopped" || stored === "stopped") ? "stopped" : live;
+}
+
+/** How a run ended: as its last event says, unless someone stopped it first, which it stays. */
+function endStatus(view: RunView, said: "finished" | "failed" | "stopped"): RunStatus {
+  return view.status === "stopped" ? "stopped" : said;
 }
 
 const CANCELED = { status: "canceled", decision: null } as const;
@@ -170,11 +181,10 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       };
     }
     case "run.finished": {
-      // The run's last word: the API records the status it carries.
-      const status = text(data.status) === "stopped" ? "stopped" : "finished";
+      // After run.stopped the API keeps the run stopped, even when the agent finished as the stop came.
       return {
         ...next,
-        status,
+        status: endStatus(next, text(data.status) === "stopped" ? "stopped" : "finished"),
         ended: true,
         summary: text(data.summary),
         usage: (data.usage as Run["usage"] | undefined) ?? next.usage,
@@ -184,9 +194,10 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       };
     }
     case "run.failed":
+      // A stop that aborts a coding agent can end its run with run.failed: it stays stopped, with the error.
       return {
         ...next,
-        status: "failed",
+        status: endStatus(next, "failed"),
         ended: true,
         error: text(data.error),
         usage: (data.usage as Run["usage"] | undefined) ?? next.usage,

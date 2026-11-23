@@ -1,13 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
 import type { TaskAssignee } from "@otterflo/ui/lib/tasks";
 import { agentDisplayName } from "@/lib/agents";
 import { elapsed, firstName, plural } from "./format";
-import { activityQuery } from "./queries";
 import type { ActivityItem, Run, TaskSummary } from "./types";
 
 /*
  * How a task reads on cards and rows: its assignee, the orange strip of a running agent and the
- * indigo strip of a task waiting for review.
+ * indigo strip of a task waiting for review. Everything comes from the task list itself
+ * (`running`, `lastRun`), so a board makes one request however many cards it shows.
  */
 
 /** The assignee, with agents named as the picker names them. */
@@ -44,15 +43,14 @@ export function latestRun(items: readonly ActivityItem[] | undefined): Run | nul
   return null;
 }
 
-/** "3 files", from the newest run of a task in review. Loads the activity only when asked. */
-export function useChangedFilesLabel(workspaceId: string, task: Pick<TaskSummary, "id" | "status" | "running">): string | undefined {
-  const enabled = Boolean(task.id) && inReview(task);
-  const { data } = useQuery({
-    ...activityQuery(workspaceId, task.id ?? ""),
-    enabled,
-    staleTime: 60_000,
-    select: latestRun,
-  });
-  if (!enabled || !data || data.status !== "finished") return undefined;
-  return data.changedFiles.length > 0 ? plural(data.changedFiles.length, "file", "files") : undefined;
+/** "3 files": what the newest run changed, on a task waiting for review after it finished. */
+export function changedFilesLabel(task: Pick<TaskSummary, "status" | "running" | "lastRun">): string | undefined {
+  const run = task.lastRun;
+  if (!inReview(task) || run?.status !== "finished" || run.changedFiles <= 0) return undefined;
+  return plural(run.changedFiles, "file", "files");
+}
+
+/** The agent on the task waits for a person to answer an approval: a still dot, not the spinner. */
+export function runWaiting(task: Pick<TaskSummary, "running" | "lastRun">): boolean {
+  return Boolean(task.running) && task.lastRun?.status === "waiting_approval";
 }

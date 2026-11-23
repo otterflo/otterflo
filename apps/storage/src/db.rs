@@ -625,19 +625,21 @@ pub async fn rename_node(
     Ok(row)
 }
 
-/// Puts a node and every live node under it in another share root, as part of change `seq`.
+/// Puts a node and every node under it, deleted ones included, in another share root, as part
+/// of change `seq`.
 pub async fn set_subtree_root(
     conn: &mut PgConnection,
     id: Uuid,
     root_id: Uuid,
     seq: i64,
 ) -> sqlx::Result<u64> {
-    // UNION, not UNION ALL: a node seen twice (a damaged tree) ends the walk.
+    // Deleted nodes in it move too: who may see a deleted file's history follows the folder it
+    // was in. UNION, not UNION ALL: a node seen twice (a damaged tree) ends the walk.
     let done = sqlx::query(
         "WITH RECURSIVE sub AS ( \
-             SELECT id FROM storage.nodes WHERE id = $1 AND deleted_at IS NULL \
+             SELECT id FROM storage.nodes WHERE id = $1 \
              UNION \
-             SELECT n.id FROM storage.nodes n JOIN sub ON n.parent_id = sub.id WHERE n.deleted_at IS NULL \
+             SELECT n.id FROM storage.nodes n JOIN sub ON n.parent_id = sub.id \
          ) \
          UPDATE storage.nodes SET root_id = $2, change_seq = $3 WHERE id IN (SELECT id FROM sub)",
     )
@@ -930,6 +932,29 @@ pub async fn claim_chunk(
     Ok(())
 }
 
+/// Restarts the clock of a chunk no version uses yet ([`doom_unused_chunks`]): uploading the
+/// same bytes again counts as a new upload. The chunk's size, if the workspace has it; `None`
+/// if it doesn't, or the sweeper deleted it while this waited for its row.
+pub async fn touch_chunk(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    hash: &Hash,
+) -> sqlx::Result<Option<u64>> {
+    let size: Option<i32> = sqlx::query_scalar(
+        "WITH touched AS ( \
+             UPDATE storage.chunks SET created_at = now() \
+             WHERE workspace_id = $1 AND hash = $2 AND NOT committed RETURNING size) \
+         SELECT size FROM touched \
+         UNION ALL \
+         SELECT size FROM storage.chunks WHERE workspace_id = $1 AND hash = $2 AND committed",
+    )
+    .bind(workspace_id)
+    .bind(hash.as_bytes().as_slice())
+    .fetch_optional(conn)
+    .await?;
+    Ok(size.map(|s| s as u64))
+}
+
 /// The chunk's size if the workspace has it, and whether it is being deleted (its row is gone
 /// and its object may still be in the bucket).
 pub async fn chunk_status(
@@ -1094,8 +1119,8 @@ pub async fn chunk_in_roots(
 // Change journal
 // ---------------------------------------------------------------------------------------------
 
-/// Appends the event to the journal, queues it for Redis (when `relay`), and notifies every
-/// instance. Must run in the transaction that made the change.
+/// Appends the event to the journal and queues it for Redis (when `relay`). Must run in the
+/// transaction that made the change; [`notify`] announces it once that has committed.
 pub async fn record_change(
     conn: &mut PgConnection,
     event: &Event,
@@ -1129,9 +1154,16 @@ pub async fn record_change(
             .execute(&mut *conn)
             .await?;
     }
+    Ok(())
+}
+
+/// Tells every instance about a committed change (`NOTIFY otterflo_changes`, with
+/// [`notify_payload`]). Sent once the change has committed, outside its transaction: a NOTIFY
+/// inside one takes, at commit, a lock every committing transaction in the database shares.
+pub async fn notify(conn: &mut PgConnection, payload: &str) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_notify($1, $2)")
         .bind(NOTIFY_CHANNEL)
-        .bind(notify_payload(event))
+        .bind(payload)
         .execute(conn)
         .await?;
     Ok(())

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -27,15 +27,16 @@ import type { ChatPanelProps } from "@/shell/slots";
 import { agentDisplayName } from "@/lib/agents";
 import { FileIcon } from "@/features/files/file-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
-import { chatCreatorFromError, chatQuery, messagesQuery } from "./api";
+import { chatCreatorFromError, chatHistory, chatMembersQuery, chatQuery, messagePagesQuery } from "./api";
 import { canAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
 import { ChatMarkdown } from "./chat-markdown";
+import { HiddenLine } from "./hidden-line";
 import { Composer, type ComposerSubmit } from "./composer";
 import { firstName } from "./format";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
-import { isRunActive, pendingApprovalFor } from "./run-state";
+import { canStopRun, isRunActive, pendingApprovalFor, whoCanStop } from "./run-state";
 import { RunView } from "./run-view";
 import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, type SendInput } from "./send";
 import { ShareDialog } from "./share-dialog";
@@ -66,7 +67,7 @@ export function ChatPanel({
   /** Beside the files (the workbench's column) or on the Chats page, wider and with a page scope. */
   where?: "files" | "chats";
 }) {
-  const { me } = useActiveWorkspace();
+  const { me, workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
   const store = useRunsStore();
   const tree = useTreeState();
@@ -74,7 +75,7 @@ export function ChatPanel({
   const queue = messageQueue(workspaceId);
 
   const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId), retry: false });
-  const messages = useQuery({ ...messagesQuery(chatId ?? ""), enabled: Boolean(chatId) && !chat.isError, retry: false });
+  const messages = useInfiniteQuery({ ...messagePagesQuery(chatId ?? ""), enabled: Boolean(chatId) && !chat.isError, retry: false });
   // Shared with the settings screens (the same queries); coding agents come and go as workers
   // report their images, so a minute's staleness is fine.
   const settings = useQuery({ ...agentSettingsQuery(workspaceId), staleTime: 60_000 });
@@ -97,10 +98,14 @@ export function ChatPanel({
   const model = (agent && models.find((choice) => choice.key === modelMemory[agent.id])) || models[0] || null;
 
   // The newest run: Stop, the approval keys and the queue follow it.
-  const history = useMemo(() => messages.data ?? [], [messages.data]);
+  const history = useMemo(() => chatHistory(messages.data), [messages.data]);
   const latest = chatRunId(history, chat.data);
   const run = useRun(latest, { follow: true });
   const running = isRunActive(run);
+  // Members a chat is shared with see someone else's run but can't stop it (403): Stop is off,
+  // and says who can stop it, the chat's creator among them.
+  const stoppable = canStopRun(run, { viewerId: me.user.id, chatAccess: chat.data?.access, role: workspace.role });
+  const chatMembers = useQuery({ ...chatMembersQuery(chatId ?? ""), enabled: Boolean(chatId) && !stoppable, retry: false });
   const myApproval = pendingApprovalFor(run, me.user.id);
   const [denyingId, setDenyingId] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -175,6 +180,7 @@ export function ChatPanel({
 
   // ⌘↵, ⌥⌘↵ and ⌘⌫ reach the waiting card from anywhere in the chat, such as the composer.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // A card hidden from the person takes Deny (⌘⌫) only: `canAllow` keeps Allow off.
     if (!myApproval || run.deciding[myApproval.id]) return;
     const target = event.target as HTMLElement;
     const decision = approvalKeyDecision(event.nativeEvent, {
@@ -232,7 +238,7 @@ export function ChatPanel({
                   return (
                     <article key={item.key} className="flex flex-col gap-2.5">
                       <span className="text-sm font-semibold">{item.message.author.agent?.name ?? "Agent"}</span>
-                      <ChatMarkdown text={item.message.content} />
+                      {item.message.hidden ? <HiddenLine sources={item.message.sources} /> : <ChatMarkdown text={item.message.content} />}
                     </article>
                   );
                 }
@@ -280,6 +286,7 @@ export function ChatPanel({
                 running={running}
                 stopping={run.stopping}
                 onStop={stop}
+                stopDisabledReason={stoppable ? null : whoCanStop(run.run?.startedBy.name, chatMembers.data?.creator.name)}
                 onSend={send}
                 disabled={readOnly}
                 disabledReason="You can read this chat, not reply"

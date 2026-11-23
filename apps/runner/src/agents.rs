@@ -12,16 +12,20 @@ use crate::sandbox::SandboxFile;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-pub const OPENCODE_VERSION: &str = "2.3.2";
-pub const CLAUDE_CODE_VERSION: &str = "0.109.1";
-pub const CODEX_VERSION: &str = "2.9.0";
+// From packages/sandbox, where the sandbox images' versions are set (build.rs).
+pub const OPENCODE_VERSION: &str = env!("OTTERFLO_OPENCODE_VERSION");
+pub const CLAUDE_CODE_VERSION: &str = env!("OTTERFLO_CLAUDE_CODE_VERSION");
+pub const CODEX_VERSION: &str = env!("OTTERFLO_CODEX_VERSION");
 
 /// How long an agent waits for one MCP tool call: longer than the MCP server holds a call for
 /// an approval, so the agent hears the server's answer.
 pub const MCP_TOOL_TIMEOUT_MS: u64 = 10 * 60_000;
 
-pub const OPENCODE_CONFIG_PATH: &str = "/etc/otterflo/opencode.json";
-pub const OPENCODE_INSTRUCTIONS_PATH: &str = "/etc/otterflo/instructions.md";
+// In a folder of their own under the config folder: the sandbox images keep OpenCode's own
+// config folder (OPENCODE_CONFIG_DIR, root's) at /etc/otterflo/opencode, so this one can be a
+// volume without hiding it. The rules keep the agent out of all of /etc/otterflo.
+pub const OPENCODE_CONFIG_PATH: &str = "/etc/otterflo/run/opencode.json";
+pub const OPENCODE_INSTRUCTIONS_PATH: &str = "/etc/otterflo/run/instructions.md";
 pub const CLAUDE_MANAGED_SETTINGS_PATH: &str = "/etc/claude-code/managed-settings.json";
 /// OpenCode's provider id for an `openai-compatible` model from the workspace's settings.
 pub const COMPATIBLE_PROVIDER_ID: &str = "workspace";
@@ -517,6 +521,7 @@ pub(crate) mod tests {
             storage_url: "x".into(),
             folder: "/Marketing/Spring launch".into(),
             tokens: crate::storage::testing::tokens(&["t"]),
+            retry: crate::workspace::DEFAULT_RETRY,
         });
         let text = instructions(&with_files);
         assert!(
@@ -640,5 +645,37 @@ pub(crate) mod tests {
         // Its calls fit the proxy's allowlist: no experimental betas, no tool search.
         assert_eq!(env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"], "1");
         assert_eq!(env["ENABLE_TOOL_SEARCH"], "false");
+    }
+
+    #[test]
+    fn uses_the_agent_versions_packages_sandbox_sets() {
+        let sandbox = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/sandbox/src");
+        let read = |file: &str| std::fs::read_to_string(format!("{sandbox}/{file}")).unwrap();
+        let versions = read("opencode/version.ts");
+        let agents = read("agents/acp-agents.ts");
+        for (source, line) in [
+            (
+                &versions,
+                format!("export const OPENCODE_VERSION = '{OPENCODE_VERSION}';"),
+            ),
+            (
+                &agents,
+                format!("export const CLAUDE_CODE_VERSION = '{CLAUDE_CODE_VERSION}';"),
+            ),
+            (
+                &agents,
+                format!("export const CODEX_VERSION = '{CODEX_VERSION}';"),
+            ),
+        ] {
+            assert!(source.lines().any(|l| l.trim() == line), "{line}");
+        }
+        assert_eq!(
+            opencode().image,
+            format!("otterflo-sandbox:opencode-{OPENCODE_VERSION}")
+        );
+        assert_eq!(
+            claude_code().image,
+            format!("otterflo-sandbox:claude-code-{CLAUDE_CODE_VERSION}")
+        );
     }
 }

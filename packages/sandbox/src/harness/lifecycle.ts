@@ -65,6 +65,8 @@ export interface AgentOutcome {
   status: HarnessResult['status'];
   summary: string;
   usage: HarnessUsage;
+  /** What the run's summary says after the agent's words (`HarnessResult.notes`). */
+  notes?: string[];
 }
 
 const EMPTY: HarnessUsage = { inputTokens: 0, outputTokens: 0, costCents: 0 };
@@ -176,7 +178,7 @@ export async function runInSandbox(
         if (isPositive(maxCents) && usage.costCents >= maxCents) stopFor('cost');
       },
     });
-    result = { status: outcome.status, summary: outcome.summary, usage: outcome.usage, changedFiles: [] };
+    result = { status: outcome.status, summary: outcome.summary, usage: outcome.usage, changedFiles: [], ...(outcome.notes?.length ? { notes: outcome.notes } : {}) };
   } catch (error) {
     if (error instanceof StoppedError || reason) {
       result = { status: 'stopped', summary: stoppedSummary(reason ?? 'signal', run.budget), usage: EMPTY, changedFiles: [] };
@@ -220,9 +222,14 @@ export async function runInSandbox(
   } finally {
     if (keep && sandbox) {
       const kept = sandbox;
+      const keptMs = options.keepFailedMs ?? KEEP_FAILED_SANDBOX_MS;
+      // Marked, so a worker that starts again meanwhile leaves it alone until then.
+      await kept.keep?.(new Date(Date.now() + keptMs)).catch((error: unknown) =>
+        options.log('Could not mark the sandbox as kept; a worker that starts again removes it', { error: errorMessage(error), sandbox: kept.id }),
+      );
       const timer = setTimeout(() => {
         void kept.stop().catch((error: unknown) => options.log('Could not remove a kept sandbox', { error: errorMessage(error), sandbox: kept.id }));
-      }, options.keepFailedMs ?? KEEP_FAILED_SANDBOX_MS);
+      }, keptMs);
       timer.unref?.();
     } else {
       await sandbox?.stop().catch((error: unknown) => options.log('Could not remove the sandbox', { error: errorMessage(error) }));

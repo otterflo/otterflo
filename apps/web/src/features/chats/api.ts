@@ -1,9 +1,9 @@
-import { queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
 import type { Chat, Member, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
-import type { Approval, ApprovalDecision, Run } from "./run-types";
+import { parseApproval, parseApprovals, type Approval, type ApprovalDecision, type ApprovalStatus, type Run } from "./run-types";
 
 /*
  * The chat and run endpoints the chat screens use (contracts/product-api.md, "Chats", and
@@ -15,10 +15,10 @@ const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspa
 const chat = (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}`;
 const run = (runId: string) => `/v1/runs/${encodeURIComponent(runId)}`;
 
-/*
- * Chat sharing, from contracts/chat-sharing.md (agreed, not built yet). Everything here is read
- * as optional: a server without it answers 404 and the share dialog keeps Share off.
- */
+/** Messages come a page at a time, the newest first (contracts/product-api.md, "Chats"). */
+export const MESSAGE_PAGE = 200;
+
+/** Chat sharing (contracts/chat-sharing.md): members, their access, and the share check. */
 
 export type ChatAccess = "reply" | "view";
 
@@ -30,7 +30,8 @@ export interface ChatPerson {
 
 export interface ChatMember extends ChatPerson {
   access: ChatAccess;
-  addedBy: { userId: string; name: string };
+  /** Null once the person who added them is deleted. */
+  addedBy: { userId: string; name: string } | null;
   addedAt: string;
 }
 
@@ -57,7 +58,14 @@ export const chatsApi = {
   createChat: (workspaceId: string, title?: string) =>
     api.request<Chat>("POST", `${ws(workspaceId)}/chats`, title ? { title } : {}),
   getChat: (chatId: string) => api.request<Chat>("GET", chat(chatId)),
-  listMessages: (chatId: string) => api.request<Message[]>("GET", `${chat(chatId)}/messages`),
+  /** The creator's alone (`403` for members). Null clears the title; the chat keeps its place. */
+  renameChat: (chatId: string, title: string | null) => api.request<Chat>("PATCH", chat(chatId), { title }),
+  /** A page of messages, oldest first: the newest `limit`, or with `before` the ones before that message. */
+  listMessages: (chatId: string, page: { before?: string | null; limit?: number } = {}) => {
+    const params = new URLSearchParams({ limit: String(page.limit ?? MESSAGE_PAGE) });
+    if (page.before) params.set("before", page.before);
+    return api.request<Message[]>("GET", `${chat(chatId)}/messages?${params}`);
+  },
   postMessage: (chatId: string, input: PostMessageInput) => api.request<Message>("POST", `${chat(chatId)}/messages`, input),
 
   getRun: (runId: string) => api.request<Run>("GET", run(runId)),
@@ -71,13 +79,30 @@ export const chatsApi = {
     return api.request<Run[]>("GET", `${ws(workspaceId)}/runs${search ? `?${search}` : ""}`);
   },
 
-  listApprovals: (workspaceId: string, status: "pending" | "all" = "pending") =>
-    api.request<Approval[]>("GET", `${ws(workspaceId)}/approvals?status=${status}`),
-  decideApproval: (approvalId: string, decision: ApprovalDecision, message?: string) =>
-    api.request<Approval>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, {
+  /**
+   * The caller's approvals, newest answered first: pending (the default), all, or the statuses
+   * given (`["allowed", "denied", "expired"]` for what they handled), answered or asked at or
+   * after `since`. Read as `parseApproval` reads them: a cut input is marked, a hidden card kept.
+   */
+  listApprovals: async (
+    workspaceId: string,
+    status: "pending" | "all" | readonly ApprovalStatus[] = "pending",
+    options: { since?: string; limit?: number } = {},
+  ): Promise<Approval[]> => {
+    const params = new URLSearchParams({ status: typeof status === "string" ? status : status.join(",") });
+    if (options.since) params.set("since", options.since);
+    if (options.limit) params.set("limit", String(options.limit));
+    return parseApprovals(await api.request<unknown>("GET", `${ws(workspaceId)}/approvals?${params}`));
+  },
+  decideApproval: async (approvalId: string, decision: ApprovalDecision, message?: string): Promise<Approval> => {
+    const answer = await api.request<unknown>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, {
       decision,
       ...(message?.trim() ? { message: message.trim() } : {}),
-    }),
+    });
+    const parsed = parseApproval(answer);
+    if (!parsed) throw new Error("The answer was saved, but it came back in a form this page can't read. Reload to see it.");
+    return parsed;
+  },
 
   listMembers: (workspaceId: string) => api.request<Member[]>("GET", `${ws(workspaceId)}/members`),
 
@@ -100,8 +125,13 @@ export const chatsApi = {
 
 export const chatKeys = {
   activeRuns: (workspaceId: string, scope: "all" | "me") => ["workspaces", workspaceId, "runs", "active", scope] as const,
-  approvals: (workspaceId: string, status: "pending" | "all") => ["workspaces", workspaceId, "approvals", status] as const,
+  /** Every approvals list of the workspace, pending ones included: refresh them all after an answer. */
+  allApprovals: (workspaceId: string) => ["workspaces", workspaceId, "approvals"] as const,
+  approvals: (workspaceId: string, status: string, since?: string) =>
+    ["workspaces", workspaceId, "approvals", status, ...(since ? [since] : [])] as const,
   chatMembers: (chatId: string) => ["chats", chatId, "members"] as const,
+  /** Under the messages key, so refreshing the messages refreshes every page. */
+  messagePages: (chatId: string) => [...queryKeys.messages(chatId), "pages"] as const,
 };
 
 export const chatsListQuery = (workspaceId: string) =>
@@ -110,8 +140,62 @@ export const chatsListQuery = (workspaceId: string) =>
 export const chatQuery = (chatId: string) =>
   queryOptions({ queryKey: queryKeys.chat(chatId), queryFn: () => chatsApi.getChat(chatId) });
 
-export const messagesQuery = (chatId: string) =>
-  queryOptions({ queryKey: queryKeys.messages(chatId), queryFn: () => chatsApi.listMessages(chatId) });
+/** The `before` for the page older than this one; undefined when this one reached the start. */
+export function earlierPage(page: readonly Message[]): string | undefined {
+  return page.length >= MESSAGE_PAGE ? page[0]?.id : undefined;
+}
+
+/**
+ * A chat's messages, a page at a time: the newest page first, then older ones on "Load earlier"
+ * (`fetchNextPage`). A refresh reads every loaded page again from the newest, so messages that
+ * moved out of the newest page as new ones came in aren't lost between pages.
+ */
+export const messagePagesQuery = (chatId: string) =>
+  infiniteQueryOptions({
+    queryKey: chatKeys.messagePages(chatId),
+    queryFn: ({ pageParam }) => chatsApi.listMessages(chatId, { before: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: earlierPage,
+  });
+
+/** The messages loaded so far, oldest first, each once. */
+export function chatHistory(data: Pick<InfiniteData<Message[]>, "pages"> | undefined): Message[] {
+  if (!data) return [];
+  const seen = new Set<string>();
+  const history: Message[] = [];
+  for (let index = data.pages.length - 1; index >= 0; index--) {
+    for (const message of data.pages[index] ?? []) {
+      if (seen.has(message.id)) continue;
+      seen.add(message.id);
+      history.push(message);
+    }
+  }
+  return history;
+}
+
+/** Changes the newest page, where a new message lands; older pages stay as they are. */
+export function updateNewestMessages(queryClient: QueryClient, chatId: string, update: (messages: Message[] | undefined) => Message[]): void {
+  queryClient.setQueryData<InfiniteData<Message[], string | null>>(chatKeys.messagePages(chatId), (data) =>
+    data ? { ...data, pages: [update(data.pages[0]), ...data.pages.slice(1)] } : { pages: [update(undefined)], pageParams: [null] },
+  );
+}
+
+/**
+ * A renamed chat in the caches: the chat itself and its row in the list, which keeps its place
+ * (renaming doesn't move `updatedAt`).
+ */
+export function applyRenamedChat(queryClient: QueryClient, workspaceId: string, renamed: Chat): void {
+  queryClient.setQueryData<Chat>(queryKeys.chat(renamed.id), (current) => (current ? { ...current, ...renamed } : renamed));
+  queryClient.setQueryData<Chat[]>(queryKeys.chats(workspaceId), (chats) =>
+    chats?.map((item) => (item.id === renamed.id ? { ...item, title: renamed.title } : item)),
+  );
+}
+
+/** A title as the API takes it: 1 to 200 characters, or null to clear it. */
+export function chatTitleInput(title: string): string | null {
+  const trimmed = title.replace(/\s+/g, " ").trim();
+  return trimmed ? trimmed.slice(0, 200) : null;
+}
 
 export const membersQuery = (workspaceId: string) =>
   queryOptions({ queryKey: queryKeys.members(workspaceId), queryFn: () => chatsApi.listMembers(workspaceId), staleTime: 60_000 });

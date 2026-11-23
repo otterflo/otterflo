@@ -2,7 +2,7 @@
 //! `/internal`.
 
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::FromRequestParts;
@@ -308,15 +308,16 @@ struct KeySet {
 
 /// Checks access tokens and move tickets against the product API's public keys.
 ///
-/// The key set is fetched on first use (the service starts without the API running), cached,
-/// and fetched again once it is older than [`KEYS_MAX_AGE`], or when a token names an unknown
-/// `kid` (at most once every 30 seconds). While a fetch fails, the keys already fetched stay in
-/// use.
+/// The key set is fetched on first use (the service starts without the API running) and
+/// cached. Once it is older than [`KEYS_MAX_AGE`] it is fetched again in the background while
+/// requests go on using it, so a slow API never holds requests up. A token naming an unknown
+/// `kid` waits for one fetch (at most once every 30 seconds). While fetches fail, the keys
+/// already fetched stay in use.
 pub struct TokenVerifier {
     source: KeySource,
-    keys: RwLock<KeySet>,
+    keys: Arc<RwLock<KeySet>>,
     max_age: Duration,
-    fetch: tokio::sync::Mutex<FetchState>,
+    fetch: Arc<tokio::sync::Mutex<FetchState>>,
     validation: Validation,
     /// Like `validation`, with the tickets' audience.
     ticket_validation: Validation,
@@ -383,12 +384,12 @@ impl TokenVerifier {
         };
         Self {
             source,
-            keys: RwLock::new(KeySet {
+            keys: Arc::new(RwLock::new(KeySet {
                 keys,
                 fetched_at: None,
-            }),
+            })),
             max_age: KEYS_MAX_AGE,
-            fetch: tokio::sync::Mutex::new(FetchState::default()),
+            fetch: Arc::new(tokio::sync::Mutex::new(FetchState::default())),
             validation: validation(audience),
             ticket_validation: validation(&ticket_audience(audience)),
         }
@@ -482,48 +483,84 @@ impl TokenVerifier {
     }
 
     async fn key(&self, kid: &str) -> Result<DecodingKey, TokenError> {
-        if let (Some(key), true) = self.cached(kid) {
+        let (cached, fresh) = self.cached(kid);
+        if let Some(key) = cached {
+            if !fresh {
+                self.refresh_in_background();
+            }
             return Ok(key);
         }
         let KeySource::Remote { url, http } = &self.source else {
             return Err(TokenError::UnknownKey);
         };
-        // One fetch at a time; requests waiting here see its result.
+        // An unknown key: one fetch at a time; requests waiting here see its result.
         let mut state = self.fetch.lock().await;
-        let (cached, fresh) = self.cached(kid);
-        if let (Some(key), true) = (&cached, fresh) {
-            return Ok(key.clone());
+        if let (Some(key), _) = self.cached(kid) {
+            return Ok(key);
         }
-        // A fresh set without the key, or a fetch that just failed: don't fetch again yet.
         if let Some(at) = state.last_attempt
             && at.elapsed() < REFETCH_INTERVAL
-            && (fresh || state.last_failed)
         {
-            return cached.ok_or(if state.last_failed {
+            return Err(if state.last_failed {
                 TokenError::KeysUnavailable
             } else {
                 TokenError::UnknownKey
             });
         }
         state.last_attempt = Some(Instant::now());
-        match fetch_jwks(http, url).await {
-            Ok(keys) => {
-                tracing::info!(keys = keys.len(), "fetched the token signing keys");
-                state.last_failed = false;
-                if let Ok(mut set) = self.keys.write() {
-                    *set = KeySet {
-                        keys,
-                        fetched_at: Some(Instant::now()),
-                    };
-                }
-                self.cached(kid).0.ok_or(TokenError::UnknownKey)
+        state.last_failed = !store_fetched(&self.keys, fetch_jwks(http, url).await, url);
+        match self.cached(kid).0 {
+            Some(key) => Ok(key),
+            None if state.last_failed => Err(TokenError::KeysUnavailable),
+            None => Err(TokenError::UnknownKey),
+        }
+    }
+
+    /// Fetches the key set again without holding up the request that noticed it was old. Does
+    /// nothing while a fetch runs, or for a while after one failed.
+    fn refresh_in_background(&self) {
+        let KeySource::Remote { url, http } = &self.source else {
+            return;
+        };
+        let Ok(mut state) = self.fetch.clone().try_lock_owned() else {
+            return;
+        };
+        if state.last_failed
+            && state
+                .last_attempt
+                .is_some_and(|at| at.elapsed() < REFETCH_INTERVAL)
+        {
+            return;
+        }
+        state.last_attempt = Some(Instant::now());
+        let (url, http, keys) = (url.clone(), http.clone(), self.keys.clone());
+        tokio::spawn(async move {
+            state.last_failed = !store_fetched(&keys, fetch_jwks(&http, &url).await, &url);
+        });
+    }
+}
+
+/// Puts a fetched key set in the cache. `false` if the fetch failed: the keys fetched before
+/// stay in use.
+fn store_fetched(
+    cache: &RwLock<KeySet>,
+    fetched: anyhow::Result<HashMap<String, DecodingKey>>,
+    url: &str,
+) -> bool {
+    match fetched {
+        Ok(keys) => {
+            tracing::info!(keys = keys.len(), "fetched the token signing keys");
+            if let Ok(mut set) = cache.write() {
+                *set = KeySet {
+                    keys,
+                    fetched_at: Some(Instant::now()),
+                };
             }
-            Err(err) => {
-                tracing::warn!(error = %err, url, "could not fetch the token signing keys");
-                state.last_failed = true;
-                // The keys fetched before stay in use until a fetch works.
-                cached.ok_or(TokenError::KeysUnavailable)
-            }
+            true
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, url, "could not fetch the token signing keys");
+            false
         }
     }
 }

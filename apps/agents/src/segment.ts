@@ -4,7 +4,7 @@ import type { EventSink } from './events.js';
 import type { SegmentMode, Segment, StopReason } from './kinds/types.js';
 import { addStep, type StepUsage, sumUsage } from './models/cost.js';
 import { ratesFor } from './models/prices.js';
-import type { Decision, RunContext, Usage } from './protocol.js';
+import type { Decision, RunContext, StepStartedData, Usage } from './protocol.js';
 import { redactInput } from './otterflo/redact.js';
 import type { RunState } from './state.js';
 
@@ -18,6 +18,12 @@ export const MAX_HOLD_MS = 10 * 60_000;
 export const DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300;
 /** After this many of a run's approvals expired, its asks are refused at once, as the MCP server does. */
 export const MAX_EXPIRED_APPROVALS = 2;
+/**
+ * The most of one message the worker keeps and sends on, in UTF-16 code units. An agent's
+ * message can be streamed without end; the worker holds it in memory and saves it to the chat.
+ */
+export const MAX_MESSAGE_CHARS = 200_000;
+export const MESSAGE_CUT_NOTE = `[Otterflo cut this message here: it was longer than ${MAX_MESSAGE_CHARS.toLocaleString('en-US')} characters.]`;
 
 /** What a run's save-back did not do: the files someone else saved, the ones not saved and why, the deleted ones kept. */
 export interface SaveReport {
@@ -73,7 +79,10 @@ export class RunSegment implements Segment {
   private readonly skippedFiles = new Map<string, string>();
   private readonly deletedFiles = new Set<string>();
   private saveFailure: string | null = null;
+  private readonly summaryNotes: string[] = [];
   private message = '';
+  /** The message reached MAX_MESSAGE_CHARS: the rest of it is dropped. */
+  private messageCut = false;
   private lastText = '';
   private startedAt = Date.now();
   private pausedAt: number | null = null;
@@ -107,13 +116,28 @@ export class RunSegment implements Segment {
 
   // --- what agent kinds call -------------------------------------------------------------------
 
+  /**
+   * Streamed assistant text, kept for the message (up to MAX_MESSAGE_CHARS) and sent on. Past the
+   * limit it says once that the message was cut, and sends nothing more of it.
+   */
   text(delta: string): void {
-    if (!delta) return;
-    this.message += delta;
-    this.events.delta(delta);
+    if (!delta || this.messageCut) return;
+    const room = MAX_MESSAGE_CHARS - this.message.length;
+    if (delta.length <= room) {
+      this.message += delta;
+      this.events.delta(delta);
+      return;
+    }
+    // Cut between characters: never the first half of a surrogate pair at the end.
+    let kept = delta.slice(0, Math.max(0, room));
+    if (/[\uD800-\uDBFF]$/.test(kept)) kept = kept.slice(0, -1);
+    const note = `\n\n${MESSAGE_CUT_NOTE}`;
+    this.message += kept + note;
+    this.events.delta(kept + note);
+    this.messageCut = true;
   }
 
-  stepStarted(step: { stepId: string; tool: { name: string; server: string }; title: string }): void {
+  stepStarted(step: StepStartedData): void {
     void this.events.send('step.started', step);
   }
 
@@ -152,6 +176,10 @@ export class RunSegment implements Segment {
     for (const item of report.skipped ?? []) if (item.path.startsWith('/')) this.skippedFiles.set(item.path, item.reason);
     for (const path of report.deleted ?? []) if (path.startsWith('/')) this.deletedFiles.add(path);
     if (report.saveError) this.saveFailure = report.saveError;
+  }
+
+  noted(notes: string[]): void {
+    for (const note of notes) if (note.trim() && !this.summaryNotes.includes(note.trim())) this.summaryNotes.push(note.trim());
   }
 
   stopAtCostLimit(): void {
@@ -256,6 +284,7 @@ export class RunSegment implements Segment {
   async completeMessage(): Promise<void> {
     const text = this.message;
     this.message = '';
+    this.messageCut = false;
     if (!text.trim()) return;
     this.lastText = text.trim();
     await this.events.send('message.completed', { text });
@@ -285,6 +314,11 @@ export class RunSegment implements Segment {
   /** Workspace paths someone else saved during the run, so the agent's version was not saved. */
   conflicts(): string[] {
     return [...this.conflictPaths];
+  }
+
+  /** What the run's summary says after the agent's words (`noted`). */
+  notes(): string[] {
+    return [...this.summaryNotes];
   }
 
   /** What the run's save-back did not do, for its summary. */

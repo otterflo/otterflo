@@ -36,9 +36,10 @@ function GeneralForm() {
   const update = useUpdateWorkspace(workspace.id);
   const members = useQuery(settingsMembersQuery(workspace.id));
   const [leaving, setLeaving] = useState(false);
-  const [lastOwner, setLastOwner] = useState(false);
+  // The API's own words when it refused to let the last owner leave (409 last_owner).
+  const [refusal, setRefusal] = useState<string | null>(null);
   const owners = members.data?.filter((member) => member.role === "owner").length;
-  const onlyOwner = lastOwner || (workspace.role === "owner" && owners === 1);
+  const onlyOwner = refusal !== null || (workspace.role === "owner" && owners === 1);
 
   return (
     <SettingsPage title="General">
@@ -125,30 +126,49 @@ function GeneralForm() {
             </Button>
           </div>
         </SettingsCard>
-        {onlyOwner ? (
-          <p className="flex items-center gap-1.5 px-1 pt-1 text-xs text-muted-foreground">
-            <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" />
-            <span>
-              You're the only owner. Make someone else an owner on{" "}
-              <Link to="/settings/members" className="font-medium text-link hover:underline focus-visible:underline focus-visible:outline-none">
-                Members
-              </Link>{" "}
-              before you leave.
-            </span>
-          </p>
-        ) : null}
+        {onlyOwner ? <LastOwnerNote message={refusal} /> : null}
       </SettingsSection>
 
       <LeaveDialog
         open={leaving}
         onClose={() => setLeaving(false)}
-        onLastOwner={() => setLastOwner(true)}
+        onLastOwner={(message) => setRefusal(message)}
         workspaceId={workspace.id}
         workspaceName={workspace.name}
         userId={me.user.id}
         otherWorkspaceIds={me.workspaces.filter((item) => item.id !== workspace.id).map((item) => item.id)}
       />
     </SettingsPage>
+  );
+}
+
+const membersLink = "font-medium text-link hover:underline focus-visible:underline";
+
+/**
+ * Why the last owner can't leave, under the card. With `message` (the API's refusal), its words
+ * and a link to Members; without, the board's sentence.
+ */
+export function LastOwnerNote({ message }: { message?: string | null }) {
+  return (
+    <p className="flex items-center gap-1.5 px-1 pt-1 text-xs text-muted-foreground">
+      <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" />
+      {message ? (
+        <span>
+          {message}{" "}
+          <Link to="/settings/members" className={membersLink}>
+            Open Members
+          </Link>
+        </span>
+      ) : (
+        <span>
+          You're the only owner. Make someone else an owner on{" "}
+          <Link to="/settings/members" className={membersLink}>
+            Members
+          </Link>{" "}
+          before you leave.
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -167,7 +187,8 @@ function LeaveDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onLastOwner: () => void;
+  /** The API refused: this is the last owner. Its message, to show under the card. */
+  onLastOwner: (message: string) => void;
   workspaceId: string;
   workspaceName: string;
   userId: string;
@@ -183,7 +204,7 @@ function LeaveDialog({
       await leave.mutateAsync(userId);
     } catch (error) {
       onClose();
-      if (isApiError(error, "last_owner")) onLastOwner();
+      if (isApiError(error, "last_owner")) onLastOwner(error.message);
       else toast.error(`Couldn't leave ${workspaceName}`, { description: error instanceof Error ? error.message : undefined });
       return;
     }

@@ -134,7 +134,7 @@ function TaskListRow({
       {
         role: "listitem",
         className: cn(
-          "group/task-row flex h-[34px] shrink-0 items-center gap-2.5 border-b border-border px-3 text-left transition-colors outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent data-selected:bg-tint",
+          "group/task-row flex h-[34px] shrink-0 items-center gap-2.5 border-b border-border px-3 text-left transition-colors outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent data-selected:bg-tint data-selected:focus-visible:bg-tint-hover",
           className
         ),
         children: (

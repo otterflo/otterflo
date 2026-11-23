@@ -36,7 +36,9 @@ export class RunsController {
     summary: 'A run',
     description:
       "The person a run works for sees it. A task's runs are also seen by owners, admins and anyone who can reach the task's team. " +
-      "Chat runs stay with their person: owners and admins see that one exists, with its agent, status and cost (`contentHidden: true`), but not what it says.",
+      "A chat's runs are seen by everyone who reads the chat, with the parts that used a folder they can't open hidden (contracts/chat-sharing.md): " +
+      'the summary and error once the run used such a folder, and changed files in such folders. ' +
+      'Owners and admins who don\'t read the chat see that a run exists, with its agent, status and cost (`contentHidden: true`), but not what it says.',
   })
   @ApiOkResponse({ type: RunDto })
   @ApiNotFoundResponse({ type: ErrorResponse })
@@ -50,12 +52,13 @@ export class RunsController {
     description:
       'Every stored event after `since`, then new ones as they happen. Each has an `event:` name, an `id:` (its `seq`) ' +
       'and JSON `data:` with `seq`. The stream ends after `run.finished` or `run.failed`. Reconnect with ' +
-      '`?since=<last seq>` or the Last-Event-ID header. Events are listed in contracts/agent-runs.md.',
+      '`?since=<last seq>` or the Last-Event-ID header. Events are listed in contracts/agent-runs.md. ' +
+      "In a shared chat, parts that used a folder the reader can't open arrive hidden (contracts/chat-sharing.md, \"Hidden parts\").",
   })
   @ApiQuery({ name: 'since', required: false, type: Number, description: 'The last `seq` the client has. Default 0.' })
   @ApiProduces('text/event-stream')
   @ApiOkResponse({ description: 'A text/event-stream.' })
-  @ApiForbiddenResponse({ type: ErrorResponse, description: "An owner or admin asking for someone else's chat run: its events are its content." })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: "An owner or admin who doesn't read the run's chat: its events are its content." })
   @ApiNotFoundResponse({ type: ErrorResponse })
   async events(
     @CurrentActor() actor: Actor,
@@ -64,15 +67,18 @@ export class RunsController {
     @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
-    const { run } = await this.runs.findForActor(actor, runId, 'events');
+    const { run, sharedChat } = await this.runs.findForActor(actor, runId, 'events');
+    const from = parseSince(since ?? req.header('last-event-id'));
     await streamRunEvents({
       req,
       res,
       runId: run.id,
-      since: parseSince(since ?? req.header('last-event-id')),
+      since: from,
       load: (afterSeq) => this.runs.eventsAfter(run.id, afterSeq),
       isEnded: () => this.runs.hasEnded(run.id),
       hub: this.hub,
+      // A chat run's parts are hidden from each reader as their access says (contracts/chat-sharing.md).
+      transform: sharedChat ? await this.runs.eventsFor(run, actor.userId, from) : undefined,
     });
   }
 
@@ -81,11 +87,11 @@ export class RunsController {
   @ApiOperation({
     summary: 'Stop a run',
     description:
-      'The person the run works for can stop it, and owners and admins can stop any run in the workspace. Records who stopped it ' +
-      '(`run.stopped`); the run then ends with `run.finished`, status `stopped`.',
+      "The person the run works for can stop it, and owners and admins can stop any run in the workspace; so can a chat's creator, for its runs. " +
+      'Records who stopped it (`run.stopped`); the run then ends with `run.finished`, status `stopped`.',
   })
   @ApiAcceptedResponse()
-  @ApiForbiddenResponse({ type: ErrorResponse, description: "The caller can see the task's run but may not stop it." })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'The caller can see the run (a task run, or a run in a chat shared with them) but may not stop it.' })
   @ApiNotFoundResponse({ type: ErrorResponse })
   async stop(@CurrentActor() actor: Actor, @Param('runId') runId: string): Promise<void> {
     await this.runs.stop(actor, runId);

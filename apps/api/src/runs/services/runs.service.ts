@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, IsNull, LessThan, MoreThan, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -20,6 +20,9 @@ import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.j
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import { hiddenRoots, messageRoots, RunEventsView, runFor } from '../../sharing/lib/hidden-parts.js';
+import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
+import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
 import { RunEvent } from '../entities/run-event.entity.js';
 import { Run } from '../entities/run.entity.js';
@@ -28,6 +31,7 @@ import { REPLAY_PAGE } from '../lib/run-events.stream.js';
 import { type RunEndedListener, RunHooks } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
+import { settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
 import {
   ACTIVE_RUN_STATUSES,
@@ -52,11 +56,20 @@ const MODE_NAMES: Record<RunMode, string> = {
   full_access: 'Full access',
 };
 
-/** A run as one person may see it. `contentHidden`: an owner or admin looking at someone else's chat run. */
+/** A run as one person may see it. */
 export interface RunView {
   run: Run;
+  /** An owner or admin who doesn't read the run's chat: they see that the run exists, not what it says. */
   contentHidden: boolean;
+  /**
+   * A chat run read by its person or one of its chat's readers: its parts are hidden from them as
+   * their access says (contracts/chat-sharing.md, "Hidden parts").
+   */
+  sharedChat: boolean;
 }
+
+/** How often a long event stream reads its reader's access again, so access changes apply. */
+const READER_REFRESH_MS = 15_000;
 
 /** How long the MCP token of a run in a sandbox lives: the agent can't fetch a new one mid-run. */
 const SANDBOX_TOKEN_HOURS = 24;
@@ -145,6 +158,8 @@ const MESSAGE_CHARS = 20_000;
 export class RunsService {
   private readonly logger = new Logger(RunsService.name);
   private readonly mcpUrl: string;
+  /** Where sandboxed runs reach the MCP server: its internal path. Their tokens get 403 on the public /mcp. */
+  private readonly sandboxMcpUrl: string;
   private readonly storageUrl: string;
   private readonly approvalTimeoutSeconds: number;
 
@@ -166,8 +181,11 @@ export class RunsService {
     private readonly tasks: TasksService,
     private readonly availability: AgentAvailabilityService,
     @InjectEnv() env: Env,
+    private readonly shareRoots: ShareRootsService,
+    private readonly chatReaders: ChatReadersService,
   ) {
     this.mcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/mcp`;
+    this.sandboxMcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/internal/mcp`;
     this.storageUrl = env.STORAGE_INTERNAL_URL;
     this.approvalTimeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
   }
@@ -256,17 +274,58 @@ export class RunsService {
   }
 
   async get(actor: Actor, runId: string): Promise<RunDto> {
-    const { run, contentHidden } = await this.findForActor(actor, runId);
-    return toRunDto(run, await this.personName(run, actor), { contentHidden });
+    const { run, contentHidden, sharedChat } = await this.findForActor(actor, runId);
+    const dto = toRunDto(run, await this.personName(run, actor), { contentHidden });
+    if (!sharedChat) return dto;
+    const view = await this.readerView(run, actor.userId, run.lastSeq);
+    return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId));
+  }
+
+  /**
+   * A chat run's events as one reader sees them, primed with the run's steps and cards up to
+   * `since` (hidden-parts.ts). The returned function takes each later event in order. It reads
+   * the reader's access again every few seconds, so a change applies to a stream that is open.
+   */
+  async eventsFor(run: Run, userId: string, since: number): Promise<(event: StoredRunEvent) => Promise<StoredRunEvent>> {
+    const view = await this.readerView(run, userId, since);
+    let readAt = Date.now();
+    return async (event) => {
+      if (Date.now() - readAt > READER_REFRESH_MS) {
+        readAt = Date.now();
+        view.setReader(await this.shareRoots.reader(run.workspaceId, userId));
+      }
+      return view.view(event);
+    };
+  }
+
+  /** A reader's view of a chat run, having seen the run's steps and approval cards up to `uptoSeq`. */
+  private async readerView(run: Run, userId: string, uptoSeq: number): Promise<RunEventsView> {
+    const teams = await this.shareRoots.teams(run.workspaceId);
+    const [reader, personRoots, rows] = await Promise.all([
+      this.shareRoots.reader(run.workspaceId, userId, teams),
+      this.shareRoots.rootsOf(run.workspaceId, run.startedBy, teams),
+      uptoSeq > 0
+        ? this.events.find({
+            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['step.started', 'approval.requested']) },
+            order: { seq: 'ASC' },
+          })
+        : Promise.resolve([]),
+    ]);
+    const view = new RunEventsView(reader, personRoots);
+    for (const row of rows) view.view({ runId: row.runId, seq: row.seq, type: row.type, data: row.data });
+    return view;
   }
 
   /**
    * A run the caller may see, read the events of, or stop, in a workspace they belong to.
    * - The person the run acts for sees and stops it.
+   * - Chat runs: everyone who reads the chat (its creator and the members it is shared with)
+   *   sees them and reads their events, with parts hidden as their access says. The person the
+   *   run acts for, the chat's creator, and owners and admins can stop them (403 for other
+   *   members). Owners and admins who don't read the chat see that a run exists, with its agent,
+   *   status and cost (`contentHidden`), and can stop it, but can't read its events.
    * - Task runs: owners and admins see and stop them; anyone who can reach the task's team sees
    *   them (403 when they try to stop one).
-   * - Chat runs stay with their person, like chats. Owners and admins see that one exists, with
-   *   its agent, status and cost (`contentHidden`), and can stop it, but not read its events.
    * Anyone else gets 404, so a run they can't see stays unknown to them.
    */
   async findForActor(actor: Actor, runId: string, access: RunAccess = 'see'): Promise<RunView> {
@@ -275,18 +334,25 @@ export class RunsService {
     if (!run) throw missing;
     const membership = await this.access.membership(actor, run.workspaceId).catch(() => null);
     if (!membership) throw missing;
-    if (run.startedBy === actor.userId) return { run, contentHidden: false };
+    const isPerson = run.startedBy === actor.userId;
     if (run.kind !== 'task' || !run.taskId) {
+      const chat = run.chatId ? await this.chatReaders.find(run.chatId, actor.userId) : null;
+      if (isPerson || chat?.access) {
+        if (access === 'stop' && !isPerson && chat?.access !== 'owner' && membership.role === 'member') {
+          throw forbidden("Only the person this run works for, the chat's creator, or an owner or admin can stop it.");
+        }
+        return { run, contentHidden: false, sharedChat: !!chat };
+      }
       if (membership.role === 'member') throw missing;
       if (access === 'events') {
-        throw forbidden(`Only ${await this.personName(run)} can see what happens in their chat runs. Owners and admins see the run and can stop it.`);
+        throw forbidden(`Only ${await this.personName(run)} and the people their chat is shared with can see what happens in this run. Owners and admins see the run and can stop it.`);
       }
-      return { run, contentHidden: true };
+      return { run, contentHidden: true, sharedChat: false };
     }
-    if (membership.role !== 'member') return { run, contentHidden: false };
+    if (isPerson || membership.role !== 'member') return { run, contentHidden: false, sharedChat: false };
     if (!(await this.tasks.canSeeRuns(actor, run.workspaceId, run.taskId))) throw missing;
     if (access === 'stop') throw forbidden('Only the person this run works for, or an owner or admin, can stop it.');
-    return { run, contentHidden: false };
+    return { run, contentHidden: false, sharedChat: false };
   }
 
   /**
@@ -445,7 +511,8 @@ export class RunsService {
       instruction,
       history,
       model,
-      mcp: { url: this.mcpUrl, token, expiresAt },
+      // A coding agent's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so).
+      mcp: { url: run.sandbox ? this.sandboxMcpUrl : this.mcpUrl, token, expiresAt },
       rules,
       budget: run.budget,
       person: { userId: user.id, name: personName },
@@ -464,7 +531,8 @@ export class RunsService {
    */
   async rulesFor(run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'>): Promise<Record<string, ToolRuleValue>> {
     const [rules, cap] = await Promise.all([this.toolRules.rulesFor(run.workspaceId, run.startedBy), this.settings.maxRunMode(run.workspaceId)]);
-    return rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules);
+    // webfetch is Allowed or Off, never Ask: settled after the mode, which can open it.
+    return settleNoAskTools(rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules));
   }
 
   /**
@@ -548,7 +616,11 @@ export class RunsService {
     }
   }
 
-  /** Earlier messages in the run's chat, oldest first, trimmed to a budget. */
+  /**
+   * Earlier messages in the run's chat, oldest first, trimmed to a budget: the chat as the run's
+   * person reads it. An agent's message hidden from them (its run used a folder they can't open)
+   * is left out, so the agent can't repeat what they may not see (contracts/chat-sharing.md).
+   */
   private async historyFor(run: Run): Promise<HistoryMessage[]> {
     const start = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
     const before = start?.createdAt ?? run.createdAt;
@@ -557,10 +629,23 @@ export class RunsService {
       order: { createdAt: 'DESC', id: 'DESC' },
       take: HISTORY_MESSAGES,
     });
+    const teams = await this.shareRoots.teams(run.workspaceId);
+    const reader = await this.shareRoots.reader(run.workspaceId, run.startedBy, teams);
+    // Agents' messages from before chats could be shared count as using every folder of the person they were for.
+    const legacy = new Map<string, Promise<string[]>>();
+    const personRoots = (userId: string | null) => {
+      if (!userId) return Promise.resolve([]);
+      if (!legacy.has(userId)) legacy.set(userId, this.shareRoots.rootsOf(run.workspaceId, userId, teams));
+      return legacy.get(userId)!;
+    };
     const history: HistoryMessage[] = [];
     let chars = 0;
     for (const row of rows) {
       if (row.id === run.messageId) continue;
+      if (row.role === 'assistant') {
+        const roots = messageRoots(row.sourceRoots, row.sourceRoots ? [] : await personRoots(row.authorUserId));
+        if (hiddenRoots(roots, reader).length) continue;
+      }
       const content = row.content.length > MESSAGE_CHARS ? `${row.content.slice(0, MESSAGE_CHARS)}…` : row.content;
       chars += content.length;
       if (chars > HISTORY_CHARS) break;

@@ -7,7 +7,7 @@ use crate::protocol::Decision;
 use crate::rules::Rules;
 use crate::sandbox::{CreateOptions, Sandbox, SandboxNetwork, SandboxProvider};
 use crate::storage::{StorageClient, Tokens};
-use crate::workspace::{self, Limits, Snapshot};
+use crate::workspace::{self, Snapshot};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use serde_json::Value;
@@ -39,7 +39,12 @@ pub struct HarnessFiles {
     /// The workspace folder copied into the workdir, such as "/Marketing/Spring launch".
     pub folder: String,
     pub tokens: Arc<dyn Tokens>,
+    /// How storage calls are tried again while storage is down.
+    pub retry: workspace::Retry,
 }
+
+/// How long a sandbox whose changed files could not be saved is kept, so they can be recovered.
+pub const KEEP_FAILED_SANDBOX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 #[derive(Clone)]
 pub struct HarnessRun {
@@ -129,15 +134,27 @@ pub struct HarnessResult {
     pub summary: String,
     pub changed_files: Vec<String>,
     pub conflicts: Vec<String>,
+    /// Files save-back did not save, with the reason.
+    pub skipped: Vec<(String, String)>,
+    /// Files the agent deleted, kept in the workspace.
+    pub deleted: Vec<String>,
+    /// Why the changed files could not be saved at all.
+    pub save_error: Option<String>,
+    /// What the summary says after the agent's words (`Outcome::notes`).
+    pub notes: Vec<String>,
 }
 
 impl HarnessResult {
-    fn new(status: Status, summary: impl Into<String>) -> Self {
+    pub fn new(status: Status, summary: impl Into<String>) -> Self {
         Self {
             status,
             summary: summary.into(),
             changed_files: Vec::new(),
             conflicts: Vec::new(),
+            skipped: Vec::new(),
+            deleted: Vec::new(),
+            save_error: None,
+            notes: Vec::new(),
         }
     }
 }
@@ -147,6 +164,9 @@ impl HarnessResult {
 pub struct Outcome {
     pub status: Status,
     pub summary: String,
+    /// What the run's summary says after the agent's words, such as that it stopped at its
+    /// limit for one turn.
+    pub notes: Vec<String>,
 }
 
 #[async_trait]
@@ -166,6 +186,16 @@ pub trait Harness: Send + Sync {
 /// The agent's part of a run, in its sandbox.
 pub type Agent<'a> =
     Box<dyn FnOnce(Arc<dyn Sandbox>) -> BoxFuture<'a, Result<Outcome, String>> + Send + 'a>;
+
+/// The result with what save-back did: what it saved, and what it did not save and why.
+fn with_saved(result: &mut HarnessResult, saved: workspace::SaveResult) {
+    let mut changed: Vec<String> = saved.saved.into_iter().chain(saved.created).collect();
+    changed.sort();
+    result.changed_files = changed;
+    result.conflicts = saved.conflicts.into_iter().map(|(path, _)| path).collect();
+    result.skipped = saved.skipped;
+    result.deleted = saved.deleted;
+}
 
 /// Runs `agent` in a fresh sandbox with the run's files, and always cleans up. `prepare` runs
 /// before anything is made, so a run that can't work fails without making a sandbox.
@@ -235,13 +265,17 @@ pub async fn run_in_sandbox(
             return Ok(Outcome {
                 status: Status::Stopped,
                 summary: "Stopped.".into(),
+                notes: Vec::new(),
             });
         }
         agent(sandbox.clone()).await
     }
     .await;
     let mut result = match worked {
-        Ok(outcome) => HarnessResult::new(outcome.status, outcome.summary),
+        Ok(outcome) => HarnessResult {
+            notes: outcome.notes,
+            ..HarnessResult::new(outcome.status, outcome.summary)
+        },
         Err(_) if stop.is_cancelled() => HarnessResult::new(Status::Stopped, "Stopped."),
         Err(error) => {
             tracing::warn!("Run {}: {}", run.run_id, error);
@@ -249,73 +283,62 @@ pub async fn run_in_sandbox(
         }
     };
 
+    // A sandbox whose changed files could not be saved is kept for a while, not removed with them.
+    let mut keep = false;
     if let (Some(storage), Some(snapshot)) = (&storage, &mut snapshot) {
+        let retry = run
+            .files
+            .as_ref()
+            .map(|files| files.retry)
+            .unwrap_or(workspace::DEFAULT_RETRY);
         match workspace::save_back(
             storage,
             sandbox.as_ref(),
             snapshot,
-            Limits {
-                ..workspace::DEFAULT_LIMITS
-            },
+            workspace::DEFAULT_LIMITS,
+            retry,
         )
         .await
         {
-            Ok(saved) => {
-                let mut changed: Vec<String> = saved
-                    .saved
-                    .iter()
-                    .chain(saved.created.iter())
-                    .cloned()
-                    .collect();
-                changed.sort();
-                let mut notes = Vec::new();
-                if !saved.conflicts.is_empty() {
-                    let paths: Vec<&str> = saved
-                        .conflicts
-                        .iter()
-                        .map(|(path, _)| path.as_str())
-                        .collect();
-                    notes.push(format!(
-                        "Not saved, because someone else changed them during the run: {}.",
-                        paths.join(", ")
-                    ));
-                }
-                if !saved.skipped.is_empty() {
-                    let items: Vec<String> = saved
-                        .skipped
-                        .iter()
-                        .map(|(path, reason)| format!("{path} ({reason})"))
-                        .collect();
-                    notes.push(format!("Not saved: {}.", items.join(", ")));
-                }
-                if !saved.deleted.is_empty() {
-                    notes.push(format!(
-                        "Deleted in the sandbox but kept in the workspace: {}.",
-                        saved.deleted.join(", ")
-                    ));
-                }
-                if !notes.is_empty() {
-                    result.summary = format!("{}\n\n{}", result.summary, notes.join("\n"));
-                }
-                result.changed_files = changed;
-                result.conflicts = saved.conflicts.into_iter().map(|(path, _)| path).collect();
-            }
+            Ok(saved) => with_saved(&mut result, saved),
             Err(error) => {
+                keep = true;
+                with_saved(&mut result, error.partial);
                 tracing::warn!(
-                    "Run {}: could not save the changed files: {error}",
-                    run.run_id
+                    "Run {}: could not save the changed files ({}); the sandbox is kept for an hour",
+                    run.run_id,
+                    error.message
                 );
                 if result.status == Status::Finished {
                     result.status = Status::Failed;
                 }
-                result.summary = format!(
-                    "{}\n\nThe changed files could not be saved: {error}",
-                    result.summary
-                );
+                result.save_error = Some(format!(
+                    "{} The run's sandbox is kept for an hour, so they can be recovered.",
+                    error.message
+                ));
             }
         }
     }
-    if let Err(error) = sandbox.stop().await {
+    if keep {
+        let until = chrono::Utc::now().timestamp_millis() + KEEP_FAILED_SANDBOX.as_millis() as i64;
+        if let Err(error) = sandbox.keep_until(until).await {
+            tracing::warn!(
+                "Run {}: could not mark the kept sandbox: {}",
+                run.run_id,
+                error.message
+            );
+        }
+        let (kept, run_id) = (sandbox.clone(), run.run_id.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(KEEP_FAILED_SANDBOX).await;
+            if let Err(error) = kept.stop().await {
+                tracing::warn!(
+                    "Run {run_id}: could not remove the kept sandbox: {}",
+                    error.message
+                );
+            }
+        });
+    } else if let Err(error) = sandbox.stop().await {
         tracing::warn!(
             "Run {}: could not remove the sandbox: {}",
             run.run_id,
@@ -364,6 +387,7 @@ mod tests {
             storage_url: url,
             folder: "/Engineering/api".into(),
             tokens: tokens(&["storage-token"]),
+            retry: crate::workspace::DEFAULT_RETRY,
         };
         let run = run(Some(files));
         let watched = storage.clone();
@@ -377,7 +401,8 @@ mod tests {
             Box::new(move |sandbox| {
                 Box::pin(async move {
                     let text =
-                        String::from_utf8(sandbox.read_file("README.md").await.unwrap()).unwrap();
+                        String::from_utf8(sandbox.read_file("README.md", 1 << 20).await.unwrap())
+                            .unwrap();
                     assert_eq!(text, "# API");
                     sandbox
                         .write_files(vec![crate::sandbox::SandboxFile::new(
@@ -409,6 +434,7 @@ mod tests {
                     Ok(Outcome {
                         status: Status::Finished,
                         summary: "Added docs.".into(),
+                        notes: Vec::new(),
                     })
                 })
             }),
@@ -423,10 +449,8 @@ mod tests {
             ]
         );
         assert_eq!(result.conflicts, ["/Engineering/api/src/index.ts"]);
-        assert_eq!(
-            result.summary,
-            "Added docs.\n\nNot saved, because someone else changed them during the run: /Engineering/api/src/index.ts."
-        );
+        // What save-back didn't do travels beside the summary, which stays the agent's.
+        assert_eq!(result.summary, "Added docs.");
         assert_eq!(
             storage
                 .with(|s| s.text("/Engineering/api/README.md"))
@@ -452,6 +476,124 @@ mod tests {
             Some("runner-a")
         );
         assert!(sandbox.is_stopped());
+    }
+
+    fn api_folder(storage: &FakeStorage, url: String, retry: workspace::Retry) -> HarnessFiles {
+        storage.with(|s| {
+            s.add_file("/Engineering/api/README.md", "# API");
+            s.add_file("/Engineering/api/old.md", "Old");
+        });
+        HarnessFiles {
+            storage_url: url,
+            folder: "/Engineering/api".into(),
+            tokens: tokens(&["storage-token"]),
+            retry,
+        }
+    }
+
+    #[tokio::test]
+    async fn carries_what_save_back_did_not_save_beside_the_summary() {
+        let storage = FakeStorage::default();
+        let url = storage.serve().await;
+        let provider = FakeProvider::default();
+        let run = run(Some(api_folder(&storage, url, workspace::DEFAULT_RETRY)));
+        let result = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &CancellationToken::new(),
+            || Ok(()),
+            Box::new(|sandbox| {
+                Box::pin(async move {
+                    // A second README in another case, and old.md deleted.
+                    sandbox
+                        .write_files(vec![crate::sandbox::SandboxFile::new(
+                            "readme.md",
+                            "# Other",
+                        )])
+                        .await
+                        .unwrap();
+                    sandbox
+                        .exec(
+                            &crate::sandbox::command(&["rm", "old.md"]),
+                            Default::default(),
+                        )
+                        .await
+                        .unwrap();
+                    Ok(Outcome {
+                        status: Status::Finished,
+                        summary: "Exported the data.\n\nIt took a while.".into(),
+                        notes: Vec::new(),
+                    })
+                })
+            }),
+        )
+        .await;
+        assert_eq!(result.status, Status::Finished);
+        assert_eq!(result.summary, "Exported the data.\n\nIt took a while.");
+        assert_eq!(
+            result.skipped,
+            [(
+                "/Engineering/api/readme.md".to_string(),
+                "Another file has the same name in a different case, and the workspace treats them as one name.".to_string()
+            )]
+        );
+        assert_eq!(result.deleted, ["/Engineering/api/old.md"]);
+        assert!(provider.sandbox().is_stopped());
+    }
+
+    #[tokio::test]
+    async fn keeps_the_sandbox_for_an_hour_when_the_changed_files_cannot_be_saved() {
+        let storage = FakeStorage::default();
+        let url = storage.serve().await;
+        let provider = FakeProvider::default();
+        let retry = workspace::Retry {
+            attempts: 3,
+            delay: std::time::Duration::from_millis(1),
+        };
+        let run = run(Some(api_folder(&storage, url, retry)));
+        let down = storage.clone();
+        let result = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &CancellationToken::new(),
+            || Ok(()),
+            Box::new(move |sandbox| {
+                Box::pin(async move {
+                    sandbox
+                        .write_files(vec![crate::sandbox::SandboxFile::new(
+                            "README.md",
+                            "# API v2",
+                        )])
+                        .await
+                        .unwrap();
+                    // The storage service goes down for longer than save-back waits.
+                    down.with(|s| s.down_for = 1_000);
+                    Ok(Outcome {
+                        status: Status::Finished,
+                        summary: "Exported the data.".into(),
+                        notes: Vec::new(),
+                    })
+                })
+            }),
+        )
+        .await;
+        assert_eq!(result.status, Status::Failed);
+        assert_eq!(result.summary, "Exported the data.");
+        assert_eq!(
+            result.save_error.as_deref(),
+            Some(
+                "The storage service is restarting. The run's sandbox is kept for an hour, so they can be recovered."
+            )
+        );
+        let sandbox = provider.sandbox();
+        assert!(!sandbox.is_stopped());
+        let kept = sandbox.kept_until.lock().unwrap().expect("marked as kept");
+        let in_an_hour = chrono::Utc::now().timestamp_millis() + 3_600_000;
+        assert!((in_an_hour - 5_000..=in_an_hour).contains(&kept), "{kept}");
     }
 
     #[tokio::test]

@@ -6,14 +6,19 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::http::HeaderValue;
+use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
 use common::*;
 use futures::StreamExt;
 use object_store::memory::InMemory;
 use otterflo_storage::auth::TokenVerifier;
-use otterflo_storage::{AppState, feed, router};
+use otterflo_storage::model::{Author, ChangeKind, Event, NodeKind};
+use otterflo_storage::{AppState, db, feed, router};
 use serde_json::Value;
+use sqlx::postgres::PgListener;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 
@@ -28,7 +33,23 @@ async fn serve(router: axum::Router) -> SocketAddr {
     addr
 }
 
-async fn connect(addr: SocketAddr, query: &str) -> Socket {
+/// Opens the feed the way the web app does: the token offered as the subprotocol
+/// `bearer.<token>`, next to `otterflo.feed`, which is all the server answers with.
+async fn connect(addr: SocketAddr, query: &str, token: &str) -> Socket {
+    let mut request = format!("ws://{addr}/v1/feed?{query}")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        SEC_WEBSOCKET_PROTOCOL,
+        HeaderValue::from_str(&format!("otterflo.feed, bearer.{token}")).unwrap(),
+    );
+    let (socket, response) = tokio_tungstenite::connect_async(request).await.unwrap();
+    assert_eq!(response.headers()[SEC_WEBSOCKET_PROTOCOL], "otterflo.feed");
+    socket
+}
+
+/// Opens the feed with nothing but the query string.
+async fn connect_bare(addr: SocketAddr, query: &str) -> Socket {
     let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/v1/feed?{query}"))
         .await
         .unwrap();
@@ -85,7 +106,7 @@ async fn backlog_then_live_events_in_visible_roots() {
 
     // A token for Marketing only: Finance's events are skipped.
     let scoped = app.token_for(marketing, &["list", "read"]);
-    let mut socket = connect(addr, &format!("since=0&access_token={scoped}")).await;
+    let mut socket = connect(addr, "since=0", &scoped).await;
     let first = next_event(&mut socket).await;
     assert_eq!(first["seq"], 1);
     assert_eq!(first["kind"], "create");
@@ -132,10 +153,10 @@ async fn backlog_then_live_events_in_visible_roots() {
     assert_eq!(updated["by"]["agent"], Value::Null);
 
     // Reconnecting with a cursor resumes after it; without one, the feed starts at the head.
-    let mut resumed = connect(addr, &format!("since=5&access_token={token}")).await;
+    let mut resumed = connect(addr, "since=5", &token).await;
     assert_eq!(next_event(&mut resumed).await["seq"], 6);
     assert_eq!(next_event(&mut resumed).await["seq"], 7);
-    let mut fresh = connect(addr, &format!("access_token={token}")).await;
+    let mut fresh = connect(addr, "", &token).await;
     // The session reads the head just after the handshake; let it, before committing.
     tokio::time::sleep(Duration::from_millis(100)).await;
     app.folder(&token, marketing, "Later").await; // 8
@@ -157,10 +178,10 @@ async fn moves_between_roots_reach_viewers_of_either_root() {
     let old_viewer = app.token_for(marketing, &["list"]);
     let new_viewer = app.token_for(finance, &["list"]);
     let outsider = app.token_for(legal, &["list"]);
-    let mut both_live = connect(addr, &format!("access_token={token}")).await;
-    let mut old_live = connect(addr, &format!("access_token={old_viewer}")).await;
-    let mut new_live = connect(addr, &format!("access_token={new_viewer}")).await;
-    let mut outside = connect(addr, &format!("access_token={outsider}")).await;
+    let mut both_live = connect(addr, "", &token).await;
+    let mut old_live = connect(addr, "", &old_viewer).await;
+    let mut new_live = connect(addr, "", &new_viewer).await;
+    let mut outside = connect(addr, "", &outsider).await;
     // The sessions read the head just after the handshake; let them, before committing.
     tokio::time::sleep(Duration::from_millis(100)).await;
     let ticket = app.ticket(plans, marketing, reports, finance);
@@ -199,7 +220,7 @@ async fn moves_between_roots_reach_viewers_of_either_root() {
     assert_eq!(next_event(&mut outside).await["seq"], 7);
 
     // Replayed from the journal, the same.
-    let mut replay = connect(addr, &format!("since=0&access_token={old_viewer}")).await;
+    let mut replay = connect(addr, "since=0", &old_viewer).await;
     let mut events = Vec::new();
     for _ in 0..3 {
         events.push(next_event(&mut replay).await);
@@ -234,7 +255,7 @@ async fn events_fan_out_across_instances() {
     wait_for_listeners(&app.db.pool, 2).await;
     let addr = serve(router(other.clone())).await;
 
-    let mut socket = connect(addr, &format!("access_token={token}")).await;
+    let mut socket = connect(addr, "", &token).await;
     // Give the session a moment to subscribe before committing on the first instance.
     tokio::time::sleep(Duration::from_millis(100)).await;
     app.folder(&token, root, "From instance one").await;
@@ -255,7 +276,7 @@ async fn pings_then_closes_when_the_token_expires() {
     let mut spec = app.spec();
     spec.ttl_secs = 2;
     let token = app.signer.mint(&spec).unwrap();
-    let mut socket = connect(addr, &format!("access_token={token}")).await;
+    let mut socket = connect(addr, "", &token).await;
 
     let mut pings = 0;
     let code = loop {
@@ -279,26 +300,29 @@ async fn refuses_bad_tokens_and_cursors_with_close_codes() {
     let addr = serve(app.router.clone()).await;
     let token = app.token();
 
-    assert_eq!(close_code(&mut connect(addr, "since=0").await).await, 4401);
     assert_eq!(
-        close_code(&mut connect(addr, "access_token=garbage").await).await,
+        close_code(&mut connect_bare(addr, "since=0").await).await,
+        4401
+    );
+    assert_eq!(
+        close_code(&mut connect(addr, "", "garbage").await).await,
         4401
     );
     let mut spec = app.spec();
     spec.issued_at = Some(jsonwebtoken::get_current_timestamp() - 3600);
     let expired = app.signer.mint(&spec).unwrap();
     assert_eq!(
-        close_code(&mut connect(addr, &format!("access_token={expired}")).await).await,
+        close_code(&mut connect(addr, "", &expired).await).await,
         4401
     );
 
     // Cursors the server can't replay from: reload the tree.
     assert_eq!(
-        close_code(&mut connect(addr, &format!("since=abc&access_token={token}")).await).await,
+        close_code(&mut connect(addr, "since=abc", &token).await).await,
         4410
     );
     assert_eq!(
-        close_code(&mut connect(addr, &format!("since=99&access_token={token}")).await).await,
+        close_code(&mut connect(addr, "since=99", &token).await).await,
         4410
     );
 
@@ -306,13 +330,83 @@ async fn refuses_bad_tokens_and_cursors_with_close_codes() {
     spec.workspace_id = Uuid::new_v4();
     let nowhere = app.signer.mint(&spec).unwrap();
     assert_eq!(
-        close_code(&mut connect(addr, &format!("access_token={nowhere}")).await).await,
+        close_code(&mut connect(addr, "", &nowhere).await).await,
         4404
     );
 
     // A cursor at the head is fine.
-    let mut ok = connect(addr, &format!("since=1&access_token={token}")).await;
+    let mut ok = connect(addr, "since=1", &token).await;
     app.folder(&token, app.root("Finance").await, "Budgets")
         .await;
     assert_eq!(next_event(&mut ok).await["seq"], 2);
+}
+
+#[tokio::test]
+async fn the_token_travels_as_a_subprotocol_not_in_the_url() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    app.root("Marketing").await; // 1
+    let addr = serve(app.router.clone()).await;
+
+    // The token offered as `bearer.<token>`: the server answers with `otterflo.feed` only
+    // (`connect` checks), and the feed runs with no token in the URL.
+    let mut socket = connect(addr, "since=0", &token).await;
+    assert_eq!(next_event(&mut socket).await["seq"], 1);
+
+    // The token in the URL still works, for one more release.
+    let mut old = connect_bare(addr, &format!("since=0&access_token={token}")).await;
+    assert_eq!(next_event(&mut old).await["seq"], 1);
+}
+
+#[tokio::test]
+async fn changes_are_announced_after_they_commit() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let mut listener = PgListener::connect_with(&app.db.pool).await.unwrap();
+    listener.listen(db::NOTIFY_CHANNEL).await.unwrap();
+    let root = app.root("Marketing").await;
+    let created = tokio::time::timeout(Duration::from_secs(5), listener.recv())
+        .await
+        .expect("the root's notice")
+        .unwrap();
+    assert!(created.payload().contains("\"seq\":1"));
+
+    // Writing the journal, inside a change's transaction, announces nothing: a NOTIFY there
+    // would take Postgres's database-wide notify lock while the change commits.
+    let mut tx = app.db.pool.begin().await.unwrap();
+    let seq = db::next_seq(&mut tx, app.workspace_id).await.unwrap();
+    let event = Event {
+        seq,
+        workspace_id: app.workspace_id,
+        node_id: root,
+        root_id: root,
+        from_root_id: None,
+        parent_id: None,
+        kind: ChangeKind::Rename,
+        node_kind: NodeKind::Folder,
+        name: "Marketing".into(),
+        path: "/Marketing".into(),
+        version: None,
+        size: None,
+        media_type: None,
+        by: Author::system(),
+        at: otterflo_storage::model::now(),
+    };
+    db::record_change(&mut tx, &event, false).await.unwrap();
+    tx.commit().await.unwrap();
+    let early = tokio::time::timeout(Duration::from_millis(500), listener.recv()).await;
+    assert!(
+        early.is_err(),
+        "the change's transaction sent a NOTIFY: {early:?}"
+    );
+
+    // A change made through the API is announced once it has committed.
+    app.folder(&token, root, "Docs").await;
+    let notice = tokio::time::timeout(Duration::from_secs(5), listener.recv())
+        .await
+        .expect("no notice within five seconds")
+        .unwrap();
+    let announced: Value = serde_json::from_str(notice.payload()).unwrap();
+    assert_eq!(announced["seq"], seq + 1);
+    assert_eq!(announced["path"], "/Marketing/Docs");
 }

@@ -4,12 +4,11 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } from "@otterflo/ui/components/task-list";
 import { Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES } from "./board";
 import { firstName, formatDay, todayIso } from "./format";
 import { useNow, useTaskTeams } from "./task-bits";
 import { teamIconFor } from "@/lib/teams/team-icons";
-import { assigneeOf, inReview, reviewerOf, useChangedFilesLabel } from "./task-display";
+import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runWaiting } from "./task-display";
 import { taskPaths } from "./task-paths";
 import type { Approval, Project, TaskSummary } from "./types";
 
@@ -95,9 +94,8 @@ export function ListRow({
   /** The person viewing, for "Ready for your review" (My tasks). */
   you?: string;
 }) {
-  const { workspace } = useActiveWorkspace();
   const { byId } = useTaskTeams();
-  const changes = useChangedFilesLabel(workspace.id, task);
+  const changes = changedFilesLabel(task);
   const project = task.projectId ? projects.get(task.projectId) : undefined;
   const team = task.teamId ? byId.get(task.teamId) : undefined;
 
@@ -128,7 +126,7 @@ export function ListRow({
     ? {
         agentName: task.running.agentName,
         startedFor: firstName(task.running.startedFor),
-        ...(waiting ? { waiting: true, label: `Waiting for you · ${waiting.title}` } : {}),
+        ...(waiting ? { waiting: true, label: `Waiting for you · ${waiting.title}` } : runWaiting(task) ? { waiting: true } : {}),
       }
     : null;
 

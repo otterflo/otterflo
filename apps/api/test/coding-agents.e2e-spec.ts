@@ -259,7 +259,8 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const card = await heldCard('write_file', runId);
     await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
     expect((await held).isError).toBe(true);
-    expect((await contextOf(runId)).rules).toEqual({});
+    // webfetch never asks: with nothing set it is Off.
+    expect((await contextOf(runId)).rules).toEqual({ webfetch: 'off' });
     await priya.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: null }).expect(200);
   });
 
@@ -414,13 +415,14 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const rules = (await marcus.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body;
     expect(rules.tools).toEqual(
       expect.arrayContaining([
-        { tool: 'write_file', title: 'Write a file', source: 'otterflo', readOnly: false },
-        { tool: 'shell', title: 'Run commands', source: 'sandbox', readOnly: false },
-        { tool: 'edit', title: 'Edit files', source: 'sandbox', readOnly: false },
-        { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read' },
+        { tool: 'write_file', title: 'Write a file', source: 'otterflo', readOnly: false, group: { id: 'write', title: 'Write files' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },
+        { tool: 'shell', title: 'Run commands', source: 'sandbox', readOnly: false, group: { id: 'shell', title: 'Run shell commands' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },
+        { tool: 'edit', title: 'Edit files', source: 'sandbox', readOnly: false, group: { id: 'code', title: 'Edit code' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },
+        { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read', group: { id: 'read', title: 'Read files and tasks' }, default: 'allowed', takes: ['allowed', 'ask', 'off'] },
       ]),
     );
-    expect(rules.tools.filter((tool: Json) => tool.source === 'sandbox').map((tool: Json) => tool.tool)).toEqual(['shell', 'edit', 'read', 'glob', 'grep', 'skill', 'webfetch']);
+    // By group, in the page's order: the sandbox's reading tools come with the other reading tools.
+    expect(rules.tools.filter((tool: Json) => tool.source === 'sandbox').map((tool: Json) => tool.tool)).toEqual(['read', 'glob', 'grep', 'skill', 'shell', 'edit', 'webfetch']);
     // Sandbox tools take rules like any other tool, and reach the run's rules.
     await rule('shell', 'allowed');
     await rule('webfetch', 'off');

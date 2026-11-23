@@ -9,12 +9,14 @@ import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { HealthModule } from './health/health.module.js';
+import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { RunsModule } from './runs/runs.module.js';
+import { SharingModule } from './sharing/sharing.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { TeamsModule } from './teams/teams.module.js';
@@ -44,6 +46,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     TeamsModule,
     TokensModule,
     FileReviewsModule,
+    // Chats, and who they are shared with (contracts/chat-sharing.md).
+    SharingModule,
     ChatsModule,
     ApiKeysModule,
     McpModule,
@@ -52,6 +56,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
     RunsModule,
     ApprovalsModule,
+    // The Inbox's reviews and each person's "done" state.
+    InboxModule,
     ToolRulesModule,
     ModelProvidersModule,
     AgentSettingsModule,

@@ -6,14 +6,15 @@ import { Switch } from "@otterflo/ui/components/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
+  ArrowDown01Icon,
   CheckmarkSquare02Icon,
   CodeIcon,
   ComputerTerminal01Icon,
+  Delete02Icon,
   EyeIcon,
   Globe02Icon,
   HugeiconsIcon,
   PencilEdit02Icon,
-  Search01Icon,
   Time02Icon,
   Wrench01Icon,
   type IconSvgElement,
@@ -23,23 +24,25 @@ import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import {
-  alwaysAllowedBy,
-  registryAgentRows,
-  RULE_OPTIONS,
+  alwaysAllowedByAny,
+  groupRuleChanges,
   RUN_MODES,
   taskAgentRows,
-  workspaceRule,
+  toolGroups,
   type AgentRow,
+  type ToolGroup,
+  type ToolGroupTool,
 } from "./agent-rules";
 import {
   agentSettingsQuery,
   toolRulesQuery,
   useSetAgentEnabled,
-  useSetToolRule,
+  useSetToolRules,
   useUpdateAgentSettings,
   workspaceAgentsQuery,
   type RunMode,
   type ToolInfo,
+  type ToolRule,
   type ToolRuleOverride,
   type ToolRuleValue,
 } from "./api";
@@ -47,30 +50,17 @@ import { canManageWorkspace } from "./permissions";
 import { Segmented } from "./segmented";
 import { LoadError, PersonAvatar, SettingsCard, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
 
-/** A tool's icon: what it does, at a glance. */
-function toolIcon(tool: ToolInfo): IconSvgElement {
-  switch (tool.tool) {
-    case "write_file":
-      return PencilEdit02Icon;
-    case "restore_version":
-      return Time02Icon;
-    case "create_task":
-    case "update_task":
-      return CheckmarkSquare02Icon;
-    case "shell":
-      return ComputerTerminal01Icon;
-    case "edit":
-      return CodeIcon;
-    case "webfetch":
-      return Globe02Icon;
-    case "search_files":
-    case "glob":
-    case "grep":
-      return Search01Icon;
-    default:
-      return tool.readOnly ? EyeIcon : Wrench01Icon;
-  }
-}
+/** A section's icon (W23): what its tools do, at a glance. */
+const GROUP_ICONS: Record<string, IconSvgElement> = {
+  read: EyeIcon,
+  write: PencilEdit02Icon,
+  move: Delete02Icon,
+  restore: Time02Icon,
+  tasks: CheckmarkSquare02Icon,
+  shell: ComputerTerminal01Icon,
+  code: CodeIcon,
+  web: Globe02Icon,
+};
 
 const MODE_LABEL: Record<RunMode, string> = {
   ask_before_changes: "Ask before changes",
@@ -90,11 +80,7 @@ export function AgentRulesPage() {
   const agents = useQuery(workspaceAgentsQuery(workspace.id));
   const update = useUpdateAgentSettings(workspace.id);
 
-  const agentRows: AgentRow[] | null = agents.data
-    ? taskAgentRows(agents.data)
-    : agents.data === null && settings.data
-      ? registryAgentRows(settings.data.agents)
-      : null;
+  const agentRows: AgentRow[] | null = agents.data ? taskAgentRows(agents.data) : null;
 
   return (
     <SettingsPage title="Agent rules">
@@ -130,7 +116,7 @@ export function AgentRulesPage() {
         )}
       </SettingsSection>
 
-      <SettingsSection title="Tools" count={rules.data?.tools.length}>
+      <SettingsSection title="Tools" count={rules.data ? toolGroups(rules.data.tools, rules.data.workspace).length : undefined}>
         {rules.isPending ? (
           <SkeletonRows rows={5} height="h-10" />
         ) : rules.isError ? (
@@ -147,7 +133,7 @@ export function AgentRulesPage() {
       </SettingsSection>
 
       <SettingsSection title="Agents that run on tasks" count={agentRows?.length}>
-        {agents.isPending || (agents.data === null && settings.isPending) ? (
+        {agents.isPending ? (
           <SkeletonRows rows={3} height="h-11" />
         ) : agents.isError ? (
           <LoadError error={agents.error} onRetry={() => void agents.refetch()} />
@@ -168,20 +154,28 @@ function ToolsTable({
   workspaceId,
 }: {
   tools: ToolInfo[];
-  rules: Parameters<typeof workspaceRule>[1];
+  rules: ToolRule[];
   overrides: ToolRuleOverride[] | undefined;
   manage: boolean;
   workspaceId: string;
 }) {
-  const setRule = useSetToolRule(workspaceId);
+  const setRules = useSetToolRules(workspaceId);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   // Other people's own rules are for owners and admins, once the API sends them.
   const showOverrides = overrides !== undefined;
+  const groups = toolGroups(tools, rules);
 
-  function change(tool: ToolInfo, rule: ToolRuleValue) {
-    setRule.mutate(
-      { tool: tool.tool, rule },
-      { onError: (error) => toast.error(`Couldn't change ${tool.title}`, { description: error.message }) },
-    );
+  function save(title: string, changes: { tool: string; rule: ToolRuleValue | null }[]) {
+    if (changes.length === 0) return;
+    setRules.mutate(changes, { onError: (error) => toast.error(`Couldn't change ${title}`, { description: error.message }) });
+  }
+
+  function toggle(id: string) {
+    setOpen((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   }
 
   return (
@@ -194,55 +188,142 @@ function ToolsTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {tools.map((tool) => {
-          const { rule } = workspaceRule(tool, rules, tools);
-          const people = showOverrides ? alwaysAllowedBy(tool.tool, overrides) : [];
-          return (
-            <TableRow key={tool.tool} className="hover:bg-transparent">
+        {groups.flatMap((group) => {
+          const mixed = group.rule === "mixed";
+          // A mixed group opens to one row a tool; it stays open until closed, once its tools agree.
+          const expanded = open.has(group.id) && group.tools.length > 1;
+          const rows = [
+            // An open group's toggle has aria-expanded; the row stays plain all the same.
+            <TableRow key={group.id} className="hover:bg-transparent has-aria-expanded:bg-transparent">
               <TableCell className="h-10 pr-3 pl-2">
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <HugeiconsIcon icon={toolIcon(tool)} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{tool.title}</span>
-                  {tool.source === "sandbox" ? (
-                    <span className="flex h-[18px] shrink-0 items-center rounded-[5px] border border-border bg-muted px-1.5 text-2xs text-muted-foreground">
-                      Sandbox
-                    </span>
+                  <HugeiconsIcon
+                    icon={GROUP_ICONS[group.id] ?? Wrench01Icon}
+                    strokeWidth={1.5}
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span className="truncate">{group.title}</span>
+                  {group.sandbox ? <SandboxBadge /> : null}
+                  {mixed || expanded ? (
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      aria-label={`${expanded ? "Hide" : "Show"} each tool in ${group.title}`}
+                      onClick={() => toggle(group.id)}
+                      className="flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
+                    >
+                      {mixed ? "Mixed" : null}
+                      <HugeiconsIcon
+                        icon={ArrowDown01Icon}
+                        strokeWidth={1.75}
+                        aria-hidden
+                        className={cn("size-3.5 transition-transform", expanded && "rotate-180")}
+                      />
+                    </button>
                   ) : null}
                 </span>
               </TableCell>
               <TableCell className="h-10 px-0">
                 <Segmented
                   size="sm"
-                  label={`${tool.title} rule`}
-                  value={rule}
-                  options={RULE_OPTIONS}
-                  disabled={!manage || setRule.isPending}
-                  onChange={(next) => change(tool, next)}
+                  label={`${group.title} rule`}
+                  value={group.rule}
+                  options={group.options}
+                  disabled={!manage || setRules.isPending}
+                  onChange={(rule) => {
+                    if (rule !== "mixed") save(group.title, groupRuleChanges(group, rule));
+                  }}
                 />
               </TableCell>
               {showOverrides ? (
-                <TableCell className="h-10 px-0 text-xs text-muted-foreground">
-                  {people.length === 0 ? (
-                    "None"
-                  ) : (
-                    <span className="flex min-w-0 items-center gap-2">
-                      <AvatarGroup className="-space-x-1 *:data-[slot=avatar]:border-0">
-                        {people.slice(0, 3).map((person) => (
-                          <PersonAvatar key={person.userId} name={person.name} image={person.image} size={20} />
-                        ))}
-                      </AvatarGroup>
-                      <span className={cn("truncate", people.length === 1 && "text-sm text-foreground")}>
-                        {people.length === 1 ? people[0]!.name : `${people.length} people`}
-                      </span>
-                    </span>
-                  )}
+                <TableCell className="h-10 px-0">
+                  <People people={alwaysAllowedByAny(group.tools.map((item) => item.tool.tool), overrides)} />
                 </TableCell>
               ) : null}
-            </TableRow>
-          );
+            </TableRow>,
+          ];
+          if (expanded) {
+            for (const item of group.tools) {
+              rows.push(
+                <ToolRow
+                  key={`${group.id}:${item.tool.tool}`}
+                  item={item}
+                  overrides={showOverrides ? overrides : undefined}
+                  disabled={!manage || setRules.isPending}
+                  onChange={(rule) => save(item.tool.title, [{ tool: item.tool.tool, rule }])}
+                />,
+              );
+            }
+          }
+          return rows;
         })}
       </TableBody>
     </Table>
+  );
+}
+
+/** One tool of an open group: its own rule, under the group's row. */
+function ToolRow({
+  item,
+  overrides,
+  disabled,
+  onChange,
+}: {
+  item: ToolGroupTool;
+  overrides: ToolRuleOverride[] | undefined;
+  disabled: boolean;
+  onChange: (rule: ToolRuleValue) => void;
+}) {
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell className="h-9 pr-3 pl-[34px]">
+        <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          <span className="truncate">{item.tool.title}</span>
+          {item.tool.source === "sandbox" ? <SandboxBadge /> : null}
+        </span>
+      </TableCell>
+      <TableCell className="h-9 px-0">
+        <Segmented
+          size="sm"
+          label={`${item.tool.title} rule`}
+          value={item.rule}
+          options={item.options}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      </TableCell>
+      {overrides ? (
+        <TableCell className="h-9 px-0">
+          <People people={alwaysAllowedByAny([item.tool.tool], overrides)} />
+        </TableCell>
+      ) : null}
+    </TableRow>
+  );
+}
+
+function SandboxBadge() {
+  return (
+    <span className="flex h-[18px] shrink-0 items-center rounded-[5px] border border-border bg-muted px-1.5 text-2xs text-muted-foreground">
+      Sandbox
+    </span>
+  );
+}
+
+/** Who always allows it for themselves: "None", one name, or faces and a count. */
+function People({ people }: { people: ToolRuleOverride["user"][] }) {
+  if (people.length === 0) return <span className="text-xs text-muted-foreground">None</span>;
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <AvatarGroup className="-space-x-1 *:data-[slot=avatar]:border-0">
+        {people.slice(0, 3).map((person) => (
+          <PersonAvatar key={person.userId} name={person.name} image={person.image} size={20} />
+        ))}
+      </AvatarGroup>
+      <span className={cn("truncate", people.length === 1 && "text-sm text-foreground")}>
+        {people.length === 1 ? people[0]!.name : `${people.length} people`}
+      </span>
+    </span>
   );
 }
 

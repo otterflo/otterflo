@@ -1,140 +1,41 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
 import { Kbd, ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
-import { SidebarContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTitle } from "@otterflo/ui/components/sidebar";
 import { toast } from "@otterflo/ui/components/sonner";
-import {
-  ArrowRight01Icon,
-  CheckmarkCircle02Icon,
-  Clock01Icon,
-  FileValidationIcon,
-  HugeiconsIcon,
-  InboxIcon,
-  SecurityCheckIcon,
-  Tick02Icon,
-  UnavailableIcon,
-} from "@otterflo/ui/lib/icons";
+import { ArrowRight01Icon, CheckmarkCircle02Icon, Clock01Icon, HugeiconsIcon, Tick02Icon, UnavailableIcon } from "@otterflo/ui/lib/icons";
 import { isEditableTarget, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
-import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
-import { approvalOutcome, approvalPlace, approvalQuestion, canAllow } from "@/features/chats/approval-text";
+import { approvalLabel, approvalOutcome, approvalPlace, canAllow } from "@/features/chats/approval-text";
 import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/format";
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
+import { reviewOutcome, type InboxReview } from "./api";
+import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 
 /*
  * The Inbox (W24): what agents need from the person, newest first. "Needs you" holds pending
  * approvals and tasks they started that wait in review; the selected row opens up, and its keys
  * answer it (⌘↵ Allow once, ⌥⌘↵ Always allow, ⌘⌫ Deny); J and K (or ↑ ↓) move. "Handled today"
- * lists what they answered. Filters and agents sit in the side panel.
+ * lists what they answered. Filters and agents sit in the side panel (./side-panel.tsx). This
+ * module loads when the page is first opened (./activity.tsx).
  */
-
-export type InboxFilter = "all" | "approvals" | "review" | "done";
-
-export interface InboxSearch {
-  show?: Exclude<InboxFilter, "all">;
-  from?: string;
-}
-
-export function validateInboxSearch(search: Record<string, unknown>): InboxSearch {
-  const show = search.show;
-  return {
-    show: show === "approvals" || show === "review" || show === "done" ? show : undefined,
-    from: typeof search.from === "string" && search.from ? search.from : undefined,
-  };
-}
-
-function matchesFilter(item: InboxItem, filter: InboxFilter, from: string | undefined): boolean {
-  if (from && item.agentId !== from) return false;
-  if (filter === "approvals") return item.kind === "approval";
-  if (filter === "review") return item.kind === "review";
-  return true;
-}
-
-// Side panel ------------------------------------------------------------------------------------
-
-export function InboxSidePanel() {
-  const search = useSearch({ strict: false }) as InboxSearch;
-  const inbox = useInboxItems({ history: true });
-  const filter: InboxFilter = search.show ?? "all";
-
-  const approvals = inbox.needsYou.filter((item) => item.kind === "approval").length;
-  const reviews = inbox.needsYou.filter((item) => item.kind === "review").length;
-  const agents = useMemo(() => {
-    const byAgent = new Map<string, { id: string; name: string; agent: InboxItem["agent"]; count: number }>();
-    for (const item of inbox.needsYou) {
-      if (!item.agentId) continue;
-      const entry = byAgent.get(item.agentId) ?? { id: item.agentId, name: item.agentName ?? item.agentId, agent: item.agent, count: 0 };
-      entry.count++;
-      byAgent.set(item.agentId, entry);
-    }
-    return [...byAgent.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [inbox.needsYou]);
-
-  const row = (value: InboxFilter, label: string, icon: typeof InboxIcon, count: number | null) => (
-    <SidebarMenuItem key={value}>
-      <SidebarMenuButton
-        isActive={filter === value && !search.from}
-        render={<Link to="/inbox" search={value === "all" ? {} : { show: value }} />}
-      >
-        <HugeiconsIcon icon={icon} strokeWidth={1.5} />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count !== null ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-active/menu-button:text-tint-foreground">{count}</span> : null}
-      </SidebarMenuButton>
-    </SidebarMenuItem>
-  );
-
-  return (
-    <>
-      <SidebarHeader>
-        <SidebarTitle>Inbox</SidebarTitle>
-      </SidebarHeader>
-      <SidebarContent className="px-2 pb-2">
-        <SidebarMenu aria-label="Show">
-          {row("all", "All", InboxIcon, inbox.loaded ? inbox.needsYou.length : null)}
-          {row("approvals", "Approvals", SecurityCheckIcon, inbox.loaded ? approvals : null)}
-          {inbox.reviewsAvailable ? row("review", "To review", FileValidationIcon, reviews) : null}
-          {inbox.historyAvailable ? row("done", "Done", CheckmarkCircle02Icon, null) : null}
-        </SidebarMenu>
-        {agents.length > 0 ? (
-          <>
-            <SidebarGroupLabel>From</SidebarGroupLabel>
-            <SidebarMenu aria-label="From">
-              {agents.map((agent) => (
-                <SidebarMenuItem key={agent.id}>
-                  <SidebarMenuButton isActive={search.from === agent.id} render={<Link to="/inbox" search={{ from: agent.id }} />}>
-                    <AgentLogo agent={agent.agent} size={16} builtInMark="wand" />
-                    <span className="min-w-0 flex-1 truncate">{agent.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{agent.count}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </>
-        ) : null}
-      </SidebarContent>
-    </>
-  );
-}
-
-// Page ------------------------------------------------------------------------------------------
 
 export function InboxPage() {
   const search = useSearch({ strict: false }) as InboxSearch;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { me, workspace } = useActiveWorkspace();
-  const inbox = useInboxItems({ history: true, live: true, details: true });
   const filter: InboxFilter = search.show ?? "all";
+  const inbox = useInboxItems({ handled: filter === "done" ? "all" : "today", live: true, details: true });
   const platform = useKbdPlatform();
 
   const needsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from));
@@ -163,13 +64,11 @@ export function InboxPage() {
     }
   };
 
+  // A task's review opens the task (W18); a chat run's, or an approval, opens where it ran.
   const open = (item: InboxItem) => {
-    if (item.kind === "review" && item.task.id) void navigate({ to: "/tasks/$taskId", params: { taskId: item.task.id } });
-    if (item.kind === "approval") {
-      const run = item.approval.run;
-      if (run?.taskId) void navigate({ to: "/tasks/$taskId", params: { taskId: run.taskId } });
-      else if (run?.chatId) void navigate({ to: "/chats/$chatId", params: { chatId: run.chatId } });
-    }
+    const from = item.kind === "review" ? item.review : item.approval.run;
+    if (from?.taskId) void navigate({ to: "/tasks/$taskId", params: { taskId: from.taskId } });
+    else if (from?.chatId) void navigate({ to: "/chats/$chatId", params: { chatId: from.chatId } });
   };
 
   const decide = async (approval: Approval, decision: ApprovalDecision, message?: string) => {
@@ -189,8 +88,8 @@ export function InboxPage() {
         delete next[approval.id];
         return next;
       });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals(workspace.id) });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.approvals(workspace.id, "all") });
+      // Pending and handled lists alike (the pending one shares its key with the count).
+      void queryClient.invalidateQueries({ queryKey: chatKeys.allApprovals(workspace.id) });
     }
   };
 
@@ -271,7 +170,7 @@ export function InboxPage() {
               title={filter === "done" ? "Done" : "Handled today"}
               count={handled.length}
             />
-            {handled.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing answered yet.</p> : null}
+            {handled.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing handled yet.</p> : null}
             {handled.map((item) => (
               <CollapsedRow
                 key={item.key}
@@ -324,6 +223,28 @@ function Crumbs({ item }: { item: Extract<InboxItem, { kind: "approval" }> }) {
   );
 }
 
+/** "Claude Code finished · 3 files changed +48 −12" (W24); the line counts while it waits for review. */
+function ReviewLine({ review, agentName, handled }: { review: InboxReview; agentName: string | null; handled: boolean }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-xs">
+      <span className="truncate text-muted-foreground">
+        {agentName ? `${agentName} finished` : "Finished"}
+        {review.files ? ` · ${plural(review.files, "file", "files")} changed` : ""}
+      </span>
+      {!handled && review.lines ? (
+        <>
+          <span className="shrink-0 font-medium text-success tabular-nums" aria-label={`${review.lines.added} lines added`}>
+            +{review.lines.added}
+          </span>
+          <span className="shrink-0 font-medium text-destructive tabular-nums" aria-label={`${review.lines.removed} lines removed`}>
+            −{review.lines.removed}
+          </span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 function ItemMark({ item, dim }: { item: InboxItem; dim?: boolean }) {
   return (
     <span className={cn("shrink-0", dim && "opacity-60")}>
@@ -347,7 +268,7 @@ function CollapsedRow({
   viewerId: string;
   handled?: boolean;
 }) {
-  const title = item.kind === "approval" ? approvalQuestion(item.approval.title) : item.task.title;
+  const title = item.kind === "review" ? (item.context?.title ?? (item.review.kind === "chat" ? "Chat" : "Task")) : approvalLabel(item.approval);
   return (
     <div
       role="listitem"
@@ -365,7 +286,7 @@ function CollapsedRow({
       <div className="flex min-w-0 flex-1 flex-col gap-0.75">
         {item.kind === "review" ? (
           <span className="flex min-w-0 items-center gap-2 text-sm">
-            <span className="shrink-0 text-muted-foreground">{item.task.id}</span>
+            {item.context?.id ? <span className="shrink-0 text-muted-foreground">{item.context.id}</span> : null}
             <button type="button" onClick={onOpen} className={cn("truncate text-left font-semibold outline-none hover:underline focus-visible:underline", handled && "font-medium text-muted-foreground")}>
               {title}
             </button>
@@ -373,17 +294,15 @@ function CollapsedRow({
         ) : (
           <span className={cn("truncate text-sm", handled ? "font-medium text-muted-foreground" : "font-semibold text-foreground")}>{title}</span>
         )}
-        {item.kind === "approval" ? (
-          <Crumbs item={item} />
-        ) : (
-          <span className="truncate text-xs text-muted-foreground">
-            {item.agentName ? `${item.agentName} finished` : "Waiting for your review"}
-            {item.run && item.run.changedFiles > 0 ? ` · ${plural(item.run.changedFiles, "file", "files")} changed` : ""}
-          </span>
-        )}
+        {item.kind === "approval" ? <Crumbs item={item} /> : <ReviewLine review={item.review} agentName={item.agentName} handled={handled} />}
       </div>
       <span className="flex w-35 shrink-0 items-center gap-1.25">
-        {handled && item.kind === "approval" ? (
+        {handled && item.kind === "review" ? (
+          <>
+            <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-success" />
+            <span className="truncate text-xs text-foreground">{reviewOutcome(item.review)}</span>
+          </>
+        ) : handled && item.kind === "approval" ? (
           <>
             <HugeiconsIcon
               icon={item.approval.status === "allowed" ? Tick02Icon : UnavailableIcon}
@@ -444,7 +363,7 @@ function ExpandedApproval({
         <div className="flex flex-col gap-0.75">
           <div className="flex h-4.5 items-center gap-2">
             <button type="button" onClick={onOpen} className="truncate text-left text-sm font-semibold text-foreground outline-none hover:underline focus-visible:underline">
-              {approvalQuestion(approval.title)}
+              {approvalLabel(approval)}
             </button>
             <span className="flex-1" />
             <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(approval.createdAt)}</span>

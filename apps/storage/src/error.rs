@@ -3,6 +3,7 @@
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::http::StatusCode;
+use axum::http::header::RETRY_AFTER;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
@@ -15,6 +16,8 @@ pub struct ApiError {
     pub message: String,
     /// The current version, for `409 conflict` on a stale `baseVersion`.
     pub current: Option<Box<Version>>,
+    /// Seconds to wait before trying again (`Retry-After`).
+    pub retry_after: Option<u64>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -26,7 +29,14 @@ impl ApiError {
             code,
             message: message.into(),
             current: None,
+            retry_after: None,
         }
+    }
+
+    /// Tells the client to try again after `seconds` (`Retry-After`).
+    pub fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
     }
 
     pub fn unauthorized(message: impl Into<String>) -> Self {
@@ -63,6 +73,7 @@ impl ApiError {
                 current.version
             ),
             current: Some(Box::new(current)),
+            retry_after: None,
         }
     }
 
@@ -125,7 +136,13 @@ impl IntoResponse for ApiError {
         if let Some(current) = self.current {
             body["current"] = serde_json::to_value(*current).unwrap_or_default();
         }
-        (self.status, Json(body)).into_response()
+        let mut response = (self.status, Json(body)).into_response();
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, axum::http::HeaderValue::from(seconds));
+        }
+        response
     }
 }
 

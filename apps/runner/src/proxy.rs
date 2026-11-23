@@ -468,20 +468,15 @@ impl<'de> serde::Deserialize<'de> for TopLevel {
     }
 }
 
-impl TopLevel {
-    fn get(&self, key: &str) -> Option<&RawValue> {
-        self.0
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_ref())
+/// The body that goes out: the checked fields, in the agent's order, written afresh.
+struct Outgoing(Vec<(String, serde_json::Value)>);
+
+impl Outgoing {
+    fn value(&self, key: &str) -> Option<&serde_json::Value> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
-    fn value(&self, key: &str) -> Option<serde_json::Value> {
-        self.get(key)
-            .and_then(|raw| serde_json::from_str(raw.get()).ok())
-    }
-
-    fn set(&mut self, key: &str, value: Box<RawValue>) {
+    fn set(&mut self, key: &str, value: serde_json::Value) {
         match self.0.iter_mut().find(|(k, _)| k == key) {
             Some(entry) => entry.1 = value,
             None => self.0.push((key.to_string(), value)),
@@ -496,7 +491,7 @@ impl TopLevel {
             }
             out.push_str(&serde_json::to_string(key).unwrap_or_default());
             out.push(':');
-            out.push_str(value.get());
+            out.push_str(&serde_json::to_string(value).unwrap_or_default());
         }
         out.push('}');
         out.into_bytes()
@@ -541,31 +536,23 @@ fn rewrite(
     let parsed: TopLevel = serde_json::from_slice(raw).map_err(|_| invalid())?;
     let checked = calls::check(shape, parsed.0, allowance)
         .map_err(|why| ProxyError::new(StatusCode::BAD_REQUEST, "invalid_request_error", why))?;
-    let mut call = TopLevel(checked.entries);
-    let asked = call.value("model");
-    let model = match (&route.fast_model, asked.as_ref().and_then(|v| v.as_str())) {
+    let mut call = Outgoing(checked.entries);
+    let asked = call.value("model").and_then(|v| v.as_str());
+    let model = match (&route.fast_model, asked) {
         (Some(fast), Some(asked)) if fast == asked => fast.clone(),
         _ => route.model.clone(),
     };
-    call.set(
-        "model",
-        RawValue::from_string(serde_json::to_string(&model).unwrap_or_default())
-            .map_err(|_| invalid())?,
-    );
+    call.set("model", serde_json::Value::String(model.clone()));
     if route.api == Api::OpenAi
         && path == "/chat/completions"
-        && call.value("stream") == Some(serde_json::Value::Bool(true))
+        && call.value("stream") == Some(&serde_json::Value::Bool(true))
     {
         let mut options = match call.value("stream_options") {
-            Some(serde_json::Value::Object(options)) => options,
+            Some(serde_json::Value::Object(options)) => options.clone(),
             _ => serde_json::Map::new(),
         };
         options.insert("include_usage".into(), serde_json::Value::Bool(true));
-        let raw = serde_json::to_string(&options).unwrap_or_default();
-        call.set(
-            "stream_options",
-            RawValue::from_string(raw).map_err(|_| invalid())?,
-        );
+        call.set("stream_options", serde_json::Value::Object(options));
     }
     Ok(Rewritten {
         body: call.to_bytes(),
@@ -1436,21 +1423,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn keeps_the_call_as_the_agent_wrote_it_but_the_model() {
+    async fn sends_the_call_it_checked_written_afresh_with_the_run_model() {
         let setup = setup().await;
-        let opened = open(
-            &setup,
-            route_to(&setup, Api::Anthropic, "anthropic", "run-model"),
-            TestMeter::new("anthropic", 500.0),
-        );
-        let raw = r#"{"max_tokens":10, "model":"x","temperature":0.1000000000000000055511151231257827,"messages":[{"role":"user","content":"hé"}]}"#;
+        let route = route_to(&setup, Api::Anthropic, "anthropic", "run-model");
         let allowance = Allowance {
             web: false,
             priced_search: true,
         };
+        // The fields go out in the agent's order, each written from the value that was checked.
+        let raw = r#"{"max_tokens":10, "model":"x","temperature":0.1,"messages":[{"role":"user","content":"hé"}]}"#;
         let rewritten = rewrite(
             raw.as_bytes(),
-            &route_to(&setup, Api::Anthropic, "anthropic", "run-model"),
+            &route,
             "/messages",
             Shape::Messages,
             allowance,
@@ -1458,10 +1442,47 @@ mod tests {
         .unwrap();
         assert_eq!(
             String::from_utf8(rewritten.body).unwrap(),
-            r#"{"max_tokens":10,"model":"run-model","temperature":0.1000000000000000055511151231257827,"messages":[{"role":"user","content":"hé"}]}"#
+            r#"{"max_tokens":10,"model":"run-model","temperature":0.1,"messages":[{"content":"hé","role":"user"}]}"#
         );
         assert_eq!(rewritten.max_output_tokens, 10);
-        drop(opened);
+        // A key repeated inside a value goes out once: the copy the check saw.
+        let raw = r#"{"max_tokens":10,"messages":[],"tools":[{"type":"web_search_20250305","name":"web_search","type":"custom","input_schema":{}}]}"#;
+        let rewritten = rewrite(
+            raw.as_bytes(),
+            &route,
+            "/messages",
+            Shape::Messages,
+            allowance,
+        )
+        .unwrap();
+        let body = String::from_utf8(rewritten.body).unwrap();
+        assert!(!body.contains("web_search_20250305"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_call_that_names_a_field_twice_without_calling_the_provider() {
+        let setup = setup().await;
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::Anthropic, "anthropic", "claude-haiku-5-5"),
+            TestMeter::new("anthropic", 500.0),
+        );
+        // A provider that takes the last copy would run the dearest model, counted as the run's.
+        let response = reqwest::Client::new()
+            .post(format!("{}/v1/messages", setup.proxy.local_url()))
+            .header("x-api-key", &opened.token)
+            .header("content-type", "application/json")
+            .body(r#"{"model":"claude-haiku-5-5","max_tokens":10,"messages":[],"model":"claude-opus-5-5"}"#)
+            .send()
+            .await
+            .unwrap();
+        let (status, error) = error_of(response).await;
+        assert_eq!(status, 400);
+        assert_eq!(
+            error["error"]["message"],
+            "A model call may name model only once."
+        );
+        assert!(setup.upstream.seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

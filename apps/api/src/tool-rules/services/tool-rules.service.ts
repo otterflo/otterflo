@@ -5,10 +5,11 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { invalid, notFound } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { ToolRule, type ToolRuleValue } from '../entities/tool-rule.entity.js';
-import { TOOL_CATALOG } from '../lib/tool-catalog.js';
+import { NO_ASK_TOOLS, toolsByGroup } from '../lib/tool-catalog.js';
+import { RuleChangesService } from './rule-changes.service.js';
 import type { ToolRuleDto, ToolRuleOverrideDto, ToolRulesDto } from '../dto/tool-rules.dto.js';
 
-export const DEFAULT_RULES_TEXT = 'Read-only tools are allowed. Every other tool asks.';
+export const DEFAULT_RULES_TEXT = 'Read-only tools are allowed, fetching web pages is off, and every other tool asks.';
 
 const toDto = (rule: ToolRule): ToolRuleDto => ({
   tool: rule.tool,
@@ -45,6 +46,7 @@ export class ToolRulesService {
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectRepository(ToolRule) private readonly rules: Repository<ToolRule>,
     private readonly access: WorkspaceAccessService,
+    private readonly changes: RuleChangesService,
   ) {}
 
   /** The rules runs for `userId` follow in a workspace (contracts/agent-runs.md, context `rules`). */
@@ -72,7 +74,7 @@ export class ToolRulesService {
       workspace: rows.filter((row) => row.userId === null).map(toDto),
       personal: rows.filter((row) => row.userId !== null).map(toDto),
       defaults: DEFAULT_RULES_TEXT,
-      tools: TOOL_CATALOG.map((tool) => ({ ...tool })),
+      tools: toolsByGroup(),
       ...(role === 'member' ? {} : { overrides: await this.overrides(workspaceId, actor.userId) }),
     };
   }
@@ -99,8 +101,8 @@ export class ToolRulesService {
   /** Sets a workspace rule (owners and admins) or the caller's own rule. */
   async set(actor: Actor, workspaceId: string, input: { tool: string; rule: ToolRuleValue; personal?: boolean }): Promise<ToolRuleDto> {
     // webfetch decides whether the sandbox gets the internet at all (contracts/agent-runs.md, "Rule keys").
-    if (input.tool === 'webfetch' && input.rule === 'ask') {
-      throw invalid("webfetch can only be Allowed or Off: a sandbox can't ask before each connection.");
+    if (NO_ASK_TOOLS.has(input.tool) && input.rule === 'ask') {
+      throw invalid(`${input.tool} can only be Allowed or Off: a sandbox can't ask before each connection.`);
     }
     if (input.personal) {
       await this.access.membership(actor, workspaceId);
@@ -117,6 +119,7 @@ export class ToolRulesService {
     else await this.access.requireAdmin(actor, workspaceId, "change the workspace's tool rules");
     const result = await this.rules.delete({ workspaceId, tool, userId: personal ? actor.userId : IsNull() });
     if (!result.affected) throw notFound('No rule for that tool.');
+    this.changes.changed(workspaceId);
   }
 
   private async upsert(workspaceId: string, userId: string | null, tool: string, rule: ToolRuleValue): Promise<ToolRule> {
@@ -128,6 +131,7 @@ export class ToolRulesService {
        RETURNING "id"`,
       [workspaceId, userId, tool, rule],
     )) as Array<{ id: string }>;
+    this.changes.changed(workspaceId);
     return this.rules.findOneByOrFail({ id: rows[0]!.id });
   }
 }

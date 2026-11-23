@@ -5,6 +5,27 @@
 //   harness (packages/sandbox, "Rule keys a harness reads").
 import type { ToolRuleValue } from '../entities/tool-rule.entity.js';
 
+/**
+ * The groups of the agent rules settings page, in the order it shows them. A group with no tools
+ * (Move, rename and delete, until a tool does that) is left out.
+ */
+export const TOOL_GROUPS = [
+  { id: 'read', title: 'Read files and tasks' },
+  { id: 'write', title: 'Write files' },
+  { id: 'move', title: 'Move, rename and delete' },
+  { id: 'restore', title: 'Restore old versions' },
+  { id: 'tasks', title: 'Create and update tasks' },
+  { id: 'shell', title: 'Run shell commands' },
+  { id: 'code', title: 'Edit code' },
+  { id: 'web', title: 'Fetch web pages' },
+] as const;
+
+export type ToolGroupId = (typeof TOOL_GROUPS)[number]['id'];
+export interface ToolGroup {
+  id: ToolGroupId;
+  title: string;
+}
+
 export interface ToolInfo {
   /** The rule key, as in `PUT /v1/workspaces/:id/tool-rules`. */
   tool: string;
@@ -15,6 +36,8 @@ export interface ToolInfo {
   readOnly: boolean;
   /** Set when the tool has no rule of its own and follows another tool's rule instead. */
   follows?: string;
+  /** Its group on the settings page (TOOL_GROUPS). */
+  group: ToolGroupId;
 }
 
 /**
@@ -22,17 +45,17 @@ export interface ToolInfo {
  * a unit test keeps this list in step with the server.
  */
 export const OTTERFLO_TOOLS: readonly ToolInfo[] = [
-  { tool: 'list_files', title: 'List files', source: 'otterflo', readOnly: true },
-  { tool: 'read_file', title: 'Read a file', source: 'otterflo', readOnly: true },
-  { tool: 'write_file', title: 'Write a file', source: 'otterflo', readOnly: false },
-  { tool: 'search_files', title: 'Search files', source: 'otterflo', readOnly: true },
-  { tool: 'list_versions', title: 'List versions', source: 'otterflo', readOnly: true },
-  { tool: 'restore_version', title: 'Restore a version', source: 'otterflo', readOnly: false },
-  { tool: 'list_tasks', title: 'List tasks', source: 'otterflo', readOnly: true },
-  { tool: 'get_task', title: 'Get a task', source: 'otterflo', readOnly: true },
-  { tool: 'create_task', title: 'Create a task', source: 'otterflo', readOnly: false },
-  { tool: 'update_task', title: 'Update a task', source: 'otterflo', readOnly: false },
-  { tool: 'next_task', title: 'Next task', source: 'otterflo', readOnly: true },
+  { tool: 'list_files', title: 'List files', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'read_file', title: 'Read a file', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'write_file', title: 'Write a file', source: 'otterflo', readOnly: false, group: 'write' },
+  { tool: 'search_files', title: 'Search files', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'list_versions', title: 'List versions', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'restore_version', title: 'Restore a version', source: 'otterflo', readOnly: false, group: 'restore' },
+  { tool: 'list_tasks', title: 'List tasks', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'get_task', title: 'Get a task', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'create_task', title: 'Create a task', source: 'otterflo', readOnly: false, group: 'tasks' },
+  { tool: 'update_task', title: 'Update a task', source: 'otterflo', readOnly: false, group: 'tasks' },
+  { tool: 'next_task', title: 'Next task', source: 'otterflo', readOnly: true, group: 'read' },
 ];
 
 /**
@@ -40,22 +63,79 @@ export const OTTERFLO_TOOLS: readonly ToolInfo[] = [
  * writing and patching files; `glob`, `grep` and `skill` follow `read` unless they have a rule.
  */
 export const SANDBOX_TOOLS: readonly ToolInfo[] = [
-  { tool: 'shell', title: 'Run commands', source: 'sandbox', readOnly: false },
-  { tool: 'edit', title: 'Edit files', source: 'sandbox', readOnly: false },
-  { tool: 'read', title: 'Read files', source: 'sandbox', readOnly: true },
-  { tool: 'glob', title: 'Find files', source: 'sandbox', readOnly: true, follows: 'read' },
-  { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read' },
-  { tool: 'skill', title: 'Use skills', source: 'sandbox', readOnly: true, follows: 'read' },
-  { tool: 'webfetch', title: 'Fetch web pages', source: 'sandbox', readOnly: false },
+  { tool: 'shell', title: 'Run commands', source: 'sandbox', readOnly: false, group: 'shell' },
+  { tool: 'edit', title: 'Edit files', source: 'sandbox', readOnly: false, group: 'code' },
+  { tool: 'read', title: 'Read files', source: 'sandbox', readOnly: true, group: 'read' },
+  { tool: 'glob', title: 'Find files', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
+  { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
+  { tool: 'skill', title: 'Use skills', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
+  { tool: 'webfetch', title: 'Fetch web pages', source: 'sandbox', readOnly: false, group: 'web' },
 ];
 
 export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SANDBOX_TOOLS];
 
 /**
+ * Tools whose rule can only be Allowed or Off: a sandbox can't ask before each connection. With no
+ * rule they are Off, and a rule that would make them ask (a `*` of Ask) makes them Off too.
+ */
+export const NO_ASK_TOOLS: ReadonlySet<string> = new Set(['webfetch']);
+
+const ALL_RULES: readonly ToolRuleValue[] = ['allowed', 'ask', 'off'];
+
+/** The rules a tool can be set to. */
+export function rulesTaken(tool: string): ToolRuleValue[] {
+  return NO_ASK_TOOLS.has(tool) ? ['allowed', 'off'] : [...ALL_RULES];
+}
+
+/** The rule a tool follows with no rule of its own and no `*` rule. */
+export function defaultRule(tool: string, readOnly: boolean): ToolRuleValue {
+  if (NO_ASK_TOOLS.has(tool)) return 'off';
+  return readOnly ? 'allowed' : 'ask';
+}
+
+/**
+ * The tools for the settings page, by group in TOOL_GROUPS' order (the catalog's order within a
+ * group), each with its group's id and title, its `default` (no rule set) and the rules it `takes`.
+ * Groups without tools don't appear.
+ */
+export function toolsByGroup(
+  catalog: readonly ToolInfo[] = TOOL_CATALOG,
+): Array<Omit<ToolInfo, 'group'> & { group: ToolGroup; default: ToolRuleValue; takes: ToolRuleValue[] }> {
+  return TOOL_GROUPS.flatMap((group) =>
+    catalog
+      .filter((tool) => tool.group === group.id)
+      .map((tool) => ({
+        ...tool,
+        group: { id: group.id, title: group.title },
+        default: defaultRule(tool.tool, tool.readOnly),
+        takes: rulesTaken(tool.tool),
+      })),
+  );
+}
+
+/**
+ * The rules a run gets, with the tools that take only Allowed or Off settled: one that would ask
+ * (no rule and no `*`, a `*` of Ask, or an old stored Ask) is Off, written out, so the worker, the
+ * runner and the harnesses never fall back to Ask for it. One that follows a `*` of Allowed or Off
+ * (Full access, or the workspace's own) is left to follow it.
+ */
+export function settleNoAskTools(rules: Record<string, ToolRuleValue>): Record<string, ToolRuleValue> {
+  const settled = { ...rules };
+  for (const tool of NO_ASK_TOOLS) {
+    const rule = settled[tool] ?? settled['*'];
+    if (rule === undefined || rule === 'ask') settled[tool] = 'off';
+  }
+  return settled;
+}
+
+/**
  * The rule for a tool call: the tool's own rule, else the workspace's `*` rule, else the default,
- * where tools that only read (MCP `readOnlyHint`) are allowed and every other tool asks. The
- * agent worker decides the same way (apps/agents/src/otterflo/tools.ts).
+ * where tools that only read (MCP `readOnlyHint`) are allowed, webfetch is off and every other
+ * tool asks. The agent worker decides the same way (apps/agents/src/otterflo/tools.ts); runs get
+ * webfetch settled in their rules (settleNoAskTools), so no one falls back to Ask for it.
  */
 export function ruleForTool(tool: string, rules: Record<string, ToolRuleValue>, readOnly: boolean): ToolRuleValue {
-  return rules[tool] ?? rules['*'] ?? (readOnly ? 'allowed' : 'ask');
+  const rule = rules[tool] ?? rules['*'] ?? defaultRule(tool, readOnly);
+  // webfetch never asks: Ask means Off for it.
+  return NO_ASK_TOOLS.has(tool) && rule === 'ask' ? 'off' : rule;
 }

@@ -33,6 +33,10 @@ const RUN_SUBNET_PREFIX: u32 = 28;
 const SUBNET_ATTEMPTS: usize = 16;
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 10 * 1024 * 1024;
 const TIMEOUT_EXIT_CODE: i64 = 124;
+/// Room for a tar archive's own headers around one file read out of a sandbox.
+const TAR_OVERHEAD_BYTES: u64 = 64 * 1024;
+/// A kept sandbox's name ends with this and the second it is kept until.
+const KEPT_MARK: &str = ".kept-";
 /// Output chunks of a process waiting to be read. Past that, reading pauses.
 const PROCESS_BUFFER: usize = 64;
 
@@ -76,6 +80,101 @@ pub struct ContainerSpec {
     pub nano_cpus: i64,
     pub pids_limit: i64,
     pub init: bool,
+    /// The image's files can't be changed: the sandbox writes only to `mounts`.
+    pub read_only_root: bool,
+    pub mounts: Vec<DiskMount>,
+}
+
+/// A folder the sandbox may write to: a tmpfs volume of its own, removed with the sandbox, so
+/// what is written there counts toward the sandbox's memory and can't fill the Docker host's
+/// disk. Docker's archive API reaches volumes, which a plain tmpfs mount it can't.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiskMount {
+    pub target: String,
+    pub size_mb: u64,
+    /// The volume's options for `mount -t tmpfs`: size, owner and mode.
+    pub options: String,
+}
+
+/// The sandbox's writable folders and their sizes. Everything else is read only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Disk {
+    /// Who owns the workdir and home: the sandbox images' `agent` user.
+    pub uid: u64,
+    pub gid: u64,
+    pub workdir_mb: u64,
+    /// The sandbox user's home, and its size.
+    pub home: Option<(String, u64)>,
+    /// Shared temporary folders (mode 1777), and their sizes.
+    pub temporary: Vec<(String, u64)>,
+    /// Folders only the runner writes (as root), such as the agents' settings, and their size.
+    pub config: Vec<String>,
+    pub config_mb: u64,
+}
+
+impl Default for Disk {
+    fn default() -> Self {
+        Disk {
+            uid: 1000,
+            gid: 1000,
+            workdir_mb: 1024,
+            home: Some(("/home/agent".into(), 512)),
+            temporary: vec![
+                ("/tmp".into(), 512),
+                ("/var/tmp".into(), 256),
+                ("/run/lock".into(), 1),
+            ],
+            // Not /etc/otterflo itself: the images keep OpenCode's own config folder there, and a
+            // tmpfs volume starts empty, without the image's files.
+            config: vec!["/etc/otterflo/run".into(), "/etc/claude-code".into()],
+            config_mb: 16,
+        }
+    }
+}
+
+impl Disk {
+    /// The volumes for a sandbox whose workdir is `workdir`.
+    pub fn mounts(&self, workdir: &str) -> Vec<DiskMount> {
+        let mut mounts = vec![DiskMount {
+            target: workdir.into(),
+            size_mb: self.workdir_mb,
+            options: format!(
+                "size={}m,uid={},gid={},mode=0755",
+                self.workdir_mb, self.uid, self.gid
+            ),
+        }];
+        if let Some((home, size)) = &self.home {
+            mounts.push(DiskMount {
+                target: home.clone(),
+                size_mb: *size,
+                options: format!("size={size}m,uid={},gid={},mode=0700", self.uid, self.gid),
+            });
+        }
+        for (target, size) in &self.temporary {
+            mounts.push(DiskMount {
+                target: target.clone(),
+                size_mb: *size,
+                options: format!("size={size}m,mode=1777"),
+            });
+        }
+        for target in &self.config {
+            mounts.push(DiskMount {
+                target: target.clone(),
+                size_mb: self.config_mb,
+                options: format!("size={}m,mode=0755", self.config_mb),
+            });
+        }
+        // One volume per folder, the first one asked for winning.
+        let mut seen = std::collections::HashSet::new();
+        mounts.retain(|mount| seen.insert(mount.target.clone()));
+        mounts
+    }
+}
+
+/// When a kept sandbox goes (ms since the epoch), and the name it had, from its name.
+pub fn kept_until(name: &str) -> Option<(String, i64)> {
+    let (original, seconds) = name.trim_start_matches('/').rsplit_once(KEPT_MARK)?;
+    Some((original.to_string(), seconds.parse::<i64>().ok()? * 1000))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -152,10 +251,17 @@ pub trait Engine: Send + Sync {
     async fn exec(&self, container: &str, spec: &ExecSpec) -> Result<ExecStream, SandboxError>;
     /// An exec's exit code, once it has ended.
     async fn exec_exit_code(&self, exec_id: &str) -> Result<Option<i64>, SandboxError>;
-    /// Unpacks a tar archive at `/`.
-    async fn upload(&self, container: &str, tar: Vec<u8>) -> Result<(), SandboxError>;
-    /// A tar archive of a path; None when there is nothing there.
-    async fn download(&self, container: &str, path: &str) -> Result<Option<Vec<u8>>, SandboxError>;
+    /// Unpacks a tar archive at `path`, a folder.
+    async fn upload(&self, container: &str, path: &str, tar: Vec<u8>) -> Result<(), SandboxError>;
+    /// A tar archive of a path, read to at most `max_bytes` (`TooLarge` past that); None when
+    /// there is nothing there.
+    async fn download(
+        &self,
+        container: &str,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<Option<Vec<u8>>, SandboxError>;
+    async fn rename_container(&self, id: &str, name: &str) -> Result<(), SandboxError>;
 }
 
 // --- The provider ------------------------------------------------------------------------------
@@ -189,6 +295,8 @@ pub struct ProviderOptions {
     pub command: Option<Vec<String>>,
     /// Run Docker's init as PID 1, for images without one.
     pub init: bool,
+    /// The writable folders and their sizes. None: the image's files stay writable, unbounded.
+    pub disk: Option<Disk>,
 }
 
 impl Default for ProviderOptions {
@@ -204,6 +312,7 @@ impl Default for ProviderOptions {
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
             command: None,
             init: false,
+            disk: Some(Disk::default()),
         }
     }
 }
@@ -247,7 +356,8 @@ impl DockerProvider {
     }
 
     /// Removes the sandboxes that carry all of `labels`, such as every sandbox a runner started
-    /// or the one of a run, and their networks. Returns how many sandboxes were removed.
+    /// or the one of a run, and their networks. A sandbox kept after its files could not be
+    /// saved stays until its time is up. Returns how many sandboxes were removed.
     pub async fn remove_where(
         &self,
         labels: &BTreeMap<String, String>,
@@ -264,21 +374,56 @@ impl DockerProvider {
     /// Removes sandboxes made longer ago than `older_than`, and their networks.
     pub async fn remove_stale(&self, older_than: Duration) -> Result<usize, SandboxError> {
         let cutoff = chrono::Utc::now().timestamp_millis() - older_than.as_millis() as i64;
-        self.remove(&BTreeMap::new(), move |created| created <= cutoff)
+        self.remove(&BTreeMap::new(), move |found| found.created_ms <= cutoff)
             .await
+    }
+
+    /// Removes kept sandboxes whose time is up, with their networks: a runner that restarted
+    /// lost the timer that would have.
+    pub async fn remove_expired_kept(
+        &self,
+        labels: &BTreeMap<String, String>,
+    ) -> Result<usize, SandboxError> {
+        let now = chrono::Utc::now().timestamp_millis();
+        let kept: Vec<Found> = self
+            .engine
+            .list_containers(&label_filters(labels))
+            .await?
+            .into_iter()
+            .filter(|found| kept_until(&found.name).is_some_and(|(_, until)| until <= now))
+            .collect();
+        let mut removed = 0;
+        for found in kept {
+            if self.engine.remove_container(&found.name).await.is_ok() {
+                removed += 1;
+            }
+            if let Some((network, _)) = kept_until(&found.name)
+                && self.options.run_networks.is_some()
+            {
+                let _ = remove_network(self.engine.as_ref(), &network).await;
+            }
+        }
+        Ok(removed)
     }
 
     async fn remove(
         &self,
         labels: &BTreeMap<String, String>,
-        keep: impl Fn(i64) -> bool,
+        chosen: impl Fn(&Found) -> bool,
     ) -> Result<usize, SandboxError> {
         let filters = label_filters(labels);
+        let now = chrono::Utc::now().timestamp_millis();
         let mut removed = 0;
+        // A kept sandbox's network is named as the sandbox was.
+        let mut kept_networks = std::collections::HashSet::new();
         for container in self.engine.list_containers(&filters).await? {
-            if keep(container.created_ms)
-                && self.engine.remove_container(&container.name).await.is_ok()
+            if let Some((network, until)) = kept_until(&container.name)
+                && until > now
             {
+                kept_networks.insert(network);
+                continue;
+            }
+            if chosen(&container) && self.engine.remove_container(&container.name).await.is_ok() {
                 removed += 1;
             }
         }
@@ -286,7 +431,8 @@ impl DockerProvider {
         if self.options.run_networks.is_some() {
             for network in self.engine.list_networks(&filters).await? {
                 if network.labels.get(RUN_NETWORK_LABEL).map(String::as_str) == Some("1")
-                    && keep(network.created_ms)
+                    && !kept_networks.contains(&network.name)
+                    && chosen(&network)
                 {
                     let _ = remove_network(self.engine.as_ref(), &network.name).await;
                 }
@@ -487,7 +633,15 @@ impl SandboxProvider for DockerProvider {
             nano_cpus: (limits.cpus * 1e9).round() as i64,
             pids_limit: limits.pids,
             init: self.options.init,
+            read_only_root: self.options.disk.is_some(),
+            mounts: self
+                .options
+                .disk
+                .as_ref()
+                .map(|disk| disk.mounts(options.workdir.as_deref().unwrap_or("/workspace")))
+                .unwrap_or_default(),
         };
+        let writable: Vec<String> = spec.mounts.iter().map(|m| m.target.clone()).collect();
         let remove_run_network = || async {
             if let Some(run_network) = &run_network {
                 let _ = remove_network(self.engine.as_ref(), run_network).await;
@@ -529,6 +683,7 @@ impl SandboxProvider for DockerProvider {
                 max_output_bytes: self.options.max_output_bytes,
                 owner: std::sync::Mutex::new((0, 0)),
                 stopped: AtomicBool::new(false),
+                writable: writable.clone(),
             };
             sandbox.prepare().await?;
             Ok::<DockerSandbox, SandboxError>(sandbox)
@@ -556,6 +711,8 @@ pub struct DockerSandbox {
     max_output_bytes: usize,
     owner: std::sync::Mutex<(u64, u64)>,
     stopped: AtomicBool,
+    /// The folders it may write to, with a read-only root. Empty: it writes anywhere.
+    writable: Vec<String>,
 }
 
 /// What an exec wrote, kept up to a limit per stream.
@@ -632,7 +789,28 @@ fn tar_of(entries: &[(String, &[u8], u32, u64, u64)]) -> Result<Vec<u8>, Sandbox
     })
 }
 
+/// "100 MiB", "512 KiB": a size for messages.
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{} MiB", (bytes as f64 / 1024.0 / 1024.0).round())
+    } else {
+        format!("{} KiB", (bytes as f64 / 1024.0).round())
+    }
+}
+
 impl DockerSandbox {
+    /// The volume a path is in, with a read-only root: the deepest one that holds it.
+    fn volume_of(&self, path: &str) -> Option<String> {
+        self.writable
+            .iter()
+            .filter(|root| {
+                path == root.as_str()
+                    || path.starts_with(&format!("{}/", root.trim_end_matches('/')))
+            })
+            .max_by_key(|root| root.len())
+            .cloned()
+    }
+
     fn assert_running(&self) -> Result<(), SandboxError> {
         if self.stopped.load(Ordering::SeqCst) {
             return Err(SandboxError::new(
@@ -801,6 +979,7 @@ impl Sandbox for DockerSandbox {
             exit_code,
             stdout: collected.stdout,
             stderr,
+            truncated: collected.truncated,
         })
     }
 
@@ -923,27 +1102,66 @@ impl Sandbox for DockerSandbox {
             }
         }
         // Docker unpacks the archive itself, so it can write files the sandbox user can't change.
-        let mut batch = Vec::new();
-        let mut size = 0;
-        for entry in entries {
-            if !batch.is_empty() && size + entry.1.len() > 64 * 1024 * 1024 {
-                self.engine.upload(&self.id, tar_of(&batch)?).await?;
-                batch.clear();
-                size = 0;
+        // With a read-only root it unpacks only into a volume, so each archive goes to one.
+        let mut groups: Vec<(String, Vec<(String, &[u8], u32, u64, u64)>)> = Vec::new();
+        for (path, content, mode, uid, gid) in entries {
+            let root = match self.volume_of(&path) {
+                Some(root) => root,
+                None if self.writable.is_empty() => "/".to_string(),
+                None => {
+                    return Err(SandboxError::new(
+                        ErrorCode::Invalid,
+                        format!("{path} is outside the folders a sandbox may write to."),
+                    ));
+                }
+            };
+            let relative = path[root.len()..].trim_start_matches('/').to_string();
+            match groups.iter_mut().find(|(known, _)| *known == root) {
+                Some((_, group)) => group.push((relative, content, mode, uid, gid)),
+                None => groups.push((root, vec![(relative, content, mode, uid, gid)])),
             }
-            size += entry.1.len();
-            batch.push(entry);
         }
-        if !batch.is_empty() {
-            self.engine.upload(&self.id, tar_of(&batch)?).await?;
+        for (root, group) in groups {
+            let mut batch = Vec::new();
+            let mut size = 0;
+            for entry in group {
+                if !batch.is_empty() && size + entry.1.len() > 64 * 1024 * 1024 {
+                    self.engine.upload(&self.id, &root, tar_of(&batch)?).await?;
+                    batch.clear();
+                    size = 0;
+                }
+                size += entry.1.len();
+                batch.push(entry);
+            }
+            if !batch.is_empty() {
+                self.engine.upload(&self.id, &root, tar_of(&batch)?).await?;
+            }
         }
         Ok(())
     }
 
-    async fn read_file(&self, path: &str) -> Result<Vec<u8>, SandboxError> {
+    async fn keep_until(&self, until_ms: i64) -> Result<(), SandboxError> {
+        // Labels can't change after a container is made, so the mark goes in its name.
+        let name = format!("{}{KEPT_MARK}{}", self.name, until_ms.div_euclid(1000));
+        self.engine.rename_container(&self.id, &name).await
+    }
+
+    async fn read_file(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, SandboxError> {
         self.assert_running()?;
         let absolute = resolve(&self.workdir, path);
-        let Some(archive) = self.engine.download(&self.id, &absolute).await? else {
+        let limit = max_bytes.saturating_add(TAR_OVERHEAD_BYTES);
+        let too_large = || {
+            SandboxError::new(
+                ErrorCode::TooLarge,
+                format!("Larger than {}.", format_size(max_bytes)),
+            )
+        };
+        let archive = match self.engine.download(&self.id, &absolute, limit).await {
+            Ok(archive) => archive,
+            Err(error) if error.code == ErrorCode::TooLarge => return Err(too_large()),
+            Err(error) => return Err(error),
+        };
+        let Some(archive) = archive else {
             return Err(SandboxError::new(
                 ErrorCode::NotFound,
                 format!("No file at {absolute} in the sandbox."),
@@ -958,6 +1176,9 @@ impl Sandbox for DockerSandbox {
                 SandboxError::new(ErrorCode::Invalid, format!("{absolute} could not be read."))
             })?;
             if entry.header().entry_type().is_file() {
+                if entry.header().size().unwrap_or(0) > max_bytes {
+                    return Err(too_large());
+                }
                 let mut content = Vec::new();
                 std::io::Read::read_to_end(&mut entry, &mut content).map_err(|_| {
                     SandboxError::new(ErrorCode::Invalid, format!("{absolute} could not be read."))
@@ -1289,7 +1510,33 @@ impl Engine for BollardEngine {
         name: &str,
         spec: &ContainerSpec,
     ) -> Result<String, SandboxError> {
-        use bollard::models::{ContainerCreateBody, HostConfig};
+        use bollard::models::{
+            ContainerCreateBody, HostConfig, Mount, MountType, MountVolumeOptions,
+            MountVolumeOptionsDriverConfig,
+        };
+        let labels: HashMap<String, String> = spec.labels.clone().into_iter().collect();
+        // Anonymous volumes, removed with the container.
+        let mounts: Vec<Mount> = spec
+            .mounts
+            .iter()
+            .map(|mount| Mount {
+                target: Some(mount.target.clone()),
+                typ: Some(MountType::VOLUME),
+                volume_options: Some(MountVolumeOptions {
+                    labels: Some(labels.clone()),
+                    driver_config: Some(MountVolumeOptionsDriverConfig {
+                        name: Some("local".into()),
+                        options: Some(HashMap::from([
+                            ("type".to_string(), "tmpfs".to_string()),
+                            ("device".to_string(), "tmpfs".to_string()),
+                            ("o".to_string(), mount.options.clone()),
+                        ])),
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .collect();
         let body = ContainerCreateBody {
             image: Some(spec.image.clone()),
             cmd: spec.cmd.clone(),
@@ -1305,6 +1552,8 @@ impl Engine for BollardEngine {
                 cap_drop: Some(vec!["ALL".into()]),
                 security_opt: Some(vec!["no-new-privileges:true".into()]),
                 init: spec.init.then_some(true),
+                readonly_rootfs: spec.read_only_root.then_some(true),
+                mounts: (!mounts.is_empty()).then_some(mounts),
                 ..Default::default()
             }),
             ..Default::default()
@@ -1383,7 +1632,14 @@ impl Engine for BollardEngine {
         Ok(containers
             .into_iter()
             .map(|container| Found {
-                name: container.id.unwrap_or_default(),
+                // Its name, which says whether it is kept; Docker takes a name wherever an id goes.
+                name: container
+                    .names
+                    .as_ref()
+                    .and_then(|names| names.first())
+                    .map(|name| name.trim_start_matches('/').to_string())
+                    .or(container.id)
+                    .unwrap_or_default(),
                 created_ms: container.created.unwrap_or(0) * 1000,
                 labels: container.labels.unwrap_or_default().into_iter().collect(),
             })
@@ -1459,9 +1715,9 @@ impl Engine for BollardEngine {
         })
     }
 
-    async fn upload(&self, container: &str, tar: Vec<u8>) -> Result<(), SandboxError> {
+    async fn upload(&self, container: &str, path: &str, tar: Vec<u8>) -> Result<(), SandboxError> {
         let options = bollard::query_parameters::UploadToContainerOptionsBuilder::default()
-            .path("/")
+            .path(path)
             .build();
         self.docker
             .upload_to_container(
@@ -1473,7 +1729,12 @@ impl Engine for BollardEngine {
             .map_err(|error| self.error(error))
     }
 
-    async fn download(&self, container: &str, path: &str) -> Result<Option<Vec<u8>>, SandboxError> {
+    async fn download(
+        &self,
+        container: &str,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<Option<Vec<u8>>, SandboxError> {
         let options = bollard::query_parameters::DownloadFromContainerOptionsBuilder::default()
             .path(path)
             .build();
@@ -1483,12 +1744,31 @@ impl Engine for BollardEngine {
         let mut archive = Vec::new();
         while let Some(chunk) = stream.next().await {
             match chunk {
-                Ok(bytes) => archive.extend_from_slice(&bytes),
+                Ok(bytes) => {
+                    // Stops reading: a file that grew since it was listed must not fill memory.
+                    if (archive.len() + bytes.len()) as u64 > max_bytes {
+                        return Err(SandboxError::new(
+                            ErrorCode::TooLarge,
+                            format!("{path} is larger than the runner reads."),
+                        ));
+                    }
+                    archive.extend_from_slice(&bytes);
+                }
                 Err(error) if status_of(&error) == Some(404) => return Ok(None),
                 Err(error) => return Err(self.error(error)),
             }
         }
         Ok(Some(archive))
+    }
+
+    async fn rename_container(&self, id: &str, name: &str) -> Result<(), SandboxError> {
+        let options = bollard::query_parameters::RenameContainerOptionsBuilder::default()
+            .name(name)
+            .build();
+        self.docker
+            .rename_container(id, options)
+            .await
+            .map_err(|error| self.error(error))
     }
 }
 
@@ -1796,7 +2076,7 @@ pub mod testing {
                         })
                     })
                     .map(|c| Found {
-                        name: c.id.clone(),
+                        name: c.name.clone(),
                         created_ms: 0,
                         labels: c.spec.labels.clone(),
                     })
@@ -1859,14 +2139,23 @@ pub mod testing {
             }))
         }
 
-        async fn upload(&self, container: &str, tar: Vec<u8>) -> Result<(), SandboxError> {
-            self.log(format!("upload {container}"));
+        async fn upload(
+            &self,
+            container: &str,
+            root: &str,
+            tar: Vec<u8>,
+        ) -> Result<(), SandboxError> {
+            self.log(format!("upload {container} {root}"));
             let mut archive = tar::Archive::new(tar.as_slice());
             let mut files = Vec::new();
             for entry in archive.entries().unwrap() {
                 let mut entry = entry.unwrap();
                 let header = entry.header().clone();
-                let path = format!("/{}", entry.path().unwrap().display());
+                let path = format!(
+                    "{}/{}",
+                    root.trim_end_matches('/'),
+                    entry.path().unwrap().display()
+                );
                 let mut content = Vec::new();
                 std::io::Read::read_to_end(&mut entry, &mut content).unwrap();
                 files.push((
@@ -1890,6 +2179,7 @@ pub mod testing {
             &self,
             container: &str,
             path: &str,
+            max_bytes: u64,
         ) -> Result<Option<Vec<u8>>, SandboxError> {
             let found = self.with(|s| {
                 s.containers
@@ -1901,9 +2191,21 @@ pub mod testing {
                 return Ok(None);
             };
             let name = path.rsplit('/').next().unwrap_or("file").to_string();
-            Ok(Some(
-                tar_of(&[(name, content.as_slice(), mode, 0, 0)]).unwrap(),
-            ))
+            let archive = tar_of(&[(name, content.as_slice(), mode, 0, 0)]).unwrap();
+            if archive.len() as u64 > max_bytes {
+                return Err(SandboxError::new(ErrorCode::TooLarge, "too large"));
+            }
+            Ok(Some(archive))
+        }
+
+        async fn rename_container(&self, id: &str, name: &str) -> Result<(), SandboxError> {
+            self.log(format!("rename {id} {name}"));
+            self.with(|s| {
+                if let Some(c) = s.containers.iter_mut().find(|c| c.id == id) {
+                    c.name = name.into();
+                }
+            });
+            Ok(())
         }
     }
 }
@@ -2375,7 +2677,8 @@ mod tests {
             ExecResult {
                 exit_code: 3,
                 stdout: "/tmp NAME=Priya from stdin".into(),
-                stderr: "warn".into()
+                stderr: "warn".into(),
+                truncated: false
             }
         );
     }
@@ -2449,7 +2752,7 @@ mod tests {
         sandbox
             .write_files(vec![
                 SandboxFile::new("docs/plan.md", "# Plan"),
-                SandboxFile::read_only("/etc/otterflo/opencode.json", "{}"),
+                SandboxFile::read_only("/etc/otterflo/run/opencode.json", "{}"),
             ])
             .await
             .unwrap();
@@ -2457,7 +2760,7 @@ mod tests {
             let files = &s.containers[0].files;
             let plan = &files["/workspace/docs/plan.md"];
             assert_eq!((plan.1, plan.2, plan.3), (0o644, 1000, 1000));
-            let config = &files["/etc/otterflo/opencode.json"];
+            let config = &files["/etc/otterflo/run/opencode.json"];
             assert_eq!((config.1, config.2, config.3), (0o640, 0, 1000));
             assert!(
                 s.requests
@@ -2470,9 +2773,157 @@ mod tests {
                     .any(|r| r.contains("mkdir -p -- /workspace/docs /etc"))
             );
         });
-        assert_eq!(sandbox.read_file("docs/plan.md").await.unwrap(), b"# Plan");
-        let missing = sandbox.read_file("nope.txt").await.unwrap_err();
+        assert_eq!(
+            sandbox.read_file("docs/plan.md", 1024).await.unwrap(),
+            b"# Plan"
+        );
+        let missing = sandbox.read_file("nope.txt", 1024).await.unwrap_err();
         assert_eq!(missing.code, ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn bounds_every_folder_a_sandbox_can_write_to_and_writes_files_into_them() {
+        let engine = FakeEngine::new();
+        let sandbox = provider(&engine, None)
+            .create(CreateOptions {
+                workdir: Some("/workspace".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        engine.with(|s| {
+            let spec = &s.containers[0].spec;
+            assert!(spec.read_only_root);
+            let mounts: Vec<(&str, &str)> = spec
+                .mounts
+                .iter()
+                .map(|m| (m.target.as_str(), m.options.as_str()))
+                .collect();
+            assert_eq!(
+                mounts,
+                [
+                    ("/workspace", "size=1024m,uid=1000,gid=1000,mode=0755"),
+                    ("/home/agent", "size=512m,uid=1000,gid=1000,mode=0700"),
+                    ("/tmp", "size=512m,mode=1777"),
+                    ("/var/tmp", "size=256m,mode=1777"),
+                    ("/run/lock", "size=1m,mode=1777"),
+                    ("/etc/otterflo/run", "size=16m,mode=0755"),
+                    ("/etc/claude-code", "size=16m,mode=0755"),
+                ]
+            );
+        });
+        // Docker unpacks into a volume only, so each archive goes to the volume that holds it.
+        sandbox
+            .write_files(vec![
+                SandboxFile::new("docs/plan.md", "# Plan"),
+                SandboxFile::new("/home/agent/.claude/CLAUDE.md", "Be brief."),
+                SandboxFile::read_only("/etc/otterflo/run/opencode.json", "{}"),
+            ])
+            .await
+            .unwrap();
+        engine.with(|s| {
+            let id = s.containers[0].id.clone();
+            for root in ["/workspace", "/home/agent", "/etc/otterflo/run"] {
+                assert!(
+                    s.requests.contains(&format!("upload {id} {root}")),
+                    "{root}"
+                );
+            }
+            assert!(
+                s.containers[0]
+                    .files
+                    .contains_key("/home/agent/.claude/CLAUDE.md")
+            );
+        });
+        let outside = sandbox
+            .write_files(vec![SandboxFile::new("/usr/local/bin/tool", "x")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            outside.message,
+            "/usr/local/bin/tool is outside the folders a sandbox may write to."
+        );
+        // Without a disk the image's files stay writable, as before.
+        let engine = FakeEngine::new();
+        let open = DockerProvider::new(
+            engine.clone(),
+            ProviderOptions {
+                image: Some("otterflo-sandbox:test".into()),
+                disk: None,
+                ..Default::default()
+            },
+        );
+        let sandbox = open.create(CreateOptions::default()).await.unwrap();
+        sandbox
+            .write_files(vec![SandboxFile::new("/usr/local/bin/tool", "x")])
+            .await
+            .unwrap();
+        engine.with(|s| {
+            assert!(!s.containers[0].spec.read_only_root);
+            assert!(s.containers[0].spec.mounts.is_empty());
+        });
+    }
+
+    #[tokio::test]
+    async fn reads_a_file_only_up_to_its_limit() {
+        let engine = FakeEngine::new();
+        let sandbox = provider(&engine, None)
+            .create(CreateOptions::default())
+            .await
+            .unwrap();
+        sandbox
+            .write_files(vec![SandboxFile::new("notes.md", "x".repeat(4_096))])
+            .await
+            .unwrap();
+        // A file that grew past the limit is not read into memory.
+        let error = sandbox.read_file("notes.md", 1_024).await.unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (ErrorCode::TooLarge, "Larger than 1 KiB.")
+        );
+        assert_eq!(
+            sandbox.read_file("notes.md", 8_192).await.unwrap().len(),
+            4_096
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_a_sandbox_by_name_and_the_sweeps_leave_it_until_its_time_is_up() {
+        let engine = FakeEngine::new();
+        with_externals(&engine);
+        let provider = provider(&engine, Some(per_run()));
+        let runner = labels(&[("dev.otterflo.runner", "runner-a")]);
+        let options = || CreateOptions {
+            network: Some(SandboxNetwork::Internal),
+            labels: runner.clone(),
+            ..Default::default()
+        };
+        let kept = provider.create(options()).await.unwrap();
+        provider.create(options()).await.unwrap();
+        let original = engine.with(|s| s.containers[0].name.clone());
+        let in_an_hour = chrono::Utc::now().timestamp_millis() + 3_600_000;
+        kept.keep_until(in_an_hour).await.unwrap();
+        let name = engine.with(|s| s.containers[0].name.clone());
+        assert_eq!(
+            kept_until(&name),
+            Some((original.clone(), in_an_hour / 1000 * 1000))
+        );
+        // A restart's sweep removes the other sandbox, not the kept one or its network.
+        assert_eq!(provider.remove_where(&runner).await.unwrap(), 1);
+        assert_eq!(provider.remove_expired_kept(&runner).await.unwrap(), 0);
+        engine.with(|s| {
+            assert_eq!(s.containers.len(), 1);
+            assert!(s.networks.iter().any(|n| n.spec.name == original));
+        });
+        // Once its time is up, the sweep takes it and its network.
+        kept.keep_until(chrono::Utc::now().timestamp_millis() - 1_000)
+            .await
+            .unwrap();
+        assert_eq!(provider.remove_expired_kept(&runner).await.unwrap(), 1);
+        engine.with(|s| {
+            assert!(s.containers.is_empty());
+            assert!(!s.networks.iter().any(|n| n.spec.name == original));
+        });
     }
 
     #[tokio::test]

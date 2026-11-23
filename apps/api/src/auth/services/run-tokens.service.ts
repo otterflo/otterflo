@@ -1,21 +1,37 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, Repository } from 'typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { rateLimited, unauthorized } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { rowToRun } from '../../runs/lib/run-mapper.js';
 import { isActiveStatus } from '../../runs/lib/run-types.js';
+import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import type { Actor } from '../lib/actor.js';
 import { API_KEY_RATE_LIMIT } from '../lib/auth.options.js';
-import { User } from '../../users/entities/user.entity.js';
 import { deriveRunTokenKey, signRunToken, verifyRunToken } from '../lib/run-token.js';
 
 export interface MintedRunToken {
   token: string;
   expiresAt: Date;
+}
+
+/** The run's person and their role in its workspace, read with the run. */
+interface RunPerson {
+  started_by: string;
+  workspace_id: string;
+  person_name: string;
+  person_email: string;
+  person_image: string | null;
+  member_role: string | null;
+  workspace_name: string;
+  workspace_slug: string;
+  workspace_logo: string | null;
+  workspace_metadata: string | null;
+  workspace_created_at: Date;
 }
 
 /** Requests a run token made in the current window: `otterflo:mcp:rate:run:<runId>:<window>`. */
@@ -34,7 +50,6 @@ export class RunTokensService {
   constructor(
     @InjectEnv() env: Env,
     @InjectDataSource() private readonly dataSource: DataSource,
-    @InjectRepository(User) private readonly users: Repository<User>,
     private readonly redis: RedisService,
   ) {
     this.key = deriveRunTokenKey(env.BETTER_AUTH_SECRET);
@@ -49,7 +64,12 @@ export class RunTokensService {
     return { token, expiresAt: new Date(exp * 1000) };
   }
 
-  /** The person a run token acts for, with the run's agent. Workspace membership is checked by callers. */
+  /**
+   * The person a run token acts for, with the run's agent. One query reads the run, its person
+   * and their membership of the run's workspace, as they are now: the actor carries the run
+   * (`run.record`) and the role (`run.role`, null once they left), so the MCP server reads
+   * neither again in this request. Callers still refuse a person who is no longer a member.
+   */
   async authenticate(token: string): Promise<Actor> {
     let claims;
     try {
@@ -61,22 +81,42 @@ export class RunTokensService {
     await this.countRequest(claims.run);
     // A plain query: the runs module imports auth, not the other way round.
     const rows = (await this.dataSource.query(
-      `SELECT "status", "started_by", "workspace_id" FROM "runs" WHERE "id" = $1`,
+      `SELECT r.*, u."name" AS "person_name", u."email" AS "person_email", u."image" AS "person_image", m."role" AS "member_role",
+         w."name" AS "workspace_name", w."slug" AS "workspace_slug", w."logo" AS "workspace_logo",
+         w."metadata" AS "workspace_metadata", w."created_at" AS "workspace_created_at"
+       FROM "runs" r
+       JOIN "users" u ON u."id" = r."started_by"
+       JOIN "workspaces" w ON w."id" = r."workspace_id"
+       LEFT JOIN "workspace_members" m ON m."workspace_id" = r."workspace_id" AND m."user_id" = r."started_by"
+       WHERE r."id" = $1`,
       [claims.run],
-    )) as Array<{ status: string; started_by: string; workspace_id: string }>;
-    const run = rows[0];
-    if (!run || run.started_by !== claims.sub || run.workspace_id !== claims.ws) throw unauthorized('This run token is not valid.');
-    if (!isActiveStatus(run.status)) throw unauthorized('This run has ended, so its token no longer works.');
-    const user = await this.users.findOneBy({ id: claims.sub });
-    if (!user) throw unauthorized('This run token is not valid.');
+    )) as Array<Record<string, unknown> & RunPerson>;
+    const row = rows[0];
+    if (!row || row.started_by !== claims.sub || row.workspace_id !== claims.ws) throw unauthorized('This run token is not valid.');
+    if (!isActiveStatus(String(row.status))) throw unauthorized('This run has ended, so its token no longer works.');
+    const record = rowToRun(row);
+    record.workspace = {
+      id: row.workspace_id,
+      name: row.workspace_name,
+      slug: row.workspace_slug,
+      logo: row.workspace_logo,
+      metadata: row.workspace_metadata,
+      createdAt: row.workspace_created_at,
+    };
     return {
-      userId: user.id,
-      name: user.name,
-      email: user.email,
-      image: user.image,
+      userId: claims.sub,
+      name: row.person_name,
+      email: row.person_email,
+      image: row.person_image ?? null,
       apiKey: { id: `run:${claims.run}`, name: claims.act.name, workspaceId: claims.ws },
       activeWorkspaceId: claims.ws,
-      run: { id: claims.run, agent: claims.act, expiresAt: new Date(claims.exp * 1000) },
+      run: {
+        id: claims.run,
+        agent: claims.act,
+        expiresAt: new Date(claims.exp * 1000),
+        record,
+        role: row.member_role === null ? null : primaryRole(row.member_role),
+      },
     };
   }
 

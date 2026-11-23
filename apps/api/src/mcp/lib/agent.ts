@@ -1,4 +1,4 @@
-import { agentForClient } from '@otterflo/agent-registry';
+import { agentForClient, clientNameKey } from '@otterflo/agent-registry';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 
 /** What an MCP client says about itself in `initialize` (`clientInfo`). */
@@ -12,7 +12,6 @@ export interface McpClientInfo {
 const KNOWN_CLIENTS: Record<string, string> = {
   'claude-code': 'Claude Code',
   'claude-ai': 'Claude',
-  'claude-desktop': 'Claude Desktop',
   codex: 'Codex',
   'codex-mcp-client': 'Codex',
   cursor: 'Cursor',
@@ -37,18 +36,13 @@ const titleCase = (id: string) =>
 
 /**
  * The agent an MCP client is, for the `act` claim: `claude-code` → { id: "claude-code",
- * name: "Claude Code" }. A client the agent registry knows (by its id or one of its `clients`,
- * such as `codex-mcp-client` for Codex) is that agent, so tasks assigned to it reach it through
- * `next_task`. Unknown clients keep their own name; a client that sends none is "mcp-client".
+ * name: "Claude Code" }. A client the agent registry knows (by its id or one of its
+ * `mcpClientNames`, such as `codex-mcp-client` for Codex or `openai-mcp` for ChatGPT) is that
+ * agent, so tasks assigned to `agent:<id>` reach it through `next_task`. Unknown clients keep
+ * their own name, read the same way (`clientNameKey`); a client that sends none is "mcp-client".
  */
 export function agentFromClientInfo(info?: McpClientInfo | null): ActingAgent {
-  const id =
-    (info?.name ?? '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 64) || 'mcp-client';
+  const id = clientNameKey(info?.name) || 'mcp-client';
   const known = agentForClient(id);
   if (known) return { id: known.id, name: known.name };
   const title = info?.title?.trim().slice(0, 80);

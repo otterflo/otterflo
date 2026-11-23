@@ -78,6 +78,8 @@ export interface Reading {
   usage?: StepUsage;
   /** It carried the call's final counts. A stream cut short, or an answer whose usage could not be read, did not. */
   complete: boolean;
+  /** A streamed Responses answer: the response's id and its output items' ids, which a later call may refer to. */
+  stored?: { id: string; items: string[] };
 }
 
 /** Reads a response as it passes through and says how many tokens it used. */
@@ -91,6 +93,7 @@ export class UsageReader {
   private partial: Counts | null = null;
   /** Counts that are final: Chat Completions' last chunk, Anthropic's `message_delta`, a Responses answer. */
   private last: Counts | null = null;
+  private stored: { id: string; items: string[] } | null = null;
 
   constructor(contentType: string | undefined) {
     this.streaming = (contentType ?? '').toLowerCase().includes('text/event-stream');
@@ -135,6 +138,7 @@ export class UsageReader {
     this.line = [];
     const counts = larger(this.partial, this.last);
     if (!counts) return { complete: false };
+    const stored = this.stored ? { stored: this.stored } : {};
     const cached = Math.min(counts.cached, counts.input);
     const writes = Math.min(counts.writes, counts.input - cached);
     return {
@@ -146,6 +150,7 @@ export class UsageReader {
         ...(counts.searches > 0 ? { webSearches: counts.searches } : {}),
       },
       complete: this.last !== null,
+      ...stored,
     };
   }
 
@@ -160,8 +165,14 @@ export class UsageReader {
     // Responses API's last events carry `response.usage`. Anthropic's message_start has
     // `message.usage`: the input, and the output only so far.
     this.last = larger(this.last, countsOf(parsed.usage));
-    this.last = larger(this.last, countsOf(object(parsed.response)?.usage));
+    const response = object(parsed.response);
+    this.last = larger(this.last, countsOf(response?.usage));
     this.partial = larger(this.partial, countsOf(object(parsed.message)?.usage));
+    // The response a later call may continue (`previous_response_id`) or refer into (`item_reference`).
+    if (response && typeof response.id === 'string' && countsOf(response.usage)) {
+      const output = Array.isArray(response.output) ? response.output : [];
+      this.stored = { id: response.id, items: output.map((item) => object(item)?.id).filter((id): id is string => typeof id === 'string') };
+    }
   }
 }
 

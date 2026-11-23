@@ -5,6 +5,7 @@ import { User } from '../users/entities/user.entity.js';
 import { ChatMessage } from '../chats/entities/chat-message.entity.js';
 import { Chat } from '../chats/entities/chat.entity.js';
 import { ModelProvidersModule } from '../model-providers/model-providers.module.js';
+import { SharingModule } from '../sharing/sharing.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { ToolRulesModule } from '../tool-rules/tool-rules.module.js';
@@ -12,6 +13,7 @@ import { Workspace } from '../workspaces/entities/workspace.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { RunEvent } from './entities/run-event.entity.js';
 import { Run } from './entities/run.entity.js';
+import { RunChangesService } from './services/run-changes.service.js';
 import { RunEventsConsumer } from './services/run-events.consumer.js';
 import { RunEventsHub } from './services/run-events.hub.js';
 import { RunHooks } from './services/run-hooks.js';
@@ -39,9 +41,11 @@ import { WorkspaceRunsController } from './controllers/workspace-runs.controller
     AgentSettingsModule,
     // Task runs, and who can see a task's runs.
     TasksModule,
+    // Who reads a chat run, and the folders its parts used (contracts/chat-sharing.md).
+    SharingModule,
   ],
   controllers: [RunsController, RunsInternalController, TaskRunsController, WorkspaceRunsController],
-  providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService],
+  providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService, RunChangesService],
   exports: [RunsService, RunStreamsService],
 })
 export class RunsModule {}

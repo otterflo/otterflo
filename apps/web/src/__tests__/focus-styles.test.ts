@@ -1,12 +1,20 @@
+import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { TreeRow } from "@otterflo/ui/components/tree";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-// The kit's stylesheet as text. Read from disk: the test runner hands CSS imports over empty.
+// The kit's stylesheet and components as text. Read from disk: the test runner hands CSS imports over empty.
 const fs = "node:fs";
-const { readFileSync } = (await import(/* @vite-ignore */ fs)) as { readFileSync: (path: URL, encoding: "utf8") => string };
-const css = readFileSync(new URL("../../../../packages/ui/src/styles/globals.css", import.meta.url), "utf8");
+const { readFileSync, readdirSync } = (await import(/* @vite-ignore */ fs)) as {
+  readFileSync: (path: URL, encoding: "utf8") => string;
+  readdirSync: (path: URL) => string[];
+};
+const kit = new URL("../../../../packages/ui/src/", import.meta.url);
+const css = readFileSync(new URL("styles/globals.css", kit), "utf8");
+const components = readdirSync(new URL("components/", kit))
+  .filter((name) => name.endsWith(".tsx"))
+  .map((name) => ({ name, source: readFileSync(new URL(`components/${name}`, kit), "utf8") }));
 
 /** The value of a custom property in the first block whose selector list starts with `selector`. */
 function token(selector: string, name: string): string | undefined {
@@ -31,6 +39,34 @@ describe("keyboard focus (docs/design.md: no rings, one shade darker)", () => {
       const focus = token(theme, "--tint-hover");
       expect(focus, theme).toMatch(/^#[0-9a-f]{6}$/);
       expect(focus, theme).not.toBe(tint);
+    }
+  });
+
+  it("gives every active or selected look a focus shade of its own wherever focus sets that property", () => {
+    // Tailwind writes `data-active:` and `data-selected:` after `focus-visible:` at the same
+    // specificity, so without a combined variant the active look hides keyboard focus.
+    const missing: string[] = [];
+    for (const { name, source } of components) {
+      for (const [, classes] of source.matchAll(/"([^"]*focus-visible:[^"]*)"/g)) {
+        for (const property of ["bg", "border", "text"]) {
+          if (!new RegExp(`(^|[\\s:])focus-visible:${property}-`).test(classes!)) continue;
+          for (const state of ["data-active", "data-selected"]) {
+            if (!new RegExp(`(^|[\\s:])${state}:${property}-`).test(classes!)) continue;
+            const combined = new RegExp(`${state}:focus-visible:${property}-|focus-visible:${state}:${property}-`).test(classes!);
+            if (!combined) missing.push(`${name}: ${state} ${property}`);
+          }
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("shows focus on the open tab, in the segmented and the line tabs", () => {
+    for (const variant of ["default", "line"] as const) {
+      const html = renderToStaticMarkup(
+        createElement(Tabs, { value: "a" }, createElement(TabsList, { variant }, createElement(TabsTrigger, { value: "a" }, "Preview"))),
+      );
+      expect(html, variant).toMatch(variant === "default" ? /data-active:focus-visible:bg-tint/ : /data-active:focus-visible:border-primary-hover/);
     }
   });
 

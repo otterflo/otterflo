@@ -39,6 +39,8 @@ interface Step {
   finished: boolean;
 }
 
+/** The most of one text block kept for the run's summary. The worker reads only its start. */
+const MAX_SUMMARY_TEXT = 200_000;
 const DENIED_MESSAGE = "The person you work for said no. Don't try this again. Carry on without it, or say what you need in your last message.";
 const TERMINAL = new Set(['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted']);
 
@@ -264,11 +266,14 @@ export class OpencodeSession {
     this.#emit({ type: 'message.delta', text: delta });
   }
 
+  /** Keeps the text blocks of the last message with text, for the summary: earlier messages' go, and each block is cut at MAX_SUMMARY_TEXT. */
   #endText(messageID: string, ordinal: number, text: string): void {
     let blocks = this.#texts.get(messageID);
     if (!blocks) this.#texts.set(messageID, (blocks = new Map()));
-    blocks.set(ordinal, text);
-    if (text.trim()) this.#lastTextMessage = messageID;
+    blocks.set(ordinal, text.length > MAX_SUMMARY_TEXT ? text.slice(0, MAX_SUMMARY_TEXT) : text);
+    if (!/\S/.test(text)) return;
+    this.#lastTextMessage = messageID;
+    for (const other of this.#texts.keys()) if (other !== messageID) this.#texts.delete(other);
   }
 
   #finalText(): string {

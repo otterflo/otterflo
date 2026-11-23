@@ -55,6 +55,22 @@ pub fn fit(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
+/// The most text one agent message keeps, in UTF-16 units: what the API stores of a
+/// `message.completed`. Text past it is neither kept nor streamed.
+pub const MESSAGE_MAX_UNITS: usize = 200 * 1024;
+
+/// The start of `text` that fits in `max` UTF-16 units, cut on a character boundary.
+pub fn prefix_units(text: &str, max: usize) -> &str {
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        if units + c.len_utf16() > max {
+            return &text[..i];
+        }
+        units += c.len_utf16();
+    }
+    text
+}
+
 /// The text in pieces of at most `max` UTF-16 units, cut on character boundaries.
 pub fn pieces(text: &str, max: usize) -> Vec<&str> {
     let mut out = Vec::new();
@@ -84,7 +100,7 @@ pub fn fit_event(kind: &str, data: &mut Value) {
     };
     match kind {
         "message.delta" => fit_at("/text", 64 * 1024),
-        "message.completed" => fit_at("/text", 200 * 1024),
+        "message.completed" => fit_at("/text", MESSAGE_MAX_UNITS),
         "step.started" => {
             fit_at("/stepId", 200);
             fit_at("/tool/name", 100);

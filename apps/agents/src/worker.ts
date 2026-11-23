@@ -23,6 +23,7 @@ import {
   parseRunEntry,
   RUN_CONTROL_STREAM,
   type RunContext,
+  RUN_STOP_PREFIX,
   RUNS_STREAM,
   type StreamEntry,
   WORKER_ALIVE_PREFIX,
@@ -40,11 +41,15 @@ const SWEEP_MS = 30_000;
 /** How often the worker tells the API which coding agents it can run, and checks their images. */
 const REPORT_MS = 30_000;
 const IMAGES_MS = 60_000;
+/** How often the worker removes kept sandboxes whose time is up. */
+const KEPT_SANDBOXES_MS = 5 * 60_000;
 /** A run whose worker sent no heartbeat for this long is taken as interrupted. */
 const STALE_SECONDS = 90;
 /** Stream entries a dead consumer read but never acknowledged are taken over after this long. */
 const CLAIM_IDLE_MS = 60_000;
 const SHUTDOWN_WAIT_MS = 15_000;
+/** How long a stop waits for its run's segment to start (a context read takes about a minute at most). */
+const STOP_MARK_MS = 10 * 60_000;
 
 export const INTERRUPTED = 'The agent worker stopped while it was working on this run. Start it again.';
 
@@ -198,6 +203,15 @@ export class Worker {
               .then(() => this.reportCodingAgents())
               .catch((error: unknown) => this.log.warn(`Checking the sandbox images: ${describeError(error)}`)),
           IMAGES_MS,
+        ),
+      );
+      this.timers.push(
+        setInterval(
+          () =>
+            void this.coding
+              ?.removeExpired()
+              .catch((error: unknown) => this.log.warn(`Removing kept sandboxes whose time is up: ${describeError(error)}`)),
+          KEPT_SANDBOXES_MS,
         ),
       );
     }
@@ -368,12 +382,19 @@ export class Worker {
     this.active.set(runId, segment);
     let result: SegmentResult;
     let suspended = false;
+    let ran = false;
     try {
+      // A stop that came while this segment's context was read, before it was in the list, left a
+      // mark. From here on a stop finds the segment itself.
+      if (await this.stopMarked(runId)) segment.abort({ kind: 'stop' });
       if (mode.type === 'start') await events.send('run.started', { run: ctx.run });
       const harness = ctx.run.agent.harness;
       const kind = this.kinds.get(harness) ?? this.coding?.kinds.get(harness);
-      const refused = kind ? await this.refusedEndpoint(ctx) : null;
-      if (!kind) {
+      const refused = kind && !segment.signal.aborted ? await this.refusedEndpoint(ctx) : null;
+      if (segment.signal.aborted) {
+        // Stopped before the agent began: a resumed tool call does not run.
+        result = { type: 'stopped' };
+      } else if (!kind) {
         const why =
           this.coding && harness !== OTTERFLO_AGENT_ID
             ? `${ctx.run.agent.name} can't run on this agent worker: its sandbox image is not on this machine.`
@@ -383,6 +404,7 @@ export class Worker {
         result = { type: 'failed', error: refused };
       } else {
         this.log.info(`Run ${runId}: ${mode.type === 'start' ? 'starting' : `resuming (${mode.decision})`} with ${ctx.run.agent.id} on ${ctx.model.provider}/${ctx.model.id}`);
+        ran = true;
         try {
           result = await kind.run(segment);
         } catch (error) {
@@ -390,6 +412,8 @@ export class Worker {
         }
       }
       suspended = await this.finishSegment(ctx, segment, events, result);
+      // A resumed run stopped before it ran keeps no suspended snapshot.
+      if (!ran && mode.type === 'resume') await this.dropSnapshot(runId);
     } finally {
       segment.dispose();
       this.active.delete(runId);
@@ -451,17 +475,20 @@ export class Worker {
 
     const report = segment.saveReport();
     const { conflicts } = report;
+    const notes = segment.notes();
+    // The harness's notes, then what save-back didn't do, after whatever the summary is.
+    const explained = (text: string) => withSaveNotes(withNotes(text, notes), report);
     await this.store.markEnded({ runId, usage, activeMs: segment.activeMs(), changedFiles });
     if (result.type === 'failed') {
-      const error = withSaveNotes(result.error, report);
+      const error = explained(result.error);
       await events.send('run.failed', { error, usage, changedFiles, conflicts });
       this.log.info(`Run ${runId}: failed (${result.error})`);
     } else if (result.type === 'stopped') {
-      const summary = withSaveNotes(stopSummary(reason ?? { kind: 'stop' }, ctx), report);
+      const summary = explained(stopSummary(reason ?? { kind: 'stop' }, ctx));
       await events.send('run.finished', { status: 'stopped', summary, usage, changedFiles, conflicts });
       this.log.info(`Run ${runId}: stopped`);
     } else {
-      const summary = withSaveNotes(finishSummary(result.summary ?? segment.lastMessage, changedFiles), report);
+      const summary = explained(finishSummary(result.summary ?? segment.lastMessage, changedFiles));
       await events.send('run.finished', { status: 'finished', summary, usage, changedFiles, conflicts });
       this.log.info(`Run ${runId}: finished`);
     }
@@ -540,6 +567,11 @@ export class Worker {
     }
   }
 
+  /** Whether a stop for the run came while no segment of it was in a worker's list. */
+  private async stopMarked(runId: string): Promise<boolean> {
+    return (await this.redis.exists(`${RUN_STOP_PREFIX}${runId}`).catch(() => 0)) === 1;
+  }
+
   /** Renews this worker's Redis key, which says it is alive, for as long as a heartbeat counts. */
   private async markAlive(): Promise<void> {
     await this.redis.set(`${WORKER_ALIVE_PREFIX}${this.consumer}`, String(Date.now()), 'PX', STALE_SECONDS * 1000).catch(() => undefined);
@@ -578,6 +610,11 @@ export class Worker {
       // finished a segment after another worker tried this hears the stop again, so it tries too.
       const waiting = await this.store.claimStopWaiting(control.runId);
       if (waiting) return this.endWaiting(waiting);
+      // The run may be between its claim and its segment (a start or a resume reading its context):
+      // leave a mark the segment checks once it is in the list, then look for it once more.
+      await this.redis.set(`${RUN_STOP_PREFIX}${control.runId}`, '1', 'PX', STOP_MARK_MS).catch(() => undefined);
+      const started = this.active.get(control.runId);
+      if (started) return started.abort({ kind: 'stop' });
       // Another worker may be working on it.
       if (fromStream) await this.redis.publish(WORKER_CONTROL_CHANNEL, JSON.stringify(control));
       return;
@@ -667,6 +704,11 @@ function listPaths(paths: string[], shown = 3): string {
   return `${listed.join(', ')} and ${paths.length - shown} more`;
 }
 
+/** A summary followed by notes, such as that the agent stopped at its limit for one turn. */
+export function withNotes(summary: string, notes: string[]): string {
+  return notes.reduce((text, note) => `${text} ${note}`, summary);
+}
+
 /**
  * A summary that also says what the run's save-back didn't do: files someone else saved
  * meanwhile (as withConflicts), files not saved and why, files the agent deleted that were kept,
@@ -696,9 +738,12 @@ export function withConflicts(summary: string, conflicts: string[]): string {
   return `${summary} Not saved, because someone else changed ${conflicts.length === 1 ? 'it' : 'them'} during the run: ${which}.`;
 }
 
+/** The most of a last message read for its summary: only its first paragraph, cut to 280 characters, is kept. */
+const SUMMARY_INPUT_CHARS = 10_000;
+
 /** The run's summary: the start of the agent's last message, or what it changed. */
 export function finishSummary(lastMessage: string, changedFiles: string[]): string {
-  const text = lastMessage.trim().split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').trim();
+  const text = lastMessage.trimStart().slice(0, SUMMARY_INPUT_CHARS).trim().split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').trim();
   if (text) return clipText(text, 280);
   if (!changedFiles.length) return 'Done.';
   return `Done. Changed ${changedFiles.length === 1 ? changedFiles[0] : `${changedFiles.length} files`}.`;

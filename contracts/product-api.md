@@ -24,12 +24,33 @@ Browsers may call only the Better Auth routes the web app uses. Every other rout
 
 - Signing up, in and out: `/sign-up/email`, `/sign-in/email`, `/sign-in/social`, `/callback/:id`, `/sign-out`, `/error`.
 - Links in emails: `/verify-email`, `/request-password-reset`, `/reset-password`, `/reset-password/:token`.
-- The session and the account settings: `/get-session`, `/list-sessions`, `/revoke-other-sessions`, `/update-user`, `/change-password`, `/list-accounts`, `/link-social`, `/unlink-account`.
+- The session and the account settings: `/get-session`, `/revoke-other-sessions`, `/update-user`, `/change-password`, `/list-accounts`, `/link-social`, `/unlink-account`. `/list-sessions` answers `404` ("Your devices are listed by GET /v1/me/devices."): it would hand every session's token to the page.
+
+The fields people set themselves are checked before Better Auth sees them, on `/sign-up/email` and `/update-user`. A value that doesn't fit answers `400` with `code: "INVALID_FIELD"` and a message that says why:
+
+- `name`: trimmed, then 1 to 100 characters.
+- `image`: `null` for none, or an `http` or `https` URL of at most 2048 characters.
+- `email` (sign-up): at most 254 characters.
+- Only each route's own fields: `name` and `image` on `/update-user`; `name`, `email`, `password`, `image`, `callbackURL` and `rememberMe` on `/sign-up/email`. Anything else (`emailVerified`, say) answers `400`.
+- A name and picture from Google are made to fit instead: the name cut to 100 characters, a picture that isn't an http(s) URL dropped.
 - The active workspace and the invitation page: `/organization/set-active`, `/organization/get-invitation`, `/organization/accept-invitation`, `/organization/reject-invitation`.
 
 The API calls Better Auth's other routes itself, from the server.
 
 `GET /v1/auth/providers` (public, no session needed) says which sign-in methods there are besides email and password, so the sign-in page can show them: `{ "google": boolean }`.
+
+### Settings · Account
+
+Each row of the Account page, and what the web app calls for it. Better Auth's routes are at `/api/auth`, with the Better Auth client.
+
+| Row | Read | Change |
+|---|---|---|
+| Name | `GET /v1/me` (`user.name`) | `POST /api/auth/update-user` `{ name }` |
+| Password | `GET /api/auth/list-accounts`: a `credential` account means they have one | `POST /api/auth/change-password` `{ currentPassword, newPassword, revokeOtherSessions? }` (`400` `INVALID_PASSWORD` for a wrong current one). Without a password (Google only): `POST /api/auth/request-password-reset` `{ email, redirectTo }`, whose emailed link sets one and signs them out everywhere |
+| Google | `GET /v1/auth/providers` (`google`: the server offers it) and `GET /api/auth/list-accounts` (a `google` account: connected) | Connect: `POST /api/auth/link-social` `{ provider: "google", callbackURL }`. Disconnect: `POST /api/auth/unlink-account` `{ accountId }`, the `google` account's `id`. It needs a session from the last 24 hours (`403` `SESSION_NOT_FRESH`: sign in again), and refuses the last way to sign in (`400` `FAILED_TO_UNLINK_LAST_ACCOUNT`) |
+| Devices | `GET /v1/me/devices` | Sign out the others: `POST /api/auth/revoke-other-sessions` |
+
+Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it returned every session's token and needed a session from the last 24 hours. The Devices row uses `GET /v1/me/devices`.
 
 ## Me
 
@@ -44,6 +65,26 @@ The API calls Better Auth's other routes itself, from the server.
 ```
 
 `plan` is as on Workspace (below).
+
+### Devices
+
+`GET /v1/me/devices`: where the signed-in person is signed in, for Settings · Account.
+
+```json
+{
+  "count": 2,
+  "devices": [
+    { "name": "Chrome on macOS", "lastActiveAt": "2026-11-23T09:12:00.000Z", "current": true },
+    { "name": "Safari on iPhone", "lastActiveAt": "2026-11-22T18:40:00.000Z", "current": false }
+  ]
+}
+```
+
+- Their live sessions, one device per user agent: two sessions in one browser are one device. `count` is how many devices, this one included.
+- `name` comes from the user agent: "Chrome on macOS", "Safari on iPhone", "Edge on Windows". Otterflo's desktop app (a user agent that names Otterflo) is "the Otterflo app"; one that says nothing useful is "Unknown device".
+- `lastActiveAt` is when one of its sessions last signed in or refreshed, to within a day (sessions refresh once a day). `current` marks the device of this request; it comes first, then the most recently active.
+- Only the caller's own sessions, and no tokens, session ids or addresses, so it needs no fresh sign-in. Signed-in people only: an API key gets `403`.
+- Signing out the other devices is Better Auth's `POST /api/auth/revoke-other-sessions`.
 
 ## Workspaces
 
@@ -76,7 +117,8 @@ Changing roles and removing people needs a signed-in person, not an API key.
 | Member | Nobody | Only themselves (leaving) |
 
 - A workspace always keeps an owner. Demoting or removing the last owner, themselves included, answers `409` `last_owner`. Other changes the table doesn't allow answer `403` `forbidden`.
-- Removing someone deletes their team memberships and their API keys for the workspace, and stops the runs they started in it, as stopped by the person who removed them. Their keys for other workspaces stay. The workspace is no longer active in their sessions, and their sessions stop working there, because every request checks membership.
+- Anyone can leave (`DELETE` with their own `userId`): members, admins, and owners while another owner stays. The last owner gets `409` `last_owner`, with the message "You are the only owner. Make someone else an owner before you leave." for the settings page to show.
+- Removing someone, or their leaving, deletes their team memberships and their API keys for the workspace, so their keys leave everyone's list (`scope=all`) and stop working. It stops the runs they started in it, as stopped by the person who removed them. Their keys for other workspaces stay. The workspace is no longer active in their sessions, and their sessions stop working there, because every request checks membership.
 - Better Auth's `organization.removeMember`, `organization.updateMemberRole` and `organization.leave` answer `404`: they would skip this cleanup.
 
 ### Invitations
@@ -97,6 +139,41 @@ Invitation: `{ id, email, role, teamIds, status, expiresAt, createdAt, invitedBy
 - Inviting an address that has a pending invitation cancels it and sends a new one, with the new role and teams.
 - Better Auth's `organization.inviteMember`, `organization.listInvitations`, `organization.cancelInvitation` and `organization.getFullOrganization` answer `404`.
 
+#### Invite preview
+
+`GET /v1/invitations/:invitationId` (public: signed in or not) is what the invite page (`WEB_URL/invite/:invitationId`) shows. Accepting and declining stay with Better Auth.
+
+```json
+{
+  "id": "5f0c…",
+  "status": "pending",
+  "expiresAt": "2026-11-30T09:00:00.000Z",
+  "role": "member",
+  "workspace": { "id": "0b9c…", "name": "Northwind", "slug": "northwind" },
+  "invitedBy": { "name": "Priya Shah", "image": null },
+  "emailHint": "s•••@northwind.example",
+  "forYou": true,
+  "alreadyMember": false,
+  "teams": [
+    { "id": "…", "name": "General", "color": "saffron", "icon": "home", "isGeneral": true },
+    { "id": "…", "name": "Design", "color": "magenta", "icon": "design", "isGeneral": false }
+  ],
+  "people": { "count": 6, "sample": [{ "name": "Priya Shah", "image": null }] },
+  "agents": { "count": 2, "sample": [{ "id": "otterflo", "name": "Otterflo", "logo": null, "kind": "builtin", "builtIn": true }] }
+}
+```
+
+- Always: `id`, `status`, `expiresAt`, `role`, `workspace`, `invitedBy` (whatever the status), `emailHint`, `forYou`, `alreadyMember`.
+- `status` is `pending`, `accepted`, `canceled`, `rejected` or `expired`: a pending invitation past `expiresAt` is `expired`.
+- `emailHint` is the invited address, always masked: its first character, then `•••`, then the domain. People without a name appear by their masked address too, never the address itself.
+- `forYou`: the signed-in person (a session, not an API key) is the one invited, by email. `alreadyMember`: they are in the workspace already. Both `false` when signed out.
+- Only when `forYou` and `pending`:
+  - `teams`: the teams they join on accepting, General first, then the invitation's teams by name. `icon` is the team's icon slug.
+  - `people`: the workspace's members, `count` and a `sample` of at most 4, longest-standing first.
+  - `agents`: the agents that work on the workspace's tasks: the built-in agent and the coding agents this server can start, leaving out those the workspace turned off. `sample` has at most 4, the built-in agent first; `logo` is the registry's logo slug. Assistants over MCP aren't counted.
+- An unknown id, or anything that isn't one, answers `404`.
+- At most 30 requests a minute per client address, unknown ids included; then `429` `rate_limited` with `Retry-After`. Responses are `Cache-Control: private, no-store`.
+
 ## Teams (team folders)
 
 Each team owns one share root, its folder in the storage service. **General** is a team that every member belongs to implicitly: there are no membership rows for it, and `teamIds` lists never include it.
@@ -111,7 +188,7 @@ Each team owns one share root, its folder in the storage service. **General** is
 
 Team: `{ id, name, key, color, icon, rootId, isGeneral, memberCount, isMember }`. Renaming a team renames its folder. `key` is the prefix of the team's task IDs (`MKT` in `MKT-12`); see `contracts/tasks-api.md`.
 
-`color` is one of `indigo`, `violet`, `magenta`, `red`, `orange` or `saffron`. The web app maps each to a gradient square (packages/ui `team-colors`). General starts saffron; General teams made before this keep their colour.
+`color` is one of `indigo`, `violet`, `magenta`, `red`, `orange` or `saffron`. The web app maps each to a gradient square (packages/ui `team-colors`). General is saffron: General teams that still had the old default, `indigo`, were made saffron by a migration (`1795370000200`). A General someone gave another colour keeps it.
 
 `icon` is what the team's square shows: `home`, `megaphone`, `chart`, `code`, `data`, `support`, `design`, `money`, `legal`, `briefcase` or `people`. A new team without one gets the icon its name suggests, as the sample teams do:
 
@@ -149,18 +226,20 @@ Clients refresh the token a minute before `expiresAt`.
 
 ## Chats
 
-A message can start an agent run, and the agent's replies are saved as messages. Runs, their events and approvals are in `contracts/agent-runs.md`.
+A message can start an agent run, and the agent's replies are saved as messages. A chat is its creator's, who can share it with members of the workspace to view or to reply: `contracts/chat-sharing.md` has who can do what, the members endpoints and the parts hidden from each reader. Runs, their events and approvals are in `contracts/agent-runs.md`.
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `GET /v1/workspaces/:id/chats` | | The caller's chats, most recently active first |
+| `GET /v1/workspaces/:id/chats` | | The caller's chats and those shared with them, most recently active first (at most 500) |
 | `POST /v1/workspaces/:id/chats` | `{ "title"? }` | `201` Chat |
-| `GET /v1/chats/:chatId` | | Chat |
-| `GET /v1/chats/:chatId/messages?before=&limit=` | | `Message[]`, oldest first. Without either, every message. `limit` (1–200): the newest that many. `before` (a message id): only the messages before it, 50 unless `limit` says otherwise; page back with the id of the oldest message you have, until a page comes back short. `400` when `before` is not a message in this chat |
-| `POST /v1/chats/:chatId/messages` | `{ "content", "attachments"?: [{ "nodeId" }], "agent"?: { "id", "model"? } }` | `201` Message. Starts a run when an agent answers in the chat (`contracts/agent-runs.md`); `409` while one is still going; `503` `unavailable` when the run could not be queued (the message is kept, the run fails) |
+| `GET /v1/chats/:chatId` | | Chat. `403` with `details.creator` for a member of the workspace it isn't shared with |
+| `PATCH /v1/chats/:chatId` | `{ "title": string \| null }` | Chat. Only its creator renames it (`403` for members it is shared with); `null` clears the title. It keeps its place in the list (`updatedAt` doesn't move) |
+| `GET /v1/chats/:chatId/messages?before=&limit=` | | A page of `Message[]`, oldest first: the newest `limit` messages (1–200, default 200), and with `before` (a message id) the ones before it. The `X-Has-More` response header is `true` when older messages remain (`false` otherwise): page back with the id of the oldest message you have. Browsers on the web app's origin can read it (CORS `Access-Control-Expose-Headers`). A page shorter than `limit` also means none are left, for clients that don't read headers. `400` when `before` is not a message in this chat. Hidden parts apply on every page |
+| `POST /v1/chats/:chatId/messages` | `{ "content", "attachments"?: [{ "nodeId" }], "agent"?: { "id", "model"? } }` | `201` Message, from the chat's creator or a member with `reply` (`403` for `view`). Starts a run that acts for the sender when an agent answers in the chat (`contracts/agent-runs.md`); `409` while one is still going; `503` `unavailable` when the run could not be queued (the message is kept, the run fails). Each attachment must be a file or folder the sender can open (`400`); `503` `storage_unavailable` while the storage service is down |
 
-- Chat: `{ id, workspaceId, title: string | null, createdBy, agentId: string | null, createdAt, updatedAt, activeRun }`. `title` is null until set; the UI shows "New chat". `agentId` is the agent that answers here: the last one a message named, or null for the workspace's default agent. `activeRun` is `{ id, status }` of the chat's run that is still going (`queued`, `running` or `waiting_approval`), or null: for the "working" dot. A person's own runs, chat and task runs alike, are in `GET /v1/workspaces/:id/runs?startedBy=me` (`contracts/agent-runs.md`).
-- Message: `{ id, chatId, role: "user" | "assistant" | "tool", content, attachments: [{ nodeId }], author: { userId, agent: { id, name } | null, name }, runId: string | null, createdAt }`. `runId` is the run a person's message started, or the run an agent's message came from.
+- Chat: `{ id, workspaceId, title: string | null, createdBy, agentId: string | null, createdAt, updatedAt, activeRun, access, memberCount }`. `title` is null until set; the UI shows "New chat". `agentId` is the agent that answers here: the last one a message named, or null for the workspace's default agent. `activeRun` is `{ id, status }` of the chat's run that is still going (`queued`, `running` or `waiting_approval`), or null: for the "working" dot. `access` is the caller's: `owner` (they created it), `reply` or `view`. `memberCount` is how many people it is shared with, not counting its creator. A person's own runs, chat and task runs alike, are in `GET /v1/workspaces/:id/runs?startedBy=me` (`contracts/agent-runs.md`).
+- Message: `{ id, chatId, role: "user" | "assistant" | "tool", content, attachments: [{ nodeId }], author: { userId, agent: { id, name } | null, name }, runId: string | null, createdAt }`. `runId` is the run a person's message started, or the run an agent's message came from. For a reader who can't open a folder it came from, an agent's message has `content: ""`, `hidden: true` and `sources` (the folders' names), and an attachment is `{ hidden: true, name }` (`contracts/chat-sharing.md`, "Hidden parts").
+- Paging: the web app shows a chat's newest 200 messages; "Load earlier" asks for `?before=<oldest id>` until `X-Has-More` is `false` (or a page comes back shorter than `limit`). Before 2026-11-23 a request without `before` or `limit` returned every message.
 
 ## Agents
 
@@ -180,6 +259,24 @@ What each person did with an agent's changes to a file: kept them, or rewound th
 - The file must be one the caller can see now, and `version` (and `rewoundTo`) must exist: `404` for a file they can't see or that is gone, `400` for a folder, a version that doesn't exist yet, or `rewoundTo` with `kept`.
 - Rewind itself is still the storage service's restore (`POST /v1/nodes/{nodeId}/restore`); this only records what the person did.
 
+## Inbox
+
+The Inbox puts together what agents need from a person: their pending approvals (`GET /v1/workspaces/:id/approvals`, `contracts/agent-runs.md`) and their reviews, below. "Handled today" is the approvals they answered (`?status=allowed,denied,expired&since=<start of today>`) and the reviews they handled (`?status=handled&since=<start of today>`).
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /v1/workspaces/:id/inbox/reviews?status=&since=&limit=` | | `200` InboxReview[], the caller's, newest first. `status`: `open` (Needs you), `handled`, or `all` (the default). `since`: only reviews handled at or after it (open ones: whose run ended then). `limit` 1–200, default 100 |
+| `POST /v1/workspaces/:id/inbox/done` | `{ "runIds"?: string[] }` or `{ "all": true }` | `200` `{ runIds }`: the reviews this marked done. `all` is Mark all done: every review still open. Runs that aren't the caller's, haven't ended, or are done already are left out. `400` with neither |
+| `DELETE /v1/workspaces/:id/inbox/done/:runId` | | `204`: back to open (unless every file is reviewed). `404` for a run that isn't the caller's or hasn't ended |
+
+- A review is one of the caller's runs that ended having changed files, or a task run that finished (it put its task in review). They come from the caller's newest 500 such runs.
+- InboxReview: `{ runId, kind, taskId, chatId, agent: { id, name }, status, finishedAt, files, kept, rewound, lines: { added, removed } | null, doneAt, reviewedAt, handledAt }`.
+  - `files` is how many files the run changed. `kept` and `rewound` count those the caller kept or rewound (`PUT …/file-reviews/:nodeId`) at the run's version of the file or a later one: "Kept 2 of 3 files". They are null until the run's changes are counted, and for a run that changed no file.
+  - `lines`: lines added and removed by the run across its files, from the version before its first save of each file to its last. Null until counted, or when no file could be compared (not text, or over 1 MiB).
+  - The API counts a run's changes once it ends (a run-ended listener), from the versions its agent saved for its person while it ran. A changed path it can't find (moved, deleted, or never saved by the run) can't be reviewed, so such a review stays open until marked done.
+  - `doneAt`: when the caller marked it done. `reviewedAt`: when the last of its files was kept or rewound, once every one has been. `handledAt` is the earlier of the two, and null while the review is open.
+- Each person sees and marks only their own reviews. Approvals are answered, never marked done.
+
 ## Move tickets
 
 Moving a node into another team folder needs a move ticket (`contracts/access-token.md`, "Move tickets"). Moves inside one team folder need none.
@@ -198,7 +295,7 @@ Better Auth API key plugin. Each key belongs to one person and one workspace (`m
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `GET /v1/workspaces/:id/api-keys?scope=` | | `ApiKey[]`, newest first, without secrets. `scope` is `mine` (the default: the caller's keys) or `all` (everyone's keys in the workspace, owners and admins only; members get `403`) |
+| `GET /v1/workspaces/:id/api-keys?scope=` | | `ApiKey[]`, newest first, without secrets. `scope` is `mine` (the default: the caller's keys) or `all` (everyone's keys in the workspace, owners and admins only; members get `403`). Only members' keys: the keys of someone who left or was removed are deleted with their membership |
 | `POST /v1/workspaces/:id/api-keys` | `{ "name" }` | `201` `{ id, name, key, createdAt }`; `key` is shown once |
 | `DELETE /v1/workspaces/:id/api-keys/:keyId` | | `204`. Members delete their own keys; owners and admins delete any key in the workspace. Someone else's key answers `404` to a member |
 
@@ -208,14 +305,15 @@ ApiKey: `{ id, name, start, createdAt, lastUsedAt, lastUsedBy, createdBy: { user
 - `createdBy` is the person who made the key, whom it acts as.
 - `lastUsedBy` is `{ id, name }` of the agent that last used the key, from the MCP client's `clientInfo` (`{ "id": "claude-code", "name": "Claude Code" }`). It is `null` when the key was last used over plain REST, or never.
 - Keys are created and deleted by a signed-in person, not with an API key.
-- A person's keys for a workspace are deleted when they leave it or are removed from it.
+- A person's keys for a workspace are deleted when they leave it or are removed from it. Keys left behind by removals before that were deleted by a migration (`1795370000201`).
 
 ## MCP server
 
-`/mcp`: the MCP Streamable HTTP transport. Auth is `Authorization: Bearer <workspace API key>`. Agent runs use a run token instead (`Bearer ofr_…`, minted per run; `contracts/agent-runs.md`), which acts as the run's person and agent. The server acts as the key's owner, with the agent taken from the MCP client's `initialize` request (`clientInfo.name`, for example `claude-code`). A client the agent registry knows, by its id or another name it goes by (`codex-mcp-client` is Codex, `claude-ai` is Claude), is that agent, so the tasks assigned to it reach it through `next_task`. Every write is recorded as "<agent> for <person>".
+`/mcp`: the MCP Streamable HTTP transport. The same server answers on `/internal/mcp` for the sandbox gateway (and for sandboxes of a worker or runner on the host); public proxies never route `/internal`. A sandboxed run's token (a coding agent's) works only on `/internal/mcp`: on `/mcp` it gets `403` `forbidden`. Auth is `Authorization: Bearer <workspace API key>`. Agent runs use a run token instead (`Bearer ofr_…`, minted per run; `contracts/agent-runs.md`), which acts as the run's person and agent. The server acts as the key's owner, with the agent taken from the MCP client's `initialize` request (`clientInfo.name`, for example `claude-code`). A client the agent registry knows, by its id or one of the `clientInfo.name` values its product sends (the registry's `mcpClientNames`: `openai-mcp` is ChatGPT, `claude-ai` is Claude, `codex-mcp-client` is Codex, `Visual Studio Code` is GitHub Copilot), is that agent, so the tasks assigned to `agent:<id>` reach it through `next_task`. Names compare without case or punctuation (`clientNameKey`), and mcp-remote's " (via mcp-remote x.y.z)" is ignored. Any other client keeps its own name, read the same way (`Acme Sync` is `acme-sync`). Every write is recorded as "<agent> for <person>".
 
 - **Sessions.** `initialize` answers with an `Mcp-Session-Id`. A key or a run token keeps at most 50 sessions: opening another ends the one used least recently, which then answers `404`, and the client starts a new one. A key's session lasts 7 days past its last use. A run token's lasts no longer than the token, and ends with the run. A session sent with another key or token answers `404`, on `POST` and `DELETE`.
 - **Requests.** A run token gets the same budget as an API key: 600 requests a minute, then `429` `rate_limited`.
+- **Cost of a call.** A run token's call reads its run, its person and their membership in one query. The run's rules, its team and its storage token are kept for 5 seconds between calls: a rule or highest-mode change made through the same API instance applies to the next call at once, others within those seconds. A membership read for a request is reused within that request for 2 seconds, so a call held for an approval reads it again when it goes on.
 - **Task runs.** A task run's token reaches its task's team only, as the task is now. Its file tools get a storage token for that team's folder alone. `list_tasks`, `next_task` and `create_task` work in that team; naming another team is a tool error. `get_task` and `update_task` answer a tool error for a task outside it. A chat run's token reaches what its person does.
 
 Tools. Paths are workspace paths; the first segment is the team folder, as in `/General/notes.md`.

@@ -77,9 +77,12 @@ export interface Approval {
   title: string;
   /** One plain sentence: "Otterflo wants to save /General/plan.md." */
   details: string;
-  /** The tool input with secrets removed. */
+  /** The tool input with secrets removed, up to 64 KiB of it. */
   input: Record<string, unknown>;
-  /** The input was too long and was cut: what the card shows isn't all the agent would send. */
+  /**
+   * The input was too long and was cut: what the card shows isn't all the agent would send. The
+   * API says so inside `input` (`input.inputTruncated`); `parseApproval` sets it here too.
+   */
   inputTruncated?: boolean;
   /** The person the run acts for: only they can answer. */
   requestedFor: PersonRef;
@@ -92,6 +95,14 @@ export interface Approval {
   expiresAt: string | null;
   /** Where the run came from, for the Inbox. */
   run?: { kind: RunKind; chatId: string | null; taskId: string | null; agent: { id: string; name: string } };
+  /**
+   * In a shared chat: a card the reader can't see, because its run used a folder they can't open
+   * (contracts/chat-sharing.md). It comes without `tool`, `title`, `details` or `input` (empty
+   * here); who it waits for, its status and its answer stay.
+   */
+  hidden?: boolean;
+  /** The folders a hidden card's run used, by name. */
+  sources?: string[];
 }
 
 export type StepStatus = "ok" | "error" | "denied";
@@ -123,6 +134,8 @@ export type RunEvent =
       status: "allowed" | "denied" | "expired";
       decision: ApprovalDecision | null;
       by: PersonRef | null;
+      /** What the person said with the answer: a denial's reason. */
+      message: string | null;
     }
   | {
       type: "run.finished";
@@ -132,15 +145,19 @@ export type RunEvent =
       usage: RunUsage | null;
       changedFiles: string[];
       conflicts: string[];
+      /** In a shared chat: the run used these folders, which the reader can't open; `summary` is null. */
+      hidden?: string[];
     }
   | {
       type: "run.failed";
       seq: number;
-      error: string;
+      /** Null when it is hidden from the reader (`hidden`). */
+      error: string | null;
       summary: string | null;
       usage: RunUsage | null;
       changedFiles: string[];
       conflicts: string[];
+      hidden?: string[];
     }
   | { type: "run.stopped"; seq: number; by: PersonRef | null };
 
@@ -175,21 +192,32 @@ function usage(value: unknown): RunUsage | null {
   };
 }
 
-function approval(value: unknown): Approval | null {
+/**
+ * An approval as the API sends it, in a run's events or from the approvals list. When the API had
+ * to cut the input it marks `input.inputTruncated` (contracts/agent-runs.md, "Approvals"); the
+ * approval then carries `inputTruncated: true` itself, which `canAllow` and the cards read.
+ * A card hidden from the reader (`hidden: true`, no tool, title, details or input) is kept as
+ * hidden, never dropped. Null when it has no id, or no tool while it isn't hidden.
+ */
+export function parseApproval(value: unknown): Approval | null {
   if (!value || typeof value !== "object") return null;
   const data = value as Data;
   const id = str(data.id);
-  const tool = str(data.tool);
-  if (!id || !tool) return null;
+  const hidden = data.hidden === true;
+  const tool = hidden ? "" : str(data.tool);
+  if (!id || tool === null || (!hidden && !tool)) return null;
   const status = str(data.status);
+  const input = !hidden && data.input && typeof data.input === "object" && !Array.isArray(data.input) ? (data.input as Data) : {};
+  const truncated = input.inputTruncated === true || data.inputTruncated === true;
   return {
     id,
     runId: str(data.runId) ?? "",
     tool,
-    title: str(data.title) || tool,
-    details: str(data.details) ?? "",
-    input: data.input && typeof data.input === "object" && !Array.isArray(data.input) ? (data.input as Data) : {},
-    ...(data.inputTruncated === true ? { inputTruncated: true } : {}),
+    title: hidden ? "" : str(data.title) || tool,
+    details: hidden ? "" : (str(data.details) ?? ""),
+    input,
+    ...(truncated ? { inputTruncated: true } : {}),
+    ...(hidden ? { hidden: true, sources: sources(data.sources) } : {}),
     requestedFor: person(data.requestedFor) ?? { userId: "", name: "" },
     createdAt: str(data.createdAt) ?? "",
     status: (["pending", "allowed", "denied", "canceled", "expired"].includes(status ?? "") ? status : "pending") as ApprovalStatus,
@@ -199,6 +227,12 @@ function approval(value: unknown): Approval | null {
     expiresAt: str(data.expiresAt),
     run: data.run && typeof data.run === "object" ? (data.run as Approval["run"]) : undefined,
   };
+}
+
+/** The approvals list as `parseApproval` reads each one, leaving out any it can't read. */
+export function parseApprovals(value: unknown): Approval[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(parseApproval).filter((item): item is Approval => item !== null);
 }
 
 /**
@@ -245,7 +279,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       return { type, seq, stepId, status, summary: data.hidden === true ? "" : (str(data.summary) ?? "") };
     }
     case "approval.requested": {
-      const parsed = approval(data.approval);
+      const parsed = parseApproval(data.approval);
       return parsed ? { type, seq, approval: parsed } : null;
     }
     case "approval.resolved": {
@@ -266,6 +300,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
         status: resolved,
         decision: decision === "allow_once" || decision === "always_allow" || decision === "deny" ? decision : null,
         by: person(data.by),
+        message: str(data.message)?.trim() || null,
       };
     }
     case "run.finished":
@@ -273,20 +308,23 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
         type,
         seq,
         status: data.status === "stopped" ? "stopped" : "finished",
-        summary: str(data.summary),
+        summary: data.hidden === true ? null : str(data.summary),
         usage: usage(data.usage),
         changedFiles: strings(data.changedFiles),
         conflicts: strings(data.conflicts),
+        ...(data.hidden === true ? { hidden: sources(data.sources) } : {}),
       };
     case "run.failed":
       return {
         type,
         seq,
-        error: str(data.error) || "The run failed.",
-        summary: str(data.summary),
+        // A hidden end has no error to show; one that isn't hidden always says something.
+        error: data.hidden === true ? null : str(data.error) || "The run failed.",
+        summary: data.hidden === true ? null : str(data.summary),
         usage: usage(data.usage),
         changedFiles: strings(data.changedFiles),
         conflicts: strings(data.conflicts),
+        ...(data.hidden === true ? { hidden: sources(data.sources) } : {}),
       };
     case "run.stopped":
       return { type, seq, by: person(data.by) };

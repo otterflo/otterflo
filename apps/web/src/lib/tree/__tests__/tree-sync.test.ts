@@ -3,9 +3,9 @@ import type { TreeResponse } from "@/lib/storage/types";
 import { event, fullTree, node } from "@/test/fixtures";
 import { createTreeStore } from "../tree-store";
 import { getNode, pathOf } from "../tree-state";
-import { TreeSync, type TreeFeedHandlers } from "../tree-sync";
+import { FRAME_FALLBACK_MS, nextFrame, TreeSync, type TreeFeedHandlers } from "../tree-sync";
 
-function setup() {
+function setup(options: { maxPending?: number } = {}) {
   const getTree = vi.fn<(since?: string | null) => Promise<TreeResponse>>();
   const store = createTreeStore();
   let handlers!: TreeFeedHandlers;
@@ -25,6 +25,7 @@ function setup() {
         if (index !== -1) frames.splice(index, 1);
       };
     },
+    maxPending: options.maxPending,
   });
   /** Runs the frame the sync waits for, as the browser does before it paints. */
   const frame = () => {
@@ -256,6 +257,40 @@ describe("tree sync", () => {
     sync.stop();
   });
 
+  it("drops events that pile up past the limit, and loads what changed since its cursor instead", async () => {
+    const { sync, store, getTree, frames, handlers } = setup({ maxPending: 3 });
+    getTree.mockResolvedValueOnce(fullTree());
+    await sync.start();
+    getTree.mockResolvedValueOnce({
+      full: false,
+      cursor: "14",
+      nodes: [node({ id: "n14", name: "n14.md", parentId: "m", rootId: "m", path: "/Marketing/n14.md" })],
+      removed: [],
+    });
+    // A hidden tab: the frame never comes, and events keep arriving.
+    for (let seq = 11; seq <= 14; seq++) handlers().onEvent(event({ seq, nodeId: `n${seq}`, kind: "create", name: `n${seq}.md` }));
+    expect(frames).toHaveLength(0);
+    expect(getTree).toHaveBeenLastCalledWith("10");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().cursor).toBe("14");
+    expect(getNode(store.getState(), "n14")?.name).toBe("n14.md");
+    expect(handlers().getCursor()).toBe("14");
+    sync.stop();
+  });
+
+  it("reloads the whole tree when catching up fails", async () => {
+    const { sync, store, getTree, handlers } = setup({ maxPending: 1 });
+    getTree.mockResolvedValueOnce(fullTree());
+    await sync.start();
+    getTree.mockRejectedValueOnce(new Error("storage down")).mockResolvedValueOnce(fullTree(undefined, "30"));
+    handlers().onEvent(event({ seq: 11, nodeId: "a", kind: "create", name: "a.md" }));
+    handlers().onEvent(event({ seq: 12, nodeId: "b", kind: "create", name: "b.md" }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getTree).toHaveBeenLastCalledWith();
+    expect(store.getState().cursor).toBe("30");
+    sync.stop();
+  });
+
   it("stops the feed and ignores answers that arrive after stopping", async () => {
     const { sync, store, getTree, feed } = setup();
     let resolve!: (tree: TreeResponse) => void;
@@ -268,5 +303,48 @@ describe("tree sync", () => {
     expect(feed.stop).toHaveBeenCalledTimes(1);
     expect(feed.start).not.toHaveBeenCalled();
     expect(sync.snapshot.status).toBe("idle");
+  });
+});
+
+
+describe("nextFrame", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("still runs when the tab hides while a frame is pending, which then never comes", () => {
+    const frames: Array<() => void> = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: () => void) => frames.push(callback));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const flush = vi.fn();
+    nextFrame(flush);
+    vi.advanceTimersByTime(FRAME_FALLBACK_MS - 1);
+    expect(flush).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(flush).toHaveBeenCalledTimes(1);
+    // A frame that turns up late doesn't run it again.
+    for (const frame of frames) frame();
+    expect(flush).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs at the frame when one comes, and only once", () => {
+    const frames: Array<() => void> = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: () => void) => frames.push(callback));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const flush = vi.fn();
+    nextFrame(flush);
+    for (const frame of frames) frame();
+    expect(flush).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(FRAME_FALLBACK_MS * 2);
+    expect(flush).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing once cancelled", () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const flush = vi.fn();
+    nextFrame(flush)();
+    vi.advanceTimersByTime(FRAME_FALLBACK_MS * 2);
+    expect(flush).not.toHaveBeenCalled();
   });
 });

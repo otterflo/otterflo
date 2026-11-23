@@ -5,7 +5,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { RunList, RunRow, RunStatusIcon } from "@otterflo/ui/components/run-row";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Alert02Icon, AlertCircleIcon, ArrowReloadHorizontalIcon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { Alert02Icon, AlertCircleIcon, ArrowReloadHorizontalIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
@@ -15,8 +15,9 @@ import { useFilesState } from "@/features/files/files-store";
 import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
 import { workspaceAgentsQuery } from "@/features/settings/api";
-import { ApprovalCard, ApprovalOutcomeRow } from "./approval-card";
+import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard } from "./approval-card";
 import { ChatMarkdown } from "./chat-markdown";
+import { HiddenLine } from "./hidden-line";
 import { baseName, firstName, folderLabel, timeLeft } from "./format";
 import { isRunActive, runEndParts, type RunState } from "./run-state";
 import type { ApprovalDecision } from "./run-types";
@@ -101,7 +102,9 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
               />
             );
           })
-        : replies.map((reply) => <ChatMarkdown key={reply.id} text={reply.content} />)}
+        : replies.map((reply) =>
+            reply.hidden ? <HiddenLine key={reply.id} sources={reply.sources} /> : <ChatMarkdown key={reply.id} text={reply.content} />,
+          )}
 
       {active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
         run.status === "queued" ? (
@@ -133,15 +136,6 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Try again.";
 }
 
-function HiddenLine({ sources }: { sources: readonly string[] }) {
-  return (
-    <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-      <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-      Hidden{sources.length ? `: used ${sources.join(", ")}` : ""}
-    </p>
-  );
-}
-
 function ApprovalBlock({
   approval,
   run,
@@ -163,6 +157,23 @@ function ApprovalBlock({
 }) {
   const now = useNow(1_000, approval.status === "pending" && Boolean(approval.expiresAt));
   const expired = approval.status === "pending" && Boolean(approval.expiresAt) && timeLeft(approval.expiresAt, now) === null;
+  // A card hidden from this reader shows nothing of what it asks, asked or answered. When it
+  // waits for them, they can still deny it (⌘⌫); Allow stays off, and Stop works as ever.
+  if (approval.hidden) {
+    const waitsForViewer = approval.status === "pending" && !expired && approval.requestedFor.userId === viewerId;
+    return waitsForViewer ? (
+      <HiddenApprovalCard
+        approval={approval}
+        agentName={agentName}
+        deciding={run.deciding[approval.id]}
+        denying={denying}
+        onDenyingChange={onDenyingChange}
+        onDecide={onDecide}
+      />
+    ) : (
+      <HiddenLine sources={approval.sources} />
+    );
+  }
   if (approval.status !== "pending" || expired) {
     return <ApprovalOutcomeRow approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} expired={expired} />;
   }

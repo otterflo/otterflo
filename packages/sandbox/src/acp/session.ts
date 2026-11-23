@@ -56,6 +56,10 @@ interface Denial {
 }
 
 const MAX_FOLLOW_UPS = 5;
+/** What a run's summary says after the agent's words when it stopped at its limit for one turn. */
+export const TURN_LIMIT_NOTE = 'The agent stopped at its limit for one turn, so the work may be unfinished.';
+/** The most of the agent's last message kept for the run's summary. The worker reads only its start. */
+const MAX_SUMMARY_TEXT = 200_000;
 
 export class AcpSession {
   readonly #o: AcpSessionOptions;
@@ -204,9 +208,10 @@ export class AcpSession {
     switch (result.stopReason) {
       case 'end_turn':
         return { status: 'finished', summary: summary || 'Finished.', usage };
+      // A note of its own: the worker keeps only the summary's first paragraph.
       case 'max_tokens':
       case 'max_turn_requests':
-        return { status: 'finished', summary: `${summary || 'Finished.'}\n\nThe agent stopped at its limit for one turn, so the work may be unfinished.`, usage };
+        return { status: 'finished', summary: summary || 'Finished.', usage, notes: [TURN_LIMIT_NOTE] };
       case 'refusal':
         return { status: 'failed', summary: 'The model refused to go on.', usage };
       default:
@@ -314,7 +319,8 @@ export class AcpSession {
         }
         this.#messageId = chunk.messageId;
         this.#wroteText = true;
-        this.#text += chunk.content.text;
+        // Kept for the summary, up to a limit: an agent can stream a message without end.
+        if (this.#text.length < MAX_SUMMARY_TEXT) this.#text += chunk.content.text.slice(0, MAX_SUMMARY_TEXT - this.#text.length);
         this.#emit({ type: 'message.delta', text: chunk.content.text });
         return;
       }

@@ -97,6 +97,9 @@ export interface TaskRow {
   running_person_name: string | null;
   running_person_email: string | null;
   running_created_at: Date | null;
+  /** The task's newest agent run, of any status, and how many files it changed. */
+  last_run_status: string | null;
+  last_run_changed_files: number | string | null;
   /** With `withTotal`: how many rows match, before the limit. */
   total_count?: number | string;
 }
@@ -163,15 +166,16 @@ const TASK_COLUMNS = `t.node_id, t.workspace_id, t.root_id, t.parent_id, t.path,
   COALESCE(own.node_id = t.node_id, false) AS owns_id,
   CASE WHEN own.node_id IS DISTINCT FROM t.node_id AND ti.root_id = t.root_id THEN own.path END AS duplicate_of,
   ar.id AS running_run_id, ar.agent_name AS running_agent_name, ar.person_name AS running_person_name,
-  ar.person_email AS running_person_email, ar.created_at AS running_created_at`;
+  ar.person_email AS running_person_email, ar.created_at AS running_created_at,
+  lr.status AS last_run_status, lr.changed_files AS last_run_changed_files`;
 
 const ACTIVE_STATUSES = `ARRAY[${ACTIVE_RUN_STATUSES.map((s) => `'${s}'`).join(',')}]::text[]`;
 
 // An ID is bound to one team folder (`task_ids`): the one whose key issued it. The file that owns
 // it there is its registered file, or, when that one is gone, the file there that claimed the ID
 // first. Copies elsewhere own nothing, and moving an older file in claims the ID late.
-// Runs live in the runs module's table. Tasks read them for `running` and the activity; a run
-// names its task by readable ID, so only the file that owns the ID shows it.
+// Runs live in the runs module's table. Tasks read them for `running`, `lastRun` and the
+// activity; a run names its task by readable ID, so only the file that owns the ID shows it.
 const TASK_JOINS = `LEFT JOIN teams tm ON tm.root_id = t.root_id AND tm.workspace_id = t.workspace_id
   LEFT JOIN project_index p ON p.workspace_id = t.workspace_id AND p.folder_key = t.project_key
   LEFT JOIN task_ids ti ON ti.workspace_id = t.workspace_id AND ti.task_id = t.task_id
@@ -187,7 +191,14 @@ const TASK_JOINS = `LEFT JOIN teams tm ON tm.root_id = t.root_id AND tm.workspac
     WHERE own.node_id = t.node_id AND r.workspace_id = t.workspace_id AND r.task_id = t.task_id
       AND r.status = ANY(${ACTIVE_STATUSES})
     ORDER BY r.created_at DESC LIMIT 1
-  ) ar ON true`;
+  ) ar ON true
+  LEFT JOIN LATERAL (
+    SELECT r.status,
+      CASE WHEN jsonb_typeof(r.changed_files) = 'array' THEN jsonb_array_length(r.changed_files) ELSE 0 END AS changed_files
+    FROM runs r
+    WHERE own.node_id = t.node_id AND r.workspace_id = t.workspace_id AND r.task_id = t.task_id
+    ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+  ) lr ON true`;
 
 /** Runs a task's activity shows at most: the newest ones. */
 const ACTIVITY_RUNS = 200;
@@ -437,8 +448,10 @@ export class TaskIndexService {
       await this.movePath(file, seq);
       return;
     }
-    // A file that changed from a task to a project.md (or back) loses its old row.
-    if (known === null) await this.removeFile(file.nodeId);
+    // A file that changed from a task to a project.md (or back) loses its row of the other kind.
+    // Never its own kind's: the API may have written that row since `known` was read (a task it
+    // just created), and taking it away, even until the read below, makes the task vanish.
+    if (known === null) await this.removeOtherKind(file.nodeId, task);
 
     let text: string | null;
     let version: number;
@@ -470,6 +483,11 @@ export class TaskIndexService {
       const parsed = text === null ? binaryProject() : parseProjectFile(text);
       await this.writeProject({ ...file, version }, parsed, seq);
     }
+  }
+
+  /** Forgets a file's row of the kind it no longer is: its project row when it is a task file, and back. */
+  private async removeOtherKind(nodeId: string, task: boolean): Promise<void> {
+    await this.dataSource.query(task ? `DELETE FROM project_index WHERE file_node_id = $1` : `DELETE FROM task_index WHERE node_id = $1`, [nodeId]);
   }
 
   private async knownVersion(nodeId: string, task: boolean): Promise<number | null> {
@@ -518,7 +536,7 @@ export class TaskIndexService {
         if (event.kind === 'rename' || event.kind === 'move' || event.kind === 'restore') {
           await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq);
         }
-        if (event.kind === 'delete') await this.removeUnder(event.workspaceId, event.rootId, event.path, seq);
+        if (event.kind === 'delete') await this.folderDeleted(event.workspaceId, event.rootId, event.path, seq);
         return;
       }
       if (seq !== null && (await this.appliedSince(event.nodeId, seq))) return;
@@ -557,11 +575,11 @@ export class TaskIndexService {
    * that folder's subtree is read, with a token for its team folder alone; paths change in one
    * statement.
    */
-  async reconcile(workspaceId: string, rootId: string, folderId: string, seq: number | null = null): Promise<void> {
+  async reconcile(workspaceId: string, rootId: string, folderId: string, seq: number | null = null): Promise<string[]> {
     const storage = await this.storage.forIndex(workspaceId, rootId);
     const { nodes } = await storage.files.list({ under: folderId });
     const files = nodes.filter((node) => node.kind === 'file');
-    if (!files.length) return;
+    if (!files.length) return [];
     const rows: Array<{ node_id: string; path: string; task: boolean }> = await this.dataSource.query(
       `SELECT node_id, path, true AS task FROM task_index WHERE node_id = ANY($1::uuid[])
        UNION ALL SELECT file_node_id, path, false FROM project_index WHERE file_node_id = ANY($1::uuid[])`,
@@ -592,21 +610,38 @@ export class TaskIndexService {
     await this.moveProjectRows(movedProjects, null);
     const found = files.filter((node) => !indexed.has(node.id) && isIndexedPath(node.path));
     await inBatches([...reread, ...found], READ_CONCURRENCY, (node) => this.indexFile(storage, fileRefOf(workspaceId, node), { seq }));
+    return files.map((node) => node.id);
+  }
+
+  /**
+   * A folder's delete event, checked against storage as it is now: events can apply late (two
+   * API instances, or a retry after a database blip). When a folder is at that path again (the
+   * deleted one came back, or another was moved or renamed there) its files are live: it is
+   * reconciled, and only the rows under the path that aren't its files go. Otherwise every row
+   * under the path goes.
+   */
+  async folderDeleted(workspaceId: string, rootId: string, folderPath: string, seq: number | null = null): Promise<void> {
+    const storage = await this.storage.forIndex(workspaceId, rootId);
+    const live = await storage.files.resolve(folderPath);
+    const keep = live?.kind === 'folder' && live.rootId === rootId ? await this.reconcile(workspaceId, rootId, live.id, seq) : [];
+    await this.removeUnder(workspaceId, rootId, folderPath, seq, keep);
   }
 
   /**
    * Forgets the rows of a deleted folder's files, by its path: they went with it. A row that a
-   * later event wrote (the folder came back) stays.
+   * later event wrote stays, and so do the rows of `keep`: files that are live there now.
    */
-  async removeUnder(workspaceId: string, rootId: string, folderPath: string, seq: number | null = null): Promise<void> {
-    const params = [workspaceId, rootId, folderPath.toLowerCase(), seq];
+  async removeUnder(workspaceId: string, rootId: string, folderPath: string, seq: number | null = null, keep: string[] = []): Promise<void> {
+    const params = [workspaceId, rootId, folderPath.toLowerCase(), seq, keep];
     const older = '($4::bigint IS NULL OR event_seq IS NULL OR event_seq < $4::bigint)';
     await this.dataSource.query(
-      `DELETE FROM task_index WHERE workspace_id = $1 AND root_id = $2 AND starts_with(lower(path), $3 || '/') AND ${older}`,
+      `DELETE FROM task_index WHERE workspace_id = $1 AND root_id = $2 AND starts_with(lower(path), $3 || '/') AND ${older}
+         AND NOT (node_id = ANY($5::uuid[]))`,
       params,
     );
     await this.dataSource.query(
-      `DELETE FROM project_index WHERE workspace_id = $1 AND root_id = $2 AND (lower(path) = $3 OR starts_with(lower(path), $3 || '/')) AND ${older}`,
+      `DELETE FROM project_index WHERE workspace_id = $1 AND root_id = $2 AND (lower(path) = $3 OR starts_with(lower(path), $3 || '/')) AND ${older}
+         AND NOT (file_node_id = ANY($5::uuid[]))`,
       params,
     );
   }

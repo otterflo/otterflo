@@ -121,7 +121,7 @@ ok "agent write recorded as: $who"
 # The live feed, from inside the Docker network (Node's WebSocket can't set a Host header for nginx).
 compose="docker compose -f $(cd "$(dirname "$0")/.." && pwd)/.docker/docker-compose.dev.yml"
 feed=$($compose exec -T app node -e '
-const ws = new WebSocket(`ws://storage:4303/v1/feed?since=0&access_token=${process.argv[1]}`);
+const ws = new WebSocket("ws://storage:4303/v1/feed?since=0", ["otterflo.feed", `bearer.${process.argv[1]}`]);
 const kinds = [];
 ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.type === "event") kinds.push(d.event.kind); };
 setTimeout(() => { console.log(kinds.join(",")); process.exit(0); }, 2000);
@@ -350,7 +350,7 @@ fi
 # Opt in with SMOKE_CLAUDE_CODE=1. It needs the Claude Code image (make sandbox-image-claude-code)
 # and the runner's model proxy sending Anthropic calls to the script in the agents container:
 # MODEL_PROXY_ANTHROPIC_URL=http://agents:9997 make up CODING_RUNNER=rust. No paid calls.
-CLAUDE_IMAGE=otterflo-sandbox:claude-code-0.109.1
+CLAUDE_IMAGE=otterflo-sandbox:claude-code-$(sed -n "s/^export const CLAUDE_CODE_VERSION = '\(.*\)';/\1/p" "$(dirname "$0")/../packages/sandbox/src/agents/acp-agents.ts")
 SCRIPTED_ANTHROPIC=http://agents:9997
 if [ "${SMOKE_CLAUDE_CODE:-0}" != 1 ]; then
   echo "  skip  Claude Code in a sandbox (opt in with SMOKE_CLAUDE_CODE=1)"

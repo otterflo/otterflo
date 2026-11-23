@@ -124,6 +124,7 @@ export function toSummary(task: TaskSummary): TaskSummary {
     updatedAt: task.updatedAt,
     error: task.error,
     running: task.running,
+    lastRun: task.lastRun ?? null,
   };
 }
 
@@ -132,10 +133,14 @@ export function patchTask(tasks: readonly TaskSummary[], taskId: string, patch: 
   return sortTasks(tasks.map((task) => (task.id === taskId ? { ...task, ...patch } : task)));
 }
 
-/** The list with a task replaced by a newer copy (a server answer), in board order again. */
+/**
+ * The list with a task replaced by a newer copy (a server answer), in board order again. An
+ * answer without `lastRun` (an older server) keeps the one the list had.
+ */
 export function replaceTask(tasks: readonly TaskSummary[], next: TaskSummary | Task): TaskSummary[] {
   const summary = toSummary(next);
-  return sortTasks(tasks.map((task) => (task.id === summary.id ? summary : task)));
+  const carriesRun = (next as Partial<TaskSummary>).lastRun !== undefined;
+  return sortTasks(tasks.map((task) => (task.id === summary.id ? (carriesRun ? summary : { ...summary, lastRun: task.lastRun ?? null }) : task)));
 }
 
 /** Whether a task's due date has passed (and it is still open). `today` is YYYY-MM-DD. */

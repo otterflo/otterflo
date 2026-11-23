@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsOptional, IsString, Matches } from 'class-validator';
 import { TOOL_RULE_VALUES, type ToolRuleValue } from '../entities/tool-rule.entity.js';
+import { TOOL_GROUPS, type ToolGroupId } from '../lib/tool-catalog.js';
 
 /** A tool name (`write_file`, `shell`), or `*` for every tool without a rule of its own. */
 export const TOOL_NAME_PATTERN = /^(\*|[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/;
@@ -38,6 +39,18 @@ export class ToolRuleDto {
   updatedAt: Date;
 }
 
+export class ToolGroupDto {
+  @ApiProperty({
+    enum: TOOL_GROUPS.map((group) => group.id),
+    example: 'read',
+    description: 'In the order the page shows them: read, write, move, restore, tasks, shell, code, web.',
+  })
+  id: ToolGroupId;
+
+  @ApiProperty({ example: 'Read files and tasks' })
+  title: string;
+}
+
 export class ToolInfoDto {
   @ApiProperty({ example: 'shell', description: 'The rule key.' })
   tool: string;
@@ -56,6 +69,27 @@ export class ToolInfoDto {
 
   @ApiPropertyOptional({ example: 'read', description: 'Without a rule of its own, the tool follows this tool\'s rule.' })
   follows?: string;
+
+  @ApiProperty({
+    type: ToolGroupDto,
+    description: "Its group on the agent rules page. `tools` comes by group, in the page's order; groups without tools don't appear.",
+  })
+  group: ToolGroupDto;
+
+  @ApiProperty({
+    enum: TOOL_RULE_VALUES,
+    example: 'ask',
+    description: 'Its rule when nothing is set (no rule of its own, no `*`): read-only tools Allowed, webfetch Off, every other tool Ask.',
+  })
+  default: ToolRuleValue;
+
+  @ApiProperty({
+    enum: TOOL_RULE_VALUES,
+    isArray: true,
+    example: ['allowed', 'ask', 'off'],
+    description: 'The rules it can be set to. webfetch takes Allowed or Off only, and a `*` of Ask makes it Off.',
+  })
+  takes: ToolRuleValue[];
 }
 
 class ToolRuleOverrideUserDto {
@@ -88,7 +122,7 @@ export class ToolRulesDto {
   @ApiProperty({ type: ToolRuleDto, isArray: true, description: "The caller's own rules (from Always allow, or set here)." })
   personal: ToolRuleDto[];
 
-  @ApiProperty({ example: 'Read-only tools are allowed. Every other tool asks.', description: 'What happens to a tool with no rule.' })
+  @ApiProperty({ example: 'Read-only tools are allowed, fetching web pages is off, and every other tool asks.', description: 'What happens to a tool with no rule.' })
   defaults: string;
 
   @ApiProperty({

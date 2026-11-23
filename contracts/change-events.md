@@ -43,7 +43,7 @@ Every committed change in the storage service becomes exactly one event. Events 
 
 ## Moves between share roots
 
-A node moves into another share root only with a move ticket (`contracts/access-token.md`, "Move tickets"). Everything in it moves with it. That is still one `move` event, for the moved node only: `rootId` is the root it joined, `fromRootId` the root it left.
+A node moves into another share root only with a move ticket (`contracts/access-token.md`, "Move tickets"). Everything in it moves with it, deleted files and folders included, so who may see a deleted file's history follows the folder it was in. That is still one `move` event, for the moved node only: `rootId` is the root it joined, `fromRootId` the root it left.
 
 - The feed sends it to tokens that can `list` either root. A token that can `list` the root the node left but not the one it joined gets it without where the node went: `parentId`, `name` and `path` are `null`; `nodeId`, `rootId`, `fromRootId` and the other fields stay. The journal and the Redis Stream keep the whole event.
 - A `move` whose `rootId` the client can't `list` means the node and everything in it left the client's view: remove them.
@@ -58,13 +58,15 @@ A cursor is the last `seq` a client has seen, as a string. `GET /v1/tree` withou
 ## Delivery
 
 1. **Journal.** The table `storage.changes` is the source of truth.
-2. **Live feed.** WebSocket `GET /v1/feed?since=<cursor>&access_token=<token>` on the storage service.
+2. **Live feed.** WebSocket `GET /v1/feed?since=<cursor>` on the storage service.
+   - The access token never goes in the URL, which proxies log. A browser can't set headers on a WebSocket, so the client offers the token as a second subprotocol: `new WebSocket(url, ["otterflo.feed", "bearer.<token>"])`, which sends `Sec-WebSocket-Protocol: otterflo.feed, bearer.<token>`. The server answers with `otterflo.feed` only.
+   - Deprecated: `access_token=<token>` in the query string still works for one more release, and the server logs a warning each time.
    - It first sends every event after `since`, then new events as they commit.
    - Events are skipped unless the token can `list` their `rootId` or their `fromRootId`. Seen only through `fromRootId`, a `move` comes without where the node went (see "Moves between share roots").
    - Messages: `{ "type": "event", "event": { … } }`, and `{ "type": "ping" }` every 25 seconds.
    - When the token expires the server closes with code `4401`. The client reconnects with a fresh token and its last cursor.
    - When the server can no longer replay from the client's cursor (for example after the journal is trimmed), it closes with code `4410`. The client reloads the full tree with `GET /v1/tree` and reconnects with the new cursor.
-   - Instances fan events out to each other with Postgres `LISTEN`/`NOTIFY` (channel `otterflo_changes`).
+   - Instances fan events out to each other with Postgres `LISTEN`/`NOTIFY` (channel `otterflo_changes`). The notice is sent after the change commits, outside its transaction, so changes in different workspaces don't queue for Postgres's notify lock. A notice that never arrives only costs time: the event is in the journal, and feeds read it there at the workspace's next notice.
 3. **Product API.** Each event is also added to the Redis Stream `otterflo:changes` (`XADD … * event <json>`). The API reads it with the consumer group `api` for the audit log, search and notifications, and with the group `api-tasks` for the task index (`contracts/tasks-api.md`).
    - The storage service trims the stream every 5 minutes (`XTRIM … MINID`). It keeps every entry a consumer group still needs: the oldest entry any group has read but not acknowledged, or hasn't read yet, and everything after it. An unacknowledged entry is never trimmed.
    - With no consumer group on the stream nothing is trimmed, because groups are created to read it from the start.

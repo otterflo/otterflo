@@ -20,12 +20,14 @@ import {
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { ApprovalInput } from "@/features/chats/approval-input";
+import { canAllow } from "@/features/chats/approval-text";
 import { agentDisplayName } from "@/lib/agents";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
 import { furthestStatus, type RunApproval, type RunView } from "./run-events";
 import { AgentTile } from "./task-bits";
-import type { ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
+import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
 
 /*
  * An agent run in a task's activity (W17 working, W18 finished): who works for whom, the steps,
@@ -279,14 +281,49 @@ function toolIcon(tool: string): IconSvgElement {
   return Wrench01Icon;
 }
 
+/** What the chats' input view reads from an approval. */
+export interface ApprovalRequest {
+  tool: string;
+  details: string;
+  input: Record<string, unknown>;
+  inputTruncated?: boolean;
+}
+
 /**
- * An approval card (W17): what the agent wants to do, for the person it works for. Deny ⌘⌫,
- * Always allow ⌥⌘↵, Allow once ⌘↵, while focus is in the card.
+ * An approval as the chats' input view and Allow rule read it (features/chats/approval-input.tsx,
+ * approval-text.ts): the tool input as an object. The API marks an input it had to cut at 64 KiB
+ * with `inputTruncated` inside it; the flag is copied to the top too, for readers that look there.
  */
-export function ApprovalCard({ approval, workspaceId, now }: { approval: RunApproval; workspaceId: string; now: Date }) {
+export function approvalRequest(approval: Pick<Approval, "tool" | "details" | "input">): ApprovalRequest {
+  const input =
+    approval.input && typeof approval.input === "object" && !Array.isArray(approval.input) ? (approval.input as Record<string, unknown>) : {};
+  return { tool: approval.tool, details: approval.details, input, ...(input.inputTruncated === true ? { inputTruncated: true } : {}) };
+}
+
+/**
+ * An approval card (W17): what the agent wants to do, for the person it works for, with the
+ * request itself (the command, or the path and the content it would save). Deny ⌘⌫, Always allow
+ * ⌥⌘↵, Allow once ⌘↵, while focus is in the card. When the API cut the input short, nobody can
+ * check all of it, so Allow is off and only Deny works.
+ */
+export function ApprovalCard({
+  approval,
+  agentName,
+  workspaceId,
+  now,
+}: {
+  approval: RunApproval;
+  /** The agent asking: "Ask Claude Code to split it up". */
+  agentName: string;
+  workspaceId: string;
+  now: Date;
+}) {
   const answer = useAnswerApproval(workspaceId);
   const [sent, setSent] = useState<ApprovalDecision | null>(null);
+  const request = approvalRequest(approval);
+  const allowable = canAllow(request);
   const decide = (decision: ApprovalDecision) => {
+    if (decision !== "deny" && !allowable) return;
     setSent(decision);
     answer.mutate({ approvalId: approval.id, decision }, { onError: () => setSent(null) });
   };
@@ -307,6 +344,10 @@ export function ApprovalCard({ approval, workspaceId, now }: { approval: RunAppr
           ) : null}
         </div>
       </div>
+      <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-3">
+        {/* The header already says what it wants: the box shows the request, or nothing. */}
+        <ApprovalInput approval={{ ...request, details: "" }} agentName={agentName} mine />
+      </div>
       <div className="flex items-center gap-2 px-3.5 pb-3.5">
         <Button variant="ghost" shortcut="mod+backspace" loading={sent === "deny"} disabled={sent !== null} onClick={() => decide("deny")}>
           Deny
@@ -316,12 +357,12 @@ export function ApprovalCard({ approval, workspaceId, now }: { approval: RunAppr
           variant="outline"
           shortcut="alt+mod+enter"
           loading={sent === "always_allow"}
-          disabled={sent !== null}
+          disabled={!allowable || sent !== null}
           onClick={() => decide("always_allow")}
         >
           Always allow
         </Button>
-        <Button shortcut="mod+enter" loading={sent === "allow_once"} disabled={sent !== null} onClick={() => decide("allow_once")}>
+        <Button shortcut="mod+enter" loading={sent === "allow_once"} disabled={!allowable || sent !== null} onClick={() => decide("allow_once")}>
           Allow once
         </Button>
       </div>

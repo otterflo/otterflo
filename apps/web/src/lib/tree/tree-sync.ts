@@ -34,20 +34,39 @@ export interface TreeSyncOptions {
   maxRetryMs?: number;
   /**
    * Runs `flush` once before the next frame; returns a cancel function. Events wait for it, so a
-   * burst of them copies the tree once. Default: `requestAnimationFrame`, or a 16 ms timer where
-   * nothing paints (a hidden tab, tests).
+   * burst of them copies the tree once. Default: `nextFrame`.
    */
   scheduleFlush?: (flush: () => void) => () => void;
+  /**
+   * How many events may wait for a frame. Past that (a tab hidden for hours while agents work),
+   * the waiting events are dropped and the tree loads what changed since its cursor instead.
+   */
+  maxPending?: number;
 }
 
-function nextFrame(flush: () => void): () => void {
-  const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
-  if (typeof requestAnimationFrame === "function" && visible) {
-    const frame = requestAnimationFrame(() => flush());
-    return () => cancelAnimationFrame(frame);
+/** How long events wait when no frame comes: a hidden tab draws none. */
+export const FRAME_FALLBACK_MS = 250;
+
+/**
+ * Runs `flush` once, at the next frame or after `FRAME_FALLBACK_MS`, whichever comes first. A tab
+ * hidden while a frame is pending never draws it, so the timer makes sure the events still land.
+ * Returns a cancel function.
+ */
+export function nextFrame(flush: () => void): () => void {
+  let done = false;
+  const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => run()) : null;
+  const timer = setTimeout(() => run(), FRAME_FALLBACK_MS);
+  function cancel() {
+    done = true;
+    if (frame !== null) cancelAnimationFrame(frame);
+    clearTimeout(timer);
   }
-  const timer = setTimeout(flush, 16);
-  return () => clearTimeout(timer);
+  function run() {
+    if (done) return;
+    cancel();
+    flush();
+  }
+  return cancel;
 }
 
 export interface TreeSyncSnapshot {
@@ -68,6 +87,7 @@ export class TreeSync {
   readonly #detailRefreshMs: number;
   readonly #maxRetryMs: number;
   readonly #scheduleFlush: (flush: () => void) => () => void;
+  readonly #maxPending: number;
   readonly #listeners = new Set<() => void>();
   readonly #eventListeners = new Set<(event: ChangeEvent) => void>();
 
@@ -82,6 +102,9 @@ export class TreeSync {
   /** Events from the feed waiting for the next frame, in order. */
   #pending: FeedEvent[] = [];
   #cancelFlush: (() => void) | null = null;
+  /** A load of what changed, standing in for events that waited too long; and whether another is due. */
+  #catchingUp: Promise<void> | null = null;
+  #catchUpAgain = false;
 
   constructor(options: TreeSyncOptions) {
     this.#storage = options.storage;
@@ -89,6 +112,7 @@ export class TreeSync {
     this.#detailRefreshMs = options.detailRefreshMs ?? 1_000;
     this.#maxRetryMs = options.maxRetryMs ?? 30_000;
     this.#scheduleFlush = options.scheduleFlush ?? nextFrame;
+    this.#maxPending = options.maxPending ?? 2_000;
     this.#feed = options.createFeed({
       // Events waiting for the next frame count: the feed resumes after them, not before.
       getCursor: () => this.#cursor(),
@@ -192,7 +216,35 @@ export class TreeSync {
   #onEvent(event: FeedEvent): void {
     if (!this.#running) return;
     this.#pending.push(event);
+    if (this.#pending.length > this.#maxPending) {
+      this.#catchUp();
+      return;
+    }
     this.#cancelFlush ??= this.#scheduleFlush(() => this.#flush());
+  }
+
+  /**
+   * Too many events waited for a frame: drop them, and load what changed since the tree's cursor
+   * in one request instead. A failed load reloads the whole tree.
+   */
+  #catchUp(): void {
+    this.#dropPending();
+    if (this.#catchingUp) {
+      this.#catchUpAgain = true;
+      return;
+    }
+    const generation = this.#generation;
+    this.#catchingUp = this.refresh()
+      .catch(() => {
+        if (generation === this.#generation && this.#running) return this.#loadFull(generation);
+      })
+      .finally(() => {
+        this.#catchingUp = null;
+        if (this.#catchUpAgain && generation === this.#generation && this.#running) {
+          this.#catchUpAgain = false;
+          this.#catchUp();
+        }
+      });
   }
 
   #dropPending(): void {

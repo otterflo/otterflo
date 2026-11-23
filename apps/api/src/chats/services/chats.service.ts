@@ -1,21 +1,41 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, Repository } from 'typeorm';
+import { type DataSource, In, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
-import { conflict, invalid, notFound } from '../../common/lib/errors.js';
+import { AppError, conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
+import { attachmentFor, folderNames, hiddenRoots, messageRoots, type Reader, readerFor, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
+import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
+import { StorageError } from '../../storage/lib/storage-http.js';
+import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
+import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
+import { User } from '../../users/entities/user.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import type { ChatDto, CreateMessageDto, ListMessagesQueryDto, MessageDto } from '../dto/chats.dto.js';
-import { ChatMessage } from '../entities/chat-message.entity.js';
+import {
+  type ChatDto,
+  type ChatMembersDto,
+  type CreateMessageDto,
+  type ListMessagesQueryDto,
+  MESSAGES_PAGE,
+  type MessageDto,
+  type ShareChatPersonDto,
+  type ShareCheckResultDto,
+} from '../dto/chats.dto.js';
+import { ChatMember } from '../entities/chat-member.entity.js';
+import { ChatMessage, type MessageAttachment } from '../entities/chat-message.entity.js';
 import { Chat } from '../entities/chat.entity.js';
 
-/** Messages a page has when `before` comes without `limit`. */
-const MESSAGES_PAGE = 50;
+/** A page of a chat's messages, oldest first. `hasMore`: older messages remain (page back with `before`). */
+export interface MessagesPage {
+  messages: MessageDto[];
+  hasMore: boolean;
+}
 
-const toChatDto = (chat: Chat, activeRun: ChatDto['activeRun'] = null): ChatDto => ({
+const toChatDto = (chat: Chat, view: Pick<ChatDto, 'access' | 'memberCount'>, activeRun: ChatDto['activeRun'] = null): ChatDto => ({
   id: chat.id,
   workspaceId: chat.workspaceId,
   title: chat.title,
@@ -24,14 +44,17 @@ const toChatDto = (chat: Chat, activeRun: ChatDto['activeRun'] = null): ChatDto 
   createdAt: chat.createdAt,
   updatedAt: chat.updatedAt,
   activeRun,
+  access: view.access,
+  memberCount: view.memberCount,
 });
 
+/** A message as stored, before any part of it is hidden from the reader. */
 const toMessageDto = (message: ChatMessage): MessageDto => ({
   id: message.id,
   chatId: message.chatId,
   role: message.role,
   content: message.content,
-  attachments: message.attachments ?? [],
+  attachments: (message.attachments ?? []).map(({ nodeId }) => ({ nodeId })),
   author: { userId: message.authorUserId, agent: message.authorAgent, name: message.authorName },
   runId: message.runId ?? null,
   createdAt: message.createdAt,
@@ -40,6 +63,11 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
 /**
  * Chats and their messages. A message starts an agent run when it names an agent, or when the
  * chat (or else the workspace) has one; the agent's replies are saved as the run goes.
+ *
+ * A chat is its creator's, who can share it with members of its workspace to view or to reply
+ * (contracts/chat-sharing.md). Everyone who reads it sees it as their access says: an agent's
+ * message whose run used a folder they can't open, and an attachment in such a folder, are
+ * hidden from them, worked out each time they read.
  */
 @Injectable()
 export class ChatsService {
@@ -47,66 +75,94 @@ export class ChatsService {
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectRepository(Chat) private readonly chats: Repository<Chat>,
     @InjectRepository(ChatMessage) private readonly messages: Repository<ChatMessage>,
+    @InjectRepository(ChatMember) private readonly members: Repository<ChatMember>,
+    @InjectRepository(User) private readonly users: Repository<User>,
     private readonly access: WorkspaceAccessService,
     private readonly runs: RunsService,
     private readonly agentSettings: AgentSettingsService,
+    private readonly readers: ChatReadersService,
+    private readonly shareRoots: ShareRootsService,
+    private readonly storageAccess: StorageAccessService,
+    private readonly storage: StoragePublicClient,
   ) {}
 
-  /** The caller's chats in a workspace, most recently active first. */
+  /** The caller's chats in a workspace, theirs and those shared with them, most recently active first. */
   async list(actor: Actor, workspaceId: string): Promise<ChatDto[]> {
     await this.access.membership(actor, workspaceId);
+    const shared = await this.members.find({ where: { workspaceId, userId: actor.userId }, select: { chatId: true, access: true } });
+    const sharedAccess = new Map(shared.map((member) => [member.chatId, member.access]));
     const chats = await this.chats.find({
-      where: { workspaceId, createdBy: actor.userId },
+      where: [{ workspaceId, createdBy: actor.userId }, ...(shared.length ? [{ workspaceId, id: In([...sharedAccess.keys()]) }] : [])],
       order: { updatedAt: 'DESC', createdAt: 'DESC' },
       take: 500,
     });
-    const active = await this.runs.activeInChats(chats.map((chat) => chat.id));
-    return chats.map((chat) => toChatDto(chat, active.get(chat.id) ?? null));
+    const ids = chats.map((chat) => chat.id);
+    const [active, counts] = await Promise.all([this.runs.activeInChats(ids), this.memberCounts(ids)]);
+    return chats.map((chat) =>
+      toChatDto(
+        chat,
+        { access: chat.createdBy === actor.userId ? 'owner' : (sharedAccess.get(chat.id) ?? 'view'), memberCount: counts.get(chat.id) ?? 0 },
+        active.get(chat.id) ?? null,
+      ),
+    );
   }
 
   async create(actor: Actor, workspaceId: string, title?: string): Promise<ChatDto> {
     await this.access.membership(actor, workspaceId);
     const chat = await this.chats.save(this.chats.create({ workspaceId, createdBy: actor.userId, title: title ?? null }));
-    return toChatDto(chat);
+    return toChatDto(chat, { access: 'owner', memberCount: 0 });
   }
 
   async get(actor: Actor, chatId: string): Promise<ChatDto> {
-    const chat = await this.find(actor, chatId);
-    const active = await this.runs.activeInChats([chat.id]);
-    return toChatDto(chat, active.get(chat.id) ?? null);
+    const { chat, access } = await this.find(actor, chatId);
+    return this.view(chat, access);
+  }
+
+  /** Renames a chat; null clears its title. Only its creator can. Its place in the list stays. */
+  async rename(actor: Actor, chatId: string, title: string | null): Promise<ChatDto> {
+    const { chat, access } = await this.find(actor, chatId);
+    if (access !== 'owner') throw forbidden("Only the chat's creator can rename it.");
+    // Not through the entity: `updatedAt` moves with messages only.
+    await this.dataSource.query(`UPDATE "chats" SET "title" = $2 WHERE "id" = $1`, [chat.id, title]);
+    chat.title = title;
+    return this.view(chat, access);
   }
 
   /**
-   * A chat's messages, oldest first: all of them, or with `limit` the newest ones, and with
-   * `before` the ones before that message (50 unless `limit` says otherwise).
+   * A page of a chat's messages, oldest first: the newest `limit` (200 by default), and with
+   * `before` the ones before that message. `hasMore` says whether older ones remain. Each is
+   * shown as the caller reads it (hidden parts).
    */
-  async listMessages(actor: Actor, chatId: string, query: ListMessagesQueryDto = {}): Promise<MessageDto[]> {
-    const chat = await this.find(actor, chatId);
-    if (query.before === undefined && query.limit === undefined) {
-      const messages = await this.messages.find({ where: { chatId: chat.id }, order: { createdAt: 'ASC', id: 'ASC' } });
-      return messages.map(toMessageDto);
-    }
+  async listMessages(actor: Actor, chatId: string, query: ListMessagesQueryDto = {}): Promise<MessagesPage> {
+    const { chat } = await this.find(actor, chatId);
+    const limit = Math.min(query.limit ?? MESSAGES_PAGE, MESSAGES_PAGE);
     const page = this.messages
       .createQueryBuilder('m')
       .where('m.chatId = :chatId', { chatId: chat.id })
       .orderBy('m.createdAt', 'DESC')
       .addOrderBy('m.id', 'DESC')
-      .limit(query.limit ?? MESSAGES_PAGE);
+      // One more than the page, to know whether older messages remain.
+      .limit(limit + 1);
     if (query.before !== undefined) {
       if (!(await this.messages.existsBy({ id: query.before, chatId: chat.id }))) throw invalid('before must be the id of a message in this chat.');
       // Compared in the database, at its full timestamp precision.
       page.andWhere('(m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_messages b WHERE b.id = :before)', { before: query.before });
     }
-    return (await page.getMany()).reverse().map(toMessageDto);
+    const rows = await page.getMany();
+    const shown = rows.slice(0, limit).reverse();
+    return { messages: await this.shownTo(actor.userId, chat.workspaceId, shown), hasMore: rows.length > limit };
   }
 
   /**
-   * Adds a message from the caller and moves the chat's `updatedAt` forward. When an agent
-   * answers in this chat (named in the message, the chat's agent, or the workspace's default),
-   * it also starts a run; the message's `runId` names it. One run at a time per chat.
+   * Adds a message from the caller and moves the chat's `updatedAt` forward: its creator, or a
+   * member with reply access. When an agent answers in this chat (named in the message, the
+   * chat's agent, or the workspace's default), it also starts a run that acts for the caller;
+   * the message's `runId` names it. One run at a time per chat.
    */
   async postMessage(actor: Actor, chatId: string, input: CreateMessageDto): Promise<MessageDto> {
-    const chat = await this.find(actor, chatId);
+    const { chat, access } = await this.find(actor, chatId);
+    if (access === 'view') throw forbidden('You can read this chat, not reply in it. Ask its creator for reply access.');
+    const attachments = await this.attachmentsOf(actor, chat.workspaceId, input.attachments ?? []);
     const agentId =
       input.agent?.id ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null;
     const { message, run } = await this.dataSource.transaction(async (tx) => {
@@ -123,7 +179,7 @@ export class ChatsService {
           chatId: chat.id,
           role: 'user',
           content: input.content,
-          attachments: (input.attachments ?? []).map(({ nodeId }) => ({ nodeId })),
+          attachments,
           authorUserId: actor.userId,
           authorName: displayName(actor),
           authorAgent: actorAgent(actor),
@@ -154,13 +210,253 @@ export class ChatsService {
     return toMessageDto(message);
   }
 
-  /** A chat the caller started, in a workspace they still belong to (404 otherwise). */
-  private async find(actor: Actor, chatId: string): Promise<Chat> {
-    const chat = isUuid(chatId) ? await this.chats.findOneBy({ id: chatId, createdBy: actor.userId }) : null;
-    if (!chat) throw notFound('Chat not found.');
-    await this.access.membership(actor, chat.workspaceId).catch(() => {
+  // --- sharing ---------------------------------------------------------------------------------
+
+  /** Who the chat is shared with. Anyone who reads the chat may ask. */
+  async listMembers(actor: Actor, chatId: string): Promise<ChatMembersDto> {
+    const { chat } = await this.find(actor, chatId);
+    return this.membersOf(chat);
+  }
+
+  /**
+   * Shares the chat with members of its workspace, or changes their access. People not listed
+   * stay as they are. Only the chat's creator can. 400 when someone isn't in the workspace.
+   */
+  async putMembers(actor: Actor, chatId: string, people: ShareChatPersonDto[]): Promise<ChatMembersDto> {
+    const { chat, access } = await this.find(actor, chatId);
+    if (access !== 'owner') throw forbidden("Only the chat's creator can share it.");
+    const userIds = people.map((person) => person.userId);
+    if (new Set(userIds).size !== userIds.length) throw invalid('Each person can be listed once.');
+    if (userIds.includes(chat.createdBy)) throw invalid('The chat is already yours: list the people to share it with.');
+    await this.requireMembers(chat.workspaceId, userIds);
+    if (people.length) {
+      // On conflict only the access changes: who shared it, and when, stay.
+      await this.members
+        .createQueryBuilder()
+        .insert()
+        .into(ChatMember)
+        .values(people.map((person) => ({ chatId: chat.id, userId: person.userId, workspaceId: chat.workspaceId, access: person.access, addedBy: actor.userId })))
+        .orUpdate(['access'], ['chat_id', 'user_id'])
+        .execute();
+    }
+    return this.membersOf(chat);
+  }
+
+  /** Takes someone off the chat: its creator removes anyone, and a member can leave. */
+  async removeMember(actor: Actor, chatId: string, userId: string): Promise<void> {
+    const { chat, access } = await this.find(actor, chatId);
+    if (userId === chat.createdBy) throw invalid("A chat's creator can't leave it.");
+    if (access !== 'owner' && userId !== actor.userId) throw forbidden("Only the chat's creator can take people off it. You can leave it yourself.");
+    if (!isUuid(userId)) return;
+    await this.members.delete({ chatId: chat.id, userId });
+  }
+
+  /**
+   * For each person, the folders the chat used that they can't open, with how many of its
+   * attachments, steps and agent messages used each (and so will be hidden from them). Advice for
+   * the chat's creator before sharing: hiding happens whenever someone reads, whatever this said.
+   */
+  async shareCheck(actor: Actor, chatId: string, userIds: string[]): Promise<ShareCheckResultDto> {
+    const { chat, access } = await this.find(actor, chatId);
+    if (access !== 'owner') throw forbidden("Only the chat's creator can share it.");
+    const people = [...new Set(userIds)];
+    await this.requireMembers(chat.workspaceId, people);
+    const teams = await this.shareRoots.teams(chat.workspaceId);
+    const used = await this.usedRoots(chat, teams);
+    return {
+      people: await Promise.all(
+        people.map(async (userId) => {
+          const reader = readerFor(teams, await this.shareRoots.accessOf(chat.workspaceId, userId));
+          const hidden = [...used]
+            .filter(([rootId]) => !reader.canOpen(rootId))
+            .map(([rootId, items]) => ({ rootId, name: reader.nameOf(rootId), items }))
+            .sort((a, b) => a.name.localeCompare(b.name) || a.rootId.localeCompare(b.rootId));
+          return { userId, hidden };
+        }),
+      ),
+    };
+  }
+
+  // --- helpers ---------------------------------------------------------------------------------
+
+  /**
+   * A chat and the caller's access to it, in a workspace they belong to: 404 when there is no such
+   * chat or they aren't in its workspace, and 403 naming its creator when it isn't shared with them.
+   */
+  private async find(actor: Actor, chatId: string): Promise<{ chat: Chat; access: ChatAccess }> {
+    const found = await this.readers.find(chatId, actor.userId);
+    if (!found) throw notFound('Chat not found.');
+    await this.access.membership(actor, found.chat.workspaceId).catch(() => {
       throw notFound('Chat not found.');
     });
-    return chat;
+    if (!found.access) throw await this.notShared(found.chat);
+    return { chat: found.chat, access: found.access };
   }
+
+  /** 403 with `details.creator`, so the web app can say whom to ask. Nothing else about the chat. */
+  private async notShared(chat: Chat): Promise<AppError> {
+    const creator = await this.users.findOneBy({ id: chat.createdBy });
+    const name = creator ? displayName(creator) : '';
+    return new AppError('forbidden', `${name || 'Its creator'} hasn't shared this chat with you. Ask them to share it.`, 403, {
+      details: { creator: { userId: chat.createdBy, name } },
+    });
+  }
+
+  private async view(chat: Chat, access: ChatAccess): Promise<ChatDto> {
+    const [active, counts] = await Promise.all([this.runs.activeInChats([chat.id]), this.memberCounts([chat.id])]);
+    return toChatDto(chat, { access, memberCount: counts.get(chat.id) ?? 0 }, active.get(chat.id) ?? null);
+  }
+
+  /** How many people each chat is shared with. */
+  private async memberCounts(chatIds: string[]): Promise<Map<string, number>> {
+    if (!chatIds.length) return new Map();
+    const rows: Array<{ chat_id: string; count: number }> = await this.dataSource.query(
+      `SELECT "chat_id", count(*)::int AS "count" FROM "chat_members" WHERE "chat_id" = ANY($1::uuid[]) GROUP BY "chat_id"`,
+      [chatIds],
+    );
+    return new Map(rows.map((row) => [row.chat_id, row.count]));
+  }
+
+  private async membersOf(chat: Chat): Promise<ChatMembersDto> {
+    const [creator, rows] = await Promise.all([
+      this.users.findOneBy({ id: chat.createdBy }),
+      this.dataSource.query(
+        `SELECT cm."user_id", cm."access", cm."added_at", cm."added_by", u."name", u."email", u."image", a."name" AS "adder_name", a."email" AS "adder_email"
+         FROM "chat_members" cm
+         JOIN "users" u ON u."id" = cm."user_id"
+         LEFT JOIN "users" a ON a."id" = cm."added_by"
+         WHERE cm."chat_id" = $1
+         ORDER BY cm."added_at", u."name", cm."user_id"`,
+        [chat.id],
+      ) as Promise<
+        Array<{
+          user_id: string;
+          access: 'view' | 'reply';
+          added_at: Date;
+          added_by: string | null;
+          name: string;
+          email: string;
+          image: string | null;
+          adder_name: string | null;
+          adder_email: string | null;
+        }>
+      >,
+    ]);
+    return {
+      creator: { userId: chat.createdBy, name: creator ? displayName(creator) : '', image: creator?.image ?? null },
+      members: rows.map((row) => ({
+        userId: row.user_id,
+        name: displayName({ name: row.name, email: row.email }),
+        image: row.image,
+        access: row.access,
+        addedBy: row.added_by ? { userId: row.added_by, name: displayName({ name: row.adder_name ?? '', email: row.adder_email ?? '' }) } : null,
+        addedAt: row.added_at,
+      })),
+    };
+  }
+
+  /** 400 unless every one of these people is a member of the workspace. */
+  private async requireMembers(workspaceId: string, userIds: string[]): Promise<void> {
+    if (!userIds.length) return;
+    const rows: Array<{ user_id: string }> = await this.dataSource.query(
+      `SELECT "user_id" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = ANY($2::uuid[])`,
+      [workspaceId, userIds],
+    );
+    const members = new Set(rows.map((row) => row.user_id));
+    const outside = userIds.filter((userId) => !members.has(userId));
+    if (outside.length) {
+      throw invalid(`Chats can be shared only with members of their workspace. Not a member: ${outside.join(', ')}.`, { details: { userIds: outside } });
+    }
+  }
+
+  /**
+   * The attachments with the share root each is in, so readers who can't open that folder get
+   * them hidden. The caller must be able to open each one (400 otherwise).
+   */
+  private async attachmentsOf(actor: Actor, workspaceId: string, attached: Array<{ nodeId: string }>): Promise<MessageAttachment[]> {
+    if (!attached.length) return [];
+    try {
+      const { token } = await this.storageAccess.issue(actor, workspaceId);
+      const session = this.storage.withToken(token);
+      return await Promise.all(
+        attached.map(async ({ nodeId }) => {
+          const node = await session.node(nodeId);
+          if (!node) throw invalid(`You can attach only files and folders you can open; ${nodeId} isn't one.`);
+          return { nodeId, rootId: node.rootId };
+        }),
+      );
+    } catch (error) {
+      if (error instanceof StorageError) {
+        if (error.unavailable) throw storageUnavailable();
+        if (error.status === 403) throw invalid('You can attach only files and folders you can open.');
+      }
+      throw error;
+    }
+  }
+
+  /** Messages as one reader sees them: hidden parts per their access now. */
+  private async shownTo(userId: string, workspaceId: string, messages: ChatMessage[]): Promise<MessageDto[]> {
+    if (!messages.length) return [];
+    const teams = await this.shareRoots.teams(workspaceId);
+    const reader = await this.shareRoots.reader(workspaceId, userId, teams);
+    const legacy = await this.legacyRoots(workspaceId, messages, teams);
+    return messages.map((message) => shownMessage(message, reader, userId, legacy));
+  }
+
+  /**
+   * Agents' messages saved before chats could be shared have no roots on record: they count as
+   * using every folder the person they were written for can open now.
+   */
+  private async legacyRoots(workspaceId: string, messages: ChatMessage[], teams: readonly TeamRoot[]): Promise<Map<string, string[]>> {
+    const people = [
+      ...new Set(messages.filter((m) => m.role === 'assistant' && m.sourceRoots === null && m.authorUserId).map((m) => m.authorUserId!)),
+    ];
+    const roots = await Promise.all(people.map((person) => this.shareRoots.rootsOf(workspaceId, person, teams)));
+    return new Map(people.map((person, index) => [person, roots[index]!]));
+  }
+
+  /** The share roots the chat used, with how many of its parts used each: attachments, steps and agents' messages. */
+  private async usedRoots(chat: Chat, teams: readonly TeamRoot[]): Promise<Map<string, number>> {
+    const [attachments, steps, messages, legacy] = (await Promise.all([
+      this.dataSource.query(
+        `SELECT a."value"->>'rootId' AS "root", count(*)::int AS "items"
+         FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
+         WHERE m."chat_id" = $1 AND a."value" ? 'rootId' GROUP BY 1`,
+        [chat.id],
+      ),
+      this.dataSource.query(
+        `SELECT u."root"::text AS "root", count(*)::int AS "items"
+         FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id", unnest(rr."roots") AS u("root")
+         WHERE r."chat_id" = $1 AND rr."kind" = 'step' GROUP BY 1`,
+        [chat.id],
+      ),
+      this.dataSource.query(
+        `SELECT u."root"::text AS "root", count(*)::int AS "items"
+         FROM "chat_messages" m, unnest(m."source_roots") AS u("root")
+         WHERE m."chat_id" = $1 AND m."role" = 'assistant' GROUP BY 1`,
+        [chat.id],
+      ),
+      this.dataSource.query(
+        `SELECT "author_user_id" AS "person", count(*)::int AS "items" FROM "chat_messages"
+         WHERE "chat_id" = $1 AND "role" = 'assistant' AND "source_roots" IS NULL AND "author_user_id" IS NOT NULL GROUP BY 1`,
+        [chat.id],
+      ),
+    ])) as [Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ person: string; items: number }>];
+    const used = new Map<string, number>();
+    const add = (root: string, items: number) => used.set(root, (used.get(root) ?? 0) + items);
+    for (const row of [...attachments, ...steps, ...messages]) if (isUuid(row.root)) add(row.root, row.items);
+    for (const row of legacy) for (const root of await this.shareRoots.rootsOf(chat.workspaceId, row.person, teams)) add(root, row.items);
+    return used;
+  }
+}
+
+/** One message as a reader sees it. `legacy`: what the people of agents' messages from before sharing can open. */
+function shownMessage(message: ChatMessage, reader: Reader, readerId: string, legacy: ReadonlyMap<string, string[]>): MessageDto {
+  const dto = toMessageDto(message);
+  if (message.role === 'assistant') {
+    const roots = messageRoots(message.sourceRoots, (message.authorUserId && legacy.get(message.authorUserId)) || []);
+    const hidden = hiddenRoots(roots, reader);
+    return hidden.length ? { ...dto, content: '', hidden: true, sources: folderNames(hidden, reader) } : dto;
+  }
+  return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, message.authorUserId === readerId)) };
 }

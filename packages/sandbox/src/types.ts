@@ -80,6 +80,11 @@ export interface HarnessResult {
    * that had finished counts as failed.
    */
   saveError?: string;
+  /**
+   * Added: what the run's summary says after the agent's words, such as that it stopped at its
+   * limit for one turn. Apart from `summary`, of which the worker keeps only the first paragraph.
+   */
+  notes?: string[];
 }
 
 export interface Harness {
@@ -141,6 +146,11 @@ export interface Sandbox {
   readFile(path: string, options?: { maxBytes?: number }): Promise<Uint8Array>;
   /** Added: the base URL where the worker reaches `port` inside the sandbox. List it in `create({ ports })`. */
   endpoint(port: number): Promise<string>;
+  /**
+   * Added, optional: keeps the sandbox until `until` (its changed files could not be saved), so
+   * the provider's clean-ups leave it alone until then. `stop` still removes it.
+   */
+  keep?(until: Date): Promise<void>;
 }
 
 /** Added: resource limits for one sandbox. */

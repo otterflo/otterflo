@@ -16,6 +16,11 @@ export const WORKER_CONTROL_CHANNEL = 'otterflo:agents:control';
  */
 export const WORKER_ALIVE_PREFIX = 'otterflo:agents:alive:';
 /**
+ * `<prefix><run id>`: a stop no worker could apply yet (the run's segment was between its claim
+ * and its start: its context was being read). The segment that starts next sees it and stops.
+ */
+export const RUN_STOP_PREFIX = 'otterflo:agents:stop:';
+/**
  * Redis hash of what the workers can run: `<harness id>|<worker>` → until when (ms since the
  * epoch). The API turns a coding agent on while one is current. Workers refresh it every 30 seconds.
  */
@@ -99,11 +104,23 @@ export interface ApprovalRequest {
   expiresAt?: string;
 }
 
+/**
+ * `step.started`. `input` is the call's string arguments (otterflo/titles.ts, `stepInput`): the API
+ * reads where the call works from it, for the share roots a chat's steps use, and never stores or
+ * forwards it. A step without it counts as using every folder its person can open.
+ */
+export interface StepStartedData {
+  stepId: string;
+  tool: { name: string; server: string };
+  title: string;
+  input?: Record<string, string | string[]>;
+}
+
 export type RunEvent =
   | { type: 'run.started'; data: { run: RunInfo } }
   | { type: 'message.delta'; data: { text: string } }
   | { type: 'message.completed'; data: { text: string } }
-  | { type: 'step.started'; data: { stepId: string; tool: { name: string; server: string }; title: string } }
+  | { type: 'step.started'; data: StepStartedData }
   | { type: 'step.finished'; data: { stepId: string; status: 'ok' | 'error' | 'denied'; summary: string } }
   | { type: 'approval.requested'; data: { approval: ApprovalRequest } }
   | { type: 'run.finished'; data: { status: 'finished' | 'stopped'; summary: string; usage: Usage; changedFiles: string[]; conflicts?: string[] } }

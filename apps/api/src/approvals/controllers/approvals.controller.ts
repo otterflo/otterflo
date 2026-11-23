@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
@@ -23,11 +24,17 @@ export class ApprovalsController {
   constructor(private readonly approvals: ApprovalsService) {}
 
   @Get('workspaces/:id/approvals')
-  @ApiOperation({ summary: "The caller's approvals, for the Inbox", description: 'Pending ones unless `status` says otherwise. Newest first.' })
+  @ApiOperation({
+    summary: "The caller's approvals, for the Inbox",
+    description:
+      'Pending ones unless `status` says otherwise: `all`, or statuses separated by commas (`allowed,denied,expired` for what the caller handled). ' +
+      'Newest first, by when each was answered or ended (a pending one: when it was asked). `since` keeps those from then on; `limit` 1–200.',
+  })
   @ApiOkResponse({ type: ApprovalDto, isArray: true })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'An unknown status.' })
   @ApiNotFoundResponse({ type: ErrorResponse })
   list(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: ListApprovalsQuery): Promise<ApprovalDto[]> {
-    return this.approvals.list(actor, id, query.status);
+    return this.approvals.list(actor, id, query);
   }
 
   @Post('approvals/:approvalId')

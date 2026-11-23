@@ -1,20 +1,41 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
-import { ChatDto, CreateChatDto, CreateMessageDto, ListMessagesQueryDto, MessageDto } from '../dto/chats.dto.js';
+import {
+  ChatDto,
+  ChatMembersDto,
+  CreateChatDto,
+  CreateMessageDto,
+  ListMessagesQueryDto,
+  MessageDto,
+  PutChatMembersDto,
+  ShareCheckDto,
+  ShareCheckResultDto,
+  UpdateChatDto,
+} from '../dto/chats.dto.js';
 import { ChatsService } from '../services/chats.service.js';
+
+/** The response header that says whether older messages remain before a page (`true` or `false`). */
+export const HAS_MORE_HEADER = 'X-Has-More';
+
+const NOT_SHARED =
+  "The chat isn't shared with the caller (a member of its workspace): `error.details.creator` is `{ userId, name }` of the person to ask. Nothing else about the chat.";
 
 @ApiTags('Chats')
 @ApiCookieAuth()
@@ -24,7 +45,7 @@ export class ChatsController {
   constructor(private readonly chats: ChatsService) {}
 
   @Get('workspaces/:id/chats')
-  @ApiOperation({ summary: "The caller's chats in a workspace, most recently active first" })
+  @ApiOperation({ summary: "The caller's chats in a workspace, theirs and those shared with them, most recently active first" })
   @ApiOkResponse({ type: ChatDto, isArray: true })
   @ApiNotFoundResponse({ type: ErrorResponse })
   list(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<ChatDto[]> {
@@ -40,34 +61,68 @@ export class ChatsController {
   }
 
   @Get('chats/:chatId')
-  @ApiOperation({ summary: 'A chat the caller started' })
+  @ApiOperation({ summary: 'A chat the caller started, or one shared with them' })
   @ApiOkResponse({ type: ChatDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: NOT_SHARED })
   @ApiNotFoundResponse({ type: ErrorResponse })
   get(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatDto> {
     return this.chats.get(actor, chatId);
   }
 
+  @Patch('chats/:chatId')
+  @ApiOperation({
+    summary: 'Rename a chat',
+    description: "Only the chat's creator can. `title: null` clears it (the UI shows \"New chat\"). The chat keeps its place in the list.",
+  })
+  @ApiOkResponse({ type: ChatDto })
+  @ApiBadRequestResponse({ type: ErrorResponse })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `A member it is shared with (only its creator renames it), or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  rename(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Body() body: UpdateChatDto): Promise<ChatDto> {
+    return this.chats.rename(actor, chatId, body.title);
+  }
+
   @Get('chats/:chatId/messages')
   @ApiOperation({
-    summary: "A chat's messages, oldest first",
-    description: 'All of them, or a page: `limit` newest messages, and `before` (a message id) to page back. Fewer than `limit` means none are left.',
+    summary: "A page of a chat's messages, oldest first",
+    description:
+      'The newest `limit` messages (200 by default, at most 200), and with `before` (a message id) the ones before it. ' +
+      `The \`${HAS_MORE_HEADER}\` header says whether older messages remain: page back with the id of the oldest message you have. ` +
+      "In a shared chat, an agent's message whose run used a folder the caller can't open comes with `hidden: true` and `sources` instead of its " +
+      "content, and an attachment in such a folder as `{ hidden: true, name }` (contracts/chat-sharing.md).",
   })
-  @ApiOkResponse({ type: MessageDto, isArray: true })
+  @ApiResponse({
+    status: 200,
+    type: MessageDto,
+    isArray: true,
+    headers: { [HAS_MORE_HEADER]: { description: '`true` when older messages remain before this page, else `false`.', schema: { type: 'string', enum: ['true', 'false'] } } },
+  })
   @ApiBadRequestResponse({ type: ErrorResponse, description: '`before` is not a message in this chat.' })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: NOT_SHARED })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  messages(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Query() query: ListMessagesQueryDto): Promise<MessageDto[]> {
-    return this.chats.listMessages(actor, chatId, query);
+  async messages(
+    @CurrentActor() actor: Actor,
+    @Param('chatId') chatId: string,
+    @Query() query: ListMessagesQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MessageDto[]> {
+    const page = await this.chats.listMessages(actor, chatId, query);
+    res.setHeader(HAS_MORE_HEADER, String(page.hasMore));
+    return page.messages;
   }
 
   @Post('chats/:chatId/messages')
   @ApiOperation({
     summary: 'Add a message',
     description:
-      'Saved as a `user` message from the caller. When the message names an agent, or the chat or workspace has one, ' +
-      "it also starts a run and the message's `runId` names it; follow it with GET /v1/runs/{runId}/events. " +
-      'A chat runs one agent run at a time (409 while one is going).',
+      "Saved as a `user` message from the caller: the chat's creator, or a member it is shared with to reply. When the message names an agent, " +
+      "or the chat or workspace has one, it also starts a run that acts for the caller, and the message's `runId` names it; follow it with " +
+      'GET /v1/runs/{runId}/events. A chat runs one agent run at a time (409 while one is going). Each attachment must be a file or ' +
+      'folder the caller can open.',
   })
   @ApiCreatedResponse({ type: MessageDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: "An attachment the caller can't open, or an agent that can't start." })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `A member with view access, or: ${NOT_SHARED}` })
   @ApiNotFoundResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse, description: 'An agent run is still going in this chat.' })
   post(
@@ -76,5 +131,58 @@ export class ChatsController {
     @Body() body: CreateMessageDto,
   ): Promise<MessageDto> {
     return this.chats.postMessage(actor, chatId, body);
+  }
+
+  // --- sharing (contracts/chat-sharing.md) -------------------------------------------------------
+
+  @Get('chats/:chatId/members')
+  @ApiOperation({ summary: 'Who a chat is shared with', description: 'Anyone who reads the chat may ask.' })
+  @ApiOkResponse({ type: ChatMembersDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: NOT_SHARED })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  members(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatMembersDto> {
+    return this.chats.listMembers(actor, chatId);
+  }
+
+  @Put('chats/:chatId/members')
+  @ApiOperation({
+    summary: 'Share a chat, or change who can reply',
+    description:
+      "Only the chat's creator can. Adds people to view or to reply, or changes their access; people not listed stay as they are. " +
+      'Only members of the chat\'s workspace can be added (400 otherwise). Returns who the chat is shared with now.',
+  })
+  @ApiOkResponse({ type: ChatMembersDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'Someone listed is not a member of the workspace, is listed twice, or is the creator.' })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `A member it is shared with, or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  putMembers(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Body() body: PutChatMembersDto): Promise<ChatMembersDto> {
+    return this.chats.putMembers(actor, chatId, body.people);
+  }
+
+  @Delete('chats/:chatId/members/:userId')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Take someone off a chat, or leave it', description: "The chat's creator takes anyone off; a member can leave." })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ type: ErrorResponse, description: "The chat's creator, who can't leave it." })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `A member taking someone else off, or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  async removeMember(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Param('userId') userId: string): Promise<void> {
+    await this.chats.removeMember(actor, chatId, userId);
+  }
+
+  @Post('chats/:chatId/share-check')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'What sharing would hide from each person',
+    description:
+      "Only the chat's creator can ask. For each person, the folders the chat used that they can't open, with how many of its attachments, " +
+      "steps and agents' messages used each. An empty `hidden`: they will see everything. Advice only: hiding happens whenever someone reads.",
+  })
+  @ApiOkResponse({ type: ShareCheckResultDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'Someone listed is not a member of the workspace.' })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `A member it is shared with, or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  shareCheck(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Body() body: ShareCheckDto): Promise<ShareCheckResultDto> {
+    return this.chats.shareCheck(actor, chatId, body.userIds);
   }
 }

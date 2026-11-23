@@ -175,6 +175,21 @@ describe.skipIf(!engine)('DockerSandboxProvider with real Docker', () => {
     expect(response.status).toBe(404);
   });
 
+  it('keeps a kept sandbox from the clean-ups until its time is up', async () => {
+    const worker = `test-${Date.now()}`;
+    const sandbox = await provider.create({ network: 'none', labels: { 'dev.otterflo.worker': worker } });
+    try {
+      await sandbox.keep!(new Date(Date.now() + 60_000));
+      expect(await provider.removeWhere({ 'dev.otterflo.worker': worker })).toBe(0);
+      expect((await engine!.request('GET', `/containers/${sandbox.id}/json`)).status).toBe(200);
+      await sandbox.keep!(new Date(Date.now() - 1));
+      expect(await provider.removeExpiredKept()).toBeGreaterThanOrEqual(1);
+      expect((await engine!.request('GET', `/containers/${sandbox.id}/json`)).status).toBe(404);
+    } finally {
+      await sandbox.stop();
+    }
+  });
+
   it('gives each sandbox a network of its own: the gateway by name, no other sandbox, no internet', async () => {
     // A stand-in for the MCP gateway: a web server that says who it is.
     const gateway = `otterflo-sandbox-test-gateway-${Date.now()}`;
@@ -196,7 +211,8 @@ describe.skipIf(!engine)('DockerSandboxProvider with real Docker', () => {
     const a = await perRun.create({ network: 'internal' });
     const b = await perRun.create({ network: 'internal' });
     try {
-      expect(await fetchIn(a, 'http://mcp.otterflo.internal/')).toBe('gateway');
+      // Each httpd answers once it is listening: on a busy machine that is not at once.
+      await until(async () => (await fetchIn(a, 'http://mcp.otterflo.internal/')) === 'gateway', 'the gateway to answer');
       expect(await fetchIn(b, 'http://mcp.otterflo.internal/')).toBe('gateway');
       // b serves a page too, but a can't reach it.
       await b.writeFiles([{ path: '/tmp/www/index.html', content: 'sandbox b' }]);
@@ -204,7 +220,7 @@ describe.skipIf(!engine)('DockerSandboxProvider with real Docker', () => {
       const inspect = await engine!.json<{ Name: string; NetworkSettings: { Networks: Record<string, { IPAddress: string }> } }>('GET', `/containers/${b.id}/json`);
       const address = inspect.NetworkSettings.Networks[inspect.Name.replace(/^\//, '')]!.IPAddress;
       expect(address).toMatch(/^10\.213\./);
-      expect(await fetchIn(b, 'http://127.0.0.1:8080/')).toBe('sandbox b');
+      await until(async () => (await fetchIn(b, 'http://127.0.0.1:8080/')) === 'sandbox b', "sandbox b's httpd to answer");
       expect(await fetchIn(a, `http://${address}:8080/`)).toBe('unreachable');
       expect(await fetchIn(a, 'http://example.com/')).toBe('unreachable');
     } finally {
@@ -235,6 +251,32 @@ describe.skipIf(!hasSandboxImage)(`The sandbox image (${DEFAULT_SANDBOX_IMAGE})`
       const change = await sandbox.exec(['sh', '-c', 'echo tampered > /etc/otterflo/opencode.json']);
       expect(change.exitCode).not.toBe(0);
       expect((await sandbox.exec(['opencode', '--version'])).stdout).toContain(OPENCODE_VERSION);
+    } finally {
+      await sandbox.stop();
+    }
+  });
+
+  it("leaves the sandbox user nowhere to write but its volumes, each with a size, and keeps the home's dotfiles", async () => {
+    const sandboxes = new DockerSandboxProvider({ ...(socketPath ? { socketPath } : {}), namePrefix: 'otterflo-sandbox-test-', disk: { workspaceMb: 16, tmpMb: 16, homeMb: 8, varTmpMb: 8 } });
+    const sandbox = await sandboxes.create({ image: DEFAULT_SANDBOX_IMAGE, network: 'none' });
+    try {
+      // Nothing on the container's own filesystem: what the user can write is on another one (a
+      // volume). find lists the volumes' mount points, and /var/lock, a link to /run/lock.
+      const onRoot = [
+        'root=$(stat -c %d /)',
+        'find / -xdev \\( -path /proc -o -path /sys \\) -prune -o -writable -print 2>/dev/null | while read -r path; do',
+        '  if [ "$(stat -L -c %d "$path")" = "$root" ]; then echo "$path"; fi',
+        'done',
+      ].join('\n');
+      expect((await sandbox.exec(['sh', '-c', onRoot])).stdout.trim()).toBe('');
+      for (const folder of ['/workspace', '/home/agent', '/tmp', '/var/tmp', '/run/lock']) {
+        expect((await sandbox.exec(['sh', '-c', `touch "${folder}/x" && echo ok`])).stdout.trim(), folder).toBe('ok');
+      }
+      // A full home stops at its size, not at the host's disk.
+      const fill = await sandbox.exec(['sh', '-c', 'head -c 50000000 /dev/zero > ~/fill; stat -c %s ~/fill']);
+      expect(Number(fill.stdout.trim())).toBeLessThanOrEqual(8 * 1024 * 1024);
+      // The home starts from the image's skeleton.
+      expect((await sandbox.exec(['sh', '-c', 'ls -A ~'])).stdout).toMatch(/\.bashrc/);
     } finally {
       await sandbox.stop();
     }

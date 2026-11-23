@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApprovalCard } from "../approval-card";
 import { approvalInputText, canAllow, previewLines } from "../approval-text";
-import type { Approval } from "../run-types";
+import { approvalKeyDecision } from "../keys";
+import { applyRunEvent, emptyRunState } from "../run-state";
+import { parseApproval, parseRunEvent, type Approval } from "../run-types";
 
 const lines = Array.from({ length: 30 }, (_, index) => `echo step ${index + 1}`).join("\n");
 
@@ -23,6 +25,28 @@ function approval(partial: Partial<Approval> = {}): Approval {
     decidedAt: null,
     expiresAt: null,
     ...partial,
+  };
+}
+
+/**
+ * A write_file card as the API sends it when the content was longer than it keeps (64 KiB): the
+ * mark is inside `input` (contracts/agent-runs.md, "Approvals"), never beside it.
+ */
+function cutWriteFile(): Record<string, unknown> {
+  return {
+    id: "approval-9",
+    runId: "run-1",
+    tool: "write_file",
+    title: "Save plan.md",
+    details: "Otterflo wants to save /General/plan.md.",
+    input: { path: "/General/plan.md", content: "Line of the plan\n".repeat(3800), inputTruncated: true },
+    requestedFor: { userId: "user-1", name: "Priya Shah" },
+    createdAt: "2026-11-23T10:00:00.000Z",
+    status: "pending",
+    decision: null,
+    message: null,
+    decidedAt: null,
+    expiresAt: null,
   };
 }
 
@@ -49,6 +73,14 @@ function buttons(html: string): Array<{ text: string; disabled: boolean }> {
   }));
 }
 
+/** The answer buttons: [label, disabled]. */
+const answers = (html: string) =>
+  buttons(html)
+    .filter((button) => /^(Deny|Always allow|Allow once)/.test(button.text))
+    .map(({ text, disabled }) => [text.replace(/[^A-Za-z ]+$/, "").trim(), disabled]);
+
+const commandEnter = { key: "Enter", code: "Enter", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
+
 describe("approval input", () => {
   it("keeps the whole request and shows its first lines until opened", () => {
     const text = approvalInputText(approval())!;
@@ -61,28 +93,50 @@ describe("approval input", () => {
     expect(buttons(html).find((button) => button.text === "Show full input")).toEqual({ text: "Show full input", disabled: false });
   });
 
-  it("can't be allowed when the API cut the input short: says so, and only Deny works", () => {
-    const cut = approval({ inputTruncated: true });
-    expect(canAllow(cut)).toBe(false);
-    expect(canAllow(approval())).toBe(true);
+  it("can't be allowed from a live card whose input the API cut: says so, only Deny works, ⌘↵ does nothing", () => {
+    const event = parseRunEvent("approval.requested", { seq: 7, approval: cutWriteFile() });
+    expect(event?.type).toBe("approval.requested");
+    const state = applyRunEvent(emptyRunState("run-1"), event!);
+    const live = state.approvals["approval-9"]!;
+    expect(live.inputTruncated).toBe(true);
+    expect(canAllow(live)).toBe(false);
 
-    const html = card(cut);
+    const html = card(live);
     expect(html).toContain("Part of this input was cut, so you can&#x27;t allow it.");
-    const answers = buttons(html).filter((button) => /^(Deny|Always allow|Allow once)/.test(button.text));
-    expect(answers.map(({ text, disabled }) => [text.replace(/[^A-Za-z ]+$/, "").trim(), disabled])).toEqual([
+    expect(answers(html)).toEqual([
       ["Deny", false],
       ["Always allow", true],
       ["Allow once", true],
     ]);
+    expect(approvalKeyDecision(commandEnter, { inApprovalCard: false, fieldText: null, platform: "mac", allowable: canAllow(live) })).toBeNull();
+    // The mark is the card's to say, not a line in the request.
+    expect(approvalInputText(live)).not.toContain("inputTruncated");
+  });
 
-    // An input that wasn't cut: both Allow buttons work, and there is no note.
+  it("reads the API's mark on an approval that didn't go through the parser too", () => {
+    const raw = cutWriteFile() as unknown as Approval;
+    expect(canAllow(raw)).toBe(false);
+    expect(answers(card(raw))).toEqual([
+      ["Deny", false],
+      ["Always allow", true],
+      ["Allow once", true],
+    ]);
+    expect(parseApproval({ ...cutWriteFile(), input: { path: "/General/plan.md", content: "Short" } })?.inputTruncated).toBeUndefined();
+  });
+
+  it("lets a whole input be allowed, with no note", () => {
     const whole = card(approval());
+    expect(canAllow(approval())).toBe(true);
     expect(whole).not.toContain("was cut");
-    expect(buttons(whole).filter((button) => /^(Always allow|Allow once)/.test(button.text)).every((button) => !button.disabled)).toBe(true);
+    expect(answers(whole)).toEqual([
+      ["Deny", false],
+      ["Always allow", false],
+      ["Allow once", false],
+    ]);
   });
 
   it("tells someone else watching the run that it can't be allowed", () => {
-    const html = card(approval({ inputTruncated: true }), "user-2");
+    const html = card(parseApproval(cutWriteFile())!, "user-2");
     expect(html).toContain("Part of this input was cut, so it can&#x27;t be allowed.");
     expect(buttons(html).some((button) => /Allow/.test(button.text))).toBe(false);
   });

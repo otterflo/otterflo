@@ -1,36 +1,29 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { chatKeys, chatsApi, chatsListQuery } from "@/features/chats/api";
-import type { Approval } from "@/features/chats/run-types";
+import { parseApprovals, type Approval, type ApprovalStatus } from "@/features/chats/run-types";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { taskKeys } from "@/features/tasks/queries";
+import { inboxApi, startOfToday, type InboxReview, type ReviewStatus } from "./api";
 
 /*
- * What the Inbox lists (W24): the person's pending approvals and the tasks they started that wait
- * in review ("Needs you"), and the approvals they answered ("Handled today", Done). Everything
- * comes from the API as it is; nothing is made up for parts it doesn't serve yet.
+ * What the Inbox lists (W24): the person's pending approvals and open reviews ("Needs you"), and
+ * what they handled ("Handled today", or everything under Done): approvals they answered or that
+ * expired, and reviews they finished or marked done. Everything comes from the API as it is.
  */
 
-/** A task as `GET /v1/workspaces/:id/tasks` lists it: only what the Inbox reads. */
+/** A task as `GET /v1/tasks/:id` answers: only what the Inbox reads. */
 export interface InboxTask {
   id: string | null;
   title: string;
-  status: string | null;
-  path: string;
-  updatedAt: string;
 }
 
-/** A task's latest run, from its activity: who did the work and how many files it changed. */
-interface TaskRunInfo {
-  agent: { id: string; name: string } | null;
-  status: string | null;
-  changedFiles: number;
-  finishedAt: string | null;
-}
+/** The answered approvals the Inbox lists as handled. */
+const HANDLED_APPROVALS: readonly ApprovalStatus[] = ["allowed", "denied", "expired"];
 
 export type InboxItem =
   | {
@@ -52,71 +45,97 @@ export type InboxItem =
       agentId: string | null;
       agentName: string | null;
       agent: AgentLogoProps["agent"];
-      task: InboxTask;
-      run: TaskRunInfo | null;
+      review: InboxReview;
+      /** The task it put in review (`MKT-9` and its title), or the chat it ran in. */
+      context: { id: string | null; title: string | null } | null;
     };
 
-const taskPath = (workspaceId: string, taskId: string, rest = "") =>
-  `/v1/tasks/${encodeURIComponent(taskId)}${rest}?workspaceId=${encodeURIComponent(workspaceId)}`;
+const taskPath = (workspaceId: string, taskId: string) =>
+  `/v1/tasks/${encodeURIComponent(taskId)}?workspaceId=${encodeURIComponent(workspaceId)}`;
 
 /**
- * The Inbox's task queries sit under the tasks' own key (`taskKeys.all`), so whatever refreshes
- * tasks (a move out of review, a new title) refreshes the Inbox too.
+ * The Inbox's queries about tasks and reviews sit under the tasks' own key (`taskKeys.all`), so
+ * whatever refreshes tasks (a move out of review, a new title) refreshes the Inbox too.
  */
 export function inboxKeys(workspaceId: string) {
   const tasks = taskKeys.all(workspaceId);
   return {
     reviews: [...tasks, "inbox", "reviews"] as const,
+    reviewList: (status: ReviewStatus, since: string | null) => [...tasks, "inbox", "reviews", status, since ?? "all"] as const,
     task: (taskId: string) => [...tasks, "inbox", "task", taskId] as const,
-    taskRun: (taskId: string) => [...tasks, "inbox", "task-run", taskId] as const,
   };
 }
 
 /**
- * The Inbox's items. `history` also loads answered approvals (Handled today, Done); `details`
- * loads task titles and who worked on each task in review, for the page (the badge needs neither).
+ * The person's approvals: pending, or handled (answered or expired) at or after `since`. The
+ * pending list shares its cache with the count other screens read (`pendingApprovalsQuery`), which
+ * keeps the API's rows as they are, so the Inbox reads every row through `parseApprovals`
+ * (`select`): a cut input is marked and a hidden card kept, whoever loaded it.
  */
-export function useInboxItems(options: { history?: boolean; live?: boolean; details?: boolean } = {}) {
+export function inboxApprovalsQuery(workspaceId: string, status: "pending" | "all" | "handled", since: string | null = null) {
+  return queryOptions({
+    queryKey:
+      status === "pending" ? queryKeys.pendingApprovals(workspaceId) : chatKeys.approvals(workspaceId, status, since ?? undefined),
+    queryFn: (): Promise<unknown> =>
+      chatsApi.listApprovals(workspaceId, status === "handled" ? HANDLED_APPROVALS : status, since ? { since } : {}),
+    select: parseApprovals,
+  });
+}
+
+/** The person's reviews: open (Needs you), or handled at or after `since` (null: all of them). */
+export function inboxReviewsQuery(workspaceId: string, status: ReviewStatus, since: string | null = null) {
+  return queryOptions({
+    queryKey: inboxKeys(workspaceId).reviewList(status, since),
+    queryFn: () => inboxApi.listReviews(workspaceId, { status, ...(since ? { since } : {}) }),
+  });
+}
+
+/** When a handled approval was handled: answered, or ended. */
+const approvalAt = (approval: Approval) => (approval.status === "pending" ? approval.createdAt : (approval.decidedAt ?? approval.createdAt));
+/** When a review entered the Inbox (its run ended) or left it (handled). */
+const reviewAt = (review: InboxReview) => review.handledAt ?? review.finishedAt ?? "";
+
+/**
+ * The Inbox's items. `handled` loads what the person handled, today or ever (Done); `details`
+ * loads task titles, for the page (the badge needs none of it).
+ */
+export function useInboxItems(options: { handled?: "today" | "all" | null; live?: boolean; details?: boolean } = {}) {
   const { workspace } = useActiveWorkspace();
   const ws = workspace.id;
-  const keys = inboxKeys(ws);
+  const handled = options.handled ?? null;
+  // Recomputed with each render, so "today" moves on at midnight with the next refetch.
+  const since = handled === "today" ? startOfToday() : null;
 
-  const pending = useQuery({
-    queryKey: queryKeys.pendingApprovals(ws),
-    queryFn: () => chatsApi.listApprovals(ws, "pending"),
-    refetchInterval: options.live ? 10_000 : 30_000,
-  });
-  const reviews = useQuery({
-    queryKey: keys.reviews,
-    queryFn: () =>
-      api.request<InboxTask[]>("GET", `/v1/workspaces/${encodeURIComponent(ws)}/tasks?status=in_review&startedBy=me`),
-    refetchInterval: options.live ? 30_000 : 60_000,
-    retry: false,
-  });
+  const pending = useQuery({ ...inboxApprovalsQuery(ws, "pending"), refetchInterval: options.live ? 10_000 : 30_000 });
+  const openReviews = useQuery({ ...inboxReviewsQuery(ws, "open"), refetchInterval: options.live ? 30_000 : 60_000, retry: false });
   const answered = useQuery({
-    queryKey: chatKeys.approvals(ws, "all"),
-    queryFn: () => chatsApi.listApprovals(ws, "all"),
-    enabled: Boolean(options.history),
+    ...inboxApprovalsQuery(ws, "handled", since),
+    enabled: handled !== null,
     refetchInterval: options.live ? 30_000 : false,
   });
-  const chats = useQuery({ ...chatsListQuery(ws), enabled: Boolean(options.history) || (pending.data ?? []).some((item) => item.run?.chatId) });
+  const reviewed = useQuery({
+    ...inboxReviewsQuery(ws, "handled", since),
+    enabled: handled !== null,
+    refetchInterval: options.live ? 30_000 : false,
+    retry: false,
+  });
+  const chats = useQuery({ ...chatsListQuery(ws), enabled: Boolean(options.details) });
   // The same list the composer and the settings read: names and logos.
   const agentList = useQuery({ ...workspaceAgentsQuery(ws), staleTime: 60_000, retry: false });
   const agentFor = (id: string | null | undefined): AgentLogoProps["agent"] =>
     agentList.data?.find((entry) => entry.id === id) ?? (id ? { id } : null);
 
-  // Task titles for approvals that came from task runs.
-  const approvalTaskIds = useMemo(() => {
-    const ids = new Set<string>();
+  // Task titles for the approvals and reviews that came from task runs.
+  const taskIds = useMemo(() => {
     if (!options.details) return [];
-    for (const approval of [...(pending.data ?? []), ...(options.history ? (answered.data ?? []) : [])]) {
-      if (approval.run?.taskId) ids.add(approval.run.taskId);
-    }
+    const ids = new Set<string>();
+    for (const approval of [...(pending.data ?? []), ...(answered.data ?? [])]) if (approval.run?.taskId) ids.add(approval.run.taskId);
+    for (const review of [...(openReviews.data ?? []), ...(reviewed.data ?? [])]) if (review.taskId) ids.add(review.taskId);
     return [...ids];
-  }, [pending.data, answered.data, options.history, options.details]);
+  }, [options.details, pending.data, answered.data, openReviews.data, reviewed.data]);
   const tasks = useQueries({
-    queries: approvalTaskIds.map((taskId) => ({
-      queryKey: keys.task(taskId),
+    queries: taskIds.map((taskId) => ({
+      queryKey: inboxKeys(ws).task(taskId),
       queryFn: () => api.request<InboxTask>("GET", taskPath(ws, taskId)),
       staleTime: 60_000,
       retry: false,
@@ -124,88 +143,63 @@ export function useInboxItems(options: { history?: boolean; live?: boolean; deta
   });
   const taskTitles = new Map<string, string>();
   tasks.forEach((result, index) => {
-    if (result.data) taskTitles.set(approvalTaskIds[index]!, result.data.title);
+    if (result.data) taskTitles.set(taskIds[index]!, result.data.title);
   });
-
-  // Who worked on each task in review, from its activity.
-  const reviewIds = options.details ? (reviews.data ?? []).map((task) => task.id).filter((id): id is string => Boolean(id)) : [];
-  const runs = useQueries({
-    queries: reviewIds.map((taskId) => ({
-      queryKey: keys.taskRun(taskId),
-      queryFn: async (): Promise<TaskRunInfo | null> => {
-        const items = await api.request<Array<{ type: string; at: string; run?: { agent: { id: string; name: string }; status: string; changedFiles: string[]; finishedAt: string | null } }>>(
-          "GET",
-          taskPath(ws, taskId, "/activity"),
-        );
-        const last = [...items].reverse().find((item) => item.type === "run" && item.run);
-        return last?.run
-          ? { agent: last.run.agent, status: last.run.status, changedFiles: last.run.changedFiles.length, finishedAt: last.run.finishedAt }
-          : null;
-      },
-      staleTime: 60_000,
-      retry: false,
-    })),
-  });
-  const runByTask = new Map<string, TaskRunInfo | null>();
-  runs.forEach((result, index) => runByTask.set(reviewIds[index]!, result.data ?? null));
-
   const chatTitles = new Map((chats.data ?? []).map((chat) => [chat.id, chat.title]));
+  const where = (taskId: string | null | undefined, chatId: string | null | undefined) =>
+    taskId ? { id: taskId, title: taskTitles.get(taskId) ?? null } : chatId ? { id: null, title: chatTitles.get(chatId) ?? null } : null;
+
   const approvalItem = (approval: Approval): InboxItem => {
     const agentId = approval.run?.agent.id ?? "";
-    const taskId = approval.run?.taskId ?? null;
-    const chatId = approval.run?.chatId ?? null;
     return {
       kind: "approval",
       key: `approval:${approval.id}`,
-      at: approval.status === "pending" ? approval.createdAt : (approval.decidedAt ?? approval.createdAt),
+      at: approvalAt(approval),
       agentId,
       agentName: agentDisplayName({ id: agentId, name: approval.run?.agent.name }, { list: true }),
       agent: agentFor(agentId),
       approval,
-      context: taskId
-        ? { id: taskId, title: taskTitles.get(taskId) ?? null }
-        : chatId
-          ? { id: null, title: chatTitles.get(chatId) ?? null }
-          : null,
+      context: where(approval.run?.taskId, approval.run?.chatId),
     };
   };
+  const reviewItem = (review: InboxReview): InboxItem => ({
+    kind: "review",
+    key: `review:${review.runId}`,
+    at: reviewAt(review),
+    agentId: review.agent.id || null,
+    agentName: review.agent.id ? agentDisplayName(review.agent, { list: true }) : null,
+    agent: agentFor(review.agent.id),
+    review,
+    context: where(review.taskId, review.chatId),
+  });
+  const newestFirst = (a: InboxItem, b: InboxItem) => b.at.localeCompare(a.at);
 
   const needsYou: InboxItem[] = [
     ...(pending.data ?? []).filter((approval) => approval.status === "pending").map(approvalItem),
-    ...(reviews.data ?? [])
-      .filter((task) => task.id)
-      .map((task): InboxItem => {
-        const run = runByTask.get(task.id!) ?? null;
-        return {
-          kind: "review",
-          key: `review:${task.id}`,
-          at: run?.finishedAt ?? task.updatedAt,
-          agentId: run?.agent?.id ?? null,
-          agentName: run?.agent ? agentDisplayName(run.agent, { list: true }) : null,
-          agent: agentFor(run?.agent?.id),
-          task,
-          run,
-        };
-      }),
-  ].sort((a, b) => b.at.localeCompare(a.at));
+    ...(openReviews.data ?? []).map(reviewItem),
+  ].sort(newestFirst);
 
-  const handled: InboxItem[] = (answered.data ?? [])
-    .filter((approval) => approval.status === "allowed" || approval.status === "denied")
-    .map(approvalItem)
-    .sort((a, b) => b.at.localeCompare(a.at));
+  const handledItems: InboxItem[] = [
+    ...(answered.data ?? []).filter((approval) => HANDLED_APPROVALS.includes(approval.status)).map(approvalItem),
+    ...(reviewed.data ?? []).filter((review) => review.handledAt).map(reviewItem),
+  ].sort(newestFirst);
 
   return {
     loaded: pending.isSuccess,
     needsYou,
-    handled,
-    /** False while the server can't list answered approvals: Handled today and Done stay hidden. */
+    handled: handledItems,
+    /** Open reviews that Mark all done would mark. */
+    openReviewCount: openReviews.data?.length ?? 0,
     historyAvailable: answered.isSuccess,
-    reviewsAvailable: reviews.isSuccess,
+    reviewsAvailable: openReviews.isSuccess,
     error: pending.error,
     refetch: () => {
       void pending.refetch();
-      void reviews.refetch();
-      if (options.history) void answered.refetch();
+      void openReviews.refetch();
+      if (handled !== null) {
+        void answered.refetch();
+        void reviewed.refetch();
+      }
     },
   };
 }

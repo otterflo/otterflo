@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { defaultRule, NO_ASK_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
+
+describe('tool groups for the agent rules page', () => {
+  it('lists every tool once, by group, in the page order, leaving out empty groups', () => {
+    const tools = toolsByGroup();
+    expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
+    const groups = [...new Set(tools.map((tool) => tool.group.id))];
+    // Nothing moves, renames or deletes yet, so that group is left out.
+    expect(groups).toEqual(['read', 'write', 'restore', 'tasks', 'shell', 'code', 'web']);
+    expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
+      ['list_files', 'Read files and tasks'],
+      ['read_file', 'Read files and tasks'],
+      ['search_files', 'Read files and tasks'],
+      ['list_versions', 'Read files and tasks'],
+      ['list_tasks', 'Read files and tasks'],
+      ['get_task', 'Read files and tasks'],
+      ['next_task', 'Read files and tasks'],
+      ['read', 'Read files and tasks'],
+      ['glob', 'Read files and tasks'],
+      ['grep', 'Read files and tasks'],
+      ['skill', 'Read files and tasks'],
+      ['write_file', 'Write files'],
+      ['restore_version', 'Restore old versions'],
+      ['create_task', 'Create and update tasks'],
+      ['update_task', 'Create and update tasks'],
+      ['shell', 'Run shell commands'],
+      ['edit', 'Edit code'],
+      ['webfetch', 'Fetch web pages'],
+    ]);
+  });
+
+  it('keeps the groups in the order the page shows them, and shows one once it has a tool', () => {
+    expect(TOOL_GROUPS.map((group) => group.title)).toEqual([
+      'Read files and tasks',
+      'Write files',
+      'Move, rename and delete',
+      'Restore old versions',
+      'Create and update tasks',
+      'Run shell commands',
+      'Edit code',
+      'Fetch web pages',
+    ]);
+    const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
+    const tools = toolsByGroup([...TOOL_CATALOG, mover]);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'move', 'restore', 'tasks', 'shell', 'code', 'web']);
+    expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
+  });
+
+  it('takes only Allowed or Off for webfetch, and it is Off when nothing is set', () => {
+    expect([...NO_ASK_TOOLS]).toEqual(['webfetch']);
+    expect(TOOL_CATALOG.find((tool) => tool.tool === 'webfetch')?.group).toBe('web');
+    expect(rulesTaken('webfetch')).toEqual(['allowed', 'off']);
+    expect(rulesTaken('shell')).toEqual(['allowed', 'ask', 'off']);
+    expect([defaultRule('webfetch', false), defaultRule('shell', false), defaultRule('read', true)]).toEqual(['off', 'ask', 'allowed']);
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.default, tool.takes.join('/')]]));
+    expect(shown.webfetch).toEqual(['off', 'allowed/off']);
+    expect(shown.write_file).toEqual(['ask', 'allowed/ask/off']);
+    expect(shown.list_files).toEqual(['allowed', 'allowed/ask/off']);
+  });
+
+  it("settles webfetch in a run's rules: Off unless a rule allows it, never Ask", () => {
+    expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+    expect(settleNoAskTools({ '*': 'ask', write_file: 'allowed' })).toEqual({ '*': 'ask', write_file: 'allowed', webfetch: 'off' });
+    expect(settleNoAskTools({ webfetch: 'ask' })).toEqual({ webfetch: 'off' });
+    // Allowed or Off as set, or following a `*` of Allowed (Full access) or Off.
+    expect(settleNoAskTools({ webfetch: 'allowed' })).toEqual({ webfetch: 'allowed' });
+    expect(settleNoAskTools({ '*': 'allowed' })).toEqual({ '*': 'allowed' });
+    expect(settleNoAskTools({ '*': 'off' })).toEqual({ '*': 'off' });
+    expect(ruleForTool('webfetch', {}, false)).toBe('off');
+    expect(ruleForTool('webfetch', { '*': 'ask' }, false)).toBe('off');
+    expect(ruleForTool('webfetch', { '*': 'allowed' }, false)).toBe('allowed');
+    expect(ruleForTool('shell', {}, false)).toBe('ask');
+  });
+});

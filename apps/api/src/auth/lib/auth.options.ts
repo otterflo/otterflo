@@ -12,6 +12,7 @@ import { GENERAL_TEAM_KEY } from '../../teams/lib/team-key.js';
 import { API_KEY_LENGTH, API_KEY_PREFIX, API_KEY_START_LENGTH } from './api-key-header.js';
 import { CLIENT_IP_HEADER } from './client-ip.js';
 import { currentWorkspaceProvisioning } from './provisioning.js';
+import { checkUserFields, fitProfile, USER_FIELD_ROUTES, UserFieldError } from './user-fields.js';
 
 /** Emails Better Auth sends. Implemented by MailService. */
 export interface AuthMailer {
@@ -130,9 +131,9 @@ export const BROWSER_ROUTES: ReadonlySet<string> = new Set([
   '/request-password-reset',
   '/reset-password',
   '/reset-password/:token',
-  // The session and the account settings page.
+  // The session and the account settings page. Devices are GET /v1/me/devices: Better Auth's
+  // /list-sessions hands every session's token to the page.
   '/get-session',
-  '/list-sessions',
   '/revoke-other-sessions',
   '/update-user',
   '/change-password',
@@ -171,12 +172,25 @@ const CLOSED_ROUTE_HINTS: Record<string, string> = {
   '/api-key/create': 'Create API keys with POST /v1/workspaces/{id}/api-keys.',
   '/api-key/list': 'List API keys with GET /v1/workspaces/{id}/api-keys.',
   '/api-key/delete': 'Delete API keys with DELETE /v1/workspaces/{id}/api-keys/{keyId}.',
+  '/list-sessions': 'Your devices are listed by GET /v1/me/devices.',
 };
 
 const guardrails = createAuthMiddleware(async (ctx) => {
-  if (!ctx.request || BROWSER_ROUTES.has(ctx.path)) return;
-  const message = CLOSED_ROUTE_HINTS[ctx.path] ?? 'This route is not available.';
-  throw new APIError('NOT_FOUND', { code: 'NOT_FOUND', message });
+  if (!ctx.request) return;
+  if (!BROWSER_ROUTES.has(ctx.path)) {
+    const message = CLOSED_ROUTE_HINTS[ctx.path] ?? 'This route is not available.';
+    throw new APIError('NOT_FOUND', { code: 'NOT_FOUND', message });
+  }
+  // The fields people set themselves (user-fields.ts): only the route's own, a trimmed name of
+  // 1 to 100 characters, an email and a picture that fit.
+  if (USER_FIELD_ROUTES[ctx.path]) {
+    try {
+      return { context: { body: checkUserFields(ctx.path, ctx.body) } };
+    } catch (error) {
+      if (error instanceof UserFieldError) throw new APIError('BAD_REQUEST', { code: 'INVALID_FIELD', message: error.message });
+      throw error;
+    }
+  }
 });
 
 /** The roles an invitation may give: exactly one of these, so it can never make an owner. */
@@ -237,6 +251,12 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
     socialProviders: google ? { google: { ...google, prompt: 'select_account' as const } } : {},
 
     databaseHooks: {
+      // Names and pictures from elsewhere (a Google profile) are made to fit what people may set
+      // themselves: browsers' own requests are checked before they get here (guardrails).
+      user: {
+        create: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
+        update: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
+      },
       session: {
         create: {
           // Start each new session in the workspace the person joined most recently.

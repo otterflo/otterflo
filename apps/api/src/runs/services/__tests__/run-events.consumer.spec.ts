@@ -74,7 +74,16 @@ function fakeClient(failInsert: (data: string) => Error | null) {
 function consumerWith(deliveries = 1) {
   // The hooks' bookkeeping goes through the pool, not the leader's connection.
   const dataSource = { query: vi.fn(async () => []) };
-  const consumer = new RunEventsConsumer({} as never, { publish: vi.fn(async () => undefined) } as never, new RunHooks(), {} as never, dataSource as never, {} as never);
+  const shareRoots = { rootsForStep: vi.fn(async () => [] as string[]), rootsOf: vi.fn(async () => [] as string[]) };
+  const consumer = new RunEventsConsumer(
+    {} as never,
+    { publish: vi.fn(async () => undefined) } as never,
+    new RunHooks(),
+    {} as never,
+    dataSource as never,
+    {} as never,
+    shareRoots as never,
+  );
   const redis = {
     xack: vi.fn(async () => 1),
     xpending: vi.fn(async () => [['1-1', 'api-host', 0, deliveries]]),
@@ -82,7 +91,7 @@ function consumerWith(deliveries = 1) {
   (consumer as unknown as { redis: unknown }).redis = redis;
   const handle = (client: never, entry: [string, string[]]) =>
     (consumer as unknown as { handle(client: never, entry: [string, string[]]): Promise<void> }).handle(client, entry);
-  return { consumer, redis, handle, dataSource };
+  return { consumer, redis, handle, dataSource, shareRoots };
 }
 
 const entry = (streamId: string, type: string, data: unknown): [string, string[]] => [
@@ -165,6 +174,88 @@ describe('run events consumer', () => {
     await late.handle(bug.client, entry('1-1', 'message.delta', { text: 'x' }));
     expect(bug.failures).toHaveLength(1);
     expect(late.redis.xack).toHaveBeenCalledWith('otterflo:run-events', 'api', '1-1');
+  });
+});
+
+describe('run events of a chat run', () => {
+  const chatId = '5a6b7c8d-1111-4222-8333-944455556666';
+  const root = '9e8d7c6b-1111-4222-8333-944455556666';
+
+  /** A fake leader connection for a run in a chat: it stores events, roots and messages. */
+  function chatClient() {
+    const stored: Array<{ type: string; data: Record<string, unknown> }> = [];
+    const roots: unknown[][] = [];
+    let seq = 0;
+    const row = () => ({ ...runRow(seq), chat_id: chatId });
+    const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM "run_events" WHERE "stream_id"')) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM "runs" r JOIN "users"')) return { rows: [row()], rowCount: 1 };
+      if (sql.startsWith('UPDATE "runs"')) return { rows: [{ ...row(), last_seq: seq + 1 }], rowCount: 1 };
+      if (sql.includes('UPDATE "approvals"')) return { rows: [], rowCount: 0 };
+      if (sql.includes('SELECT 1 FROM "approvals"')) return { rows: [], rowCount: 0 };
+      if (sql.includes('SELECT "message" FROM "approvals"')) return { rows: [{ message: 'Not the Q4 file.' }], rowCount: 1 };
+      if (sql.startsWith('INSERT INTO "run_events"')) {
+        seq++;
+        stored.push({ type: String(params[2]), data: JSON.parse(String(params[3])) });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('INSERT INTO "run_roots"')) {
+        roots.push(params);
+        return { rows: [], rowCount: 1 };
+      }
+      throw new Error(`Unexpected query: ${sql.slice(0, 60)}`);
+    });
+    return { client: { query } as never, stored, roots };
+  }
+
+  it("records the folders a step uses from the worker's input, which it never stores", async () => {
+    const { client, stored, roots } = chatClient();
+    const { handle, shareRoots } = consumerWith();
+    shareRoots.rootsForStep.mockResolvedValueOnce([root]);
+    const input = { path: '/Finance/q4.md' };
+    await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', input }));
+    expect(shareRoots.rootsForStep).toHaveBeenCalledWith(expect.objectContaining({ id: runId, chatId }), { name: 'read_file', server: 'otterflo' }, input);
+    expect(stored).toEqual([{ type: 'step.started', data: { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [root] } }]);
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root]]]);
+  });
+
+  it('counts a step as every folder its person can open when where it works cannot be told', async () => {
+    const { client, stored, roots } = chatClient();
+    const { handle, shareRoots } = consumerWith();
+    shareRoots.rootsForStep.mockRejectedValueOnce(new TypeError('a bug'));
+    shareRoots.rootsOf.mockResolvedValueOnce([root]);
+    await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read', input: { path: '/x' } }));
+    expect(shareRoots.rootsOf).toHaveBeenCalledWith(userId, userId);
+    expect(stored[0]!.data.roots).toEqual([root]);
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root]]]);
+  });
+
+  it('records nothing for a step that used no folder, and asks nothing for a task run', async () => {
+    const { client, stored, roots } = chatClient();
+    const { handle, shareRoots } = consumerWith();
+    await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read' }));
+    expect(stored[0]!.data.roots).toEqual([]);
+    expect(roots).toEqual([]);
+
+    const task = fakeClient(() => null);
+    const other = consumerWith();
+    await other.handle(task.client, entry('1-2', 'step.started', { stepId: 's2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read' }));
+    expect(other.shareRoots.rootsForStep).not.toHaveBeenCalled();
+    expect(task.stored).toEqual([{ type: 'step.started', data: { stepId: 's2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read' } }]);
+    expect(shareRoots.rootsForStep).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries the person's reason in approval.resolved, as their answer has it", async () => {
+    const { client, stored } = chatClient();
+    const { handle } = consumerWith();
+    const approvalId = '1c2d3e4f-1111-4222-8333-944455556666';
+    await handle(client, entry('1-1', 'approval.resolved', { approvalId, decision: 'deny', by: { userId, name: 'Priya Shah' } }));
+    expect(stored).toEqual([
+      { type: 'approval.resolved', data: { approvalId, status: 'denied', decision: 'deny', by: { userId, name: 'Priya Shah' }, message: 'Not the Q4 file.' } },
+    ]);
+    await handle(client, entry('1-2', 'approval.resolved', { approvalId, status: 'expired', decision: null, by: null }));
+    expect(stored[1]).toEqual({ type: 'approval.resolved', data: { approvalId, status: 'expired', decision: null, by: null, message: null } });
   });
 });
 

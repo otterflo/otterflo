@@ -221,6 +221,19 @@ impl StorageClient {
             .map(|_| ())
     }
 
+    /// Renames a node in its folder, such as `Brief.md` to `brief.md`.
+    pub async fn rename(&self, node_id: &str, name: &str) -> Result<(), StorageError> {
+        let body = serde_json::json!({ "name": name }).to_string().into_bytes();
+        self.send(
+            reqwest::Method::PATCH,
+            &format!("/v1/nodes/{}", encode(node_id)),
+            Some(body),
+            Some("application/json"),
+        )
+        .await
+        .map(|_| ())
+    }
+
     pub async fn create_folder(
         &self,
         parent_id: &str,
@@ -249,8 +262,10 @@ impl StorageClient {
     ) -> Result<(reqwest::header::HeaderMap, Vec<u8>), StorageError> {
         let mut retried = false;
         loop {
+            // Without a token storage can't be reached at all, like a service that is down: the
+            // caller tries again, then stops instead of skipping every file.
             let token = self.tokens.token().await.map_err(|message| StorageError {
-                status: 403,
+                status: 503,
                 code: "no_token".into(),
                 message,
                 current: None,
@@ -348,6 +363,10 @@ pub mod testing {
         pub requests: Vec<(String, String, Option<String>)>,
         /// Tokens it accepts. Empty means any.
         pub valid_tokens: Vec<String>,
+        /// Answers this many more requests with 503, as a service that is down.
+        pub down_for: usize,
+        /// Goes down for good after answering this many more requests.
+        pub down_after: Option<usize>,
         next: usize,
     }
 
@@ -368,7 +387,7 @@ pub mod testing {
             })
         }
 
-        fn resolve(&self, path: &str) -> Option<usize> {
+        pub fn resolve(&self, path: &str) -> Option<usize> {
             let mut current: Option<usize> = None;
             for name in path.split('/').filter(|s| !s.is_empty()) {
                 let parent = current.map(|i| self.nodes[i].id.clone());
@@ -377,7 +396,7 @@ pub mod testing {
             current
         }
 
-        fn path(&self, index: usize) -> String {
+        pub fn path(&self, index: usize) -> String {
             let mut names = Vec::new();
             let mut current = Some(index);
             while let Some(i) = current {
@@ -504,6 +523,22 @@ pub mod testing {
             .map(|v| v.trim_start_matches("Bearer ").to_string());
         let mut store = storage.store.lock().unwrap();
         store.requests.push((method.into(), path, token.clone()));
+        match store.down_after {
+            Some(0) => {
+                store.down_after = None;
+                store.down_for = usize::MAX;
+            }
+            Some(n) => store.down_after = Some(n - 1),
+            None => {}
+        }
+        if store.down_for > 0 {
+            store.down_for -= 1;
+            return Some(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "The storage service is restarting.",
+            ));
+        }
         if !store.valid_tokens.is_empty() && !token.is_some_and(|t| store.valid_tokens.contains(&t))
         {
             return Some(error(
@@ -693,6 +728,32 @@ pub mod testing {
         (StatusCode::CREATED, axum::Json(store.json(index))).into_response()
     }
 
+    async fn rename(
+        State(storage): State<FakeStorage>,
+        Path(id): Path<String>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        if let Some(refused) = record(&storage, "PATCH", format!("/v1/nodes/{id}"), &headers) {
+            return refused;
+        }
+        let input: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let name = input["name"].as_str().unwrap_or("").to_string();
+        let mut store = storage.store.lock().unwrap();
+        let Some(i) = store.nodes.iter().position(|n| n.id == id && !n.deleted) else {
+            return error(StatusCode::NOT_FOUND, "not_found", "Nothing there.");
+        };
+        let parent = store.nodes[i].parent.clone();
+        if store
+            .child(parent.as_deref(), &name)
+            .is_some_and(|other| other != i)
+        {
+            return error(StatusCode::CONFLICT, "name_taken", "That name is taken.");
+        }
+        store.nodes[i].name = name;
+        axum::Json(store.json(i)).into_response()
+    }
+
     impl FakeStorage {
         /// Serves the fake on a free port; returns its base URL.
         pub async fn serve(&self) -> String {
@@ -700,6 +761,7 @@ pub mod testing {
                 .route("/v1/tree", get(tree))
                 .route("/v1/resolve", get(resolve))
                 .route("/v1/nodes/{id}/content", get(content).put(save))
+                .route("/v1/nodes/{id}", axum::routing::patch(rename))
                 .route("/v1/files", post(create_file))
                 .route("/v1/nodes", post(create_node))
                 .with_state(self.clone());

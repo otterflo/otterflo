@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Alert02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { approvalInputText, canAllow, previewLines } from "./approval-text";
+import { approvalInputText, inputWasCut, previewLines } from "./approval-text";
 import type { Approval } from "./run-types";
 
 /*
@@ -57,7 +57,7 @@ export function ApprovalInput({
       ) : approval.details ? (
         <p className="text-xs text-muted-foreground">{approval.details}</p>
       ) : null}
-      {canAllow(approval) ? null : (
+      {!inputWasCut(approval) ? null : (
         <p className="flex items-start gap-1.5 text-xs text-warning">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span>

@@ -2,14 +2,27 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
 import { RunsModule } from '../runs/runs.module.js';
+import { SharingModule } from '../sharing/sharing.module.js';
+import { TokensModule } from '../tokens/tokens.module.js';
+import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ChatsController } from './controllers/chats.controller.js';
 import { ChatsService } from './services/chats.service.js';
+import { ChatMember } from './entities/chat-member.entity.js';
 import { ChatMessage } from './entities/chat-message.entity.js';
 import { Chat } from './entities/chat.entity.js';
 
+/** Chats, their messages and their sharing (contracts/chat-sharing.md). */
 @Module({
-  imports: [TypeOrmModule.forFeature([Chat, ChatMessage]), WorkspacesModule, RunsModule, AgentSettingsModule],
+  imports: [
+    TypeOrmModule.forFeature([Chat, ChatMessage, ChatMember, User]),
+    WorkspacesModule,
+    RunsModule,
+    AgentSettingsModule,
+    SharingModule,
+    // Storage tokens, to find the folder of each attached file.
+    TokensModule,
+  ],
   controllers: [ChatsController],
   providers: [ChatsService],
 })

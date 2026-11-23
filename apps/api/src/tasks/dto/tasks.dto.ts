@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { RunDto } from '../../runs/dto/runs.dto.js';
+import { RUN_STATUSES, type RunStatus } from '../../runs/lib/run-types.js';
 import { isIsoDate } from '../lib/fields.js';
 import { isRank } from '../lib/rank.js';
 import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority, type TaskStatus } from '../lib/task-file.js';
@@ -269,6 +270,14 @@ export class AuthorDto {
   agent: AgentDto | null;
 }
 
+export class TaskLastRunDto {
+  @ApiProperty({ enum: RUN_STATUSES, example: 'finished' })
+  status: RunStatus;
+
+  @ApiProperty({ example: 3, description: 'How many files the run changed (its `changedFiles`).' })
+  changedFiles: number;
+}
+
 export class TaskSummaryDto {
   @ApiProperty({ type: String, nullable: true, example: 'MKT-12', description: 'Null only for a file without an ID (see error).' })
   id: string | null;
@@ -311,6 +320,13 @@ export class TaskSummaryDto {
 
   @ApiProperty({ type: TaskRunningDto, nullable: true, description: 'The agent run working on the task, or null when none is.' })
   running: TaskRunningDto | null;
+
+  @ApiProperty({
+    type: TaskLastRunDto,
+    nullable: true,
+    description: "The task's newest agent run, of any status, with how many files it changed; null when it has none. In the same query as the list.",
+  })
+  lastRun: TaskLastRunDto | null;
 }
 
 export class TaskDto extends TaskSummaryDto {

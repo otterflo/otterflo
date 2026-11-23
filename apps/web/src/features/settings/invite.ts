@@ -1,11 +1,6 @@
 /**
- * The accept-invite page (W25, /invite/:id): what an invite says, and which state to show.
- *
- * The API is adding `GET /v1/invitations/:id`, a preview that works signed out. Until it
- * serves one, the page reads Better Auth's `getInvitation`, which needs the invitee signed in,
- * says nothing about the inviter but their email, and answers the same "not found" for an
- * expired, cancelled or used invite. The rows only the preview can fill (teams, people,
- * agents) stay hidden until then.
+ * The accept-invite page (W25, /invite/:id): what an invite says (`GET /v1/invitations/:id`, which
+ * works signed out; contracts/product-api.md, "Invite preview"), and which state to show.
  */
 import type { AgentKind } from "@/lib/agents";
 import type { TeamColor } from "@/lib/api/types";
@@ -14,62 +9,28 @@ export type InviteStatus = "pending" | "accepted" | "canceled" | "rejected" | "e
 
 export interface InvitePreview {
   id: string;
+  /** A pending invite past `expiresAt` comes as `expired`. */
   status: InviteStatus;
   expiresAt: string | null;
   role: string | null;
-  workspace: { id: string | null; name: string; slug?: string | null } | null;
+  workspace: { id: string; name: string; slug?: string | null };
   invitedBy: { name: string; image?: string | null } | null;
   /** The invited address, masked: "a•••@northwind.co". */
   emailHint?: string | null;
-  /** The signed-in person is the one invited. */
-  forYou?: boolean;
-  /** The signed-in person is already in the workspace. */
-  alreadyMember?: boolean;
-  /** `icon` draws each team's square (lib/teams), as the teams list has it. */
+  /** The signed-in person is the one invited. False signed out. */
+  forYou: boolean;
+  /** The signed-in person is in the workspace already. False signed out. */
+  alreadyMember: boolean;
+  /** Only for the invitee, while pending: the teams they join, General first. */
   teams?: { id: string; name: string; color: TeamColor; icon?: string | null; isGeneral?: boolean }[];
+  /** Only for the invitee, while pending: the workspace's people, longest-standing first. */
   people?: { count: number; sample: { name: string; image?: string | null }[] };
-  /** Each sample as the agents list has it: its `logo` draws its mark (lib/agents). */
+  /** Only for the invitee, while pending: the agents that work on its tasks, the built-in one first. */
   agents?: { count: number; sample: { id: string; name: string; logo?: string | null; kind?: AgentKind; builtIn?: boolean }[] };
 }
 
-/** Better Auth's invitation, from `organization.getInvitation`. */
-export interface BetterAuthInvitation {
-  id: string;
-  email: string;
-  role: string;
-  organizationId: string;
-  organizationName: string;
-  organizationSlug?: string | null;
-  inviterEmail?: string | null;
-  status: string;
-  expiresAt: string | Date;
-}
-
-/** Why an invite couldn't be read. */
-export type InviteProblem = "signed_out" | "not_for_you" | "unavailable";
-
-/** Better Auth's answer, made into a preview. It only answers the invitee, so it is for them. */
-export function previewFromBetterAuth(invitation: BetterAuthInvitation, myWorkspaceIds: readonly string[]): InvitePreview {
-  const expiresAt = new Date(invitation.expiresAt).toISOString();
-  return {
-    id: invitation.id,
-    status: invitation.status === "pending" ? "pending" : (invitation.status as InviteStatus),
-    expiresAt,
-    role: invitation.role,
-    workspace: { id: invitation.organizationId, name: invitation.organizationName, slug: invitation.organizationSlug ?? null },
-    // Better Auth has only the inviter's email; it stands in for their name, rather than a guess.
-    invitedBy: invitation.inviterEmail ? { name: invitation.inviterEmail } : null,
-    forYou: true,
-    alreadyMember: myWorkspaceIds.includes(invitation.organizationId),
-  };
-}
-
-/** Better Auth's error, as a problem the page can explain. */
-export function problemFromBetterAuth(error: { status?: number; code?: string } | null | undefined): InviteProblem {
-  if (error?.status === 401) return "signed_out";
-  if (error?.status === 403 || error?.code === "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION") return "not_for_you";
-  return "unavailable";
-}
+/** Why an invite couldn't be read: no such invite, too many tries, or something else went wrong. */
+export type InviteProblem = { kind: "not_found" } | { kind: "rate_limited"; message: string } | { kind: "failed"; message: string };
 
 /** "a•••@northwind.co" from an address; hints pass through. */
 export function maskEmail(email: string): string {
@@ -81,37 +42,37 @@ export function maskEmail(email: string): string {
 
 export type InviteView =
   | { kind: "loading" }
-  | { kind: "signed_out"; preview: InvitePreview | null }
+  | { kind: "signed_out"; preview: InvitePreview }
   | { kind: "member"; workspaceId: string }
-  | { kind: "not_for_you"; preview: InvitePreview | null; email: string }
+  | { kind: "not_for_you"; preview: InvitePreview; email: string }
   | { kind: "unavailable"; preview: InvitePreview | null; status: InviteStatus | null }
+  | { kind: "problem"; problem: Exclude<InviteProblem, { kind: "not_found" }> }
   | { kind: "ready"; preview: InvitePreview; email: string };
 
 /**
- * Which state the page shows: signed out (sign in first), already a member (straight in), an
- * invite for another address, one that can't be used any more, or the invite itself.
+ * Which state the page shows. Someone already in the workspace goes straight in. An invite that
+ * can't be used any more says why, signed in or not. Signed out, it asks them to sign in; signed
+ * in as someone else, it says who it's for; otherwise it's the invite itself.
  */
 export function inviteView(input: {
   /** undefined while loading, null when signed out. */
   me: { email: string; workspaceIds: readonly string[] } | null | undefined;
-  preview: InvitePreview | null | undefined;
+  /** undefined while loading. */
+  preview: InvitePreview | undefined;
   problem: InviteProblem | null;
+  now?: Date;
 }): InviteView {
-  const { me, preview, problem } = input;
-  if (me === undefined) return { kind: "loading" };
-  if (me === null || problem === "signed_out") return { kind: "signed_out", preview: preview ?? null };
-  if (preview === undefined && problem === null) return { kind: "loading" };
-  const workspaceId = preview?.workspace?.id ?? null;
-  if (workspaceId && (preview?.alreadyMember || me.workspaceIds.includes(workspaceId))) return { kind: "member", workspaceId };
-  if (problem === "not_for_you" || preview?.forYou === false) {
-    return { kind: "not_for_you", preview: preview ?? null, email: me.email };
+  const { me, preview, problem, now = new Date() } = input;
+  if (problem?.kind === "not_found") return { kind: "unavailable", preview: null, status: null };
+  if (problem) return { kind: "problem", problem };
+  if (me === undefined || preview === undefined) return { kind: "loading" };
+  if (me && (preview.alreadyMember || me.workspaceIds.includes(preview.workspace.id))) {
+    return { kind: "member", workspaceId: preview.workspace.id };
   }
-  if (problem === "unavailable" || !preview || preview.status !== "pending") {
-    return { kind: "unavailable", preview: preview ?? null, status: preview?.status ?? null };
-  }
-  if (preview.expiresAt && new Date(preview.expiresAt).getTime() <= Date.now()) {
-    return { kind: "unavailable", preview, status: "expired" };
-  }
+  const expired = preview.status === "pending" && preview.expiresAt !== null && new Date(preview.expiresAt).getTime() <= now.getTime();
+  if (preview.status !== "pending" || expired) return { kind: "unavailable", preview, status: expired ? "expired" : preview.status };
+  if (me === null) return { kind: "signed_out", preview };
+  if (!preview.forYou) return { kind: "not_for_you", preview, email: me.email };
   return { kind: "ready", preview, email: me.email };
 }
 
@@ -126,7 +87,10 @@ export function inviteExpiry(expiresAt: string | null, now: Date = new Date()): 
   return days === 1 ? "Invite expires tomorrow" : `Invite expires in ${days} days`;
 }
 
-/** Why an invite can't be used, in one line: "This invite has expired. Ask Priya for a new one." */
+/**
+ * Why an invite can't be used, in one line: expired, cancelled, used already (accepted or
+ * declined), or a link that points at no invite (`status` null).
+ */
 export function unavailableText(status: InviteStatus | null, inviter: string | null): string {
   const ask = inviter ? `Ask ${inviter} for a new one.` : "Ask the person who invited you for a new one.";
   switch (status) {
@@ -135,10 +99,9 @@ export function unavailableText(status: InviteStatus | null, inviter: string | n
     case "canceled":
       return `This invite was cancelled. ${ask}`;
     case "accepted":
-      return "This invite has been used already.";
     case "rejected":
-      return `This invite was declined. ${ask}`;
+      return `This invite has been used already. ${ask}`;
     default:
-      return `This invite has expired or was already used. ${ask}`;
+      return `This invite link doesn't work. ${ask}`;
   }
 }

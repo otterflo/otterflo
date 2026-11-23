@@ -275,7 +275,7 @@ function RunItem({
       />
       <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} />
       {asking.map((approval) => (
-        <ApprovalCard key={approval.id} approval={approval} workspaceId={workspaceId} now={now} />
+        <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
       ))}
     </>
   );

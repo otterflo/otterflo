@@ -7,6 +7,7 @@ import { SMALL_MODELS, type ModelProviderKind } from '../../model-providers/lib/
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { turnedOffMessage } from '../../runs/lib/agents-catalog.js';
 import { DEFAULT_BUDGET, MAX_RUN_MODE, type RunBudget, type RunMode, type RunModel } from '../../runs/lib/run-types.js';
+import { RuleChangesService } from '../../tool-rules/services/rule-changes.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { AgentAvailabilityService } from './agent-availability.service.js';
 import type { AgentSettingsDto, UpdateAgentSettingsDto } from '../dto/agent-settings.dto.js';
@@ -42,6 +43,7 @@ export class AgentSettingsService {
     private readonly providers: ModelProvidersService,
     private readonly access: WorkspaceAccessService,
     private readonly availability: AgentAvailabilityService,
+    private readonly ruleChanges: RuleChangesService,
   ) {}
 
   async get(actor: Actor, workspaceId: string): Promise<AgentSettingsDto> {
@@ -69,6 +71,8 @@ export class AgentSettingsService {
     }
     if (input.maxRunMode !== undefined) current.maxRunMode = input.maxRunMode;
     await this.settings.save(current);
+    // The highest run mode caps every run's rules.
+    this.ruleChanges.changed(workspaceId);
     return this.toDto(await this.resolved(workspaceId));
   }
 
@@ -83,6 +87,12 @@ export class AgentSettingsService {
       fastModel: row?.fastModel ?? null,
       disabledAgents: row?.disabledAgents ?? [],
     };
+  }
+
+  /** The agents the workspace turned off, by id. */
+  async disabledAgents(workspaceId: string): Promise<string[]> {
+    const row = await this.settings.findOne({ where: { workspaceId }, select: { workspaceId: true, disabledAgents: true } });
+    return row?.disabledAgents ?? [];
   }
 
   /** The highest mode a run in the workspace may use now. */

@@ -240,8 +240,11 @@ impl UsageReader {
 /// only those objects' bytes.
 #[derive(Default)]
 struct JsonScanner {
-    /// Open containers: for objects, the key whose value comes next (None if it was too long).
+    /// The outermost open containers, at most `TRACKED_DEPTH` of them: for objects, the key whose
+    /// value comes next (None if it was too long). Only they can lead to `usage`.
     stack: Vec<Container>,
+    /// Open containers below those, only counted, so deep nesting costs no memory.
+    deep: usize,
     in_string: bool,
     escape: bool,
     /// The string being read is a key.
@@ -262,7 +265,23 @@ enum Container {
     Array,
 }
 
+/// How many outer containers the scanner keeps: `usage` sits at most in `response`, two deep.
+const TRACKED_DEPTH: usize = 2;
+
 impl JsonScanner {
+    fn depth(&self) -> usize {
+        self.stack.len() + self.deep
+    }
+
+    /// Opens a container: kept while the outer levels are tracked, counted below them.
+    fn open(&mut self, container: Container) {
+        if self.deep == 0 && self.stack.len() < TRACKED_DEPTH {
+            self.stack.push(container);
+        } else {
+            self.deep += 1;
+        }
+    }
+
     fn push(&mut self, chunk: &[u8]) {
         for &byte in chunk {
             if let Some((_, bytes, _)) = &mut self.capture {
@@ -303,13 +322,14 @@ impl JsonScanner {
             match byte {
                 b'"' => {
                     self.in_string = true;
-                    let expects_key = matches!(
-                        self.stack.last(),
-                        Some(Container::Object {
-                            expect_key: true,
-                            ..
-                        })
-                    );
+                    let expects_key = self.deep == 0
+                        && matches!(
+                            self.stack.last(),
+                            Some(Container::Object {
+                                expect_key: true,
+                                ..
+                            })
+                        );
                     if expects_key {
                         self.in_key = true;
                         self.key.clear();
@@ -318,20 +338,24 @@ impl JsonScanner {
                 }
                 b'{' => {
                     let target = self.target();
-                    self.stack.push(Container::Object {
+                    self.open(Container::Object {
                         key: None,
                         expect_key: true,
                     });
                     if let Some(top_level) = target
                         && self.capture.is_none()
                     {
-                        self.capture = Some((self.stack.len(), vec![b'{'], top_level));
+                        self.capture = Some((self.depth(), vec![b'{'], top_level));
                     }
                 }
-                b'[' => self.stack.push(Container::Array),
+                b'[' => self.open(Container::Array),
                 b'}' | b']' => {
-                    let depth = self.stack.len();
-                    self.stack.pop();
+                    let depth = self.depth();
+                    if self.deep > 0 {
+                        self.deep -= 1;
+                    } else {
+                        self.stack.pop();
+                    }
                     if let Some((end, _, _)) = &self.capture
                         && *end == depth
                     {
@@ -343,7 +367,7 @@ impl JsonScanner {
                         };
                     }
                 }
-                b',' => {
+                b',' if self.deep == 0 => {
                     if let Some(Container::Object { expect_key, key }) = self.stack.last_mut() {
                         *expect_key = true;
                         *key = None;
@@ -356,6 +380,9 @@ impl JsonScanner {
 
     /// Whether an object starting now is `usage` (true) or `response.usage` (false).
     fn target(&self) -> Option<bool> {
+        if self.deep > 0 {
+            return None;
+        }
         fn key(container: &Container) -> Option<&[u8]> {
             match container {
                 Container::Object { key: Some(key), .. } => Some(key.as_slice()),
@@ -394,6 +421,29 @@ mod tests {
             usage: usage(input, output, cached),
             complete: true,
         }
+    }
+
+    #[test]
+    fn keeps_no_more_than_two_levels_however_deep_the_answer_nests() {
+        // Megabytes of `[` would otherwise take a stack entry each.
+        let mut scanner = JsonScanner::default();
+        scanner.push(b"{\"a\":");
+        for _ in 0..1_000 {
+            scanner.push(&[b'['; 1_000]);
+        }
+        assert!(scanner.stack.len() <= TRACKED_DEPTH);
+        assert_eq!(scanner.deep, 999_999);
+        for _ in 0..1_000 {
+            scanner.push(&[b']'; 1_000]);
+        }
+        // Usage after deep nesting, and inside `response`, with objects of its own, still counts.
+        scanner.push(br#","usage":{"input_tokens":12,"output_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":4}}}"#);
+        let counts = scanner.usage().unwrap();
+        assert_eq!((counts.input, counts.output), (12, 3));
+        let mut nested = JsonScanner::default();
+        nested.push(br#"{"response":{"output":[[[[{"usage":{"input_tokens":99}}]]]],"usage":{"input_tokens":7,"output_tokens":1}}}"#);
+        let counts = nested.usage().unwrap();
+        assert_eq!((counts.input, counts.output), (7, 1));
     }
 
     #[test]

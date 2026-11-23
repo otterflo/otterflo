@@ -41,6 +41,7 @@ import type {
   CreateTaskDto,
   ListTasksQueryDto,
   TaskDto,
+  TaskLastRunDto,
   TaskRunningDto,
   TaskSummaryDto,
   UpdateTaskDto,
@@ -132,6 +133,12 @@ function runningOf(row: Partial<TaskRow>): TaskRunningDto | null {
   };
 }
 
+/** The row's newest agent run, of any status, with how many files it changed. Only the file that owns the ID has one. */
+function lastRunOf(row: Partial<TaskRow>): TaskLastRunDto | null {
+  if (!row.owns_id || !row.last_run_status) return null;
+  return { status: row.last_run_status as TaskLastRunDto['status'], changedFiles: Number(row.last_run_changed_files ?? 0) };
+}
+
 /** Where a task's agent works: the project folder, or the team folder for a task without a project. */
 export interface TaskFolder {
   path: string;
@@ -154,6 +161,7 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
     updatedAt: row.updated_at,
     error: rowError(row),
     running: runningOf(row),
+    lastRun: lastRunOf(row),
   };
 }
 
@@ -636,6 +644,7 @@ export class TasksService {
       updatedAt: new Date(read.node.updatedAt),
       error: [parsed.error, claim && `${claim} Give this file another id.`].filter(Boolean).join(' ') || null,
       running: runningOf(row),
+      lastRun: lastRunOf(row),
       description: parsed.description,
       nodeId: read.node.id,
       version: read.version,

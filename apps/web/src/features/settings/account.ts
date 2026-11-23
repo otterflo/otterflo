@@ -1,6 +1,6 @@
 /**
- * Account (W27): the sign-in devices line, read from session user agents, and Better Auth calls
- * that keep the error's code, so a form can put each refusal under the right field.
+ * Account (W27): the devices line from `GET /v1/me/devices`, and Better Auth calls that keep the
+ * error's code, so a form can put each refusal under the right field.
  */
 import { authErrorMessage } from "@/lib/auth/auth-client";
 
@@ -25,40 +25,37 @@ export async function authCall<T>(
   return result.data as T;
 }
 
-function operatingSystem(userAgent: string): string | null {
-  if (/iPhone/.test(userAgent)) return "iPhone";
-  if (/iPad/.test(userAgent)) return "iPad";
-  if (/Android/.test(userAgent)) return "Android";
-  if (/CrOS/.test(userAgent)) return "Chromebook";
-  if (/Macintosh|Mac OS X/.test(userAgent)) return "Mac";
-  if (/Windows/.test(userAgent)) return "Windows";
-  if (/Linux/.test(userAgent)) return "Linux";
-  return null;
+/** A device the person is signed in on, from `GET /v1/me/devices`: one per browser. */
+export interface Device {
+  /** "Chrome on macOS", "Safari on iPhone", "the Otterflo app", "Unknown device". */
+  name: string;
+  /** When one of its sessions last signed in or refreshed: to within a day. */
+  lastActiveAt: string | null;
+  /** The device this page runs on; it comes first. */
+  current: boolean;
 }
 
-function browser(userAgent: string): string | null {
-  if (/Edg(A|iOS)?\//.test(userAgent)) return "Edge";
-  if (/OPR\/|Opera/.test(userAgent)) return "Opera";
-  if (/Firefox\/|FxiOS\//.test(userAgent)) return "Firefox";
-  if (/Chrome\/|CriOS\//.test(userAgent)) return "Chrome";
-  if (/Safari\//.test(userAgent)) return "Safari";
-  return null;
+export interface Devices {
+  count: number;
+  devices: Device[];
 }
 
-/**
- * A device as the board names it: "Safari on iPhone", "Chrome on Windows", "the Otterflo app on
- * a Mac". Null when the user agent doesn't say (a script, say).
- */
-export function describeDevice(userAgent: string | null | undefined): string | null {
-  if (!userAgent) return null;
-  const os = operatingSystem(userAgent);
-  if (/Otterflo|Tauri/i.test(userAgent)) {
-    if (!os) return "the Otterflo app";
-    return `the Otterflo app on ${/^[AEIOU]/.test(os) ? "an" : "a"} ${os}`;
-  }
-  const name = browser(userAgent);
-  if (name && os) return `${name} on ${os}`;
-  return name ?? (os ? `a browser on ${os}` : null);
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const MONTH_DAY_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+function startOfDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/** When a device was last active, only as finely as the API knows it: "today", "yesterday", "Nov 18". */
+export function lastActiveLabel(at: string | null, now: Date = new Date()): string | null {
+  if (!at) return null;
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return null;
+  const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  return date.getFullYear() === now.getFullYear() ? MONTH_DAY.format(date) : MONTH_DAY_YEAR.format(date);
 }
 
 /** "a", "a and b", "a, b and c". */
@@ -68,24 +65,32 @@ function listOf(parts: readonly string[]): string {
 }
 
 /**
- * The Devices row: "Signed in on 3 devices" and "This browser, Safari on iPhone and the Otterflo
- * app on a Mac". This browser comes first; the others are named once each.
+ * The Devices row (W27): "Signed in on 3 devices", and "This browser, Safari on iPhone (yesterday)
+ * and the Otterflo app (Nov 18)". This browser comes first; the others say when they were last active.
  */
-export function devicesSummary(
-  sessions: readonly { id: string; userAgent?: string | null }[],
-  currentId: string | null | undefined,
-): { title: string; detail: string; others: number } {
-  const count = sessions.length;
-  const others = sessions.filter((session) => session.id !== currentId);
-  const names: string[] = [];
-  if (sessions.some((session) => session.id === currentId)) names.push("This browser");
-  for (const session of others) {
-    const name = describeDevice(session.userAgent) ?? "another device";
-    if (!names.includes(name)) names.push(name);
-  }
+export function devicesLine(list: Devices, now: Date = new Date()): { title: string; detail: string; others: number } {
+  const names = list.devices.map((device) => {
+    if (device.current) return "This browser";
+    const when = lastActiveLabel(device.lastActiveAt, now);
+    return when ? `${device.name} (${when})` : device.name;
+  });
   return {
-    title: count === 1 ? "Signed in on 1 device" : `Signed in on ${count} devices`,
+    title: list.count === 1 ? "Signed in on 1 device" : `Signed in on ${list.count} devices`,
     detail: listOf(names),
-    others: others.length,
+    others: list.devices.filter((device) => !device.current).length,
   };
+}
+
+/** Better Auth's code for an action that needs a recent sign-in (its `freshAge`, a day by default). */
+export const SESSION_NOT_FRESH = "SESSION_NOT_FRESH";
+
+const needsFreshSignIn = (error: unknown) => error instanceof AuthError && error.code === SESSION_NOT_FRESH;
+
+/** The Devices row when the list can't be read. Signing out the others still works, so the row keeps that button. */
+export const DEVICES_UNAVAILABLE = { title: "Signed-in devices", detail: "Couldn't load the list" } as const;
+
+/** Why Google couldn't be disconnected, in words for the row. */
+export function disconnectProblem(error: unknown): string {
+  if (needsFreshSignIn(error)) return "For your security, sign in again before you disconnect Google.";
+  return error instanceof Error ? error.message : "Couldn't disconnect Google. Try again.";
 }

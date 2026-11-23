@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
-import { contentSecurityPolicy, withContentSecurityPolicy } from "./src/csp.ts";
+import { contentSecurityPolicy, productionUrls, withContentSecurityPolicy } from "./src/csp.ts";
 
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
@@ -13,14 +13,11 @@ const allowedHosts = ["app.otterflo.localhost", "localhost"];
 
 /**
  * Production builds carry a Content-Security-Policy (src/csp.ts) for the API and storage they
- * were built for. Not in dev: Vite's dev server needs an inline React Refresh script.
+ * were built for, so they need both URLs; a build without them stops. Not in dev: Vite's dev
+ * server needs an inline React Refresh script, and dev keeps src/env.ts's localhost defaults.
  */
 function contentSecurityPolicyPlugin(env: Record<string, string>): Plugin {
-  // The same defaults as src/env.ts.
-  const policy = contentSecurityPolicy({
-    apiUrl: env.VITE_API_URL?.trim() || "http://localhost:4302",
-    storageUrl: env.VITE_STORAGE_URL?.trim() || "http://localhost:4303",
-  });
+  const policy = contentSecurityPolicy(productionUrls(env));
   return {
     name: "otterflo:content-security-policy",
     apply: "build",
@@ -28,14 +25,14 @@ function contentSecurityPolicyPlugin(env: Record<string, string>): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   // Values come from .env files and the environment (Docker sets them in compose).
   const env = loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_");
   // Behind nginx the browser reaches HMR on nginx's port (4300), not Vite's (4301).
   const hmrClientPort = Number(env.VITE_HMR_CLIENT_PORT) || undefined;
 
   return {
-    plugins: [react(), tailwindcss(), contentSecurityPolicyPlugin(env)],
+    plugins: [react(), tailwindcss(), ...(command === "build" ? [contentSecurityPolicyPlugin(env)] : [])],
     resolve: {
       alias: [
         { find: /^@\//, replacement: `${src}/` },

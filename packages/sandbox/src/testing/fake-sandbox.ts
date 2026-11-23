@@ -30,6 +30,8 @@ export class FakeSandbox implements Sandbox {
   /** `readFile` throws these, by absolute path: a file the agent made unreadable, say. */
   readonly readFailures = new Map<string, Error>();
   stopped = false;
+  /** Until when `keep` kept it. */
+  keptUntil: Date | null = null;
   onExec: (command: string[], options: ExecOptions) => ExecResult | Promise<ExecResult> | undefined = () => undefined;
   onSpawn: (command: string[], options: ExecOptions) => SandboxProcess = () => {
     throw new SandboxError('invalid', 'This fake sandbox has no process to start.');
@@ -101,6 +103,11 @@ export class FakeSandbox implements Sandbox {
     const url = this.endpoints.get(port);
     if (!url) throw new SandboxError('invalid', `Port ${port} was not published.`);
     return url;
+  }
+
+  async keep(until: Date): Promise<void> {
+    if (this.stopped) throw new SandboxError('invalid', 'The sandbox has stopped.');
+    this.keptUntil = until;
   }
 
   async stop(): Promise<void> {

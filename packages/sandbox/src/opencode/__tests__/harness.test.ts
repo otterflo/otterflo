@@ -240,6 +240,16 @@ describe('OpencodeHarness', () => {
     expect(result.status).toBe('finished');
   });
 
+  it('keeps the last message for the summary, at most 200,000 characters of a block', async () => {
+    opencode.script = async (context) => {
+      context.text('msg_1', 'An early message.');
+      context.text('msg_2', 'y'.repeat(300_000));
+      context.emit('session.execution.succeeded', {});
+    };
+    const result = await start(baseRun());
+    expect(result).toMatchObject({ status: 'finished', summary: 'y'.repeat(200_000) });
+  });
+
   it('reports a failed execution', async () => {
     opencode.script = async (context) => {
       context.emit('session.execution.failed', { error: { type: 'provider.auth', message: 'The API key was rejected.' } });

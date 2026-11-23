@@ -10,7 +10,7 @@ import { BOARD_STATUSES, groupByStatus, planDrop } from "./board";
 import { formatDay } from "./format";
 import { useMoveTask } from "./queries";
 import { useNow } from "./task-bits";
-import { assigneeOf, inReview, reviewerOf, runningOf, useChangedFilesLabel } from "./task-display";
+import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runningOf } from "./task-display";
 import { taskPaths } from "./task-paths";
 import type { TaskSummary } from "./types";
 
@@ -175,9 +175,8 @@ function BoardCard({
   onDragStart: (event: DragEvent) => void;
   onDragEnd: () => void;
 }) {
-  const { workspace } = useActiveWorkspace();
   const review = inReview(task);
-  const changes = useChangedFilesLabel(workspace.id, task);
+  const changes = changedFilesLabel(task);
   return (
     <TaskCard
       data-task-card={task.id}

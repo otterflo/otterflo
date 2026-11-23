@@ -19,7 +19,7 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['authorization', 'content-type', 'x-api-key', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'],
-    exposedHeaders: ['mcp-session-id'],
+    exposedHeaders: ['mcp-session-id', 'x-has-more'],
     maxAge: 600,
   });
   app.useGlobalPipes(createValidationPipe());

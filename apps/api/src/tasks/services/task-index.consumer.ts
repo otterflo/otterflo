@@ -16,10 +16,15 @@ const BLOCK_MS = 5_000;
 const RETRY_IDLE_MS = 15_000;
 const CLAIM_EVERY_MS = 10_000;
 /**
- * After this many deliveries (the stream's own count, so it survives restarts) an event that
- * still fails is skipped, so one bad event can't hold the index back.
+ * After this many failures that say something about the event (not storage or Postgres being
+ * down), it is skipped, so one bad event can't hold the index back. The count is kept in Redis,
+ * so it survives restarts and is shared by every API instance.
  */
-const MAX_DELIVERIES = 8;
+export const MAX_FAILURES = 8;
+/** How long a count of failures is kept when nothing acknowledges its event: well past its retries. */
+const FAILURES_TTL_SECONDS = 24 * 60 * 60;
+/** An event's failures so far: `otterflo:tasks-index:failures:<entry id>`. */
+export const failuresKey = (entryId: string) => `otterflo:tasks-index:failures:${entryId}`;
 
 /** Postgres and network errors that pass when the service comes back. */
 const TRANSIENT_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P01', '57P03', '08001', '08006']);
@@ -36,9 +41,9 @@ function isTransient(error: unknown): boolean {
  * Stream `otterflo:changes` with the consumer group `api-tasks`, and applies the ones for task
  * files, project.md files and their folders. An event is acknowledged once it is applied; a
  * failed one is retried later without holding up newer events. While the storage service or
- * Postgres is down, events wait for it; any other failure skips the event once the stream has
- * delivered it MAX_DELIVERIES times (XPENDING's count). A reindex repairs anything missed. When
- * the stream or the group disappears (Redis lost its data), the group is made again.
+ * Postgres is down, events wait for it, however often they are delivered meanwhile; any other
+ * failure counts, and the event is skipped after MAX_FAILURES of them. A reindex repairs anything
+ * missed. When the stream or the group disappears (Redis lost its data), the group is made again.
  */
 @Injectable()
 export class TaskIndexConsumer implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -160,23 +165,30 @@ export class TaskIndexConsumer implements OnApplicationBootstrap, BeforeApplicat
         done.push(id);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        // Storage or Postgres being down says nothing about the event: it waits, however long.
-        const deliveries = isTransient(error) ? 0 : await this.deliveries(id);
-        if (deliveries >= MAX_DELIVERIES) {
-          this.logger.error(`Skipping change event ${id} (${event.path}) after ${deliveries} deliveries: ${reason}`);
+        // Storage or Postgres being down says nothing about the event: it waits, however long,
+        // and the re-deliveries meanwhile don't count against it.
+        const failures = isTransient(error) ? 0 : await this.countFailure(id);
+        if (failures >= MAX_FAILURES) {
+          this.logger.error(`Skipping change event ${id} (${event.path}) after ${failures} failures: ${reason}`);
           done.push(id);
         } else {
           this.logger.warn(`Change event ${id} (${event.path}) not indexed yet: ${reason}`);
         }
       }
     }
-    if (done.length) await this.redis!.xack(CHANGES_STREAM, TASKS_GROUP, ...done);
+    if (done.length) {
+      await this.redis!.xack(CHANGES_STREAM, TASKS_GROUP, ...done);
+      // Applied or skipped: their counts of failures are done with.
+      await this.redis!.del(...done.map(failuresKey));
+    }
     return { read: live.length, acked: done.length };
   }
 
-  /** How many times the stream delivered an entry to this group (XPENDING's delivery count). */
-  private async deliveries(id: string): Promise<number> {
-    const rows = (await this.redis!.xpending(CHANGES_STREAM, TASKS_GROUP, id, id, 1)) as Array<[string, string, number, number]>;
-    return Number(rows[0]?.[3] ?? 0);
+  /** Counts a failure of an entry that wasn't transient; returns its failures so far. */
+  private async countFailure(id: string): Promise<number> {
+    const key = failuresKey(id);
+    const failures = await this.redis!.incr(key);
+    await this.redis!.expire(key, FAILURES_TTL_SECONDS);
+    return failures;
   }
 }

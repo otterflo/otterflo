@@ -5,15 +5,20 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use axum::http::{Method, StatusCode};
+use axum::body::Body;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
+use axum::http::{Method, Request, StatusCode};
+use bytes::Bytes;
 use common::*;
 use object_store::ObjectStoreExt;
 use otterflo_chunk::{Hash, MAX_CHUNK_SIZE};
 use otterflo_storage::Timeouts;
 use otterflo_storage::chunks::{self, GRACE};
+use otterflo_storage::gates::CommitLimits;
 use otterflo_storage::objects::chunk_path;
 use otterflo_storage::routes::{MAX_CHUNKS_PER_REQUEST, MAX_FILE_SIZE};
 use serde_json::{Value, json};
+use tower::ServiceExt;
 use uuid::Uuid;
 
 async fn put_chunk(app: &TestApp, token: &str, data: &[u8]) -> StatusCode {
@@ -390,4 +395,172 @@ async fn storing_a_chunk_waits_until_it_is_deleted() {
     done.await.unwrap();
     assert_eq!(chunk_rows(&app, &hash).await, 1);
     assert!(in_bucket(&app, &hash).await);
+}
+
+/// A second workspace with a share root: its token and the root's id.
+async fn other_workspace(app: &TestApp) -> (String, Uuid) {
+    let workspace = Uuid::new_v4();
+    let created = app
+        .internal(
+            Method::POST,
+            "/internal/v1/workspaces",
+            json!({ "workspaceId": workspace, "name": "Contoso" }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let root = app
+        .internal(
+            Method::POST,
+            &format!("/internal/v1/workspaces/{workspace}/roots"),
+            json!({ "name": "General" }),
+        )
+        .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.text());
+    let mut spec = app.spec();
+    spec.workspace_id = workspace;
+    (app.signer.mint(&spec).unwrap(), id(&root.json()["id"]))
+}
+
+fn commit_request(token: &str, parent: Uuid, name: &str, chunks: &[&[u8]]) -> Request<Body> {
+    let size: usize = chunks.iter().map(|c| c.len()).sum();
+    Request::builder()
+        .method(Method::POST)
+        .uri("/v1/commit")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "parentId": parent, "name": name, "size": size, "chunks": refs(chunks) })
+                .to_string(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn commits_over_the_limits_are_told_to_retry() {
+    let app = TestApp::with(Options {
+        commit_limits: CommitLimits {
+            total: 1,
+            per_workspace: 1,
+        },
+        ..Options::default()
+    })
+    .await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let (other_token, other_root) = other_workspace(&app).await;
+    let x = random_bytes(11, 100 * 1024);
+    assert_eq!(put_chunk(&app, &token, &x).await, StatusCode::CREATED);
+    assert_eq!(put_chunk(&app, &other_token, &x).await, StatusCode::CREATED);
+
+    // One commit reads its chunks back, slowly.
+    app.watched.slow_reads(Duration::from_millis(800));
+    let router = app.router.clone();
+    let first = tokio::spawn(router.oneshot(commit_request(&token, root, "first.bin", &[&x[..]])));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Meanwhile, one more in the same workspace, and one in another: both over a limit.
+    let same = app
+        .request(commit_request(&token, root, "second.bin", &[&x[..]]))
+        .await;
+    let elsewhere = app
+        .request(commit_request(
+            &other_token,
+            other_root,
+            "third.bin",
+            &[&x[..]],
+        ))
+        .await;
+    for refused in [&same, &elsewhere] {
+        assert_eq!(
+            refused.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            refused.text()
+        );
+        assert_eq!(refused.error_code(), "unavailable");
+        assert_eq!(refused.header(RETRY_AFTER.as_str()), "5");
+    }
+
+    // Once the first is done, the next goes through.
+    assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::CREATED);
+    app.watched.slow_reads(Duration::ZERO);
+    let again = app
+        .request(commit_request(&token, root, "second.bin", &[&x[..]]))
+        .await;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.text());
+}
+
+#[tokio::test]
+async fn uploading_a_chunk_again_restarts_its_clock() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let objects: otterflo_storage::objects::Objects = app.watched.clone();
+    let (a, b) = (random_bytes(12, 80 * 1024), random_bytes(13, 90 * 1024));
+    assert_eq!(put_chunk(&app, &token, &a).await, StatusCode::CREATED);
+    assert_eq!(put_chunk(&app, &token, &b).await, StatusCode::CREATED);
+    // Uploaded more than a day ago, and nothing committed them.
+    sqlx::query(
+        "UPDATE storage.chunks SET created_at = now() - interval '25 hours' WHERE workspace_id = $1",
+    )
+    .bind(app.workspace_id)
+    .execute(&app.db.pool)
+    .await
+    .unwrap();
+
+    // Uploaded again: `a` through PUT /v1/chunks, `b` the way server-side uploads store chunks.
+    assert_eq!(put_chunk(&app, &token, &a).await, StatusCode::NO_CONTENT);
+    let added = chunks::store(
+        &app.state,
+        app.workspace_id,
+        &Hash::of(&b),
+        Bytes::from(b.clone()),
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(!added);
+
+    // So the sweep leaves both, and a commit of them works.
+    assert_eq!(
+        chunks::sweep(&app.db.pool, &objects, GRACE).await.unwrap(),
+        0
+    );
+    for chunk in [&a, &b] {
+        assert_eq!(chunk_rows(&app, &Hash::of(chunk)).await, 1);
+        assert!(in_bucket(&app, &Hash::of(chunk)).await);
+    }
+    let committed = commit(&app, &token, root, "ab.bin", &[&a[..], &b[..]]).await;
+    assert_eq!(
+        committed.status,
+        StatusCode::CREATED,
+        "{}",
+        committed.text()
+    );
+}
+
+#[tokio::test]
+async fn an_upload_takes_the_same_work_whether_the_chunk_was_there() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await;
+    let stored = random_bytes(14, 100 * 1024);
+    assert_eq!(put_chunk(&app, &token, &stored).await, StatusCode::CREATED);
+    let member = app.token_for(marketing, &["list", "read", "write"]);
+    app.watched.take_writes();
+
+    // A token that can't read every root writes the object whether it was stored or not, so
+    // how long the upload takes doesn't tell it what other team folders hold.
+    assert_eq!(put_chunk(&app, &member, &stored).await, StatusCode::CREATED);
+    assert_eq!(app.watched.take_writes(), 1);
+    let fresh = random_bytes(15, 100 * 1024);
+    assert_eq!(put_chunk(&app, &member, &fresh).await, StatusCode::CREATED);
+    assert_eq!(app.watched.take_writes(), 1);
+
+    // Once it may know about the chunk (it sent the bytes), a second upload is 204, with no write.
+    assert_eq!(
+        put_chunk(&app, &member, &stored).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(app.watched.take_writes(), 0);
 }

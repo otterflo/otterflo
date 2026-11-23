@@ -25,11 +25,21 @@ describe('chats and messages (e2e)', () => {
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
       activeRun: null,
+      access: 'owner',
+      memberCount: 0,
     });
     const titled = await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({ title: 'Launch plan' }).expect(201);
     expect(titled.body.title).toBe('Launch plan');
 
-    const nodeId = '6f1c3d20-0000-4000-8000-000000000001';
+    // An attachment is a file or folder the person can open: here, a file in General.
+    const general = ((await owner.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200)).body as Array<{ isGeneral: boolean; rootId: string }>).find((team) => team.isGeneral)!;
+    const token = (await owner.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(200)).body.token as string;
+    const created = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/files?parentId=${general.rootId}&name=plan.md`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: '# Plan',
+    });
+    const nodeId = ((await created.json()) as { node: { id: string } }).node.id;
     const first = await owner.agent
       .post(`/v1/chats/${untitled.body.id}/messages`)
       .send({ content: 'Summarise /General/plan.md', attachments: [{ nodeId }] })
@@ -58,15 +68,20 @@ describe('chats and messages (e2e)', () => {
     // Validation.
     await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: '   ' }).expect(400);
     await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'x', attachments: [{ nodeId: 'nope' }] }).expect(400);
+    // A node that doesn't exist, or that the person can't open, can't be attached.
+    await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'x', attachments: [{ nodeId: '6f1c3d20-0000-4000-8000-000000000001' }] }).expect(400);
     await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'x', role: 'assistant' }).expect(400);
 
-    // Other people, even in the same workspace, don't see the chat.
+    // Other people in the workspace don't see the chat until it is shared with them: 403, naming
+    // whom to ask (contracts/chat-sharing.md). People outside the workspace get 404.
     const member = await t.signUp('Sam Lee');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
-    await member.agent.get(`/v1/chats/${untitled.body.id}`).expect(404);
-    await member.agent.get(`/v1/chats/${untitled.body.id}/messages`).expect(404);
-    await member.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'hi' }).expect(404);
+    expect((await member.agent.get(`/v1/chats/${untitled.body.id}`).expect(403)).body.error.details).toEqual({ creator: { userId: owner.userId, name: 'Priya Shah' } });
+    await member.agent.get(`/v1/chats/${untitled.body.id}/messages`).expect(403);
+    await member.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'hi' }).expect(403);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/chats`).expect(200)).body).toEqual([]);
+    const outsider = await t.signUp('Olga Berg');
+    await outsider.agent.get(`/v1/chats/${untitled.body.id}`).expect(404);
   });
 
   it('records messages written with an API key as the key', async () => {
@@ -78,7 +93,7 @@ describe('chats and messages (e2e)', () => {
     expect(message.body.author).toEqual({ userId: owner.userId, agent: { id: 'api-key', name: 'Nightly script' }, name: 'Priya Shah' });
   });
 
-  it('pages back through messages with before and limit, and still lists every message without them', async () => {
+  it('pages back through messages with before and limit; without them, the newest 200 (a short chat whole)', async () => {
     const owner = await t.signUp('Priya Shah');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Paged');
     const chat = (await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body;

@@ -1,4 +1,4 @@
-import { usageLine } from "./format";
+import { firstName, usageLine } from "./format";
 import type { RunStreamStatus } from "./run-stream";
 import {
   isActiveRunStatus,
@@ -65,6 +65,11 @@ export interface RunState {
   conflicts: string[];
   /** Who stopped the run (`run.stopped`). */
   stoppedBy: PersonRef | null;
+  /**
+   * In a shared chat: the run used these folders, which the reader can't open, so its summary and
+   * error don't reach them (`run.finished` / `run.failed` with `hidden`). Null otherwise.
+   */
+  endHidden: string[] | null;
   /** The run's last event (`run.finished` or `run.failed`) was applied. */
   ended: boolean;
   /** Set by the store: how its event stream is doing. */
@@ -93,6 +98,7 @@ export function emptyRunState(runId: string): RunState {
     changedFiles: [],
     conflicts: [],
     stoppedBy: null,
+    endHidden: null,
     ended: false,
     stream: "idle",
     hidden: false,
@@ -324,9 +330,16 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     case "approval.resolved": {
       const approval = state.approvals[event.approvalId];
       if (approval) {
+        // The answer is never hidden, and carries the person's words: a denial's reason, also
+        // when the events are read again after a reload.
         next.approvals = {
           ...state.approvals,
-          [event.approvalId]: { ...approval, status: event.status, decision: event.decision ?? approval.decision },
+          [event.approvalId]: {
+            ...approval,
+            status: event.status,
+            decision: event.decision ?? approval.decision,
+            message: event.message ?? approval.message,
+          },
         };
       }
       next.decidedBy = { ...state.decidedBy, [event.approvalId]: event.by };
@@ -343,11 +356,13 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     }
 
     case "run.finished": {
-      next.status = event.status;
+      // After `run.stopped` the run stays stopped, as the API keeps it (contracts/agent-runs.md).
+      next.status = state.status === "stopped" ? "stopped" : event.status;
       next.summary = event.summary;
       next.usage = event.usage ?? state.usage;
       next.changedFiles = event.changedFiles;
       next.conflicts = event.conflicts;
+      next.endHidden = event.hidden ?? null;
       next.approvals = cancelPending(state.approvals);
       next.blocks = interruptSteps(state.blocks);
       next.ended = true;
@@ -355,12 +370,17 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     }
 
     case "run.failed": {
-      next.status = "failed";
-      next.error = event.error;
-      next.summary = event.summary ?? state.summary;
+      // Stopping a coding agent can end its run with run.failed (the harness's abort). A run that
+      // was stopped, or whose stop is on its way, stays stopped, as the API keeps it; the error is
+      // kept but it didn't fail.
+      next.status = state.status === "stopped" || state.stopping ? "stopped" : "failed";
+      // Hidden from this reader: no error or summary, not even one known from before.
+      next.endHidden = event.hidden ?? null;
+      next.error = event.hidden ? null : event.error;
+      next.summary = event.hidden ? null : (event.summary ?? state.summary);
       next.usage = event.usage ?? state.usage;
-      if (event.changedFiles.length) next.changedFiles = event.changedFiles;
-      if (event.conflicts.length) next.conflicts = event.conflicts;
+      if (event.changedFiles.length || event.hidden) next.changedFiles = event.changedFiles;
+      if (event.conflicts.length || event.hidden) next.conflicts = event.conflicts;
       next.approvals = cancelPending(state.approvals);
       next.blocks = interruptSteps(state.blocks);
       next.ended = true;
@@ -392,6 +412,33 @@ export function withApprovalAnswer(state: RunState, answer: Approval, by: Person
 /** Queued, running or waiting: Stop applies. */
 export function isRunActive(state: Pick<RunState, "status" | "ended">): boolean {
   return !state.ended && isActiveRunStatus(state.status);
+}
+
+/**
+ * Who may stop a chat's run (contracts/agent-runs.md, "Who can see runs"): the person it acts
+ * for, the chat's creator, and the workspace's owners and admins. Members the chat is shared with
+ * see the run, but stopping someone else's answers `403`, so they get no Stop. While the chat or
+ * the run hasn't loaded, Stop shows; the API has the last word.
+ */
+export function canStopRun(
+  state: Pick<RunState, "run">,
+  viewer: { viewerId: string; chatAccess?: "owner" | "reply" | "view"; role: "owner" | "admin" | "member" },
+): boolean {
+  if (viewer.role === "owner" || viewer.role === "admin") return true;
+  if (viewer.chatAccess === undefined || viewer.chatAccess === "owner") return true;
+  const startedBy = state.run?.startedBy.userId;
+  return !startedBy || startedBy === viewer.viewerId;
+}
+
+/**
+ * Why a member's Stop is off: who can stop the run instead (the person it works for, the chat's
+ * creator, owners and admins). "Only Priya, Sam or an admin can stop it".
+ */
+export function whoCanStop(personName: string | null | undefined, creatorName: string | null | undefined): string {
+  const person = personName?.trim() ? firstName(personName) : "the person it works for";
+  const creator = creatorName?.trim() ? firstName(creatorName) : "the chat's creator";
+  const names = person === creator ? [person] : [person, creator];
+  return `Only ${names.join(", ")} or an admin can stop it`;
 }
 
 /** The approvals still waiting for an answer, in the order they were asked. */
@@ -428,6 +475,8 @@ export interface RunEndParts {
   conflicts: readonly string[];
   changedFiles: readonly string[];
   usage: string;
+  /** In a shared chat: the folders that keep the summary and error from this reader. */
+  hidden: readonly string[] | null;
 }
 
 export function runEndParts(state: RunState): RunEndParts | null {
@@ -436,14 +485,19 @@ export function runEndParts(state: RunState): RunEndParts | null {
   const startedAt = state.run?.startedAt ? Date.parse(state.run.startedAt) : Number.NaN;
   const finishedAt = state.run?.finishedAt ? Date.parse(state.run.finishedAt) : Number.NaN;
   const duration = Number.isFinite(startedAt) && Number.isFinite(finishedAt) ? finishedAt - startedAt : null;
+  const hidden = state.endHidden;
   const summary =
-    (state.status === "finished" || failed) && !hasText(state) && state.summary && state.summary !== state.error ? state.summary : null;
+    !hidden && (state.status === "finished" || failed) && !hasText(state) && state.summary && state.summary !== state.error
+      ? state.summary
+      : null;
   return {
-    error: failed ? (state.error ?? "The run failed.") : null,
+    // A hidden error still ended the run: it failed, without saying why to this reader.
+    error: failed ? ((hidden ? null : state.error) ?? "The run failed.") : null,
     stopped: state.status === "stopped",
     summary,
     conflicts: state.conflicts,
     changedFiles: state.changedFiles,
     usage: state.ended ? usageLine(state.usage, duration) : "",
+    hidden,
   };
 }

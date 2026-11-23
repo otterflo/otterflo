@@ -34,10 +34,11 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 - **Project:** `{ id, teamId, name, status, lead, targetDate, path, nodeId, progress: { done, total }, error }`
   - `name`, `path` and `nodeId` are the project's folder. `lead` is `{ type: "user", id, name }` or null.
   - `progress`: `done` counts tasks in Done; `total` counts the project's tasks except canceled ones.
-- **TaskSummary:** `{ id, title, status, priority, assignee, labels, due, rank, teamId, projectId, path, updatedAt, error, running }`
+- **TaskSummary:** `{ id, title, status, priority, assignee, labels, due, rank, teamId, projectId, path, updatedAt, error, running, lastRun }`
   - `error` is null, or why the file is not a valid task. `id` is null only for a file without an ID.
   - `assignee` is `{ type: "user" | "agent", id, name }`.
   - `running` is `{ runId, agentName, startedFor, startedAt }` while an agent run is on the task (queued, running or waiting for approval), and null otherwise. `startedFor` is the name of the person the run acts for, so the board shows "<agentName> for <startedFor>". `startedAt` is when that person started the run.
+  - `lastRun` is `{ status, changedFiles }` for the task's newest agent run, of any status (`queued`, `running`, `waiting_approval`, `finished`, `failed` or `stopped`), and null when it has none. `changedFiles` is how many files the run changed (the Run's `changedFiles`), so In review cards don't read each task's activity. Like `running`, only the file that owns the ID has one.
 - **Task:** `TaskSummary` plus `{ description, nodeId, version, startedBy, createdAt, createdBy, updatedBy }`.
   - `startedBy` is `{ type: "user", id, name }` or null: who started the task's latest run. `createdBy` and `updatedBy` are `{ userId, name, agent: { id, name } | null }`, as the storage service records them.
 - **Comment:** `{ id, taskId, content, author: { userId, name, agent }, createdAt }`.
@@ -53,8 +54,8 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 
 - The index is built from storage change events on `otterflo:changes`, read with its own consumer group `api-tasks` (separate from the activity log's `api`), for files that match `**/tasks/*.md` and `**/project.md`.
   - A task file is a `.md` file directly in a folder named `tasks/` inside a team folder. A project is a folder inside a team folder that holds a `project.md`.
-  - A folder that is renamed, moved or deleted brings the rows inside it along.
-  - The API's own writes update the index at once, so a board read right after a change shows it.
+  - A folder that is renamed, moved or deleted brings the rows inside it along. A folder's delete is checked against storage when it is applied: if a folder is at that path again (the deleted one came back, or another was moved or renamed there, and that event was applied first), its files keep their rows, and only the rows of files that aren't there go.
+  - The API's own writes update the index at once, so a board read right after a change shows it, and a task can be started the moment it is created. The change events for the same file never take the row away meanwhile: indexing a file removes only a row of the other kind (a task file that became a project.md, or back).
 - It runs milliseconds behind the files.
 - A file that fails to parse is listed with an error flag. It is never dropped silently.
   - A task file or `project.md` larger than 512 KB is listed with an error ("… is larger than 512 KB, so Otterflo doesn't read it"), by its size, without being read. `GET /v1/tasks/:taskId` shows it with that error; changing it answers `400`.
@@ -63,9 +64,9 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
   - Comments, runs and the activity's runs belong to the file that owns the ID. Any other file with the ID is listed with an error and gets none of them: no `running`, no comments or runs in its activity, no new comments (`400`), and no runs (`400`).
   - A copy in the same team folder is told which file owns the ID: "MKT-12 is also the ID of /Marketing/tasks/MKT-12 Draft.md. Give this file another id." A copy in another team folder is not, since its person may not reach that folder: "MKT-12 belongs to a task in another team folder. Give this file another id."
   - `/v1/tasks/:taskId` finds the file that owns the ID when the caller reaches it, else a copy they reach.
-- Change events apply in any order: each row keeps the last event it took (`seq`), and an older one that comes late is ignored. A file is indexed as storage has it when its event is applied. A failed event is retried; the stream's own delivery count decides when to skip one that keeps failing (8 deliveries), except while storage or Postgres is down. If the stream or its consumer group disappears, the API makes the group again.
+- Change events apply in any order: each row keeps the last event it took (`seq`), and an older one that comes late is ignored. A file is indexed as storage has it when its event is applied. A failed event is retried, and skipped after 8 failures of its own, counted in Redis per event (`otterflo:tasks-index:failures:<entry id>`, kept a day, deleted once the event is applied or skipped). Failures while storage or Postgres is down don't count, however often the event is delivered meanwhile. If the stream or its consumer group disappears, the API makes the group again.
 - A reindex goes on past a file it can't read: that file keeps its row, and the others are rebuilt.
-- `running` comes from the runs table in the same query, so the board needs one request.
+- `running` and `lastRun` come from the runs table in the list's own query, so the board needs one request and one query, however many tasks it shows.
 
 ## Inbox
 

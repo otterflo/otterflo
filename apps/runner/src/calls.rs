@@ -41,8 +41,10 @@ pub type Entries = Vec<(String, Box<RawValue>)>;
 /// A call that may go out, as it goes out.
 #[derive(Debug, Default)]
 pub struct Checked {
-    /// The fields that go out, as the agent wrote them, but for limits added to web tools.
-    pub entries: Entries,
+    /// The fields that go out, in the agent's order, as they were checked (with limits added to
+    /// web tools). The body that goes out is written from these, never from the agent's bytes:
+    /// a repeated key inside a value would otherwise reach the provider unchecked.
+    pub entries: Vec<(String, Value)>,
     /// The most output tokens it may write, every choice together.
     pub max_output_tokens: Option<u64>,
     /// Input the provider may add on its side: search results and fetched pages.
@@ -116,7 +118,6 @@ const RESPONSES_FIELDS: &[&str] = &[
     "tools",
     "tool_choice",
     "parallel_tool_calls",
-    "previous_response_id",
     "reasoning",
     "text",
     "truncation",
@@ -135,6 +136,11 @@ const MCP_REFUSED: &str = "MCP servers on the model provider's side would reach 
 The run's own MCP servers are already set up for the agent.";
 const CODE_REFUSED: &str = "Code execution on the model provider's side is refused: the agent runs code in its own sandbox.";
 const WEB_OFF: &str = "would reach the internet for the agent, and this run may not use the web (its webfetch rule), so Otterflo refuses it.";
+/// A conversation kept on the provider's side is billed in full, but only what the call sends can
+/// be counted ahead of time.
+const STORED_REFUSED: &str = "Conversations kept on the model provider's side are billed in full, but Otterflo can count only what a call sends, \
+so it refuses them: send the whole conversation instead.";
+const URL_SHAPE: &str = "An image or file URL must be text, or an object with a url.";
 const SEARCH_UNPRICED: &str = "Web search on this provider's side has no price in Otterflo yet, so its cost can't be counted and Otterflo refuses it.";
 
 fn refused(message: impl Into<String>) -> Result<(), String> {
@@ -143,10 +149,6 @@ fn refused(message: impl Into<String>) -> Result<(), String> {
 
 fn parse(raw: &RawValue) -> Result<Value, String> {
     serde_json::from_str(raw.get()).map_err(|_| "A model call must send valid JSON.".to_string())
-}
-
-fn raw(value: &Value) -> Box<RawValue> {
-    RawValue::from_string(value.to_string()).expect("a JSON value serializes to valid JSON")
 }
 
 /// Checks a model call's body and keeps only what may go out.
@@ -158,8 +160,14 @@ pub fn check(shape: Shape, entries: Entries, allowance: Allowance) -> Result<Che
     };
     // The fields that may go out, parsed for the checks below.
     let mut fields: Map<String, Value> = Map::new();
-    let mut kept: Entries = Vec::new();
+    let mut kept: Vec<(String, Value)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (key, raw_value) in entries {
+        // Providers read a repeated key differently (the first or the last copy), so the copy
+        // that is checked might not be the one that runs.
+        if !seen.insert(key.clone()) {
+            return Err(format!("A model call may name {key} only once."));
+        }
         let value = parse(&raw_value)?;
         match (shape, key.as_str()) {
             (Shape::Messages, "mcp_servers") => return Err(MCP_REFUSED.into()),
@@ -176,6 +184,9 @@ pub fn check(shape: Shape, entries: Entries, allowance: Allowance) -> Result<Che
             (Shape::Responses, "prompt") => {
                 return Err("Prompts stored on the model provider's side can bring their own tools, so Otterflo refuses them.".into());
             }
+            (Shape::Responses, "previous_response_id" | "conversation") if !value.is_null() => {
+                return Err(STORED_REFUSED.into());
+            }
             _ => {}
         }
         if !known.contains(&key.as_str()) {
@@ -190,8 +201,8 @@ pub fn check(shape: Shape, entries: Entries, allowance: Allowance) -> Result<Che
         {
             continue;
         }
-        fields.insert(key.clone(), value);
-        kept.push((key, raw_value));
+        fields.insert(key.clone(), value.clone());
+        kept.push((key, value));
     }
     let mut checked = Checked {
         entries: kept,
@@ -209,7 +220,7 @@ impl Checked {
     /// Replaces a field that a check changed.
     fn replace(&mut self, key: &str, value: &Value) {
         if let Some(entry) = self.entries.iter_mut().find(|(k, _)| k == key) {
-            entry.1 = raw(value);
+            entry.1 = value.clone();
         }
     }
 
@@ -219,7 +230,7 @@ impl Checked {
         self.entries
             .iter()
             .find(|(k, _)| k == key)
-            .and_then(|(_, v)| serde_json::from_str(v.get()).ok())
+            .map(|(_, v)| v.clone())
     }
 }
 
@@ -412,7 +423,9 @@ fn check_chat_call(
     let choices = positive(fields.get("n")).unwrap_or(1);
     let max = positive(fields.get("max_completion_tokens"))
         .or_else(|| positive(fields.get("max_tokens")));
-    checked.max_output_tokens = max.map(|tokens| tokens * choices);
+    // Each choice may write the most a call may write, so `n` multiplies the default too.
+    let each = max.unwrap_or(crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS);
+    checked.max_output_tokens = Some(each.saturating_mul(choices));
     if let Some(tools) = fields.get("tools") {
         let Some(tools) = tools.as_array() else {
             return Err("tools must be a list.".into());
@@ -451,12 +464,10 @@ fn check_chat_call(
 fn chat_part(part: &Value, allowance: Allowance) -> Result<(), String> {
     match kind(part) {
         Some("text" | "refusal" | "input_audio") => Ok(()),
-        Some("image_url") => openai_url(
-            part.get("image_url")
-                .and_then(|i| i.get("url"))
-                .and_then(Value::as_str),
-            allowance,
-        ),
+        Some("image_url") => match url_field(part.get("image_url"))? {
+            Some(url) => openai_url(Some(url), allowance),
+            None => Err("An image part needs its image_url.".into()),
+        },
         Some("file") => {
             let file = part.get("file");
             if file.and_then(|f| f.get("file_id")).is_some() {
@@ -472,6 +483,20 @@ fn chat_part(part: &Value, allowance: Allowance) -> Result<(), String> {
 }
 
 /// A URL the provider would fetch: inline `data:` URLs pass; others only when the run may use the web.
+/// A URL the provider would fetch, written either way providers take it: as text, or as an object
+/// with a `url`. Any other shape is refused, since a provider might read it as a URL anyway.
+fn url_field(value: Option<&Value>) -> Result<Option<&str>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(url)) => Ok(Some(url)),
+        Some(Value::Object(object)) => match object.get("url") {
+            Some(Value::String(url)) => Ok(Some(url)),
+            _ => Err(URL_SHAPE.into()),
+        },
+        Some(_) => Err(URL_SHAPE.into()),
+    }
+}
+
 fn openai_url(url: Option<&str>, allowance: Allowance) -> Result<(), String> {
     match url {
         None => Ok(()),
@@ -543,7 +568,8 @@ fn responses_item(item: &Value, allowance: Allowance) -> Result<(), String> {
             }
             _ => Ok(()),
         },
-        "function_call" | "reasoning" | "item_reference" => Ok(()),
+        "function_call" | "reasoning" => Ok(()),
+        "item_reference" => Err(STORED_REFUSED.into()),
         "function_call_output" => match item.get("output") {
             Some(Value::Array(parts)) => {
                 for part in parts {
@@ -569,13 +595,13 @@ fn responses_part(part: &Value, allowance: Allowance) -> Result<(), String> {
             if part.get("file_id").is_some() {
                 return Err("Files kept on the model provider's side can't be used in a run: send the content itself.".into());
             }
-            openai_url(part.get("image_url").and_then(Value::as_str), allowance)
+            openai_url(url_field(part.get("image_url"))?, allowance)
         }
         Some("input_file") => {
             if part.get("file_id").is_some() {
                 return Err("Files kept on the model provider's side can't be used in a run: send the content itself.".into());
             }
-            openai_url(part.get("file_url").and_then(Value::as_str), allowance)
+            openai_url(url_field(part.get("file_url"))?, allowance)
         }
         Some(t) => Err(format!(
             "Otterflo doesn't let {t} content through to the model provider."
@@ -647,8 +673,175 @@ mod tests {
             .as_object()
             .unwrap()
             .iter()
-            .map(|(key, value)| (key.clone(), raw(value)))
+            .map(|(key, value)| {
+                (
+                    key.clone(),
+                    RawValue::from_string(value.to_string()).unwrap(),
+                )
+            })
             .collect()
+    }
+
+    /// Top-level entries as written, repeats and all.
+    fn written(raw: &str) -> Entries {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Entries;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Entries, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry::<String, Box<RawValue>>()? {
+                    entries.push(entry);
+                }
+                Ok(entries)
+            }
+        }
+        use serde::Deserializer;
+        serde_json::Deserializer::from_str(raw)
+            .deserialize_map(V)
+            .unwrap()
+    }
+
+    #[test]
+    fn refuses_a_field_named_twice_and_keeps_the_copy_it_checked_inside_values() {
+        // Providers take the first or the last copy, so neither may slip past the check.
+        let twice =
+            written(r#"{"model":"x","max_tokens":10,"model":"the-dearest-model","messages":[]}"#);
+        assert_eq!(
+            check(Shape::Messages, twice, OFF).unwrap_err(),
+            "A model call may name model only once."
+        );
+        let tools = written(
+            r#"{"tools":[{"type":"function","function":{"name":"f"}}],"messages":[],"tools":[]}"#,
+        );
+        assert!(check(Shape::ChatCompletions, tools, OFF).is_err());
+        // Inside a value, the copy that was checked is the one that goes out.
+        let nested = written(
+            r#"{"max_tokens":10,"messages":[],"tools":[{"type":"web_search_20250305","name":"web_search","type":"custom","input_schema":{}}]}"#,
+        );
+        let checked = check(Shape::Messages, nested, OFF).unwrap();
+        let out = serde_json::to_string(&checked.field("tools").unwrap()).unwrap();
+        assert!(!out.contains("web_search_20250305"), "{out}");
+        assert!(out.contains("\"type\":\"custom\""), "{out}");
+    }
+
+    #[test]
+    fn reserves_every_choice_of_a_chat_call_even_without_a_maximum() {
+        let unbounded = json!({ "model": "m", "messages": [], "n": 4 });
+        let checked = check(Shape::ChatCompletions, body(unbounded), OFF).unwrap();
+        assert_eq!(
+            checked.max_output_tokens,
+            Some(4 * crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS)
+        );
+        let one = check(
+            Shape::ChatCompletions,
+            body(json!({ "model": "m", "messages": [] })),
+            OFF,
+        )
+        .unwrap();
+        assert_eq!(
+            one.max_output_tokens,
+            Some(crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS)
+        );
+        let bounded = json!({ "model": "m", "messages": [], "n": 3, "max_completion_tokens": 100 });
+        assert_eq!(
+            check(Shape::ChatCompletions, body(bounded), OFF)
+                .unwrap()
+                .max_output_tokens,
+            Some(300)
+        );
+    }
+
+    #[test]
+    fn reads_an_image_url_written_as_text_or_as_an_object_and_refuses_other_shapes() {
+        let part = |image_url: Value| json!({ "model": "m", "messages": [{ "role": "user", "content": [{ "type": "image_url", "image_url": image_url }] }] });
+        // Mistral takes the URL as plain text and fetches it.
+        assert!(
+            refusal(
+                Shape::ChatCompletions,
+                part(json!("https://example.com/a.png")),
+                OFF
+            )
+            .ends_with(WEB_OFF)
+        );
+        assert!(
+            refusal(
+                Shape::ChatCompletions,
+                part(json!({ "url": "https://example.com/a.png" })),
+                OFF
+            )
+            .ends_with(WEB_OFF)
+        );
+        assert!(
+            check(
+                Shape::ChatCompletions,
+                body(part(json!("https://example.com/a.png"))),
+                WEB
+            )
+            .is_ok()
+        );
+        assert!(
+            check(
+                Shape::ChatCompletions,
+                body(part(json!("data:image/png;base64,AAAA"))),
+                OFF
+            )
+            .is_ok()
+        );
+        for odd in [
+            json!(["https://example.com/a.png"]),
+            json!({ "href": "https://example.com/a.png" }),
+            json!(7),
+            json!({ "url": 7 }),
+        ] {
+            assert_eq!(
+                refusal(Shape::ChatCompletions, part(odd.clone()), WEB),
+                URL_SHAPE,
+                "{odd}"
+            );
+        }
+        assert_eq!(
+            refusal(Shape::ChatCompletions, part(Value::Null), WEB),
+            "An image part needs its image_url."
+        );
+        let responses = |image_url: Value| json!({ "model": "m", "input": [{ "role": "user", "content": [{ "type": "input_image", "image_url": image_url }] }] });
+        assert!(
+            refusal(
+                Shape::Responses,
+                responses(json!({ "url": "https://example.com/a.png" })),
+                OFF
+            )
+            .ends_with(WEB_OFF)
+        );
+        assert_eq!(
+            refusal(Shape::Responses, responses(json!(["x"])), WEB),
+            URL_SHAPE
+        );
+    }
+
+    #[test]
+    fn refuses_conversations_kept_on_the_providers_side() {
+        let previous = json!({ "model": "m", "input": "next", "previous_response_id": "resp_123" });
+        assert_eq!(refusal(Shape::Responses, previous, WEB), STORED_REFUSED);
+        let conversation = json!({ "model": "m", "input": "next", "conversation": "conv_123" });
+        assert_eq!(refusal(Shape::Responses, conversation, WEB), STORED_REFUSED);
+        let reference =
+            json!({ "model": "m", "input": [{ "type": "item_reference", "id": "rs_1" }] });
+        assert_eq!(refusal(Shape::Responses, reference, WEB), STORED_REFUSED);
+        // Null is no conversation at all.
+        assert!(
+            check(
+                Shape::Responses,
+                body(json!({ "model": "m", "input": "hi", "previous_response_id": null })),
+                OFF
+            )
+            .is_ok()
+        );
     }
 
     fn refusal(shape: Shape, value: Value, allowance: Allowance) -> String {
@@ -888,7 +1081,7 @@ mod tests {
             check(Shape::ChatCompletions, body(none), OFF)
                 .unwrap()
                 .max_output_tokens,
-            None
+            Some(crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS)
         );
     }
 

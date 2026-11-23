@@ -28,6 +28,15 @@ pub const DEFAULT_APPROVAL_TIMEOUT_SECONDS: f64 = 300.0;
 pub const MAX_EXPIRED_APPROVALS: u32 = 2;
 
 /// Why a run was stopped before it finished.
+/// What a run's save-back did not do, for its summary.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SaveReport {
+    pub conflicts: Vec<String>,
+    pub skipped: Vec<(String, String)>,
+    pub deleted: Vec<String>,
+    pub save_error: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopReason {
     /// A person stopped it.
@@ -128,7 +137,14 @@ struct State {
     committed: Usage,
     files: Vec<String>,
     conflicts: Vec<String>,
+    skipped: Vec<(String, String)>,
+    deleted: Vec<String>,
+    save_error: Option<String>,
+    /// What the summary says after the agent's words.
+    notes: Vec<String>,
     message: String,
+    /// The message's length in UTF-16 units, kept to `MESSAGE_MAX_UNITS`.
+    message_units: usize,
     last_text: String,
     /// The run's approvals that expired, as far as this runner knows.
     expired_approvals: u32,
@@ -167,7 +183,12 @@ impl Segment {
                 },
                 files: Vec::new(),
                 conflicts: Vec::new(),
+                skipped: Vec::new(),
+                deleted: Vec::new(),
+                save_error: None,
+                notes: Vec::new(),
                 message: String::new(),
+                message_units: 0,
                 last_text: String::new(),
                 expired_approvals: 0,
             }),
@@ -189,12 +210,21 @@ impl Segment {
 
     // --- what the harness calls ----------------------------------------------------------------
 
+    /// Text the agent streams. A message keeps, and streams, at most `MESSAGE_MAX_UNITS`: the
+    /// API stores no more of it, and an agent that writes without end must not fill memory.
     pub fn text(&self, delta: &str) {
-        if delta.is_empty() {
-            return;
-        }
-        self.state.lock().unwrap().message.push_str(delta);
-        self.events.delta(delta);
+        let part = {
+            let mut state = self.state.lock().unwrap();
+            let room = crate::text::MESSAGE_MAX_UNITS.saturating_sub(state.message_units);
+            let part = crate::text::prefix_units(delta, room);
+            if part.is_empty() {
+                return;
+            }
+            state.message.push_str(part);
+            state.message_units += part.encode_utf16().count();
+            part.to_string()
+        };
+        self.events.delta(&part);
     }
 
     /// A finished model call's tokens, priced at the model that made it. Stops the run when its
@@ -368,6 +398,7 @@ impl Segment {
         let text = {
             let mut state = self.state.lock().unwrap();
             let text = std::mem::take(&mut state.message);
+            state.message_units = 0;
             if text.trim().is_empty() {
                 return;
             }
@@ -389,6 +420,51 @@ impl Segment {
 
     pub fn changed_files(&self) -> Vec<String> {
         self.state.lock().unwrap().files.clone()
+    }
+
+    /// What save-back did not do: files it didn't save and why, deleted files it kept, and why
+    /// nothing could be saved. Workspace paths only.
+    pub fn not_saved(&self, skipped: &[(String, String)], deleted: &[String], error: Option<&str>) {
+        let mut state = self.state.lock().unwrap();
+        for (path, reason) in skipped.iter().filter(|(p, _)| p.starts_with('/')) {
+            match state.skipped.iter_mut().find(|(known, _)| known == path) {
+                Some(entry) => entry.1 = reason.clone(),
+                None => state.skipped.push((path.clone(), reason.clone())),
+            }
+        }
+        for path in deleted.iter().filter(|p| p.starts_with('/')) {
+            if !state.deleted.contains(path) {
+                state.deleted.push(path.clone());
+            }
+        }
+        if let Some(error) = error {
+            state.save_error = Some(error.to_string());
+        }
+    }
+
+    /// Notes for the summary from the harness, such as that the agent stopped at its limit
+    /// for one turn.
+    pub fn noted(&self, notes: &[String]) {
+        let mut state = self.state.lock().unwrap();
+        for note in notes {
+            if !state.notes.contains(note) {
+                state.notes.push(note.clone());
+            }
+        }
+    }
+
+    pub fn notes(&self) -> Vec<String> {
+        self.state.lock().unwrap().notes.clone()
+    }
+
+    pub fn save_report(&self) -> SaveReport {
+        let state = self.state.lock().unwrap();
+        SaveReport {
+            conflicts: state.conflicts.clone(),
+            skipped: state.skipped.clone(),
+            deleted: state.deleted.clone(),
+            save_error: state.save_error.clone(),
+        }
     }
 
     pub fn conflicts(&self) -> Vec<String> {
@@ -619,6 +695,39 @@ pub(crate) mod tests {
         for _ in 0..20 {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn keeps_and_streams_at_most_one_messages_worth_of_text() {
+        let (segment, memory) = make(
+            context((500.0, 30.0), ("openai", "gpt-6.2-sol"), None),
+            TestApprovals::never(0),
+        );
+        // An agent that writes without end: 2 million characters, in 15,000 chunks of 🦦 and x.
+        let chunk = "🦦".repeat(50) + &"x".repeat(33);
+        for _ in 0..15_000 {
+            segment.text(&chunk);
+        }
+        let kept = segment.state.lock().unwrap().message.clone();
+        assert!(kept.encode_utf16().count() <= crate::text::MESSAGE_MAX_UNITS);
+        assert!(kept.encode_utf16().count() > crate::text::MESSAGE_MAX_UNITS - 200);
+        segment.complete_message().await;
+        segment.events.flush().await.unwrap();
+        let streamed: usize = memory
+            .of(RUN)
+            .iter()
+            .filter(|(kind, _)| kind == "message.delta")
+            .map(|(_, data)| data["text"].as_str().unwrap().encode_utf16().count())
+            .sum();
+        assert_eq!(streamed, kept.encode_utf16().count());
+        assert_eq!(
+            segment.last_message().encode_utf16().count(),
+            kept.trim().encode_utf16().count()
+        );
+        // The next message starts with room again.
+        segment.text("Next.");
+        assert_eq!(segment.state.lock().unwrap().message, "Next.");
+        segment.dispose();
     }
 
     #[tokio::test(start_paused = true)]

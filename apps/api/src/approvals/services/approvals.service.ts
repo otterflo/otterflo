@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { type AppError, conflict, forbidden, notFound, unavailable } from '../../common/lib/errors.js';
+import { type AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
@@ -12,7 +12,17 @@ import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.j
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { toApprovalDto } from '../lib/approval-mapper.js';
 import type { ApprovalDto, DecideApprovalDto } from '../dto/approvals.dto.js';
-import { Approval, type ApprovalStatus } from '../entities/approval.entity.js';
+import { Approval, APPROVAL_STATUSES, type ApprovalStatus } from '../entities/approval.entity.js';
+
+/** `?status=` for approval lists: `pending` (the default), `all`, or statuses separated by commas. Null: every status. */
+export function parseApprovalStatuses(value: string | undefined): ApprovalStatus[] | null {
+  const text = value?.trim() || 'pending';
+  if (text === 'all') return null;
+  const statuses = [...new Set(text.split(',').map((status) => status.trim()))];
+  const unknown = statuses.filter((status) => !(APPROVAL_STATUSES as readonly string[]).includes(status));
+  if (unknown.length) throw invalid(`status must be all, or one or more of ${APPROVAL_STATUSES.join(', ')}, separated by commas.`);
+  return statuses as ApprovalStatus[];
+}
 
 /** How often a decision is sent to the worker before the person is told it hasn't arrived. */
 const RESUME_ATTEMPTS = 3;
@@ -34,17 +44,29 @@ export class ApprovalsService {
     private readonly redis: RedisService,
   ) {}
 
-  /** The caller's approvals in a workspace, newest first (pending ones by default, for the Inbox). */
-  async list(actor: Actor, workspaceId: string, status: ApprovalStatus | 'all' = 'pending'): Promise<ApprovalDto[]> {
+  /**
+   * The caller's approvals in a workspace, newest first: pending ones by default (the Inbox), or
+   * those in the statuses asked for, such as `allowed,denied,expired` for what they handled.
+   * "Newest" is when it was answered or ended, else when it was asked; `since` keeps the ones from
+   * then on (Handled today).
+   */
+  async list(actor: Actor, workspaceId: string, query: { status?: string; since?: string; limit?: number } = {}): Promise<ApprovalDto[]> {
     await this.access.membership(actor, workspaceId);
-    const rows = await this.approvals.find({
-      where: { workspaceId, requestedFor: actor.userId, ...(status === 'all' ? {} : { status }) },
-      relations: { run: true },
-      order: { createdAt: 'DESC' },
-      take: 200,
-    });
+    const statuses = parseApprovalStatuses(query.status);
+    const at = 'COALESCE(a.decided_at, a.created_at)';
+    const rows = this.approvals
+      .createQueryBuilder('a')
+      .innerJoinAndSelect('a.run', 'run')
+      .where('a.workspace_id = :workspaceId AND a.requested_for = :userId', { workspaceId, userId: actor.userId })
+      .orderBy(at, 'DESC')
+      .addOrderBy('a.created_at', 'DESC')
+      .addOrderBy('a.id', 'DESC')
+      // One run per approval, so a plain LIMIT is right (and `take` would mangle the ORDER BY).
+      .limit(Math.min(Math.max(query.limit ?? 200, 1), 200));
+    if (statuses) rows.andWhere('a.status IN (:...statuses)', { statuses });
+    if (query.since) rows.andWhere(`${at} >= :since`, { since: new Date(query.since) });
     const name = displayName(actor);
-    return rows.filter((row) => row.run).map((row) => toApprovalDto(row, row.run!, name));
+    return (await rows.getMany()).filter((row) => row.run).map((row) => toApprovalDto(row, row.run!, name));
   }
 
   /**
@@ -87,7 +109,7 @@ export class ApprovalsService {
         .publish(MCP_APPROVALS_CHANNEL, JSON.stringify({ approvalId: approval.id, status, decision: input.decision, message }))
         .catch((error: unknown) => this.logger.warn(`Could not announce the decision on approval ${approval.id}: ${String(error)}`));
       await this.streams
-        .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by })
+        .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message })
         .catch((error: unknown) => this.logger.warn(`Could not record the decision on approval ${approval.id}: ${String(error)}`));
       if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
       return this.view(approval, by.name);
@@ -96,7 +118,7 @@ export class ApprovalsService {
     // The worker waits for `resume`. approval.resolved goes first, so it comes before whatever the
     // agent does next in the run's events.
     try {
-      await this.streams.appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by });
+      await this.streams.appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message });
     } catch (error) {
       // Nothing reached the run: put the card back so the person can try again.
       this.logger.error(`Could not record the decision on approval ${approval.id}: ${String(error)}`);

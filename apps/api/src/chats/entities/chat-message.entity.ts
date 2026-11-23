@@ -17,6 +17,11 @@ export type MessageRole = (typeof MESSAGE_ROLES)[number];
 
 export interface MessageAttachment {
   nodeId: string;
+  /**
+   * The share root the file was in when it was attached, so readers who can't open that folder
+   * get the attachment hidden (contracts/chat-sharing.md). Missing on messages from before sharing.
+   */
+  rootId?: string;
 }
 
 /** The agent that wrote a message, as in change events: `{ id: "claude-code", name: "Claude Code" }`. */
@@ -48,6 +53,13 @@ export class ChatMessage {
   /** Set when an agent wrote the message for the person. */
   @Column({ type: 'jsonb', nullable: true })
   authorAgent: AgentRef | null;
+
+  /**
+   * For an agent's message: the share roots its run had used before it. A reader who can't open
+   * one of them gets the message hidden (contracts/chat-sharing.md). Null for a person's message.
+   */
+  @Column({ type: 'uuid', array: true, nullable: true })
+  sourceRoots: string[] | null;
 
   /** The run this message started (a person's message) or came from (an agent's). */
   @Index()

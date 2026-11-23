@@ -7,6 +7,7 @@ import { isApiError } from "@/lib/http/errors";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
 import { agentDisplayName } from "@/lib/agents";
 import { workspaceAgentsQuery } from "@/features/settings/api";
+import { taskKeys } from "@/features/tasks/queries";
 import { chatKeys, chatsApi } from "./api";
 import { emptyRunState, type RunState } from "./run-state";
 import { RunsStore, type ActiveRun } from "./runs-store";
@@ -31,13 +32,15 @@ export function runsStore(workspaceId: string, queryClient: QueryClient): RunsSt
       api: chatsApi,
       onChange: (change) => {
         if (change.type === "approvals") {
-          void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals(workspaceId) });
-          void queryClient.invalidateQueries({ queryKey: chatKeys.approvals(workspaceId, "all") });
+          // Pending and handled lists (the pending one is also the Inbox count's).
+          void queryClient.invalidateQueries({ queryKey: chatKeys.allApprovals(workspaceId) });
         }
         if (change.type === "ended") {
           if (change.chatId) void queryClient.invalidateQueries({ queryKey: queryKeys.messages(change.chatId) });
           void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
-          void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals(workspaceId) });
+          void queryClient.invalidateQueries({ queryKey: chatKeys.allApprovals(workspaceId) });
+          // A run that changed files is a review now (the API counts its changes once it ends).
+          void queryClient.invalidateQueries({ queryKey: [...taskKeys.all(workspaceId), "inbox", "reviews"] });
           // A message sent while the run worked goes out now.
           const queued = change.chatId ? messageQueue(workspaceId).get(change.chatId) : undefined;
           if (change.chatId && queued && currentPerson) {

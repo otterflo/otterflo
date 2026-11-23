@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 // The registry the API builds the agents list from, and how an MCP client becomes an agent.
-import { AGENTS, agentForClient } from "../../../../../../packages/agent-registry/index.js";
-import type { AgentEntry, AgentModel } from "@/lib/agents";
+import { AGENTS, agentForClient, findAgent } from "../../../../../../packages/agent-registry/index.js";
+import { BUILT_IN_AGENT_ID, type AgentEntry, type AgentModel } from "@/lib/agents";
 import {
   assignInput,
   ASSISTANTS_SHOWN,
@@ -111,13 +111,49 @@ describe("the picker's agents", () => {
     expect(assistants).toHaveLength(AGENTS.filter((entry) => entry.kind === "mcp").length);
     for (const assistant of assistants) {
       expect(assignInput(assistant)).toEqual({ assignee: `agent:${assistant.id}` });
-      // An MCP client acts as the registry agent it is, by its id or a `clients` name, and next_task
-      // hands it the tasks assigned to agent:<that id>.
+      // An MCP client acts as the registry agent it is, by its id, a `clientInfo.name` its product
+      // sends (mcpClientNames) or a prefix of one, and next_task hands it agent:<that id>'s tasks.
       const registry = AGENTS.find((entry) => entry.id === assistant.id)!;
-      for (const client of [registry.id, ...registry.clients]) expect(agentForClient(client)?.id).toBe(assistant.id);
+      for (const client of [registry.id, ...registry.mcpClientNames]) expect(agentForClient(client)?.id, client).toBe(assistant.id);
+      for (const prefix of registry.mcpClientNamePrefixes) expect(agentForClient(`${prefix}otterflo`)?.id, prefix).toBe(assistant.id);
     }
-    const ids = assistants.map((item) => item.id);
-    for (const stale of ["claude-ai", "gemini-app", "meta-muse"]) expect(ids).not.toContain(stale);
+  });
+
+  it("never assigns a client name or a logo name in place of an agent's id", () => {
+    const ids = pickerAgents(FROM_REGISTRY).assistants.map((item) => item.id);
+    // Claude's MCP client says claude-ai; the Gemini app is gemini; meta-muse is Muse's logo.
+    for (const stale of ["claude-ai", "gemini-app", "meta-muse"]) {
+      expect(ids).not.toContain(stale);
+      expect(findAgent(stale)).toBeUndefined();
+    }
+    expect(ids).toEqual(expect.arrayContaining(["claude", "gemini", "muse", "chatgpt", "grok-bot"]));
+  });
+
+  it("assigns and starts only ids the registry lists", () => {
+    const registryIds = new Set(AGENTS.map((entry) => entry.id));
+    // Every agent that runs can start here, so each one's start is checked too.
+    const ctx = context(
+      FROM_REGISTRY.map((entry) => (entry.kind === "mcp" ? entry : { ...entry, available: true, unavailableReason: null })),
+      { maxRunMode: "full_access" },
+    );
+    let assigned = 0;
+    let started = 0;
+    for (const agent of ctx.agents) {
+      const assign = assignInput(agent);
+      if (assign) {
+        assigned++;
+        expect(registryIds.has(assign.assignee.replace(/^agent:/, "")), assign.assignee).toBe(true);
+      }
+      const state = pickerReducer(initialPickerState(ctx), { type: "agent", id: agent.id }, ctx);
+      const start = state.agentId === agent.id ? startRunInput(state, ctx) : null;
+      if (start) {
+        started++;
+        expect(registryIds.has(start.agent), start.agent).toBe(true);
+      }
+    }
+    expect(assigned).toBe(AGENTS.filter((entry) => entry.kind === "mcp").length);
+    expect(started).toBe(AGENTS.filter((entry) => entry.kind !== "mcp").length);
+    expect(registryIds.has(BUILT_IN_AGENT_ID)).toBe(true);
   });
 
   it("starts agents by their registry ids: Gemini CLI and Grok Build included", () => {

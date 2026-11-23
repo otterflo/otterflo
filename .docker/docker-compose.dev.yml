@@ -255,13 +255,14 @@ services:
     # for the runner, and switching CODING_RUNNER would then recreate storage each time.
     image: otterflo-rust-dev:local
     working_dir: /repo
-    # cargo-watch rebuilds and restarts the runner on change. On a stop, the runner itself gets
-    # SIGTERM and time to end its runs; cargo-watch alone would kill it at once.
+    # cargo-watch rebuilds and restarts the runner on change, its agents' versions in
+    # packages/sandbox included (apps/runner/build.rs reads them). On a stop, the runner itself
+    # gets SIGTERM and time to end its runs; cargo-watch alone would kill it at once.
     command:
       - sh
       - -c
       - |
-        cargo watch -w apps/runner -x "run -p otterflo-runner" &
+        cargo watch -w apps/runner -w packages/sandbox/src/opencode/version.ts -w packages/sandbox/src/agents/acp-agents.ts -x "run -p otterflo-runner" &
         watcher=$$!
         stop() {
           pkill -TERM -x otterflo-runner

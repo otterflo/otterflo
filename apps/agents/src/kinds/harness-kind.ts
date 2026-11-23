@@ -220,6 +220,8 @@ export function harnessKind(harness: Harness, options: HarnessKindOptions): Agen
           ...(result.deleted ? { deleted: result.deleted } : {}),
           ...(result.saveError ? { saveError: result.saveError } : {}),
         });
+        // Said after the summary however the run ends: the summary keeps only its first paragraph.
+        segment.noted(result.notes ?? []);
         if (segment.signal.aborted || result.status === 'stopped') return { type: 'stopped' };
         if (result.status === 'failed') return { type: 'failed', error: result.summary || `${ctx.run.agent.name} failed.` };
         return { type: 'finished', summary: result.summary };

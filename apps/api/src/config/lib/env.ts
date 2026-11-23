@@ -71,6 +71,11 @@ export const envSchema = z
      * at most 9, so it stays below the agents' own MCP call timeout (10 minutes).
      */
     MCP_APPROVAL_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(540).default(300),
+    /**
+     * Development only: coding agent ids to treat as verified, comma-separated (`codex`), to try
+     * an agent end to end before the registry marks it verified. Ignored when NODE_ENV is production.
+     */
+    DEV_VERIFIED_AGENTS: list,
     /** smtp://host:port. Unset: emails are written to the log instead. */
     SMTP_URL: z.string().optional(),
     MAIL_FROM: z.string().min(3).default('Otterflo <hello@otterflo.localhost>'),

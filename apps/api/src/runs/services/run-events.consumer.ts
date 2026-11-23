@@ -8,10 +8,13 @@ import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
+import { OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import type { Run } from '../entities/run.entity.js';
+import type { RunRootKind } from '../entities/run-root.entity.js';
 import {
   cleanApproval,
   cleanChangedFiles,
@@ -67,6 +70,9 @@ const HOOK_CONCURRENCY = 4;
 /** How long shutdown waits for hooks that are running. */
 const HOOK_SHUTDOWN_MS = 5_000;
 
+/** A decision's message from an event, when the card has none on record. */
+const cleanReason = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? clipText(value.trim(), 2000) : null);
+
 /** `now()` in a column update. */
 const NOW = Symbol('now');
 type ColumnValue = string | number | boolean | null | object | typeof NOW;
@@ -76,7 +82,12 @@ interface Applied {
   data: Record<string, unknown> | ((run: Run) => Record<string, unknown>);
   changes?: Record<string, ColumnValue>;
   ended?: boolean;
+  /** Runs in the event's transaction once it is stored, with its `seq`. */
+  after?: (seq: number) => Promise<void>;
 }
+
+/** A chat run: its steps record the share roots they use, for its chat's hidden parts. */
+const isChatRun = (run: Run) => run.kind === 'chat' && !!run.chatId;
 
 interface Stored {
   event?: StoredRunEvent;
@@ -178,6 +189,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     private readonly streams: RunStreamsService,
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectEnv() private readonly env: Env,
+    private readonly shareRoots: ShareRootsService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -399,6 +411,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         JSON.stringify(eventData),
         streamId,
       ]);
+      await applied.after?.(updated.lastSeq);
       await client.query('COMMIT');
       const stored: StoredRunEvent = { runId: run.id, seq: updated.lastSeq, type, data: eventData };
       return { event: stored, ended: applied.ended ? this.endedEvent(updated, person) : undefined };
@@ -426,9 +439,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         if (!text?.trim()) return null;
         let messageId: string | null = null;
         if (run.kind === 'chat' && run.chatId) {
+          // `source_roots`: the share roots the run used before this message, for its chat's hidden parts.
           const saved = await client.query<{ id: string }>(
-            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id")
-             VALUES ($1, 'assistant', $2, '[]', $3, $4, $5, $6) RETURNING "id"`,
+            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source_roots")
+             VALUES ($1, 'assistant', $2, '[]', $3, $4, $5, $6,
+               (SELECT COALESCE(array_agg(DISTINCT u."root"), '{}') FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $6))
+             RETURNING "id"`,
             [run.chatId, text, person.name, JSON.stringify({ id: run.agent.id, name: run.agent.name }), run.startedBy, run.id],
           );
           messageId = saved.rows[0]!.id;
@@ -438,7 +454,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       }
       case 'step.started': {
         const step = cleanStepStarted(data);
-        return step ? { data: { ...step } } : null;
+        if (!step) return null;
+        if (!isChatRun(run)) return { data: { ...step } };
+        // Where the step works, from the worker's `input` (never stored): its chat's hidden parts.
+        const roots = await this.rootsFor(run, step.tool, data.input);
+        return { data: { ...step, roots }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, roots) };
       }
       case 'step.finished': {
         const step = cleanStepFinished(data);
@@ -469,7 +489,13 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const row = inserted.rows[0] as Record<string, unknown> | undefined;
         if (!row) return null;
         const changes: Record<string, ColumnValue> = status === 'pending' ? { status: 'waiting_approval' } : {};
-        return { changes, data: { approval: toApprovalDto(rowToApproval(row), run, person.name) } };
+        const dto = toApprovalDto(rowToApproval(row), run, person.name);
+        if (!isChatRun(run)) return { changes, data: { approval: dto } };
+        // A card the MCP server holds, or any card of the built-in agent, is for an Otterflo tool;
+        // a coding agent's own cards are for its sandbox's tools.
+        const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
+        const roots = await this.rootsFor(run, { name: approval.tool, server }, approval.input);
+        return { changes, data: { approval: dto, roots }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, roots) };
       }
       case 'approval.resolved': {
         const approvalId = isUuid(data.approvalId) ? data.approvalId : null;
@@ -485,7 +511,19 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const changes: Record<string, ColumnValue> = run.status === 'waiting_approval' && !open.rowCount ? { status: 'running' } : {};
         const decision = data.decision === 'allow_once' || data.decision === 'always_allow' || data.decision === 'deny' ? data.decision : null;
         const status = expired ? 'expired' : decision === 'deny' ? 'denied' : 'allowed';
-        return { changes, data: { approvalId, status, decision: expired ? null : decision, by: expired ? null : cleanPerson(data.by) } };
+        // What the person said with the decision (a denial's reason), as the card has it.
+        let message: string | null = null;
+        if (!expired && approvalId) {
+          const said = await client.query<{ message: string | null }>(`SELECT "message" FROM "approvals" WHERE "id" = $1 AND "run_id" = $2`, [
+            approvalId,
+            run.id,
+          ]);
+          message = said.rows[0]?.message ?? cleanReason(data.message);
+        }
+        return {
+          changes,
+          data: { approvalId, status, decision: expired ? null : decision, by: expired ? null : cleanPerson(data.by), message },
+        };
       }
       case 'run.stopped': {
         await this.cancelApprovals(client, run.id);
@@ -521,6 +559,32 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return { changes, data: stored, ended: true };
       }
     }
+  }
+
+  /**
+   * The share roots a chat run's step or approval card uses. When they can't be worked out for a
+   * reason another try won't fix, it counts as every folder the run's person can open.
+   */
+  private async rootsFor(run: Run, tool: { name: string; server: string }, input: unknown): Promise<string[]> {
+    try {
+      return await this.shareRoots.rootsForStep(run, tool, input);
+    } catch (error) {
+      if (isTransientError(error)) throw error;
+      this.logger.warn(`Run ${run.id}: could not tell where ${tool.name} works, so it counts as every folder: ${describe(error)}`);
+      return this.shareRoots.rootsOf(run.workspaceId, run.startedBy);
+    }
+  }
+
+  /** Records the share roots a chat run's step or approval card used (none: nothing recorded). */
+  private async recordRoots(client: pg.Client, runId: string, seq: number, kind: RunRootKind, ref: string, roots: string[]): Promise<void> {
+    if (!roots.length) return;
+    await client.query(`INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots") VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, [
+      runId,
+      seq,
+      kind,
+      ref,
+      roots,
+    ]);
   }
 
   private async cancelApprovals(client: pg.Client, runId: string): Promise<void> {

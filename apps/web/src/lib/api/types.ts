@@ -121,16 +121,27 @@ export interface MessageAttachment {
   nodeId: string;
 }
 
+/** An attachment in a folder the reader can't open (contracts/chat-sharing.md, "Hidden parts"). */
+export interface HiddenAttachment {
+  hidden: true;
+  /** The folder's name; null for an attachment saved before sharing existed. */
+  name: string | null;
+}
+
 export interface Message {
   id: string;
   chatId: string;
   role: MessageRole;
   content: string;
-  attachments: MessageAttachment[];
+  attachments: Array<MessageAttachment | HiddenAttachment>;
   author: MessageAuthor;
   /** The run a person's message started, or the run an agent's message came from. */
   runId?: string | null;
   createdAt: string;
+  /** In a shared chat: an agent's message the reader can't see. `content` is then "". */
+  hidden?: boolean;
+  /** The folders a hidden message drew on, by name. */
+  sources?: string[];
 }
 
 export interface PostMessageInput {

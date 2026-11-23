@@ -10,7 +10,6 @@ import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
-import { RunsService } from '../../runs/services/runs.service.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { TaskToolsFactory } from '../../tasks/services/task-tools.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
@@ -24,10 +23,14 @@ import { offResult, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
 import { WorkspaceFiles } from '../lib/workspace-files.js';
 import { McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { type McpSession, McpSessionsService, SESSION_TTL_SECONDS } from '../services/mcp-sessions.service.js';
+import { RunCallCache } from '../services/run-call-cache.service.js';
 import { RunScopeService } from '../services/run-scope.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
-/** An approval the person already allowed, sent with the call it allows (the built-in agent on resume). */
+/**
+ * An approval the person already allowed, sent with the call it allows: the built-in agent, on
+ * resume. Only runs without a sandbox may send it; a sandbox's is ignored, wherever it comes from.
+ */
 const APPROVAL_HEADER = 'x-otterflo-approval';
 
 /** Whether a request lists or calls tools, so the run's rules are needed (batches might). */
@@ -45,6 +48,19 @@ function calledTool(body: unknown): { id: unknown; name: string } | null {
 }
 
 const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0', error: { code, message }, id: null });
+
+/**
+ * The paths the MCP server answers on. `/mcp` is public. `/internal/mcp` is for the sandbox gateway
+ * (and sandboxes of a worker or runner on the host): public proxies never route `/internal`.
+ */
+export const PUBLIC_MCP_PATH = 'mcp';
+export const INTERNAL_MCP_PATH = 'internal/mcp';
+
+/** Whether a request came in on the internal path, as the router matched it (any letter case). */
+function onInternalPath(req: Request): boolean {
+  const path = String((req.route as { path?: unknown } | undefined)?.path ?? req.path ?? '');
+  return path.replace(/^\/+/, '').toLowerCase().startsWith('internal/');
+}
 
 function isInitialize(body: unknown): body is { method: 'initialize'; params?: { clientInfo?: unknown } } {
   return !!body && typeof body === 'object' && !Array.isArray(body) && (body as { method?: unknown }).method === 'initialize';
@@ -70,10 +86,13 @@ function clientInfoOf(body: { params?: { clientInfo?: unknown } }): McpClientInf
  *
  * Each request gets a fresh stateless transport; the session (key and agent) is kept in Redis
  * under the `Mcp-Session-Id` this endpoint issues on `initialize`.
+ *
+ * The same server answers on `/internal/mcp` for the sandbox gateway. Run tokens of sandboxed runs
+ * work only there; on the public `/mcp` they get 403.
  */
 @ApiExcludeController()
 @Public()
-@Controller('mcp')
+@Controller([PUBLIC_MCP_PATH, INTERNAL_MCP_PATH])
 export class McpController {
   constructor(
     private readonly apiKeys: ApiKeyAuthService,
@@ -82,8 +101,8 @@ export class McpController {
     private readonly storageAccess: StorageAccessService,
     private readonly storage: StoragePublicClient,
     private readonly taskTools: TaskToolsFactory,
-    private readonly runs: RunsService,
     private readonly scopes: RunScopeService,
+    private readonly runCache: RunCallCache,
     private readonly approvals: McpApprovalsService,
     private readonly activity: MemberActivityService,
     private readonly keyUsage: ApiKeyUsageService,
@@ -92,6 +111,7 @@ export class McpController {
   @Post()
   async post(@Req() req: Request, @Res() res: Response): Promise<void> {
     const actor = await this.authenticate(res, req);
+    refuseSandboxOnPublicPath(req, actor);
     const key = actor.apiKey!;
     const body: unknown = req.body;
     const ttl = sessionTtl(actor);
@@ -116,9 +136,11 @@ export class McpController {
     // A run token names its agent; an API key's agent is the MCP client.
     const agent = actor.run?.agent ?? agentFromClientInfo(session?.client);
     await this.noteUse(actor, agent);
-    // A run token's run, read once per request, as it is now.
-    const run = actor.run ? once(() => this.scopes.activeRun(actor.run!.id)) : null;
-    const team = once(async () => (run ? this.scopes.teamOf(await run()) : null));
+    // A run token's run, as authenticate read it for this request; its team, rules and storage
+    // access are kept for a few seconds (RunCallCache).
+    const runContext = actor.run;
+    const run = runContext ? once(async () => runContext.record ?? (await this.scopes.activeRun(runContext.id))) : null;
+    const team = once(async () => (run ? this.runCache.teamOf(await run()) : null));
     const hangUp = new AbortController();
     const gate = run && usesTools(body) ? await this.gateFor(await run(), req, hangUp.signal) : undefined;
     // An Off tool isn't listed; a call to one anyway gets a plain answer.
@@ -128,7 +150,7 @@ export class McpController {
       return;
     }
     const server = createMcpServer(
-      () => this.files(actor, agent, team),
+      () => this.files(actor, agent, team, run),
       () => this.tasks(actor, agent, team),
       gate,
     );
@@ -145,10 +167,12 @@ export class McpController {
 
   /** The rules of a run token's run, as they are now, for every tool call in this request. */
   private async gateFor(run: Run, req: Request, signal: AbortSignal): Promise<ToolGate> {
-    const grant = req.header(APPROVAL_HEADER)?.trim() || null;
+    // Grants are for the built-in agent in the worker. A coding agent's sandbox could reach this
+    // endpoint without the gateway, which drops the header, so its header counts for nothing.
+    const grant = run.sandbox ? null : req.header(APPROVAL_HEADER)?.trim() || null;
     return new RunToolGate({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name },
-      rules: await this.runs.rulesFor(run),
+      rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
       grant,
       signal,
@@ -166,6 +190,7 @@ export class McpController {
   @Delete()
   async remove(@Req() req: Request, @Res() res: Response): Promise<void> {
     const actor = await this.authenticate(res, req);
+    refuseSandboxOnPublicPath(req, actor);
     const sessionId = req.header(SESSION_HEADER);
     const session = sessionId ? await this.sessions.get(sessionId, actor.apiKey!.id, sessionTtl(actor)) : null;
     if (!session) {
@@ -189,7 +214,10 @@ export class McpController {
     ]);
   }
 
-  /** The key's owner, still a member of the key's workspace. */
+  /**
+   * The key's owner, still a member of the key's workspace. A run token's person comes with their
+   * membership, read with the run in the same request (RunTokensService); a key's is read here.
+   */
   private async authenticate(res: Response, req: Request): Promise<Actor> {
     const key = mcpCredentialFromHeaders(req.headers);
     if (!key) {
@@ -212,12 +240,20 @@ export class McpController {
   }
 
   /**
-   * The workspace's files as the key's owner and this agent, with a fresh storage token. A task
-   * run's token reaches its team's folder only.
+   * The workspace's files as the key's owner and this agent, with a fresh storage token (a run's
+   * is kept for a few seconds). A task run's token reaches its team's folder only.
    */
-  private async files(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>): Promise<WorkspaceFiles> {
+  private async files(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    run: (() => Promise<Run>) | null,
+  ): Promise<WorkspaceFiles> {
     const scope = await team();
-    const access = await this.storageAccess.issue(actor, actor.apiKey!.workspaceId, agent, scope ? { onlyRoots: [scope.rootId] } : {});
+    const onlyRoots = scope ? [scope.rootId] : undefined;
+    const access = run
+      ? await this.runCache.storageFor(await run(), actor, agent, onlyRoots)
+      : await this.storageAccess.issue(actor, actor.apiKey!.workspaceId, agent, onlyRoots ? { onlyRoots } : {});
     if (scope && !Object.keys(access.roots).length) {
       throw new ToolError(`${displayName(actor)} can no longer reach the ${scope.name} folder, so this run can't either.`);
     }
@@ -229,6 +265,19 @@ export class McpController {
     const workspaceId = actor.apiKey!.workspaceId;
     const tools = this.taskTools.for(actor, agent, workspaceId);
     return actor.run ? teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId)) : tools;
+  }
+}
+
+/**
+ * A coding agent's sandbox reaches the MCP server only through the sandbox gateway, on the
+ * internal path. Its run token on the public `/mcp` (a sandbox with the internet, say) gets 403.
+ */
+function refuseSandboxOnPublicPath(req: Request, actor: Actor): void {
+  if (actor.run?.record?.sandbox && !onInternalPath(req)) {
+    throw forbidden(
+      'This run works in a sandbox, so it reaches the MCP server through the sandbox gateway only, not the public /mcp. ' +
+        'Set SANDBOX_MCP_URL to the gateway (or to the API\'s /internal/mcp for a worker or runner on the host).',
+    );
   }
 }
 

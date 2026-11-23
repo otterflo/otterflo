@@ -24,15 +24,16 @@ Status: server mode runs coding agents (OpenCode and Claude Code, over ACP) when
 
 **In Docker:** `make up CODING_RUNNER=rust`. The `runner` service (compose profile `runner`) uses the storage service's Rust image, has the Docker socket (no other Rust service does), and cargo-watch rebuilds it when `apps/runner` changes. `make logs` shows its log. A rebuild ends the runs in progress, and the new process fails them with a clear message. A stop (`make up`, `make down`) lets it end them first, saving the files they changed.
 
-**On the host** (not tried yet): `make infra`, the API on the host (port 4302), the agent worker with `CODING_RUNNER=rust`, then `cargo run -p otterflo-runner` with the variables below. Debug builds also read `.env` in this folder; variables already set win. Leave `SANDBOX_NETWORK` unset: sandboxes then use the egress network and reach this machine as `host.docker.internal` (add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` on Linux), so set `MODEL_PROXY_HOST=0.0.0.0`, `MODEL_PROXY_URL=http://host.docker.internal:4310` and `SANDBOX_MCP_URL=http://host.docker.internal:4302/mcp`.
+**On the host** (not tried yet): `make infra`, the API on the host (port 4302), the agent worker with `CODING_RUNNER=rust`, then `cargo run -p otterflo-runner` with the variables below. Debug builds also read `.env` in this folder; variables already set win. Leave `SANDBOX_NETWORK` unset: sandboxes then use the egress network and reach this machine as `host.docker.internal` (add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` on Linux), so set `MODEL_PROXY_HOST=0.0.0.0`, `MODEL_PROXY_URL=http://host.docker.internal:4310` and `SANDBOX_MCP_URL=http://host.docker.internal:4302/internal/mcp` (the MCP server's path for sandboxes: the API refuses a sandboxed run's token on its public `/mcp`).
 
 ## What a run gets
 
 - **One claim.** The runner reads `otterflo:runs` with its own consumer group, `runner`, and claims each coding run once. It writes `otterflo:run-events` and follows `otterflo:run-control` (stops, approval answers, holds) in the worker's format.
 - **A sandbox with a network of its own** (`SANDBOX_NETWORK=per-run`): an internal network with a /28 from `SANDBOX_SUBNETS`, where the sandbox reaches only `mcp.otterflo.internal` (the MCP gateway) and `models.otterflo.internal` (this runner's model proxy). Runs whose `webfetch` rule is Allowed also get the egress network when `SANDBOX_EGRESS=true`. Both go with the run.
+- **A disk of a fixed size.** The image's files are read only. The sandbox writes only to tmpfs volumes of its own, which count toward its memory and go with it: the workdir (1 GiB), the agent's home (512 MiB), `/tmp` (512 MiB), `/var/tmp` (256 MiB), `/run/lock`, and the folders where the runner puts the agents' settings (`/etc/otterflo/run`, `/etc/claude-code`).
 - **A model proxy** with a token per run. It forwards only the model API routes, and only known request fields, client tools and a few `anthropic-beta` values (prompt caching, context windows, context management). It refuses MCP connectors, code execution and other provider-side tools, and lets web search and fetch through only when the run's `webfetch` rule is Allowed (searches are counted). It counts tokens in streams and plain answers, prices them with the worker's table, and holds back calls that could go past the spending limit: at most 4 calls at once per run, each with its worst case reserved. Claude Code runs with its tool search and experimental betas off, so its calls fit. The server's development keys serve only runs that no provider of the workspace serves and that have no address of their own; a saved key the server can't read fails the run.
 - **Approvals** with the worker's ids, events and expiry (the context's `approvalTimeoutSeconds`, default 300), and the same limits: a message to carry on with, and a stop after two expired ones.
-- **Its files saved back** as new versions, with conflicts reported instead of overwritten.
+- **Its files saved back** as new versions, with conflicts reported instead of overwritten. First the agent's processes are stopped, so nothing changes files while they are read. A file that can't be read or saved is reported with the reason and the rest are saved, up to 10,000 files and 500 MiB, changed files first. A file renamed only in case is renamed in the workspace too. The summary says what was not saved, after the agent's own words. When storage stays out of reach, the sandbox is kept for an hour so the files can be recovered; restarts leave it alone until then.
 
 On start the runner ends the runs it still has on record with a clear `run.failed` and removes every sandbox and network it left behind. A runner whose heartbeat stops has its runs ended by another runner. Picking a run back up after a restart isn't possible yet: an ACP agent's connection ends with the process that held it.
 
@@ -55,7 +56,7 @@ On start the runner ends the runs it still has on record with a clear `run.faile
 | `SANDBOX_SUBNETS` | no (`10.213.0.0/16`) | Where the run networks' /28 subnets come from |
 | `SANDBOX_EGRESS` | no (false) | true lets runs whose `webfetch` rule is Allowed reach the internet |
 | `SANDBOX_EGRESS_NETWORK` | no (`otterflo-sandbox-egress`) | The bridge for egress, created when missing with traffic between sandboxes off |
-| `SANDBOX_MCP_URL` | with `per-run` | The MCP endpoint as sandboxes reach it. Default: the context's |
+| `SANDBOX_MCP_URL` | with `per-run` | The MCP endpoint as sandboxes reach it: the gateway (`http://mcp.otterflo.internal/mcp`, which forwards to the API's `/internal/mcp`), or the API's `/internal/mcp` on the host. Default: the context's, which is the public `/mcp` and refuses sandboxed runs, so set it |
 | `SANDBOX_EXTRA_HOSTS` | no | Extra `/etc/hosts` entries for sandboxes, comma-separated, such as `host.docker.internal:host-gateway` |
 | `SANDBOX_IMAGES` | no | Images by agent over the defaults: `opencode=otterflo-sandbox:opencode-2.3.2,claude-code=…` |
 | `MODEL_PROXY_HOST` | no (`127.0.0.1`) | Where the model proxy listens. `0.0.0.0` in a container |
@@ -64,7 +65,7 @@ On start the runner ends the runs it still has on record with a clear `run.faile
 | `MODEL_PROXY_ANTHROPIC_URL` | no (`https://api.anthropic.com`) | Where Anthropic calls go. The smoke test points it at a scripted model |
 | `RUST_LOG` | no (`info,otterflo_runner=debug`) | Log filter |
 
-The sandbox images are the worker's: `make sandbox-image` (OpenCode) and `make sandbox-image-claude-code`. The runner offers an agent once its image is on the machine.
+The sandbox images are the worker's: `make sandbox-image` (OpenCode) and `make sandbox-image-claude-code`. The runner offers an agent once its image is on the machine. It reads their versions from packages/sandbox when it is built (`build.rs`), so a version bump there is picked up on the next build.
 
 ## Tests
 
@@ -78,7 +79,7 @@ runs the unit tests, with fakes for Docker, the API, storage and the models. The
 OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker
 ```
 
-checks real sandboxes: a run's network reaches the gateway by name and nothing else, leftovers are removed with their networks, and files and listings come through byte for byte (busybox:1.37.0, plus the OpenCode image for the listing test).
+checks real sandboxes: a run's network reaches the gateway by name and nothing else, leftovers are removed with their networks, files and listings come through byte for byte, every writable folder stops at its size while the image stays read only, the agent's processes stop before save-back, and OpenCode and Claude Code start that way (busybox:1.37.0, plus the sandbox images, each test skipped without its image).
 
 End to end, against scripted models:
 

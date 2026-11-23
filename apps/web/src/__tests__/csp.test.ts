@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentSecurityPolicy, withContentSecurityPolicy } from "../csp";
+import { contentSecurityPolicy, productionUrls, withContentSecurityPolicy } from "../csp";
 
 const policy = contentSecurityPolicy({
   apiUrl: "https://api.otterflo.example/",
@@ -80,5 +80,22 @@ describe("withContentSecurityPolicy", () => {
   it("refuses a page it can't place the policy in", () => {
     expect(() => withContentSecurityPolicy("<html><head></head></html>", policy)).toThrow(/charset/);
     expect(() => withContentSecurityPolicy('<script src="/x.js"></script><meta charset="UTF-8">', policy)).toThrow(/script/);
+  });
+});
+
+describe("productionUrls", () => {
+  it("stops a production build without the API and storage URLs, and says what to set", () => {
+    expect(() => productionUrls({})).toThrow(/VITE_API_URL .*and VITE_STORAGE_URL/);
+    expect(() => productionUrls({ VITE_API_URL: "https://api.otterflo.example", VITE_STORAGE_URL: "  " })).toThrow(
+      /needs VITE_STORAGE_URL \(the storage service's public URL/,
+    );
+    expect(() => productionUrls({ VITE_STORAGE_URL: "https://storage.otterflo.example" })).toThrow(/needs VITE_API_URL/);
+  });
+
+  it("passes the URLs on when both are set", () => {
+    expect(productionUrls({ VITE_API_URL: " https://api.otterflo.example ", VITE_STORAGE_URL: "https://storage.otterflo.example" })).toEqual({
+      apiUrl: "https://api.otterflo.example",
+      storageUrl: "https://storage.otterflo.example",
+    });
   });
 });

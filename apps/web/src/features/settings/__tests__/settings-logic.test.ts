@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { connectCommands, KEY_PLACEHOLDER, keyPreview } from "../connect-commands";
 import { dayLabel, expiresLabel, lastSeenLabel, peopleLabel } from "../format";
-import { canManageWorkspace, memberControls } from "../permissions";
+import { canManageWorkspace, memberControls, roleChangeAsksFirst } from "../permissions";
 import { normalizeTeamKey, suggestTeamKey, teamKeyProblem, teamNameProblem } from "../team-form";
 
 // Thursday, November 20, 2026, 15:00 local time.
@@ -136,5 +136,19 @@ describe("the team form", () => {
     expect(suggestTeamKey("Research", ["RES"])).toBe("RESE");
     expect(suggestTeamKey("Marketing", ["mkt"])).toBe("MAR");
     expect(suggestTeamKey("123")).toBe("");
+  });
+});
+
+describe("role changes", () => {
+  it("asks before making someone an owner, since owners can change anyone's role", () => {
+    expect(roleChangeAsksFirst("member", "owner")).toBe(true);
+    expect(roleChangeAsksFirst("admin", "owner")).toBe(true);
+  });
+
+  it("applies every other change at once", () => {
+    expect(roleChangeAsksFirst("member", "admin")).toBe(false);
+    expect(roleChangeAsksFirst("admin", "member")).toBe(false);
+    expect(roleChangeAsksFirst("owner", "admin")).toBe(false);
+    expect(roleChangeAsksFirst("owner", "owner")).toBe(false);
   });
 });

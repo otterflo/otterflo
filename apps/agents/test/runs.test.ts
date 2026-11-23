@@ -158,7 +158,13 @@ describe('agent worker runs (mock models)', () => {
 
     expect(await types(runId)).toEqual(['run.started', 'step.started', 'step.finished', 'message.completed', 'run.finished']);
     const all = await events(runId);
-    expect(all.find((e) => e.type === 'step.started')!.data).toEqual({ stepId: 'call-read-1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read plan.md' });
+    // `input` says where the call works, for the API's hidden parts (contracts/chat-sharing.md).
+    expect(all.find((e) => e.type === 'step.started')!.data).toEqual({
+      stepId: 'call-read-1',
+      tool: { name: 'read_file', server: 'otterflo' },
+      title: 'Read plan.md',
+      input: { path: '/General/plan.md' },
+    });
     expect(all.find((e) => e.type === 'step.finished')!.data).toEqual({ stepId: 'call-read-1', status: 'ok', summary: 'Version 3' });
     expect(finished.data).toMatchObject({ status: 'finished', changedFiles: [], usage: { inputTokens: 2000, outputTokens: 240 } });
     // The tool ran on the MCP server with the run's token.
@@ -314,13 +320,14 @@ describe('agent worker runs (mock models)', () => {
     expect(model.doStreamCalls).toHaveLength(0);
   });
 
-  /** Waits until the worker group has read and acknowledged `id` on `stream`. */
+  /** Waits until the worker group has read and acknowledged the entry `id` on `stream`. */
   const acked = async (stream: string, id: string) => {
     const deadline = Date.now() + 20_000;
     for (;;) {
       const groups = (await redis.xinfo('GROUPS', stream)) as string[][];
       const group = groups.map((fields) => Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [fields[i * 2], fields[i * 2 + 1]]))).find((g) => g.name === 'agents');
-      if (group && group['last-delivered-id'] >= id && Number(group.pending) === 0) return;
+      const pending = (await redis.xpending(stream, 'agents', id, id, 1)) as unknown[];
+      if (group && group['last-delivered-id'] >= id && pending.length === 0) return;
       if (Date.now() > deadline) throw new Error(`The worker did not read ${id} on ${stream}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
@@ -345,6 +352,33 @@ describe('agent worker runs (mock models)', () => {
     expect(await types(runId)).toEqual(['run.started', 'step.started', 'approval.requested', 'run.finished']);
     const { rows } = await db.query(`SELECT status FROM agents.otterflo_run_state WHERE run_id = $1`, [runId]);
     expect(rows[0]).toEqual({ status: 'ended' });
+  });
+
+  it('ends a run whose stop came while its resume read the context, without running the approved tool', async () => {
+    // Two workers: while one reads the resume's context, the other takes the stop. Neither has the
+    // run's segment yet, and the run isn't waiting any more, so the stop used to be lost.
+    await startWorker();
+    await startWorker({ env: { ...env(), consumer: 'agents-test-b' } });
+    const model = scriptedModel([toolTurn('call-w', 'write_file', { path: '/General/stop.md', content: 'x' }), textTurn('Saved.')]);
+    const runId = await queueRun(model);
+    const { data } = await waitFor(runId, 'approval.requested');
+    // The API is slow to answer the resume's context read; Allow and then Stop come meanwhile.
+    let release: () => void = () => {};
+    api.holds.set(runId, new Promise<void>((resolve) => (release = resolve)));
+    await resume(runId, data.approval.id, 'allow_once');
+    const deadline = Date.now() + 20_000;
+    while (api.requests.filter((id) => id === runId).length < 2) {
+      if (Date.now() > deadline) throw new Error('The worker did not read the context again');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const id = (await stop(runId)) as string;
+    await acked('otterflo:run-control', id);
+    release();
+    const ended = await waitFor(runId, 'run.finished');
+    expect(ended.data).toMatchObject({ status: 'stopped', summary: 'Stopped before it finished.' });
+    expect(mcp.calls.some((call) => call.tool === 'write_file' && call.args.path === '/General/stop.md')).toBe(false);
+    // Its snapshot went with it.
+    expect((await db.query(`SELECT 1 FROM agents.mastra_workflow_snapshot WHERE run_id = $1`, [runId])).rowCount).toBe(0);
   });
 
   it('reports its usage and changed files when a run can not resume', async () => {

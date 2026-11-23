@@ -16,6 +16,20 @@ const DELTA_MAX_CHARS: usize = 2_000;
 /// Longer text goes out in several deltas, well within the API's limit for one.
 const DELTA_PIECE_UNITS: usize = 16 * 1024;
 const MAX_STREAM_LENGTH: usize = 100_000;
+/// Waits between tries of a run's last event while it can't be written (Redis restarting).
+const FINAL_RETRY_DELAYS: [Duration; 5] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+
+/// Makes an event's data safe for the API's database and fits it to the API's limits.
+pub fn prepare(kind: &str, data: &mut Value) {
+    clean_value(data);
+    fit_event(kind, data);
+}
 
 /// Where events go. Tests collect them instead.
 #[async_trait]
@@ -97,6 +111,8 @@ struct Pending {
 
 /// One run's events, in order.
 pub struct EventSink {
+    writer: Arc<dyn EventWriter>,
+    run_id: String,
     queue: mpsc::UnboundedSender<Item>,
     pending: Mutex<Pending>,
     failure: Arc<Mutex<Option<String>>>,
@@ -108,13 +124,13 @@ impl EventSink {
         let (queue, mut items) = mpsc::unbounded_channel::<Item>();
         let failure = Arc::new(Mutex::new(None));
         let failed = failure.clone();
+        let (sink_writer, sink_run_id) = (writer.clone(), run_id.to_string());
         let run_id = run_id.to_string();
         tokio::spawn(async move {
             while let Some(item) = items.recv().await {
                 match item {
                     Item::Event(kind, mut data) => {
-                        clean_value(&mut data);
-                        fit_event(&kind, &mut data);
+                        prepare(&kind, &mut data);
                         if let Err(error) = writer.write(&run_id, &kind, &data).await {
                             tracing::warn!("Run {run_id}: could not write {kind}: {error}");
                             failed
@@ -130,6 +146,8 @@ impl EventSink {
             }
         });
         Arc::new_cyclic(|me| EventSink {
+            writer: sink_writer,
+            run_id: sink_run_id,
             queue,
             pending: Mutex::new(Pending {
                 text: String::new(),
@@ -182,6 +200,27 @@ impl EventSink {
         }
     }
 
+    /// Writes a run's last event after everything before it, trying again while it can't be
+    /// written: the run ends only when this event is stored. Err: it still could not be.
+    pub async fn send_final(&self, kind: &str, mut data: Value) -> Result<(), String> {
+        // The events before it go first; their own failures were logged as they happened.
+        let _ = self.flush().await;
+        prepare(kind, &mut data);
+        let mut tries = FINAL_RETRY_DELAYS.iter();
+        loop {
+            match self.writer.write(&self.run_id, kind, &data).await {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    tracing::warn!("Run {}: could not write {kind}: {error}", self.run_id);
+                    match tries.next() {
+                        Some(delay) => tokio::time::sleep(*delay).await,
+                        None => return Err(error.to_string()),
+                    }
+                }
+            }
+        }
+    }
+
     fn flush_text(&self) {
         let text = std::mem::take(&mut self.pending.lock().unwrap().text);
         self.enqueue_text(&text);
@@ -199,8 +238,67 @@ impl EventSink {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Fails the first writes of each kind it is told to, as Redis does while it restarts.
+    #[derive(Default)]
+    pub(crate) struct Flaky {
+        pub failing: Mutex<std::collections::HashMap<String, usize>>,
+        pub memory: MemoryEvents,
+    }
+
+    #[async_trait]
+    impl EventWriter for Flaky {
+        async fn write(&self, run_id: &str, kind: &str, data: &Value) -> anyhow::Result<()> {
+            if let Some(left) = self.failing.lock().unwrap().get_mut(kind)
+                && *left > 0
+            {
+                *left -= 1;
+                anyhow::bail!("Connection refused (Redis is restarting)");
+            }
+            self.memory.write(run_id, kind, data).await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn writes_the_last_event_again_until_it_is_stored() {
+        let writer = Arc::new(Flaky::default());
+        writer
+            .failing
+            .lock()
+            .unwrap()
+            .insert("run.finished".into(), 4);
+        let sink = EventSink::new(writer.clone(), "run-1");
+        sink.send("step.started", json!({ "stepId": "s1" }));
+        let written = sink
+            .send_final(
+                "run.finished",
+                json!({ "status": "finished", "summary": "Done." }),
+            )
+            .await;
+        assert_eq!(written, Ok(()));
+        let kinds: Vec<String> = writer
+            .memory
+            .of("run-1")
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect();
+        assert_eq!(kinds, ["step.started", "run.finished"]);
+        // Past every try it says so, and the caller keeps the event to send later.
+        writer
+            .failing
+            .lock()
+            .unwrap()
+            .insert("run.failed".into(), 100);
+        let sink = EventSink::new(writer.clone(), "run-2");
+        assert!(
+            sink.send_final("run.failed", json!({ "error": "x" }))
+                .await
+                .is_err()
+        );
+        assert!(writer.memory.of("run-2").is_empty());
+    }
 
     #[tokio::test]
     async fn joins_text_and_keeps_the_order() {

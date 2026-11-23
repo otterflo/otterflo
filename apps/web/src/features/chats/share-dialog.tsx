@@ -20,7 +20,8 @@ import { queryKeys } from "@/lib/api/queries";
  * Share a chat (W07; contracts/chat-sharing.md). People from the workspace as chips, what they
  * may do (reply or view), and, before sharing, what will stay hidden from each: the folders the
  * chat used that they can't open. Hiding happens whenever they read, so there's nothing to choose.
- * The creator manages who's in; a member can leave. Share stays off until the API serves it.
+ * The creator manages who's in; a member can leave. On a server without sharing (404) Share stays
+ * off and says so.
  */
 
 const ACCESS: Record<ChatAccess, string> = { reply: "Can reply", view: "Can view" };
@@ -163,7 +164,9 @@ function ShareForm({
         picked.map((person) => ({ userId: person.userId, access })),
       );
       queryClient.setQueryData(chatKeys.chatMembers(chatId), updated);
+      // The chat's `memberCount`, in the list and on its own.
       void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
       toast.success(`Shared with ${picked.map((person) => firstName(person.name)).join(" and ")}`);
       close();
     } catch (error) {
@@ -365,6 +368,8 @@ function MemberList({
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: chatKeys.chatMembers(chatId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
+    // After leaving, the chat answers 403 and shows whom to ask.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
   };
   const change = async (member: ChatMember, access: ChatAccess) => {
     try {

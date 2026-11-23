@@ -1,8 +1,9 @@
-import { createRoute, type AnyRoute } from "@tanstack/react-router";
+import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
 import { InboxIcon } from "@otterflo/ui/lib/icons";
 import { useRunsActivitySync } from "@/features/chats/use-runs";
 import { defineActivity } from "@/shell/activity";
-import { InboxPage, InboxSidePanel, validateInboxSearch } from "./inbox-page";
+import { validateInboxSearch } from "./search";
+import { InboxSidePanel } from "./side-panel";
 import { useInboxItems } from "./use-inbox";
 
 /**
@@ -23,7 +24,13 @@ export const inboxActivity = defineActivity({
   path: "/inbox",
   useBadge: useInboxBadge,
   sidePanel: InboxSidePanel,
+  // The page loads when it's first opened; the badge and the side panel need only ./use-inbox.
   routes: (parent: AnyRoute) => [
-    createRoute({ getParentRoute: () => parent, path: "/inbox", validateSearch: validateInboxSearch, component: InboxPage }),
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/inbox",
+      validateSearch: validateInboxSearch,
+      component: lazyRouteComponent(() => import("./inbox-page"), "InboxPage"),
+    }),
   ],
 });

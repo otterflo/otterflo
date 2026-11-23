@@ -36,18 +36,33 @@ const DELETION_WAIT: Duration = Duration::from_secs(5);
 /// Key of the advisory lock held while sweeping ("sweepchk" in ASCII).
 const SWEEP_LOCK: i64 = 0x7377_6565_7063_686b;
 
-/// Stores a chunk's bytes unless the workspace has the chunk. `true` if this call stored it.
+/// Stores a chunk's bytes. Returns whether this call added the chunk to the workspace.
+///
+/// A chunk no version uses yet starts its [`GRACE`] again: uploading it again counts as a new
+/// upload, so a sweep can't take it from under the upload. A chunk the workspace already has
+/// keeps its object, unless `rewrite`: then the object is written again (content-addressed, so
+/// with the same bytes) and the same statements run as for a new chunk, so how long the call
+/// takes doesn't tell whether the chunk was there.
 pub async fn store(
     state: &AppState,
     workspace_id: Uuid,
     hash: &Hash,
     data: Bytes,
+    rewrite: bool,
 ) -> ApiResult<bool> {
     let started = Instant::now();
     loop {
-        let (size, deleting) =
-            db::chunk_status(&mut *state.db.acquire().await?, workspace_id, hash).await?;
-        if size.is_some() {
+        let mut conn = state.db.acquire().await?;
+        let touched = db::touch_chunk(&mut conn, workspace_id, hash).await?;
+        // A statement of its own, so it sees a sweep that committed while the touch waited.
+        let (size, deleting) = db::chunk_status(&mut conn, workspace_id, hash).await?;
+        drop(conn);
+        if touched.is_some() || size.is_some() {
+            if rewrite {
+                let size = data.len() as u64;
+                objects::put_chunk(&state.objects, workspace_id, hash, data).await?;
+                db::insert_chunk(&mut *state.db.acquire().await?, workspace_id, hash, size).await?;
+            }
             return Ok(false);
         }
         if !deleting {

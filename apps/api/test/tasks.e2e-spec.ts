@@ -169,6 +169,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         updatedAt: expect.any(String),
         error: null,
         running: null,
+        lastRun: null,
         description: 'Three emails.',
         nodeId: expect.any(String),
         version: 1,
@@ -220,7 +221,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(board[2]).toMatchObject({ assignee: { type: 'agent', id: 'claude-code', name: 'Claude Code' }, labels: ['design'], projectId: project.id });
       expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Priya Shah' });
       expect(Object.keys(board[0]!).sort()).toEqual(
-        ['assignee', 'due', 'error', 'id', 'labels', 'path', 'priority', 'projectId', 'rank', 'running', 'status', 'teamId', 'title', 'updatedAt'].sort(),
+        ['assignee', 'due', 'error', 'id', 'labels', 'lastRun', 'path', 'priority', 'projectId', 'rank', 'running', 'status', 'teamId', 'title', 'updatedAt'].sort(),
       );
 
       // Every team ranks its own columns; across teams, equal ranks fall back to the path.

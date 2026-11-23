@@ -7,7 +7,6 @@ import type {
   ModelProvider,
   ModelProviderKind,
   ModelRef,
-  RegistryAgent,
   RunBudget,
   RunMode,
   ToolInfo,
@@ -51,6 +50,24 @@ export function modelName(id: string): string {
       .join(" ");
   }
   return id;
+}
+
+/**
+ * Each provider's small model: where a run's small, quick calls go when the workspace sets no fast
+ * model (contracts/agent-runs.md, "Fast model").
+ */
+export const SMALL_MODELS: Readonly<Record<string, string>> = {
+  anthropic: "claude-haiku-5-5",
+  openai: "gpt-6-luna",
+  google: "gemini-3.8-flash",
+  mistral: "mistral-small-2603",
+};
+
+/** The fast model runs get with none set: the default model's provider's small model, else the default model. */
+export function automaticFastModel(defaultModel: ModelRef | null | undefined): ModelRef | null {
+  if (!defaultModel) return null;
+  const small = SMALL_MODELS[defaultModel.provider];
+  return small ? { provider: defaultModel.provider, id: small } : defaultModel;
 }
 
 export interface ModelOption {
@@ -170,10 +187,22 @@ export const RULE_OPTIONS: readonly { value: ToolRuleValue; label: string }[] = 
   { value: "off", label: "Off" },
 ];
 
+/** The rules a tool takes: the API's `takes`, or all three from an older server. */
+export function ruleTakes(tool: ToolInfo): readonly ToolRuleValue[] {
+  return tool.takes?.length ? tool.takes : RULE_OPTIONS.map((option) => option.value);
+}
+
+/** A rule as a tool that doesn't take it runs it: Off (a `*` of Ask, or an Ask stored before it was refused). */
+function settle(tool: ToolInfo, rule: ToolRuleValue): ToolRuleValue {
+  const takes = ruleTakes(tool);
+  if (takes.includes(rule)) return rule;
+  return takes.includes("off") ? "off" : (tool.default ?? takes[0] ?? rule);
+}
+
 /**
- * The workspace's rule for a tool, as the API decides it (contracts/agent-runs.md, "Rule keys"):
- * its own rule, else the one it follows, else the `*` rule, else read-only tools are allowed and
- * every other tool asks. `own` says whether the tool has a rule of its own.
+ * The workspace's rule for a tool, as runs get it (contracts/agent-runs.md, "Rule keys"): its own
+ * rule, else the one it follows, else the `*` rule, else its `default`; always one it takes, so a
+ * `*` of Ask is Off for Fetch web pages. `own` says whether the tool has a rule of its own.
  */
 export function workspaceRule(
   tool: ToolInfo,
@@ -182,14 +211,99 @@ export function workspaceRule(
 ): { rule: ToolRuleValue; own: boolean } {
   const byTool = new Map(rules.filter((rule) => !rule.personal).map((rule) => [rule.tool, rule.rule]));
   const own = byTool.get(tool.tool);
-  if (own) return { rule: own, own: true };
+  if (own) return { rule: settle(tool, own), own: true };
   if (tool.follows) {
     const followed = tools.find((item) => item.tool === tool.follows);
-    if (followed && followed.tool !== tool.tool) return { rule: workspaceRule(followed, rules, []).rule, own: false };
+    if (followed && followed.tool !== tool.tool) return { rule: settle(tool, workspaceRule(followed, rules, []).rule), own: false };
   }
   const all = byTool.get("*");
-  if (all) return { rule: all, own: false };
-  return { rule: tool.readOnly ? "allowed" : "ask", own: false };
+  if (all) return { rule: settle(tool, all), own: false };
+  // An older server sends no default: read-only tools ran, every other tool asked.
+  return { rule: settle(tool, tool.default ?? (tool.readOnly ? "allowed" : "ask")), own: false };
+}
+
+export type RuleOption = { value: ToolRuleValue; label: string };
+
+/** The choices to offer for a tool: the rules it `takes`, in the page's order. */
+export function ruleOptionsFor(tool: ToolInfo): readonly RuleOption[] {
+  const takes = ruleTakes(tool);
+  return RULE_OPTIONS.filter((option) => takes.includes(option.value));
+}
+
+export interface ToolGroupTool {
+  tool: ToolInfo;
+  rule: ToolRuleValue;
+  /** It has a rule of its own, not its followed tool's, the `*` rule or the default. */
+  own: boolean;
+  options: readonly RuleOption[];
+}
+
+/** A section of Agent rules (W23): the tools it covers and their rule, together. */
+export interface ToolGroup {
+  id: string;
+  title: string;
+  tools: ToolGroupTool[];
+  /** The rule all its tools have, or "mixed" when they differ. */
+  rule: ToolRuleValue | "mixed";
+  /** The rules every tool in it takes. */
+  options: readonly RuleOption[];
+  /** Every tool in it runs in the sandbox. */
+  sandbox: boolean;
+}
+
+/**
+ * The API's tools as Agent rules' sections, in the API's order and with its titles. A tool
+ * without a group (an older server) is a section of its own.
+ */
+export function toolGroups(tools: readonly ToolInfo[], rules: readonly ToolRule[]): ToolGroup[] {
+  const groups = new Map<string, ToolGroup>();
+  for (const tool of tools) {
+    const id = tool.group?.id ?? `tool:${tool.tool}`;
+    let group = groups.get(id);
+    if (!group) {
+      group = { id, title: tool.group?.title ?? tool.title, tools: [], rule: "allowed", options: RULE_OPTIONS, sandbox: true };
+      groups.set(id, group);
+    }
+    const { rule, own } = workspaceRule(tool, rules, tools);
+    group.tools.push({ tool, rule, own, options: ruleOptionsFor(tool) });
+  }
+  return [...groups.values()].map((group) => {
+    const rules = new Set(group.tools.map((item) => item.rule));
+    return {
+      ...group,
+      rule: rules.size === 1 ? group.tools[0]!.rule : "mixed",
+      options: RULE_OPTIONS.filter((option) => group.tools.every((item) => item.options.some((choice) => choice.value === option.value))),
+      sandbox: group.tools.every((item) => item.tool.source === "sandbox"),
+    };
+  });
+}
+
+/**
+ * The requests that give a whole group one rule. Each tool that leads gets the rule when it
+ * doesn't have it yet; a tool following another tool in the group goes back to following it
+ * (its own rule removed), so it keeps doing so.
+ */
+export function groupRuleChanges(group: ToolGroup, rule: ToolRuleValue): { tool: string; rule: ToolRuleValue | null }[] {
+  const inGroup = new Set(group.tools.map((item) => item.tool.tool));
+  const changes: { tool: string; rule: ToolRuleValue | null }[] = [];
+  for (const item of group.tools) {
+    const follows = item.tool.follows && item.tool.follows !== item.tool.tool && inGroup.has(item.tool.follows);
+    if (follows) {
+      if (item.own) changes.push({ tool: item.tool.tool, rule: null });
+    } else if (item.rule !== rule || !item.own) {
+      changes.push({ tool: item.tool.tool, rule });
+    }
+  }
+  return changes;
+}
+
+/** The people who always allow any of these tools for themselves, each once. */
+export function alwaysAllowedByAny(tools: readonly string[], overrides: readonly ToolRuleOverride[]): ToolRuleOverride["user"][] {
+  const people = new Map<string, ToolRuleOverride["user"]>();
+  for (const item of overrides) {
+    if (item.rule === "allowed" && tools.includes(item.tool) && !people.has(item.user.userId)) people.set(item.user.userId, item.user);
+  }
+  return [...people.values()];
 }
 
 /** The people who always allow a tool for themselves, from the owners' and admins' view. */
@@ -239,35 +353,6 @@ export function taskAgentRows(agents: readonly AgentEntry[]): AgentRow[] {
         available,
         enabled: agent.enabled,
         status,
-      };
-    })
-    .sort((a, b) => Number(b.builtIn) - Number(a.builtIn));
-}
-
-/**
- * Before the API lists agents per workspace, the registry in agent-settings says only what this
- * server can run. There is no on/off to show yet, so `enabled` is null.
- */
-export function registryAgentRows(agents: readonly RegistryAgent[]): AgentRow[] {
-  return agents
-    .map((agent): AgentRow => {
-      const unavailable = agent.builtIn
-        ? null
-        : unavailableText({ name: agent.name, kind: "coding", available: agent.enabled, unavailableReason: null });
-      return {
-        id: agent.id,
-        name: agent.builtIn ? "Otterflo agent" : agent.name,
-        // The registry names no logo: never guess one from the id.
-        logo: null,
-        kind: agent.builtIn ? "builtin" : "coding",
-        builtIn: agent.builtIn,
-        available: agent.builtIn ? true : agent.enabled,
-        enabled: null,
-        status: agent.builtIn
-          ? { ready: false, text: "Built in" }
-          : unavailable
-            ? { ready: false, text: unavailable.short, detail: unavailable.full }
-            : { ready: true, text: "Ready on this server" },
       };
     })
     .sort((a, b) => Number(b.builtIn) - Number(a.builtIn));

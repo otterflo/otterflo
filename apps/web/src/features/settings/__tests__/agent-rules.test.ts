@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   alwaysAllowedBy,
+  alwaysAllowedByAny,
+  automaticFastModel,
   budgetLabel,
   budgetOptions,
   modelName,
@@ -9,24 +11,34 @@ import {
   providerErrorField,
   providerKeyState,
   providerLine,
-  registryAgentRows,
+  groupRuleChanges,
+  ruleOptionsFor,
   taskAgentRows,
+  toolGroups,
   workspaceRule,
 } from "../agent-rules";
+// The registry the API builds the agents list from, so fixtures are real agents.
+import { AGENTS } from "../../../../../../packages/agent-registry/index.js";
 import type { AgentEntry } from "@/lib/agents";
 import type { ModelProvider, ToolInfo, ToolRule } from "../api";
 
-function agent(partial: Partial<AgentEntry> & Pick<AgentEntry, "id" | "name" | "kind">): AgentEntry {
+/** A registry agent as the agents list sends it; `state` is this server's and workspace's part. */
+function agent(id: string, state: Partial<Pick<AgentEntry, "available" | "unavailableReason" | "enabled">> = {}): AgentEntry {
+  const known = AGENTS.find((item) => item.id === id);
+  if (!known) throw new Error(`The registry has no agent "${id}"`);
   return {
-    logo: partial.id,
-    builtIn: false,
-    available: true,
+    id: known.id,
+    name: known.name,
+    kind: known.kind,
+    logo: known.logo,
+    builtIn: known.builtIn,
+    available: known.kind !== "mcp",
     unavailableReason: null,
     enabled: true,
-    personalSignIn: false,
+    personalSignIn: known.personalSignIn,
     models: [],
-    modelProviders: [],
-    ...partial,
+    modelProviders: [...known.modelProviders],
+    ...state,
   };
 }
 
@@ -164,22 +176,24 @@ describe("tool rules", () => {
 describe("task agents", () => {
   it("shows the built-in agent first, then each agent's state, and leaves MCP assistants out", () => {
     const agents: AgentEntry[] = [
-      agent({ id: "codex", name: "Codex", kind: "coding", available: false, unavailableReason: "unverified", enabled: false }),
-      agent({ id: "otterflo", name: "Otterflo agent", kind: "builtin", logo: null, builtIn: true }),
-      agent({ id: "claude-code", name: "Claude Code", kind: "coding", personalSignIn: true }),
-      agent({ id: "opencode", name: "OpenCode", kind: "coding" }),
-      agent({ id: "cursor", name: "Cursor", kind: "coding", available: false, unavailableReason: "not_installed", enabled: false }),
-      agent({ id: "kiro", name: "Kiro", kind: "coding", available: false, unavailableReason: "no_sandbox", enabled: false }),
-      agent({ id: "claude", name: "Claude", kind: "mcp", available: false }),
+      agent("codex", { available: false, unavailableReason: "unverified", enabled: false }),
+      agent("otterflo"),
+      agent("claude-code"),
+      agent("opencode"),
+      agent("cursor", { available: false, unavailableReason: "not_installed", enabled: false }),
+      agent("kiro", { available: false, unavailableReason: "no_sandbox", enabled: false }),
+      agent("claude"),
     ];
     const rows = taskAgentRows(agents);
     expect(rows.map((row) => row.id)).toEqual(["otterflo", "codex", "claude-code", "opencode", "cursor", "kiro"]);
     // Agents that can't run say so in the pickers' words, with the whole reason for the tooltip.
+    const ready = (id: string) =>
+      AGENTS.find((item) => item.id === id)!.personalSignIn ? "Ready · uses each person's plan" : "Ready on this server";
     expect(rows.map((row) => row.status.text)).toEqual([
       "Built in",
       "Soon",
-      "Ready · uses each person's plan",
-      "Ready on this server",
+      ready("claude-code"),
+      ready("opencode"),
       "Not set up",
       "Not set up",
     ]);
@@ -188,28 +202,118 @@ describe("task agents", () => {
   });
 
   it("draws each agent from the list's logo name, never from its id", () => {
-    const rows = taskAgentRows([
-      agent({ id: "grok", name: "Grok Build", kind: "coding", logo: "grok-bot" }),
-      agent({ id: "muse", name: "Muse", kind: "coding", logo: "meta-muse" }),
-      agent({ id: "otterflo", name: "Otterflo agent", kind: "builtin", logo: null, builtIn: true }),
+    // Grok Build and Muse Code draw "grok" and "muse": logos their ids don't name.
+    const rows = taskAgentRows([agent("grok-build"), agent("muse-code"), agent("otterflo"), agent("grok"), agent("muse")]);
+    expect(rows.map((row) => [row.id, row.logo, row.kind])).toEqual([
+      ["otterflo", null, "builtin"],
+      ["grok-build", "grok", "coding"],
+      ["muse-code", "muse", "coding"],
     ]);
-    expect(rows.map((row) => [row.id, row.name, row.logo, row.kind])).toEqual([
-      ["otterflo", "Otterflo agent", null, "builtin"],
-      ["grok", "Grok Build", "grok-bot", "coding"],
-      ["muse", "Muse", "meta-muse", "coding"],
+    expect(rows[0]!.name).toBe("Otterflo agent");
+  });
+
+});
+
+describe("tool groups (W23)", () => {
+  // As GET /v1/workspaces/:id/tool-rules sends them (contracts/agent-runs.md, "Rule keys").
+  const read = { id: "read", title: "Read files and tasks" };
+  const all = ["allowed", "ask", "off"] as ToolRule["rule"][];
+  const tools: ToolInfo[] = [
+    { tool: "list_files", title: "List files", source: "otterflo", readOnly: true, group: read, default: "allowed", takes: all },
+    { tool: "read", title: "Read files", source: "sandbox", readOnly: true, group: read, default: "allowed", takes: all },
+    { tool: "grep", title: "Search in files", source: "sandbox", readOnly: true, follows: "read", group: read, default: "allowed", takes: all },
+    { tool: "write_file", title: "Write a file", source: "otterflo", readOnly: false, group: { id: "write", title: "Write files" }, default: "ask", takes: all },
+    { tool: "shell", title: "Run commands", source: "sandbox", readOnly: false, group: { id: "shell", title: "Run shell commands" }, default: "ask", takes: all },
+    {
+      tool: "webfetch",
+      title: "Fetch web pages",
+      source: "sandbox",
+      readOnly: false,
+      group: { id: "web", title: "Fetch web pages" },
+      default: "off",
+      takes: ["allowed", "off"],
+    },
+  ];
+  const web = (rules: ToolRule[]) => toolGroups(tools, rules).find((group) => group.id === "web")!;
+
+  it("makes sections in the API's order, with its titles, and one rule when the tools agree", () => {
+    const groups = toolGroups(tools, [rule("write_file", "off")]);
+    expect(groups.map((group) => [group.id, group.title, group.rule, group.tools.length, group.sandbox])).toEqual([
+      ["read", "Read files and tasks", "allowed", 3, false],
+      ["write", "Write files", "off", 1, false],
+      ["shell", "Run shell commands", "ask", 1, true],
+      ["web", "Fetch web pages", "off", 1, true],
     ]);
   });
 
-  it("falls back to the registry, with no on/off to show", () => {
-    const rows = registryAgentRows([
-      { id: "opencode", name: "OpenCode", harness: "opencode", builtIn: false, enabled: true },
-      { id: "otterflo", name: "Otterflo", harness: "otterflo", builtIn: true, enabled: true },
-      { id: "cursor", name: "Cursor", harness: "cursor", builtIn: false, enabled: false },
+  it("says Mixed when a section's tools have different rules", () => {
+    const [group] = toolGroups(tools, [rule("list_files", "off")]);
+    expect(group!.rule).toBe("mixed");
+    expect(group!.tools.map((item) => [item.tool.tool, item.rule])).toEqual([
+      ["list_files", "off"],
+      ["read", "allowed"],
+      ["grep", "allowed"],
     ]);
-    expect(rows.map((row) => [row.name, row.status.text, row.enabled, row.logo])).toEqual([
-      ["Otterflo agent", "Built in", null, null],
-      ["OpenCode", "Ready on this server", null, null],
-      ["Cursor", "Not available", null, null],
+  });
+
+  it("offers only the rules a tool takes, and shows an unset Fetch web pages as its default, Off", () => {
+    expect(ruleOptionsFor(tools[5]!).map((option) => option.value)).toEqual(["allowed", "off"]);
+    expect(ruleOptionsFor(tools[0]!).map((option) => option.value)).toEqual(["allowed", "ask", "off"]);
+    expect(web([]).options.map((option) => option.value)).toEqual(["allowed", "off"]);
+    expect(web([]).rule).toBe("off");
+  });
+
+  it("shows a * of Ask, and an Ask stored before it was refused, as Off for Fetch web pages", () => {
+    const askAll = [rule("*", "ask")];
+    expect(web(askAll).rule).toBe("off");
+    expect(toolGroups(tools, askAll).find((group) => group.id === "write")!.rule).toBe("ask");
+    expect(web([rule("webfetch", "ask")]).rule).toBe("off");
+    // Full access, a * of Allowed, opens it like any other tool.
+    expect(web([rule("*", "allowed")]).rule).toBe("allowed");
+    expect(web([rule("webfetch", "allowed")]).rule).toBe("allowed");
+  });
+
+  it("sets a section's tools in one go, and lets a following tool follow again", () => {
+    const [group] = toolGroups(tools, [rule("list_files", "off"), rule("grep", "ask")]);
+    expect(groupRuleChanges(group!, "off")).toEqual([
+      { tool: "read", rule: "off" },
+      { tool: "grep", rule: null },
     ]);
+    const [allowedAgain] = toolGroups(tools, [rule("list_files", "off")]);
+    expect(groupRuleChanges(allowedAgain!, "allowed")).toEqual([
+      { tool: "list_files", rule: "allowed" },
+      { tool: "read", rule: "allowed" },
+    ]);
+  });
+
+  it("names everyone who always allows a tool in a section once", () => {
+    const dana = { userId: "d", name: "Dana Ortiz", image: null };
+    const sam = { userId: "s", name: "Sam Lee", image: null };
+    const overrides = [
+      { tool: "list_files", rule: "allowed" as const, user: dana },
+      { tool: "read", rule: "allowed" as const, user: dana },
+      { tool: "grep", rule: "off" as const, user: sam },
+      { tool: "write_file", rule: "allowed" as const, user: sam },
+    ];
+    expect(alwaysAllowedByAny(["list_files", "read", "grep"], overrides)).toEqual([dana]);
+  });
+});
+
+describe("fast model", () => {
+  it("is each provider's small model when none is set, else the default model itself", () => {
+    expect(automaticFastModel({ provider: "anthropic", id: "claude-opus-5-5" })).toEqual({ provider: "anthropic", id: "claude-haiku-5-5" });
+    expect(automaticFastModel({ provider: "openai", id: "gpt-6" })).toEqual({ provider: "openai", id: "gpt-6-luna" });
+    expect(automaticFastModel({ provider: "google", id: "gemini-3.8-pro" })).toEqual({ provider: "google", id: "gemini-3.8-flash" });
+    expect(automaticFastModel({ provider: "mistral", id: "mistral-large-2603" })).toEqual({ provider: "mistral", id: "mistral-small-2603" });
+    const local = { provider: "openai-compatible", id: "llama-4" };
+    expect(automaticFastModel(local)).toEqual(local);
+    expect(automaticFastModel(null)).toBeNull();
+  });
+
+  it("names the small models as the board does", () => {
+    expect(modelName("claude-haiku-5-5")).toBe("Claude Haiku 5.5");
+    expect(modelName("gpt-6-luna")).toBe("GPT-6 Luna");
+    expect(modelName("gemini-3.8-flash")).toBe("Gemini 3.8 Flash");
+    expect(modelName("mistral-small-2603")).toBe("Mistral Small 2603");
   });
 });
