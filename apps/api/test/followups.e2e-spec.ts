@@ -1,6 +1,6 @@
 // The agents list and the workspace's switch, the fast model, members' own runs, chats' active
 // runs, coding agents' approvals that expire, next_task, Keep and Rewind on the server, move
-// tickets, and the public sign-in methods. The test plays the agent worker where it needs one.
+// tickets, and the public sign-in methods. The test plays the runner where it needs one.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
@@ -100,7 +100,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
       unavailableReason: null,
       enabled: true,
       personalSignIn: false,
-      // No provider added yet: the default model, served by the worker's development key.
+      // No provider added yet: the default model, served by the runner's development key.
       models: [{ id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' }],
       modelProviders: ['anthropic', 'openai', 'google', 'mistral', 'openai-compatible'],
     });
@@ -124,12 +124,12 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     ]);
     expect(list.find((agent) => agent.id === 'claude-code')).toMatchObject({ kind: 'coding', logo: 'claude-code', modelProviders: ['anthropic'], available: false });
 
-    // Why a coding agent can't start: no worker runs sandboxes, its image is on none, or it isn't verified.
+    // Why a coding agent can't start: no runner runs sandboxes, its image is on none, or it isn't verified.
     const reason = async (id: string) => (await agentEntry(id)).unavailableReason;
     expect(await reason('opencode')).toBe('no_sandbox');
-    await report('sandbox:docker|worker-1');
+    await report('sandbox:docker|runner-1');
     expect(await reason('opencode')).toBe('not_installed');
-    await report('sandbox:docker|worker-1', 'opencode|worker-1', 'codex|worker-1');
+    await report('sandbox:docker|runner-1', 'opencode|runner-1', 'codex|runner-1');
     expect(await agentEntry('opencode')).toMatchObject({ available: true, unavailableReason: null });
     // Codex hasn't run a task end to end: its image alone doesn't turn it on.
     expect(await agentEntry('codex')).toMatchObject({ available: false, unavailableReason: 'unverified' });
@@ -145,7 +145,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   });
 
   it('turns agents on and off for the workspace: owners and admins, not the built-in or the default agent', async () => {
-    await report('sandbox:docker|worker-1', 'opencode|worker-1');
+    await report('sandbox:docker|runner-1', 'opencode|runner-1');
     await setAgent(marcus, 'opencode', false).expect(403);
     expect((await setAgent(priya, 'otterflo', false).expect(400)).body.error.message).toBe("Otterflo is the built-in agent, so it can't be turned off.");
     await setAgent(priya, 'otterflo', true).expect(200);
@@ -184,7 +184,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     await setAgent(priya, 'chatgpt', true).expect(200);
   });
 
-  it("sends the worker each run's fast model and the approval timeout", async () => {
+  it("sends the runner each run's fast model and the approval timeout", async () => {
     const started = async (model?: Json) => (await start(priya, await newTask(`Fast ${randomUUID().slice(0, 6)}`), { agent: 'otterflo', ...(model ? { model } : {}) }).expect(201)).body;
     const first = await started();
     expect(await contextOf(first.id)).toMatchObject({
@@ -236,7 +236,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   });
 
   it("expires a coding agent's approval nobody answered, unless the person just did", async () => {
-    await report('sandbox:docker|worker-1', 'opencode|worker-1');
+    await report('sandbox:docker|runner-1', 'opencode|runner-1');
     const created = (await start(priya, await newTask('Ask twice'), { agent: 'opencode' }).expect(201)).body;
     await emit(created.id, 'run.started', { run: created });
     await waitForRun(created.id, 'running');
@@ -263,7 +263,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     expect((await t.db.query(`SELECT status FROM approvals WHERE id = $1`, [first.id])).rows[0].status).toBe('expired');
     expect((await priya.agent.post(`/v1/approvals/${first.id}`).send({ decision: 'allow_once' }).expect(409)).body.error.message).toMatch(/timed out/);
 
-    // The person answered just before the worker gave up: their answer counts.
+    // The person answered just before the runner gave up: their answer counts.
     const second = await ask();
     await priya.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not now.' }).expect(200);
     expect(await (await internal('POST', `/${created.id}/approvals/${second.id}/expire`)).json()).toEqual({ status: 'denied', decision: 'deny', message: 'Not now.', expired: 1 });

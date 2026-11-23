@@ -1,7 +1,7 @@
 //! The harness interface (contracts/agent-runs.md, "Agent kinds") and what every harness does
 //! around its agent: make the sandbox, copy the run's folder in, run the agent, save the changed
-//! files back and remove the sandbox. Ported from packages/sandbox (`types.ts` and
-//! `harness/lifecycle.ts`). The runner enforces budgets itself, so a harness keeps none.
+//! files back and remove the sandbox. The runner enforces budgets itself, so a harness keeps
+//! none.
 
 use crate::protocol::Decision;
 use crate::rules::Rules;
@@ -60,6 +60,8 @@ pub struct HarnessRun {
     pub network: SandboxNetwork,
     /// More labels for the sandbox, such as the runner that started it.
     pub labels: BTreeMap<String, String>,
+    /// The built-in agent's run file (contracts/builtin-agent.md). None for coding agents.
+    pub run_file: Option<Value>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +89,17 @@ pub enum HarnessEvent {
         name: String,
         server: String,
         title: String,
+        /// The call's string arguments, for chat sharing to read where it works. None: no
+        /// arguments that can be relied on (the step then counts as every folder).
+        input: Option<Value>,
     },
     StepFinished {
         step_id: String,
         status: StepStatus,
         summary: String,
     },
+    /// Workspace paths a tool call changed (the built-in agent's writes through MCP).
+    Changed(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -371,6 +378,7 @@ mod tests {
             files,
             network: SandboxNetwork::Internal,
             labels: BTreeMap::from([("dev.otterflo.runner".to_string(), "runner-a".to_string())]),
+            run_file: None,
         }
     }
 

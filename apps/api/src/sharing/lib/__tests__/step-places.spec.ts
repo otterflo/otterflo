@@ -50,7 +50,7 @@ describe('which arguments of the built-in tools say where they work', () => {
     expect(stepPlaces(otterflo('list_files'), { path: '/' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('list_tasks'), { project: 'Spring launch' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('next_task'), {})).toBe(EVERYWHERE);
-    // Input that lacks the location its tool needs, or none at all (an older worker, a coding agent).
+    // Input that lacks the location its tool needs, or none at all (an older event, a coding agent).
     expect(stepPlaces(otterflo('read_file'), {})).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('read_file'), { path: 3 })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('get_task'), { title: 'x' })).toBe(EVERYWHERE);
@@ -62,16 +62,73 @@ describe('which arguments of the built-in tools say where they work', () => {
     // Tools it doesn't know, and other servers' tools (a coding agent's shell, a connection).
     expect(stepPlaces(otterflo('move_file'), { from: '/General/a.md', to: '/Finance/a.md' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('constructor'), { path: '/General/a.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces({ name: 'shell', server: 'sandbox' }, { command: 'ls' })).toBe(EVERYWHERE);
     expect(stepPlaces({ name: 'read_file', server: 'github' }, { path: '/General/a.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces({ name: 'read', server: 'agent' }, { path: '/General/a.md' })).toBe(EVERYWHERE);
   });
 
-  it('finds the team folder a path starts with', () => {
+  it('finds the team folder a path starts with, and none for a path with . or ..', () => {
     expect(teamFolderOf('/Finance/q4.md')).toBe('Finance');
     expect(teamFolderOf('Finance')).toBe('Finance');
     expect(teamFolderOf('//Finance//q4.md/')).toBe('Finance');
     expect(teamFolderOf('/')).toBeNull();
     expect(teamFolderOf('  ')).toBeNull();
     expect(teamFolderOf('/../x')).toBeNull();
+    expect(teamFolderOf('/General/../Finance/q4.md')).toBeNull();
+    expect(teamFolderOf('/General/./a.md')).toBeNull();
+  });
+});
+
+const sandbox = (name: string) => ({ name, server: 'sandbox' });
+const places = (...paths: string[]) => ({ everywhere: false, paths, teams: [], taskIds: [] });
+
+describe("where a coding agent's own tools work", () => {
+  it('reads the paths of its file tools, ACP locations included, by any harness name', () => {
+    expect(stepPlaces(sandbox('read'), { file_path: '/General/plan.md' })).toEqual(places('/General/plan.md'));
+    expect(stepPlaces(sandbox('Read'), { file_path: '/General/plan.md', offset: '10' })).toEqual(places('/General/plan.md'));
+    expect(stepPlaces(sandbox('edit'), { filePath: '/Finance/q4.md', oldString: 'a', newString: 'b' })).toEqual(places('/Finance/q4.md'));
+    expect(stepPlaces(sandbox('MultiEdit'), { file_path: '/Finance/q4.md' })).toEqual(places('/Finance/q4.md'));
+    expect(stepPlaces(sandbox('NotebookEdit'), { notebook_path: '/Data/model.ipynb' })).toEqual(places('/Data/model.ipynb'));
+    expect(stepPlaces(sandbox('write'), { path: '/General/a.md', content: '/Finance/not-a-place.md' })).toEqual(places('/General/a.md'));
+    // A patch names its files only in `locations`.
+    expect(stepPlaces(sandbox('patch'), { patchText: '*** Update File: x', locations: ['/General/a.md', '/Finance/b.md'] })).toEqual(
+      places('/General/a.md', '/Finance/b.md'),
+    );
+    expect(stepPlaces(sandbox('grep'), { pattern: 'revenue', path: '/Finance', locations: ['/Finance/q4.md'] })).toEqual(places('/Finance/q4.md', '/Finance'));
+    expect(stepPlaces(sandbox('Glob'), { pattern: '*.md', path: '/General/notes' })).toEqual(places('/General/notes'));
+  });
+
+  it('counts a file tool as every folder when a path is missing, or any path is not in a team folder', () => {
+    // No path: a search from the working folder, or a patch that lists no locations.
+    expect(stepPlaces(sandbox('glob'), { pattern: '**/*.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('patch'), { patchText: '*** Update File: emails/a.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('read'), {})).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('read'), undefined)).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('read'), { file_path: '/General/a.md', inputTruncated: true })).toBe(EVERYWHERE);
+    // A path that isn't a workspace path: relative, at "/", with "..", or left in the sandbox.
+    expect(stepPlaces(sandbox('read'), { file_path: 'emails/a.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('read'), { file_path: '/' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('read'), { file_path: '/General/../Finance/q4.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('edit'), { file_path: '' })).toBe(EVERYWHERE);
+    // One unreadable path makes the whole step every folder, never a narrower one.
+    expect(stepPlaces(sandbox('read'), { file_path: '/General/a.md', locations: ['../x.md'] })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('edit'), { file_path: '/General/a.md', destination: 'b.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('edit'), { path: '/General/a.md', paths: { first: '/General/b.md' } })).toBe(EVERYWHERE);
+    // A second place counts too.
+    expect(stepPlaces(sandbox('edit'), { path: '/General/a.md', destination: '/Finance/a.md' })).toEqual(places('/General/a.md', '/Finance/a.md'));
+  });
+
+  it('counts the shell, the web, skills and unknown tools as every folder, whatever paths they name', () => {
+    expect(stepPlaces(sandbox('shell'), { command: 'cat /General/plan.md', cwd: '/General', locations: ['/General/plan.md'] })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('bash'), { command: 'ls', path: '/General' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('webfetch'), { url: 'https://example.com/General/a.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('websearch'), { query: 'q4' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('skill'), { name: 'pdf', path: '/General/a.pdf' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('todowrite'), { path: '/General/a.md' })).toBe(EVERYWHERE);
+  });
+
+  it("judges a coding agent's calls to Otterflo's tools by the Otterflo table", () => {
+    // The runner reports them as `{ name: 'read_file', server: 'otterflo' }`, with the MCP arguments.
+    expect(stepPlaces(otterflo('read_file'), { path: '/Finance/q4.md' })).toEqual(places('/Finance/q4.md'));
+    expect(stepPlaces(otterflo('search_files'), { query: 'q4' })).toBe(EVERYWHERE);
   });
 });

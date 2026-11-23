@@ -2,7 +2,7 @@
 # End-to-end smoke test against the running dev stack (`make up`), through nginx.
 # Signs up a new person, creates a workspace and a team folder, uploads and edits
 # files, hits a save conflict, rewinds, drives the MCP server like Claude Code, and
-# hands chat messages and a task to the agent worker.
+# hands chat messages and a task to the runner.
 set -euo pipefail
 
 PORT="${NGINX_PORT:-4300}"
@@ -171,9 +171,9 @@ mcp '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"list_tasks
 listed=$(get '",".join(t["id"] for t in __import__("json").loads(d["result"]["content"][0]["text"])["tasks"])')
 [ "$listed" = "$TASK" ] || fail "MCP list_tasks lists $listed"; ok "MCP list_tasks lists $listed"
 
-# --- Agent runs: chat messages start runs, the agent worker runs them --------------------------
+# --- Agent runs: chat messages start runs, the runner runs them --------------------------------
 # Needs no model key, and never calls a paid model: the run below uses a model provider at an
-# address nothing listens on, so it fails at once, after going all the way through the worker.
+# address nothing listens on, so it fails at once, after going all the way through the runner.
 api GET "/v1/workspaces/$WS/agent-settings"
 [ "$STATUS" = 200 ] && [ "$(get 'd["defaultAgent"]')" = None ] || fail "agent settings"
 ok "agent settings: no default agent, budget $(get 'd["defaultBudget"]["maxCostCents"]') cents and $(get 'd["defaultBudget"]["maxMinutes"]') minutes"
@@ -205,8 +205,8 @@ api GET "/v1/workspaces/$WS/approvals?status=pending"
 api POST "/v1/chats/$CHAT/messages" '{"content":"Say hello.","agent":{"id":"otterflo","model":{"provider":"openai-compatible","id":"smoke-model"}}}'
 [ "$STATUS" = 201 ] || fail "a message with an agent"; RUN=$(get 'd["runId"]'); ok "chat message with the Otterflo agent starts a run"
 STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' --max-time 120 -b "$jar" "$API/v1/runs/$RUN/events")
-[ "$STATUS" = 200 ] && grep -q '^event: run.started' "$work/body" && grep -Eq '^event: run\.(finished|failed)' "$work/body" || fail "run events (is the agent worker running? see make logs)"
-ok "the agent worker ran it, as server-sent events: $(grep -E '^event: ' "$work/body" | sed 's/^event: //' | tr '\n' ' ')"
+[ "$STATUS" = 200 ] && grep -q '^event: run.started' "$work/body" && grep -Eq '^event: run\.(finished|failed)' "$work/body" || fail "run events (is the runner running? see make logs)"
+ok "the runner ran it, as server-sent events: $(grep -E '^event: ' "$work/body" | sed 's/^event: //' | tr '\n' ' ')"
 api GET "/v1/runs/$RUN"
 [ "$STATUS" = 200 ] && [ "$(get 'd["status"]')" = failed ] || fail "the run fails without a reachable model"; ok "run ended: $(get 'd["error"]')"
 
@@ -227,7 +227,7 @@ ok "$AGENT_TASK is In progress, saved by $(get 'd["updatedBy"]["agent"]["name"] 
 api POST "/v1/tasks/$AGENT_TASK/runs?workspaceId=$WS" '{"agent":"otterflo"}'
 [ "$STATUS" = 409 ] || fail "a second run on the task should get 409"; ok "a second run on $AGENT_TASK gets 409"
 
-# The worker reads run contexts at http://api:4302/internal inside Docker. nginx never serves
+# The runner reads run contexts at http://api:4302/internal inside Docker. nginx never serves
 # /internal on the public host, even with the right token and in any case.
 for path in "/internal/runs/$TASK_RUN/context" "/INTERNAL/runs/$TASK_RUN/context"; do
   STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' -H 'Authorization: Bearer local-only-agents-service-token' "$API$path")
@@ -236,8 +236,8 @@ done
 ok "nginx answers 404 for /internal on the public API host"
 
 STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' --max-time 120 -b "$jar" "$API/v1/runs/$TASK_RUN/events")
-[ "$STATUS" = 200 ] && grep -q '^event: run.started' "$work/body" && grep -Eq '^event: run\.(finished|failed)' "$work/body" || fail "task run events (is the agent worker running? see make logs)"
-ok "the worker ran it, reaching the API inside Docker: $(grep -E '^event: ' "$work/body" | sed 's/^event: //' | tr '\n' ' ')"
+[ "$STATUS" = 200 ] && grep -q '^event: run.started' "$work/body" && grep -Eq '^event: run\.(finished|failed)' "$work/body" || fail "task run events (is the runner running? see make logs)"
+ok "the runner ran it, reaching the API inside Docker: $(grep -E '^event: ' "$work/body" | sed 's/^event: //' | tr '\n' ' ')"
 api GET "/v1/runs/$TASK_RUN"
 [ "$STATUS" = 200 ] && [ "$(get 'd["status"]')" = failed ] || fail "the task run fails without a reachable model"; ok "task run ended: $(get 'd["error"]')"
 
@@ -256,31 +256,27 @@ api DELETE "/v1/workspaces/$WS/model-providers/$PROVIDER"
 
 # --- Coding agents: OpenCode on a task, in a real sandbox, against a scripted model ------------
 # Opt in with SMOKE_OPENCODE=1. It needs the OpenCode image (make sandbox-image). No model key and
-# no paid calls: the model is a script in the agent worker's container, behind its model proxy.
-# With `make up CODING_RUNNER=rust` the Rust runner runs it instead, and reaches the script over
-# the Docker network.
-OPENCODE_IMAGE=otterflo-sandbox:opencode-$(sed -n "s/^export const OPENCODE_VERSION = '\(.*\)';/\1/p" "$(dirname "$0")/../packages/sandbox/src/opencode/version.ts")
-CODING_RUNNER=$($compose exec -T agents printenv CODING_RUNNER 2>/dev/null || true)
-if [ "$CODING_RUNNER" = rust ]; then
-  MODEL_HOST=0.0.0.0; MODEL_URL=http://agents:9999/v1; CODING_CONTAINER=otterflo-runner-1
-else
-  MODEL_HOST=127.0.0.1; MODEL_URL=http://127.0.0.1:9999/v1; CODING_CONTAINER=otterflo-agents-1
-fi
+# no paid calls: the model is a script in the app container, which the runner's model proxy
+# reaches over the Docker network.
+version_of() { sed -n "s/^export const $1 = '\(.*\)';/\1/p" "$(dirname "$0")/../sandbox/versions.ts"; }
+OPENCODE_IMAGE=otterflo-sandbox:opencode-$(version_of OPENCODE_VERSION)
+MODEL_URL=http://app:9999/v1
+RUNNER_CONTAINER=otterflo-runner-1
 if [ "${SMOKE_OPENCODE:-0}" != 1 ]; then
   echo "  skip  OpenCode in a sandbox (opt in with SMOKE_OPENCODE=1)"
 elif ! docker image inspect "$OPENCODE_IMAGE" >/dev/null 2>&1; then
   echo "  skip  OpenCode in a sandbox: build its image first (make sandbox-image)"
 else
   NOTES="/Marketing/Spring launch/notes-from-opencode.md"
-  stop_model() { $compose exec -T agents pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
+  stop_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
   trap 'stop_model; rm -rf "$work"' EXIT
   stop_model
-  $compose exec -d -T -e SCRIPTED_HOST=$MODEL_HOST -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_WRITE=$NOTES" agents node /repo/packages/sandbox/test/fixtures/scripted-model.mjs
-  ok "start the scripted model in the agents container"
+  $compose exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_WRITE=$NOTES" app node /repo/sandbox/fixtures/scripted-model.mjs
+  ok "start the scripted model in the app container"
 
   api GET "/v1/workspaces/$WS/agents"
-  [ "$(get '[a["available"] for a in d if a["id"] == "opencode"][0]')" = True ] || fail "OpenCode is available (is the agents container up, with the image?)"
-  ok "OpenCode is available: the worker reports its image"
+  [ "$(get '[a["available"] for a in d if a["id"] == "opencode"][0]')" = True ] || fail "OpenCode is available (is the runner up, with the image?)"
+  ok "OpenCode is available: the runner reports its image"
 
   api POST "/v1/workspaces/$WS/model-providers" "{\"provider\":\"openai-compatible\",\"label\":\"Scripted\",\"baseUrl\":\"$MODEL_URL\",\"models\":[\"scripted-model\"]}"
   [ "$STATUS" = 201 ] || fail "add the scripted model"; SCRIPTED=$(get 'd["id"]')
@@ -293,19 +289,19 @@ else
   [ "$(get 'd["status"]')" = in_progress ] && [ "$(get 'd["assignee"]["type"] + ":" + d["assignee"]["id"]')" = agent:opencode ] || fail "$CODE_TASK is In progress, assigned to OpenCode"
   ok "start OpenCode on $CODE_TASK: In progress, assigned to OpenCode"
 
-  # Answer the approval cards as they come: the shell (the worker asks), then write_file (the MCP
+  # Answer the approval cards as they come: the shell (the runner asks), then write_file (the MCP
   # server holds it). Both expire if nobody answers in time.
   asked=""
   network=""
   for _ in $(seq 1 180); do
     api GET "/v1/workspaces/$WS/approvals?status=pending"
     for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$CODE_RUN"'")'); do
-      # While the run waits, its sandbox has a network of its own, with the MCP gateway and the worker on it.
+      # While the run waits, its sandbox has a network of its own, with the MCP gateway and the runner on it.
       if [ -z "$network" ]; then
         network=$(docker network ls -q --filter "label=dev.otterflo.run=$CODE_RUN")
         [ -n "$network" ] || fail "the run's sandbox has a network of its own"
         on=$(docker network inspect "$network" --format '{{range .Containers}}{{.Name}} {{end}}')
-        case "$on" in *otterflo-mcp-gateway-1*$CODING_CONTAINER*|*$CODING_CONTAINER*otterflo-mcp-gateway-1*) ;; *) fail "the gateway and $CODING_CONTAINER are on the run's network (it has: $on)" ;; esac
+        case "$on" in *otterflo-mcp-gateway-1*$RUNNER_CONTAINER*|*$RUNNER_CONTAINER*otterflo-mcp-gateway-1*) ;; *) fail "the gateway and $RUNNER_CONTAINER are on the run's network (it has: $on)" ;; esac
         [ "$(docker network inspect "$network" --format '{{.Internal}}')" = true ] || fail "the run's network has no route out"
       fi
       api GET "/v1/workspaces/$WS/approvals?status=pending"
@@ -337,10 +333,8 @@ else
   [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's sandbox is gone"
   [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's network is gone"
   ok "the run's sandbox and its network were removed"
-  if [ "$CODING_RUNNER" = rust ]; then
-    $compose logs runner 2>/dev/null | grep -q "Run $CODE_RUN: finished" || fail "the Rust runner ran $CODE_RUN"
-    ok "the Rust runner ran it (CODING_RUNNER=rust)"
-  fi
+  $compose logs runner 2>/dev/null | grep -q "Run $CODE_RUN: finished" || fail "the runner ran $CODE_RUN"
+  ok "the runner ran it"
 
   api DELETE "/v1/workspaces/$WS/model-providers/$SCRIPTED"
   stop_model
@@ -348,24 +342,24 @@ fi
 
 # --- Coding agents: Claude Code on a task, over ACP, against a scripted Anthropic model ---------
 # Opt in with SMOKE_CLAUDE_CODE=1. It needs the Claude Code image (make sandbox-image-claude-code)
-# and the runner's model proxy sending Anthropic calls to the script in the agents container:
-# MODEL_PROXY_ANTHROPIC_URL=http://agents:9997 make up CODING_RUNNER=rust. No paid calls.
-CLAUDE_IMAGE=otterflo-sandbox:claude-code-$(sed -n "s/^export const CLAUDE_CODE_VERSION = '\(.*\)';/\1/p" "$(dirname "$0")/../packages/sandbox/src/agents/acp-agents.ts")
-SCRIPTED_ANTHROPIC=http://agents:9997
+# and the runner's model proxy sending Anthropic calls to the script in the app container:
+# MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up. No paid calls.
+CLAUDE_IMAGE=otterflo-sandbox:claude-code-$(version_of CLAUDE_CODE_VERSION)
+SCRIPTED_ANTHROPIC=http://app:9997
 if [ "${SMOKE_CLAUDE_CODE:-0}" != 1 ]; then
   echo "  skip  Claude Code in a sandbox (opt in with SMOKE_CLAUDE_CODE=1)"
 elif ! docker image inspect "$CLAUDE_IMAGE" >/dev/null 2>&1; then
   echo "  skip  Claude Code in a sandbox: build its image first (make sandbox-image-claude-code)"
-elif [ "$CODING_RUNNER" != rust ] || [ "$($compose exec -T runner printenv MODEL_PROXY_ANTHROPIC_URL 2>/dev/null || true)" != "$SCRIPTED_ANTHROPIC" ]; then
-  echo "  skip  Claude Code in a sandbox: start the stack with MODEL_PROXY_ANTHROPIC_URL=$SCRIPTED_ANTHROPIC make up CODING_RUNNER=rust"
+elif [ "$($compose exec -T runner printenv MODEL_PROXY_ANTHROPIC_URL 2>/dev/null || true)" != "$SCRIPTED_ANTHROPIC" ]; then
+  echo "  skip  Claude Code in a sandbox: start the stack with MODEL_PROXY_ANTHROPIC_URL=$SCRIPTED_ANTHROPIC make up"
 else
   # A project of its own, so its hello.txt is new even after the OpenCode run.
   CC_FOLDER="/Marketing/Claude Code check"
   CC_NOTES="$CC_FOLDER/notes-from-claude-code.md"
-  stop_anthropic() { $compose exec -T agents pkill -f scripted-anthropic.mjs >/dev/null 2>&1 || true; }
+  stop_anthropic() { $compose exec -T app pkill -f scripted-anthropic.mjs >/dev/null 2>&1 || true; }
   trap 'stop_anthropic; rm -rf "$work"' EXIT
   stop_anthropic
-  $compose exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9997 -e SCRIPTED_LOG= -e "SCRIPTED_WRITE=$CC_NOTES" agents node /repo/packages/sandbox/test/fixtures/scripted-anthropic.mjs
+  $compose exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9997 -e SCRIPTED_LOG= -e "SCRIPTED_WRITE=$CC_NOTES" app node /repo/sandbox/fixtures/scripted-anthropic.mjs
   api GET "/v1/workspaces/$WS/agents"
   [ "$(get '[a["available"] for a in d if a["id"] == "claude-code"][0]')" = True ] || fail "Claude Code is available (is the runner up, with the image?)"
   ok "Claude Code is available; the scripted Anthropic model is behind the runner's model proxy"
@@ -399,11 +393,75 @@ else
   st GET "/v1/resolve?path=$(urlpath "$CC_NOTES")"
   [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = "Claude Code" ] || fail "the MCP write was saved as Claude Code"
   [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$CC_RUN")" ] && [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$CC_RUN")" ] || fail "the run's sandbox and network are gone"
-  $compose logs runner 2>/dev/null | grep -q "Run $CC_RUN: finished" || fail "the Rust runner ran $CC_RUN"
-  ok "the Rust runner ran it; the notes were saved as Claude Code; its sandbox and network are gone"
+  $compose logs runner 2>/dev/null | grep -q "Run $CC_RUN: finished" || fail "the runner ran $CC_RUN"
+  ok "the runner ran it; the notes were saved as Claude Code; its sandbox and network are gone"
 
   api DELETE "/v1/workspaces/$WS/model-providers/$CC_PROVIDER"
   stop_anthropic
+fi
+
+# --- The built-in agent in a sandbox, over ACP, against the scripted model ----------------------
+# Opt in with SMOKE_BUILTIN=1. It needs the built-in agent's image (make sandbox-image-otterflo-agent)
+# (make sandbox-image-otterflo-agent). Two chat messages: the agent asks to save a note each
+# time, through the workspace's MCP tools; the first card is allowed, the second denied.
+BUILTIN_IMAGE=otterflo-sandbox:otterflo-agent-$(version_of OTTERFLO_AGENT_VERSION)
+if [ "${SMOKE_BUILTIN:-0}" != 1 ]; then
+  echo "  skip  the built-in agent in a sandbox (opt in with SMOKE_BUILTIN=1)"
+elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
+  echo "  skip  the built-in agent in a sandbox: build its image first (make sandbox-image-otterflo-agent)"
+else
+  BUILTIN_NOTES="/Marketing/notes-from-otterflo.md"
+  stop_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
+  trap 'stop_model; rm -rf "$work"' EXIT
+  stop_model
+  $compose exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_WRITE=$BUILTIN_NOTES" app node /repo/sandbox/fixtures/scripted-model.mjs
+  api POST "/v1/workspaces/$WS/model-providers" "{\"provider\":\"openai-compatible\",\"label\":\"Scripted\",\"baseUrl\":\"$MODEL_URL\",\"models\":[\"scripted-model\"]}"
+  [ "$STATUS" = 201 ] || fail "add the scripted model"; BUILTIN_PROVIDER=$(get 'd["id"]')
+  api POST "/v1/workspaces/$WS/chats" '{"title":"Built-in agent in a sandbox"}'
+  [ "$STATUS" = 201 ] || fail "create a chat for the built-in agent"; BUILTIN_CHAT=$(get 'd["id"]')
+
+  # Sends a message to the built-in agent, answers its cards with $1, and waits for the run to end.
+  builtin_run() {
+    api POST "/v1/chats/$BUILTIN_CHAT/messages" '{"content":"Save a note about the launch.","agent":{"id":"otterflo","model":{"provider":"openai-compatible","id":"scripted-model"}}}'
+    [ "$STATUS" = 201 ] || fail "a message to the built-in agent"; BUILTIN_RUN=$(get 'd["runId"]')
+    asked=""
+    for _ in $(seq 1 180); do
+      api GET "/v1/workspaces/$WS/approvals?status=pending"
+      for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$BUILTIN_RUN"'")'); do
+        asked="$asked $(get '[a["tool"] for a in d if a["id"] == "'"$id"'"][0]')"
+        api POST "/v1/approvals/$id" "$1"
+        [ "$STATUS" = 200 ] || fail "answer the built-in agent's card"
+      done
+      api GET "/v1/runs/$BUILTIN_RUN"
+      case "$(get 'd["status"]')" in finished|failed|stopped) break ;; esac
+      sleep 1
+    done
+    [ "$(get 'd["status"]')" = finished ] || fail "the built-in agent finishes (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
+    [ "$asked" = " write_file" ] || fail "the built-in agent's cards were: $asked"
+    [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$BUILTIN_RUN")" ] && [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$BUILTIN_RUN")" ] || fail "the built-in agent's sandbox and network are gone"
+    $compose logs runner 2>/dev/null | grep -q "Run $BUILTIN_RUN: starting otterflo" || fail "the runner ran $BUILTIN_RUN in a sandbox"
+  }
+
+  builtin_run '{"decision":"allow_once"}'
+  [ "$(get '"'"$BUILTIN_NOTES"'" in d["changedFiles"]')" = True ] || fail "the run's write is in its changed files"
+  st GET "/v1/resolve?path=$(urlpath "$BUILTIN_NOTES")"
+  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = Otterflo ] || fail "the note was saved as Otterflo for Priya Shah"
+  ok "the built-in agent ran in a sandbox: its card allowed, the note saved through MCP as Otterflo for Priya Shah"
+  api GET "/v1/runs/$BUILTIN_RUN"
+  [ -n "$(get 'd["summary"]')" ] || fail "the built-in agent's run has a summary"
+  ok "its summary: $(get 'd["summary"]')"
+
+  st GET "/v1/resolve?path=$(urlpath "$BUILTIN_NOTES")"; NOTES_VERSION=$(get 'd["version"]')
+  builtin_run '{"decision":"deny","message":"Not this time."}'
+  [ "$(get '"'"$BUILTIN_NOTES"'" in d["changedFiles"]')" = False ] || fail "a denied write changes nothing"
+  st GET "/v1/resolve?path=$(urlpath "$BUILTIN_NOTES")"
+  [ "$(get 'd["version"]')" = "$NOTES_VERSION" ] || fail "the denied write left the note as it was"
+  api GET "/v1/workspaces/$WS/approvals?status=denied"
+  [ "$(get 'len([a for a in d if a["runId"] == "'"$BUILTIN_RUN"'"])')" = 1 ] || fail "the second card was denied"
+  ok "the second run's card was denied: the note stayed at version $NOTES_VERSION, and the agent carried on to its summary"
+
+  api DELETE "/v1/workspaces/$WS/model-providers/$BUILTIN_PROVIDER"
+  stop_model
 fi
 
 echo "All $passed checks passed."

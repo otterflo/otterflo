@@ -106,7 +106,7 @@ export class RunDto {
   @ApiProperty({ type: RunUsageDto })
   usage: RunUsageDto;
 
-  @ApiProperty({ type: RunSandboxDto, nullable: true, description: 'Null for the built-in agent.' })
+  @ApiProperty({ type: RunSandboxDto, nullable: true, description: 'Where a coding agent runs. Null for the built-in agent, which always runs in a sandbox on the server\'s own runner.' })
   sandbox: RunSandboxDto | null;
 
   @ApiProperty({ type: String, nullable: true, description: 'Set when the run ends.' })

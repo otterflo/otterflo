@@ -1,6 +1,6 @@
 // Model endpoints on private networks, for ALLOW_PRIVATE_MODEL_ENDPOINTS=false. Framework-free.
-// The agent worker checks again when it calls a model: keep this file in step with
-// apps/agents/src/models/endpoints.ts.
+// The runner checks again when it calls a model: keep this file in step with
+// apps/runner/src/endpoints.rs.
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 

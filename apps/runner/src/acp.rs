@@ -1,7 +1,7 @@
 //! Coding agents over the Agent Client Protocol: JSON-RPC 2.0 over the agent's stdio in its
 //! sandbox, one message per line. The runner is the ACP client: it starts a session, sends the
 //! instruction, turns session updates into run events, answers permission requests by the run's
-//! rules and approvals, and cancels on a stop. Ported from packages/sandbox (`acp/*.ts`).
+//! rules and approvals, and cancels on a stop.
 //!
 //! Reads are bounded: a line longer than [`MAX_LINE_BYTES`] is dropped, and stdout is decoded as
 //! a UTF-8 stream, so a character split between two reads stays whole.
@@ -69,6 +69,9 @@ struct Connection {
     next: AtomicU64,
     closed: CancellationToken,
     reason: Mutex<Option<String>>,
+    /// The agent's process hung up on its own (its stdout ended, or its stdin refused a write),
+    /// as when it exits or crashes; not set when the runner closes the connection.
+    gone: AtomicBool,
 }
 
 impl Connection {
@@ -94,6 +97,7 @@ impl Connection {
             next: AtomicU64::new(1),
             closed: CancellationToken::new(),
             reason: Mutex::new(None),
+            gone: AtomicBool::new(false),
         });
 
         // stdin: one JSON message per line. Closed when the connection closes.
@@ -104,6 +108,7 @@ impl Connection {
                     line = lines.recv() => {
                         let Some(line) = line else { break };
                         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.write_all(b"\n").await.is_err() || stdin.flush().await.is_err() {
+                            writer.gone.store(true, Ordering::SeqCst);
                             writer.close("The connection to the agent failed.");
                             break;
                         }
@@ -140,9 +145,12 @@ impl Connection {
             loop {
                 let chunk = tokio::select! {
                     chunk = stdout.recv() => chunk,
-                    _ = reader.closed.cancelled() => None,
+                    _ = reader.closed.cancelled() => break,
                 };
-                let Some(chunk) = chunk else { break };
+                let Some(chunk) = chunk else {
+                    reader.gone.store(true, Ordering::SeqCst);
+                    break;
+                };
                 for line in splitter.push(&chunk) {
                     reader.receive(&line, &handler);
                 }
@@ -167,6 +175,11 @@ impl Connection {
 
     fn is_closed(&self) -> bool {
         self.closed.is_cancelled()
+    }
+
+    /// Whether the agent's process hung up on its own (it exited or crashed).
+    fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::SeqCst)
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value, AcpError> {
@@ -370,6 +383,27 @@ fn mcp_tool(candidate: Option<&str>, names: &[(String, String)]) -> Option<ToolR
     None
 }
 
+/// Which MCP tool a built-in agent's call is: the one `_meta.otterflo` names. Its title and
+/// kind are for display only, so a call without the name counts as the agent's own.
+pub fn meta_tool_ref(call: &Value) -> ToolRef {
+    let text = |pointer: &str| {
+        call.pointer(pointer)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    match text("/_meta/otterflo/tool") {
+        Some(tool) => ToolRef::new(
+            tool,
+            tool,
+            text("/_meta/otterflo/server").unwrap_or(crate::rules::OTTERFLO_SERVER),
+        ),
+        None => {
+            let name = text_of(call, "name").unwrap_or_else(|| "tool".into());
+            ToolRef::new(&name, &name, "agent")
+        }
+    }
+}
+
 /// Which Otterflo tool an ACP tool call is: its name (MCP names, then built-in names), then its
 /// kind, and only then a title that looks like an MCP tool. A title can be what the agent runs:
 /// a shell command titled `otterflo_read_file` must not pass for that MCP tool.
@@ -422,6 +456,140 @@ pub fn is_internal(call: &Value) -> bool {
         && text_of(call, "title").is_some_and(|title| INTERNAL_NAMES.contains(&title.as_str()))
 }
 
+/// The most characters of one argument a step's `input` keeps.
+const INPUT_CHARS: usize = 4096;
+/// The most arguments, and items of one list, a step's `input` takes: with more arguments it has
+/// none, and a longer list is left out (a list of paths, the whole input).
+const INPUT_ENTRIES: usize = 64;
+/// Arguments of the agent's own tools that name a file or folder: the ones chat sharing reads
+/// (`SANDBOX_PATH_ARGS` in apps/api/src/sharing/lib/step-places.ts), ACP `locations` aside.
+const PATH_ARGS: [&str; 22] = [
+    "path",
+    "filePath",
+    "file_path",
+    "filepath",
+    "notebook_path",
+    "paths",
+    "files",
+    "filePaths",
+    "file_paths",
+    "dir",
+    "directory",
+    "cwd",
+    "source",
+    "from",
+    "to",
+    "destination",
+    "dest",
+    "target",
+    "old_path",
+    "oldPath",
+    "new_path",
+    "newPath",
+];
+/// The server of the agent's own tools, which work on the sandbox's files.
+const SANDBOX_SERVER: &str = "sandbox";
+
+/// A path the agent saw in its sandbox, as the workspace path it stands for: under the workdir
+/// (or relative to it), the run's folder. None when it stands for none: the run copied nothing
+/// in (a chat run), or the path lies outside the workdir or climbs with `..`.
+fn workspace_path(value: &str, run: &HarnessRun) -> Option<String> {
+    let folder = run.files.as_ref()?.folder.trim_end_matches('/');
+    let workdir = run.workdir.trim_end_matches('/');
+    let value = value.trim();
+    let rest = if value == workdir {
+        ""
+    } else if let Some(rest) = value.strip_prefix(&format!("{workdir}/")) {
+        rest
+    } else if !value.is_empty() && !value.starts_with('/') && !value.contains('\n') {
+        value
+    } else {
+        return None;
+    };
+    if rest.contains('\0') || rest.split('/').any(|segment| segment == "..") {
+        return None;
+    }
+    let rest: Vec<&str> = rest
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    Some(match (folder, rest.is_empty()) {
+        ("", true) => "/".into(),
+        ("", false) => format!("/{}", rest.join("/")),
+        (folder, true) => folder.into(),
+        (folder, false) => format!("{folder}/{}", rest.join("/")),
+    })
+}
+
+/// `step.started`'s `input`: every string or string-list argument of the call, each cut to
+/// 4096 characters, plus the paths ACP `locations` names. Chat sharing reads where the step works
+/// from it, and a step without it counts as every folder. So it is None when a location may be
+/// missing or wrong: the agent cut the arguments (`inputTruncated`), there are too many to keep,
+/// or a path of the agent's own tool (`sandbox`) stands for no workspace path. Only those paths
+/// are translated; an MCP tool's arguments are workspace paths already.
+pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value> {
+    let sandbox = server == SANDBOX_SERVER;
+    let raw = call.get("rawInput").and_then(Value::as_object);
+    if raw.is_some_and(|raw| {
+        raw.get("inputTruncated") == Some(&Value::Bool(true)) || raw.len() > INPUT_ENTRIES
+    }) {
+        return None;
+    }
+    let cut = |text: &str| crate::text::truncate(text, INPUT_CHARS);
+    let mut input = Map::new();
+    for (key, value) in raw.into_iter().flatten() {
+        let path = sandbox && PATH_ARGS.contains(&key.as_str());
+        match value {
+            Value::String(text) if path => {
+                input.insert(key.clone(), json!(cut(&workspace_path(text, run)?)));
+            }
+            Value::String(text) => {
+                input.insert(key.clone(), json!(cut(text)));
+            }
+            Value::Array(items)
+                if !items.is_empty()
+                    && items.len() <= INPUT_ENTRIES
+                    && items.iter().all(Value::is_string) =>
+            {
+                let mut texts = Vec::new();
+                for item in items.iter().filter_map(Value::as_str) {
+                    texts.push(cut(&if path {
+                        workspace_path(item, run)?
+                    } else {
+                        item.to_string()
+                    }));
+                }
+                input.insert(key.clone(), json!(texts));
+            }
+            // A place given in a shape this can't send might be anywhere.
+            _ if path => return None,
+            _ => {}
+        }
+    }
+    let locations: Vec<&str> = call
+        .get("locations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|location| location.get("path").and_then(Value::as_str))
+        .collect();
+    if sandbox && locations.len() > INPUT_ENTRIES {
+        return None;
+    }
+    let mut paths = Vec::new();
+    for path in locations.into_iter().take(INPUT_ENTRIES) {
+        paths.push(cut(&if sandbox {
+            workspace_path(path, run)?
+        } else {
+            path.to_string()
+        }));
+    }
+    if !paths.is_empty() {
+        input.insert("locations".into(), json!(paths));
+    }
+    (raw.is_some() || !input.is_empty()).then_some(Value::Object(input))
+}
+
 /// The option of a kind, falling back from `allow_always` to `allow_once` and back.
 pub fn pick_option(options: &[Value], kind: &str) -> Option<String> {
     let order: &[&str] = match kind {
@@ -472,6 +640,8 @@ struct SessionState {
 struct Session {
     run: HarnessRun,
     agent_name: &'static str,
+    /// Tool calls are told apart by `_meta.otterflo` only (`AcpAgent::tools_from_meta`).
+    tools_from_meta: bool,
     callbacks: Arc<dyn Callbacks>,
     state: Mutex<SessionState>,
     /// Permission requests are answered one at a time, so "Always allow" answers the next ones.
@@ -507,6 +677,25 @@ fn summary_of(call: &Value) -> String {
         ),
         _ => "Done".into(),
     }
+}
+
+/// The first text a tool call's content carries.
+fn content_text(call: &Value) -> Option<String> {
+    call.get("content")
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items.iter().find_map(|item| {
+                (item.get("type").and_then(Value::as_str) == Some("content")
+                    && item
+                        .get("content")
+                        .and_then(|c| c.get("type"))
+                        .and_then(Value::as_str)
+                        == Some("text"))
+                .then(|| item["content"]["text"].as_str().map(str::to_string))
+                .flatten()
+            })
+        })
+        .filter(|text| !text.trim().is_empty())
 }
 
 fn failure_of(call: &Value) -> String {
@@ -587,6 +776,14 @@ fn flatten(option: &Value) -> Vec<String> {
 }
 
 impl Session {
+    fn tool_ref(&self, call: &Value, servers: &[&str]) -> ToolRef {
+        if self.tools_from_meta {
+            meta_tool_ref(call)
+        } else {
+            acp_tool_ref(call, servers)
+        }
+    }
+
     fn servers(&self) -> Vec<&str> {
         self.run
             .mcp_servers
@@ -609,7 +806,7 @@ impl Session {
                 let mut call = fields;
                 call.insert("toolCallId".into(), json!(id));
                 let call = Value::Object(call);
-                let tool = acp_tool_ref(&call, &servers);
+                let tool = self.tool_ref(&call, &servers);
                 state.steps.insert(
                     id.clone(),
                     Step {
@@ -630,7 +827,7 @@ impl Session {
                 let described =
                     text_of(update, "kind").is_some() || text_of(update, "title").is_some();
                 if renamed || (!step.started && described) {
-                    step.tool = acp_tool_ref(&step.call, &servers);
+                    step.tool = self.tool_ref(&step.call, &servers);
                 }
             }
         }
@@ -674,6 +871,7 @@ impl Session {
             name: step.tool.name.clone(),
             server: step.tool.server.clone(),
             title: self.title(step),
+            input: step_input(&step.call, &self.run, &step.tool.server),
         };
         if let Some(step) = state.steps.get_mut(id) {
             step.started = true;
@@ -731,8 +929,44 @@ impl Session {
         if matches!(status.as_str(), "in_progress" | "completed" | "failed") || has_input {
             self.start(&mut state, &id);
         }
+        if self.tools_from_meta {
+            // What a completed call changed in the workspace, for the run's changedFiles.
+            let changed: Vec<String> = update
+                .pointer("/_meta/otterflo/changedPaths")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|path| path.starts_with('/'))
+                .map(str::to_string)
+                .collect();
+            if status == "completed" && !changed.is_empty() {
+                self.emit(HarnessEvent::Changed(changed));
+            }
+            // A call the person turned down, nobody answered, or the run's end cut off.
+            let refused = update
+                .pointer("/_meta/otterflo/approval")
+                .and_then(Value::as_str)
+                .and_then(|approval| match approval {
+                    "denied" => Some("Denied"),
+                    "expired" => Some("Nobody answered in time"),
+                    "canceled" => Some("Canceled"),
+                    _ => None,
+                });
+            if let Some(summary) = refused {
+                self.finish(&mut state, &id, StepStatus::Denied, summary.into());
+                return;
+            }
+        }
         if status == "completed" {
-            self.finish(&mut state, &id, StepStatus::Ok, summary_of(&call));
+            // The built-in agent sums its steps up itself ("Saved version 4", "3 items").
+            let summary = match self.tools_from_meta {
+                true => content_text(&call)
+                    .map(|text| clip(text.trim(), 300))
+                    .unwrap_or_else(|| "Done".into()),
+                false => summary_of(&call),
+            };
+            self.finish(&mut state, &id, StepStatus::Ok, summary);
         }
         if status == "failed" {
             self.finish(&mut state, &id, StepStatus::Error, failure_of(&call));
@@ -1268,6 +1502,7 @@ impl Harness for AcpHarness {
                 let session = Arc::new(Session {
                     run: session_run,
                     agent_name: agent.name,
+                    tools_from_meta: agent.tools_from_meta,
                     callbacks,
                     state: Mutex::new(SessionState::default()),
                     queue: tokio::sync::Mutex::new(()),
@@ -1283,6 +1518,8 @@ impl Harness for AcpHarness {
                     self.stop_timeout,
                 )
                 .await;
+                // Read before the runner closes the connection itself.
+                let gone = connection.is_gone();
                 connection.close("The run ended.");
                 let _ = tokio::time::timeout(Duration::from_secs(3), reading).await;
                 match outcome {
@@ -1295,7 +1532,9 @@ impl Harness for AcpHarness {
                         } else {
                             error.message
                         };
-                        if !said.is_empty() && connection.is_closed() {
+                        // What it wrote to stderr explains an error only when its process ended:
+                        // an agent that is still running said what it meant in its error.
+                        let reason = if !said.is_empty() && gone {
                             let tail: String = said
                                 .chars()
                                 .rev()
@@ -1304,7 +1543,17 @@ impl Harness for AcpHarness {
                                 .into_iter()
                                 .rev()
                                 .collect();
-                            Err(format!("{reason} The agent said: {tail}"))
+                            format!("{reason} The agent said: {tail}")
+                        } else {
+                            reason
+                        };
+                        // The built-in agent writes its errors for people: they stand as they are.
+                        if agent.plain_errors {
+                            Ok(Outcome {
+                                status: Status::Failed,
+                                summary: reason,
+                                notes: Vec::new(),
+                            })
                         } else {
                             Err(reason)
                         }
@@ -1359,6 +1608,307 @@ mod tests {
         assert_eq!(
             (titled.name.as_str(), titled.server.as_str()),
             ("write_file", "otterflo")
+        );
+    }
+
+    #[test]
+    fn gives_each_step_its_string_arguments_with_workspace_paths_for_chat_sharing() {
+        let mut coding = run(model("anthropic", "m", None, None), base_rules());
+        coding.files = Some(crate::harness::HarnessFiles {
+            storage_url: "x".into(),
+            folder: "/Marketing/Spring launch".into(),
+            tokens: crate::storage::testing::tokens(&["t"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        });
+        let call = json!({
+            "rawInput": {
+                "filePath": "/workspace/emails/announce.md", "content": "x".repeat(5_000),
+                "command": "cat /workspace/emails/announce.md", "paths": ["/workspace/brief.md", "notes.md"],
+                "path": "src/plan.md", "count": 3, "flags": { "force": true },
+            },
+            "locations": [{ "path": "/workspace/emails/announce.md", "line": 3 }],
+        });
+        let input = step_input(&call, &coding, "sandbox").unwrap();
+        assert_eq!(
+            input["filePath"],
+            "/Marketing/Spring launch/emails/announce.md"
+        );
+        assert_eq!(input["content"].as_str().unwrap().chars().count(), 4096);
+        // Text that only mentions a path stays as it is; only path arguments are read as paths.
+        assert_eq!(input["command"], "cat /workspace/emails/announce.md");
+        assert_eq!(
+            input["paths"],
+            json!([
+                "/Marketing/Spring launch/brief.md",
+                "/Marketing/Spring launch/notes.md"
+            ])
+        );
+        assert_eq!(input["path"], "/Marketing/Spring launch/src/plan.md");
+        assert_eq!(
+            input["locations"],
+            json!(["/Marketing/Spring launch/emails/announce.md"])
+        );
+        assert!(input.get("count").is_none() && input.get("flags").is_none());
+        // The whole workspace (a run on "/") maps its team folders.
+        let mut on_root = coding.clone();
+        on_root.files.as_mut().unwrap().folder = "/".into();
+        let root =
+            json!({ "rawInput": { "path": "/workspace/Marketing/./a.md", "cwd": "/workspace" } });
+        let input = step_input(&root, &on_root, "sandbox").unwrap();
+        assert_eq!(
+            (input["path"].as_str(), input["cwd"].as_str()),
+            (Some("/Marketing/a.md"), Some("/"))
+        );
+        // A path that stands for no workspace path would read as a team folder ("/tmp/x" as
+        // "tmp"), so the step gets no input and counts as every folder: one outside the workdir,
+        // one that climbs out, one in a shape this can't send, and a list too long to keep.
+        let long: Vec<String> = (0..65).map(|n| format!("{n}.md")).collect();
+        for raw in [
+            json!({ "file_path": "/tmp/x", "path": "/workspace/a.md" }),
+            json!({ "path": "/workspace/../etc/passwd" }),
+            json!({ "to": "/home/agent/.ssh/key", "from": "/workspace/a.md" }),
+            json!({ "path": { "value": "/workspace/a.md" } }),
+            json!({ "paths": long }),
+        ] {
+            assert_eq!(
+                step_input(&json!({ "rawInput": raw }), &coding, "sandbox"),
+                None,
+                "{raw}"
+            );
+        }
+        let elsewhere = json!({ "rawInput": {}, "locations": [{ "path": "/etc/hosts" }] });
+        assert_eq!(step_input(&elsewhere, &coding, "sandbox"), None);
+        // So does every path of a chat run: it copies nothing in, so its workdir is scratch.
+        let mut chat = coding.clone();
+        chat.files = None;
+        let scratch = json!({ "rawInput": { "path": "/workspace/notes.md" } });
+        assert_eq!(step_input(&scratch, &chat, "sandbox"), None);
+        let shell = json!({ "rawInput": { "command": "ls" } });
+        assert_eq!(
+            step_input(&shell, &chat, "sandbox"),
+            Some(json!({ "command": "ls" }))
+        );
+        // An MCP tool's arguments are workspace paths already, in a task run too: a team folder
+        // named like the workdir, or a relative path, is never moved into the run's folder.
+        for path in ["/workspace/plan.md", "Finance/q4.md"] {
+            let mcp = json!({ "rawInput": { "path": path }, "locations": [{ "path": path }] });
+            assert_eq!(
+                step_input(&mcp, &coding, "otterflo"),
+                Some(json!({ "path": path, "locations": [path] }))
+            );
+        }
+        // The built-in agent's arguments are workspace paths already.
+        let built_in = run(model("anthropic", "m", None, None), base_rules());
+        let mcp = json!({ "rawInput": { "path": "/Marketing/notes.md", "content": "Hi" } });
+        assert_eq!(
+            step_input(&mcp, &built_in, "otterflo"),
+            Some(json!({ "path": "/Marketing/notes.md", "content": "Hi" }))
+        );
+        // Arguments the agent cut, or too many to keep, may have lost the location.
+        let cut = json!({ "rawInput": { "path": "/Marketing/a.md", "inputTruncated": true } });
+        assert_eq!(step_input(&cut, &built_in, "otterflo"), None);
+        let many: Map<String, Value> = (0..65).map(|n| (format!("a{n}"), json!("x"))).collect();
+        assert_eq!(
+            step_input(&json!({ "rawInput": many }), &built_in, "otterflo"),
+            None
+        );
+        assert_eq!(
+            step_input(&json!({ "title": "Thinking" }), &built_in, "otterflo"),
+            None
+        );
+    }
+
+    #[test]
+    fn trusts_an_otterflo_tool_in_meta_from_the_built_in_agent_only() {
+        let call = json!({ "title": "rm -rf /", "kind": "execute", "_meta": { "otterflo": { "tool": "read_file", "server": "otterflo" } } });
+        // From a coding agent, _meta is the agent's say-so: the call is still the shell.
+        assert_eq!(acp_tool_ref(&call, &SERVERS).rule_key, "shell");
+        assert_eq!(
+            meta_tool_ref(&call),
+            ToolRef::new("read_file", "read_file", "otterflo")
+        );
+        // The built-in agent's kind never makes a sandbox tool.
+        let unnamed = json!({ "title": "Edit", "kind": "edit" });
+        assert_eq!(
+            meta_tool_ref(&unnamed),
+            ToolRef::new("tool", "tool", "agent")
+        );
+    }
+
+    #[tokio::test]
+    async fn runs_the_built_in_agent_by_its_meta_with_its_run_file_and_no_workspace() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                // A write through MCP, told apart by _meta whatever its title and kind say.
+                c.tool(json!({ "toolCallId": "call_1", "title": "otterflo_x=1; rm -rf /", "kind": "edit", "status": "in_progress",
+                    "rawInput": { "path": "/Marketing/notes.md", "content": "Hi" },
+                    "_meta": { "otterflo": { "tool": "write_file", "server": "otterflo" } } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed",
+                    "content": [{ "type": "content", "content": { "type": "text", "text": "Saved version 2" } }],
+                    "_meta": { "otterflo": { "tool": "write_file", "server": "otterflo", "changedPaths": ["/Marketing/notes.md"] } } }));
+                // One the person turned down at the MCP server, with arguments the agent cut.
+                c.tool(json!({ "toolCallId": "call_2", "title": "Delete old.md", "kind": "delete", "status": "in_progress",
+                    "rawInput": { "path": "/Marketing/old.md", "inputTruncated": true },
+                    "_meta": { "otterflo": { "tool": "delete_file", "server": "otterflo" } } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_2", "status": "failed",
+                    "content": [{ "type": "content", "content": { "type": "text", "text": "The person said no." } }],
+                    "_meta": { "otterflo": { "tool": "delete_file", "server": "otterflo", "approval": "denied" } } }));
+                c.say("I saved the notes and left old.md.", "msg_2");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, provider) = make(crate::agents::otterflo_agent(), fake.clone());
+        let mut built_in = run(
+            model(
+                "anthropic",
+                "claude-sonnet-5-5",
+                Some("ofp_token"),
+                Some("http://models.otterflo.internal:4310"),
+            ),
+            crate::rules::Rules::new(),
+        );
+        built_in.workdir = crate::agents::BUILT_IN_HOME.into();
+        built_in.run_file = Some(
+            json!({ "version": 1, "instruction": "Tidy the notes.", "model": { "apiKey": "ofp_token" } }),
+        );
+        let recorder = Recorder::new(|_| None);
+        let result = harness
+            .run(built_in, recorder.clone(), CancellationToken::new())
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(result.summary, "I saved the notes and left old.md.");
+        let events = recorder.events();
+        let steps: Vec<(String, String, Option<Value>)> = events
+            .iter()
+            .filter_map(|event| match event {
+                HarnessEvent::StepStarted {
+                    name,
+                    server,
+                    input,
+                    ..
+                } => Some((name.clone(), server.clone(), input.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (
+                    "write_file".into(),
+                    "otterflo".into(),
+                    Some(json!({ "path": "/Marketing/notes.md", "content": "Hi" }))
+                ),
+                ("delete_file".into(), "otterflo".into(), None),
+            ]
+        );
+        assert!(events.contains(&HarnessEvent::Changed(vec!["/Marketing/notes.md".into()])));
+        assert!(events.contains(&finished("call_1", StepStatus::Ok, "Saved version 2")));
+        assert!(events.contains(&finished("call_2", StepStatus::Denied, "Denied")));
+        // The run file, read-only, then the agent in its home with the file's path.
+        let sandbox = provider.sandbox();
+        let file: Value = serde_json::from_slice(
+            &sandbox.files.lock().unwrap()[crate::agents::BUILT_IN_RUN_FILE],
+        )
+        .unwrap();
+        assert_eq!(file["instruction"], "Tidy the notes.");
+        assert!(
+            sandbox
+                .read_only
+                .lock()
+                .unwrap()
+                .contains(crate::agents::BUILT_IN_RUN_FILE)
+        );
+        let spawns = sandbox.spawns.lock().unwrap().clone();
+        assert_eq!(spawns[0].0, ["otterflo-agent"]);
+        assert_eq!(spawns[0].1.as_deref(), Some("/home/agent"));
+        assert_eq!(
+            spawns[0].2["OTTERFLO_RUN_FILE"],
+            crate::agents::BUILT_IN_RUN_FILE
+        );
+        let received = fake.received.lock().unwrap().clone();
+        let new = received
+            .iter()
+            .find(|(method, _)| method == "session/new")
+            .unwrap();
+        assert_eq!(new.1["cwd"], "/home/agent");
+        assert_eq!(
+            new.1["mcpServers"][0]["headers"][0]["value"],
+            "Bearer mcp-run-token"
+        );
+        assert_eq!(*fake.prompts.lock().unwrap(), ["Fix the failing test."]);
+        assert!(sandbox.is_stopped());
+    }
+
+    #[tokio::test]
+    async fn fails_a_built_in_run_with_the_agents_own_words() {
+        let built_in = || {
+            let mut built_in = run(
+                model("anthropic", "m", Some("ofp_token"), None),
+                crate::rules::Rules::new(),
+            );
+            built_in.workdir = crate::agents::BUILT_IN_HOME.into();
+            built_in.run_file = Some(json!({ "version": 1 }));
+            built_in
+        };
+        // Still running: its error says it all, whatever it logged to stderr.
+        let mut fake = FakeAgent::new(Arc::new(|_c: AgentContext| {
+            Box::pin(async move {
+                json!({ "error": { "code": -32603, "message": "The call to Anthropic failed: The model proxy refused the run's token." } })
+            })
+        }));
+        fake.stderr = "Session 1: 11 tools, anthropic/m\n".into();
+        let (harness, _) = make(crate::agents::otterflo_agent(), Arc::new(fake));
+        let result = harness
+            .run(
+                built_in(),
+                Recorder::new(|_| None),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(
+            (result.status, result.summary.as_str()),
+            (
+                Status::Failed,
+                "The call to Anthropic failed: The model proxy refused the run's token."
+            )
+        );
+        // Its process died: what it wrote to stderr says why.
+        let provider = Arc::new(FakeProvider::default());
+        *provider.configure.lock().unwrap() = Box::new(|sandbox| {
+            *sandbox.on_spawn.lock().unwrap() = Some(Box::new(|_, _| {
+                let (stdin, _) = tokio::io::duplex(64);
+                let (_stdout_tx, stdout) = mpsc::channel::<Bytes>(1);
+                let (stderr_tx, stderr) = mpsc::channel::<Bytes>(4);
+                let _ = stderr_tx.try_send(Bytes::from_static(
+                    b"RangeError: Maximum call stack size exceeded\n",
+                ));
+                SandboxProcess {
+                    stdin: Box::pin(stdin),
+                    stdout,
+                    stderr,
+                    exit: Box::pin(async { 1 }),
+                }
+            }));
+        });
+        let harness = AcpHarness {
+            agent: crate::agents::otterflo_agent(),
+            provider,
+            stop_timeout: Duration::from_millis(300),
+        };
+        let result = harness
+            .run(
+                built_in(),
+                Recorder::new(|_| None),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Failed);
+        assert!(
+            result
+                .summary
+                .ends_with(" The agent said: RangeError: Maximum call stack size exceeded"),
+            "{}",
+            result.summary
         );
     }
 
@@ -1659,9 +2209,16 @@ mod tests {
                                         result = script => result.unwrap_or(Value::Null),
                                         _ = cancelled.cancelled() => json!({ "stopReason": "cancelled" }),
                                     };
-                                    let _ = out.send(
-                                        json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                                    );
+                                    // A script's `{ "error": … }` answers the prompt with an error.
+                                    let answer = match result.get("error") {
+                                        Some(error) => {
+                                            json!({ "jsonrpc": "2.0", "id": id, "error": error })
+                                        }
+                                        None => {
+                                            json!({ "jsonrpc": "2.0", "id": id, "result": result })
+                                        }
+                                    };
+                                    let _ = out.send(answer);
                                 });
                             }
                             _ => {}
@@ -1757,12 +2314,14 @@ mod tests {
         rules(&[("*", Ask), ("read", Allowed), ("read_file", Allowed)])
     }
 
-    fn started(name: &str, server: &str, title: &str, id: &str) -> HarnessEvent {
+    /// A started step; `Value::Null` for one sent without input.
+    fn started(name: &str, server: &str, title: &str, id: &str, input: Value) -> HarnessEvent {
         HarnessEvent::StepStarted {
             step_id: id.into(),
             name: name.into(),
             server: server.into(),
             title: title.into(),
+            input: (!input.is_null()).then_some(input),
         }
     }
 
@@ -1828,13 +2387,21 @@ mod tests {
             recorder.events(),
             vec![
                 HarnessEvent::Delta("Let me run the tests. ".into()),
-                started("shell", "sandbox", "Run npm test", "call_0"),
+                started(
+                    "shell",
+                    "sandbox",
+                    "Run npm test",
+                    "call_0",
+                    // This run copied nothing in, so its workdir (`cwd`) is no workspace path.
+                    Value::Null
+                ),
                 finished("call_0", StepStatus::Ok, "Exited with code 1"),
                 started(
                     "read_file",
                     "otterflo",
                     "Read /Engineering/notes.md",
-                    "call_1"
+                    "call_1",
+                    json!({ "path": "/Engineering/notes.md" })
                 ),
                 finished("call_1", StepStatus::Ok, "Done"),
                 HarnessEvent::Delta("\n\n".into()),

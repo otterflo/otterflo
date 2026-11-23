@@ -228,7 +228,7 @@ describe("run events reducer", () => {
     expect(replay(["run.started", { run: run() }], ["run.failed", aborted]).status).toBe("failed");
   });
 
-  it("fails with the worker's reason", () => {
+  it("fails with the runner's reason", () => {
     const state = replay(
       ["run.started", { run: run() }],
       ["run.failed", { error: "There is no Anthropic key for this workspace. An owner or admin can add Anthropic under model providers." }],

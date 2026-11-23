@@ -2,7 +2,7 @@
 // one. Framework-free. One set of rules covers both kinds of tool:
 // - The Otterflo MCP tools (files, tasks), enforced by the API's MCP server for run tokens.
 // - The sandbox's own tools, used by coding agents inside their sandbox and enforced by the
-//   harness (packages/sandbox, "Rule keys a harness reads").
+//   runner (apps/runner/src/rules.rs, "Rule keys").
 import type { ToolRuleValue } from '../entities/tool-rule.entity.js';
 
 /**
@@ -115,7 +115,7 @@ export function toolsByGroup(
 
 /**
  * The rules a run gets, with the tools that take only Allowed or Off settled: one that would ask
- * (no rule and no `*`, a `*` of Ask, or an old stored Ask) is Off, written out, so the worker, the
+ * (no rule and no `*`, a `*` of Ask, or an old stored Ask) is Off, written out, so the runner, the
  * runner and the harnesses never fall back to Ask for it. One that follows a `*` of Allowed or Off
  * (Full access, or the workspace's own) is left to follow it.
  */
@@ -131,7 +131,7 @@ export function settleNoAskTools(rules: Record<string, ToolRuleValue>): Record<s
 /**
  * The rule for a tool call: the tool's own rule, else the workspace's `*` rule, else the default,
  * where tools that only read (MCP `readOnlyHint`) are allowed, webfetch is off and every other
- * tool asks. The agent worker decides the same way (apps/agents/src/otterflo/tools.ts); runs get
+ * tool asks. The runner decides the same way for a coding agent's own tools; runs get
  * webfetch settled in their rules (settleNoAskTools), so no one falls back to Ask for it.
  */
 export function ruleForTool(tool: string, rules: Record<string, ToolRuleValue>, readOnly: boolean): ToolRuleValue {

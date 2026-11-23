@@ -21,7 +21,7 @@ const toDto = (rule: ToolRule): ToolRuleDto => ({
 /**
  * The rules a person's runs follow, by tool name, with `*` as the workspace's default when it
  * set one. A person's own rule wins over the workspace's, except that the workspace's Off always
- * holds. Tools with no rule fall back to the agent worker's default: read-only tools (MCP
+ * holds. Tools with no rule fall back to the runner's default: read-only tools (MCP
  * `readOnlyHint`) are allowed, every other tool asks.
  */
 export function mergeRules(

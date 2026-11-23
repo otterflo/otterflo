@@ -2,7 +2,7 @@
 // its task's team only; a run token's sessions end with the run and its requests are counted
 // like an API key's; a held call answers when the run ends; approvals are answered by the
 // signed-in person only, never after they expire, and a decision that can't reach the run is
-// put back; approval cards keep up to 64 KiB of input and store any text. The test plays the worker.
+// put back; approval cards keep up to 64 KiB of input and store any text. The test plays the runner.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
@@ -51,7 +51,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
 
   const connect = async (token: string) => {
     const client = new Client({ name: 'opencode', version: '2.3.2' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
     clients.push(client);
     return client;
   };
@@ -75,7 +75,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     await eventually(async () => ((await run(created.id)).status === 'running' ? true : undefined));
     return { taskId, runId: created.id as string, token: (await contextOf(created.id)).mcp.token as string };
   };
-  /** A card the worker asks for, stored. */
+  /** A card the runner asks for, stored. */
   const workerCard = async (runId: string, approval: Json = {}) => {
     const id = randomUUID();
     await emit(runId, 'approval.requested', { approval: { id, tool: 'send_invoice', title: 'Send invoice', details: 'Otterflo wants to use Send invoice.', input: {}, ...approval } });
@@ -126,18 +126,18 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
 
   it("ends a run token's sessions with the run, and counts its requests like an API key's", async () => {
     const { runId, token } = await startedRun();
-    const init = await t.browser().post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${token}` }).send(initialize).expect(200);
+    const init = await t.browser().post('/internal/mcp').set({ accept: ACCEPT, authorization: `Bearer ${token}` }).send(initialize).expect(200);
     const sessionId = init.headers['mcp-session-id'] as string;
     const list = () =>
       t.browser()
-        .post('/mcp')
+        .post('/internal/mcp')
         .set({ accept: ACCEPT, authorization: `Bearer ${token}`, 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18' })
         .send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     expect(await t.redis.zrange(`otterflo:mcp:sessions:run:${runId}`, 0, -1)).toEqual([sessionId]);
-    // No longer than the token: 30 minutes of budget plus 10 for the built-in agent.
+    // No longer than the token: a day plus the run's 30 minutes of budget, as for every run.
     const ttl = await t.redis.ttl(`otterflo:mcp:session:${sessionId}`);
-    expect(ttl).toBeGreaterThan(30 * 60);
-    expect(ttl).toBeLessThanOrEqual(40 * 60);
+    expect(ttl).toBeGreaterThan(24 * 3600);
+    expect(ttl).toBeLessThanOrEqual(24 * 3600 + 30 * 60);
 
     // 600 requests a minute, as for an API key.
     const window = Math.floor(Date.now() / 60_000);
@@ -160,7 +160,11 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     const held = call(agent, 'write_file', { path: '/Marketing/held.md', content: 'x' });
     const card = await heldCard('write_file', runId);
     await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
-    expect(await held).toEqual({ isError: true, content: [{ type: 'text', text: 'The run ended before anyone answered, so write_file did not run.' }] });
+    expect(await held).toEqual({
+      isError: true,
+      content: [{ type: 'text', text: 'The run ended before anyone answered, so write_file did not run.' }],
+      _meta: { otterflo: { approval: 'canceled' } },
+    });
     expect((await approvalRow(card.id)).status).toBe('canceled');
   });
 

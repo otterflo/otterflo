@@ -38,8 +38,6 @@ pub struct Config {
     pub proxy_url: String,
     /// Where the proxy sends Anthropic calls. Tests point it at a scripted model.
     pub anthropic_url: String,
-    /// The switch: the runner takes coding agents' runs only with `rust`.
-    pub coding_runner: String,
 }
 
 impl std::fmt::Debug for DevKeys {
@@ -179,10 +177,6 @@ impl Config {
             &mut problems,
         )
         .unwrap_or_default();
-        let coding_runner = var("CODING_RUNNER").unwrap_or_else(|| "ts".into());
-        if coding_runner != "ts" && coding_runner != "rust" {
-            problems.push("CODING_RUNNER: must be ts or rust".into());
-        }
         let config = Config {
             api_url,
             service_token,
@@ -216,7 +210,6 @@ impl Config {
             proxy_port,
             proxy_url: proxy_url.unwrap_or_default(),
             anthropic_url,
-            coding_runner,
         };
         if config.per_run && crate::docker::SubnetPool::parse(&config.subnets).is_err() {
             problems.push(format!(
@@ -277,7 +270,6 @@ mod tests {
             ),
             (4, 4310, false, false)
         );
-        assert_eq!(config.coding_runner, "ts");
         assert!(config.consumer.starts_with("runner-"));
         let error = Config::from_vars(&HashMap::new()).err().unwrap();
         assert!(
@@ -306,7 +298,6 @@ mod tests {
             "SANDBOX_RUNNER_CONTAINER".into(),
             "otterflo-runner-1".into(),
         );
-        with.insert("CODING_RUNNER".into(), "rust".into());
         let config = Config::from_vars(&with).unwrap();
         assert!(config.per_run);
         assert_eq!(config.subnets, "10.213.0.0/16");
@@ -345,8 +336,7 @@ mod tests {
         assert!(config.egress && !config.allow_private);
         assert!(config.keys.openai.is_none());
         with.insert("RUNNER_CONCURRENCY".into(), "0".into());
-        with.insert("CODING_RUNNER".into(), "go".into());
         let error = Config::from_vars(&with).err().unwrap();
-        assert!(error.contains("RUNNER_CONCURRENCY") && error.contains("CODING_RUNNER"));
+        assert!(error.contains("RUNNER_CONCURRENCY"));
     }
 }

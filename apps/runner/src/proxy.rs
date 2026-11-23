@@ -1,5 +1,5 @@
-//! The model proxy: how coding agents in sandboxes call models without ever holding a real key
-//! (contracts/agent-runs.md, "Model proxy"). Ported from the worker's `proxy/model-proxy.ts`.
+//! The model proxy: how agents in sandboxes call models without ever holding a real key
+//! (contracts/agent-runs.md, "Model proxy").
 //!
 //! Each run gets a random token (`ofp_…`) and a base URL. The agent sends its model calls here
 //! with the token as its API key. The proxy checks the token, puts the run's model (or its fast
@@ -332,8 +332,8 @@ fn token_of(headers: &HeaderMap) -> Option<String> {
         .then(|| token.to_string())
 }
 
-/// A URL path with `.` and `..` segments resolved (also when written as `%2e`), as the
-/// worker's URL parser does, and without any leading `/v1`.
+/// A URL path with `.` and `..` segments resolved (also when written as `%2e`), as a URL
+/// parser does, and without any leading `/v1`.
 fn normalize_path(raw: &str) -> String {
     let mut segments: Vec<&str> = Vec::new();
     let parts: Vec<&str> = raw.split('/').skip(1).collect();
@@ -1842,6 +1842,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn routes_google_through_its_openai_api_with_tool_calls_and_counts_its_thinking() {
+        let setup = setup().await;
+        let meter = TestMeter::new("google", 500.0);
+        let route = ProxyRoute {
+            api: Api::OpenAi,
+            provider: "google".into(),
+            base_url: format!("{}/v1beta/openai", setup.upstream_url),
+            api_key: Some("sk-real-key".into()),
+            model: "gemini-4-carbon".into(),
+            fast_model: None,
+        };
+        let opened = open(&setup, route, meter.clone());
+        assert!(opened.base_url.ends_with("/v1"));
+        let tool_call = serde_json::json!({ "choices": [{ "index": 0, "delta": { "role": "assistant", "tool_calls": [{ "index": 0, "id": "call_1", "type": "function", "function": { "name": "write_file", "arguments": "{\"path\":\"/Marketing/notes.md\"}" } }] } }] });
+        let streamed = tool_call.clone();
+        setup.upstream.answer(move |_| {
+            sse_answer(&[
+                ("", streamed.clone()),
+                ("", serde_json::json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }] })),
+                ("", serde_json::json!({ "choices": [], "usage": { "prompt_tokens": 1000, "completion_tokens": 50, "total_tokens": 1350 } })),
+            ])
+        });
+        let answer = post(
+            format!("{}/v1/chat/completions", setup.proxy.local_url()),
+            &opened.token,
+            false,
+            serde_json::json!({
+                "model": "gemini-4-carbon", "stream": true, "messages": [{ "role": "user", "content": "Save the notes." }],
+                "tools": [{ "type": "function", "function": { "name": "write_file", "parameters": { "type": "object" } } }],
+            }),
+        )
+        .await;
+        assert_eq!(answer.status().as_u16(), 200);
+        let text = answer.text().await.unwrap();
+        // The tool call streams through as Gemini wrote it.
+        assert!(text.contains(&tool_call.to_string()), "{text}");
+        let seen = setup.upstream.seen().last().unwrap().clone();
+        assert_eq!(seen.path, "/v1beta/openai/chat/completions");
+        assert_eq!(seen.headers["authorization"], "Bearer sk-real-key");
+        assert_eq!(
+            seen.body["stream_options"],
+            serde_json::json!({ "include_usage": true })
+        );
+        assert_eq!(seen.body["model"], "gemini-4-carbon");
+        // Thinking counts as output, as Google bills it.
+        assert_eq!(
+            meter.counted().last().unwrap().0,
+            StepUsage::tokens(1000, 350, 0)
+        );
+    }
+
+    #[tokio::test]
     async fn passes_provider_errors_on_as_they_are_and_counts_nothing_for_them() {
         let setup = setup().await;
         let meter = TestMeter::new("anthropic", 500.0);
@@ -2047,7 +2099,7 @@ mod tests {
             route_to(&setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5"),
             meter.clone(),
         );
-        // A 9 MiB answer, larger than the worker's limit for reading usage.
+        // A 9 MiB answer: its usage is read whatever its size.
         setup.upstream.answer(|_| {
             json_answer(200, serde_json::json!({ "content": [{ "type": "text", "text": "x".repeat(9 * 1024 * 1024) }], "usage": { "input_tokens": 70, "output_tokens": 900 } }))
         });

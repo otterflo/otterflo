@@ -276,7 +276,7 @@ pub fn interrupted_message(agent: &str, saved_files: usize) -> String {
         n => format!(" The {n} files it changed were saved."),
     };
     format!(
-        "The runner stopped while {agent} was working on this run. Coding agents can't pick up where they left off yet, so start the run again.{saved}"
+        "The runner stopped while {agent} was working on this run. It can't pick up where it left off yet, so start the run again.{saved}"
     )
 }
 
@@ -468,7 +468,7 @@ mod tests {
     fn says_what_happens_when_a_runner_stops() {
         assert_eq!(
             interrupted_message("OpenCode", 0),
-            "The runner stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again."
+            "The runner stopped while OpenCode was working on this run. It can't pick up where it left off yet, so start the run again."
         );
         assert!(interrupted_message("Claude Code", 1).ends_with("The file it changed was saved."));
         assert!(interrupted_message("Codex", 2).ends_with("The 2 files it changed were saved."));

@@ -27,11 +27,6 @@ import { RunCallCache } from '../services/run-call-cache.service.js';
 import { RunScopeService } from '../services/run-scope.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
-/**
- * An approval the person already allowed, sent with the call it allows: the built-in agent, on
- * resume. Only runs without a sandbox may send it; a sandbox's is ignored, wherever it comes from.
- */
-const APPROVAL_HEADER = 'x-otterflo-approval';
 
 /** Whether a request lists or calls tools, so the run's rules are needed (batches might). */
 function usesTools(body: unknown): boolean {
@@ -51,7 +46,7 @@ const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0', error
 
 /**
  * The paths the MCP server answers on. `/mcp` is public. `/internal/mcp` is for the sandbox gateway
- * (and sandboxes of a worker or runner on the host): public proxies never route `/internal`.
+ * (and sandboxes of a runner on the host): public proxies never route `/internal`.
  */
 export const PUBLIC_MCP_PATH = 'mcp';
 export const INTERNAL_MCP_PATH = 'internal/mcp';
@@ -87,8 +82,8 @@ function clientInfoOf(body: { params?: { clientInfo?: unknown } }): McpClientInf
  * Each request gets a fresh stateless transport; the session (key and agent) is kept in Redis
  * under the `Mcp-Session-Id` this endpoint issues on `initialize`.
  *
- * The same server answers on `/internal/mcp` for the sandbox gateway. Run tokens of sandboxed runs
- * work only there; on the public `/mcp` they get 403.
+ * The same server answers on `/internal/mcp` for the sandbox gateway. Run tokens work only there:
+ * every run works in a sandbox, the built-in agent's too, so on the public `/mcp` they get 403.
  */
 @ApiExcludeController()
 @Public()
@@ -142,7 +137,7 @@ export class McpController {
     const run = runContext ? once(async () => runContext.record ?? (await this.scopes.activeRun(runContext.id))) : null;
     const team = once(async () => (run ? this.runCache.teamOf(await run()) : null));
     const hangUp = new AbortController();
-    const gate = run && usesTools(body) ? await this.gateFor(await run(), req, hangUp.signal) : undefined;
+    const gate = run && usesTools(body) ? await this.gateFor(await run(), hangUp.signal) : undefined;
     // An Off tool isn't listed; a call to one anyway gets a plain answer.
     const call = gate ? calledTool(body) : null;
     if (gate && call && gate.isOff(call.name)) {
@@ -166,15 +161,11 @@ export class McpController {
   }
 
   /** The rules of a run token's run, as they are now, for every tool call in this request. */
-  private async gateFor(run: Run, req: Request, signal: AbortSignal): Promise<ToolGate> {
-    // Grants are for the built-in agent in the worker. A coding agent's sandbox could reach this
-    // endpoint without the gateway, which drops the header, so its header counts for nothing.
-    const grant = run.sandbox ? null : req.header(APPROVAL_HEADER)?.trim() || null;
+  private async gateFor(run: Run, signal: AbortSignal): Promise<ToolGate> {
     return new RunToolGate({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name },
       rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
-      grant,
       signal,
     });
   }
@@ -269,14 +260,14 @@ export class McpController {
 }
 
 /**
- * A coding agent's sandbox reaches the MCP server only through the sandbox gateway, on the
- * internal path. Its run token on the public `/mcp` (a sandbox with the internet, say) gets 403.
+ * A run's sandbox reaches the MCP server only through the sandbox gateway, on the internal path.
+ * A run token on the public `/mcp` (from a sandbox with the internet, say) gets 403.
  */
 function refuseSandboxOnPublicPath(req: Request, actor: Actor): void {
-  if (actor.run?.record?.sandbox && !onInternalPath(req)) {
+  if (actor.run && !onInternalPath(req)) {
     throw forbidden(
       'This run works in a sandbox, so it reaches the MCP server through the sandbox gateway only, not the public /mcp. ' +
-        'Set SANDBOX_MCP_URL to the gateway (or to the API\'s /internal/mcp for a worker or runner on the host).',
+        'Set SANDBOX_MCP_URL to the gateway (or to the API\'s /internal/mcp for a runner on the host).',
     );
   }
 }

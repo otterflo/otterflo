@@ -1,7 +1,6 @@
 //! A run's workspace folder in its sandbox: copied in at the start, and what changed saved back
 //! at the end, each changed file with the version it was copied in at, so a file someone else
-//! saved meanwhile comes back as a conflict instead of being overwritten. Ported from
-//! packages/sandbox (`workspace/sync.ts` and `paths.ts`).
+//! saved meanwhile comes back as a conflict instead of being overwritten.
 
 use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::storage::{StorageClient, StorageError};
@@ -591,7 +590,6 @@ struct Change {
 /// while they are read. A file that can't be read or saved is reported in `skipped` with the
 /// reason, and the others are still saved; so are files past the run's limits. When the
 /// storage service or Docker stays out of reach, it returns what it did so far in the error.
-/// Ported from packages/sandbox (`workspace/sync.ts`, `saveBack`).
 pub async fn save_back(
     storage: &StorageClient,
     sandbox: &dyn Sandbox,

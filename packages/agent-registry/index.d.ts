@@ -9,13 +9,13 @@ export interface AgentDefinition {
   readonly kind: AgentKind;
   /** The runtime that runs it: `otterflo` (built in), or a coding agent's harness id. Null for `mcp`. */
   readonly harness: string | null;
-  /** The built-in agent runs in the worker and needs no sandbox. */
+  /** The built-in agent: always available, in its own sandbox image on the server's runner. */
   readonly builtIn: boolean;
   /** It ran a task end to end through Otterflo. An unverified coding agent stays off. */
   readonly verified: boolean;
   /**
    * Whether Otterflo can start it on this server now. In `AGENTS` this is the default;
-   * `agentsWith` and `findAgentWith` turn a verified coding agent on while an agent worker can run it.
+   * `agentsWith` and `findAgentWith` turn a verified coding agent on while a runner can run it.
    */
   readonly available: boolean;
   /** @deprecated The same as `available`. */
@@ -54,7 +54,7 @@ export declare function clientNameKey(name: unknown): string;
 /** The agent an MCP client is, by its `clientInfo` name: its id, one of its `mcpClientNames`, or one of its prefixes. */
 export declare function agentForClient(name: unknown): AgentDefinition | undefined;
 export declare function enabledAgents(): AgentDefinition[];
-/** Every agent, with `available` as this server has it: `harnesses` lists the harness ids a worker can run. */
+/** Every agent, with `available` as this server has it: `harnesses` lists the harness ids a runner can run. */
 export declare function agentsWith(harnesses: Iterable<string> | null | undefined, options?: AgentsWithOptions): AgentDefinition[];
 /** The agent with this id, with `available` as this server has it (see `agentsWith`). */
 export declare function findAgentWith(id: unknown, harnesses: Iterable<string> | null | undefined, options?: AgentsWithOptions): AgentDefinition | undefined;

@@ -49,13 +49,13 @@ const LEADER_LOCK = 0x6f66_7265;
 const LEADER_RETRY_MS = 5_000;
 const BATCH = 100;
 const BLOCK_MS = 2_000;
-/** A run no worker has picked up after this long fails, with a message saying so. */
+/** A run no runner has picked up after this long fails, with a message saying so. */
 export const QUEUE_TIMEOUT_MINUTES = 10;
-/** A stopped run the worker never ended (no event for this long) is ended by the API. */
+/** A stopped run the runner never ended (no event for this long) is ended by the API. */
 export const STOP_GRACE_MINUTES = 10;
 /** An MCP card still pending this long past `expires_at` lost the instance that held its call. */
 const MCP_CARD_GRACE_SECONDS = 60;
-/** A decision on a worker's card the run hasn't moved past after this long is sent again. */
+/** A decision on a runner's card the run hasn't moved past after this long is sent again. */
 const RESUME_GRACE_SECONDS = 60;
 /** The same decision is sent again at most this often. */
 const RESUME_AGAIN_MS = 5 * 60_000;
@@ -154,7 +154,7 @@ function placeholderData(event: RunEventEntry): Record<string, unknown> {
 }
 
 /**
- * Reads the worker's events from `otterflo:run-events` (consumer group `api`), numbers and
+ * Reads the runner's events from `otterflo:run-events` (consumer group `api`), numbers and
  * stores them, applies them (run status, approvals, the chat's assistant messages), tells every
  * API instance about them, and calls the run-ended listeners.
  *
@@ -456,7 +456,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const step = cleanStepStarted(data);
         if (!step) return null;
         if (!isChatRun(run)) return { data: { ...step } };
-        // Where the step works, from the worker's `input` (never stored): its chat's hidden parts.
+        // Where the step works, from the runner's `input` (never stored): its chat's hidden parts.
         const roots = await this.rootsFor(run, step.tool, data.input);
         return { data: { ...step, roots }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, roots) };
       }
@@ -491,8 +491,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const changes: Record<string, ColumnValue> = status === 'pending' ? { status: 'waiting_approval' } : {};
         const dto = toApprovalDto(rowToApproval(row), run, person.name);
         if (!isChatRun(run)) return { changes, data: { approval: dto } };
-        // A card the MCP server holds, or any card of the built-in agent, is for an Otterflo tool;
-        // a coding agent's own cards are for its sandbox's tools.
+        // A card the MCP server holds is for an Otterflo tool, and so is any card of the built-in
+        // agent, whose tools are all Otterflo's; a coding agent's own cards are for its sandbox's tools.
         const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
         const roots = await this.rootsFor(run, { name: approval.tool, server }, approval.input);
         return { changes, data: { approval: dto, roots }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, roots) };
@@ -689,9 +689,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   }
 
   /**
-   * Sends a decision on a worker's card again when the run did nothing since it (its last event
-   * is still that `approval.resolved`): the resume may never have reached the worker. A resume
-   * that arrives twice does nothing the second time (the worker claims each one once).
+   * Sends a decision on a runner's card again when the run did nothing since it (its last event
+   * is still that `approval.resolved`): the resume may never have reached the runner. A resume
+   * that arrives twice does nothing the second time (the runner claims each one once).
    */
   private async sweepResumes(client: pg.Client): Promise<void> {
     const { rows } = await client.query<{
@@ -730,7 +730,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     }
   }
 
-  /** Fails runs no worker picked up in time, so they don't wait forever. */
+  /** Fails runs no runner picked up in time, so they don't wait forever. */
   private async sweepQueued(client: pg.Client): Promise<void> {
     const { rows } = await client.query<{ id: string }>(
       `SELECT "id" FROM "runs" WHERE "status" = 'queued' AND "finished_at" IS NULL
@@ -739,12 +739,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     );
     for (const { id } of rows) {
       await this.streams.appendEvent(id, 'run.failed', {
-        error: `No agent worker picked up this run within ${QUEUE_TIMEOUT_MINUTES} minutes. Check that the agent worker is running, then try again.`,
+        error: `No runner picked up this run within ${QUEUE_TIMEOUT_MINUTES} minutes. Check that the runner is running, then try again.`,
       });
     }
   }
 
-  /** Ends stopped runs the worker never ended (a lost stop), once nothing happened to them for a while. */
+  /** Ends stopped runs the runner never ended (a lost stop), once nothing happened to them for a while. */
   private async sweepStopped(client: pg.Client): Promise<void> {
     const { rows } = await client.query<{ id: string; stopped_by: PersonRef | null; usage: unknown; changed_files: unknown; conflicts: unknown }>(
       `SELECT "id", "stopped_by", "usage", "changed_files", "conflicts" FROM "runs" WHERE "status" = 'stopped' AND "finished_at" IS NULL
@@ -755,7 +755,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       const name = cleanPerson(row.stopped_by)?.name;
       await this.streams.appendEvent(row.id, 'run.finished', {
         status: 'stopped',
-        summary: `${name ? `Stopped by ${name}.` : 'Stopped.'} The agent worker didn't confirm the stop, so the run ended here.`,
+        summary: `${name ? `Stopped by ${name}.` : 'Stopped.'} The runner didn't confirm the stop, so the run ended here.`,
         usage: row.usage,
         changedFiles: row.changed_files,
         conflicts: row.conflicts,

@@ -76,8 +76,8 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     await eventually(async () => ((await run(created.id)).status === 'running' ? true : undefined));
     return { taskId, run: created as Json, runId: created.id as string, token: (await contextOf(created.id)).mcp.token as string };
   };
-  /** An MCP client called `name`, with a key or a run token, on the public `/mcp` or the gateway's `/internal/mcp`. */
-  const connect = async (credential: string, name = 'opencode', headers: Record<string, string> = {}, path = '/mcp') => {
+  /** An MCP client called `name`, with a key or a run token, on the gateway's `/internal/mcp` or the public `/mcp`. */
+  const connect = async (credential: string, name = 'opencode', headers: Record<string, string> = {}, path = '/internal/mcp') => {
     const client = new Client({ name, version: '1.0.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}${path}`), { requestInit: { headers: { Authorization: `Bearer ${credential}`, ...headers } } }));
     clients.push(client);
@@ -176,7 +176,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
       await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
       return context.rules as Json;
     };
-    // Nothing set: Off, written out, so no worker or runner falls back to Ask.
+    // Nothing set: Off, written out, so no runner or runner falls back to Ask.
     expect((await rulesOf({ agent: 'otterflo' })).webfetch).toBe('off');
     // Full access opens it, as it opens every tool that isn't Off.
     expect(await rulesOf({ agent: 'otterflo', mode: 'full_access' })).toEqual({ '*': 'allowed' });
@@ -200,9 +200,9 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     await priya.agent.delete(`${rules}/webfetch`).expect(204);
   });
 
-  it("points a sandboxed run's context at /internal/mcp, and the built-in agent's at /mcp", async () => {
+  it("points every run's context at /internal/mcp: the built-in agent works in a sandbox too", async () => {
     const builtIn = await startedRun();
-    expect((await contextOf(builtIn.runId)).mcp.url).toBe(`${process.env.API_PUBLIC_URL}/mcp`);
+    expect((await contextOf(builtIn.runId)).mcp.url).toBe(`${process.env.API_PUBLIC_URL}/internal/mcp`);
     await priya.agent.post(`/v1/runs/${builtIn.runId}/stop`).expect(202);
     await reportWorker('opencode');
     try {
@@ -214,9 +214,9 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     }
   });
 
-  it('starts Codex in development once a worker has it, when DEV_VERIFIED_AGENTS names it', async () => {
+  it('starts Codex in development once a runner has it, when DEV_VERIFIED_AGENTS names it', async () => {
     const codexOf = async () => ((await priya.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[]).find((agent) => agent.id === 'codex')!;
-    // Verified here, but no worker has its image yet.
+    // Verified here, but no runner has its image yet.
     expect(await codexOf()).toMatchObject({ available: false, unavailableReason: 'no_sandbox' });
     await reportWorker('codex');
     try {
@@ -267,46 +267,43 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 
-  it("answers a sandboxed run's token only on the gateway's /internal/mcp; the built-in agent and keys use /mcp", async () => {
+  it("answers a run's token only on the gateway's /internal/mcp, the built-in agent's too; keys use either", async () => {
     await reportWorker('opencode');
     try {
-      const { runId, token } = await startedRun({ agent: 'opencode' });
-      // Public /mcp: refused, whatever the letter case of the path.
-      for (const path of ['/mcp', '/MCP']) {
-        const refused = await t.browser().post(path).set({ accept: ACCEPT, authorization: `Bearer ${token}` }).send(initialize).expect(403);
-        expect(refused.body.error).toEqual({ code: 'forbidden', message: expect.stringMatching(/^This run works in a sandbox, so it reaches the MCP server through the sandbox gateway only/) });
+      const coding = await startedRun({ agent: 'opencode' });
+      const builtIn = await startedRun();
+      for (const { token } of [coding, builtIn]) {
+        // Public /mcp: refused, whatever the letter case of the path.
+        for (const path of ['/mcp', '/MCP']) {
+          const refused = await t.browser().post(path).set({ accept: ACCEPT, authorization: `Bearer ${token}` }).send(initialize).expect(403);
+          expect(refused.body.error).toEqual({ code: 'forbidden', message: expect.stringMatching(/^This run works in a sandbox, so it reaches the MCP server through the sandbox gateway only/) });
+        }
+        await t.browser().delete('/mcp').set({ authorization: `Bearer ${token}`, 'mcp-session-id': 'whatever' }).expect(403);
+        // The gateway's path: the same server.
+        expect(json(await call(await connect(token, 'otterflo-agent'), 'list_tasks')).tasks).toEqual(expect.any(Array));
       }
-      await t.browser().delete('/mcp').set({ authorization: `Bearer ${token}`, 'mcp-session-id': 'whatever' }).expect(403);
-      // The gateway's path: the same server.
-      const sandbox = await connect(token, 'opencode', {}, '/internal/mcp');
-      expect(json(await call(sandbox, 'list_tasks')).tasks).toEqual(expect.any(Array));
-      await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+      for (const { runId } of [coding, builtIn]) await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
     } finally {
       await t.redis.hdel(AVAILABLE, `opencode|${WORKER}`, `sandbox:docker|${WORKER}`);
     }
-    // The built-in agent's run token (no sandbox) and API keys work on /mcp, and on the internal path too.
-    const { runId, token } = await startedRun();
-    expect(json(await call(await connect(token), 'list_tasks')).tasks).toEqual(expect.any(Array));
-    expect(json(await call(await connect(token, 'otterflo-agent', {}, '/internal/mcp'), 'list_tasks')).tasks).toEqual(expect.any(Array));
-    expect(json(await call(await connect(priya.key, 'claude-code', {}, '/internal/mcp'), 'list_tasks')).tasks).toEqual(expect.any(Array));
-    await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    // API keys work on both.
+    for (const path of ['/mcp', '/internal/mcp']) expect(json(await call(await connect(priya.key, 'claude-code', {}, path), 'list_tasks')).tasks).toEqual(expect.any(Array));
   });
 
-  it("ignores an approval grant from a sandboxed run's token, even on the internal path: the call asks again", async () => {
+  it('has no approval grants: an X-Otterflo-Approval header with an allowed card does nothing, and the call asks again', async () => {
     await reportWorker('opencode');
     try {
-      const { runId, token } = await startedRun({ agent: 'opencode' });
-      expect((await run(runId)).sandbox).toEqual({ kind: 'docker' });
+      // The built-in agent once sent this header when it resumed; no run can now.
+      const { runId, token } = await startedRun();
       // A card the person allowed, not yet used.
       const approvalId = randomUUID();
       await emit(runId, 'approval.requested', {
-        approval: { id: approvalId, runId, tool: 'write_file', title: 'Save plan.md', details: 'OpenCode wants to save it.', input: {}, requestedFor: priya.userId, status: 'pending' },
+        approval: { id: approvalId, runId, tool: 'write_file', title: 'Save plan.md', details: 'Otterflo wants to save it.', input: {}, requestedFor: priya.userId, status: 'pending' },
       });
       await eventually(async () => ((await pending()).some((card) => card.id === approvalId) ? true : undefined));
       await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
 
-      // A sandbox that reaches the internal path without the gateway, which drops the header.
-      const sandbox = await connect(token, 'opencode', { 'X-Otterflo-Approval': approvalId }, '/internal/mcp');
+      const sandbox = await connect(token, 'otterflo-agent', { 'X-Otterflo-Approval': approvalId });
       const held = call(sandbox, 'write_file', { path: '/General/plan.md', content: '# Plan' });
       const card = await heldCard('write_file', runId);
       expect(card.id).not.toBe(approvalId);

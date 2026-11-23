@@ -1,7 +1,6 @@
-//! The coding agents the runner starts over ACP, each as a small config: its image, how it
-//! starts, how the run's model and rules reach it. Versions match packages/sandbox/docker and
-//! the Makefile. Ported from packages/sandbox (`agents/acp-agents.ts`, `agents/claude.ts` and
-//! `opencode/config.ts`).
+//! The agents the runner starts over ACP, the built-in one included, each as a small config:
+//! its image, how it starts, how the run's model and rules reach it. Their versions come from
+//! sandbox/versions.ts, as the Makefile's do (build.rs).
 
 use crate::harness::HarnessRun;
 use crate::rules::{
@@ -12,10 +11,16 @@ use crate::sandbox::SandboxFile;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-// From packages/sandbox, where the sandbox images' versions are set (build.rs).
+// From sandbox/versions.ts, where the sandbox images' versions are set (build.rs).
 pub const OPENCODE_VERSION: &str = env!("OTTERFLO_OPENCODE_VERSION");
 pub const CLAUDE_CODE_VERSION: &str = env!("OTTERFLO_CLAUDE_CODE_VERSION");
 pub const CODEX_VERSION: &str = env!("OTTERFLO_CODEX_VERSION");
+/// The built-in agent's image (apps/otterflo-agent), versioned beside the coding agents.
+pub const OTTERFLO_AGENT_VERSION: &str = env!("OTTERFLO_BUILT_IN_VERSION");
+/// Where the built-in agent works: its home. It has no workspace folder.
+pub const BUILT_IN_HOME: &str = "/home/agent";
+/// The built-in agent's run file (contracts/builtin-agent.md).
+pub const BUILT_IN_RUN_FILE: &str = "/etc/otterflo/run/run.json";
 
 /// How long an agent waits for one MCP tool call: longer than the MCP server holds a call for
 /// an approval, so the agent hears the server's answer.
@@ -49,6 +54,12 @@ pub struct AcpAgent {
     pub mode: fn(&HarnessRun) -> Option<String>,
     /// The value of the agent's `model` option for the run's model.
     pub model: fn(&HarnessRun) -> Option<String>,
+    /// Its tool calls name their MCP tool in `_meta.otterflo` (the built-in agent): steps are
+    /// told apart by that only, and it says what each call changed. Never trusted from coding
+    /// agents, whose `_meta` could pass a shell call off as an allowed Otterflo tool.
+    pub tools_from_meta: bool,
+    /// A failed prompt's message is the run's error word for word: the agent writes it for people.
+    pub plain_errors: bool,
 }
 
 fn servers(run: &HarnessRun) -> Vec<&str> {
@@ -353,6 +364,8 @@ pub fn opencode() -> AcpAgent {
                 .ok()
                 .map(|(provider, id)| format!("{provider}/{id}"))
         },
+        tools_from_meta: false,
+        plain_errors: false,
     }
 }
 
@@ -370,6 +383,8 @@ pub fn claude_code() -> AcpAgent {
         // "Manual": asks before edits and commands. The adapter starts in "auto".
         mode: |_| Some("default".into()),
         model: |_| None,
+        tools_from_meta: false,
+        plain_errors: false,
     }
 }
 
@@ -392,6 +407,39 @@ pub fn codex() -> AcpAgent {
         auth_method: Some("api-key"),
         mode: |run| Some(codex_mode(&run.rules).into()),
         model: |run| Some(run.model.id.clone()),
+        tools_from_meta: false,
+        plain_errors: false,
+    }
+}
+
+/// Otterflo's built-in agent, as its own sandbox image speaking ACP (contracts/builtin-agent.md).
+/// It works only through the workspace's MCP tools: no files are copied in or saved back.
+pub fn otterflo_agent() -> AcpAgent {
+    AcpAgent {
+        id: crate::protocol::BUILT_IN_HARNESS,
+        name: "Otterflo",
+        image: format!("otterflo-sandbox:otterflo-agent-{OTTERFLO_AGENT_VERSION}"),
+        command: vec!["otterflo-agent".into()],
+        // Every provider the model proxy routes.
+        providers: &[],
+        env: |_| {
+            BTreeMap::from([(
+                "OTTERFLO_RUN_FILE".to_string(),
+                BUILT_IN_RUN_FILE.to_string(),
+            )])
+        },
+        files: |run| match &run.run_file {
+            Some(file) => Ok(vec![SandboxFile::read_only(
+                BUILT_IN_RUN_FILE,
+                serde_json::to_vec_pretty(file).unwrap_or_default(),
+            )]),
+            None => Err("The built-in agent's run has no run file.".into()),
+        },
+        auth_method: None,
+        mode: |_| None,
+        model: |_| None,
+        tools_from_meta: true,
+        plain_errors: true,
     }
 }
 
@@ -423,6 +471,7 @@ pub(crate) mod tests {
             files: None,
             network: SandboxNetwork::Internal,
             labels: BTreeMap::new(),
+            run_file: None,
         }
     }
 
@@ -648,26 +697,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn uses_the_agent_versions_packages_sandbox_sets() {
-        let sandbox = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/sandbox/src");
-        let read = |file: &str| std::fs::read_to_string(format!("{sandbox}/{file}")).unwrap();
-        let versions = read("opencode/version.ts");
-        let agents = read("agents/acp-agents.ts");
-        for (source, line) in [
-            (
-                &versions,
-                format!("export const OPENCODE_VERSION = '{OPENCODE_VERSION}';"),
-            ),
-            (
-                &agents,
-                format!("export const CLAUDE_CODE_VERSION = '{CLAUDE_CODE_VERSION}';"),
-            ),
-            (
-                &agents,
-                format!("export const CODEX_VERSION = '{CODEX_VERSION}';"),
-            ),
+    fn uses_the_agent_versions_sandbox_versions_sets() {
+        let versions = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../sandbox/versions.ts"
+        ))
+        .unwrap();
+        for line in [
+            format!("export const OPENCODE_VERSION = '{OPENCODE_VERSION}';"),
+            format!("export const CLAUDE_CODE_VERSION = '{CLAUDE_CODE_VERSION}';"),
+            format!("export const CODEX_VERSION = '{CODEX_VERSION}';"),
+            format!("export const OTTERFLO_AGENT_VERSION = '{OTTERFLO_AGENT_VERSION}';"),
         ] {
-            assert!(source.lines().any(|l| l.trim() == line), "{line}");
+            assert!(versions.lines().any(|l| l.trim() == line), "{line}");
         }
         assert_eq!(
             opencode().image,

@@ -24,8 +24,8 @@ Notes for coding agents working in this repository. The [README](README.md) list
 ## Tests
 
 - Every unit test goes in a `__tests__` folder inside the folder that holds the file it tests. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
-- Use the app's name pattern: `*.spec.ts` in `apps/api` and `apps/agents`, `*.test.ts` in `apps/web` and `packages/sandbox`.
-- End-to-end and integration suites stay in their app's `test/` folder: `apps/api/test`, `apps/agents/test`, `packages/sandbox/test`.
+- Use the app's name pattern: `*.spec.ts` in `apps/api` and `apps/otterflo-agent`, `*.test.ts` in `apps/web`.
+- End-to-end and integration suites stay in their app's `test/` folder: `apps/api/test`, `apps/otterflo-agent/test`.
 - Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.
 
 ## Checks
@@ -36,7 +36,8 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | Unit tests in one package | `pnpm --filter <package> test` |
 | Rust and TypeScript unit tests, in Docker | `make test` |
 | API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e` |
-| Agent worker run tests (needs `make infra`) | `pnpm --filter @otterflo/agents test:runs` |
+| The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/otterflo-agent test:image` |
+| The runner with real sandboxes (needs Docker) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
 | The running stack, through nginx (needs `make up`) | `make smoke` |
 
 ## Rules

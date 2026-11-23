@@ -51,12 +51,12 @@ export const envSchema = z
     STORAGE_PUBLIC_URL: httpUrl,
     STORAGE_SERVICE_TOKEN: z.string().min(1),
     /**
-     * Shared secret the agent worker (apps/agents) sends to /internal/runs. Unset: the API still
-     * queues runs, but refuses the worker, so no run gets past "queued".
+     * Shared secret the runner (apps/runner) sends to /internal/runs. Unset: the API still
+     * queues runs, but refuses the runner, so no run gets past "queued".
      */
     AGENTS_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
     /**
-     * This API as services inside the network reach it, such as the agent worker's MCP client.
+     * This API as services inside the network reach it, such as the runner and its sandboxes' MCP clients.
      * Defaults to API_PUBLIC_URL.
      */
     API_INTERNAL_URL: httpUrl.optional(),

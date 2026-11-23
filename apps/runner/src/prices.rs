@@ -1,7 +1,8 @@
-//! Model prices and what a run's model calls cost: the same table as the worker's
-//! `apps/agents/src/models/prices.ts`, in US dollars per million tokens. A model that isn't
-//! here has no price: its runs report `costCents` as null, and only their time budget applies.
-//! Keep this file in step with prices.ts; the test `matches_the_worker_table` reads it.
+//! Model prices and what a run's model calls cost, in US dollars per million tokens, read from
+//! each provider's own pricing page. A model that isn't here has no price: its runs report
+//! `costCents` as null, and only their time budget applies. Never guess a price; leave the model
+//! out instead. Keep the model lists in apps/api/src/model-providers/lib/model-catalog.ts in
+//! step with this file.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -31,9 +32,10 @@ const fn rates(input: f64, output: f64, cached: f64) -> Rates {
     }
 }
 
-/// By `<provider>/<model id>`. Sources and the day each price was checked are in prices.ts.
+/// By `<provider>/<model id>`. Each provider's source is above its models; every price was
+/// checked on 2026-11-21.
 pub const PRICES: &[ModelPrice] = &[
-    // Anthropic.
+    // Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
     ModelPrice {
         key: "anthropic/claude-opus-5-5",
         rates: rates(4.0, 20.0, 0.2),
@@ -58,7 +60,7 @@ pub const PRICES: &[ModelPrice] = &[
         long_context: None,
         changes: &[],
     },
-    // OpenAI, Standard tier.
+    // OpenAI, Standard tier: https://developers.openai.com/api/docs/pricing
     ModelPrice {
         key: "openai/gpt-6.2-sol",
         rates: rates(2.0, 10.0, 0.1),
@@ -95,7 +97,7 @@ pub const PRICES: &[ModelPrice] = &[
         long_context: Some((272_000, rates(4.0, 15.0, 0.4))),
         changes: &[],
     },
-    // Google Gemini API, paid tier.
+    // Google Gemini API, paid tier: https://aistudio.google.com/docs/pricing
     ModelPrice {
         key: "google/gemini-4-hydrogen",
         rates: rates(1.5, 7.5, 0.075),
@@ -120,7 +122,7 @@ pub const PRICES: &[ModelPrice] = &[
         long_context: None,
         changes: &[("2027-01-01", rates(1.5, 7.5, 0.15))],
     },
-    // Mistral.
+    // Mistral: https://docs.mistral.ai/inference/pricing
     ModelPrice {
         key: "mistral/mistral-large-4",
         rates: rates(0.7, 2.1, 0.07),
@@ -185,7 +187,7 @@ pub fn highest_rates(provider: &str, model: &str, date: DateTime<Utc>) -> Option
 
 /// Cache writes cost more than plain input (Anthropic): 1.25 times the input price for five
 /// minutes, twice for an hour. From https://platform.claude.com/docs/en/about-claude/pricing,
-/// checked 2026-11-22. The worker prices them as plain input.
+/// checked 2026-11-22.
 pub const CACHE_WRITE_5M: f64 = 1.25;
 pub const CACHE_WRITE_1H: f64 = 2.0;
 
@@ -449,46 +451,5 @@ mod tests {
             .cost_cents,
             None
         );
-    }
-
-    /// Every model and its base input and output prices are the same as in the worker's table.
-    #[test]
-    fn matches_the_worker_table() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../agents/src/models/prices.ts"
-        );
-        let Ok(source) = std::fs::read_to_string(path) else {
-            return;
-        };
-        let mut seen = Vec::new();
-        for line in source.lines() {
-            let line = line.trim();
-            let Some(rest) = line.strip_prefix('\'') else {
-                continue;
-            };
-            let Some(end) = rest.find("':") else { continue };
-            let key = &rest[..end];
-            if !key.contains('/') {
-                continue;
-            }
-            seen.push(key.to_string());
-            let price = PRICES
-                .iter()
-                .find(|price| price.key == key)
-                .unwrap_or_else(|| panic!("{key} is missing here"));
-            let value = |name: &str| -> Option<f64> {
-                let start = line.find(&format!("{name}: "))? + name.len() + 2;
-                line[start..].split([',', ' ', '}']).next()?.parse().ok()
-            };
-            if let (Some(input), Some(output)) = (value("input"), value("output")) {
-                assert_eq!(
-                    (price.rates.input, price.rates.output),
-                    (input, output),
-                    "{key}"
-                );
-            }
-        }
-        assert_eq!(seen.len(), PRICES.len(), "prices.ts has {seen:?}");
     }
 }

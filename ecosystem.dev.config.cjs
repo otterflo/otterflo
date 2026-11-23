@@ -20,8 +20,8 @@ const apps = [
     script: bin('apps/web', 'vite/bin/vite.js'),
     args: '--host 0.0.0.0 --port 4301 --strictPort',
   },
-  // The agent worker (apps/agents) runs in its own container, `agents`: it has the Docker
-  // socket, for coding agents' sandboxes, which the API and the web app must not see.
+  // The runner (apps/runner) runs in its own container, `runner`: it has the Docker socket, for
+  // the runs' sandboxes, which the API and the web app must not see.
 ];
 
 module.exports = {

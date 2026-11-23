@@ -51,7 +51,7 @@ The `/internal/v1/*` routes take `Authorization: Bearer <service token>`: a shar
 
 An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya".
 
-A task run's agent gets the root of its task's team folder only, as the task is now, from the worker (`POST /internal/runs/:runId/storage-token`) and from the MCP server alike. When the person can no longer reach that root, it gets no token.
+A task run's agent gets the root of its task's team folder only, as the task is now, from the runner (`POST /internal/runs/:runId/storage-token`) and from the MCP server alike. When the person can no longer reach that root, it gets no token.
 
 ## Move tickets
 

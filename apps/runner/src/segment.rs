@@ -1,6 +1,6 @@
-//! One coding run as the runner works on it: the events it sends, its usage and cost, its time
-//! budget, the files it changed, and the approval cards its agent asks for. Ported from the
-//! worker's `segment.ts`. Coding agents never suspend, so a run is one segment.
+//! One run as the runner works on it: the events it sends, its usage and cost, its time
+//! budget, the files it changed, and the approval cards its agent asks for. Runs never suspend
+//! (the built-in agent's approvals wait inside its MCP calls), so a run is one segment.
 
 use crate::api::{ApiError, ExpiredApproval};
 use crate::events::EventSink;
@@ -584,8 +584,13 @@ impl Callbacks for Segment {
                 name,
                 server,
                 title,
+                input,
             } => {
-                self.events.send("step.started", json!({ "stepId": step_id, "tool": { "name": name, "server": server }, "title": title }));
+                let mut data = json!({ "stepId": step_id, "tool": { "name": name, "server": server }, "title": title });
+                if let Some(input) = input {
+                    data["input"] = input;
+                }
+                self.events.send("step.started", data);
             }
             HarnessEvent::StepFinished {
                 step_id,
@@ -597,6 +602,7 @@ impl Callbacks for Segment {
                     json!({ "stepId": step_id, "status": status.as_str(), "summary": summary }),
                 );
             }
+            HarnessEvent::Changed(paths) => self.changed(&paths),
         }
     }
 
@@ -695,6 +701,52 @@ pub(crate) mod tests {
         for _ in 0..20 {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn prices_a_google_models_calls_and_stops_at_the_budget_like_any_other() {
+        let (segment, _) = make(
+            context((1.0, 30.0), ("google", "gemini-4-carbon"), None),
+            TestApprovals::never(0),
+        );
+        let rates =
+            crate::prices::rates_for("google", "gemini-4-carbon", 1_000, Utc::now()).unwrap();
+        segment.model_step(StepUsage::tokens(1_000, 350, 0), "gemini-4-carbon");
+        let expected = (1_000.0 * rates.input + 350.0 * rates.output) / 1_000_000.0 * 100.0;
+        let spent = segment.usage().cost_cents.unwrap();
+        assert!((spent - expected).abs() < 1e-9, "{spent} vs {expected}");
+        assert!(!segment.stop.is_cancelled());
+        // A big enough call spends the one-cent budget, and the run stops for its cost.
+        segment.model_step(StepUsage::tokens(1_000_000, 100_000, 0), "gemini-4-carbon");
+        assert_eq!(segment.stop_reason(), Some(StopReason::Cost));
+        segment.dispose();
+    }
+
+    #[tokio::test]
+    async fn sends_a_steps_input_with_step_started_when_there_is_one() {
+        use crate::harness::{Callbacks, HarnessEvent};
+        use serde_json::Value;
+        let (segment, memory) = make(
+            context((500.0, 30.0), ("openai", "gpt-6.2-sol"), None),
+            TestApprovals::never(0),
+        );
+        let started = |id: &str, input: Option<Value>| HarnessEvent::StepStarted {
+            step_id: id.into(),
+            name: "write_file".into(),
+            server: "otterflo".into(),
+            title: "Save notes.md".into(),
+            input,
+        };
+        segment.event(started(
+            "s1",
+            Some(json!({ "path": "/Marketing/notes.md" })),
+        ));
+        segment.event(started("s2", None));
+        segment.events.flush().await.unwrap();
+        let steps: Vec<Value> = memory.of(RUN).into_iter().map(|(_, data)| data).collect();
+        assert_eq!(steps[0]["input"], json!({ "path": "/Marketing/notes.md" }));
+        assert!(steps[1].get("input").is_none());
+        segment.dispose();
     }
 
     #[tokio::test]

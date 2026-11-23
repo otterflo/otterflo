@@ -76,7 +76,7 @@ Otterflo is agent-neutral, down to its built-in agent. No model vendor is wired 
 | Piece | How it works |
 |---|---|
 | Agent runtime | One interface for runs: start, stream events, ask for approval, resume, stop, enforce a budget. Agent kinds plug into it. Runners carry it out ("Runners", below) |
-| Built-in agent | Otterflo's own agent, built on Mastra (Apache-2.0 core, on top of the Vercel AI SDK). Mastra provides:<br>• routing across model providers (Anthropic, OpenAI, Google, Mistral, Bedrock, Azure, and any OpenAI-compatible endpoint, including local models), with fallbacks<br>• an MCP client, tracing and evals<br>We use Mastra as a library: not its server or auth, and never anything under its `ee/` folder, which has a separate, non-open-source licence. Chats, runs, approvals and permissions stay in the product API.<br>Today it runs inside the TypeScript worker (`apps/agents`) and waits for approvals with Mastra's durable workflows. Next, it ships as its own sandbox image that speaks ACP, so the runner starts it like any coding agent and keeps its waits in the run record |
+| Built-in agent | Otterflo's own agent, built on Mastra (Apache-2.0 core, on top of the Vercel AI SDK). Mastra provides:<br>• routing across model providers (Anthropic, OpenAI, Google, Mistral, Bedrock, Azure, and any OpenAI-compatible endpoint, including local models), with fallbacks<br>• an MCP client, tracing and evals<br>We use Mastra as a library: not its server or auth, and never anything under its `ee/` folder, which has a separate, non-open-source licence. Chats, runs, approvals and permissions stay in the product API.<br>It ships as its own sandbox image (`apps/otterflo-agent`) that speaks ACP, so the runner starts it like any coding agent. Its tools are Otterflo's MCP tools, so a call that needs an approval waits at the API's MCP server until someone answers, as coding agents' calls do |
 | Coding agents | Otterflo starts the popular coding agents on a task, the way T3 Code does: Claude Code, Codex, OpenCode (the default), Cursor, Gemini CLI, Grok Build, Kiro, Pi, Muse Code, Antigravity, fx, GitHub Copilot, and any agent that speaks the Agent Client Protocol (ACP). Each runs in the run's sandbox through the best interface it offers:<br>• ACP where it exists<br>• its own SDK or server where that gives better events and permission control (for example the Codex app-server or the Claude Agent SDK)<br>• its CLI otherwise<br>Open-source agents such as OpenClaw, Hermes Agent and nanoclaw can run the same way later; for now they work over MCP. The runner runs each run (sandbox, progress, approvals, budget), and the agent does the work. Every agent is an entry in one registry, so adding one needs no migration. An agent starts only once it has run a task end to end through Otterflo (the registry's `verified`): Codex is wired but stays off until then |
 | Agents over MCP | ChatGPT, Claude, Gemini, Grok, Muse, Manus, Perplexity and any other MCP client connect to the MCP server with a workspace key or OAuth, and work with their owner's access. Otterflo can't start them: a task assigned to one waits until it next checks in (`next_task`), so the picker says "Assign" instead of "Start". The ones Otterflo knows are in the registry too, so pickers can list them |
 | Sign-in | On the person's own Mac (desktop app) or on a runner, a coding agent can use the person's own subscription: they sign in once with the agent's CLI, as in T3 Code, and the run uses their plan instead of credits. In the cloud, agents use the workspace's API keys |
@@ -89,7 +89,7 @@ Every run gets an access token narrowed to what it needs, acts for the person wh
 
 ## Runners
 
-One Rust program, the runner (`apps/runner`), carries out every agent run. It replaces the TypeScript worker (`apps/agents`) step by step.
+One Rust program, the runner (`apps/runner`), carries out every agent run. It replaced the TypeScript worker, which ran them until 2026-11-23.
 
 A runner holds **connections**, of one kind or both:
 
@@ -127,11 +127,11 @@ A remote runner also holds the workspace's private connections (a production dat
 
 **One protocol.** Claiming runs, context, events, approvals and stop are API calls, so a remote runner uses the same calls over its outbound connection. Server runners start on the internal job queue, and move to the same calls later, so there is one path and no runner needs a token that opens every run.
 
-**Moving from the TypeScript worker:**
+**How runs moved from the TypeScript worker** (done 2026-11-23):
 
-1. Build the runner beside today's worker. Coding agents move first: sandboxes, harnesses and the model proxy are ported from `packages/sandbox` and `apps/agents`, with their tests as the spec.
-2. Move the built-in agent into its own image, speaking ACP. Its approval waits move from Mastra's durable workflows to the runner's run record.
-3. Retire `apps/agents`.
+1. The runner was built beside the worker. Coding agents moved first: sandboxes, harnesses and the model proxy were ported from the worker, with its tests as the spec.
+2. The built-in agent moved into its own image (`apps/otterflo-agent`), speaking ACP. Its approval waits moved from Mastra's durable workflows to the API's MCP server, which holds a call until someone answers, as it does for coding agents.
+3. The worker was retired. The sandbox images and the agents' versions live in `sandbox/`.
 
 ## Mounted tools
 
@@ -166,6 +166,6 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 
 1. Storage service: tree, uploads, versions, Rewind, live feed. Product API: accounts, workspaces, team folders, tokens, chats, MCP. Web workbench.
 2. Agent chat: agents that answer in chats and work on files, with approvals, Keep and Rewind.
-3. Runner (Rust): agent runs in server mode first, replacing the TypeScript worker. Then remote mode on a customer's machine, with read-only, masked databases mounted in the tree: PostgreSQL, MySQL, SQL Server and Supabase first, then more databases and warehouses.
+3. Runner (Rust): agent runs in server mode first (done: it runs every run). Then remote mode on a customer's machine, with read-only, masked databases mounted in the tree: PostgreSQL, MySQL, SQL Server and Supabase first, then more databases and warehouses.
 4. Desktop app and sync engine, Mac first.
 5. More mounted tools and connections.

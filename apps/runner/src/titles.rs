@@ -1,6 +1,5 @@
 //! Short, plain titles for steps and approval cards, such as "Read Q4 roadmap.md" or
-//! "Run npm test", and the input shown on a card with secrets removed. Ported from
-//! packages/sandbox (`opencode/titles.ts`) and the worker's `otterflo/redact.ts`.
+//! "Run npm test", and the input shown on a card with secrets removed.
 
 use crate::rules::ToolRef;
 use serde_json::{Map, Value};

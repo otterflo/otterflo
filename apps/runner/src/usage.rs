@@ -1,8 +1,8 @@
 //! Token counts from model responses as the model proxy streams them through: plain JSON, or
-//! server-sent events. Ported from the worker's `proxy/usage.ts`, with two changes: a JSON
-//! answer of any size is read for its usage (a scanner keeps only the usage object, not the
-//! body), and the reader says whether it saw a call's final counts, so the proxy can charge a
-//! call whose usage it could not read at its worst case instead of letting it through uncounted.
+//! server-sent events. A JSON answer of any size is read for its usage (a scanner keeps only
+//! the usage object, not the body), and the reader says whether it saw a call's final counts,
+//! so the proxy can charge a call whose usage it could not read at its worst case instead of
+//! letting it through uncounted.
 //! - Anthropic: `{ input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens }`,
 //!   in `message_start` (input, not final) and `message_delta` (final) while streaming.
 //! - OpenAI Chat Completions: `{ prompt_tokens, completion_tokens, prompt_tokens_details.cached_tokens }`,
@@ -51,9 +51,14 @@ fn counts_of(usage: Option<&Value>) -> Option<Counts> {
             u.get("prompt_tokens_details")
                 .and_then(|d| d.get("cached_tokens")),
         );
+        // Gemini's OpenAI-compatible API may leave thinking out of completion_tokens but not out
+        // of total_tokens, and bills it as output: count whichever is more.
+        let input = count(u.get("prompt_tokens"));
+        let output = count(u.get("completion_tokens"))
+            .max(count(u.get("total_tokens")).saturating_sub(input));
         return Some(Counts {
-            input: count(u.get("prompt_tokens")),
-            output: count(u.get("completion_tokens")),
+            input,
+            output,
             cached,
             ..Default::default()
         });
@@ -411,6 +416,7 @@ impl JsonScanner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn usage(input: u64, output: u64, cached: u64) -> Option<StepUsage> {
         Some(StepUsage::tokens(input, output, cached))
@@ -421,6 +427,25 @@ mod tests {
             usage: usage(input, output, cached),
             complete: true,
         }
+    }
+
+    #[test]
+    fn counts_thinking_that_a_chat_answer_leaves_out_of_completion_tokens() {
+        // Gemini's OpenAI-compatible API: thinking is in total_tokens, billed as output.
+        let gemini =
+            json!({ "prompt_tokens": 1000, "completion_tokens": 50, "total_tokens": 1350 });
+        let counts = counts_of(Some(&gemini)).unwrap();
+        assert_eq!((counts.input, counts.output), (1000, 350));
+        // OpenAI's own totals add up, so nothing changes there.
+        let openai =
+            json!({ "prompt_tokens": 1000, "completion_tokens": 50, "total_tokens": 1050 });
+        assert_eq!(counts_of(Some(&openai)).unwrap().output, 50);
+        assert_eq!(
+            counts_of(Some(&json!({ "prompt_tokens": 9, "completion_tokens": 4 })))
+                .unwrap()
+                .output,
+            4
+        );
     }
 
     #[test]

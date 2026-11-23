@@ -204,7 +204,7 @@ describe("runs store", () => {
     ]);
     // Priya's own run is read live; Sam's chat run isn't hers to read.
     expect(streams.map((stream) => stream.options.runId)).toEqual(["run-1"]);
-    streams[0]!.emit("run.failed", { error: "The agent worker stopped." });
+    streams[0]!.emit("run.failed", { error: "The runner stopped." });
     expect(store.getActiveRuns().map((item) => item.runId)).toEqual(["run-2"]);
   });
 });

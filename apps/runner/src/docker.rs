@@ -1,7 +1,6 @@
 //! Sandboxes as Docker containers, one per run, through the Docker Engine API (bollard). Each
 //! sandbox can get a network of its own, made with it and removed with it, where it reaches
-//! the MCP gateway and the runner's model proxy by name and nothing else. Ported from
-//! packages/sandbox (`docker/provider.ts`).
+//! the MCP gateway and the runner's model proxy by name and nothing else.
 //!
 //! The runner needs the Docker socket, which is root on the Docker host: run it on a machine set
 //! aside for it (docs/development.md, "The Docker socket").
@@ -133,16 +132,27 @@ impl Default for Disk {
 }
 
 impl Disk {
-    /// The volumes for a sandbox whose workdir is `workdir`.
+    /// The volumes for a sandbox whose workdir is `workdir`. A workdir that is one of the other
+    /// folders (the built-in agent works in its home) gets no volume of its own.
     pub fn mounts(&self, workdir: &str) -> Vec<DiskMount> {
-        let mut mounts = vec![DiskMount {
-            target: workdir.into(),
-            size_mb: self.workdir_mb,
-            options: format!(
-                "size={}m,uid={},gid={},mode=0755",
-                self.workdir_mb, self.uid, self.gid
-            ),
-        }];
+        let elsewhere = self
+            .home
+            .iter()
+            .map(|(home, _)| home.as_str())
+            .chain(self.temporary.iter().map(|(target, _)| target.as_str()))
+            .chain(self.config.iter().map(String::as_str))
+            .any(|target| target == workdir);
+        let mut mounts = Vec::new();
+        if !elsewhere {
+            mounts.push(DiskMount {
+                target: workdir.into(),
+                size_mb: self.workdir_mb,
+                options: format!(
+                    "size={}m,uid={},gid={},mode=0755",
+                    self.workdir_mb, self.uid, self.gid
+                ),
+            });
+        }
         if let Some((home, size)) = &self.home {
             mounts.push(DiskMount {
                 target: home.clone(),
@@ -333,7 +343,7 @@ fn image_missing(image: &str) -> SandboxError {
     SandboxError::new(
         ErrorCode::ImageMissing,
         format!(
-            "The sandbox image {image} is not on this machine. Build it with `make sandbox-image` (see packages/sandbox)."
+            "The sandbox image {image} is not on this machine. Build it with its `make sandbox-image` target (see sandbox/versions.ts)."
         ),
     )
 }

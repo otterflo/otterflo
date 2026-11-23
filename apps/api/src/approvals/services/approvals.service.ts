@@ -24,7 +24,7 @@ export function parseApprovalStatuses(value: string | undefined): ApprovalStatus
   return statuses as ApprovalStatus[];
 }
 
-/** How often a decision is sent to the worker before the person is told it hasn't arrived. */
+/** How often a decision is sent to the runner before the person is told it hasn't arrived. */
 const RESUME_ATTEMPTS = 3;
 const RESUME_RETRY_MS = 250;
 
@@ -115,7 +115,7 @@ export class ApprovalsService {
       return this.view(approval, by.name);
     }
 
-    // The worker waits for `resume`. approval.resolved goes first, so it comes before whatever the
+    // The runner waits for `resume`. approval.resolved goes first, so it comes before whatever the
     // agent does next in the run's events.
     try {
       await this.streams.appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message });
@@ -144,7 +144,7 @@ export class ApprovalsService {
       .execute();
   }
 
-  /** Sends the decision to the worker, trying a few times. False when it never got through. */
+  /** Sends the decision to the runner, trying a few times. False when it never got through. */
   private async resume(runId: string, control: Parameters<RunStreamsService['resume']>[1]): Promise<boolean> {
     for (let attempt = 1; ; attempt++) {
       try {

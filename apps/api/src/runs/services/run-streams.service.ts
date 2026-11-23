@@ -12,19 +12,19 @@ export interface ResumeControl {
   by: { userId: string; name: string };
 }
 
-/** Writes to the worker protocol's Redis streams. */
+/** Writes to the runner protocol's Redis streams. */
 @Injectable()
 export class RunStreamsService {
   constructor(private readonly redis: RedisService) {}
 
-  /** Queues a run for the agent worker. */
+  /** Queues a run for the runner. */
   async enqueue(runId: string): Promise<void> {
     await this.redis.client.xadd(RUNS_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId);
   }
 
   /**
    * Adds an event the API itself produces (`approval.resolved`, `run.stopped`, …) to the same
-   * stream as the worker's, so every event of a run is numbered and stored in one order.
+   * stream as the runner's, so every event of a run is numbered and stored in one order.
    */
   async appendEvent(runId: string, type: RunEventType, data: Record<string, unknown>): Promise<void> {
     await this.redis.client.xadd(RUN_EVENTS_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
@@ -57,7 +57,7 @@ export class RunStreamsService {
   }
 
   /**
-   * Tells the worker that the MCP server holds one of the run's tool calls for an approval
+   * Tells the runner that the MCP server holds one of the run's tool calls for an approval
    * (`hold`), or no longer does (`release`), so time spent waiting doesn't count against the
    * run's time budget.
    */

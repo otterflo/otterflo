@@ -1,19 +1,21 @@
-//! The runner in server mode: it takes coding agents' runs from `otterflo:runs` with its own
+//! The runner in server mode: it takes every agent run from `otterflo:runs` with the runners'
 //! consumer group, follows `otterflo:run-control` (stops, approval answers, the MCP server's
 //! holds), writes events to `otterflo:run-events`, and tells the API which agents it can run.
-//! Ported from the worker's `worker.ts`. The built-in agent's runs stay with the worker.
+//! The built-in agent runs as its own sandbox image, like any coding agent.
 
 use crate::acp::AcpHarness;
 use crate::agents;
 use crate::api::{Api, ApiClient, ApiError, ExpiredApproval};
-use crate::coding::{Coding, Networks, OFFERED, parse_images, redeliver, report_changes};
+use crate::coding::{
+    Coding, Networks, OFFERED, SANDBOXED, parse_images, redeliver, report_changes,
+};
 use crate::config::Config;
 use crate::docker::{BollardEngine, DockerProvider, ProviderOptions, RunNetworks, docker_address};
 use crate::events::{EventWriter, RedisEventWriter};
 use crate::harness::Harness;
 use crate::protocol::{
-    AGENTS_AVAILABLE_KEY, Control, RUN_CONTROL_STREAM, RUNNER_CONTROL_CHANNEL, RUNNER_GROUP,
-    RUNS_STREAM, SANDBOX_REPORT, parse_control_entry, parse_run_entry,
+    AGENTS_AVAILABLE_KEY, BUILT_IN_HARNESS, Control, RUN_CONTROL_STREAM, RUNNER_CONTROL_CHANNEL,
+    RUNNER_GROUP, RUNS_STREAM, SANDBOX_REPORT, parse_control_entry, parse_run_entry,
 };
 use crate::proxy::{ModelProxy, ProxyOptions};
 use crate::records::{
@@ -120,6 +122,7 @@ fn default_images() -> HashMap<String, String> {
     HashMap::from([
         ("opencode".to_string(), agents::opencode().image),
         ("claude-code".to_string(), agents::claude_code().image),
+        (BUILT_IN_HARNESS.to_string(), agents::otterflo_agent().image),
     ])
 }
 
@@ -559,20 +562,30 @@ impl Runner {
         };
         let ctx = match self.api.context(&run_id).await {
             Ok(ctx) => ctx,
+            // The run is gone.
+            Err(error) if error.status == 404 => return self.ack(RUNS_STREAM, &entry.id).await,
+            // Its person left the workspace, or the API stayed out of reach (the client tries
+            // again for about a minute): the run can't start, so it ends, once.
             Err(error) => {
-                // A run that is gone, or whose context can't be read: the agent worker reads every
-                // run too, and ends one that can't start.
-                if error.status != 404 {
-                    tracing::warn!(
-                        "Run {run_id}: could not read its context: {}",
-                        error.message
-                    );
+                tracing::warn!(
+                    "Run {run_id}: could not read its context: {}",
+                    error.message
+                );
+                match self.store.claim(&run_id, &self.config.consumer).await {
+                    Ok(true) => {}
+                    Ok(false) => return self.ack(RUNS_STREAM, &entry.id).await,
+                    Err(error) => {
+                        tracing::warn!("Run {run_id}: could not claim it: {error}");
+                        return;
+                    }
                 }
-                return self.ack(RUNS_STREAM, &entry.id).await;
+                self.ack(RUNS_STREAM, &entry.id).await;
+                self.coding.fail_unstartable(&run_id, &error.message).await;
+                return;
             }
         };
-        // The built-in agent's runs stay with the agent worker; ended or stopped runs need nothing.
-        if !ctx.is_coding() || ctx.run.status != "queued" {
+        // Ended or stopped runs need nothing.
+        if ctx.run.status != "queued" {
             return self.ack(RUNS_STREAM, &entry.id).await;
         }
         match self.store.claim(&run_id, &self.config.consumer).await {
@@ -713,13 +726,14 @@ impl Runner {
                 provider.engine.address()
             );
         }
-        for id in OFFERED {
+        for id in SANDBOXED {
             let image = self.images.get(id).cloned().unwrap_or_default();
             let present = up && provider.has_image(&image).await.unwrap_or(false);
             let has = self.coding.harnesses.lock().unwrap().contains_key(id);
             if present && !has {
                 let agent = match id {
                     "opencode" => agents::opencode(),
+                    BUILT_IN_HARNESS => agents::otterflo_agent(),
                     _ => agents::claude_code(),
                 };
                 let harness: Arc<dyn Harness> = Arc::new(AcpHarness {
@@ -747,12 +761,14 @@ impl Runner {
 
     /// Tells the API what this runner can run, for the next 90 seconds, and drops lapsed reports.
     async fn report(&self) {
+        // The API counts the built-in agent as always there; only coding agents are reported.
         let mut mine: Vec<String> = self
             .coding
             .harnesses
             .lock()
             .unwrap()
             .keys()
+            .filter(|id| OFFERED.contains(&id.as_str()))
             .cloned()
             .collect();
         if self.provider.is_some() && self.docker_up.load(Ordering::SeqCst) {

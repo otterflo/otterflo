@@ -90,7 +90,7 @@ describe('invite preview (e2e)', () => {
     const others = await Promise.all(['Alex Kim', 'Lee Park', 'Dana Cruz', 'Rui Costa'].map((name) => t.signUp(name)));
     for (const person of others) await join(workspaceId, person);
     await t.db.query(`UPDATE users SET name = '' WHERE id = $1`, [others[0]!.userId]);
-    // A worker can run OpenCode here; Claude Code is verified, but no worker has it.
+    // A runner can run OpenCode here; Claude Code is verified, but no runner has it.
     const until = String(Date.now() + 120_000);
     await t.redis.hset(AVAILABLE, `opencode|${WORKER}`, until, `sandbox:docker|${WORKER}`, until);
 

@@ -128,16 +128,16 @@ Added to the six file tools in `contracts/product-api.md`:
 `POST /v1/tasks/:taskId/runs` hands a task to an agent. Anyone who can change the task can start one, with their own access as the agent's ceiling.
 
 - **Body.**
-  - `agent` is an agent id from the registry (`packages/agent-registry`) that this server can start: `otterflo` always, and a verified coding agent (`opencode`, `claude-code`) while an agent worker can run it (`contracts/agent-runs.md`, "Agent kinds"). Codex stays off until it is verified. An unknown agent, or one this server can't start, answers `400` with a message that names it ("<agent> can't run tasks on this server yet"); so does one the workspace turned off ("<agent> is turned off for this workspace…"). Assistants that work over MCP aren't started (`400`): they are assigned, and pick the task up with `next_task`.
+  - `agent` is an agent id from the registry (`packages/agent-registry`) that this server can start: `otterflo` always, and a verified coding agent (`opencode`, `claude-code`) while a runner can run it (`contracts/agent-runs.md`, "Agent kinds"). Codex stays off until it is verified. An unknown agent, or one this server can't start, answers `400` with a message that names it ("<agent> can't run tasks on this server yet"); so does one the workspace turned off ("<agent> is turned off for this workspace…"). Assistants that work over MCP aren't started (`400`): they are assigned, and pick the task up with `next_task`.
   - `model` is `{ provider, id }`; default: the workspace's default model.
-  - `where` is where a coding agent runs, its sandbox kind: `docker`, `runner`, `desktop` or `hosted` (default `docker`). The built-in agent runs inside the agent worker, so it takes none (`400`).
+  - `where` is where a coding agent runs, its sandbox kind: `docker`, `runner`, `desktop` or `hosted` (default `docker`). The built-in agent always runs on the server's own runner, so it takes none (`400`).
   - `budget` is `{ maxCostCents?, maxMinutes? }`, merged over the workspace's default budget.
   - `mode` is `ask_before_changes` (the default), `accept_edits` or `full_access` (`contracts/agent-runs.md`, "Run modes"). A mode above the workspace's `maxRunMode` answers `403`, and nothing changes.
 - **Start.**
   - The task's file must own its ID (not copy another file's) and must parse; otherwise `400`.
   - The API creates the run (`kind: "task"`), then moves the task to In progress as the person, recorded as "<agent> for <person>", with `started_by` set to the person and the assignee set to the agent (`agent:<id>`). Then it queues the run. If the move fails, the run is taken back and the error is returned.
   - If the run can't be queued (Redis is down), the run fails ("The run could not be queued"), the task goes back to the status and assignee it had, and the start answers `503` `unavailable`. A person who moved the task in between keeps the status they set; the assignee still goes back while it is the agent. A newer run on the task has the say instead.
-  - The instruction is the task's ID, title and description, the path of its file, and the folder to work in: the project folder, or the team folder for a task without a project. The worker's context has that folder as `folder`; a coding agent works on a copy of it.
+  - The instruction is the task's ID, title and description, the path of its file, and the folder to work in: the project folder, or the team folder for a task without a project. The runner's context has that folder as `folder`; a coding agent works on a copy of it.
   - One run at a time per task: while one is queued, running or waiting for approval, another start answers `409` `{ "error": { "code": "conflict", "message", "runId" } }`. Starts on one task take turns, so two at once can't both win.
 - **End.** When the last event of a task run is stored, the task's assignee goes back to the person who started the run (`user:<id>`), so it shows in their My tasks, whether the run finished, failed or was stopped. A person who assigned it to someone else while the run worked keeps that assignee. A newer run on the task has the say instead.
   - `finished`: the task also moves to In review, as the agent for the person, if it is still In progress. A person who moved it elsewhere while the run worked keeps it where they put it; the assignee still goes back.
@@ -151,13 +151,13 @@ The runs service connects through these `TasksService` methods:
 
 - `setStatusAs({ workspaceId, taskId, userId, status?, agent?, startedBy?, onlyFrom?, assignee?, assigneeIf?, guard? })` changes the file that owns the task's ID, as that person, recorded as "<agent> for <person>". `startedBy` (a user id) is saved as `started_by`. With `onlyFrom`, the status (and its rank) changes only while it is one of those; the rest of the change still applies. `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`, only while the assignee is still that. Without `status`, only the assignee changes (a failed or stopped run). `guard` is checked just before each save; false leaves the task as it is.
 - `listInReviewStartedBy(workspaceId, userId)` lists the tasks in In review whose latest run that person started, for the Inbox.
-- `forRun`, `folderOf` and `canSeeRuns` read a task for a start, the folder for the worker's context (with its share root, for the run's storage token), and whether someone may see a task's runs.
+- `forRun`, `folderOf` and `canSeeRuns` read a task for a start, the folder for the runner's context (with its share root, for the run's storage token), and whether someone may see a task's runs.
 
 ### What changed on 2026-11-22
 
 - A run's start assigns the task to the agent (`agent:<id>`), and a finished run gives it back to the person who started it.
 - A start that can't be queued puts the task back to its status and assignee from before.
-- Coding agents can be started while an agent worker can run them.
+- Coding agents can be started while a runner can run them.
 - A start above the workspace's `maxRunMode` answers `403`.
 
 ### What changed in the review fixes (2026-11-23)

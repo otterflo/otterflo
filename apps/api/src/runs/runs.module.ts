@@ -26,8 +26,8 @@ import { TaskRunsService } from './services/task-runs.service.js';
 import { WorkspaceRunsController } from './controllers/workspace-runs.controller.js';
 
 /**
- * Agent runs (contracts/agent-runs.md): the Run and its events, the worker protocol's streams,
- * the context endpoint for the worker, and server-sent events for clients. Other modules start
+ * Agent runs (contracts/agent-runs.md): the Run and its events, the runner protocol's streams,
+ * the context endpoint for the runner, and server-sent events for clients. Other modules start
  * runs with RunsService.start() and hear about ended runs with RunsService.onRunEnded().
  * Task runs (POST /v1/tasks/:taskId/runs) are here too: they move tasks through TasksService.
  */

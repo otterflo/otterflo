@@ -1,6 +1,6 @@
 // Model providers and the models people can pick for each. Framework-free with relative
-// imports only, so entity files can use it. Prices live in the agent worker
-// (apps/agents/src/models/prices.ts); keep the two lists in step.
+// imports only, so entity files can use it. Prices live in the runner
+// (apps/runner/src/prices.rs); keep the two lists in step.
 
 export const MODEL_PROVIDERS = ['anthropic', 'openai', 'google', 'mistral', 'openai-compatible'] as const;
 export type ModelProviderKind = (typeof MODEL_PROVIDERS)[number];
@@ -65,7 +65,7 @@ export const API_KEY_REQUIRED: readonly ModelProviderKind[] = ['anthropic', 'ope
 
 /**
  * The model a run uses when nothing else names one: no default model in the agent settings and
- * no provider added. In development the worker serves it with ANTHROPIC_API_KEY from apps/agents/.env.
+ * no provider added. In development the runner serves it with ANTHROPIC_API_KEY from apps/runner/.env.
  */
 export const FALLBACK_MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-5' } as const;
 

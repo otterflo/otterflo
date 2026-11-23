@@ -15,7 +15,7 @@ function sameSecret(a: string, b: string): boolean {
 }
 
 /**
- * For the agent worker only: `Authorization: Bearer <AGENTS_SERVICE_TOKEN>`. In production,
+ * For the runner only: `Authorization: Bearer <AGENTS_SERVICE_TOKEN>`. In production,
  * `/internal` is not reachable through the public proxy.
  */
 @ApiExcludeController()
@@ -54,7 +54,7 @@ export class RunsInternalController {
 
   private checkServiceToken(req: Request): void {
     const expected = this.env.AGENTS_SERVICE_TOKEN;
-    if (!expected) throw new AppError('forbidden', 'Agent runs are off: set AGENTS_SERVICE_TOKEN in the API and the agent worker.', 403);
+    if (!expected) throw new AppError('forbidden', 'Agent runs are off: set AGENTS_SERVICE_TOKEN in the API and the runner.', 403);
     const header = req.header('authorization') ?? '';
     const token = /^bearer\s+/i.test(header) ? header.replace(/^bearer\s+/i, '').trim() : '';
     if (!token || !sameSecret(token, expected)) throw unauthorized('Send the agents service token: Authorization: Bearer <AGENTS_SERVICE_TOKEN>.');

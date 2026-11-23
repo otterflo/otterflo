@@ -11,7 +11,7 @@ import type { RunTeam } from '../lib/run-scope.js';
 
 /**
  * Where a run token reaches. A task run works in its task's team, as the task is now (the same
- * folder the worker's storage tokens get); a chat run reaches what its person does.
+ * folder the runner's storage tokens get); a chat run reaches what its person does.
  */
 @Injectable()
 export class RunScopeService {

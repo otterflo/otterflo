@@ -1,5 +1,5 @@
 //! The storage service's routes a run uses (contracts/storage-api.yaml), as the run's person and
-//! agent with the run's storage token. Ported from packages/sandbox (`storage/client.ts`).
+//! agent with the run's storage token.
 
 use async_trait::async_trait;
 use serde::Deserialize;

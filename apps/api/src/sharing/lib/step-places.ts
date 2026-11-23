@@ -2,12 +2,69 @@
 // "Hidden parts"). The API records the share roots each chat step uses, so a reader who can't
 // open one gets the step hidden, and the agent's later messages with it. Framework-free.
 //
-// It fails closed: a tool on a server other than Otterflo's, a tool this table doesn't know, a
-// step without `input`, an input cut short, or one without the location its tool needs, counts
+// It fails closed: a tool this file doesn't know, a server other than Otterflo's or the sandbox's,
+// a step without `input`, an input cut short, or one without the location its tool needs, counts
 // as every folder the run's person can open. Partial input never narrows the roots.
 
 /** The MCP server's name for the built-in tools in step events (`tool.server`). */
 export const OTTERFLO_SERVER = 'otterflo';
+/** The server of a coding agent's own tools, in its sandbox (`tool.server`). */
+export const SANDBOX_SERVER = 'sandbox';
+
+/**
+ * A coding agent's own file tools, by the names harnesses report, in any case: the runner's
+ * (read, edit, write, patch, glob, grep) and Claude Code's and OpenCode's own (Read, MultiEdit,
+ * NotebookEdit, LS, …). Shell, web fetch and search, skills and anything else count as every
+ * folder: the run's token is in the sandbox, so a command can reach the MCP server.
+ */
+export const SANDBOX_FILE_TOOLS: ReadonlySet<string> = new Set([
+  'read',
+  'view',
+  'notebookread',
+  'edit',
+  'multiedit',
+  'notebookedit',
+  'str_replace',
+  'write',
+  'create',
+  'patch',
+  'apply_patch',
+  'glob',
+  'ls',
+  'list',
+  'grep',
+]);
+
+/**
+ * The arguments of a sandbox file tool that name a file or folder: ACP `locations`, the paths
+ * agents' file tools take, and others that name a second place (a move's destination). Each one
+ * present must be a workspace path in a team folder, or the step counts as every folder.
+ */
+export const SANDBOX_PATH_ARGS: readonly string[] = [
+  'locations',
+  'path',
+  'filePath',
+  'file_path',
+  'filepath',
+  'notebook_path',
+  'paths',
+  'files',
+  'filePaths',
+  'file_paths',
+  'dir',
+  'directory',
+  'cwd',
+  'source',
+  'from',
+  'to',
+  'destination',
+  'dest',
+  'target',
+  'old_path',
+  'oldPath',
+  'new_path',
+  'newPath',
+];
 
 /** How a tool's input says where it works. */
 export type LocationRule =
@@ -62,21 +119,25 @@ export type StepPlaces =
 
 export const EVERYWHERE: StepPlaces = { everywhere: true };
 
-/** The team folder a workspace path starts with ("/Finance/q4.md" → "Finance"), or null for "/" or a path that isn't one. */
+/**
+ * The team folder a workspace path starts with ("/Finance/q4.md" → "Finance"), or null for "/"
+ * and for a path that isn't plain: one with "." or ".." in it could end up anywhere.
+ */
 export function teamFolderOf(path: string): string | null {
   const segments = path.trim().split('/').filter((segment) => segment.length > 0);
   const first = segments[0];
-  if (!first || first === '.' || first === '..' || first.includes('\u0000')) return null;
+  if (!first || first.includes('\u0000') || segments.some((segment) => segment === '.' || segment === '..')) return null;
   return first;
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
 /**
- * Where a tool call works. `input` is what the worker sent on `step.started` (its string
+ * Where a tool call works. `input` is what the runner sent on `step.started` (its string
  * arguments) or an approval card's input; anything this can't read counts as every folder.
  */
 export function stepPlaces(tool: { name: string; server: string }, input: unknown): StepPlaces {
+  if (tool.server === SANDBOX_SERVER) return sandboxPlaces(tool.name, input);
   if (tool.server !== OTTERFLO_SERVER) return EVERYWHERE;
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
   if (!locations) return EVERYWHERE;
@@ -93,4 +154,39 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   }
   if (rule.kind === 'team') return { everywhere: false, paths: [], teams: [value], taskIds: [] };
   return { everywhere: false, paths: [], teams: [], taskIds: [value] };
+}
+
+/** Strings of an argument: a string, or a list of them. Anything else is none. */
+const stringsOf = (value: unknown): string[] | null => {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return value as string[];
+  return null;
+};
+
+/**
+ * Where a coding agent's own tool works: for a file tool, every path its arguments name (ACP
+ * `locations` included), each a workspace path (from "/") in a team folder. The runner turns
+ * the sandbox's paths under its workdir into the run folder's; anything else (a relative path, a
+ * path in the sandbox, one with "..") is no workspace path, so the step counts as every folder.
+ * So does a file tool with no path at all (a search from the working folder), and every other
+ * tool: a shell command can read any folder through the MCP server, whatever it names.
+ */
+function sandboxPlaces(name: string, input: unknown): StepPlaces {
+  if (!SANDBOX_FILE_TOOLS.has(name.toLowerCase())) return EVERYWHERE;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return EVERYWHERE;
+  const args = input as Record<string, unknown>;
+  if (args.inputTruncated === true) return EVERYWHERE;
+  const paths: string[] = [];
+  for (const key of SANDBOX_PATH_ARGS) {
+    if (!(key in args)) continue;
+    const values = stringsOf(args[key]);
+    // A place given in a shape this can't read (an object, a number) might be anywhere.
+    if (!values) return EVERYWHERE;
+    paths.push(...values);
+  }
+  if (!paths.length) return EVERYWHERE;
+  for (const path of paths) {
+    if (!path.trim().startsWith('/') || !teamFolderOf(path)) return EVERYWHERE;
+  }
+  return { everywhere: false, paths: [...new Set(paths.map((path) => path.trim()))], teams: [], taskIds: [] };
 }

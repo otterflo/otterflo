@@ -1,4 +1,4 @@
-// Agents working on tasks, end to end, with the test playing the agent worker: it reads
+// Agents working on tasks, end to end, with the test playing the runner: it reads
 // otterflo:runs, fetches a run's context and writes events to otterflo:run-events.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -18,10 +18,10 @@ const toFields = (flat: string[]) => Object.fromEntries(Array.from({ length: fla
 const OTTERFLO = { id: 'otterflo', name: 'Otterflo' };
 const AVAILABLE = 'otterflo:agents:available';
 const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
-/** The worker's messages (apps/agents/src/worker.ts) when it stops in the middle of a run. */
-const INTERRUPTED = 'The agent worker stopped while it was working on this run. Start it again.';
+/** The runner's messages (apps/runner/src/records.rs) when it stops in the middle of a run. */
+const INTERRUPTED = "The runner stopped while Otterflo was working on this run. It can't pick up where it left off yet, so start the run again.";
 const CODING_INTERRUPTED =
-  "The agent worker stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again.";
+  "The runner stopped while OpenCode was working on this run. It can't pick up where it left off yet, so start the run again.";
 
 describe('agents working on tasks (e2e)', () => {
   let t: TestApp;
@@ -80,9 +80,9 @@ describe('agents working on tasks (e2e)', () => {
     const { RunEventsConsumer } = await import('../src/runs/services/run-events.consumer.js');
     t.app.get(RunEventsConsumer).sweepSoon();
   };
-  /** A worker that can run OpenCode in sandboxes, as far as the API can tell. */
+  /** A runner that can run OpenCode in sandboxes, as far as the API can tell. */
   const reportOpencode = async () => {
-    for (const field of ['sandbox:docker|worker-1', 'opencode|worker-1']) await t.redis.hset(AVAILABLE, field, String(Date.now() + 120_000));
+    for (const field of ['sandbox:docker|runner-1', 'opencode|runner-1']) await t.redis.hset(AVAILABLE, field, String(Date.now() + 120_000));
   };
   /** A call to the (mock) storage service as a person, the way a desktop app or an agent would make it. */
   const storageCall = async (person: Person, method: string, path: string, body?: string | Json) => {
@@ -162,7 +162,7 @@ describe('agents working on tasks (e2e)', () => {
     expect(board.filter((found) => found.id !== 'MKT-1').map((found) => found.running)).toEqual([null, null]);
     expect((await task('MKT-1', marcus)).running).toEqual(running);
 
-    // What the worker reads: the task, its file and the project folder to work in.
+    // What the runner reads: the task, its file and the project folder to work in.
     const ctx = await contextOf(first.id);
     expect(ctx.instruction).toBe(
       'Work on the task MKT-1: Draft launch emails\n\n' +
@@ -207,7 +207,7 @@ describe('agents working on tasks (e2e)', () => {
     expect(await refused({ agent: 'claude-code' })).toBe(
       "Claude Code can't run tasks on this server yet. Pick another agent, or assign the task to Claude Code so it picks the task up over MCP.",
     );
-    expect(await refused({ agent: 'otterflo', where: 'desktop' })).toBe('Otterflo runs inside the agent worker, so it takes no where.');
+    expect(await refused({ agent: 'otterflo', where: 'desktop' })).toBe("Otterflo always runs on the server's own runner, so it takes no where.");
     await start(priya, 'MKT-3', { agent: 'Bad Id!' }).expect(400);
     await start(priya, 'MKT-3', {}).expect(400);
     await start(priya, 'MKT-3', { agent: 'otterflo', mode: 'yolo' }).expect(400);
@@ -542,7 +542,7 @@ describe('agents working on tasks (e2e)', () => {
     expect(await task(taskId)).toMatchObject({ status: 'in_review', assignee: null, running: null });
   });
 
-  it('keeps a stopped task run stopped when the worker finishes it anyway: the task stays put and goes back', async () => {
+  it('keeps a stopped task run stopped when the runner finishes it anyway: the task stays put and goes back', async () => {
     const taskId = await newTask('Stopped, then finished');
     const created = (await start(priya, taskId).expect(201)).body;
     await emit(created.id, 'run.started', { run: created });
@@ -555,11 +555,11 @@ describe('agents working on tasks (e2e)', () => {
     expect(await task(taskId)).toMatchObject({ status: 'in_progress', assignee: { type: 'user', id: priya.userId } });
   });
 
-  it('fails task runs no worker picks up within 10 minutes, and gives their tasks back', async () => {
+  it('fails task runs no runner picks up within 10 minutes, and gives their tasks back', async () => {
     await reportOpencode();
     try {
       const builtInTask = await newTask('Nobody picks it up');
-      const codingTask = await newTask('No sandbox worker picks it up');
+      const codingTask = await newTask('No sandbox runner picks it up');
       const builtIn = (await start(priya, builtInTask).expect(201)).body;
       const coding = (await start(priya, codingTask, { agent: 'opencode' }).expect(201)).body;
       await t.db.query(`UPDATE runs SET created_at = now() - interval '11 minutes' WHERE id = ANY($1::uuid[])`, [[builtIn.id, coding.id]]);
@@ -569,7 +569,7 @@ describe('agents working on tasks (e2e)', () => {
         [coding.id, codingTask],
       ] as const) {
         await waitForRun(runId, 'failed');
-        expect(await run(runId)).toMatchObject({ error: expect.stringMatching(/^No agent worker picked up this run/), finishedAt: expect.any(String) });
+        expect(await run(runId)).toMatchObject({ error: expect.stringMatching(/^No runner picked up this run/), finishedAt: expect.any(String) });
         await givenBack(taskId);
         expect(await task(taskId)).toMatchObject({ status: 'in_progress', assignee: { type: 'user', id: priya.userId } });
       }
@@ -578,7 +578,7 @@ describe('agents working on tasks (e2e)', () => {
     }
   });
 
-  it('fails task runs whose worker stopped, gives their tasks back, and cancels open cards', async () => {
+  it('fails task runs whose runner stopped, gives their tasks back, and cancels open cards', async () => {
     await reportOpencode();
     try {
       const builtInTask = await newTask('Interrupted');
@@ -608,10 +608,10 @@ describe('agents working on tasks (e2e)', () => {
     }
   });
 
-  it('ends a stopped task run the worker never ends, and gives the task back', async () => {
+  it('ends a stopped task run the runner never ends, and gives the task back', async () => {
     const taskId = await newTask('Lost stop');
     const created = (await start(priya, taskId).expect(201)).body;
-    // A worker read it and started it: the stop goes to the worker, which never answers.
+    // A runner read it and started it: the stop goes to the runner, which never answers.
     await contextOf(created.id);
     await emit(created.id, 'run.started', { run: created });
     await waitForRun(created.id, 'running');

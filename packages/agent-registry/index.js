@@ -1,19 +1,19 @@
-// The agents Otterflo knows, in one place for the product API (apps/api) and the agent worker
-// (apps/agents). Plain JavaScript with types next to it (index.d.ts), so Node, TypeScript and
+// The agents Otterflo knows, in one place for the product API (apps/api) and the web app
+// (apps/web). Plain JavaScript with types next to it (index.d.ts), so Node, TypeScript and
 // Vite all read it without a build step.
 //
 // Agent ids and harness ids are plain strings everywhere else: in DTOs, in the database (JSON
 // and text columns) and on the wire. Adding an agent is one entry here, with no migration.
-// - `kind`: `builtin` is Otterflo's own agent, in the worker. `coding` agents are started on a
-//   task, each in a sandbox, by harness id. `mcp` assistants connect to the MCP server
+// - `kind`: `builtin` is Otterflo's own agent, in its own sandbox image. `coding` agents are
+//   started on a task, each in a sandbox, by harness id. `mcp` assistants connect to the MCP server
 //   themselves: Otterflo never starts them, so a task is assigned to them instead.
 // - `harness` names the runtime that runs the agent: `otterflo` for the built-in agent, a
-//   coding agent's own id otherwise, and null for `mcp` assistants. The worker looks the harness
-//   up in its own list of agent kinds and fails runs it has no kind for.
+//   coding agent's own id otherwise, and null for `mcp` assistants. The runner looks the harness
+//   up in its own list of agents and fails runs it has none for.
 // - `verified`: the agent ran a task end to end through Otterflo. An unverified coding agent
-//   stays off even when a worker has its image.
+//   stays off even when a runner has its image.
 // - `available` here is the default: the built-in agent is always on, coding agents are off.
-//   A verified coding agent is turned on at run time, while an agent worker reports that it can
+//   A verified coding agent is turned on at run time, while a runner reports that it can
 //   run it (`agentsWith`): its sandbox provider is set up and the agent's image is on the machine.
 // - `logo`: a file name, without its extension, in the brand's agent logos (glyphs/ or tiles/).
 //   Null for the built-in agent, which uses Otterflo's own mark.
@@ -248,7 +248,7 @@ function withVerified(agent, verified) {
   return agent.kind === 'coding' && !agent.verified && verified.has(agent.id) ? Object.freeze({ ...agent, verified: true }) : agent;
 }
 
-/** Whether a worker that can run these harnesses makes the agent startable. */
+/** Whether a runner that can run these harnesses makes the agent startable. */
 function startable(agent, harnesses) {
   if (agent.kind === 'builtin') return true;
   return agent.kind === 'coding' && agent.verified && harnesses.has(agent.harness);
@@ -298,14 +298,14 @@ export function agentForClient(name) {
   );
 }
 
-/** The agents runs may use by default, before any worker reports what it can run. */
+/** The agents runs may use by default, before any runner reports what it can run. */
 export function enabledAgents() {
   return AGENTS.filter((agent) => agent.available);
 }
 
 /**
  * Every agent, with `available` as this server has it now. `harnesses` lists the harness ids an
- * agent worker can run: a verified coding agent is available while its harness is in it.
+ * runner can run: a verified coding agent is available while its harness is in it.
  * `options.verified` names coding agents to treat as verified (a development setting).
  */
 export function agentsWith(harnesses, options = {}) {

@@ -34,7 +34,7 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
 
 /**
  * One agent working for one person, on a chat message or a task (contracts/agent-runs.md).
- * The agent worker drives it; the API records it from the worker's events.
+ * The runner drives it; the API records it from the runner's events.
  */
 @Entity({ name: 'runs' })
 @Index(['workspaceId', 'createdAt'])
@@ -78,7 +78,7 @@ export class Run {
   @Column({ type: 'jsonb', default: () => `'{"costCents": 0, "inputTokens": 0, "outputTokens": 0}'` })
   usage: RunUsage;
 
-  /** Null for the built-in agent, which needs no sandbox. */
+  /** Where a coding agent runs. Null for the built-in agent, which always runs on the server's own runner. */
   @Column({ type: 'jsonb', nullable: true })
   sandbox: RunSandbox | null;
 
@@ -144,8 +144,8 @@ export class Run {
   endedHookNextAt: Date | null;
 
   /**
-   * When an agent worker first read the run's context while it was queued. From then on a stop
-   * goes to the worker, which ends the run, instead of ending it at once.
+   * When a runner first read the run's context while it was queued. From then on a stop
+   * goes to the runner, which ends the run, instead of ending it at once.
    */
   @Column({ type: 'timestamptz', nullable: true })
   claimedAt: Date | null;

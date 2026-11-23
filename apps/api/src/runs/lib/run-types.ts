@@ -20,7 +20,7 @@ export type SandboxKind = (typeof SANDBOX_KINDS)[number];
 /**
  * How much a run may do without asking, on top of the workspace's tool rules: Ask before
  * changes (the default), Accept edits or Full access. The sandbox's approval presets
- * (packages/sandbox) use the same names with dashes.
+ * (apps/runner/src/rules.rs) use the same names with dashes.
  */
 export const RUN_MODES = ['ask_before_changes', 'accept_edits', 'full_access'] as const;
 export type RunMode = (typeof RUN_MODES)[number];
@@ -48,7 +48,7 @@ export interface RunBudget {
   maxMinutes: number;
 }
 
-/** `costCents` is null when the model has no price in the worker's price table. */
+/** `costCents` is null when the model has no price in the runner's price table. */
 export interface RunUsage {
   inputTokens: number;
   outputTokens: number;

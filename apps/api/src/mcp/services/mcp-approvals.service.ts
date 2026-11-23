@@ -33,7 +33,15 @@ type Outcome =
   | { status: 'expired' }
   | { status: 'gone' };
 
-const toolError = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] });
+/** Why a held call did not run, for clients that show it (the built-in agent's runner): `_meta.otterflo.approval`. */
+export type ApprovalRefusal = 'denied' | 'expired' | 'canceled';
+
+/** A tool error; one that answers an approval says which way in `_meta`, the text still says why for the agent. */
+const toolError = (text: string, approval?: ApprovalRefusal): CallToolResult => ({
+  isError: true,
+  content: [{ type: 'text', text }],
+  ...(approval ? { _meta: { otterflo: { approval } } } : {}),
+});
 
 /** "5 minutes", "90 seconds". */
 export function duration(seconds: number): string {
@@ -90,14 +98,9 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     this.subscriber?.disconnect();
   }
 
-  /**
-   * A call to a tool under Ask: null when it may run now, else the tool error the agent gets.
-   * `grant` is an approval the person already allowed for this run and tool, which lets one call
-   * through (the built-in agent sends the one it was resumed with).
-   */
-  async hold(input: { run: HeldRun; tool: string; args: Record<string, unknown>; grant: string | null; signal: AbortSignal }): Promise<CallToolResult | null> {
+  /** A call to a tool under Ask: null when it may run now, else the tool error the agent gets. */
+  async hold(input: { run: HeldRun; tool: string; args: Record<string, unknown>; signal: AbortSignal }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
-    if (input.grant && (await this.useGrant(input.grant, run.id, tool))) return null;
     if ((await this.expiredCount(run.id)) >= MAX_EXPIRED_APPROVALS) {
       return toolError(
         `${MAX_EXPIRED_APPROVALS} approvals in this run went unanswered, so tools that need an approval are refused for the rest of it. ` +
@@ -131,7 +134,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
           expiresAt: expiresAt.toISOString(),
         },
       });
-      // The worker stops the run's clock while the call waits.
+      // The runner stops the run's clock while the call waits.
       await this.streams.hold(run.id, approvalId, 'hold').then(
         () => (held = true),
         (error: unknown) => this.logger.warn(`Run ${run.id}: could not pause its clock for approval ${approvalId}: ${String(error)}`),
@@ -156,13 +159,15 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
           outcome.message
             ? `The person you work for said no to ${tool}: ${outcome.message} Don't try it again; carry on without it.`
             : `The person you work for said no to ${tool}. Don't try it again; carry on without it, or say what you need in your last message.`,
+          'denied',
         );
       case 'canceled':
-        return toolError(`The run ended before anyone answered, so ${tool} did not run.`);
+        return toolError(`The run ended before anyone answered, so ${tool} did not run.`, 'canceled');
       default:
         return toolError(
           `Nobody answered the approval for ${tool} within ${duration(this.timeoutSeconds)}, so it did not run. ` +
             "Don't wait for it: carry on without it, or say what you need in your last message.",
+          'expired',
         );
     }
   }
@@ -212,18 +217,6 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
       .appendEvent(runId, 'approval.resolved', { approvalId, status: 'expired', decision: null, by: null })
       .catch((error: unknown) => this.logger.warn(`Could not record that approval ${approvalId} expired: ${String(error)}`));
     return { status: 'expired' };
-  }
-
-  /** Uses an allowed approval of this run and tool for one call. False when there is none to use. */
-  private async useGrant(approvalId: string, runId: string, tool: string): Promise<boolean> {
-    if (!/^[0-9a-f-]{36}$/i.test(approvalId)) return false;
-    const result = (await this.dataSource.query(
-      `UPDATE "approvals" SET "used_at" = now()
-       WHERE "id" = $1 AND "run_id" = $2 AND "tool" = $3 AND "status" = 'allowed' AND "used_at" IS NULL RETURNING "id"`,
-      [approvalId, runId, tool],
-    )) as unknown[];
-    const rows = Array.isArray(result[0]) ? (result[0] as unknown[]) : result;
-    return rows.length > 0;
   }
 
   private async expiredCount(runId: string): Promise<number> {

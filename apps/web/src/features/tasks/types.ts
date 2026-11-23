@@ -12,7 +12,7 @@ export type ProjectStatus = "backlog" | "planned" | "in_progress" | "paused" | "
 /** How much a run may do without asking. */
 export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
 
-/** Where a coding agent runs. The built-in agent runs in the agent worker and takes none. */
+/** Where a coding agent runs. The built-in agent always runs on the server's own runner and takes none. */
 export type SandboxKind = "docker" | "runner" | "desktop" | "hosted";
 
 /** A person or an agent: an assignee, a project's lead, who started a task's latest run. */

@@ -1,4 +1,4 @@
-// Run tokens: short-lived credentials the API mints for an agent run, so the agent worker can
+// Run tokens: short-lived credentials the API mints for an agent run, so the runner can
 // use the MCP server as "<agent> for <person>". Framework-free, so tests can use it directly.
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 

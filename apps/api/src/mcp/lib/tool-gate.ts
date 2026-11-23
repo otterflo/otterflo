@@ -30,8 +30,6 @@ export class RunToolGate implements ToolGate {
       /** The run's rules now, with its mode applied (RunsService.rulesFor). */
       rules: Record<string, ToolRuleValue>;
       approvals: McpApprovalsService;
-      /** An allowed approval the caller sent in `X-Otterflo-Approval`. */
-      grant: string | null;
       /** Aborts when the agent hangs up. */
       signal: AbortSignal;
     },
@@ -45,7 +43,7 @@ export class RunToolGate implements ToolGate {
     const rule = ruleForTool(tool, this.options.rules, readOnly);
     if (rule === 'off') return offResult(tool);
     if (rule === 'allowed') return null;
-    return this.options.approvals.hold({ run: this.options.run, tool, args, grant: this.options.grant, signal: this.options.signal });
+    return this.options.approvals.hold({ run: this.options.run, tool, args, signal: this.options.signal });
   }
 }
 

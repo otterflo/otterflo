@@ -71,7 +71,7 @@ export interface RunView {
 /** How often a long event stream reads its reader's access again, so access changes apply. */
 const READER_REFRESH_MS = 15_000;
 
-/** How long the MCP token of a run in a sandbox lives: the agent can't fetch a new one mid-run. */
+/** How long a run's MCP token lives past its time budget: the agent can't fetch a new one mid-run. */
 const SANDBOX_TOKEN_HOURS = 24;
 
 /** What starts a run. `startedBy` is the person the run acts for; their access is the agent's ceiling. */
@@ -114,7 +114,7 @@ export interface HistoryMessage {
   name: string;
 }
 
-/** `GET /internal/runs/:runId/context` (contracts/agent-runs.md, "Worker protocol"). */
+/** `GET /internal/runs/:runId/context` (contracts/agent-runs.md, "Runner protocol"). */
 export interface RunContext {
   run: RunDto;
   instruction: string;
@@ -129,7 +129,7 @@ export interface RunContext {
   workspace: { id: string; name: string };
   /** The workspace folder a task run works in (its project folder, or team folder). Null for chat runs. */
   folder: string | null;
-  /** The storage service as the API reaches it. The worker copies `folder` from it. */
+  /** The storage service as the API reaches it. The runner copies `folder` from it. */
   storageUrl: string;
   /** Where an agent's small, quick calls go: the workspace's fast model on the run's provider, else the provider's small model, else the run's model. */
   fastModel: RunModel;
@@ -151,14 +151,13 @@ const HISTORY_CHARS = 100_000;
 const MESSAGE_CHARS = 20_000;
 
 /**
- * Agent runs: starting them, reading them, stopping them, and the context the agent worker
- * reads to run one. The worker's events are stored by RunEventsConsumer.
+ * Agent runs: starting them, reading them, stopping them, and the context the runner
+ * reads to run one. The runner's events are stored by RunEventsConsumer.
  */
 @Injectable()
 export class RunsService {
   private readonly logger = new Logger(RunsService.name);
-  private readonly mcpUrl: string;
-  /** Where sandboxed runs reach the MCP server: its internal path. Their tokens get 403 on the public /mcp. */
+  /** Where runs reach the MCP server: its internal path. Run tokens get 403 on the public /mcp. */
   private readonly sandboxMcpUrl: string;
   private readonly storageUrl: string;
   private readonly approvalTimeoutSeconds: number;
@@ -184,7 +183,6 @@ export class RunsService {
     private readonly shareRoots: ShareRootsService,
     private readonly chatReaders: ChatReadersService,
   ) {
-    this.mcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/mcp`;
     this.sandboxMcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/internal/mcp`;
     this.storageUrl = env.STORAGE_INTERNAL_URL;
     this.approvalTimeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
@@ -198,7 +196,7 @@ export class RunsService {
     return this.hooks.add(listener);
   }
 
-  /** Creates a run and queues it for the agent worker. */
+  /** Creates a run and queues it for the runner. */
   async start(input: StartRunInput): Promise<RunDto> {
     await this.access.membership(input.startedBy, input.workspaceId);
     const run = await this.create(input);
@@ -222,7 +220,7 @@ export class RunsService {
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
-    if (agent.builtIn && input.where) throw invalid(`${agent.name} runs inside the agent worker, so it takes no where.`);
+    if (agent.builtIn && input.where) throw invalid(`${agent.name} always runs on the server's own runner, so it takes no where.`);
     const mode = input.mode ?? DEFAULT_RUN_MODE;
     if (modeRank(mode) > modeRank(settings.maxRunMode)) {
       throw forbidden(
@@ -415,8 +413,8 @@ export class RunsService {
   }
 
   /**
-   * Asks a run to stop. The person is recorded right away (`run.stopped`); the worker ends the
-   * run with `run.finished` (status `stopped`). A queued run that no worker has read yet ends at once.
+   * Asks a run to stop. The person is recorded right away (`run.stopped`); the runner ends the
+   * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once.
    */
   async stop(actor: Actor, runId: string): Promise<void> {
     const { run } = await this.findForActor(actor, runId, 'stop');
@@ -435,8 +433,8 @@ export class RunsService {
   }
 
   private async requestStop(run: Run, by: PersonRef): Promise<void> {
-    // A queued run no worker has read yet stops here, and ends at once. Once a worker has read it
-    // (it may be starting it now), the stop goes to the worker, which ends the run.
+    // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
+    // (it may be starting it now), the stop goes to the runner, which ends the run.
     const stoppedHere = run.status === 'queued' && (await this.stopQueued(run.id, by));
     await this.streams.appendEvent(run.id, 'run.stopped', { by });
     if (!stoppedHere) {
@@ -451,7 +449,7 @@ export class RunsService {
     });
   }
 
-  /** Stops a run that is still queued and that no worker has read. False when a worker has it. */
+  /** Stops a run that is still queued and that no runner has read. False when a runner has it. */
   private async stopQueued(runId: string, by: PersonRef): Promise<boolean> {
     const result = await this.runs.update({ id: runId, status: 'queued', claimedAt: IsNull() }, { status: 'stopped', stoppedBy: by });
     return (result.affected ?? 0) > 0;
@@ -468,11 +466,11 @@ export class RunsService {
     return !run || run.finishedAt !== null;
   }
 
-  /** What the agent worker needs to run a run. It holds a decrypted model key: never log it. */
+  /** What the runner needs to run a run. It holds a decrypted model key: never log it. */
   async context(runId: string): Promise<RunContext> {
     if (!isUuid(runId)) throw notFound('Run not found.');
-    // The worker that reads a queued run starts it: from now on a stop goes to the worker. A run
-    // stopped before this reads as stopped, and the worker leaves it.
+    // The runner that reads a queued run starts it: from now on a stop goes to the runner. A run
+    // stopped before this reads as stopped, and the runner leaves it.
     await this.runs.update({ id: runId, status: 'queued', claimedAt: IsNull() }, { claimedAt: () => 'now()' });
     const run = await this.runs.findOneBy({ id: runId });
     if (!run) throw notFound('Run not found.');
@@ -494,11 +492,9 @@ export class RunsService {
       run.kind === 'task' && run.taskId ? this.tasks.folderOf(run.workspaceId, run.taskId) : Promise.resolve(null),
       this.settings.fastModel(run.workspaceId, run.model),
     ]);
-    // Lives as long as the run may work, plus a margin; it stops working when the run ends. A
-    // coding agent in a sandbox gets one token for the whole run, so approval waits fit in it.
-    const ttlSeconds = run.sandbox
-      ? (SANDBOX_TOKEN_HOURS * 60 + run.budget.maxMinutes) * 60
-      : (Math.min(run.budget.maxMinutes, 240) + 10) * 60;
+    // Every run works in a sandbox, the built-in agent's too, and its agent gets one token for the
+    // whole run, so approval waits fit in it. It stops working as soon as the run ends.
+    const ttlSeconds = (SANDBOX_TOKEN_HOURS * 60 + run.budget.maxMinutes) * 60;
     const { token, expiresAt } = this.runTokens.mint({
       runId: run.id,
       userId: run.startedBy,
@@ -511,8 +507,8 @@ export class RunsService {
       instruction,
       history,
       model,
-      // A coding agent's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so).
-      mcp: { url: run.sandbox ? this.sandboxMcpUrl : this.mcpUrl, token, expiresAt },
+      // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so).
+      mcp: { url: this.sandboxMcpUrl, token, expiresAt },
       rules,
       budget: run.budget,
       person: { userId: user.id, name: personName },
@@ -526,7 +522,7 @@ export class RunsService {
 
   /**
    * The rules a run follows now: the person's rules (the workspace's and their own), with the
-   * run's mode on top, capped at the workspace's highest mode. The worker's context and the MCP
+   * run's mode on top, capped at the workspace's highest mode. The runner's context and the MCP
    * server both use it, so they agree.
    */
   async rulesFor(run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'>): Promise<Record<string, ToolRuleValue>> {
@@ -537,7 +533,7 @@ export class RunsService {
 
   /**
    * A storage token for a task run's agent: the person, recorded as "<agent> for <person>", for
-   * the share root of the run's folder only. The worker copies the folder in with it and saves
+   * the share root of the run's folder only. The runner copies the folder in with it and saves
    * the changed files back. It works until the run's last event is stored. Tokens live 10 minutes.
    */
   async storageToken(runId: string): Promise<{ token: string; expiresAt: Date }> {

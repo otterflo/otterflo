@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { redactInput } from '../redact.js';
+import { changedPaths, errorSummary, stepSummary, stepTitle, toolKind } from '../titles.js';
+
+const result = (value: unknown) => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
+
+describe('steps', () => {
+  it('has a title, a kind and a summary for each call', () => {
+    expect(stepTitle('write_file', { path: '/General/Q4 plan.md' })).toBe('Save Q4 plan.md');
+    expect(stepTitle('search_files', { query: 'launch' })).toBe('Search for "launch"');
+    expect(stepTitle('summarize_folder', {}, 'Summarize a folder')).toBe('Summarize a folder');
+    expect(stepTitle('summarize_folder', {})).toBe('Summarize folder');
+    expect([toolKind('read_file', true), toolKind('search_files', true), toolKind('write_file', false), toolKind('move_file', false), toolKind('delete', false)]).toEqual([
+      'read',
+      'search',
+      'edit',
+      'move',
+      'delete',
+    ]);
+    // A tool it doesn't know: read-only by the server's word, else other.
+    expect([toolKind('summarize_folder', true), toolKind('send_email', false)]).toEqual(['read', 'other']);
+    expect(stepSummary('write_file', result({ path: '/a.md', version: 4 }))).toBe('Saved version 4');
+    expect(stepSummary('list_files', result({ entries: [{}, {}] }))).toBe('2 items');
+    expect(errorSummary({ isError: true, content: [{ type: 'text', text: 'The person you work for said no.\nMore.' }] })).toBe('The person you work for said no.');
+  });
+
+  it('says which workspace paths a call changed', () => {
+    expect(changedPaths({ path: '/General/a.md' }, result({ path: '/General/a.md', version: 2 }))).toEqual(['/General/a.md']);
+    expect(changedPaths({ from: '/General/a.md', to: '/Finance/a.md' }, result({ from: '/General/a.md', to: '/Finance/a.md' }))).toEqual(['/Finance/a.md']);
+    expect(changedPaths({ path: 'relative.md' }, result({}))).toEqual([]);
+  });
+
+  it('redacts a call’s input as approval cards do', () => {
+    expect(redactInput({ path: '/a.md', password: 'x', nested: { apiKey: 'y' } })).toEqual({ path: '/a.md', password: '[removed]', nested: { apiKey: '[removed]' } });
+    const cut = redactInput({ path: '/a.md', content: 'x'.repeat(70 * 1024) });
+    expect(cut.inputTruncated).toBe(true);
+    expect(cut.path).toBe('/a.md');
+    expect(Buffer.byteLength(JSON.stringify(cut))).toBeLessThanOrEqual(64 * 1024 + 64);
+  });
+});

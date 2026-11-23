@@ -1,8 +1,8 @@
 # Coding harness spike
 
-Status: **done**, 2026-11-22. The code is in `packages/sandbox` (`@otterflo/sandbox`).
+Status: **done**, 2026-11-22. The spike's TypeScript code has since been ported to the runner (`apps/runner`) and removed; the sandbox images are in `sandbox/`.
 
-We tried OpenCode, Claude Code and Codex for real, inside the sandbox image, with no calls to paid model APIs. A scripted model and MCP server run inside the container instead (`packages/sandbox/test/fixtures`).
+We tried OpenCode, Claude Code and Codex for real, inside the sandbox image, with no calls to paid model APIs. A scripted model and MCP server run inside the container instead (now `sandbox/fixtures`).
 
 ## In short
 
@@ -21,7 +21,7 @@ We tried OpenCode, Claude Code and Codex for real, inside the sandbox image, wit
 | Claude Code | `@agentclientprotocol/claude-agent-acp` 0.109.1 (Claude Agent SDK 0.3.330) | ACP, scripted Anthropic endpoint via `ANTHROPIC_BASE_URL` | The same full run |
 | Codex | `@agentclientprotocol/codex-acp` 2.9.0 (`@openai/codex` 0.171) | ACP | Starts, `authenticate` with `api-key`, `session/new`. Not prompted: that needs a scripted Responses API |
 
-The end-to-end tests are `packages/sandbox/test/agents.e2e.test.ts` (`OTTERFLO_SANDBOX_E2E=1`). Images: `docker build --target <opencode|claude-code|codex> packages/sandbox/docker`.
+The end-to-end tests were in the TypeScript sandbox package; today the runner's real-Docker tests and the smoke test cover the same (`docs/development.md`, "Tests with real sandboxes"). Images: `make sandbox-image`, `make sandbox-image-claude-code`, `make sandbox-image-codex` (`sandbox/Dockerfile`).
 
 ## OpenCode
 
@@ -203,18 +203,18 @@ T3 Code's four permission modes, as rules (`src/presets.ts`). `docs/architecture
 
 ## Since the spike
 
-Coding agents now run tasks through the worker (2026-11-22). What became of the risks and questions above:
+Coding agents now run tasks through the runner (`apps/runner`), which took over from the TypeScript worker on 2026-11-23. What became of the risks and questions above:
 
-- **Risk 1, secrets.** The model key no longer enters a sandbox: the worker's model proxy holds it, and the agent gets a token for the run (`contracts/agent-runs.md`, "Model proxy"). The MCP server enforces the run's rules for the run's token, so a call from the agent's shell meets the same Off and Ask as the agent's own (`contracts/agent-runs.md`, "Rules on the MCP server"). The MCP token and OpenCode's password are still readable in the sandbox; the token works only for that run's rules, until the run ends.
-- **Risk 2, the Docker socket.** In development, only the worker's own container (`agents`) has the socket. Self-hosting gives the worker a machine of its own (`docs/development.md`, "The Docker socket"). A filtering socket proxy is future work; it would narrow the API but still let the worker start any container.
+- **Risk 1, secrets.** The model key no longer enters a sandbox: the runner's model proxy holds it, and the agent gets a token for the run (`contracts/agent-runs.md`, "Model proxy"). The MCP server enforces the run's rules for the run's token, so a call from the agent's shell meets the same Off and Ask as the agent's own (`contracts/agent-runs.md`, "Rules on the MCP server"). The MCP token and OpenCode's password are still readable in the sandbox; the token works only for that run's rules, until the run ends.
+- **Risk 2, the Docker socket.** In development, only the runner's own container (`runner`) has the socket. Self-hosting gives the runner a machine of its own (`docs/development.md`, "The Docker socket"). A filtering socket proxy is future work; it would narrow the API but still let the runner start any container.
 - **Risk 3, egress.** Each sandbox now has an internal network of its own, with no route out, where it reaches only the MCP gateway and the model proxy, so sandboxes can't reach each other. A run gets the internet only when its `webfetch` rule is Allowed and the server allows egress (`SANDBOX_EGRESS`). Egress still reaches the host, the local network and cloud metadata.
-- **Risk 6, cost.** The worker counts every call's tokens at the proxy and prices them with its own table; what the agent reports is not added.
+- **Risk 6, cost.** The runner counts every call's tokens at the proxy and prices them with its own table; what the agent reports is not added.
 - **Codex.** Still not run on a task end to end: the registry keeps it unverified, so the API never starts it, even with its image.
-- **Risk 7, reattach.** Still not built. `contracts/agent-runs.md`, "Coding agents in the worker", says exactly what happens to a run whose worker stops.
+- **Risk 7, reattach.** Still not built. `contracts/agent-runs.md`, "Agent kinds", says exactly what happens to a run whose runner stops.
 - **Question 1.** Through an MCP gateway on the internal network: `mcp.otterflo.internal`, which forwards only `/mcp` with a run token.
 - **Question 2.** The same keys, in the same rules: `contracts/agent-runs.md`, "Rule keys".
 - **Question 3.** The MCP server applies the defaults from `readOnlyHint` itself, and the harness leaves the Otterflo tools to it (`otterflo:*` Allowed, Off tools Off), so there is one card per call.
-- **Question 4.** Yes: the proxy's counts and the worker's price table.
+- **Question 4.** Yes: the proxy's counts and the runner's price table.
 - **Question 5.** Each person builds them on their own machine (`make sandbox-image`). The OpenCode image may be published; the Claude Code and Codex images never are.
 
 ## Sources

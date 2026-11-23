@@ -674,10 +674,16 @@ async fn read_answer(
 /// Speaks just enough ACP to see an agent start: `initialize`, then `session/new`.
 async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::AcpAgent) -> String {
     use otterflo_runner::harness::{HarnessModel, HarnessRun};
+    // The built-in agent works in its home, from a run file; coding agents in the workspace.
+    let workdir = if agent.tools_from_meta {
+        otterflo_runner::agents::BUILT_IN_HOME
+    } else {
+        "/workspace"
+    };
     let run = HarnessRun {
         run_id: "run-start".into(),
         instruction: "Say hello.".into(),
-        workdir: "/workspace".into(),
+        workdir: workdir.into(),
         model: HarnessModel {
             provider: "anthropic".into(),
             id: "claude-sonnet-5-5".into(),
@@ -690,13 +696,21 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
         files: None,
         network: SandboxNetwork::None,
         labels: BTreeMap::new(),
+        run_file: agent.tools_from_meta.then(|| {
+            serde_json::json!({
+                "version": 1, "run": { "id": "run-start", "kind": "chat" }, "instruction": "Say hello.", "history": [],
+                "person": { "userId": "u", "name": "Priya Shah" }, "workspace": { "id": "w", "name": "Northwind" },
+                "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "api": "anthropic", "baseUrl": "http://127.0.0.1:9/v1", "apiKey": "ofp_not-a-real-token", "fastId": null },
+                "mcpToolTimeoutMs": 360_000,
+            })
+        }),
     };
     sandbox
         .write_files((agent.files)(&run).unwrap())
         .await
         .unwrap();
     let mut process = sandbox
-        .spawn(&agent.command, Some("/workspace"), &(agent.env)(&run))
+        .spawn(&agent.command, Some(workdir), &(agent.env)(&run))
         .await
         .unwrap();
     let mut lines = String::new();
@@ -711,7 +725,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
     let new = request(
         2,
         "session/new",
-        serde_json::json!({ "cwd": "/workspace", "mcpServers": [] }),
+        serde_json::json!({ "cwd": workdir, "mcpServers": [] }),
     );
     process.stdin.write_all(new.as_bytes()).await.unwrap();
     let session = read_answer(&mut process, &mut lines, 2).await;
@@ -722,7 +736,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
 }
 
 #[tokio::test]
-async fn opencode_and_claude_code_start_with_only_their_folders_writable() {
+async fn opencode_claude_code_and_the_built_in_agent_start_with_only_their_folders_writable() {
     if !enabled() {
         return;
     }
@@ -730,6 +744,7 @@ async fn opencode_and_claude_code_start_with_only_their_folders_writable() {
     for agent in [
         otterflo_runner::agents::opencode(),
         otterflo_runner::agents::claude_code(),
+        otterflo_runner::agents::otterflo_agent(),
     ] {
         if !engine.image_exists(&agent.image).await.unwrap_or(false) {
             eprintln!("Skipped {}: build {} first", agent.name, agent.image);
@@ -748,7 +763,14 @@ async fn opencode_and_claude_code_start_with_only_their_folders_writable() {
             .create(CreateOptions {
                 image: agent.image.clone(),
                 network: Some(SandboxNetwork::None),
-                workdir: Some("/workspace".into()),
+                workdir: Some(
+                    if agent.tools_from_meta {
+                        otterflo_runner::agents::BUILT_IN_HOME
+                    } else {
+                        "/workspace"
+                    }
+                    .into(),
+                ),
                 ..Default::default()
             })
             .await

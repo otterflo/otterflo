@@ -1,6 +1,6 @@
 // The Inbox's reviews: a person's runs that changed files (and task runs that put their task in
 // review), with how many files they kept or rewound, the lines changed, and their "done" state.
-// The test plays the agent worker, and saves files through the MCP server with the run's token,
+// The test plays the runner, and saves files through the MCP server with the run's token,
 // as the built-in agent does.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -43,7 +43,7 @@ describe('the Inbox reviews (e2e)', () => {
     await waitForStatus(runId, 'running');
     const client = new Client({ name: 'otterflo-agent', version: '0.0.1' });
     clients.push(client);
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
     const nodes: Record<string, string> = {};
     for (const write of writes) {
       const result = (await client.callTool({ name: 'write_file', arguments: write })) as { isError?: boolean; content: Array<{ text: string }> };

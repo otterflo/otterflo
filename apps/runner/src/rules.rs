@@ -1,6 +1,5 @@
 //! Tool rules (Allowed / Ask / Off by tool name), as contracts/agent-runs.md has them under
-//! "Rule keys", and what each harness makes of them. Ported from packages/sandbox
-//! (`opencode/permissions.ts`) and the worker's `kinds/harness-kind.ts`.
+//! "Rule keys", and what each harness makes of them.
 //!
 //! Rule keys a harness understands:
 //! - `*`: the default for every tool. Without it, tools ask.

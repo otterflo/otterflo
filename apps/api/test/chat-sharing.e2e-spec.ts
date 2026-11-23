@@ -1,7 +1,7 @@
 // Chat sharing (contracts/chat-sharing.md): members, view and reply access, the 403 that names
 // the creator, rename, runs that act for whoever sent the message, and the hidden parts each
 // reader gets in messages, runs, live events and the agent's history. The test plays the agent
-// worker where it needs one.
+// runner where it needs one.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
@@ -212,7 +212,7 @@ describe('chat sharing (e2e)', () => {
     const chat = await newChat('Numbers');
     await share(chat.id, [[sam, 'reply'], [lena, 'view']]).expect(200);
 
-    // Priya's run reads a Finance file. The worker says where each step works (`input`).
+    // Priya's run reads a Finance file. The runner says where each step works (`input`).
     const first = await ask(priya, chat.id, 'Summarise the Q4 numbers');
     expect((await run(first)).startedBy).toEqual({ userId: priya.userId, name: 'Priya Shah' });
     await emit(first, 'run.started', {});
@@ -324,7 +324,7 @@ describe('chat sharing (e2e)', () => {
     await emit(runId, 'step.started', { stepId: 'l1', tool: { name: 'list_files', server: 'otterflo' }, title: 'List General', input: { path: '/General' } });
     await emit(runId, 'step.finished', { stepId: 'l1', status: 'ok', summary: '1 item' });
     await emit(runId, 'message.delta', { text: 'General has a plan. ' });
-    // No input (an older worker, or a coding agent's step): it counts as every folder Priya opens.
+    // No input (an older event, or a coding agent's step): it counts as every folder Priya opens.
     await emit(runId, 'step.started', { stepId: 'l2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read something' });
     await emit(runId, 'step.finished', { stepId: 'l2', status: 'ok', summary: 'Version 1' });
     await emit(runId, 'message.delta', { text: 'And a secret.' });
@@ -351,6 +351,35 @@ describe('chat sharing (e2e)', () => {
     await emit(search, 'step.started', { stepId: 's1', tool: { name: 'search_files', server: 'otterflo' }, title: 'Search for "q"', input: { query: 'q' } });
     await finish(search);
     expect((await events(sam, search))[1]!.data).toMatchObject({ hidden: true, source: 'Finance' });
+  });
+
+  it("reads where a coding agent's steps work from their input, and counts the shell as every folder", async () => {
+    const chat = await newChat('Coding');
+    await share(chat.id, [[sam, 'view']]).expect(200);
+    const runId = await ask(priya, chat.id, 'Fix the plan');
+    await emit(runId, 'run.started', {});
+    const step = (stepId: string, name: string, server: string, input?: Json) =>
+      emit(runId, 'step.started', { stepId, tool: { name, server }, title: stepId, ...(input ? { input } : {}) });
+    // Its own file tools, by the paths they name (the runner sends `input`, ACP locations included).
+    await step('read', 'read', 'sandbox', { file_path: '/General/plan.md', locations: ['/General/plan.md'] });
+    await step('edit', 'Edit', 'sandbox', { file_path: '/Finance/q4.md', old_string: 'a', new_string: 'b' });
+    // A path left as the sandbox saw it is no workspace path.
+    await step('local', 'read', 'sandbox', { file_path: 'emails/a.md' });
+    // The shell can reach any folder through the MCP server, whatever it names.
+    await step('shell', 'shell', 'sandbox', { command: 'cat /General/plan.md', cwd: '/General' });
+    // Its calls to Otterflo's tools follow the Otterflo table.
+    await step('mcp', 'read_file', 'otterflo', { path: '/General/plan.md' });
+    await finish(runId);
+    const seen = new Map((await events(sam, runId)).filter((e) => e.event === 'step.started').map((e) => [e.data.stepId, e.data]));
+    expect(seen.get('read')).toMatchObject({ title: 'read', tool: { name: 'read', server: 'sandbox' } });
+    expect(seen.get('edit')).toMatchObject({ hidden: true, source: 'Finance' });
+    expect(seen.get('local')).toMatchObject({ hidden: true, source: 'Finance' });
+    expect(seen.get('shell')).toMatchObject({ hidden: true, source: 'Finance' });
+    expect(seen.get('mcp')).toMatchObject({ title: 'mcp' });
+    const roots = (await t.db.query(`SELECT ref, roots FROM run_roots WHERE run_id = $1 ORDER BY seq`, [runId])).rows;
+    expect(roots.find((row) => row.ref === 'read').roots).toEqual([general.rootId]);
+    expect(roots.find((row) => row.ref === 'edit').roots).toEqual([finance.rootId]);
+    expect([...roots.find((row) => row.ref === 'shell').roots].sort()).toEqual([general.rootId, finance.rootId].sort());
   });
 
   it('carries the deny reason in approval.resolved, live and after a reload, and lists approvals by status', async () => {

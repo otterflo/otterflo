@@ -23,7 +23,7 @@ import type { CreateModelProviderDto, ModelProviderDto } from '../dto/model-prov
 import { privateEndpointProblem } from '../lib/private-endpoints.js';
 import { deriveProviderKeyKek, openProviderKey, sealProviderKey } from '../lib/provider-key-crypto.js';
 
-/** What the agent worker needs to call a model. The key stays in the worker's memory. */
+/** What the runner needs to call a model. The key stays in the runner's memory. */
 export interface ModelCredentials {
   provider: string;
   id: string;
@@ -31,7 +31,7 @@ export interface ModelCredentials {
   baseUrl: string | null;
   /** The workspace's model provider serving the model; null when the workspace has none for it. */
   providerId: string | null;
-  /** That provider has a key, but it can't be decrypted. The worker must not use its own key then. */
+  /** That provider has a key, but it can't be decrypted. The runner must not use its own key then. */
   keyUnreadable: boolean;
 }
 
@@ -46,7 +46,7 @@ function pickProvider(rows: ModelProvider[], model: RunModel): ModelProvider | u
 
 /**
  * The model providers a workspace added, with their own keys. Keys are encrypted at rest and
- * leave the API only in a run's context, to the agent worker. They are never returned or logged.
+ * leave the API only in a run's context, to the runner. They are never returned or logged.
  */
 @Injectable()
 export class ModelProvidersService {
@@ -84,7 +84,7 @@ export class ModelProvidersService {
     if (input.models?.length && provider !== 'openai-compatible') {
       throw invalid('models are listed only for openai-compatible providers; the others have their own list.');
     }
-    // The worker checks again on every call, in case the name points somewhere else by then.
+    // The runner checks again on every call, in case the name points somewhere else by then.
     if (input.baseUrl && !this.allowPrivateEndpoints) {
       const problem = await privateEndpointProblem(input.baseUrl);
       if (problem) throw invalid(problem);
@@ -130,7 +130,7 @@ export class ModelProvidersService {
 
   /**
    * The models runs can pick in the workspace: every model of the providers it added, or the
-   * default model alone when it added none (the worker's development key serves it).
+   * default model alone when it added none (the runner's development key serves it).
    */
   async models(workspaceId: string): Promise<RunModel[]> {
     const rows = await this.rows(workspaceId);
@@ -150,8 +150,8 @@ export class ModelProvidersService {
 
   /**
    * The key and address for a run's model. Without a matching provider, both are null
-   * (`providerId` too) and the worker uses its development key, if it has one. A provider whose
-   * key can't be decrypted sends no key and `keyUnreadable`, so the worker doesn't fall back.
+   * (`providerId` too) and the runner uses its development key, if it has one. A provider whose
+   * key can't be decrypted sends no key and `keyUnreadable`, so the runner doesn't fall back.
    */
   async credentialsFor(workspaceId: string, model: RunModel): Promise<ModelCredentials> {
     const row = pickProvider(await this.rows(workspaceId), model);

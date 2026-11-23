@@ -1,5 +1,5 @@
 //! Model endpoints on private networks, for `ALLOW_PRIVATE_MODEL_ENDPOINTS=false`. Kept in step
-//! with the worker's `models/endpoints.ts` and the API's `private-endpoints.ts`.
+//! with the API's `model-providers/lib/private-endpoints.ts`.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 

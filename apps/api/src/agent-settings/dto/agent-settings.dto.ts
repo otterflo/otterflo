@@ -97,12 +97,12 @@ class AgentOptionDto {
   @ApiProperty({ example: 'otterflo', description: 'The runtime that runs it. `otterflo` is the built-in agent.' })
   harness: string;
 
-  @ApiProperty({ description: 'The built-in agent, which needs no sandbox.' })
+  @ApiProperty({ description: 'The built-in agent, which every server can run: it needs no image to be installed or verified.' })
   builtIn: boolean;
 
   @ApiProperty({
     description:
-      'Whether runs can use it on this server now. A coding agent is on while an agent worker can run it: its sandbox provider is set up ' +
+      'Whether runs can use it on this server now. A coding agent is on while a runner can run it: its sandbox provider is set up ' +
       'and its image is on the machine.',
   })
   enabled: boolean;
@@ -172,14 +172,14 @@ export class AgentEntryDto {
   builtIn: boolean;
 
   @ApiProperty({
-    description: 'Otterflo can start it on this server: the built-in agent, or a verified coding agent whose image is on a worker with Docker sandboxes. Always false for mcp agents.',
+    description: 'Otterflo can start it on this server: the built-in agent, or a verified coding agent whose image is on a runner with Docker sandboxes. Always false for mcp agents.',
   })
   available: boolean;
 
   @ApiProperty({
     enum: UNAVAILABLE_REASONS,
     nullable: true,
-    description: 'Why a coding agent cannot start: `unverified` (not yet run end to end), `no_sandbox` (no worker runs sandboxes), `not_installed` (its image is on no worker). Null when available, and for mcp agents.',
+    description: 'Why a coding agent cannot start: `unverified` (not yet run end to end), `no_sandbox` (no runner runs sandboxes), `not_installed` (its image is on no runner). Null when available, and for mcp agents.',
   })
   unavailableReason: UnavailableReason | null;
 

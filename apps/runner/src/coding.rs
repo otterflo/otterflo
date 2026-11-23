@@ -1,7 +1,6 @@
-//! One coding agent's run, from its start to its last event: the model proxy's route and token,
-//! the harness run with the sandbox's network, the run's MCP server and rules, the files, and
-//! how the run ends. Ported from the worker's `kinds/harness-kind.ts`, `coding/coding-agents.ts`
-//! and `worker.ts`.
+//! One agent run, coding or built-in, from its start to its last event: the model proxy's route
+//! and token, the harness run with the sandbox's network, the run's MCP server and rules, the
+//! files, and how the run ends.
 
 use crate::api::Api;
 use crate::endpoints::private_endpoint_problem;
@@ -24,6 +23,8 @@ use tokio::sync::Mutex as AsyncMutex;
 pub const SANDBOX_WORKDIR: &str = "/workspace";
 /// The harness ids the runner offers. Codex is wired but unverified, so it isn't one.
 pub const OFFERED: [&str; 2] = ["opencode", "claude-code"];
+/// Every agent this runner starts from a sandbox image: the coding agents and the built-in one.
+pub const SANDBOXED: [&str; 3] = ["opencode", "claude-code", crate::protocol::BUILT_IN_HARNESS];
 
 /// Development keys, used when a workspace has no key for a run's model.
 #[derive(Clone, Default)]
@@ -86,6 +87,10 @@ pub fn proxy_route(
             "https://api.mistral.ai/v1".into(),
             Some(need()?),
         ),
+        // Gemini's OpenAI-compatible endpoint: Chat Completions, streamed, with tool calls and
+        // usage in the last chunk. Its `completion_tokens` may leave out thinking, which the
+        // usage reader takes from `total_tokens` (usage.rs).
+        "google" => (ProxyApi::OpenAi, GOOGLE_OPENAI_URL.into(), Some(need()?)),
         "openai-compatible" => {
             let Some(base) = base else {
                 return Err("This OpenAI-compatible provider has no address. Add it again with its base URL.".into());
@@ -94,7 +99,7 @@ pub fn proxy_route(
         }
         _ => {
             return Err(format!(
-                "Coding agents can't use {name} models on this server yet. Pick an Anthropic, OpenAI, Mistral or OpenAI-compatible model."
+                "Otterflo can't call {name} models on this server yet. Pick an Anthropic, OpenAI, Google, Mistral or OpenAI-compatible model."
             ));
         }
     };
@@ -111,6 +116,55 @@ pub fn proxy_route(
         fast_model,
     })
 }
+
+/// The built-in agent's run file (contracts/builtin-agent.md): the context's own values, and the
+/// model as the agent calls it, through the proxy with the run's token. No real key, no MCP token.
+pub fn built_in_run_file(
+    ctx: &RunContext,
+    api: ProxyApi,
+    token: &str,
+    proxy_base: &str,
+    fast_id: Option<&str>,
+) -> Value {
+    // The proxy root plus /v1 for both APIs: the agent adds /messages or /chat/completions.
+    let base = proxy_base.trim_end_matches('/');
+    let base_url = if base.ends_with("/v1") {
+        base.to_string()
+    } else {
+        format!("{base}/v1")
+    };
+    let timeout = ctx
+        .approval_timeout_seconds
+        .unwrap_or(crate::segment::DEFAULT_APPROVAL_TIMEOUT_SECONDS);
+    let mut file = serde_json::Map::new();
+    file.insert("version".into(), json!(1));
+    file.insert("run".into(), ctx.run_raw.clone());
+    for (key, value) in &ctx.shared {
+        file.insert(key.clone(), value.clone());
+    }
+    file.insert(
+        "model".into(),
+        json!({
+            "provider": ctx.model.provider,
+            "id": ctx.model.id,
+            "api": if api == ProxyApi::Anthropic { "anthropic" } else { "openai" },
+            "baseUrl": base_url,
+            "apiKey": token,
+            "fastId": fast_id,
+        }),
+    );
+    file.insert(
+        "mcpToolTimeoutMs".into(),
+        json!(((timeout + 60.0) * 1000.0).round() as u64),
+    );
+    Value::Object(file)
+}
+
+/// Gemini's OpenAI-compatible API.
+pub const GOOGLE_OPENAI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+
+/// Providers coding agents can use. The built-in agent can use every provider the proxy routes.
+pub const CODING_PROVIDERS: [&str; 4] = ["anthropic", "openai", "mistral", "openai-compatible"];
 
 /// The run's `webfetch` rule: Allowed lets its sandbox and its model provider reach the web.
 fn webfetch_allowed(rules: &Rules) -> bool {
@@ -229,7 +283,7 @@ pub fn with_notes(summary: &str, notes: &[String]) -> String {
 
 /// A summary that also says what the run's save-back didn't do: files someone else saved
 /// meanwhile (as `with_conflicts`), files not saved and why, files the agent deleted that were
-/// kept, and why the changed files could not be saved at all. The worker's `withSaveNotes`.
+/// kept, and why the changed files could not be saved at all.
 pub fn with_save_notes(summary: &str, report: &SaveReport) -> String {
     let mut text = with_conflicts(summary, &report.conflicts);
     if !report.skipped.is_empty() {
@@ -367,6 +421,27 @@ impl Coding {
         self.harnesses.lock().unwrap().get(id).cloned()
     }
 
+    /// Ends a run that can't start because its context can't be read: its person left the
+    /// workspace, or the API stayed out of reach. Its last event is kept like any other's when
+    /// it can't be written yet. True when it went out.
+    pub async fn fail_unstartable(&self, run_id: &str, reason: &str) -> bool {
+        let data = json!({ "error": format!("The run could not start: {reason}") });
+        let events = EventSink::new(self.writer.clone(), run_id);
+        match events.send_final("run.failed", data.clone()).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::error!(
+                    "Run {run_id}: could not send its last event ({error}); it will be tried again"
+                );
+                self.undelivered
+                    .lock()
+                    .unwrap()
+                    .insert(run_id.to_string(), ("run.failed".to_string(), data));
+                false
+            }
+        }
+    }
+
     /// Runs a coding run: its events, its harness, and its last event. `track` sees the run's
     /// segment while it goes, for stops, holds and the concurrency count.
     pub async fn run(
@@ -381,7 +456,7 @@ impl Coding {
         events.send("run.started", json!({ "run": ctx.run_raw }));
         let harness_id = ctx.run.agent.harness.clone();
         let result = match self.harness(&harness_id) {
-            None if OFFERED.contains(&harness_id.as_str()) => Ended::Failed(format!(
+            None if SANDBOXED.contains(&harness_id.as_str()) => Ended::Failed(format!(
                 "{} can't run on this runner: its sandbox image is not on this machine.",
                 ctx.run.agent.name
             )),
@@ -418,6 +493,13 @@ impl Coding {
 
     async fn run_harness(&self, harness: Arc<dyn Harness>, segment: &Arc<Segment>) -> Ended {
         let ctx = segment.ctx.clone();
+        // Coding agents' own model clients are tried only with these providers.
+        if ctx.is_coding() && !CODING_PROVIDERS.contains(&ctx.model.provider.as_str()) {
+            return Ended::Failed(format!(
+                "Coding agents can't use {} models on this server yet. Pick an Anthropic, OpenAI, Mistral or OpenAI-compatible model.",
+                label(&ctx.model.provider)
+            ));
+        }
         let route = match proxy_route(
             &ctx.model,
             &self.keys,
@@ -427,8 +509,10 @@ impl Coding {
             Ok(route) => route,
             Err(message) => return Ended::Failed(message),
         };
+        // The built-in agent works only through the workspace's MCP tools: no files, no web.
+        let built_in = !ctx.is_coding();
         let storage_url = self.storage_url.clone().or_else(|| ctx.storage_url.clone());
-        if ctx.folder.is_some() && storage_url.is_none() {
+        if !built_in && ctx.folder.is_some() && storage_url.is_none() {
             return Ended::Failed("The runner does not know where the storage service is, so it cannot copy the files in.".into());
         }
         let egress = matches!(
@@ -436,16 +520,30 @@ impl Coding {
             Networks::PerRun { egress: true } | Networks::EgressOnly
         );
         let fast_id = route.fast_model.clone();
+        let api = route.api;
         let opened = self.proxy.open(ProxyRun {
             run_id: ctx.run.id.clone(),
             route,
             meter: segment.clone(),
-            web: web_allowed(&ctx.rules, egress),
+            web: !built_in && web_allowed(&ctx.rules, egress),
+        });
+        let run_file = built_in.then(|| {
+            built_in_run_file(
+                &ctx,
+                api,
+                &opened.token,
+                &opened.base_url,
+                fast_id.as_deref(),
+            )
         });
         let run = HarnessRun {
             run_id: ctx.run.id.clone(),
             instruction: ctx.instruction.clone(),
-            workdir: SANDBOX_WORKDIR.into(),
+            workdir: if built_in {
+                crate::agents::BUILT_IN_HOME.into()
+            } else {
+                SANDBOX_WORKDIR.into()
+            },
             // The proxy token stands in for the key; the base URL is the proxy's.
             model: HarnessModel {
                 provider: ctx.model.provider.clone(),
@@ -461,7 +559,7 @@ impl Coding {
             }],
             rules: harness_rules(&ctx.rules),
             files: match (&ctx.folder, storage_url) {
-                (Some(folder), Some(storage_url)) => Some(HarnessFiles {
+                (Some(folder), Some(storage_url)) if !built_in => Some(HarnessFiles {
                     storage_url,
                     folder: folder.clone(),
                     tokens: Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
@@ -469,8 +567,14 @@ impl Coding {
                 }),
                 _ => None,
             },
-            network: sandbox_network(&ctx.rules, self.networks),
+            // The built-in agent reaches the MCP gateway and the model proxy only.
+            network: match (built_in, self.networks) {
+                (true, Networks::PerRun { .. }) => SandboxNetwork::Internal,
+                (true, Networks::EgressOnly) => SandboxNetwork::Egress,
+                (false, networks) => sandbox_network(&ctx.rules, networks),
+            },
             labels: BTreeMap::from([(RUNNER_LABEL.to_string(), self.consumer.clone())]),
+            run_file,
         };
         let result = harness
             .run(run, segment.clone(), segment.stop.clone())
@@ -736,14 +840,43 @@ mod tests {
             no_key,
             "There is no Anthropic key for this workspace. An owner or admin can add Anthropic under model providers."
         );
+        // Google through its OpenAI-compatible API, with the workspace's key only.
         let google = proxy_route(
             &context_model("google", "gemini-4-hydrogen", Some("k"), None),
-            &DevKeys::default(),
+            &keys,
             "x",
             None,
         )
-        .unwrap_err();
-        assert!(google.contains("can't use Google models"));
+        .unwrap();
+        assert_eq!(
+            (
+                google.api,
+                google.base_url.as_str(),
+                google.api_key.as_deref()
+            ),
+            (ProxyApi::OpenAi, GOOGLE_OPENAI_URL, Some("k"))
+        );
+        let keyless = proxy_route(
+            &context_model("google", "gemini-4-hydrogen", None, None),
+            &keys,
+            "x",
+            None,
+        );
+        assert_eq!(
+            keyless.unwrap_err(),
+            "There is no Google key for this workspace. An owner or admin can add Google under model providers."
+        );
+        let bedrock = proxy_route(
+            &context_model("bedrock", "m", Some("k"), None),
+            &keys,
+            "x",
+            None,
+        );
+        assert!(
+            bedrock
+                .unwrap_err()
+                .starts_with("Otterflo can't call bedrock models")
+        );
         assert_eq!(
             proxy_route(
                 &context_model("anthropic", "x", Some("k"), None),
@@ -869,6 +1002,44 @@ mod tests {
         assert!(store.list().await.unwrap().is_empty());
         assert!(undelivered.lock().unwrap().is_empty());
         assert_eq!(writer.memory.of(RUN)[0].1["summary"], "Done.");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ends_a_run_that_cannot_start_and_keeps_the_event_when_it_cannot_go_out() {
+        let setup = setup(Box::new(|_run, _callbacks, _stop| {
+            Box::pin(async { unreachable!("a run that can't start starts nothing") })
+        }))
+        .await;
+        assert!(
+            setup
+                .coding
+                .fail_unstartable(RUN, "Priya Shah is no longer in this workspace.")
+                .await
+        );
+        let events = setup.memory.of(RUN);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, "run.failed");
+        assert_eq!(
+            events[0].1["error"],
+            "The run could not start: Priya Shah is no longer in this workspace."
+        );
+        // Redis stays down past every try.
+        let writer = Arc::new(crate::events::tests::Flaky::default());
+        writer
+            .failing
+            .lock()
+            .unwrap()
+            .insert("run.failed".into(), usize::MAX);
+        let coding = Coding {
+            writer: writer.clone(),
+            ..setup.coding
+        };
+        assert!(
+            !coding
+                .fail_unstartable("run-2", "The API is out of reach.")
+                .await
+        );
+        assert_eq!(coding.undelivered.lock().unwrap()["run-2"].0, "run.failed");
     }
 
     #[test]
@@ -1196,6 +1367,9 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     name: "shell".into(),
                     server: "sandbox".into(),
                     title: "Run npm test".into(),
+                    input: Some(
+                        json!({ "command": "npm test", "cwd": "/Marketing/Spring launch" }),
+                    ),
                 });
                 let request = ApprovalRequest {
                     tool: "shell".into(),
@@ -1355,6 +1529,88 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         assert_eq!(finished["usage"]["costCents"], 104.0);
         assert_eq!(*refused.lock().unwrap(), 403);
         assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn runs_the_built_in_agent_from_its_image_with_a_run_file_and_no_workspace() {
+        let setup = setup(Box::new(|_run, _callbacks, _stop| {
+            Box::pin(async { HarnessResult::new(Status::Finished, "Saved the notes.") })
+        }))
+        .await;
+        setup.coding.harnesses.lock().unwrap().insert(
+            crate::protocol::BUILT_IN_HARNESS.into(),
+            setup.harness.clone() as Arc<dyn Harness>,
+        );
+        let body = json!({
+            "run": { "id": RUN, "workspaceId": "w", "kind": "task", "taskId": "MKT-1", "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Tidy the launch notes.",
+            "history": [{ "role": "user", "content": "Earlier.", "name": "Priya Shah" }],
+            "model": { "provider": "google", "id": "gemini-4-carbon", "apiKey": "sk-google-real-key", "baseUrl": null },
+            "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
+            "rules": { "*": "ask" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Priya Shah" },
+            "workspace": { "id": "w", "name": "Northwind" },
+            "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
+            "approvalTimeoutSeconds": 300,
+        });
+        let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = setup.coding.run(ctx, approvals, |_| {}).await;
+        assert_eq!(ended, Ended::Finished("Saved the notes.".into()));
+        let run = setup.harness.seen.lock().unwrap().clone().unwrap();
+        // Its home, no files copied in or saved back, and only the gateway and the proxy.
+        assert_eq!(run.workdir, "/home/agent");
+        assert!(run.files.is_none());
+        assert_eq!(run.network, SandboxNetwork::Internal);
+        let file = run.run_file.unwrap();
+        assert_eq!(file["version"], 1);
+        assert_eq!(file["run"]["taskId"], "MKT-1");
+        assert_eq!(file["instruction"], "Tidy the launch notes.");
+        assert_eq!(file["history"][0]["content"], "Earlier.");
+        assert_eq!(
+            (
+                file["person"]["name"].as_str(),
+                file["workspace"]["name"].as_str()
+            ),
+            (Some("Priya Shah"), Some("Northwind"))
+        );
+        assert_eq!(
+            (
+                file["folder"].as_str(),
+                file["approvalTimeoutSeconds"].as_f64()
+            ),
+            (Some("/Marketing/Spring launch"), Some(300.0))
+        );
+        assert_eq!(file["rules"], json!({ "*": "ask" }));
+        assert_eq!(file["mcpToolTimeoutMs"], 360_000);
+        // Google through the proxy, as Chat Completions, with the run's token.
+        let model = &file["model"];
+        assert_eq!(
+            (
+                model["provider"].as_str(),
+                model["id"].as_str(),
+                model["api"].as_str()
+            ),
+            (Some("google"), Some("gemini-4-carbon"), Some("openai"))
+        );
+        assert!(
+            model["baseUrl"].as_str().unwrap().ends_with("/v1"),
+            "{model}"
+        );
+        assert_eq!(model["apiKey"].as_str(), run.model.api_key.as_deref());
+        assert!(model["fastId"].is_null());
+        // Never the real key or the MCP token.
+        let text = file.to_string();
+        assert!(
+            !text.contains("sk-google-real-key") && !text.contains("ofr_test"),
+            "{text}"
+        );
+        let (_, finished) = setup.memory.of(RUN).last().unwrap().clone();
+        assert_eq!(finished["summary"], "Saved the notes.");
     }
 
     #[tokio::test]
@@ -1637,7 +1893,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             },
         );
         let ended = ended.await;
-        let message = "The runner stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again. The file it changed was saved.";
+        let message = "The runner stopped while OpenCode was working on this run. It can't pick up where it left off yet, so start the run again. The file it changed was saved.";
         assert_eq!(ended, Ended::Failed(message.into()));
         let (kind, failed) = setup.memory.of(RUN).last().unwrap().clone();
         assert_eq!(kind, "run.failed");

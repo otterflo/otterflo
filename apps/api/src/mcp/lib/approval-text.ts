@@ -1,7 +1,7 @@
 // What an approval card says for a tool call the MCP server holds: a short title ("Save
 // plan.md"), one plain sentence ("OpenCode wants to save /General/plan.md.") and the input with
-// secrets removed. The agent worker words the cards it makes the same way
-// (apps/agents/src/otterflo/titles.ts and redact.ts). Everything here is stored in run events,
+// secrets removed. The runner words the cards it makes the same way, and the built-in agent
+// redacts its steps' input the same way (apps/otterflo-agent/src/redact.ts). Everything here is stored in run events,
 // so it goes through safe-text: Postgres refuses NUL and half an emoji. Framework-free.
 import { clipText, safeText } from '../../common/lib/safe-text.js';
 

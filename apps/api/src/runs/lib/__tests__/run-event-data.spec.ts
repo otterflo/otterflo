@@ -16,7 +16,7 @@ const HALF_EMOJI = '\uD83D';
 const storable = (value: string) => !value.includes('\u0000') && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value);
 
 describe('run event data', () => {
-  it('drops NUL and replaces half an emoji in every text the worker sends', () => {
+  it('drops NUL and replaces half an emoji in every text the runner sends', () => {
     const text = `a\u0000b${HALF_EMOJI}c`;
     expect(cleanDelta(text)).toBe('ab\uFFFDc');
     expect(cleanMessageText(text)).toBe('ab\uFFFDc');

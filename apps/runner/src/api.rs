@@ -1,5 +1,5 @@
 //! The product API's internal routes for runners (`Authorization: Bearer <AGENTS_SERVICE_TOKEN>`),
-//! as contracts/agent-runs.md has them under "Worker protocol".
+//! as contracts/agent-runs.md has them under "Runner protocol".
 
 use crate::protocol::{Decision, RunContext};
 use async_trait::async_trait;

@@ -1,21 +1,21 @@
-// The worker protocol (contracts/agent-runs.md, "Worker protocol" and "Events"). Framework-free.
+// The runner protocol (contracts/agent-runs.md, "Runner protocol" and "Events"). Framework-free.
 import { isUuid } from '../../common/lib/ids.js';
 
-/** API → worker (consumer group `agents`): `runId`. */
+/** API → runner (consumer group `runner`): `runId`. */
 export const RUNS_STREAM = 'otterflo:runs';
-/** API → worker: `runId`, `type` (`resume` or `stop`), and for `resume` `approvalId`, `decision`, `message`, `by`. */
+/** API → runner: `runId`, `type` (`resume` or `stop`), and for `resume` `approvalId`, `decision`, `message`, `by`. */
 export const RUN_CONTROL_STREAM = 'otterflo:run-control';
-/** Worker → API (consumer group `api`): `runId`, `type`, `data` (JSON). The API appends its own events here too. */
+/** Runner → API (consumer group `api`): `runId`, `type`, `data` (JSON). The API appends its own events here too. */
 export const RUN_EVENTS_STREAM = 'otterflo:run-events';
 export const RUN_EVENTS_GROUP = 'api';
 /** Redis pub/sub: every stored event, for the API instances serving server-sent events. */
 export const RUN_EVENTS_LIVE_CHANNEL = 'otterflo:run-events:live';
 /**
- * Redis hash the agent workers keep: `<harness id>|<worker>` → until when (ms since the epoch)
- * that worker can run it. A coding agent is enabled while one of its entries is current.
+ * Redis hash the runners keep: `<harness id>|<runner>` → until when (ms since the epoch)
+ * that runner can run it. A coding agent is enabled while one of its entries is current.
  */
 export const AGENTS_AVAILABLE_KEY = 'otterflo:agents:available';
-/** In that hash, `sandbox:<provider>|<worker>` says the worker can start sandboxes (`sandbox:docker`). */
+/** In that hash, `sandbox:<provider>|<runner>` says the runner can start sandboxes (`sandbox:docker`). */
 export const SANDBOX_REPORT_PREFIX = 'sandbox:';
 /** Redis pub/sub: decisions on approvals the MCP server holds a tool call for. */
 export const MCP_APPROVALS_CHANNEL = 'otterflo:mcp-approvals';
@@ -50,7 +50,7 @@ export interface RunEventEntry {
   data: Record<string, unknown>;
 }
 
-/** Larger `data` is not stored: the worker keeps events small (approval inputs are trimmed). */
+/** Larger `data` is not stored: the runner keeps events small (approval inputs are trimmed). */
 export const MAX_EVENT_DATA_BYTES = 512 * 1024;
 
 export function entryFields(fields: string[]): Record<string, string> {

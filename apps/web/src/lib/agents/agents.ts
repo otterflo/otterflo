@@ -100,10 +100,10 @@ export function unavailableText(
     case "no_sandbox":
       return {
         short: "Not set up",
-        full: `${agent.name} works in a sandbox, and no agent worker here can start one. A worker with Docker turns it on.`,
+        full: `${agent.name} works in a sandbox, and no runner here can start one. A runner with Docker turns it on.`,
       };
     case "not_installed":
-      return { short: "Not set up", full: `No agent worker here has ${agent.name}'s sandbox image yet.` };
+      return { short: "Not set up", full: `No runner here has ${agent.name}'s sandbox image yet.` };
     default:
       return { short: "Not available", full: `${agent.name} can't run tasks on this server right now.` };
   }

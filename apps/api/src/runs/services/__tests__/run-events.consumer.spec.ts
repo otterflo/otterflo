@@ -209,7 +209,7 @@ describe('run events of a chat run', () => {
     return { client: { query } as never, stored, roots };
   }
 
-  it("records the folders a step uses from the worker's input, which it never stores", async () => {
+  it("records the folders a step uses from the runner's input, which it never stores", async () => {
     const { client, stored, roots } = chatClient();
     const { handle, shareRoots } = consumerWith();
     shareRoots.rootsForStep.mockResolvedValueOnce([root]);

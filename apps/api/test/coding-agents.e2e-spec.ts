@@ -1,7 +1,7 @@
 // Agent runs and the MCP server, with coding agents: the run's rules enforced on the MCP server
 // for run tokens (Off, Ask, Allowed, approval grants, modes and the workspace's cap), the
 // workspace's highest run mode, owners and admins with chat runs, task assignees, the queue-
-// failure revert, and coding agents turned on by a worker's report. The test plays the worker.
+// failure revert, and coding agents turned on by a runner's report. The test plays the runner.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
@@ -57,10 +57,10 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     return res.status;
   };
 
-  /** An MCP client with a token, as an agent connects. */
+  /** An MCP client with a run token, as an agent connects through the sandbox gateway. */
   const connect = async (token: string, headers: Record<string, string> = {}) => {
     const client = new Client({ name: 'opencode', version: '2.3.2' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}`, ...headers } } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}`, ...headers } } }));
     clients.push(client);
     return client;
   };
@@ -135,7 +135,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(new Date(card.expiresAt).getTime()).toBeGreaterThan(Date.now());
     expect((await approvalRow(card.id)).source).toBe('mcp');
     await eventually(async () => ((await run(runId)).status === 'waiting_approval' ? true : undefined));
-    // The worker hears that a call is held, so the run's clock stops.
+    // The runner hears that a call is held, so the run's clock stops.
     expect((await controls(runId)).map((control) => [control.type, control.approvalId])).toEqual([['hold', card.id]]);
     // Only the person the run acts for answers.
     await dana.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(404);
@@ -146,7 +146,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await approvalRow(card.id)).used_at).not.toBeNull();
     await eventually(async () => ((await run(runId)).status === 'running' ? true : undefined));
     expect((await controls(runId)).map((control) => control.type)).toEqual(['hold', 'release']);
-    // No resume goes to the worker for a call the MCP server held.
+    // No resume goes to the runner for a call the MCP server held.
     expect((await controls(runId)).some((control) => control.type === 'resume')).toBe(false);
 
     // Denied: the agent hears why.
@@ -156,6 +156,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(await denied).toEqual({
       isError: true,
       content: [{ type: 'text', text: "The person you work for said no to write_file: Not that file. Don't try it again; carry on without it." }],
+      _meta: { otterflo: { approval: 'denied' } },
     });
 
     // Always allow: a rule for the person, so the next call runs at once.
@@ -193,6 +194,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
           text: "Nobody answered the approval for write_file within 3 seconds, so it did not run. Don't wait for it: carry on without it, or say what you need in your last message.",
         },
       ],
+      _meta: { otterflo: { approval: 'expired' } },
     });
     const [expired] = (await t.db.query(`SELECT id, status FROM approvals WHERE run_id = $1`, [runId])).rows;
     expect(expired.status).toBe('expired');
@@ -214,39 +216,12 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const controller = new AbortController();
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
     const body = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'write_file', arguments: { path: '/Marketing/Spring launch/gone.md', content: 'x' } } };
-    const request = fetch(`${t.url}/mcp`, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal }).catch(() => null);
+    const request = fetch(`${t.url}/internal/mcp`, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal }).catch(() => null);
     const card = await heldCard('write_file', runId);
     controller.abort();
     await request;
     await eventually(async () => ((await approvalRow(card.id)).status === 'expired' ? true : undefined));
     expect((await controls(runId)).map((control) => control.type)).toEqual(['hold', 'release']);
-  });
-
-  it('MCP: lets the call an approval was allowed for through once (the built-in agent resuming)', async () => {
-    const { runId, token } = await startedRun();
-    // The worker asked first (a durable wait), and the person allowed it.
-    const approvalId = randomUUID();
-    await emit(runId, 'approval.requested', {
-      approval: { id: approvalId, runId, tool: 'write_file', title: 'Save plan.md', details: 'Otterflo wants to save it.', input: {}, requestedFor: priya.userId, status: 'pending' },
-    });
-    await eventually(async () => ((await pending()).some((card) => card.id === approvalId) ? true : undefined));
-    expect((await pending()).find((card) => card.id === approvalId)!.expiresAt).toBeNull();
-    await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
-    expect((await controls(runId)).find((control) => control.type === 'resume')).toMatchObject({ approvalId, decision: 'allow_once' });
-
-    // The resumed agent sends it with the call: no second card.
-    const resumed = await connect(token, { 'X-Otterflo-Approval': approvalId });
-    expect((await call(resumed, 'write_file', { path: '/Marketing/Spring launch/plan.md', content: '# Plan' })).isError).toBeFalsy();
-    expect((await approvalRow(approvalId)).used_at).not.toBeNull();
-    // Only once, and only for that tool: the next call is held again.
-    const again = call(resumed, 'write_file', { path: '/Marketing/Spring launch/plan.md', content: '# Plan 2' });
-    const card = await heldCard('write_file', runId);
-    await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
-    expect((await again).isError).toBe(true);
-    const other = call(resumed, 'update_task', { id: 'MKT-1', status: 'done' });
-    const updateCard = await heldCard('update_task', runId);
-    await priya.agent.post(`/v1/approvals/${updateCard.id}`).send({ decision: 'deny' }).expect(200);
-    expect((await other).isError).toBe(true);
   });
 
   it("MCP: applies the run's mode, capped at the workspace's highest mode when the call is made", async () => {
@@ -358,14 +333,14 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(rows).toEqual([{ status: 'failed', error: 'The run could not be queued. Try again in a moment.' }]);
   });
 
-  it('turns a coding agent on while a worker can run it, and gives its runs what a sandbox needs', async () => {
+  it('turns a coding agent on while a runner can run it, and gives its runs what a sandbox needs', async () => {
     const taskId = await newTask('Say hello from a sandbox');
     const off = await start(priya, taskId, { agent: 'opencode' }).expect(400);
     expect(off.body.error.message).toBe("OpenCode can't run tasks on this server yet. Pick another agent, or assign the task to OpenCode so it picks the task up over MCP.");
     const settings = `/v1/workspaces/${ws}/agent-settings`;
     expect((await priya.agent.get(settings).expect(200)).body.agents.find((agent: Json) => agent.id === 'opencode').enabled).toBe(false);
 
-    // A worker reports that it has the image.
+    // A runner reports that it has the image.
     await t.redis.hset('otterflo:agents:available', 'opencode|e2e-worker', String(Date.now() + 60_000), 'codex|gone-worker', String(Date.now() - 1_000));
     const agents = (await priya.agent.get(settings).expect(200)).body.agents as Json[];
     expect(agents.find((agent) => agent.id === 'opencode')).toMatchObject({ enabled: true, builtIn: false });
@@ -391,7 +366,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     await finish(created.id);
     const ended = await fetch(`${t.url}/internal/runs/${created.id}/storage-token`, { method: 'POST', headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
     expect(ended.status).toBe(409);
-    // Conflicts reported by the worker are kept with the run.
+    // Conflicts reported by the runner are kept with the run.
     expect((await run(created.id)).conflicts).toEqual([]);
 
     await t.redis.hset('otterflo:agents:available', 'opencode|e2e-worker', String(Date.now() - 1));

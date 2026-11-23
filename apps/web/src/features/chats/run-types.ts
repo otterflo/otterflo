@@ -35,7 +35,7 @@ export interface ModelRef {
 export interface RunUsage {
   inputTokens: number;
   outputTokens: number;
-  /** Null when the model has no price in the worker's price table. */
+  /** Null when the model has no price in the runner's price table. */
   costCents: number | null;
 }
 

@@ -15,7 +15,7 @@ const base = {
   STORAGE_SERVICE_TOKEN: 'local-only-service-token',
 };
 
-/** A worker that has Codex's image and runs Docker sandboxes, as the Redis report says. */
+/** A runner that has Codex's image and runs Docker sandboxes, as the Redis report says. */
 const redis = () => {
   const until = String(Date.now() + 60_000);
   return { client: { hgetall: vi.fn(async () => ({ 'codex|w1': until, 'opencode|w1': until, 'sandbox:docker|w1': until })) } };
@@ -31,7 +31,7 @@ describe('DEV_VERIFIED_AGENTS', () => {
     expect(parseEnv({ ...base, DEV_VERIFIED_AGENTS: ' codex , cursor' }).DEV_VERIFIED_AGENTS).toEqual(['codex', 'cursor']);
   });
 
-  it('lets a worker that has Codex start it, in development', async () => {
+  it('lets a runner that has Codex start it, in development', async () => {
     const service = availability({ NODE_ENV: 'development', DEV_VERIFIED_AGENTS: 'codex' });
     expect(service.devVerified).toEqual(['codex']);
     const codex = await service.find('codex');
@@ -39,7 +39,7 @@ describe('DEV_VERIFIED_AGENTS', () => {
     const listed = service.agentsFor({ harnesses: new Set(['codex']) }).find((agent) => agent.id === 'codex')!;
     expect(listed).toMatchObject({ verified: true, available: true });
     expect(unavailableReason(listed, { sandboxes: true })).toBeNull();
-    // Only coding agents, and only while a worker has them: the rest are as the registry says.
+    // Only coding agents, and only while a runner has them: the rest are as the registry says.
     expect((await service.find('chatgpt'))?.available).toBe(false);
     expect(service.agentsFor({ harnesses: new Set() }).find((agent) => agent.id === 'codex')).toMatchObject({ verified: true, available: false });
   });

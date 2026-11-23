@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "The agents an Otterflo run can use. Read by the product API and the agent worker.",
+  "description": "The agents an Otterflo run can use. Read by the product API and the web app.",
   "type": "module",
   "exports": {
     ".": {

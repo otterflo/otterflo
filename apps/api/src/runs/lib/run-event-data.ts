@@ -1,4 +1,4 @@
-// Checks and trims what the worker sends in events, before the API stores or acts on it. Text is
+// Checks and trims what the runner sends in events, before the API stores or acts on it. Text is
 // cut by characters, never in the middle of one, and loses NUL: Postgres refuses NUL and half
 // an emoji, and one such event used to stop event storage for every run.
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';

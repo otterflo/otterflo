@@ -46,7 +46,7 @@ export class StartTaskRunDto {
     enum: SANDBOX_KINDS,
     description:
       "Where a coding agent runs: Docker (self-host), the customer's runner, the person's desktop app or a hosted sandbox. " +
-      'Default docker. The built-in agent runs inside the agent worker and takes none.',
+      'Default docker. The built-in agent takes none: it always runs on the server\'s own runner.',
   })
   @IsOptional()
   @IsIn(SANDBOX_KINDS)

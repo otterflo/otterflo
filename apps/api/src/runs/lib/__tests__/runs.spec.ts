@@ -102,7 +102,7 @@ describe('tool rules', () => {
     expect(modeRank('accept_edits')).toBeLessThan(modeRank('full_access'));
   });
 
-  it('finds the rule of a tool as the agent worker does: its own, then *, then read-only tools allowed', () => {
+  it('finds the rule of a tool as the runner does: its own, then *, then read-only tools allowed', () => {
     expect(ruleForTool('read_file', {}, true)).toBe('allowed');
     expect(ruleForTool('write_file', {}, false)).toBe('ask');
     expect(ruleForTool('read_file', { '*': 'ask' }, true)).toBe('ask');
@@ -142,7 +142,7 @@ describe('run events', () => {
     expect(parseSince(['5'])).toBe(5);
   });
 
-  it('cleans what the worker sends', () => {
+  it('cleans what the runner sends', () => {
     expect(cleanUsage({ inputTokens: 10.7, outputTokens: -1, costCents: 1.234567 })).toEqual({ inputTokens: 10, outputTokens: 0, costCents: 1.2346 });
     expect(cleanUsage({ inputTokens: 1, outputTokens: 1, costCents: null })).toEqual({ inputTokens: 1, outputTokens: 1, costCents: null });
     expect(cleanChangedFiles(['/General/a.md', '/General/a.md', 'relative.md', 3])).toEqual(['/General/a.md']);

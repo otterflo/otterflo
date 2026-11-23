@@ -76,7 +76,7 @@ export function ChatPanel({
 
   const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId), retry: false });
   const messages = useInfiniteQuery({ ...messagePagesQuery(chatId ?? ""), enabled: Boolean(chatId) && !chat.isError, retry: false });
-  // Shared with the settings screens (the same queries); coding agents come and go as workers
+  // Shared with the settings screens (the same queries); coding agents come and go as runners
   // report their images, so a minute's staleness is fine.
   const settings = useQuery({ ...agentSettingsQuery(workspaceId), staleTime: 60_000 });
   const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });

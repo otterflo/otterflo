@@ -14,13 +14,13 @@ Otterflo uses the local port block 4300.
 | 4332 | Postgres | |
 | 4371 | Object storage (S3-compatible, versitygw) | |
 | 4379 | Redis | |
-| 4310 | The agent worker's model proxy, inside Docker only | |
+| 4310 | The runner's model proxy, inside Docker only | |
 
 Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379, object storage 7070, Mailpit 1025). Docker publishes only nginx, Postgres, Redis, object storage and Mailpit to the host.
 
 `*.localhost` names resolve to 127.0.0.1 in browsers, so no `/etc/hosts` entries are needed.
 
-nginx answers `404` for `/internal` on `api.otterflo.localhost`, in any letter case, as the production proxy must. Those routes are for services inside the network: the agent worker reaches the API at `http://api:4302` without nginx. `make smoke` checks both.
+nginx answers `404` for `/internal` on `api.otterflo.localhost`, in any letter case, as the production proxy must. Those routes are for services inside the network: the runner reaches the API at `http://api:4302` without nginx. `make smoke` checks both.
 
 ## Two ways to run
 
@@ -33,9 +33,9 @@ nginx answers `404` for `/internal` on `api.otterflo.localhost`, in any letter c
 | Storage service | `cargo run -p otterflo-storage` | http://localhost:4303 |
 | Product API | `pnpm --filter @otterflo/api dev` | http://localhost:4302 |
 | Web app | `pnpm --filter @otterflo/web dev` | http://localhost:4301 |
-| Agent worker | `pnpm --filter @otterflo/agents dev` | none (it reads Redis streams). Its model proxy listens on 4310 when it runs coding agents |
+| Runner | `cargo run -p otterflo-runner` (not tried yet: `apps/runner/README.md`, "On the host") | none (it reads Redis streams). Its model proxy listens on 4310 |
 
-Each app reads a `.env` file next to it. Its `.env.example` holds working host values; copy it to `.env`. The worker's type checks and tests use `packages/sandbox`'s build: run `pnpm --filter @otterflo/sandbox build` after changing it.
+Each app reads a `.env` file next to it. Its `.env.example` holds working host values; copy it to `.env`.
 
 ## Environment variables
 
@@ -81,44 +81,33 @@ Each app reads a `.env` file next to it. Its `.env.example` holds working host v
 | `SERVICE_TOKEN` | `local-only-service-token` | same |
 | `CORS_ORIGINS` | `http://app.otterflo.localhost:4300` | `http://localhost:4301` |
 
-### Agent worker (`apps/agents`)
+### Runner (`apps/runner`)
 
-The agent worker runs agent runs (`contracts/agent-runs.md`). In Docker it runs in its own container, `agents`: it has the Docker socket, to start a sandbox for each coding agent run, and the API and the web app must never see the socket. tsx restarts it on change. It loads `packages/sandbox` from its source (`NODE_OPTIONS=--conditions=@otterflo/source`), so changes there need no build.
+The runner carries out every agent run (`contracts/agent-runs.md`), the built-in agent's too. In Docker it runs in its own container, `runner`: it has the Docker socket, to start a sandbox for each run, and the API and the web app must never see the socket. cargo-watch rebuilds it when `apps/runner` or `sandbox/versions.ts` changes. `apps/runner/README.md` lists its variables; the Docker values are in `.docker/docker-compose.dev.yml`:
 
-| Variable | Docker value | Host value |
-|---|---|---|
-| `API_INTERNAL_URL` | `http://api:4302` | `http://localhost:4302` |
-| `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` (must match the API's) | same |
-| `REDIS_URL` | `redis://redis:6379` | `redis://localhost:4379` |
-| `DATABASE_URL` | `postgres://otterflo:otterflo@postgres:5432/otterflo` | `postgres://otterflo:otterflo@localhost:4332/otterflo` |
-| `AGENTS_DB_SCHEMA` | `agents` | `agents` |
-| `AGENTS_CONCURRENCY` | `4` | `4` |
-| `AGENTS_CONSUMER` | unset (`agents-<hostname>`) | unset |
-| `ALLOW_PRIVATE_MODEL_ENDPOINTS` | unset (`true`) | unset (`true`). Keep it the same as the API's |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | optional, from `apps/agents/.env` | optional, from `apps/agents/.env` |
-| `LOG_LEVEL` | `info` | `info` |
-| `SANDBOX_PROVIDER` | `docker` | unset (`none`: no coding agents) |
-| `DOCKER_HOST` | `unix:///var/run/docker.sock` (mounted) | unset (the usual socket) |
-| `SANDBOX_NETWORK` | `per-run`: a network for each sandbox | unset (sandboxes use the egress network, which needs `SANDBOX_EGRESS=true`) |
-| `SANDBOX_MCP_GATEWAY` | `otterflo-mcp-gateway-1`: the gateway's container, attached to each sandbox's network | unset |
-| `SANDBOX_WORKER_CONTAINER` | unset (this container: its host name) | unset |
-| `SANDBOX_SUBNETS` | unset (`10.213.0.0/16`): where each sandbox network's /28 comes from | unset |
-| `SANDBOX_EGRESS` | `${SANDBOX_EGRESS:-false}`: the most a sandbox may reach | `true` to run coding agents on the host; unset (`false`), the worker won't start with `SANDBOX_PROVIDER=docker` |
-| `SANDBOX_EGRESS_NETWORK` | unset (`otterflo-sandbox-egress`) | unset |
-| `SANDBOX_MCP_URL` | `http://mcp.otterflo.internal/mcp` | see "Sandboxes" |
-| `SANDBOX_EXTRA_HOSTS`, `SANDBOX_IMAGES` | unset | unset |
-| `MODEL_PROXY_HOST`, `MODEL_PROXY_PORT` | `0.0.0.0`, `4310` | `127.0.0.1`, `4310` |
-| `MODEL_PROXY_URL` | `http://models.otterflo.internal:4310` | see "Sandboxes" |
-| `MODEL_PROXY_ANTHROPIC_URL` | unset (`https://api.anthropic.com`) | unset. Tests point it at a scripted model |
+| Variable | Docker value |
+|---|---|
+| `API_INTERNAL_URL` | `http://api:4302` |
+| `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` (must match the API's) |
+| `REDIS_URL` | `redis://redis:6379` |
+| `RUNNER_CONSUMER` | `runner-dev`: stable, so a restart finds what it left behind |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` (mounted) |
+| `SANDBOX_NETWORK` | `per-run`: a network for each sandbox |
+| `SANDBOX_MCP_GATEWAY` | `otterflo-mcp-gateway-1`: the gateway's container, attached to each sandbox's network |
+| `SANDBOX_EGRESS` | `${SANDBOX_EGRESS:-false}`: the most a sandbox may reach |
+| `SANDBOX_MCP_URL` | `http://mcp.otterflo.internal/mcp` |
+| `MODEL_PROXY_HOST`, `MODEL_PROXY_PORT` | `0.0.0.0`, `4310` |
+| `MODEL_PROXY_URL` | `http://models.otterflo.internal:4310` |
+| `MODEL_PROXY_ANTHROPIC_URL` | `${MODEL_PROXY_ANTHROPIC_URL:-https://api.anthropic.com}`. The Claude Code smoke points it at a scripted model |
 
-- The model keys are a development fallback, used only when a workspace has no model provider for a run's model. They cost money; leave them empty unless you want real model calls. `apps/agents/.env` is never committed.
+- `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are a development fallback, used only when a workspace has no model provider for a run's model. They cost money; leave them unset unless you want real model calls. The runner's debug builds, the one in Docker included, read them from `apps/runner/.env`, which is never committed.
 - Without a key, a run fails at once with a message that says so. That is how the smoke test checks the pipeline.
-- Tests never call a model provider. `pnpm --filter @otterflo/agents test` runs the unit tests, the model proxy's included. `pnpm --filter @otterflo/agents test:runs` runs whole runs with mock models and a fake coding harness against `make infra` (its own database `otterflo_agents_test` and Redis database 13).
-- Restarting the worker ends the runs it was working on (they fail with a message). The built-in agent's runs waiting for an approval carry on: their state is in Postgres. Coding agents' runs end too, even while they wait for an approval ("Sandboxes" below).
+- Tests never call a model provider. `cargo test -p otterflo-runner` runs the unit tests (also part of `make test`), with fakes for Docker, the API, storage and the models.
+- Restarting the runner ends the runs it was working on: a stop (`make down`) ends them first, saving the files they changed; after a rebuild, the new process fails them with a message.
 
 ## Sandboxes
 
-Coding agents (OpenCode, Claude Code, Codex) run in a Docker container per run, made from a sandbox image (`packages/sandbox/docker/Dockerfile`). The worker tells the API which agents it can run: those whose image is on the machine, with `SANDBOX_PROVIDER=docker`. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image. To try it end to end in development, set `DEV_VERIFIED_AGENTS=codex` for the API (in `apps/api/.env`); production ignores it.
+Every run works in a Docker container of its own, made from a sandbox image (`sandbox/`): the built-in agent's, or a coding agent's (OpenCode, Claude Code, Codex). The runner tells the API which coding agents it can run: those whose image is on the machine. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image. To try it end to end in development, set `DEV_VERIFIED_AGENTS=codex` for the API (in `apps/api/.env`); production ignores it.
 
 Build the OpenCode image with:
 
@@ -128,56 +117,50 @@ make sandbox-image
 
 `make sandbox-image-claude-code` and `make sandbox-image-codex` build the other two. Those images install Claude Code and the Codex CLI, which come under their own licenses: build them on your own machine only, and never publish them. The OpenCode image (MIT) may be published later.
 
+`make sandbox-image-otterflo-agent` builds the built-in agent's image, `otterflo-sandbox:otterflo-agent-<version>`, from `apps/otterflo-agent` (`sandbox/otterflo-agent.Dockerfile`, with the repository as its context). It speaks ACP, so the runner starts it like any coding agent (`contracts/builtin-agent.md`). It is ours, so it may be published. Without it, the built-in agent's runs fail, saying the image is not on this machine.
+
+Every agent's version is set in `sandbox/versions.ts` (`sandbox/README.md`).
+
 ### What a sandbox can reach
 
-Each sandbox gets an internal Docker network of its own (`SANDBOX_NETWORK=per-run`), with no route out. The worker makes it with the sandbox, named like it (`otterflo-sandbox-…`), and removes it with the sandbox. It attaches two containers to it, and on it the sandbox reaches two names and nothing else:
+Each sandbox gets an internal Docker network of its own (`SANDBOX_NETWORK=per-run`), with no route out. The runner makes it with the sandbox, and removes it with the sandbox. It attaches two containers to it, and on it the sandbox reaches two names and nothing else:
 
 | Name | What answers |
 |---|---|
-| `mcp.otterflo.internal` | The `mcp-gateway` container (nginx, `.docker/mcp-gateway`), attached as the host of `SANDBOX_MCP_URL`. It forwards `/mcp` with a run token (`Bearer ofr_…`) to the API's internal path, `http://api:4302/internal/mcp`, and answers `401` or `404` for anything else. The API refuses a sandboxed run's token on its public `/mcp` (`403`) |
-| `models.otterflo.internal:4310` | The worker's model proxy: the worker attaches its own container, as the host of `MODEL_PROXY_URL`. It takes the run's proxy token and calls the model with the workspace's real key |
+| `mcp.otterflo.internal` | The `mcp-gateway` container (nginx, `.docker/mcp-gateway`), attached as the host of `SANDBOX_MCP_URL`. It forwards `/mcp` with a run token (`Bearer ofr_…`) to the API's internal path, `http://api:4302/internal/mcp`, and answers `401` or `404` for anything else. The API refuses run tokens on its public `/mcp` (`403`) |
+| `models.otterflo.internal:4310` | The runner's model proxy: the runner attaches its own container, as the host of `MODEL_PROXY_URL`. It takes the run's proxy token and calls the model with the workspace's real key |
 
 Sandboxes never share a network, so they can't reach each other. The API, storage, Postgres, Redis, the host and the internet are out of reach.
 
 - **Subnets.** Each network is a /28 from `SANDBOX_SUBNETS` (default `10.213.0.0/16`, 4096 networks), not from Docker's address pools, which hold only a few dozen networks. Pick another range if that one is in use on your network.
-- **The worker** reaches the agent's server in a sandbox (OpenCode's, on port 4096) at the sandbox's address on its network, so no port is published on the host.
 - **Internet access follows the run's `webfetch` rule.** With `SANDBOX_EGRESS=true` (for example `SANDBOX_EGRESS=true make up`), a run whose `webfetch` rule is Allowed (or whose mode allows every tool) also joins `otterflo-sandbox-egress`, a bridge network with the internet and with traffic between its containers off. Ask and Off mean no internet: a sandbox can't ask before each connection. `SANDBOX_EGRESS` stays the ceiling: without it, no sandbox gets the internet. Egress reaches the open internet, the host's network and cloud metadata addresses too, so keep it off unless runs need it (package installs, web fetches). The model provider's web search and fetch follow the same rule: the model proxy refuses them otherwise (`contracts/agent-runs.md`, "Model proxy").
-- **Disk.** Every folder the sandbox user can write is a tmpfs volume of its own, removed with the sandbox: `/workspace` (1 GiB), the home `/home/agent` (512 MiB), `/tmp` (512 MiB), `/var/tmp` (128 MiB) and `/run/lock` (1 MiB). So a run can't fill the host's disk. What they hold counts toward the sandbox's memory limit (2 GiB). They are volumes, not tmpfs mounts, because Docker's archive API, which copies files in and out, can't reach a tmpfs mount. Docker doesn't copy the image's home into its volume, so the sandbox copies in `/etc/skel` when it starts.
-- **Leftovers.** A worker that starts again removes the sandboxes and networks it left behind, by its label. A sandbox kept because its files could not be saved (renamed `<name>-kept-<until>`) stays for its hour; every worker removes the ones whose time is up every 5 minutes.
+- **Disk.** The image's files are read only. Every folder the sandbox can write is a tmpfs volume of its own, removed with the sandbox: the workdir (1 GiB), the agent's home (512 MiB), `/tmp` (512 MiB), `/var/tmp` (256 MiB), `/run/lock`, and the folders where the runner puts the agents' settings (`/etc/otterflo/run`, `/etc/claude-code`). So a run can't fill the host's disk. What they hold counts toward the sandbox's memory limit.
+- **Leftovers.** A runner that starts again removes the sandboxes and networks it left behind, by its label. A sandbox kept because its files could not be saved stays for its hour, so they can be recovered.
 
 No model key and no MCP token for another run ever enters a sandbox. The run's MCP token does: the agent's shell can read it, and the MCP server applies the run's rules to every call made with it.
 
-### A worker on the host
+### A runner on the host
 
-To run coding agents from `pnpm --filter @otterflo/agents dev` on the host, set `SANDBOX_PROVIDER=docker` and `SANDBOX_EGRESS=true`, and leave `SANDBOX_NETWORK` unset. Sandboxes then always use the egress network, whatever the `webfetch` rule, and reach the host as `host.docker.internal` (Docker Desktop and OrbStack; on Linux add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` and listen on `0.0.0.0`). Without `SANDBOX_EGRESS=true` the worker won't start: it never gives sandboxes the internet unless told to. This is for development only:
-
-```
-SANDBOX_EGRESS=true
-SANDBOX_MCP_URL=http://host.docker.internal:4302/internal/mcp
-MODEL_PROXY_URL=http://host.docker.internal:4310
-```
-
-`/internal/mcp` is the MCP server's path for sandboxes, which reach the API directly here with no gateway in between. The API refuses a sandboxed run's token on the public `/mcp`.
-
-The worker reaches OpenCode's server through a port published on `127.0.0.1`.
+`apps/runner/README.md`, "On the host", has the settings for a runner outside Docker. Sandboxes then use the egress network and reach the host as `host.docker.internal`, so it is for development only.
 
 ### The Docker socket
 
-The worker needs the Docker socket to start sandboxes, and the socket is root on the Docker host: whoever controls the worker controls that machine. In development that is your machine.
+The runner needs the Docker socket to start sandboxes, and the socket is root on the Docker host: whoever controls the runner controls that machine. In development that is your machine.
 
-**Self-hosting:** run the agent worker, its sandboxes and the MCP gateway on a machine set aside for them, with nothing else on it that matters. Give that machine only what the worker needs: the API's internal address, Redis and Postgres. Don't run the worker on the machine that holds your database or your files. A socket proxy that lets the worker call only the Docker endpoints it uses (containers, exec, archives, networks, images) is future work. Even then it would narrow the API, not make a boundary: the worker could still start any container.
+**Self-hosting:** run the runner, its sandboxes and the MCP gateway on a machine set aside for them, with nothing else on it that matters. Give that machine only what the runner needs: the API's internal address and Redis. Don't run the runner on the machine that holds your database or your files. A socket proxy that lets the runner call only the Docker endpoints it uses (containers, exec, archives, networks, images) is future work. Even then it would narrow the API, not make a boundary: the runner could still start any container.
 
 ### Tests with real sandboxes
 
-They are opt-in and never call a model provider: a scripted model (`packages/sandbox/test/fixtures/scripted-model.mjs`) answers instead.
+They are opt-in and never call a model provider: scripted models (`sandbox/fixtures`) answer instead.
 
 | Command | What it runs |
 |---|---|
-| `OTTERFLO_SANDBOX_E2E=1 pnpm --filter @otterflo/sandbox test` | OpenCode and Claude Code in the sandbox images, driven by the harnesses |
-| `OTTERFLO_SANDBOX_E2E=1 pnpm --filter @otterflo/api test:e2e` | OpenCode on a task through the API, a real worker (a child process) and Docker: approval cards, files saved back, In review. Needs Docker Desktop or OrbStack |
-| `SMOKE_OPENCODE=1 make smoke` | The same against the running stack: the internal network, the MCP gateway and the worker's container. The scripted model runs in the `agents` container |
+| `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
+| `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke` | OpenCode on a task and the built-in agent in a chat, against the running stack: the runner, the internal network and the MCP gateway. The scripted model runs in the `app` container |
+| `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
+| `pnpm --filter @otterflo/otterflo-agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
 
-Each needs the OpenCode image. Their containers and networks are named `otterflo-sandbox-*` and are removed when the run ends.
+Each needs the images it runs, and skips without them. Their containers and networks are removed when the run ends.
 
 ### Private model endpoints
 
@@ -186,10 +169,9 @@ Each needs the OpenCode image. Their containers and networks are named `otterflo
 Set it to `false` on a server that many workspaces share. Then a provider's base URL is refused when its host is, or resolves to, a private, loopback or link-local address (or another address that isn't on the public internet, IPv4 or IPv6):
 
 - The API refuses it when the provider is saved (`400`).
-- The agent worker checks again before each call, since a host name can point somewhere else later. The run fails with the reason.
-- The model proxy checks each coding agent's call when it connects to the provider, so a name can't point somewhere private between the check and the call. It answers the agent `403`.
+- The runner's model proxy checks each call when it connects to the provider, since a host name can point somewhere else later, so a name can't point somewhere private between the check and the call. It answers the agent `403`.
 
-Set the same value for the API and the worker. In Docker the `app` and `agents` containers both read `apps/api/.env`, so one line there sets both.
+Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.env`).
 
 ### Web app (`apps/web`)
 
@@ -203,13 +185,14 @@ The values above are for local development only. Production secrets never go in 
 
 ## Database
 
-One Postgres database, three owners:
+One Postgres database, two owners:
 
 | Schema | Owner | Migrations |
 |---|---|---|
 | `public` | Product API (Better Auth tables and TypeORM entities) | `apps/api/src/database/migrations` |
 | `storage` | Storage service | `apps/storage/migrations` (sqlx) |
-| `agents` | Agent worker (Mastra's tables and `otterflo_run_state`) | created by the worker when it starts |
+
+The runner keeps its records in Redis, not Postgres. Migration `1795370000203` drops the `agents` schema the TypeScript worker used to keep.
 
 Neither service queries the other's schema. They talk through the contracts in `contracts/`.
 
@@ -247,8 +230,8 @@ src/users/
 ### Tests
 
 - A unit test goes in a `__tests__` folder inside the folder that holds the file it tests, in every TypeScript app and package. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
-- Test files are named `*.spec.ts` in `apps/api` and `apps/agents`, and `*.test.ts` in `apps/web` and `packages/sandbox`.
-- Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`), the worker's run tests (`apps/agents/test`) and the sandbox tests that start real containers (`packages/sandbox/test`).
+- Test files are named `*.spec.ts` in `apps/api` and `apps/otterflo-agent`, and `*.test.ts` in `apps/web`.
+- Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`) and the built-in agent's image test (`apps/otterflo-agent/test`). Rust's integration tests, such as the runner's real-Docker tests, are in each crate's `tests/` folder.
 - Builds leave tests out.
 - Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.
 

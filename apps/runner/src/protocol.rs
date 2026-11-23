@@ -1,5 +1,5 @@
-//! The worker protocol, as contracts/agent-runs.md has it under "Worker protocol" and "Events".
-//! The runner speaks it exactly as the TypeScript worker does, from its own consumer group.
+//! The runner protocol, as contracts/agent-runs.md has it under "Runner protocol" and "Events".
+//! Runners share one consumer group, so each run goes to one of them.
 
 use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ pub const RUNS_STREAM: &str = "otterflo:runs";
 pub const RUN_CONTROL_STREAM: &str = "otterflo:run-control";
 /// Runners → API: `runId`, `type`, `data` (JSON).
 pub const RUN_EVENTS_STREAM: &str = "otterflo:run-events";
-/// The runner's consumer group on the runs and control streams. The TypeScript worker's is `agents`.
+/// The runners' consumer group on the runs and control streams.
 pub const RUNNER_GROUP: &str = "runner";
 /// Redis pub/sub between runner instances: control messages for runs another one works on.
 pub const RUNNER_CONTROL_CHANNEL: &str = "otterflo:runner:control";
@@ -20,7 +20,7 @@ pub const RUNNER_CONTROL_CHANNEL: &str = "otterflo:runner:control";
 pub const AGENTS_AVAILABLE_KEY: &str = "otterflo:agents:available";
 /// In that hash, `sandbox:docker|<runner>` says the runner can start sandboxes now.
 pub const SANDBOX_REPORT: &str = "sandbox:docker";
-/// The built-in agent's harness. It stays on the TypeScript worker for now.
+/// The built-in agent's harness: its own sandbox image, speaking ACP.
 pub const BUILT_IN_HARNESS: &str = "otterflo";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,13 +164,32 @@ pub struct RunContext {
     /// How long a coding agent's approval card waits (MCP_APPROVAL_TIMEOUT_SECONDS).
     #[serde(default)]
     pub approval_timeout_seconds: Option<f64>,
+    /// The context's own values the built-in agent's run file passes on, as the API sent them
+    /// (`SHARED_KEYS`). Never the model's key or the MCP token.
+    #[serde(skip)]
+    pub shared: serde_json::Map<String, Value>,
 }
+
+/// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
+pub const SHARED_KEYS: [&str; 7] = [
+    "instruction",
+    "history",
+    "person",
+    "workspace",
+    "folder",
+    "rules",
+    "approvalTimeoutSeconds",
+];
 
 impl RunContext {
     pub fn parse(body: &[u8]) -> Result<RunContext, serde_json::Error> {
         let raw: Value = serde_json::from_slice(body)?;
         let mut context: RunContext = serde_json::from_value(raw.clone())?;
         context.run_raw = raw.get("run").cloned().unwrap_or(Value::Null);
+        context.shared = SHARED_KEYS
+            .iter()
+            .filter_map(|key| raw.get(*key).map(|value| (key.to_string(), value.clone())))
+            .collect();
         Ok(context)
     }
 

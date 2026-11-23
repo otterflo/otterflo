@@ -1,4 +1,4 @@
-//! `otterflo-runner` carries out coding agents' runs in server mode. README.md has the setup.
+//! `otterflo-runner` carries out every agent run in server mode. README.md has the setup.
 
 use otterflo_runner::config::Config;
 use otterflo_runner::runner::Runner;
@@ -16,13 +16,6 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
     let config = Config::from_env().map_err(anyhow::Error::msg)?;
-    if config.coding_runner != "rust" {
-        anyhow::bail!(
-            "CODING_RUNNER is {}: the agent worker runs coding agents, so this runner would run them twice. \
-Set CODING_RUNNER=rust for the agent worker and the runner (make up CODING_RUNNER=rust).",
-            config.coding_runner
-        );
-    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?

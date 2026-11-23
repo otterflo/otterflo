@@ -146,9 +146,9 @@ describe('workspace members (e2e)', () => {
     const runId = (await sam.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
     const { token } = t.app.get(RunTokensService).mint({ runId, userId: sam.userId, workspaceId: id, agent: { id: 'otterflo', name: 'Otterflo' }, ttlSeconds: 600 });
     await setLastActive(id, sam, null);
-    const init = await t.browser().post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${token}` }).send(initialize('otterflo-agent')).expect(200);
+    const init = await t.browser().post('/internal/mcp').set({ accept: ACCEPT, authorization: `Bearer ${token}` }).send(initialize('otterflo-agent')).expect(200);
     await t.browser()
-      .post('/mcp')
+      .post('/internal/mcp')
       .set({ accept: ACCEPT, authorization: `Bearer ${token}`, 'mcp-session-id': init.headers['mcp-session-id'], 'mcp-protocol-version': '2025-06-18' })
       .send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
       .expect(200);

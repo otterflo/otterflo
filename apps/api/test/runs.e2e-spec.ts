@@ -1,4 +1,4 @@
-// Agent runs end to end, with the test playing the agent worker: it reads otterflo:runs, fetches
+// Agent runs end to end, with the test playing the runner: it reads otterflo:runs, fetches
 // the run's context, writes events to otterflo:run-events and reads otterflo:run-control.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -203,7 +203,7 @@ describe('agent runs (e2e)', () => {
     // One run at a time in a chat; the chat keeps its agent for the next message.
     await owner.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'And the budget?' }).expect(409);
 
-    // The worker's context.
+    // The runner's context.
     expect((await context(runId, 'wrong-token')).status).toBe(401);
     const ctxRes = await context(runId);
     expect(ctxRes.status).toBe(200);
@@ -213,14 +213,14 @@ describe('agent runs (e2e)', () => {
       instruction: 'Update the launch plan',
       history: [{ role: 'user', content: 'What is in General?', name: 'Priya Shah' }],
       model: { provider: 'anthropic', id: 'claude-sonnet-5-5', apiKey: 'sk-ant-test-0123456789', baseUrl: null },
-      mcp: { url: 'http://api.otterflo.test/mcp', token: expect.stringMatching(/^ofr_/) },
+      mcp: { url: 'http://api.otterflo.test/internal/mcp', token: expect.stringMatching(/^ofr_/) },
       rules: {},
       budget: { maxCostCents: 200, maxMinutes: 10 },
       person: { userId: owner.userId, name: 'Priya Shah' },
       workspace: { id: workspaceId, name: 'Northwind' },
     });
 
-    // The worker reports progress.
+    // The runner reports progress.
     await emit(runId, 'run.started', {});
     await emit(runId, 'message.delta', { text: 'Reading ' });
     await emit(runId, 'message.delta', { text: 'the plan.' });
@@ -256,7 +256,7 @@ describe('agent runs (e2e)', () => {
         decision: null,
         message: null,
         decidedAt: null,
-        // The worker waits for this one as long as it takes: no expiry.
+        // The runner waits for this one as long as it takes: no expiry.
         expiresAt: null,
         run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' } },
       },
@@ -407,7 +407,7 @@ describe('agent runs (e2e)', () => {
     await owner.agent.post(`/v1/approvals/${second}`).send({ decision: 'allow_once' }).expect(409);
     expect((await run(runId)).finishedAt).toBeNull();
 
-    // The worker winds down and reports the stop.
+    // The runner winds down and reports the stop.
     await emit(runId, 'run.finished', { status: 'stopped', summary: 'Stopped before it finished.', usage: { inputTokens: 10, outputTokens: 2, costCents: null }, changedFiles: [] });
     await eventually(async () => ((await run(runId)).finishedAt ? true : undefined));
     expect(await run(runId)).toMatchObject({ status: 'stopped', usage: { costCents: null } });
@@ -429,7 +429,7 @@ describe('agent runs (e2e)', () => {
     await owner.agent.put(`/v1/workspaces/${workspaceId}/tool-rules`).send({ tool: 'write_file', rule: 'allowed', personal: true }).expect(200);
 
     const client = new Client({ name: 'otterflo-agent', version: '1.0.0' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
     const result = (await client.callTool({ name: 'write_file', arguments: { path: '/General/agent-note.md', content: 'Hello' } })) as {
       isError?: boolean;
       content: Array<{ text: string }>;
@@ -444,12 +444,12 @@ describe('agent runs (e2e)', () => {
     // A tampered token is refused.
     const init = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '1' } } };
     const accept = 'application/json, text/event-stream';
-    await t.browser().post('/mcp').set({ accept, authorization: `Bearer ${mcp.token}x` }).send(init).expect(401);
+    await t.browser().post('/internal/mcp').set({ accept, authorization: `Bearer ${mcp.token}x` }).send(init).expect(401);
 
     // Once the run ends, its token stops working.
     await owner.agent.post(`/v1/runs/${runId}/stop`).expect(202);
     await waitForStatus(runId, 'stopped');
-    const refused = await t.browser().post('/mcp').set({ accept, authorization: `Bearer ${mcp.token}` }).send(init).expect(401);
+    const refused = await t.browser().post('/internal/mcp').set({ accept, authorization: `Bearer ${mcp.token}` }).send(init).expect(401);
     expect(refused.body.error.message).toMatch(/ended/);
   });
 
@@ -500,14 +500,14 @@ describe('agent runs (e2e)', () => {
   // --- review fixes ------------------------------------------------------------------------------
 
   const AVAILABLE = 'otterflo:agents:available';
-  /** The worker's messages (apps/agents/src/worker.ts) when it stops in the middle of a run. */
-  const INTERRUPTED = 'The agent worker stopped while it was working on this run. Start it again.';
+  /** The runner's messages (apps/runner/src/records.rs) when it stops in the middle of a run. */
+  const INTERRUPTED = "The runner stopped while Otterflo was working on this run. It can't pick up where it left off yet, so start the run again.";
   const CODING_INTERRUPTED =
-    "The agent worker stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again.";
+    "The runner stopped while OpenCode was working on this run. It can't pick up where it left off yet, so start the run again.";
   const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
-  /** A worker that can run OpenCode in sandboxes, as far as the API can tell. */
+  /** A runner that can run OpenCode in sandboxes, as far as the API can tell. */
   const reportOpencode = async () => {
-    for (const field of ['sandbox:docker|worker-1', 'opencode|worker-1']) await t.redis.hset(AVAILABLE, field, String(Date.now() + 120_000));
+    for (const field of ['sandbox:docker|runner-1', 'opencode|runner-1']) await t.redis.hset(AVAILABLE, field, String(Date.now() + 120_000));
   };
   const chatRun = async (agent = 'otterflo') => {
     const chatId = await newChat();
@@ -566,7 +566,7 @@ describe('agent runs (e2e)', () => {
     });
   });
 
-  it('fails chat runs no worker picks up within 10 minutes, built-in and coding agents alike', async () => {
+  it('fails chat runs no runner picks up within 10 minutes, built-in and coding agents alike', async () => {
     await reportOpencode();
     try {
       const builtIn = await chatRun();
@@ -576,14 +576,14 @@ describe('agent runs (e2e)', () => {
       await sweep();
       for (const runId of [builtIn, coding]) {
         await waitForStatus(runId, 'failed');
-        expect(await run(runId)).toMatchObject({ error: expect.stringMatching(/^No agent worker picked up this run within 10 minutes/), finishedAt: expect.any(String) });
+        expect(await run(runId)).toMatchObject({ error: expect.stringMatching(/^No runner picked up this run within 10 minutes/), finishedAt: expect.any(String) });
       }
     } finally {
       await t.redis.del(AVAILABLE);
     }
   });
 
-  it('fails chat runs whose worker stopped, and cancels their open cards', async () => {
+  it('fails chat runs whose runner stopped, and cancels their open cards', async () => {
     await reportOpencode();
     try {
       const builtIn = await chatRun();
@@ -608,7 +608,7 @@ describe('agent runs (e2e)', () => {
     }
   });
 
-  it('keeps a stopped run stopped when the worker finishes or fails it anyway', async () => {
+  it('keeps a stopped run stopped when the runner finishes or fails it anyway', async () => {
     const finishing = await chatRun();
     await emit(finishing, 'run.started', {});
     await waitForStatus(finishing, 'running');
@@ -671,8 +671,8 @@ describe('agent runs (e2e)', () => {
     await eventually(async () => ((await hookState(slow)).ended_hook_at ? true : undefined));
   });
 
-  it("ends a stopped run the worker never ends, and sends a claimed run's stop to the worker", async () => {
-    // A worker read the run's context: it has the run, so the stop goes to the worker.
+  it("ends a stopped run the runner never ends, and sends a claimed run's stop to the runner", async () => {
+    // A runner read the run's context: it has the run, so the stop goes to the runner.
     const claimed = await chatRun();
     expect((await context(claimed)).status).toBe(200);
     await owner.agent.post(`/v1/runs/${claimed}/stop`).expect(202);
@@ -680,17 +680,17 @@ describe('agent runs (e2e)', () => {
     expect((await controls(claimed)).at(-1)).toEqual({ runId: claimed, type: 'stop' });
     expect((await run(claimed)).finishedAt).toBeNull();
 
-    // No word from the worker for 10 minutes: the API ends the run.
+    // No word from the runner for 10 minutes: the API ends the run.
     await t.db.query(`UPDATE runs SET updated_at = now() - interval '11 minutes' WHERE id = $1`, [claimed]);
     await sweep();
     await eventually(async () => ((await run(claimed)).finishedAt ? true : undefined));
     expect(await run(claimed)).toMatchObject({
       status: 'stopped',
-      summary: "Stopped by Priya Shah. The agent worker didn't confirm the stop, so the run ended here.",
+      summary: "Stopped by Priya Shah. The runner didn't confirm the stop, so the run ended here.",
     });
     await eventually(async () => (ended.some((e) => e.runId === claimed) ? true : undefined));
 
-    // A run no worker read ends at once, and a worker that reads it later sees it stopped.
+    // A run no runner read ends at once, and a runner that reads it later sees it stopped.
     const unclaimed = await chatRun();
     await owner.agent.post(`/v1/runs/${unclaimed}/stop`).expect(202);
     expect((await contextJson(unclaimed)).run.status).toBe('stopped');
@@ -717,7 +717,7 @@ describe('agent runs (e2e)', () => {
     }
   });
 
-  it("tells the worker which provider serves a run, and when that provider's key can't be read", async () => {
+  it("tells the runner which provider serves a run, and when that provider's key can't be read", async () => {
     const path = `/v1/workspaces/${workspaceId}/model-providers`;
     const anthropic = (await owner.agent.get(path).expect(200)).body.find((p: { provider: string }) => p.provider === 'anthropic');
     const readable = await chatRun();
@@ -762,7 +762,7 @@ describe('agent runs (e2e)', () => {
     await owner.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 
-  it('sends an answer again, once, when its resume never reached the worker', async () => {
+  it('sends an answer again, once, when its resume never reached the runner', async () => {
     const runId = await chatRun();
     await emit(runId, 'run.started', {});
     const card = randomUUID();

@@ -175,7 +175,7 @@ export function RunCard({
 
         {state.status === "queued" ? (
           <Line icon={<RunStatusIcon status="queued" />} className="text-muted-foreground">
-            Waiting for an agent worker
+            Waiting for a runner
           </Line>
         ) : null}
 
