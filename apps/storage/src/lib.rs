@@ -5,6 +5,7 @@
 //! (who may do what) and `change-events.md` (the event journal and feed).
 
 pub mod auth;
+pub mod chunks;
 pub mod config;
 pub mod db;
 pub mod dev;
@@ -27,6 +28,27 @@ use tokio_util::sync::CancellationToken;
 
 pub use routes::router;
 
+/// How long work may take.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    /// Longest a change waits for the workspace's other changes before `503`.
+    pub lock: Duration,
+    /// Longest one statement of a change may run.
+    pub write: Duration,
+    /// Longest `POST /v1/commit` may take, reading the chunks back included.
+    pub commit: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            lock: Duration::from_secs(5),
+            write: Duration::from_secs(30),
+            commit: Duration::from_secs(600),
+        }
+    }
+}
+
 /// Everything a request handler needs. Cheap to clone.
 #[derive(Clone)]
 pub struct AppState {
@@ -39,6 +61,9 @@ pub struct AppState {
     pub relay: bool,
     /// How often the feed sends `{"type":"ping"}`.
     pub feed_ping: Duration,
+    /// The gates that keep one workspace's changes from taking every database connection.
+    pub writers: Arc<ops::Writers>,
+    pub timeouts: Timeouts,
     /// Cancelled when the service shuts down; open feeds close.
     pub shutdown: CancellationToken,
 }
@@ -59,6 +84,8 @@ impl AppState {
             hub: Arc::new(feed::Hub::default()),
             relay,
             feed_ping: feed::PING_INTERVAL,
+            writers: Arc::default(),
+            timeouts: Timeouts::default(),
             shutdown: CancellationToken::new(),
         }
     }

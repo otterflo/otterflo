@@ -19,6 +19,14 @@ export const DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300;
 /** After this many of a run's approvals expired, its asks are refused at once, as the MCP server does. */
 export const MAX_EXPIRED_APPROVALS = 2;
 
+/** What a run's save-back did not do: the files someone else saved, the ones not saved and why, the deleted ones kept. */
+export interface SaveReport {
+  conflicts: string[];
+  skipped: { path: string; reason: string }[];
+  deleted: string[];
+  saveError: string | null;
+}
+
 export interface ApprovalWaiter {
   /** Waits for the resume that answers `approvalId`. Rejects when `signal` aborts. */
   wait(approvalId: string, signal: AbortSignal): Promise<{ decision: Decision; message: string | null }>;
@@ -62,6 +70,9 @@ export class RunSegment implements Segment {
   private pausedOpen: boolean;
   private readonly files: Set<string>;
   private readonly conflictPaths = new Set<string>();
+  private readonly skippedFiles = new Map<string, string>();
+  private readonly deletedFiles = new Set<string>();
+  private saveFailure: string | null = null;
   private message = '';
   private lastText = '';
   private startedAt = Date.now();
@@ -135,6 +146,16 @@ export class RunSegment implements Segment {
 
   conflicted(paths: string[]): void {
     for (const path of paths) if (path.startsWith('/')) this.conflictPaths.add(path);
+  }
+
+  notSaved(report: { skipped?: { path: string; reason: string }[]; deleted?: string[]; saveError?: string }): void {
+    for (const item of report.skipped ?? []) if (item.path.startsWith('/')) this.skippedFiles.set(item.path, item.reason);
+    for (const path of report.deleted ?? []) if (path.startsWith('/')) this.deletedFiles.add(path);
+    if (report.saveError) this.saveFailure = report.saveError;
+  }
+
+  stopAtCostLimit(): void {
+    this.abort({ kind: 'budget', limit: 'cost' });
   }
 
   /**
@@ -264,6 +285,16 @@ export class RunSegment implements Segment {
   /** Workspace paths someone else saved during the run, so the agent's version was not saved. */
   conflicts(): string[] {
     return [...this.conflictPaths];
+  }
+
+  /** What the run's save-back did not do, for its summary. */
+  saveReport(): SaveReport {
+    return {
+      conflicts: this.conflicts(),
+      skipped: [...this.skippedFiles].map(([path, reason]) => ({ path, reason })),
+      deleted: [...this.deletedFiles],
+      saveError: this.saveFailure,
+    };
   }
 
   /** Working time so far, across segments. */

@@ -63,7 +63,7 @@ function ActivityBarItem({
             }}
             className={cn(
               "relative flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
-              "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint",
+              "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
             )}
           />
         }

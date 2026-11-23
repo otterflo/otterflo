@@ -7,7 +7,7 @@ import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { decodeText, mediaTypeFor } from '../../mcp/lib/paths.js';
 import { rowToRun, toRunDto } from '../../runs/lib/run-mapper.js';
-import { StorageError } from '../../storage/lib/storage-http.js';
+import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { Author, StorageNode, StorageVersion } from '../../storage/lib/storage.types.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
@@ -31,7 +31,7 @@ import {
 } from '../lib/task-file.js';
 import { commentTimeAfter } from '../lib/comment-time.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
-import { dirname, segmentsOf, TASKS_FOLDER } from '../lib/task-paths.js';
+import { dirname, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
 import type {
   ActivityItemDto,
@@ -54,14 +54,27 @@ export interface Acting {
 
 /**
  * A change to a task, as the API applies it. `startedBy`, `onlyFrom` and `assigneeIf` are set by
- * agent runs, not by clients: `onlyFrom` applies the change only while the status is one of
- * those, and `assigneeIf` changes the assignee only while it is still that (`agent:<id>`, or
- * null for nobody).
+ * agent runs, not by clients: `onlyFrom` changes the status (and its rank) only while it is one
+ * of those, and `assigneeIf` changes the assignee only while it is still that (`agent:<id>`, or
+ * null for nobody). Each applies on its own: a status that moved keeps the assignee change.
  */
 interface Change extends Omit<UpdateTaskDto, 'baseVersion'> {
   startedBy?: string | null;
   onlyFrom?: TaskStatus[];
   assigneeIf?: string | null;
+}
+
+/** How a change finds its file, and what it checks before it saves. */
+interface ChangeOptions {
+  baseVersion?: number;
+  /** Only the file that owns the ID (agent runs): a copy elsewhere is never changed for a run. */
+  owner?: boolean;
+  /**
+   * Checked after each read of the file, just before saving: false leaves the task as it is.
+   * The save is made on the version read, so whatever changed the file meanwhile is read and
+   * checked again.
+   */
+  guard?: () => Promise<boolean>;
 }
 
 /** The folder that holds a task's tasks/ folder: a project folder, a team folder, or another folder. */
@@ -88,10 +101,19 @@ const toCommentDto = (comment: TaskComment): CommentDto => ({
   createdAt: comment.createdAt,
 });
 
-/** The error shown for a row: its own, and whether an older file already has its ID. */
-function rowError(row: TaskRow): string | null {
-  const duplicate = row.duplicate_of ? `${row.task_id} is also the ID of ${row.duplicate_of}. Give this file another id.` : null;
-  return [row.error, duplicate].filter(Boolean).join(' ') || null;
+/**
+ * Why a file doesn't own the ID it claims. A file in another team folder is not named: the
+ * person may not reach it.
+ */
+function idClaimProblem(row: Partial<Pick<TaskRow, 'task_id' | 'owns_id' | 'duplicate_of'>>): string | null {
+  if (!row.task_id || row.owns_id !== false) return null;
+  return row.duplicate_of ? `${row.task_id} is also the ID of ${row.duplicate_of}.` : `${row.task_id} belongs to a task in another team folder.`;
+}
+
+/** The error shown for a row: its own, and whether another file owns its ID. */
+function rowError(row: Pick<TaskRow, 'error' | 'task_id' | 'owns_id' | 'duplicate_of'>): string | null {
+  const claim = idClaimProblem(row);
+  return [row.error, claim && `${claim} Give this file another id.`].filter(Boolean).join(' ') || null;
 }
 
 const personName = (name: unknown, email: unknown) => String(name ?? '').trim() || String(email ?? '');
@@ -101,7 +123,7 @@ const personName = (name: unknown, email: unknown) => String(name ?? '').trim() 
  * another file's ID never shows one.
  */
 function runningOf(row: Partial<TaskRow>): TaskRunningDto | null {
-  if (row.duplicate_of || !row.running_run_id) return null;
+  if (!row.owns_id || !row.running_run_id) return null;
   return {
     runId: row.running_run_id,
     agentName: row.running_agent_name ?? '',
@@ -138,8 +160,10 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
 /** A file read from storage, with the version its text belongs to. */
 interface ReadFile {
   node: StorageNode;
+  /** Null for a binary file, or one over MAX_TASK_FILE_BYTES (`tooLarge`), which is never read. */
   text: string | null;
   version: number;
+  tooLarge?: boolean;
 }
 
 /**
@@ -165,6 +189,11 @@ export class TasksService {
 
   /** Tasks from the index, with the contract's filters. */
   async list(actor: Actor, workspaceId: string, query: ListTasksQueryDto): Promise<TaskSummaryDto[]> {
+    return (await this.page(actor, workspaceId, query)).tasks;
+  }
+
+  /** The first `limit` tasks (MCP's list_tasks), and how many match in all. */
+  async page(actor: Actor, workspaceId: string, query: ListTasksQueryDto, limit?: number): Promise<{ tasks: TaskSummaryDto[]; total: number }> {
     const scope = await this.access.scope(actor, workspaceId);
     const team = query.teamId ? await this.access.team(scope, query.teamId) : null;
     const project = query.projectId ? await this.projectIn(scope, query.projectId, team) : null;
@@ -177,8 +206,11 @@ export class TasksService {
       assignee: query.assignee === 'me' ? `user:${actor.userId}` : query.assignee,
       startedBy: query.startedBy === 'me' ? `user:${actor.userId}` : query.startedBy,
       q: query.q,
+      limit,
+      withTotal: limit !== undefined,
     });
-    return this.summaries(rows);
+    const total = limit === undefined ? rows.length : Number(rows[0]?.total_count ?? 0);
+    return { tasks: await this.summaries(rows), total };
   }
 
   /** One task, read from its file. */
@@ -196,20 +228,23 @@ export class TasksService {
 
   /**
    * A task's comments, file versions and agent runs, oldest first. Versions say what changed; a
-   * run is one item, at the time it started, with its status, summary and changed files.
+   * run is one item, at the time it started, with its status, summary and changed files. Only
+   * the file that owns the task's ID has its comments and runs. `limit`: the newest items only,
+   * and only their versions are compared.
    */
-  async activity(actor: Actor, taskId: string, workspaceId?: string): Promise<ActivityItemDto[]> {
+  async activity(actor: Actor, taskId: string, workspaceId?: string, options: { limit?: number } = {}): Promise<ActivityItemDto[]> {
     const scope = await this.access.scope(actor, this.workspaceOf(actor, workspaceId));
     const row = await this.findRow(scope, taskId);
     const storage = await this.files.as(actor, scope.workspaceId);
     try {
+      // A copy that claims another file's ID gets none of that task's comments or runs.
       const [versions, comments, runs] = await Promise.all([
         storage.files.versions(row.node_id),
-        this.comments.find({ where: { workspaceId: scope.workspaceId, taskId: row.task_id! }, order: { createdAt: 'ASC', id: 'ASC' } }),
-        // A copy that claims another file's ID doesn't get that task's runs.
-        row.duplicate_of ? Promise.resolve([]) : this.index.taskRuns(scope.workspaceId, row.task_id!),
+        row.owns_id
+          ? this.comments.find({ where: { workspaceId: scope.workspaceId, taskId: row.task_id! }, order: { createdAt: 'ASC', id: 'ASC' } })
+          : Promise.resolve([]),
+        row.owns_id ? this.index.taskRuns(scope.workspaceId, row.task_id!) : Promise.resolve([]),
       ]);
-      const changes = await this.versionChanges(storage, row.node_id, versions);
       const items: ActivityItemDto[] = [
         ...versions.map((v) => ({
           type: 'version' as const,
@@ -217,7 +252,7 @@ export class TasksService {
           by: toAuthorDto(v.createdBy)!,
           version: v.version,
           restoredFrom: v.restoredFrom ?? null,
-          changes: changes.get(v.version) ?? null,
+          changes: null as ChangeDto[] | null,
         })),
         ...comments.map((c) => ({ type: 'comment' as const, at: c.createdAt, by: toCommentDto(c).author, comment: toCommentDto(c) })),
         ...runs.map((found) => {
@@ -231,7 +266,12 @@ export class TasksService {
           };
         }),
       ];
-      return items.sort((a, b) => a.at.getTime() - b.at.getTime() || (a.version ?? 0) - (b.version ?? 0));
+      items.sort((a, b) => a.at.getTime() - b.at.getTime() || (a.version ?? 0) - (b.version ?? 0));
+      const shown = options.limit !== undefined ? items.slice(-options.limit) : items;
+      const wanted = new Set(shown.flatMap((item) => (item.type === 'version' && item.version !== undefined ? [item.version] : [])));
+      const changes = await this.versionChanges(storage, row.node_id, versions, wanted);
+      for (const item of shown) if (item.type === 'version') item.changes = changes.get(item.version!) ?? null;
+      return shown;
     } catch (error) {
       throw storageProblem(error, row.task_id!);
     }
@@ -253,7 +293,7 @@ export class TasksService {
       projectKey: project?.folder_key,
       statuses: ['in_progress', 'todo'],
       assignee: `agent:${acting.agent.id}`,
-      withId: true,
+      ownsId: true,
       idle: true,
       order: 'next',
       limit: 1,
@@ -312,7 +352,7 @@ export class TasksService {
    */
   async update(acting: Acting, taskId: string, input: UpdateTaskDto, workspaceId?: string): Promise<TaskDto> {
     const { baseVersion, ...change } = input;
-    return this.change(acting, this.workspaceOf(acting.actor, workspaceId), taskId, change, baseVersion);
+    return this.change(acting, this.workspaceOf(acting.actor, workspaceId), taskId, change, { baseVersion });
   }
 
   /**
@@ -328,6 +368,9 @@ export class TasksService {
   ): Promise<CommentDto> {
     const scope = await this.access.scope(acting.actor, this.workspaceOf(acting.actor, workspaceId));
     const row = await this.findRow(scope, taskId);
+    // Comments belong to the file that owns the ID: a copy elsewhere would write on that task.
+    const claim = idClaimProblem(row);
+    if (claim) throw invalid(`${claim} Comments go to the file that owns the ID: give this file another id.`);
     const createdAt = commentTimeAfter(options.after);
     const comment = await this.comments.save(
       this.comments.create({
@@ -355,11 +398,12 @@ export class TasksService {
 
   /**
    * Changes a task's status as a given person (and the agent acting for them), the way agent
-   * runs move a task to In progress and then In review. `startedBy` records who started the
-   * run (the person's user id); leave it out to keep the current value. With `onlyFrom`, the
-   * task changes only while its status is one of those; otherwise it is returned as it is.
+   * runs move a task to In progress and then In review. Only the file that owns the task's ID
+   * changes. `startedBy` records who started the run (the person's user id); leave it out to
+   * keep the current value. With `onlyFrom`, the status changes only while it is one of those.
    * `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`,
-   * only while the assignee is still that. Leave out `status` to change only the assignee.
+   * only while the assignee is still that, whether or not the status changed. Leave out
+   * `status` to change only the assignee. `guard` is checked before each save (see ChangeOptions).
    */
   async setStatusAs(input: {
     workspaceId: string;
@@ -371,16 +415,23 @@ export class TasksService {
     onlyFrom?: TaskStatus[];
     assignee?: string | null;
     assigneeIf?: string | null;
+    guard?: () => Promise<boolean>;
   }): Promise<TaskDto> {
     const actor = await this.personAs(input.userId, input.workspaceId);
     const startedBy = input.startedBy === undefined ? undefined : input.startedBy === null ? null : `user:${input.startedBy}`;
-    return this.change({ actor, agent: input.agent ?? null }, input.workspaceId, input.taskId, {
-      status: input.status,
-      startedBy,
-      onlyFrom: input.onlyFrom,
-      ...(input.assignee !== undefined ? { assignee: input.assignee } : {}),
-      ...(input.assigneeIf !== undefined ? { assigneeIf: input.assigneeIf } : {}),
-    });
+    return this.change(
+      { actor, agent: input.agent ?? null },
+      input.workspaceId,
+      input.taskId,
+      {
+        status: input.status,
+        startedBy,
+        onlyFrom: input.onlyFrom,
+        ...(input.assignee !== undefined ? { assignee: input.assignee } : {}),
+        ...(input.assigneeIf !== undefined ? { assigneeIf: input.assigneeIf } : {}),
+      },
+      { owner: true, guard: input.guard },
+    );
   }
 
   /**
@@ -394,9 +445,8 @@ export class TasksService {
   ): Promise<{ workspaceId: string; task: TaskDto & { id: string }; folder: TaskFolder }> {
     const scope = await this.access.scope(actor, this.workspaceOf(actor, workspaceId));
     const row = await this.findRow(scope, taskId);
-    if (row.duplicate_of) {
-      throw invalid(`${row.task_id} is also the ID of ${row.duplicate_of}. Give this file another id, then start the agent again.`);
-    }
+    const claim = idClaimProblem(row);
+    if (claim) throw invalid(`${claim} Give this file another id, then start the agent again.`);
     const storage = await this.files.as(actor, scope.workspaceId);
     let task: TaskDto;
     try {
@@ -414,7 +464,7 @@ export class TasksService {
    */
   async folderOf(workspaceId: string, taskId: string): Promise<(TaskFolder & { rootId: string }) | null> {
     const id = parseTaskId(taskId)?.id;
-    const row = id ? await this.index.findTask(workspaceId, id, null) : null;
+    const row = id ? await this.index.findTask(workspaceId, id, null, { owner: true }) : null;
     return row ? { ...folderOfTask(row.path, row.project_id), rootId: row.root_id } : null;
   }
 
@@ -427,7 +477,7 @@ export class TasksService {
     if (!id) return false;
     const [scope, row] = await Promise.all([
       this.access.scope(actor, workspaceId).catch(() => null),
-      this.index.findTask(workspaceId, id, null),
+      this.index.findTask(workspaceId, id, null, { owner: true }),
     ]);
     return !!scope && !!row && this.access.canReach(scope, row.root_id);
   }
@@ -446,42 +496,46 @@ export class TasksService {
 
   // --- helpers ---------------------------------------------------------------------------------
 
-  private async change(acting: Acting, workspaceId: string, taskId: string, input: Change, baseVersion?: number): Promise<TaskDto> {
+  private async change(acting: Acting, workspaceId: string, taskId: string, input: Change, options: ChangeOptions = {}): Promise<TaskDto> {
+    const { baseVersion } = options;
     const scope = await this.access.scope(acting.actor, workspaceId);
-    const row = await this.findRow(scope, taskId);
+    const row = await this.findRow(scope, taskId, { owner: options.owner });
     const assignee = await this.assigneeRef(scope, input.assignee);
     const storage = await this.files.as(acting.actor, workspaceId, acting.agent);
     try {
       for (let attempt = 1; ; attempt++) {
         const read = await this.read(storage, row);
-        if (read.text === null) throw invalid(`${read.node.path} is not a text file.`);
+        if (read.text === null) throw invalid(read.tooLarge ? tooLargeMessage(read.node.path) : `${read.node.path} is not a text file.`);
         const problem = readFrontMatter(read.text).error;
         if (problem) throw invalid(`${row.task_id} can't be changed until its file is fixed. ${problem}`);
         if (baseVersion !== undefined && baseVersion !== read.version) throw await this.stale(workspaceId, read, row, baseVersion);
 
         const current = parseTaskFile(read.text, read.node.name);
-        if (input.onlyFrom && !(current.status && input.onlyFrom.includes(current.status))) {
-          return await this.taskFromFile(workspaceId, read, row);
-        }
+        // A person moved the task meanwhile: the status (and its rank) stays where they put it;
+        // the rest of the change, such as an agent run handing the task back, still applies.
+        const statusMoves = !input.onlyFrom || (current.status !== null && input.onlyFrom.includes(current.status));
+        const status = statusMoves ? input.status : undefined;
+        const rank = statusMoves ? input.rank : undefined;
         // Someone else changed the assignee while the run worked: their choice stays.
         const keepAssignee = input.assigneeIf !== undefined && (current.assignee ?? null) !== input.assigneeIf;
         const changes: TaskChanges = {
           title: input.title,
           description: input.description,
-          status: input.status,
+          status,
           priority: input.priority,
           assignee: keepAssignee ? undefined : assignee,
           labels: input.labels,
           due: input.due,
-          rank: input.rank,
+          rank,
           startedBy: input.startedBy,
         };
         // A task moved to another column without a rank goes to the end of that column.
-        if (input.rank === undefined && input.status !== undefined && input.status !== current.status) {
-          changes.rank = await this.index.rankAtEnd(workspaceId, read.node.rootId, input.status);
+        if (rank === undefined && status !== undefined && status !== current.status) {
+          changes.rank = await this.index.rankAtEnd(workspaceId, read.node.rootId, status);
         }
         const next = updateTaskFile(read.text, changes);
         if (next === read.text) return await this.taskFromFile(workspaceId, read, row);
+        if (options.guard && !(await options.guard())) return await this.taskFromFile(workspaceId, read, row);
 
         let saved;
         try {
@@ -526,14 +580,20 @@ export class TasksService {
     }
   }
 
+  /** Reads a task file. One over MAX_TASK_FILE_BYTES (by the node's size) is not read. */
   private async read(storage: TaskStorage, row: TaskRow): Promise<ReadFile> {
-    const content = await storage.files.readContent(row.node_id).catch((error: unknown) => {
-      if (error instanceof StorageError && error.status === 404) throw this.missing(row);
-      throw error;
-    });
     const node = await storage.node(row.node_id);
     if (!node) throw this.missing(row);
-    return { node, text: decodeText(content.bytes), version: content.version ?? node.version ?? 1 };
+    const unread: ReadFile = { node, text: null, version: node.version ?? 1, tooLarge: true };
+    if ((node.size ?? 0) > MAX_TASK_FILE_BYTES) return unread;
+    try {
+      const content = await storage.files.readContent(row.node_id, undefined, { maxBytes: MAX_TASK_FILE_BYTES });
+      return { node, text: decodeText(content.bytes), version: content.version ?? node.version ?? 1 };
+    } catch (error) {
+      if (error instanceof StorageError && error.status === 404) throw this.missing(row);
+      if (error instanceof FileTooLargeError) return unread;
+      throw error;
+    }
   }
 
   private missing(row: TaskRow) {
@@ -551,7 +611,9 @@ export class TasksService {
     read: ReadFile,
     row: Pick<TaskRow, 'created_at' | 'created_by'> & Partial<TaskRow>,
   ): Promise<TaskDto> {
-    const parsed = read.text === null ? { ...parseTaskFile('', read.node.name), error: 'Not a text file.' } : parseTaskFile(read.text, read.node.name);
+    const unreadable = read.tooLarge ? tooLargeMessage('This task file') : 'Not a text file.';
+    const parsed = read.text === null ? { ...parseTaskFile('', read.node.name), error: unreadable } : parseTaskFile(read.text, read.node.name);
+    const claim = idClaimProblem(row);
     if (row.version !== undefined && (row.version < read.version || row.path !== read.node.path)) {
       await this.index.writeTask({ ...fileRefOf(workspaceId, read.node), version: read.version }, parsed);
     }
@@ -572,7 +634,7 @@ export class TasksService {
       projectId: place.projectId,
       path: read.node.path,
       updatedAt: new Date(read.node.updatedAt),
-      error: parsed.error,
+      error: [parsed.error, claim && `${claim} Give this file another id.`].filter(Boolean).join(' ') || null,
       running: runningOf(row),
       description: parsed.description,
       nodeId: read.node.id,
@@ -589,15 +651,31 @@ export class TasksService {
     return rows.map((row) => toTaskSummary(row, refs));
   }
 
-  /** What changed in each of the newest versions, by comparing each with the one before. */
-  private async versionChanges(storage: TaskStorage, nodeId: string, versions: StorageVersion[]): Promise<Map<number, ChangeDto[]>> {
+  /**
+   * What changed in each of the newest versions in `wanted`, by comparing each with the one
+   * before. Only those versions and the ones before them are read; a version over
+   * MAX_TASK_FILE_BYTES is not.
+   */
+  private async versionChanges(
+    storage: TaskStorage,
+    nodeId: string,
+    versions: StorageVersion[],
+    wanted: Set<number>,
+  ): Promise<Map<number, ChangeDto[]>> {
     const ascending = [...versions].sort((a, b) => a.version - b.version);
     const window = ascending.slice(-(COMPARED_VERSIONS + 1));
+    const read = new Set<number>();
+    for (const [i, v] of window.entries()) {
+      if (!wanted.has(v.version) || (i === 0 && v.version !== ascending[0]!.version)) continue;
+      read.add(v.version);
+      if (i > 0) read.add(window[i - 1]!.version);
+    }
+    const toRead = window.filter((v) => read.has(v.version) && v.size <= MAX_TASK_FILE_BYTES);
     const parsed = new Map<number, ParsedTaskFile>();
-    for (let i = 0; i < window.length; i += 5) {
+    for (let i = 0; i < toRead.length; i += 5) {
       await Promise.all(
-        window.slice(i, i + 5).map(async (v) => {
-          const content = await storage.files.readContent(nodeId, v.version).catch(() => null);
+        toRead.slice(i, i + 5).map(async (v) => {
+          const content = await storage.files.readContent(nodeId, v.version, { maxBytes: MAX_TASK_FILE_BYTES }).catch(() => null);
           const text = content ? decodeText(content.bytes) : null;
           if (text !== null) parsed.set(v.version, parseTaskFile(text, ''));
         }),
@@ -606,6 +684,7 @@ export class TasksService {
     const refs = await this.access.refs([...parsed.values()].map((p) => p.assignee));
     const changes = new Map<number, ChangeDto[]>();
     for (const [i, v] of window.entries()) {
+      if (!wanted.has(v.version)) continue;
       const after = parsed.get(v.version);
       if (!after) continue;
       if (v.version === ascending[0]!.version) {
@@ -629,10 +708,13 @@ export class TasksService {
     return changes;
   }
 
-  /** The task's row in the index, in a team the caller reaches. */
-  private async findRow(scope: TaskScope, taskId: string): Promise<TaskRow> {
+  /**
+   * The task's row in the index, in a team the caller reaches: the file that owns the ID when
+   * they reach it, else a copy they reach. `owner`: only the file that owns the ID.
+   */
+  private async findRow(scope: TaskScope, taskId: string, options: { owner?: boolean } = {}): Promise<TaskRow> {
     const id = parseTaskId(taskId)?.id;
-    const row = id ? await this.index.findTask(scope.workspaceId, id, scope.rootIds) : null;
+    const row = id ? await this.index.findTask(scope.workspaceId, id, scope.rootIds, options) : null;
     if (!row) throw notFound(`Task ${id ?? taskId} not found.`);
     return row;
   }
@@ -674,12 +756,15 @@ export class TasksService {
     return storage.folderIn(base, TASKS_FOLDER);
   }
 
-  /** The team's next free ID. A number a file already uses (written by hand) is skipped. */
+  /**
+   * The team's next free ID, bound to its team folder. A number a file already uses (written by
+   * hand), or one given out before, is skipped.
+   */
   private async newTaskId(workspaceId: string, team: TeamRef): Promise<string> {
     for (let attempt = 0; attempt < 100; attempt++) {
       const { key, number } = await this.teams.nextTaskNumber(workspaceId, team.id);
       const id = `${key}-${number}`;
-      if (!(await this.index.idTaken(workspaceId, id))) return id;
+      if (await this.index.claimTaskId(workspaceId, id, team.rootId)) return id;
     }
     throw conflict(`Could not find a free ID for a new ${team.name} task. Try again.`);
   }

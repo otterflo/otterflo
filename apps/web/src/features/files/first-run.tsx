@@ -31,7 +31,7 @@ export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | unde
   const [dragging, setDragging] = useState(false);
   const square =
     folder.parentId === null ? (
-      <TeamFolderSquare team={team ?? { name: folder.name, isGeneral: false, color: "indigo" }} size={28} />
+      <TeamFolderSquare team={team ?? { color: "indigo" }} size={28} />
     ) : (
       <span className="flex size-7 items-center justify-center rounded-[7px] border border-border bg-muted text-muted-foreground">
         <FolderIcon className="size-[15px]" />
@@ -60,7 +60,7 @@ export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | unde
     >
       <div className="flex flex-col items-center gap-3.5">
         {folder.parentId === null ? (
-          <TeamFolderSquare team={team ?? { name: folder.name, isGeneral: false, color: "indigo" }} size={32} />
+          <TeamFolderSquare team={team ?? { color: "indigo" }} size={32} />
         ) : (
           <span className="flex size-8 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
             <FolderIcon className="size-[18px]" />

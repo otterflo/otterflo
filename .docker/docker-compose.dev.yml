@@ -54,9 +54,10 @@ x-node: &node
     - api-dist:/repo/apps/api/dist
 
 # Each coding agent's sandbox gets an internal network of its own (no route out), made and
-# removed with the run by the agent worker. On it the sandbox reaches two names and nothing else:
-# mcp.otterflo.internal (the gateway below, which forwards only /mcp to the API) and
-# models.otterflo.internal (the agent worker's model proxy). Sandboxes never share a network.
+# removed with the run by the agent worker (or the runner, with CODING_RUNNER=rust). On it the
+# sandbox reaches two names and nothing else: mcp.otterflo.internal (the gateway below, which
+# forwards only /mcp to the API) and models.otterflo.internal (the model proxy of the worker or
+# the runner). Sandboxes never share a network.
 
 services:
   postgres:
@@ -212,6 +213,8 @@ services:
     environment:
       <<: *node-env
       NODE_OPTIONS: --conditions=@otterflo/source
+      # ts: this worker runs coding agents. rust: the runner below does, and this worker skips them.
+      CODING_RUNNER: ${CODING_RUNNER:-ts}
       SANDBOX_PROVIDER: docker
       DOCKER_HOST: unix:///var/run/docker.sock
       # A network per sandbox, with the MCP gateway and this worker attached to it.
@@ -241,8 +244,80 @@ services:
       postgres:
         condition: service_healthy
 
+  # The Rust runner (apps/runner): it runs coding agents' runs in place of the agent worker. Only
+  # with `make up CODING_RUNNER=rust`, which starts this profile; it refuses to start otherwise,
+  # so no run is taken twice. It has the Docker socket, which is root on the Docker host, to start
+  # a sandbox for each run; no other Rust service has it. cargo-watch rebuilds it on change; a
+  # restart ends the runs it was working on.
+  runner:
+    profiles: [runner]
+    # The storage service builds this image. A build of its own here would label the image
+    # for the runner, and switching CODING_RUNNER would then recreate storage each time.
+    image: otterflo-rust-dev:local
+    working_dir: /repo
+    # cargo-watch rebuilds and restarts the runner on change. On a stop, the runner itself gets
+    # SIGTERM and time to end its runs; cargo-watch alone would kill it at once.
+    command:
+      - sh
+      - -c
+      - |
+        cargo watch -w apps/runner -x "run -p otterflo-runner" &
+        watcher=$$!
+        stop() {
+          pkill -TERM -x otterflo-runner
+          i=0
+          while pgrep -x otterflo-runner >/dev/null && [ $$i -lt 25 ]; do sleep 1; i=$$((i + 1)); done
+          kill $$watcher 2>/dev/null
+        }
+        trap stop TERM INT
+        wait $$watcher
+    init: true
+    stop_grace_period: 30s
+    environment:
+      RUST_LOG: info,otterflo_runner=debug
+      CODING_RUNNER: ${CODING_RUNNER:-ts}
+      API_INTERNAL_URL: http://api:4302
+      AGENTS_SERVICE_TOKEN: local-only-agents-service-token
+      REDIS_URL: redis://redis:6379
+      # Its name in the Redis consumer groups and on its sandboxes. Stable, so a restart finds
+      # what it left behind.
+      RUNNER_CONSUMER: runner-dev
+      DOCKER_HOST: unix:///var/run/docker.sock
+      # A network per sandbox, with the MCP gateway and this runner attached to it.
+      SANDBOX_NETWORK: per-run
+      SANDBOX_MCP_GATEWAY: otterflo-mcp-gateway-1
+      SANDBOX_EGRESS: ${SANDBOX_EGRESS:-false}
+      SANDBOX_MCP_URL: http://mcp.otterflo.internal/mcp
+      MODEL_PROXY_HOST: 0.0.0.0
+      MODEL_PROXY_PORT: "4310"
+      MODEL_PROXY_URL: http://models.otterflo.internal:4310
+      # Where the model proxy sends Anthropic calls. The smoke test points it at a scripted model.
+      MODEL_PROXY_ANTHROPIC_URL: ${MODEL_PROXY_ANTHROPIC_URL:-https://api.anthropic.com}
+    volumes:
+      - ..:/repo
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/repo/target
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      # Any answer from the model proxy: the runner is up.
+      test: ["CMD", "curl", "-sS", "-o", "/dev/null", "http://127.0.0.1:4310/"]
+      interval: 10s
+      timeout: 5s
+      start_period: 600s
+      retries: 10
+    depends_on:
+      redis:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      mcp-gateway:
+        condition: service_started
+      # Started after the worker, so the worker is already skipping coding runs when it reads any.
+      agents:
+        condition: service_started
+
   # The one way from a sandbox to the API: /mcp with a run token, and nothing else. The worker
-  # attaches it to each sandbox's network as mcp.otterflo.internal.
+  # (or the runner) attaches it to each sandbox's network as mcp.otterflo.internal.
   mcp-gateway:
     image: nginx:1.30.5-alpine
     volumes:

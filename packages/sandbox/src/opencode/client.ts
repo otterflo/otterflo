@@ -52,6 +52,28 @@ export interface OpencodeMessage {
   content?: { type: string; text?: string }[];
 }
 
+/** The most of one answer from OpenCode's API the harness reads. */
+export const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
+
+/** A response body as text, read up to `maxBytes`. A larger one is not read further. */
+export async function readText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new OpencodeError(502, `OpenCode sent an answer larger than ${Math.round(maxBytes / 1024 / 1024)} MiB.`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export class OpencodeError extends Error {
   override name = 'OpencodeError';
   readonly status: number;
@@ -182,7 +204,7 @@ export class OpencodeClient {
       (error as Error).cause = cause;
       throw error;
     }
-    const text = await response.text();
+    const text = await readText(response, MAX_ANSWER_BYTES);
     if (!response.ok) {
       let message = `OpenCode answered ${response.status}.`;
       try {

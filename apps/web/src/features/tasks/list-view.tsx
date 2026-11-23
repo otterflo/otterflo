@@ -7,7 +7,8 @@ import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES } from "./board";
 import { firstName, formatDay, todayIso } from "./format";
-import { teamIcon, useNow, useTaskTeams } from "./task-bits";
+import { useNow, useTaskTeams } from "./task-bits";
+import { teamIconFor } from "@/lib/teams/team-icons";
 import { assigneeOf, inReview, reviewerOf, useChangedFilesLabel } from "./task-display";
 import { taskPaths } from "./task-paths";
 import type { Approval, Project, TaskSummary } from "./types";
@@ -108,7 +109,7 @@ export function ListRow({
       icon: <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />,
     };
   } else if (lane === "team" && (project || team)) {
-    place = { name: project?.name ?? team!.name, teamColor: team?.color ?? "indigo", teamIcon: team ? teamIcon(team) : undefined };
+    place = { name: project?.name ?? team!.name, teamColor: team?.color ?? "indigo", teamIcon: team ? teamIconFor(team) : undefined };
   }
 
   const reviewer = reviewerOf(task);

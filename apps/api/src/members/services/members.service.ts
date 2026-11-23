@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
+import { keyWorkspaceId } from '../../api-keys/services/api-keys.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { MemberActivityService } from './member-activity.service.js';
 import { forbidden, lastOwner, notFound } from '../../common/lib/errors.js';
@@ -89,8 +90,9 @@ export class MembersService {
   }
 
   /**
-   * Removes someone from the workspace, or the caller themselves (leaving). Their team rows go,
-   * and the runs they started there stop. Their API keys and sessions stay, but stop working here.
+   * Removes someone from the workspace, or the caller themselves (leaving). Their team rows and
+   * their API keys for the workspace go, and the runs they started there stop. Their sessions
+   * stay, but stop working here.
    */
   async remove(actor: Actor, id: string, userId: string): Promise<void> {
     const workspaceId = (await this.access.membership(actor, id)).workspace.id;
@@ -120,7 +122,10 @@ export class MembersService {
     }
   }
 
-  /** Their team rows (keeping Better Auth's counters in step), the membership, and their sessions' active workspace. */
+  /**
+   * Their team rows (keeping Better Auth's counters in step), their API keys for the workspace,
+   * the membership, and their sessions' active workspace.
+   */
   private async deleteMembership(tx: EntityManager, workspaceId: string, userId: string): Promise<void> {
     const rows: Array<{ team_id: string }> = await tx.query(
       `SELECT tm."team_id" FROM "team_members" tm JOIN "teams" t ON t."id" = tm."team_id"
@@ -137,6 +142,13 @@ export class MembersService {
         [teamIds],
       );
     }
+    // A key belongs to one workspace (its metadata); the text match narrows, keyWorkspaceId() decides.
+    const keys: Array<{ id: string; metadata: string | null }> = await tx.query(
+      `SELECT "id", "metadata" FROM "api_keys" WHERE "reference_id" = $1 AND "metadata" ILIKE $2`,
+      [userId, `%${workspaceId}%`],
+    );
+    const keyIds = keys.filter((key) => keyWorkspaceId(key.metadata)?.toLowerCase() === workspaceId.toLowerCase()).map((key) => key.id);
+    if (keyIds.length) await tx.query(`DELETE FROM "api_keys" WHERE "id" = ANY($1::uuid[])`, [keyIds]);
     await tx.query(`DELETE FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [workspaceId, userId]);
     // As Better Auth does when someone leaves: the workspace is no longer active in their sessions.
     await tx.query(`UPDATE "sessions" SET "active_workspace_id" = NULL WHERE "user_id" = $1 AND "active_workspace_id" = $2`, [

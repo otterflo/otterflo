@@ -88,9 +88,10 @@ export class TaskStorageService {
     return new TaskStorage(this.storage.withToken(token), this.baseUrl, token);
   }
 
-  /** Read access to every root, for building the index. */
-  async forIndex(workspaceId: string): Promise<TaskStorage> {
-    const cached = this.indexTokens.get(workspaceId);
+  /** Read access for building the index: to every root, or to one team folder (`rootId`). */
+  async forIndex(workspaceId: string, rootId?: string): Promise<TaskStorage> {
+    const cacheKey = `${workspaceId}:${rootId ?? '*'}`;
+    const cached = this.indexTokens.get(cacheKey);
     let token = cached && cached.renewAt > Date.now() ? cached.token : null;
     if (!token) {
       const key = await this.keys.signingKey();
@@ -98,11 +99,11 @@ export class TaskStorageService {
         userId: INDEX_READER.userId,
         name: INDEX_READER.name,
         workspaceId,
-        roots: INDEX_ROOTS,
+        roots: rootId ? { [rootId]: ['list', 'read'] } : INDEX_ROOTS,
         jti: randomUUID(),
       });
       token = signJwt({ ...claims }, key);
-      this.indexTokens.set(workspaceId, { token, renewAt: Date.now() + TOKEN_REUSE_MS });
+      this.indexTokens.set(cacheKey, { token, renewAt: Date.now() + TOKEN_REUSE_MS });
       if (this.indexTokens.size > 1000) this.indexTokens.delete(this.indexTokens.keys().next().value!);
     }
     return new TaskStorage(this.storage.withToken(token), this.baseUrl, token);

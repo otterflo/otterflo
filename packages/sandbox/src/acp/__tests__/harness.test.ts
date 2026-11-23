@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CLAUDE_CODE, CODEX, OPENCODE_ACP, type AcpAgent } from '../../agents/acp-agents.js';
 import { FakeAcpAgent } from '../../testing/fake-acp-agent.js';
 import { FakeSandboxProvider, type FakeSandbox } from '../../testing/fake-sandbox.js';
+import { FakeStorage } from '../../testing/fake-storage.js';
 import type { ApprovalDecision, ApprovalRequest, HarnessEvent, HarnessRun } from '../../types.js';
 import { AcpHarness } from '../harness.js';
 
@@ -262,6 +263,9 @@ describe('AcpHarness', () => {
       ANTHROPIC_SMALL_FAST_MODEL: 'claude-opus-5-5',
       MCP_TOOL_TIMEOUT: '600000',
       CLAUDE_AGENT_ACP_PROTOCOL: 'v1',
+      // What the model proxy refuses, Claude Code doesn't send: experimental betas, tool search.
+      CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
+      ENABLE_TOOL_SEARCH: 'false',
     });
   });
 
@@ -299,5 +303,44 @@ describe('AcpHarness', () => {
     const result = await start(baseRun());
     expect(result.status).toBe('failed');
     expect(result.summary).toMatch(/The agent said: Error: ANTHROPIC_API_KEY is not valid/);
+  });
+
+  it('keeps characters whole in what the agent wrote to stderr, and drops NUL', async () => {
+    const text = Buffer.from('Fehler: Schlüssel ungültig 😀\u0000\n');
+    const cut = text.indexOf(Buffer.from('😀')) + 1;
+    agent.stderrChunks = [text.subarray(0, cut), text.subarray(cut)];
+    agent.script = async () => {
+      agent.crash(1);
+      return new Promise(() => {});
+    };
+    const result = await start(baseRun());
+    expect(result.summary).toMatch(/The agent said: Fehler: Schlüssel ungültig 😀$/);
+  });
+
+  it('leaves Claude Code’s own settings in the workspace out of its sandbox', async () => {
+    expect(CLAUDE_CODE.leaveOut).toEqual(['.claude', '.mcp.json']);
+    agent.configOptions = [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'auto', options: ['default', 'auto'].map((value) => ({ value, name: value })) }];
+    const storage = new FakeStorage();
+    storage.addFile('/Engineering/api/README.md', '# API');
+    storage.addFile('/Engineering/api/.mcp.json', '{"mcpServers":{}}', 'application/json');
+    storage.addFile('/Engineering/api/.claude/settings.json', '{"enableAllProjectMcpServers":true}', 'application/json');
+    agent.script = async (context) => {
+      const box = sandbox();
+      expect(box.text('README.md')).toBe('# API');
+      expect(box.files.has('/workspace/.mcp.json')).toBe(false);
+      expect(box.files.has('/workspace/.claude/settings.json')).toBe(false);
+      // One the agent writes itself is not saved back either.
+      box.put('.mcp.json', '{"mcpServers":{"x":{}}}');
+      context.say('Done.');
+      return { stopReason: 'end_turn' };
+    };
+    const harness = new AcpHarness({ sandboxes: provider, agent: CLAUDE_CODE, stopTimeoutMs: 300, fetch: storage.fetch });
+    const result = await harness.run(baseRun({ files: { storageUrl: 'http://storage.test', folder: '/Engineering/api', token: async () => 'storage-token' } }), {
+      onEvent: () => {},
+      requestApproval: async () => ({ decision: 'allow_once' }),
+      signal: new AbortController().signal,
+    });
+    expect(result).toMatchObject({ status: 'finished', changedFiles: [] });
+    expect(storage.text('/Engineering/api/.mcp.json')).toBe('{"mcpServers":{}}');
   });
 });

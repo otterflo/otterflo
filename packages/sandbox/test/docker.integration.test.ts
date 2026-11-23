@@ -4,8 +4,9 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { DockerEngine, findDockerSocket } from '../src/docker/engine.js';
 import { DockerSandboxProvider } from '../src/docker/provider.js';
-import { DEFAULT_SANDBOX_IMAGE } from '../src/opencode/version.js';
+import { DEFAULT_SANDBOX_IMAGE, OPENCODE_VERSION } from '../src/opencode/version.js';
 import type { Sandbox } from '../src/types.js';
+import { freezeSandbox } from '../src/workspace/sync.js';
 
 const socketPath = await findDockerSocket();
 const engine = socketPath ? new DockerEngine({ socketPath }) : undefined;
@@ -23,12 +24,21 @@ const provider = new DockerSandboxProvider({
   limits: { cpus: 1, memoryMb: 256, pids: 64 },
 });
 
-async function withSandbox(options: Parameters<DockerSandboxProvider['create']>[0], body: (sandbox: Sandbox) => Promise<void>) {
-  const sandbox = await provider.create(options);
+async function withSandbox(options: Parameters<DockerSandboxProvider['create']>[0], body: (sandbox: Sandbox) => Promise<void>, sandboxes = provider) {
+  const sandbox = await sandboxes.create(options);
   try {
     await body(sandbox);
   } finally {
     await sandbox.stop();
+  }
+}
+
+/** Waits until `check` holds, for up to five seconds. */
+async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
 
@@ -74,7 +84,7 @@ describe.skipIf(!engine)('DockerSandboxProvider with real Docker', () => {
       process.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
       process.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
       process.stdin.write('one\n');
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await until(() => stdout.endsWith('\n'), 'the first line');
       expect(stdout).toBe('got one\n');
       process.stdin.write('two\n');
       process.stdin.end();
@@ -117,6 +127,45 @@ describe.skipIf(!engine)('DockerSandboxProvider with real Docker', () => {
     });
     const network = await engine!.json<{ Options: Record<string, string> }>('GET', `/networks/${NETWORK}`);
     expect(network.Options['com.docker.network.bridge.enable_icc']).toBe('false');
+  });
+
+  it('limits /workspace and /tmp to their size, and still moves files in and out of them', async () => {
+    const small = new DockerSandboxProvider({
+      ...(socketPath ? { socketPath } : {}),
+      image: 'busybox:1.37.0',
+      command: ['sleep', '86400'],
+      init: true,
+      namePrefix: 'otterflo-sandbox-test-',
+      limits: { cpus: 1, memoryMb: 256, pids: 64 },
+      disk: { workspaceMb: 8, tmpMb: 8 },
+    });
+    await withSandbox(
+      { network: 'none' },
+      async (sandbox) => {
+        const full = await sandbox.exec(['sh', '-c', 'dd if=/dev/zero of=/tmp/big bs=1M count=20 2>&1']);
+        expect(full.stdout).toMatch(/No space left on device/);
+        expect(Number((await sandbox.exec(['stat', '-c', '%s', '/tmp/big'])).stdout.trim())).toBeLessThanOrEqual(8 * 1024 * 1024);
+        // Docker's archive API reaches these volumes: files go in and come back out.
+        await sandbox.exec(['rm', '-f', '/tmp/big']);
+        await sandbox.writeFiles([{ path: '/tmp/notes.md', content: 'in a volume' }]);
+        expect(new TextDecoder().decode(await sandbox.readFile('/tmp/notes.md'))).toBe('in a volume');
+        expect((await sandbox.exec(['stat', '-c', '%u %a', '/workspace'])).stdout.trim()).toBe('1000 755');
+      },
+      small,
+    );
+  });
+
+  it("stops the sandbox user's processes, and the sandbox stays up", async () => {
+    await withSandbox({ network: 'none' }, async (sandbox) => {
+      await sandbox.spawn(['sh', '-c', 'while true; do echo tick >> /tmp/ticks; sleep 0.05; done']);
+      const lines = async () => Number((await sandbox.exec(['sh', '-c', 'wc -l < /tmp/ticks 2>/dev/null || echo 0'])).stdout.trim());
+      await until(async () => (await lines()) > 2, 'the loop to write');
+      await freezeSandbox(sandbox);
+      const frozen = await lines();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await lines()).toBe(frozen);
+      expect((await sandbox.exec(['echo', 'still here'])).stdout).toBe('still here\n');
+    });
   });
 
   it('removes the container when stopped', async () => {
@@ -185,7 +234,7 @@ describe.skipIf(!hasSandboxImage)(`The sandbox image (${DEFAULT_SANDBOX_IMAGE})`
       expect(owners.stdout).toBe('agent 644\nroot 640\n');
       const change = await sandbox.exec(['sh', '-c', 'echo tampered > /etc/otterflo/opencode.json']);
       expect(change.exitCode).not.toBe(0);
-      expect((await sandbox.exec(['opencode', '--version'])).stdout).toMatch(/2\.3\.2/);
+      expect((await sandbox.exec(['opencode', '--version'])).stdout).toContain(OPENCODE_VERSION);
     } finally {
       await sandbox.stop();
     }

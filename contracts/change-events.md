@@ -66,3 +66,6 @@ A cursor is the last `seq` a client has seen, as a string. `GET /v1/tree` withou
    - When the server can no longer replay from the client's cursor (for example after the journal is trimmed), it closes with code `4410`. The client reloads the full tree with `GET /v1/tree` and reconnects with the new cursor.
    - Instances fan events out to each other with Postgres `LISTEN`/`NOTIFY` (channel `otterflo_changes`).
 3. **Product API.** Each event is also added to the Redis Stream `otterflo:changes` (`XADD … * event <json>`). The API reads it with the consumer group `api` for the audit log, search and notifications, and with the group `api-tasks` for the task index (`contracts/tasks-api.md`).
+   - The storage service trims the stream every 5 minutes (`XTRIM … MINID`). It keeps every entry a consumer group still needs: the oldest entry any group has read but not acknowledged, or hasn't read yet, and everything after it. An unacknowledged entry is never trimmed.
+   - With no consumer group on the stream nothing is trimmed, because groups are created to read it from the start.
+   - A group created later sees only what is left, and a group that stops reading holds the whole stream back. Remove a group nobody reads any more (`XGROUP DESTROY`). The storage service logs a warning when more than 100,000 entries are kept for a group that is behind.

@@ -6,6 +6,7 @@ import {
   hasText,
   isRunActive,
   pendingApprovalFor,
+  runEndParts,
   withApprovalAnswer,
   withRun,
   type RunState,
@@ -179,6 +180,29 @@ describe("run events reducer", () => {
     });
     expect(state).toMatchObject({ status: "stopped", ended: true, summary: "Stopped before it finished." });
     expect(state.blocks[0]).toMatchObject({ kind: "steps", steps: [{ stepId: "s1", status: "interrupted" }] });
+  });
+
+  it("keeps what a failed run got done, and shows it like a finished run's", () => {
+    const ended = {
+      summary: "Saved plan.md. brief.md wasn't saved.",
+      usage: { inputTokens: 1200, outputTokens: 300, costCents: 2 },
+      changedFiles: ["/General/plan.md"],
+      conflicts: ["/General/brief.md"],
+    };
+    const started = run({ startedAt: "2026-11-22T09:00:00.000Z", finishedAt: "2026-11-22T09:02:00.000Z" });
+    const failed = replay(["run.started", { run: started }], ["run.failed", { error: "The model stopped answering.", ...ended }]);
+    expect(failed).toMatchObject({ status: "failed", ended: true, ...ended });
+
+    const finished = replay(["run.started", { run: started }], ["run.finished", { status: "finished", ...ended }]);
+    const { error, ...parts } = runEndParts(failed)!;
+    expect(error).toBe("The model stopped answering.");
+    expect(parts).toEqual({ ...runEndParts(finished)!, error: undefined, stopped: false });
+    expect(parts).toMatchObject({
+      summary: ended.summary,
+      changedFiles: ["/General/plan.md"],
+      conflicts: ["/General/brief.md"],
+      usage: "1,500 tokens · $0.02 · 2 min",
+    });
   });
 
   it("fails with the worker's reason", () => {

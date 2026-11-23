@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRunEvent, emptyRunView, type RunView } from "../run-events";
+import { applyRunEvent, emptyRunView, furthestStatus, type RunView } from "../run-events";
 import { diffRows, toggleChecklistLine } from "../text-helpers";
 
 function play(events: Array<[string, Record<string, unknown>]>, from: RunView = emptyRunView): RunView {
@@ -77,6 +77,77 @@ describe("a run's events", () => {
       ["run.finished", { seq: 3, status: "stopped", summary: "Stopped by Dana.", changedFiles: [], conflicts: [] }],
     ]);
     expect(view).toMatchObject({ status: "stopped", stoppedBy: "Dana Ortiz", ended: true });
+  });
+
+  it("keeps a stopped run stopped and a canceled card closed", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["approval.requested", { seq: 3, approval: { ...approval, status: "canceled" } }],
+    ]);
+    expect(view.status).toBe("stopped");
+    expect(view.approvals[0]?.resolved).not.toBeNull();
+  });
+
+  it("never moves a stopped run back to working, whatever comes before run.finished", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["approval.requested", { seq: 2, approval }],
+      ["run.stopped", { seq: 3, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.started", { seq: 4, run: { id: "run-1" } }],
+      ["message.delta", { seq: 5, text: "Still writing" }],
+      ["step.started", { seq: 6, stepId: "s2", title: "Save faq.md" }],
+      ["approval.requested", { seq: 7, approval: { ...approval, id: "ap-2" } }],
+      ["approval.resolved", { seq: 8, approvalId: "ap-1", status: "expired", decision: null }],
+    ]);
+    expect(view.status).toBe("stopped");
+    expect(view.ended).toBe(false);
+    // The card open when the run stopped, and one asked for afterwards, can't be answered.
+    expect(view.approvals.map((card) => [card.id, card.resolved?.status])).toEqual([
+      ["ap-1", "expired"],
+      ["ap-2", "canceled"],
+    ]);
+  });
+
+  it("waits for an answer only while a card is pending", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["approval.requested", { seq: 2, approval: { ...approval, status: "allowed", decision: "allow_once" } }],
+    ]);
+    expect(view.status).toBe("running");
+    expect(view.approvals[0]?.resolved).toEqual({ status: "allowed", decision: "allow_once" });
+
+    const waiting = play([["approval.requested", { seq: 3, approval: { ...approval, id: "ap-2" } }]], view);
+    expect(waiting.status).toBe("waiting_approval");
+    const answered = play([["approval.resolved", { seq: 4, approvalId: "ap-2", status: "denied", decision: "deny" }]], waiting);
+    expect(answered.status).toBe("running");
+  });
+
+  it("closes the cards of a run once it stops, before its last event", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["approval.requested", { seq: 2, approval }],
+      ["run.stopped", { seq: 3, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+    ]);
+    expect(view).toMatchObject({ status: "stopped", ended: false, stoppedBy: "Dana Ortiz" });
+    expect(view.approvals[0]?.resolved).toEqual({ status: "canceled", decision: null });
+  });
+
+  it("shows the stored status when it is further along than the events", () => {
+    expect(furthestStatus("running", "stopped")).toBe("stopped");
+    expect(furthestStatus("waiting_approval", "running")).toBe("waiting_approval");
+    expect(furthestStatus("stopped", "running")).toBe("stopped");
+    expect(furthestStatus(null, "queued")).toBe("queued");
+  });
+
+  it("doesn't wait on a card asked for after the run ended", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["run.finished", { seq: 2, status: "finished", summary: "Done.", changedFiles: [], conflicts: [] }],
+      ["approval.requested", { seq: 3, approval }],
+    ]);
+    expect(view.status).toBe("finished");
+    expect(view.approvals[0]?.resolved?.status).toBe("canceled");
   });
 });
 

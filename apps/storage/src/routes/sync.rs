@@ -1,8 +1,13 @@
 //! The sync-client upload path: `POST /v1/uploads`, `PUT | GET /v1/chunks/{hash}` and
 //! `POST /v1/commit`. Clients chunk with `otterflo-chunk`, upload what the server is missing,
 //! then commit the chunk list.
+//!
+//! A chunk counts as present for a token only when the token can read a file that uses it, or
+//! when its person uploaded it lately ([`chunks::GRACE`]). Otherwise the client is asked for
+//! the bytes. So a token learns nothing about what other team folders hold, and can't copy their
+//! content into a folder it can read by naming chunk hashes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::body::Body;
@@ -20,15 +25,23 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{ApiJson, ApiPath, MAX_CHUNKS_PER_REQUEST, check_media_type, pick_media_type};
+use super::{
+    ApiJson, ApiPath, MAX_CHUNKS_PER_REQUEST, MAX_FILE_SIZE, check_media_type, file_too_large,
+    pick_media_type,
+};
 use crate::auth::{Access, Action, RootFilter};
 use crate::error::{ApiError, ApiResult};
 use crate::model::{CommitResult, NodeKind};
+use crate::objects::Objects;
 use crate::ops::{self, Caller, NewChild, SaveVersion};
-use crate::{AppState, db, names, objects};
+use crate::{AppState, chunks, db, names, objects};
 
 /// Chunks read back at once when hashing a committed file.
 const PARALLEL_READS: usize = 4;
+
+/// A chunk that comes up again later in a committed file is kept in memory until then, up to
+/// this many bytes in all, instead of being read again.
+const REPEAT_CACHE: u64 = 64 * 1024 * 1024;
 
 fn parse_hash(text: &str) -> ApiResult<Hash> {
     Hash::from_hex(text)
@@ -61,28 +74,57 @@ fn require_write_somewhere(access: &Access) -> ApiResult<()> {
     }
 }
 
-/// The chunks of `wanted` the workspace doesn't have yet, each once, in request order.
+/// The chunks among `hashes` that the workspace has and the token may know about, with their
+/// sizes.
+async fn known_chunks(
+    conn: &mut sqlx::PgConnection,
+    access: &Access,
+    hashes: &[Hash],
+) -> ApiResult<HashMap<Hash, u64>> {
+    Ok(db::visible_chunks(
+        conn,
+        access.workspace_id,
+        hashes,
+        &access.grants.roots_with(Action::Read),
+        &access.author.user_id,
+        chunks::GRACE,
+    )
+    .await?)
+}
+
+/// The chunks of `wanted` the token should upload, each once, in request order: the ones the
+/// workspace doesn't have, and the ones the token may not know about.
 async fn missing_chunks(
     conn: &mut sqlx::PgConnection,
-    workspace_id: Uuid,
+    access: &Access,
     wanted: &[ChunkRef],
 ) -> ApiResult<Vec<Hash>> {
-    let mut seen = HashSet::new();
-    let unique: Vec<ChunkRef> = wanted
-        .iter()
-        .copied()
-        .filter(|c| seen.insert(c.hash))
-        .collect();
-    let hashes: Vec<Hash> = unique.iter().map(|c| c.hash).collect();
-    let stored = db::stored_chunks(conn, workspace_id, &hashes).await?;
-    let mut missing = Vec::new();
-    for chunk in unique {
-        match stored.get(&chunk.hash) {
-            None => missing.push(chunk.hash),
+    let mut sizes: HashMap<Hash, u64> = HashMap::new();
+    let mut unique = Vec::new();
+    for chunk in wanted {
+        match sizes.get(&chunk.hash) {
+            None => {
+                sizes.insert(chunk.hash, chunk.size);
+                unique.push(chunk.hash);
+            }
             Some(&size) if size != chunk.size => {
                 return Err(ApiError::invalid(format!(
-                    "Chunk {} is {size} bytes, not {}",
+                    "Chunk {} is listed as {size} and as {} bytes",
                     chunk.hash, chunk.size
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    let known = known_chunks(conn, access, &unique).await?;
+    let mut missing = Vec::new();
+    for hash in unique {
+        match known.get(&hash) {
+            None => missing.push(hash),
+            Some(&size) if size != sizes[&hash] => {
+                return Err(ApiError::invalid(format!(
+                    "Chunk {hash} is {size} bytes, not {}",
+                    sizes[&hash]
                 )));
             }
             Some(_) => {}
@@ -108,12 +150,17 @@ pub async fn uploads(
     if !db::workspace_exists(&mut conn, access.workspace_id).await? {
         return Err(ApiError::workspace_not_found());
     }
-    let missing = missing_chunks(&mut conn, access.workspace_id, &body.chunks).await?;
+    let missing = missing_chunks(&mut conn, &access, &body.chunks).await?;
     let missing: Vec<String> = missing.iter().map(Hash::to_hex).collect();
     Ok(Json(json!({ "missing": missing })))
 }
 
 /// Stores one chunk after checking it hashes to `hash`.
+///
+/// `204` means the chunk was already there and the token may know it. A token that can't read
+/// every root gets `201` for a chunk it may not know about, stored before or not, so the answer
+/// tells it nothing; the bytes it sent show it has the chunk, which counts as present for its
+/// person from then on.
 pub async fn put_chunk(
     State(state): State<AppState>,
     access: Access,
@@ -135,10 +182,7 @@ pub async fn put_chunk(
         if !db::workspace_exists(&mut conn, access.workspace_id).await? {
             return Err(ApiError::workspace_not_found());
         }
-        if db::chunk_size(&mut conn, access.workspace_id, &hash)
-            .await?
-            .is_some()
-        {
+        if !known_chunks(&mut conn, &access, &[hash]).await?.is_empty() {
             return Ok(StatusCode::NO_CONTENT);
         }
     }
@@ -151,16 +195,18 @@ pub async fn put_chunk(
             "The body does not hash to the chunk's hash",
         ));
     }
-    let size = data.len() as u64;
-    objects::put_chunk(&state.objects, access.workspace_id, &hash, data).await?;
-    let inserted = db::insert_chunk(
-        &mut *state.db.acquire().await?,
-        access.workspace_id,
-        &hash,
-        size,
-    )
-    .await?;
-    Ok(if inserted {
+    let stored = chunks::store(&state, access.workspace_id, &hash, data).await?;
+    let reads_all = access.grants.roots_with(Action::Read).is_all();
+    if !reads_all {
+        db::claim_chunk(
+            &mut *state.db.acquire().await?,
+            access.workspace_id,
+            &hash,
+            &access.author.user_id,
+        )
+        .await?;
+    }
+    Ok(if stored || !reads_all {
         StatusCode::CREATED
     } else {
         StatusCode::NO_CONTENT
@@ -260,13 +306,24 @@ enum Target {
     New { parent_id: Uuid, name: String },
 }
 
-/// Commits a new version (or a new file) from uploaded chunks or inline content.
+/// Commits a new version (or a new file) from uploaded chunks or inline content, within
+/// `timeouts.commit`.
 pub async fn commit(
     State(state): State<AppState>,
     access: Access,
     ApiJson(body): ApiJson<CommitBody>,
 ) -> ApiResult<(StatusCode, Json<CommitResult>)> {
-    let caller = Caller::token(&access);
+    tokio::time::timeout(state.timeouts.commit, commit_now(&state, &access, body))
+        .await
+        .map_err(|_| ApiError::unavailable("The commit took too long; try again"))?
+}
+
+async fn commit_now(
+    state: &AppState,
+    access: &Access,
+    body: CommitBody,
+) -> ApiResult<(StatusCode, Json<CommitResult>)> {
+    let caller = Caller::token(access);
     let target = match (body.node_id, body.parent_id, body.name) {
         (Some(node_id), None, None) => Target::Existing {
             node_id,
@@ -340,9 +397,7 @@ pub async fn commit(
             }
             Content::inline(data)
         }
-        (None, Some(chunks)) => {
-            chunked_content(&state, access.workspace_id, body.size, chunks).await?
-        }
+        (None, Some(chunks)) => chunked_content(state, access, body.size, chunks).await?,
         (None, None) if body.size == 0 => Content::empty(),
         (None, None) => return Err(ApiError::invalid("Give inline or chunks")),
     };
@@ -365,7 +420,7 @@ pub async fn commit(
                 None => pick_media_type(None, &name, previous.as_deref())?,
             };
             let written = ops::save_version(
-                &state,
+                state,
                 &caller,
                 SaveVersion {
                     node_id,
@@ -384,7 +439,7 @@ pub async fn commit(
                 None => pick_media_type(None, &name, None)?,
             };
             let written = ops::create_child(
-                &state,
+                state,
                 &caller,
                 NewChild {
                     parent_id,
@@ -403,11 +458,14 @@ pub async fn commit(
 /// Checks a committed chunk list and computes its content hash from the stored chunks.
 async fn chunked_content(
     state: &AppState,
-    workspace_id: Uuid,
+    access: &Access,
     size: u64,
     chunks: Vec<ChunkRef>,
 ) -> ApiResult<Content> {
     check_chunk_list(&chunks)?;
+    if size > MAX_FILE_SIZE {
+        return Err(file_too_large());
+    }
     let layout = Content {
         size,
         hash: Hash::from_bytes([0; 32]),
@@ -419,7 +477,7 @@ async fn chunked_content(
     let Layout::Chunks(chunks) = layout.layout else {
         unreachable!("built as chunks above");
     };
-    let missing = missing_chunks(&mut *state.db.acquire().await?, workspace_id, &chunks).await?;
+    let missing = missing_chunks(&mut *state.db.acquire().await?, access, &chunks).await?;
     if !missing.is_empty() {
         let listed: Vec<String> = missing.iter().take(3).map(Hash::to_hex).collect();
         let more = if missing.len() > 3 { ", …" } else { "" };
@@ -430,28 +488,108 @@ async fn chunked_content(
         )));
     }
     // contentHash covers the whole file, so the server reads the chunks back to compute it.
-    let objects = state.objects.clone();
-    let mut reads = futures::stream::iter(chunks.clone())
-        .map(|chunk| {
-            let objects = objects.clone();
+    let hash = hash_chunks(&state.objects, access.workspace_id, &chunks).await?;
+    Ok(Content {
+        size,
+        hash,
+        layout: Layout::Chunks(chunks),
+    })
+}
+
+/// One place in a committed file: whether its chunk is read from the bucket or taken from
+/// memory, and whether it is kept for a later place.
+struct Step {
+    chunk: ChunkRef,
+    read: bool,
+    keep: bool,
+}
+
+/// Reads the chunks back in file order and hashes them. Each chunk is read once: one that comes
+/// up again later stays in memory until its last place, within [`REPEAT_CACHE`] (past that, it
+/// is read again).
+async fn hash_chunks(
+    objects: &Objects,
+    workspace_id: Uuid,
+    chunks: &[ChunkRef],
+) -> ApiResult<Hash> {
+    let mut left: HashMap<Hash, usize> = HashMap::new();
+    for chunk in chunks {
+        *left.entry(chunk.hash).or_default() += 1;
+    }
+    // Plan first, so the reads can run ahead of the hashing.
+    let mut steps = Vec::with_capacity(chunks.len());
+    {
+        let mut left = left.clone();
+        let mut kept = HashSet::new();
+        let mut kept_bytes = 0;
+        for chunk in chunks {
+            let later = left.get_mut(&chunk.hash).map_or(0, |n| {
+                *n -= 1;
+                *n
+            });
+            let read = !kept.contains(&chunk.hash);
+            let mut keep = false;
+            if later == 0 {
+                if kept.remove(&chunk.hash) {
+                    kept_bytes -= chunk.size;
+                }
+            } else if read && kept_bytes + chunk.size <= REPEAT_CACHE {
+                kept.insert(chunk.hash);
+                kept_bytes += chunk.size;
+                keep = true;
+            }
+            steps.push(Step {
+                chunk: *chunk,
+                read,
+                keep,
+            });
+        }
+    }
+    let reading: Vec<ChunkRef> = steps.iter().filter(|s| s.read).map(|s| s.chunk).collect();
+    let store = objects.clone();
+    let mut reads = futures::stream::iter(reading)
+        .map(move |chunk| {
+            let store = store.clone();
             async move {
-                let data = objects::get_chunk(&objects, workspace_id, &chunk.hash, None).await?;
-                Ok::<_, ApiError>((chunk, data))
+                match objects::get_chunk(&store, workspace_id, &chunk.hash, None).await {
+                    Ok(data) => Ok(data),
+                    // Swept since it was checked.
+                    Err(object_store::Error::NotFound { .. }) => Err(ApiError::missing_chunks(
+                        format!("Chunk {} is not uploaded", chunk.hash),
+                    )),
+                    Err(err) => Err(err.into()),
+                }
             }
         })
         .buffered(PARALLEL_READS);
+    let mut kept: HashMap<Hash, Bytes> = HashMap::new();
     let mut hasher = Hasher::new();
-    while let Some(next) = reads.next().await {
-        let (chunk, data) = next?;
-        if data.len() as u64 != chunk.size {
-            tracing::error!(hash = %chunk.hash, got = data.len(), expected = chunk.size, "stored chunk has the wrong length");
-            return Err(ApiError::internal());
-        }
+    for step in steps {
+        let data = if step.read {
+            let data = reads.next().await.ok_or_else(ApiError::internal)??;
+            if data.len() as u64 != step.chunk.size {
+                tracing::error!(hash = %step.chunk.hash, got = data.len(), expected = step.chunk.size, "stored chunk has the wrong length");
+                return Err(ApiError::internal());
+            }
+            if step.keep {
+                kept.insert(step.chunk.hash, data.clone());
+            }
+            data
+        } else {
+            kept.get(&step.chunk.hash)
+                .cloned()
+                .ok_or_else(ApiError::internal)?
+        };
         hasher.update(&data);
+        if let Some(n) = left.get_mut(&step.chunk.hash) {
+            *n -= 1;
+            if *n == 0 {
+                kept.remove(&step.chunk.hash);
+            }
+        }
+        // Hashing chunks taken from memory never waits on I/O: let other tasks, and the
+        // request's deadline, in between chunks.
+        tokio::task::yield_now().await;
     }
-    Ok(Content {
-        size,
-        hash: hasher.finalize(),
-        layout: Layout::Chunks(chunks),
-    })
+    Ok(hasher.finalize())
 }

@@ -54,7 +54,7 @@ describe('activityWorkspaceId', () => {
   it("counts an API key for its own workspace, and never a run token", () => {
     const key = { id: '22222222-2222-4222-8222-222222222222', name: 'Laptop', workspaceId: WS };
     expect(activityWorkspaceId(`/v1/workspaces/${OTHER}/teams`, person({ apiKey: key }))).toBe(WS);
-    const run = { id: '33333333-3333-4333-8333-333333333333', agent: { id: 'otterflo', name: 'Otterflo' } };
+    const run = { id: '33333333-3333-4333-8333-333333333333', agent: { id: 'otterflo', name: 'Otterflo' }, expiresAt: new Date(Date.now() + 60_000) };
     expect(activityWorkspaceId('/mcp', person({ apiKey: { ...key, id: `run:${run.id}` }, run }))).toBeNull();
   });
 });

@@ -12,21 +12,11 @@ import { ListView } from "./list-view";
 import { projectsQuery, tasksQuery } from "./queries";
 import { BoardViewIcon, Breadcrumb, EmptyState, PageHeader, useTaskTeams } from "./task-bits";
 import { applyFilter, NO_FILTER, TaskFilterMenu, type TaskFilter } from "./task-filter";
-import { taskPaths } from "./task-paths";
+import { taskPaths, type TaskView, type TeamTasksSearch } from "./task-paths";
 import { tasksUi, type ComposerDefaults } from "./tasks-ui";
 import type { TaskStatus } from "./types";
 
-export type TaskView = "board" | "list";
-
-export interface TeamTasksSearch {
-  view?: TaskView;
-}
-
-export function validateTeamTasksSearch(search: Record<string, unknown>): TeamTasksSearch {
-  return { view: search.view === "list" || search.view === "board" ? search.view : undefined };
-}
-
-/** "New task" with its C chip (W13–W20). The C key itself is bound once, by the tasks layout. */
+/** "New task" with its C chip (W13–W20). The C key itself is bound once, by the shell's task overlay. */
 export function NewTaskButton({ defaults }: { defaults: ComposerDefaults }) {
   return (
     <Button onClick={() => tasksUi.openQuickCreate(defaults)}>

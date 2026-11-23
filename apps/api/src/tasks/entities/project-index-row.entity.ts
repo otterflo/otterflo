@@ -71,4 +71,8 @@ export class ProjectIndexRow {
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   indexedAt: Date;
+
+  /** The last storage change event applied to this row (its `seq`); older events are ignored. */
+  @Column({ type: 'bigint', nullable: true })
+  eventSeq: string | null;
 }

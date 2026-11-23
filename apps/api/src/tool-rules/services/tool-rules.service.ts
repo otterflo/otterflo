@@ -98,6 +98,10 @@ export class ToolRulesService {
 
   /** Sets a workspace rule (owners and admins) or the caller's own rule. */
   async set(actor: Actor, workspaceId: string, input: { tool: string; rule: ToolRuleValue; personal?: boolean }): Promise<ToolRuleDto> {
+    // webfetch decides whether the sandbox gets the internet at all (contracts/agent-runs.md, "Rule keys").
+    if (input.tool === 'webfetch' && input.rule === 'ask') {
+      throw invalid("webfetch can only be Allowed or Off: a sandbox can't ask before each connection.");
+    }
     if (input.personal) {
       await this.access.membership(actor, workspaceId);
       if (input.tool === '*') throw invalid('A personal rule names one tool. Use a workspace rule for *.');

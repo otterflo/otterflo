@@ -96,6 +96,11 @@ impl ApiError {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
     }
 
+    /// The workspace's other changes held this one up for too long.
+    pub fn busy() -> Self {
+        Self::unavailable("This workspace is busy; try again in a moment")
+    }
+
     /// Something broke on our side. The details go to the log, not the client.
     pub fn internal() -> Self {
         Self::new(
@@ -155,6 +160,16 @@ impl From<sqlx::Error> for ApiError {
                 && db.constraint() == Some("version_chunks_workspace_id_hash_fkey")
             {
                 return Self::missing_chunks("Some chunks are not uploaded");
+            }
+            match db.code().as_deref() {
+                // lock_not_available: lock_timeout ran out.
+                Some("55P03") => return Self::busy(),
+                // query_canceled: statement_timeout ran out.
+                Some("57014") => {
+                    tracing::warn!(error = %err, "a statement ran out of time");
+                    return Self::unavailable("That took too long; try again in a moment");
+                }
+                _ => {}
             }
         }
         match err {

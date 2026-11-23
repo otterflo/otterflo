@@ -5,24 +5,50 @@ export interface ServerSentEvent {
   data: string;
 }
 
-const BLOCK_END = /\r\n\r\n|\n\n|\r\r/;
+/** One event may be at most this many characters. A larger one ends the stream with an error. */
+export const MAX_EVENT_CHARS = 16 * 1024 * 1024;
 
-/** Parses a `text/event-stream` body into events. */
-export async function* parseServerSentEvents(body: AsyncIterable<Uint8Array>): AsyncGenerator<ServerSentEvent> {
+const BLOCK_END = /\r\n\r\n|\n\n|\r\r/;
+/** A blank line is at most four characters, so three of them can be left over from the last chunk. */
+const OVERLAP = 3;
+
+/**
+ * Parses a `text/event-stream` body into events. Each piece of text is searched once for the
+ * blank line that ends an event (with the last few characters before it), so a long event
+ * costs no more than its length.
+ */
+export async function* parseServerSentEvents(body: AsyncIterable<Uint8Array>, maxEventChars = MAX_EVENT_CHARS): AsyncGenerator<ServerSentEvent> {
   const decoder = new TextDecoder();
-  let buffer = '';
+  // The event being read: its text so far, with no blank line in it.
+  let parts: string[] = [];
+  let size = 0;
+  let tail = '';
   for await (const chunk of body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    let match: RegExpExecArray | null;
-    while ((match = BLOCK_END.exec(buffer))) {
-      const block = buffer.slice(0, match.index);
-      buffer = buffer.slice(match.index + match[0].length);
+    let text = decoder.decode(chunk, { stream: true });
+    while (text) {
+      const window = tail + text;
+      const match = BLOCK_END.exec(window);
+      if (!match) {
+        parts.push(text);
+        size += text.length;
+        tail = window.slice(-OVERLAP);
+        if (size > maxEventChars) throw new Error(`The event stream sent an event longer than ${maxEventChars} characters.`);
+        break;
+      }
+      // Where the blank line starts and ends in `text`. It may start in the tail, which is in `parts`.
+      const start = match.index - tail.length;
+      const end = match.index + match[0].length - tail.length;
+      const before = parts.join('');
+      const block = start >= 0 ? before + text.slice(0, start) : before.slice(0, before.length + start);
+      text = text.slice(end);
+      parts = [];
+      size = 0;
+      tail = '';
       const event = parseBlock(block);
       if (event) yield event;
     }
   }
-  buffer += decoder.decode();
-  const last = parseBlock(buffer);
+  const last = parseBlock(parts.join('') + decoder.decode());
   if (last) yield last;
 }
 

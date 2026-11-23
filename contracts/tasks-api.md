@@ -17,14 +17,14 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 | Method and path | Body | Returns |
 |---|---|---|
 | `GET /v1/workspaces/:id/projects?teamId=` | | `Project[]` |
-| `POST /v1/workspaces/:id/projects` | `{ teamId, name, lead?, targetDate?, status? }` | `201` Project. Creates the folder `/<Team>/<Project>/` with `project.md` and an empty `tasks/` folder |
+| `POST /v1/workspaces/:id/projects` | `{ teamId, name, lead?, targetDate?, status? }` | `201` Project. Creates the folder `/<Team>/<Project>/` with `project.md` and an empty `tasks/` folder. `tasks` (in any case) is not a project name: it is the team's tasks folder (`400`) |
 | `GET /v1/projects/:projectId` | | Project |
-| `PATCH /v1/projects/:projectId` | `{ name?, lead?, status?, targetDate? }` | Project. Renaming renames the folder |
+| `PATCH /v1/projects/:projectId` | `{ name?, lead?, status?, targetDate? }` | Project. Renaming renames the folder; not to `tasks` (`400`) |
 | `GET /v1/workspaces/:id/tasks` | Query: `teamId`, `projectId`, `status`, `assignee` (`me`, `user:<id>` or `agent:<id>`), `startedBy=me`, `q` | `TaskSummary[]`, from the index |
 | `POST /v1/workspaces/:id/tasks` | `{ teamId, projectId?, title, description?, status?, priority?, assignee?, labels?, due? }` | `201` Task. Writes the file and assigns the ID (`MKT-12`) |
 | `GET /v1/tasks/:taskId` | | Task. `taskId` is the readable ID, such as `MKT-12` |
 | `PATCH /v1/tasks/:taskId` | `{ title?, description?, status?, priority?, assignee?, labels?, due?, rank?, baseVersion? }` | Task. Rewrites the file; a stale `baseVersion` returns `409` with the current task |
-| `POST /v1/tasks/:taskId/comments` | `{ content }` | `201` Comment. Comments live in the API, not in the file |
+| `POST /v1/tasks/:taskId/comments` | `{ content }` | `201` Comment. Comments live in the API, not in the file. `400` for a file that doesn't own its ID ("Index") |
 | `GET /v1/tasks/:taskId/activity` | | Comments, runs and file versions, merged by time |
 | `POST /v1/tasks/:taskId/runs` | `{ agent, model?, where?, budget?, mode? }` | `201` Run (`contracts/agent-runs.md`, with `kind: "task"`). Moves the task to In progress, assigned to the agent; when the run finishes, it moves to In review, assigned back to the person. `409` while a run is on the task; `403` for a mode above the workspace's `maxRunMode`. See "Agent runs" below |
 | `POST /v1/workspaces/:id/tasks/reindex` | owner or admin | `202` `{ "status": "started" }`. Rebuilds the index from the files |
@@ -57,7 +57,14 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
   - The API's own writes update the index at once, so a board read right after a change shows it.
 - It runs milliseconds behind the files.
 - A file that fails to parse is listed with an error flag. It is never dropped silently.
-  - Two files with the same ID: the older one keeps it, and the newer one is listed with an error. Runs belong to the older one: the copy shows no `running` and no runs in its activity, and can't start one.
+  - A task file or `project.md` larger than 512 KB is listed with an error ("… is larger than 512 KB, so Otterflo doesn't read it"), by its size, without being read. `GET /v1/tasks/:taskId` shows it with that error; changing it answers `400`.
+- **Each ID is bound to one team folder:** the one whose team key issued it (`MKT-12` to the team with the key `MKT`), as the API creates the task or as the index first sees a file with it. A team that changes its key keeps its IDs. An ID is never given out twice, even after its file is deleted.
+  - The file that owns an ID is its first file in that team folder. If that file is deleted or leaves the folder, the file there that claimed the ID next owns it. A file claims its ID when it gets it: moving an older file in, or changing a file's `id`, claims it then, so it wins nothing.
+  - Comments, runs and the activity's runs belong to the file that owns the ID. Any other file with the ID is listed with an error and gets none of them: no `running`, no comments or runs in its activity, no new comments (`400`), and no runs (`400`).
+  - A copy in the same team folder is told which file owns the ID: "MKT-12 is also the ID of /Marketing/tasks/MKT-12 Draft.md. Give this file another id." A copy in another team folder is not, since its person may not reach that folder: "MKT-12 belongs to a task in another team folder. Give this file another id."
+  - `/v1/tasks/:taskId` finds the file that owns the ID when the caller reaches it, else a copy they reach.
+- Change events apply in any order: each row keeps the last event it took (`seq`), and an older one that comes late is ignored. A file is indexed as storage has it when its event is applied. A failed event is retried; the stream's own delivery count decides when to skip one that keeps failing (8 deliveries), except while storage or Postgres is down. If the stream or its consumer group disappears, the API makes the group again.
+- A reindex goes on past a file it can't read: that file keeps its row, and the others are rebuilt.
 - `running` comes from the runs table in the same query, so the board needs one request.
 
 ## Inbox
@@ -128,19 +135,20 @@ Added to the six file tools in `contracts/product-api.md`:
 - **Start.**
   - The task's file must own its ID (not copy another file's) and must parse; otherwise `400`.
   - The API creates the run (`kind: "task"`), then moves the task to In progress as the person, recorded as "<agent> for <person>", with `started_by` set to the person and the assignee set to the agent (`agent:<id>`). Then it queues the run. If the move fails, the run is taken back and the error is returned.
-  - If the run can't be queued (Redis is down), the run fails ("The run could not be queued"), the task goes back to the status and assignee it had, and the start answers `503`. A person who changed the task in between keeps their change.
+  - If the run can't be queued (Redis is down), the run fails ("The run could not be queued"), the task goes back to the status and assignee it had, and the start answers `503` `unavailable`. A person who moved the task in between keeps the status they set; the assignee still goes back while it is the agent. A newer run on the task has the say instead.
   - The instruction is the task's ID, title and description, the path of its file, and the folder to work in: the project folder, or the team folder for a task without a project. The worker's context has that folder as `folder`; a coding agent works on a copy of it.
   - One run at a time per task: while one is queued, running or waiting for approval, another start answers `409` `{ "error": { "code": "conflict", "message", "runId" } }`. Starts on one task take turns, so two at once can't both win.
 - **End.** When the last event of a task run is stored, the task's assignee goes back to the person who started the run (`user:<id>`), so it shows in their My tasks, whether the run finished, failed or was stopped. A person who assigned it to someone else while the run worked keeps that assignee. A newer run on the task has the say instead.
-  - `finished`: the task also moves to In review, as the agent for the person, if it is still In progress. A person who moved it elsewhere while the run worked keeps it where they put it.
-  - `failed` or `stopped`: the status stays as it is.
+  - `finished`: the task also moves to In review, as the agent for the person, if it is still In progress. A person who moved it elsewhere while the run worked keeps it where they put it; the assignee still goes back.
+  - `failed` or `stopped`: the status stays as it is. A run someone stopped counts as stopped, even when the agent finished as the stop came.
   - In every case the run shows in the task's activity, with its summary, error, changed files and conflicts.
-  - The run-ended hook fires at least once; repeating it changes nothing.
+  - Only the file that owns the task's ID changes.
+  - The run-ended hook fires at least once; repeating it changes nothing. When storage is down it is tried again later, until it succeeds. The check for a newer run takes the task's lock, never held across a storage call: the change is saved on the version it read, so a start that moves the task meanwhile makes the hook read and check again.
 - **Who sees runs.** Anyone who can reach the task's team sees its runs and their events. Owners and admins can also stop them. Only the person a run acts for answers its approvals (`contracts/agent-runs.md`, "Who can see runs").
 
 The runs service connects through these `TasksService` methods:
 
-- `setStatusAs({ workspaceId, taskId, userId, status?, agent?, startedBy?, onlyFrom?, assignee?, assigneeIf? })` changes the status as that person, recorded as "<agent> for <person>". `startedBy` (a user id) is saved as `started_by`. With `onlyFrom`, the task changes only while its status is one of those. `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`, only while the assignee is still that. Without `status`, only the assignee changes (a failed or stopped run).
+- `setStatusAs({ workspaceId, taskId, userId, status?, agent?, startedBy?, onlyFrom?, assignee?, assigneeIf?, guard? })` changes the file that owns the task's ID, as that person, recorded as "<agent> for <person>". `startedBy` (a user id) is saved as `started_by`. With `onlyFrom`, the status (and its rank) changes only while it is one of those; the rest of the change still applies. `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`, only while the assignee is still that. Without `status`, only the assignee changes (a failed or stopped run). `guard` is checked just before each save; false leaves the task as it is.
 - `listInReviewStartedBy(workspaceId, userId)` lists the tasks in In review whose latest run that person started, for the Inbox.
 - `forRun`, `folderOf` and `canSeeRuns` read a task for a start, the folder for the worker's context (with its share root, for the run's storage token), and whether someone may see a task's runs.
 
@@ -150,6 +158,13 @@ The runs service connects through these `TasksService` methods:
 - A start that can't be queued puts the task back to its status and assignee from before.
 - Coding agents can be started while an agent worker can run them.
 - A start above the workspace's `maxRunMode` answers `403`.
+
+### What changed in the review fixes (2026-11-23)
+
+- Task IDs are bound to the team folder whose key issued them; only the file that owns an ID gets its comments and runs, and copies elsewhere don't learn its path ("Index").
+- A finished run gives the task back even when a person moved it; so does a start that couldn't be queued (`503` `unavailable`).
+- Files over 512 KB are listed with an error and never read; old change events are ignored; a reindex goes on past a bad file; `tasks` can't be a project name.
+- Lists leave descriptions out of their queries; `list_tasks` stops at its limit in the database.
 
 ### What changed in the follow-ups (2026-11-22)
 

@@ -13,7 +13,22 @@ import {
   taskAgentRows,
   workspaceRule,
 } from "../agent-rules";
-import type { ModelProvider, ToolInfo, ToolRule, WorkspaceAgent } from "../api";
+import type { AgentEntry } from "@/lib/agents";
+import type { ModelProvider, ToolInfo, ToolRule } from "../api";
+
+function agent(partial: Partial<AgentEntry> & Pick<AgentEntry, "id" | "name" | "kind">): AgentEntry {
+  return {
+    logo: partial.id,
+    builtIn: false,
+    available: true,
+    unavailableReason: null,
+    enabled: true,
+    personalSignIn: false,
+    models: [],
+    modelProviders: [],
+    ...partial,
+  };
+}
 
 function provider(partial: Partial<ModelProvider> & Pick<ModelProvider, "provider">): ModelProvider {
   return {
@@ -148,26 +163,41 @@ describe("tool rules", () => {
 
 describe("task agents", () => {
   it("shows the built-in agent first, then each agent's state, and leaves MCP assistants out", () => {
-    const agents: WorkspaceAgent[] = [
-      { id: "codex", name: "Codex", kind: "coding", builtIn: false, available: false, unavailableReason: "unverified", enabled: false },
-      { id: "otterflo", name: "Otterflo agent", kind: "builtin", builtIn: true, available: true, enabled: true },
-      { id: "claude-code", name: "Claude Code", kind: "coding", builtIn: false, available: true, enabled: true, personalSignIn: true },
-      { id: "opencode", name: "OpenCode", kind: "coding", builtIn: false, available: true, enabled: true },
-      { id: "cursor", name: "Cursor", kind: "coding", builtIn: false, available: false, unavailableReason: "not_installed", enabled: false },
-      { id: "kiro", name: "Kiro", kind: "coding", builtIn: false, available: false, unavailableReason: "no_sandbox", enabled: false },
-      { id: "claude", name: "Claude", kind: "mcp", builtIn: false, available: true, enabled: true },
+    const agents: AgentEntry[] = [
+      agent({ id: "codex", name: "Codex", kind: "coding", available: false, unavailableReason: "unverified", enabled: false }),
+      agent({ id: "otterflo", name: "Otterflo agent", kind: "builtin", logo: null, builtIn: true }),
+      agent({ id: "claude-code", name: "Claude Code", kind: "coding", personalSignIn: true }),
+      agent({ id: "opencode", name: "OpenCode", kind: "coding" }),
+      agent({ id: "cursor", name: "Cursor", kind: "coding", available: false, unavailableReason: "not_installed", enabled: false }),
+      agent({ id: "kiro", name: "Kiro", kind: "coding", available: false, unavailableReason: "no_sandbox", enabled: false }),
+      agent({ id: "claude", name: "Claude", kind: "mcp", available: false }),
     ];
     const rows = taskAgentRows(agents);
     expect(rows.map((row) => row.id)).toEqual(["otterflo", "codex", "claude-code", "opencode", "cursor", "kiro"]);
+    // Agents that can't run say so in the pickers' words, with the whole reason for the tooltip.
     expect(rows.map((row) => row.status.text)).toEqual([
       "Built in",
-      "Coming soon",
+      "Soon",
       "Ready · uses each person's plan",
       "Ready on this server",
-      "Not installed",
-      "Needs Docker",
+      "Not set up",
+      "Not set up",
     ]);
-    expect(rows.find((row) => row.id === "opencode")?.status.ready).toBe(true);
+    expect(rows.find((row) => row.id === "kiro")?.status.detail).toMatch(/sandbox/);
+    expect(rows.find((row) => row.id === "opencode")?.status).toEqual({ ready: true, text: "Ready on this server" });
+  });
+
+  it("draws each agent from the list's logo name, never from its id", () => {
+    const rows = taskAgentRows([
+      agent({ id: "grok", name: "Grok Build", kind: "coding", logo: "grok-bot" }),
+      agent({ id: "muse", name: "Muse", kind: "coding", logo: "meta-muse" }),
+      agent({ id: "otterflo", name: "Otterflo agent", kind: "builtin", logo: null, builtIn: true }),
+    ]);
+    expect(rows.map((row) => [row.id, row.name, row.logo, row.kind])).toEqual([
+      ["otterflo", "Otterflo agent", null, "builtin"],
+      ["grok", "Grok Build", "grok-bot", "coding"],
+      ["muse", "Muse", "meta-muse", "coding"],
+    ]);
   });
 
   it("falls back to the registry, with no on/off to show", () => {
@@ -176,10 +206,10 @@ describe("task agents", () => {
       { id: "otterflo", name: "Otterflo", harness: "otterflo", builtIn: true, enabled: true },
       { id: "cursor", name: "Cursor", harness: "cursor", builtIn: false, enabled: false },
     ]);
-    expect(rows.map((row) => [row.name, row.status.text, row.enabled])).toEqual([
-      ["Otterflo agent", "Built in", null],
-      ["OpenCode", "Ready on this server", null],
-      ["Cursor", "Not installed", null],
+    expect(rows.map((row) => [row.name, row.status.text, row.enabled, row.logo])).toEqual([
+      ["Otterflo agent", "Built in", null, null],
+      ["OpenCode", "Ready on this server", null, null],
+      ["Cursor", "Not available", null, null],
     ]);
   });
 });

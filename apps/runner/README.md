@@ -9,4 +9,93 @@ It holds one or both kinds of connection:
 
 For each run it starts a sandbox, starts the agent inside it (the built-in agent too, as its own image speaking ACP), serves the model proxy, relays approvals and streams events back.
 
-Status: planned. See "Runners" in [docs/architecture.md](../../docs/architecture.md).
+Status: server mode runs coding agents (OpenCode and Claude Code, over ACP) when `CODING_RUNNER=rust`. The built-in agent still runs in the TypeScript worker, Codex is wired but not offered, and remote mode is planned. See "Runners" in [docs/architecture.md](../../docs/architecture.md).
+
+## The switch
+
+`CODING_RUNNER` says who runs coding agents' runs. Set the same value for the agent worker and the runner.
+
+- `ts` (the default): the agent worker runs them, as before. The runner refuses to start, so no run is taken twice.
+- `rust`: the runner runs them, and the agent worker skips them and reports no coding agents. The built-in agent's runs stay with the worker either way.
+
+`make up CODING_RUNNER=rust` starts the stack that way. `make up` goes back: it stops the runner first (which ends its runs) and removes its container.
+
+## Running it
+
+**In Docker:** `make up CODING_RUNNER=rust`. The `runner` service (compose profile `runner`) uses the storage service's Rust image, has the Docker socket (no other Rust service does), and cargo-watch rebuilds it when `apps/runner` changes. `make logs` shows its log. A rebuild ends the runs in progress, and the new process fails them with a clear message. A stop (`make up`, `make down`) lets it end them first, saving the files they changed.
+
+**On the host** (not tried yet): `make infra`, the API on the host (port 4302), the agent worker with `CODING_RUNNER=rust`, then `cargo run -p otterflo-runner` with the variables below. Debug builds also read `.env` in this folder; variables already set win. Leave `SANDBOX_NETWORK` unset: sandboxes then use the egress network and reach this machine as `host.docker.internal` (add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` on Linux), so set `MODEL_PROXY_HOST=0.0.0.0`, `MODEL_PROXY_URL=http://host.docker.internal:4310` and `SANDBOX_MCP_URL=http://host.docker.internal:4302/mcp`.
+
+## What a run gets
+
+- **One claim.** The runner reads `otterflo:runs` with its own consumer group, `runner`, and claims each coding run once. It writes `otterflo:run-events` and follows `otterflo:run-control` (stops, approval answers, holds) in the worker's format.
+- **A sandbox with a network of its own** (`SANDBOX_NETWORK=per-run`): an internal network with a /28 from `SANDBOX_SUBNETS`, where the sandbox reaches only `mcp.otterflo.internal` (the MCP gateway) and `models.otterflo.internal` (this runner's model proxy). Runs whose `webfetch` rule is Allowed also get the egress network when `SANDBOX_EGRESS=true`. Both go with the run.
+- **A model proxy** with a token per run. It forwards only the model API routes, and only known request fields, client tools and a few `anthropic-beta` values (prompt caching, context windows, context management). It refuses MCP connectors, code execution and other provider-side tools, and lets web search and fetch through only when the run's `webfetch` rule is Allowed (searches are counted). It counts tokens in streams and plain answers, prices them with the worker's table, and holds back calls that could go past the spending limit: at most 4 calls at once per run, each with its worst case reserved. Claude Code runs with its tool search and experimental betas off, so its calls fit. The server's development keys serve only runs that no provider of the workspace serves and that have no address of their own; a saved key the server can't read fails the run.
+- **Approvals** with the worker's ids, events and expiry (the context's `approvalTimeoutSeconds`, default 300), and the same limits: a message to carry on with, and a stop after two expired ones.
+- **Its files saved back** as new versions, with conflicts reported instead of overwritten.
+
+On start the runner ends the runs it still has on record with a clear `run.failed` and removes every sandbox and network it left behind. A runner whose heartbeat stops has its runs ended by another runner. Picking a run back up after a restart isn't possible yet: an ACP agent's connection ends with the process that held it.
+
+## Environment
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `CODING_RUNNER` | yes (`rust`) | The switch. The runner refuses to start unless it is `rust` |
+| `API_INTERNAL_URL` | no (`http://localhost:4302`) | The API: run contexts, storage tokens, approval expiry |
+| `AGENTS_SERVICE_TOKEN` | yes | Shared secret for the API's `/internal/runs` routes, at least 16 characters |
+| `REDIS_URL` | yes | The streams, run records and heartbeats |
+| `RUNNER_CONSUMER` | no (`runner-<host name>`) | Its name in the consumer group and on its sandboxes. Keep it stable across restarts |
+| `RUNNER_CONCURRENCY` | no (4) | Runs at work at once, 1 to 100. Runs waiting for a person don't count |
+| `ALLOW_PRIVATE_MODEL_ENDPOINTS` | no (true) | Whether model calls may go to private networks. Keep it the same as the API's |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | development only | Used when a workspace has no provider for a run's model |
+| `DOCKER_HOST` | no (the usual socket) | `unix:///var/run/docker.sock` or `tcp://host:2375` (no TLS) |
+| `SANDBOX_NETWORK` | no | `per-run`: a network per sandbox, as above. Unset: sandboxes use the egress network |
+| `SANDBOX_MCP_GATEWAY` | with `per-run` | The MCP gateway's container, attached to each run's network as the host of `SANDBOX_MCP_URL` |
+| `SANDBOX_RUNNER_CONTAINER` | no (this host name) | This runner's container, attached to each run's network as the host of `MODEL_PROXY_URL` |
+| `SANDBOX_SUBNETS` | no (`10.213.0.0/16`) | Where the run networks' /28 subnets come from |
+| `SANDBOX_EGRESS` | no (false) | true lets runs whose `webfetch` rule is Allowed reach the internet |
+| `SANDBOX_EGRESS_NETWORK` | no (`otterflo-sandbox-egress`) | The bridge for egress, created when missing with traffic between sandboxes off |
+| `SANDBOX_MCP_URL` | with `per-run` | The MCP endpoint as sandboxes reach it. Default: the context's |
+| `SANDBOX_EXTRA_HOSTS` | no | Extra `/etc/hosts` entries for sandboxes, comma-separated, such as `host.docker.internal:host-gateway` |
+| `SANDBOX_IMAGES` | no | Images by agent over the defaults: `opencode=otterflo-sandbox:opencode-2.3.2,claude-code=…` |
+| `MODEL_PROXY_HOST` | no (`127.0.0.1`) | Where the model proxy listens. `0.0.0.0` in a container |
+| `MODEL_PROXY_PORT` | no (4310) | Its port. 0 picks a free one |
+| `MODEL_PROXY_URL` | yes | The proxy as sandboxes reach it, such as `http://models.otterflo.internal:4310` |
+| `MODEL_PROXY_ANTHROPIC_URL` | no (`https://api.anthropic.com`) | Where Anthropic calls go. The smoke test points it at a scripted model |
+| `RUST_LOG` | no (`info,otterflo_runner=debug`) | Log filter |
+
+The sandbox images are the worker's: `make sandbox-image` (OpenCode) and `make sandbox-image-claude-code`. The runner offers an agent once its image is on the machine.
+
+## Tests
+
+```sh
+cargo test -p otterflo-runner
+```
+
+runs the unit tests, with fakes for Docker, the API, storage and the models. These need Docker and call no model:
+
+```sh
+OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker
+```
+
+checks real sandboxes: a run's network reaches the gateway by name and nothing else, leftovers are removed with their networks, and files and listings come through byte for byte (busybox:1.37.0, plus the OpenCode image for the listing test).
+
+End to end, against scripted models:
+
+```sh
+make up CODING_RUNNER=rust
+SMOKE_OPENCODE=1 make smoke
+MODEL_PROXY_ANTHROPIC_URL=http://agents:9997 make up CODING_RUNNER=rust
+SMOKE_CLAUDE_CODE=1 make smoke
+make up
+```
+
+## Layout
+
+- `runner.rs`: the streams, claims, control messages, reports and the restart sweep. `records.rs`: run records and heartbeats in Redis.
+- `coding.rs`: one coding run, from context to the last event. `segment.rs`: its budget, approvals, holds and stop reasons.
+- `acp.rs`, `agents.rs`, `harness.rs`: the agents over ACP, their config files, and the run in a sandbox.
+- `docker.rs`, `sandbox.rs`: sandboxes and their networks through the Docker Engine API.
+- `proxy.rs`, `calls.rs`, `usage.rs`, `prices.rs`, `endpoints.rs`: the model proxy, its request allowlist, token counting and prices.
+- `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions.
+- `api.rs`, `protocol.rs`, `events.rs`, `text.rs`, `rules.rs`, `titles.rs`, `config.rs`: the API client, the wire formats, event text and the run's tool rules.

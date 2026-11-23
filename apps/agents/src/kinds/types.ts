@@ -1,5 +1,5 @@
 import type { StepUsage } from '../models/cost.js';
-import type { Decision, RunContext } from '../protocol.js';
+import type { Decision, RunContext, Usage } from '../protocol.js';
 import type { PendingApproval } from '../state.js';
 
 /** How a segment of a run begins: the run's start, or the answer to an approval it waited on. */
@@ -33,10 +33,19 @@ export interface Segment {
   changed(paths: string[]): void;
   /** Workspace paths someone else saved during the run, so the agent's version was not saved. */
   conflicted(paths: string[]): void;
+  /**
+   * What a harness's save-back did not do: files it didn't save and why, files the agent deleted
+   * that were kept, and why nothing more could be saved. They go into the run's summary.
+   */
+  notSaved(report: { skipped?: { path: string; reason: string }[]; deleted?: string[]; saveError?: string }): void;
+  /** Stops the run at its spending limit: its next model call could pass it. */
+  stopAtCostLimit(): void;
   /** True while the run waits for a person (an approval here, or a call the MCP server holds). */
   readonly waiting: boolean;
   /** Whether the run's cost has reached its budget. */
   overBudget(): boolean;
+  /** The run's tokens and cost so far. `costCents` is null once a call's model had no price. */
+  usage(): Usage;
   /**
    * For kinds that wait in their own process (coding harnesses): asks the person and waits for
    * the answer, up to the approval timeout. `expired`: nobody answered in time, and `message`

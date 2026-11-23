@@ -1,13 +1,17 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { HugeiconsIcon, MagicWand01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { columnLetter } from "../delimited";
 import type { SheetChanges } from "../diff";
+import { moveCell } from "./sheet-keys";
 
 /*
  * A sheet (W05): a formula bar, column letters on the sidebar grey, 28px rows with row numbers,
  * the first row in semibold. Cells an agent changed are on the agent tint, and their column
  * header carries the wand. The selected cell has a 2px indigo outline.
+ *
+ * Keys: Tab reaches the grid, and the selected cell moves with the arrows, Home, End and
+ * Page Up or Down (⌘ or Ctrl jumps to the edge), as in a spreadsheet.
  */
 
 const MAX_ROWS = 1_000;
@@ -33,6 +37,8 @@ export const SheetView = memo(function SheetView({
   changes?: SheetChanges | null;
 }) {
   const [selected, setSelected] = useState<{ row: number; column: number } | null>(null);
+  const gridId = useId();
+  const cellId = (row: number, column: number) => `${gridId}-${row}-${column}`;
   const columns = Math.max(1, ...rows.slice(0, MAX_ROWS).map((row) => row.length));
   const changedColumns = useMemo(() => {
     const set = new Set<number>();
@@ -62,7 +68,31 @@ export const SheetView = memo(function SheetView({
         <span className="pr-2 pl-2.5 text-xs text-muted-foreground italic">fx</span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs whitespace-pre">{value}</span>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto text-sm" role="grid" aria-rowcount={shown.length} aria-colcount={columns}>
+      <div
+        className="min-h-0 flex-1 overflow-auto text-sm"
+        role="grid"
+        tabIndex={0}
+        aria-label="Sheet"
+        aria-rowcount={shown.length}
+        aria-colcount={columns}
+        aria-activedescendant={selected ? cellId(selected.row, selected.column) : undefined}
+        onFocus={(event) => {
+          // Reached with the keyboard: start on the first cell, so focus shows.
+          const keyboard = event.target === event.currentTarget && event.currentTarget.matches(":focus-visible");
+          if (keyboard && !selected && shown.length > 0) setSelected({ row: 0, column: 0 });
+        }}
+        onKeyDown={(event) => {
+          if (event.altKey || event.shiftKey) return;
+          const next = moveCell(selected, event.key, { rows: shown.length, columns }, { jump: event.metaKey || event.ctrlKey });
+          if (!next) return;
+          event.preventDefault();
+          setSelected(next);
+          const grid = event.currentTarget;
+          requestAnimationFrame(() =>
+            grid.ownerDocument.getElementById(cellId(next.row, next.column))?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+          );
+        }}
+      >
         <div className="grid min-w-fit" style={{ gridTemplateColumns: template }}>
           <div className="sticky top-0 z-10 col-span-full grid h-[22px] grid-cols-subgrid border-b border-border bg-sidebar text-xs text-muted-foreground">
             <span className="sticky left-0 border-r border-border bg-sidebar" />
@@ -99,11 +129,13 @@ export const SheetView = memo(function SheetView({
                   return (
                     <span
                       key={column}
+                      id={cells ? cellId(row, column) : undefined}
                       role="gridcell"
                       aria-selected={isSelected}
                       onClick={cells ? () => setSelected({ row, column }) : undefined}
                       className={cn(
-                        "flex min-w-0 items-center gap-1 border-r border-border px-2.5 last:border-r-0",
+                        // Scrolled to clear the sticky column letters and row numbers.
+                        "flex min-w-0 scroll-mt-[22px] scroll-ml-8 items-center gap-1 border-r border-border px-2.5 last:border-r-0",
                         numeric && "justify-end",
                         header && "font-semibold",
                         changed && "bg-agent-tint",

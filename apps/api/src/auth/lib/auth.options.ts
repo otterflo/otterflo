@@ -112,30 +112,75 @@ const columns = {
 export const API_KEY_RATE_LIMIT = { timeWindow: 60_000, maxRequests: 600 };
 
 /**
- * Better Auth endpoints that browsers may not call: these changes also touch the storage
- * service or Otterflo's own state (team rows, runs), so they go through the product API.
- * Server-side `auth.api.*` calls are unaffected.
+ * The Better Auth routes browsers may call: the ones the web app uses. Every other route answers
+ * 404 to a browser. Workspaces, members, teams, invitations and API keys go through the product
+ * API, which also updates the storage service and Otterflo's own state (team rows, runs) and
+ * checks roles itself. Server-side `auth.api.*` calls are unaffected.
  */
-const CLOSED_ROUTES: Record<string, string> = {
+export const BROWSER_ROUTES: ReadonlySet<string> = new Set([
+  // Signing up, in and out.
+  '/sign-up/email',
+  '/sign-in/email',
+  '/sign-in/social',
+  '/callback/:id',
+  '/sign-out',
+  '/error',
+  // Links in emails: verifying an address and resetting a password.
+  '/verify-email',
+  '/request-password-reset',
+  '/reset-password',
+  '/reset-password/:token',
+  // The session and the account settings page.
+  '/get-session',
+  '/list-sessions',
+  '/revoke-other-sessions',
+  '/update-user',
+  '/change-password',
+  '/list-accounts',
+  '/link-social',
+  '/unlink-account',
+  // The active workspace, and the invitation page.
+  '/organization/set-active',
+  '/organization/get-invitation',
+  '/organization/accept-invitation',
+  '/organization/reject-invitation',
+]);
+
+/** Where to go instead, for closed routes the product API replaces. */
+const CLOSED_ROUTE_HINTS: Record<string, string> = {
   '/organization/create': 'Create workspaces with POST /v1/workspaces.',
+  '/organization/update': 'Change a workspace with PATCH /v1/workspaces/{id}.',
   '/organization/delete': 'Deleting a workspace is not available yet.',
+  '/organization/list': 'Your workspaces are in GET /v1/me.',
+  '/organization/get-full-organization': 'Read a workspace with GET /v1/workspaces/{id} and its members with GET /v1/workspaces/{id}/members.',
+  '/organization/list-members': 'List members with GET /v1/workspaces/{id}/members.',
   '/organization/create-team': 'Create teams with POST /v1/workspaces/{id}/teams.',
   '/organization/update-team': 'Update teams with PATCH /v1/workspaces/{id}/teams/{teamId}.',
   '/organization/remove-team': 'Removing a team is not available yet.',
+  '/organization/list-teams': 'List teams with GET /v1/workspaces/{id}/teams.',
   '/organization/add-team-member': 'Add team members with POST /v1/workspaces/{id}/teams/{teamId}/members.',
   '/organization/remove-team-member':
     'Remove team members with DELETE /v1/workspaces/{id}/teams/{teamId}/members/{userId}.',
-  // Removing someone also removes their team rows and stops their runs.
+  // Removing someone also removes their team rows and API keys, and stops their runs.
   '/organization/remove-member': 'Remove people with DELETE /v1/workspaces/{id}/members/{userId}.',
   '/organization/update-member-role': 'Change roles with PATCH /v1/workspaces/{id}/members/{userId}.',
   '/organization/leave': 'Leave a workspace with DELETE /v1/workspaces/{id}/members/{your userId}.',
+  '/organization/invite-member': 'Invite people with POST /v1/workspaces/{id}/invitations.',
+  '/organization/list-invitations': 'Owners and admins see invitations with GET /v1/workspaces/{id}/invitations.',
+  '/organization/cancel-invitation': 'Cancel invitations with DELETE /v1/workspaces/{id}/invitations/{invitationId}.',
+  '/api-key/create': 'Create API keys with POST /v1/workspaces/{id}/api-keys.',
+  '/api-key/list': 'List API keys with GET /v1/workspaces/{id}/api-keys.',
+  '/api-key/delete': 'Delete API keys with DELETE /v1/workspaces/{id}/api-keys/{keyId}.',
 };
 
 const guardrails = createAuthMiddleware(async (ctx) => {
-  if (!ctx.request) return;
-  const message = CLOSED_ROUTES[ctx.path];
-  if (message) throw new APIError('NOT_FOUND', { code: 'NOT_FOUND', message });
+  if (!ctx.request || BROWSER_ROUTES.has(ctx.path)) return;
+  const message = CLOSED_ROUTE_HINTS[ctx.path] ?? 'This route is not available.';
+  throw new APIError('NOT_FOUND', { code: 'NOT_FOUND', message });
 });
+
+/** The roles an invitation may give: exactly one of these, so it can never make an owner. */
+const INVITABLE_ROLES: ReadonlySet<string> = new Set(['admin', 'member']);
 
 export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthDeps) {
   const production = env.NODE_ENV === 'production';
@@ -253,6 +298,13 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
               throw new APIError('FORBIDDEN', { message: 'Create workspaces with POST /v1/workspaces.' });
             }
             return { data: { ...workspace, id: job.workspaceId } };
+          },
+          // Better Auth checks the owner role in a list like "member, owner" without trimming it,
+          // so only one plain role gets through.
+          beforeCreateInvitation: async ({ invitation }) => {
+            if (!INVITABLE_ROLES.has(invitation.role)) {
+              throw new APIError('BAD_REQUEST', { code: 'INVALID_ROLE', message: 'Invite people as admin or member.' });
+            }
           },
           // The only team Better Auth creates is the default one, General, on its folder.
           // Other teams are created by POST /v1/workspaces/{id}/teams.

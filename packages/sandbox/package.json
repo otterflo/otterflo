@@ -21,7 +21,7 @@
     "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
     "check-types": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "build:image": "docker build -t otterflo-sandbox:opencode-2.3.2 docker"
+    "build:image": "make -C ../.. sandbox-image"
   },
   "devDependencies": {
     "@otterflo/typescript-config": "workspace:*",

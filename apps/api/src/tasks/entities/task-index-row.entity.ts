@@ -103,4 +103,16 @@ export class TaskIndexRow {
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   indexedAt: Date;
+
+  /**
+   * When this file first claimed its ID. Among the files in the ID's team folder, the earliest
+   * claim owns the ID when its registered file is gone (`task_ids`), so moving an older file in
+   * wins nothing.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  idClaimedAt: Date | null;
+
+  /** The last storage change event applied to this row (its `seq`); older events are ignored. */
+  @Column({ type: 'bigint', nullable: true })
+  eventSeq: string | null;
 }

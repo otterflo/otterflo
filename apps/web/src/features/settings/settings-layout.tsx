@@ -97,7 +97,7 @@ function NavLink({ item }: { item: NavItem }) {
   return (
     <Link
       to={item.to}
-      className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:font-medium data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint"
+      className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:font-medium data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover"
     >
       <HugeiconsIcon
         icon={item.icon}

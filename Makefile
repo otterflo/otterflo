@@ -4,25 +4,41 @@
 COMPOSE := docker compose -f .docker/docker-compose.dev.yml
 SVC ?= app
 
-# Sandbox images for coding agents (packages/sandbox/docker/Dockerfile). Keep the versions in step
-# with packages/sandbox/src/opencode/version.ts and src/agents/acp-agents.ts.
+# Who runs coding agents' runs: ts, the agent worker (the default), or rust, the runner
+# (apps/runner). `make up CODING_RUNNER=rust` starts the runner; `make up` stops it again.
+CODING_RUNNER ?= ts
+ifeq ($(filter ts rust,$(CODING_RUNNER)),)
+$(error CODING_RUNNER must be ts or rust, not "$(CODING_RUNNER)")
+endif
+export CODING_RUNNER
+
+# Sandbox images for coding agents (packages/sandbox/docker/Dockerfile). Each version is set in one
+# place, packages/sandbox/src/opencode/version.ts or src/agents/acp-agents.ts, and read from there.
 SANDBOX_DOCKERFILE := packages/sandbox/docker
-OPENCODE_VERSION ?= 2.3.2
-CLAUDE_CODE_VERSION ?= 0.109.1
-CODEX_VERSION ?= 2.9.0
+sandbox_version = $(shell sed -n "s/^export const $(1) = '\(.*\)';/\1/p" packages/sandbox/src/$(2))
+OPENCODE_VERSION ?= $(call sandbox_version,OPENCODE_VERSION,opencode/version.ts)
+CLAUDE_CODE_VERSION ?= $(call sandbox_version,CLAUDE_CODE_VERSION,agents/acp-agents.ts)
+CODEX_VERSION ?= $(call sandbox_version,CODEX_VERSION,agents/acp-agents.ts)
 
 .PHONY: up infra down logs ps restart sh deps migrate test smoke sandbox-image sandbox-image-claude-code sandbox-image-codex
 
-## Build and start the whole stack.
+## Build and start the whole stack. CODING_RUNNER=rust adds the runner.
+## Without it, the runner stops (ending its runs) and its container goes, so nothing restarts it
+## next to a worker that runs coding agents itself.
 up:
+ifeq ($(CODING_RUNNER),rust)
+	$(COMPOSE) --profile runner up --build -d --wait --remove-orphans
+else
+	$(COMPOSE) --profile runner down runner
 	$(COMPOSE) up --build -d --wait --remove-orphans
+endif
 
 ## Start only Postgres, Redis, object storage and Mailpit (for running apps on the host).
 infra:
 	$(COMPOSE) up -d --wait postgres redis objects mailpit
 
 down:
-	$(COMPOSE) down --remove-orphans
+	$(COMPOSE) --profile runner down --remove-orphans
 
 logs:
 	$(COMPOSE) logs -f

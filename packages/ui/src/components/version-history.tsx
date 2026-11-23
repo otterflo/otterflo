@@ -6,13 +6,35 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowTurnBackwardIcon } from "@hugeicons/core-free-icons"
 
 import { AgentTile } from "@otterflo/ui/components/agent-tile"
+import { moveRovingFocus } from "@otterflo/ui/lib/roving"
 
 /*
  * Version history (Paper board 05, Version history; W05 drawer). Every change is kept. Rows are
  * 28 high with radius 8: an agent's wand tile or a person's initial, "who · what", and when.
- * The version in view is tinted with indigo text; Rewind shows on hover. Group labels (Today,
- * This week) are 12px grey.
+ * The version in view is tinted with indigo text; Rewind shows on hover and on keyboard focus.
+ * Group labels (Today, This week) are 12px grey.
+ *
+ * Keys: Tab reaches one row (the version in view), the up and down arrows, Home and End move
+ * between rows, Enter or Space opens the focused version, and Tab goes on to its Rewind.
  */
+
+/** The rows' listbox: it moves focus between them with the arrow keys. */
+function VersionList({ className, onKeyDown, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      role="listbox"
+      data-slot="version-list"
+      className={className}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        if (event.defaultPrevented) return
+        const moved = moveRovingFocus(event.currentTarget, "[data-slot=version-row]", event.nativeEvent)
+        if (moved) event.preventDefault()
+      }}
+      {...props}
+    />
+  )
+}
 
 function VersionGroupLabel({ className, first = false, ...props }: React.ComponentProps<"div"> & { first?: boolean }) {
   return (
@@ -45,9 +67,13 @@ function VersionRow({
   detail,
   time,
   selected = false,
+  tabbable = selected,
   onSelect,
   onRewind,
   rewinding = false,
+  onKeyDown,
+  onFocus,
+  onBlur,
   ...props
 }: Omit<React.ComponentProps<"div">, "onSelect"> & {
   /** "Claude Code for Priya" or "Sam Lee". */
@@ -59,23 +85,47 @@ function VersionRow({
   /** "Now", "Fri", "Nov 3". */
   time: React.ReactNode
   selected?: boolean
+  /** The row Tab reaches in its list: the selected one, or the first when none is. */
+  tabbable?: boolean
   onSelect?: () => void
-  /** Shown on hover. Leave out for the current version. */
+  /** Shown on hover and keyboard focus. Leave out for the current version. */
   onRewind?: () => void
   rewinding?: boolean
 }) {
+  // Keyboard focus on the row or its Rewind shows Rewind. This is state, not a CSS focus rule: when
+  // Tab moves from the row to Rewind, the browser checks Rewind is still shown after the row
+  // blurs, and a rule keyed to the row's focus would hide it in that moment.
+  const [keyboard, setKeyboard] = React.useState(false)
+  const actions = Boolean(onRewind) && (keyboard || rewinding)
   return (
     <div
       role="option"
       aria-selected={selected}
-      tabIndex={-1}
+      tabIndex={tabbable ? 0 : -1}
       data-slot="version-row"
       data-selected={selected ? "true" : undefined}
       onClick={onSelect}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        if (event.defaultPrevented || event.target !== event.currentTarget) return
+        if ((event.key === "Enter" || event.key === " ") && onSelect) {
+          event.preventDefault()
+          onSelect()
+        }
+      }}
+      onFocus={(event) => {
+        onFocus?.(event)
+        if (event.target.matches(":focus-visible")) setKeyboard(true)
+      }}
+      onBlur={(event) => {
+        onBlur?.(event)
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setKeyboard(false)
+      }}
+      data-actions={actions ? "" : undefined}
       className={cn(
-        "group/version-row flex h-7 shrink-0 cursor-default items-center gap-2 rounded-md pr-2 pl-1.5 text-sm outline-none select-none hover:bg-accent",
-        selected && "bg-tint text-tint-foreground hover:bg-tint",
-        onRewind && "hover:pr-1",
+        "group/version-row flex h-7 shrink-0 cursor-default items-center gap-2 rounded-md pr-2 pl-1.5 text-sm outline-none select-none hover:bg-accent focus-visible:bg-accent",
+        selected && "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
+        onRewind && "hover:pr-1 data-actions:pr-1",
         className
       )}
       {...props}
@@ -90,7 +140,7 @@ function VersionRow({
           "shrink-0 text-xs",
           selected ? "text-tint-foreground" : "text-muted-foreground",
           onRewind && "group-hover/version-row:hidden",
-          rewinding && "hidden"
+          actions && "hidden"
         )}
       >
         {time}
@@ -104,8 +154,8 @@ function VersionRow({
           }}
           disabled={rewinding}
           className={cn(
-            "hidden h-6 shrink-0 items-center gap-1 rounded-sm border border-border bg-background pr-2 pl-1.5 text-xs font-medium text-foreground outline-none hover:border-border-focus focus-visible:flex focus-visible:border-border-focus group-hover/version-row:flex disabled:opacity-60",
-            rewinding && "flex"
+            "hidden h-6 shrink-0 items-center gap-1 rounded-sm border border-border bg-background pr-2 pl-1.5 text-xs font-medium text-foreground outline-none hover:border-border-focus focus-visible:border-border-focus group-hover/version-row:flex disabled:opacity-60",
+            actions && "flex"
           )}
         >
           <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={2} aria-hidden className="size-3" />
@@ -116,4 +166,4 @@ function VersionRow({
   )
 }
 
-export { VersionAuthorMark, VersionGroupLabel, VersionRow }
+export { VersionAuthorMark, VersionGroupLabel, VersionList, VersionRow }

@@ -1,0 +1,53 @@
+//! `otterflo-runner` carries out coding agents' runs in server mode. README.md has the setup.
+
+use otterflo_runner::config::Config;
+use otterflo_runner::runner::Runner;
+use tracing_subscriber::EnvFilter;
+
+fn main() -> anyhow::Result<()> {
+    // Debug builds read the `.env` next to Cargo.toml; variables already set win.
+    if cfg!(debug_assertions) {
+        let _ = dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"));
+    }
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,otterflo_runner=debug")),
+        )
+        .init();
+    let config = Config::from_env().map_err(anyhow::Error::msg)?;
+    if config.coding_runner != "rust" {
+        anyhow::bail!(
+            "CODING_RUNNER is {}: the agent worker runs coding agents, so this runner would run them twice. \
+Set CODING_RUNNER=rust for the agent worker and the runner (make up CODING_RUNNER=rust).",
+            config.coding_runner
+        );
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async move {
+            let runner = Runner::connect(config).await?;
+            runner.start().await?;
+            shutdown_signal().await;
+            tracing::info!("Stopping the runner");
+            runner.stop().await;
+            Ok(())
+        })
+}
+
+async fn shutdown_signal() {
+    let interrupt = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .expect("a SIGTERM handler");
+        tokio::select! {
+            _ = interrupt => {}
+            _ = terminate.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = interrupt.await;
+}

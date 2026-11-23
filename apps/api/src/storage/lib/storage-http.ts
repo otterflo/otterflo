@@ -21,6 +21,41 @@ export class StorageError extends Error {
   }
 }
 
+/** A file larger than the caller reads: its size when the response said, and the limit. */
+export class FileTooLargeError extends Error {
+  constructor(
+    readonly size: number | null,
+    readonly limit: number,
+  ) {
+    super(`The file is larger than ${limit} bytes.`);
+    this.name = 'FileTooLargeError';
+  }
+}
+
+/** A response body, read only up to `maxBytes`: a larger one is dropped with FileTooLargeError. */
+export async function readCapped(response: Response, maxBytes: number): Promise<Buffer> {
+  const length = Number(response.headers.get('content-length') ?? '');
+  if (Number.isFinite(length) && length > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new FileTooLargeError(length, maxBytes);
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new FileTooLargeError(null, maxBytes);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 export interface StorageRequest {
   method?: string;
   token: string;

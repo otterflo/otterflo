@@ -20,6 +20,9 @@ export const ACP_ERRORS = {
   authRequired: -32000,
 } as const;
 
+/** One message from the agent may be at most this large. A larger one closes the connection. */
+export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+
 export interface AcpConnectionOptions {
   /** What the agent writes: its stdout. */
   input: NodeJS.ReadableStream;
@@ -30,6 +33,8 @@ export interface AcpConnectionOptions {
   /** Notifications from the agent, such as `session/update`. */
   onNotification: (method: string, params: unknown) => void;
   log?: (message: string, details?: Record<string, unknown>) => void;
+  /** The largest message the agent may send. Default `MAX_MESSAGE_BYTES`. */
+  maxMessageBytes?: number;
 }
 
 interface Message {
@@ -46,14 +51,16 @@ export class AcpConnection {
   readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: unknown) => void; method: string }>();
   readonly closed: Promise<void>;
   #next = 1;
-  #buffer = '';
+  /** The bytes of the line being read, before its newline arrives. */
+  #partial: Buffer[] = [];
+  #partialBytes = 0;
   #isClosed = false;
   #markClosed: () => void = () => {};
 
   constructor(options: AcpConnectionOptions) {
     this.#o = options;
     this.closed = new Promise((resolve) => (this.#markClosed = resolve));
-    options.input.on('data', (chunk: Buffer | string) => this.#receive(String(chunk)));
+    options.input.on('data', (chunk: Buffer | string) => this.#receive(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
     options.input.on('end', () => this.close('The agent closed the connection.'));
     options.input.on('close', () => this.close('The agent closed the connection.'));
     options.input.on('error', () => this.close('The connection to the agent failed.'));
@@ -91,22 +98,50 @@ export class AcpConnection {
     this.#o.output.write(`${JSON.stringify(message)}\n`);
   }
 
-  #receive(text: string): void {
-    this.#buffer += text;
-    let newline: number;
-    while ((newline = this.#buffer.indexOf('\n')) !== -1) {
-      const line = this.#buffer.slice(0, newline).trim();
-      this.#buffer = this.#buffer.slice(newline + 1);
-      if (!line) continue;
-      let message: Message;
-      try {
-        message = JSON.parse(line) as Message;
-      } catch {
-        this.#o.log?.('The agent wrote a line that is not JSON', { line: line.slice(0, 200) });
-        continue;
-      }
-      this.#dispatch(message);
+  /**
+   * Splits the agent's output into lines as bytes: a newline byte is never part of a UTF-8
+   * character, so each whole line decodes correctly. Each byte is looked at once.
+   */
+  #receive(chunk: Buffer): void {
+    if (this.#isClosed) return;
+    const max = this.#o.maxMessageBytes ?? MAX_MESSAGE_BYTES;
+    let start = 0;
+    for (let newline = chunk.indexOf(0x0a); newline !== -1; newline = chunk.indexOf(0x0a, start)) {
+      const piece = chunk.subarray(start, newline);
+      start = newline + 1;
+      if (this.#partialBytes + piece.length > max) return this.#tooLarge(max);
+      const line = this.#partial.length > 0 ? Buffer.concat([...this.#partial, piece]) : piece;
+      this.#partial = [];
+      this.#partialBytes = 0;
+      this.#line(line.toString('utf8'));
+      if (this.#isClosed) return;
     }
+    if (start < chunk.length) {
+      this.#partialBytes += chunk.length - start;
+      if (this.#partialBytes > max) return this.#tooLarge(max);
+      this.#partial.push(chunk.subarray(start));
+    }
+  }
+
+  #line(text: string): void {
+    const line = text.trim();
+    if (!line) return;
+    let message: Message;
+    try {
+      message = JSON.parse(line) as Message;
+    } catch {
+      this.#o.log?.('The agent wrote a line that is not JSON', { line: line.slice(0, 200) });
+      return;
+    }
+    this.#dispatch(message);
+  }
+
+  #tooLarge(max: number): void {
+    this.#partial = [];
+    this.#partialBytes = 0;
+    this.#o.log?.('The agent sent a message over the size limit; closing the connection', { maxBytes: max });
+    const size = max >= 1024 * 1024 ? `${Math.round(max / 1024 / 1024)} MiB` : `${max} bytes`;
+    this.close(`The agent sent a message larger than ${size}, so Otterflo stopped reading it.`);
   }
 
   #dispatch(message: Message): void {

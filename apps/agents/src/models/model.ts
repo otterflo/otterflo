@@ -1,5 +1,6 @@
 import type { MastraModelConfig } from '@mastra/core/llm';
 import type { RunContext } from '../protocol.js';
+import { clipText } from '../text.js';
 
 /** A problem the person can fix; its message is shown with the failed run. */
 export class RunError extends Error {
@@ -23,11 +24,27 @@ export interface DevKeys {
   OPENAI_API_KEY?: string;
 }
 
+/**
+ * The key a run's model calls use: the workspace's. The development key serves only a model the
+ * workspace has no provider for, at the provider's own address: never a workspace that added
+ * its own provider, and never an address a workspace chose. Throws RunError when the workspace's
+ * key is stored but can't be read.
+ */
+export function modelKey(model: RunContext['model'], devKeys: DevKeys): string | null {
+  const label = LABELS[model.provider] ?? model.provider;
+  if (model.keyUnreadable) {
+    throw new RunError(`The ${label} key saved for this workspace can't be read, so the run can't call the model. An owner or admin can add the key again under model providers.`);
+  }
+  if (model.apiKey) return model.apiKey;
+  if (model.providerId || model.baseUrl) return null;
+  const devKey = model.provider === 'anthropic' ? devKeys.ANTHROPIC_API_KEY : model.provider === 'openai' ? devKeys.OPENAI_API_KEY : undefined;
+  return devKey || null;
+}
+
 /** The model, the key and the address a run uses, for the agent's model router. */
 export function modelFor(model: RunContext['model'], devKeys: DevKeys): MastraModelConfig {
   const label = LABELS[model.provider] ?? model.provider;
-  const devKey = model.provider === 'anthropic' ? devKeys.ANTHROPIC_API_KEY : model.provider === 'openai' ? devKeys.OPENAI_API_KEY : undefined;
-  const apiKey = model.apiKey ?? devKey ?? null;
+  const apiKey = modelKey(model, devKeys);
   switch (model.provider) {
     case 'anthropic':
     case 'openai':
@@ -57,5 +74,5 @@ export function describeModelError(error: unknown, model: RunContext['model']): 
   if (status === 429) return `${label} is limiting requests for this key. Try again later.`;
   if (typeof status === 'number' && status >= 500) return `${label} had a problem (${status}). Try again later.`;
   const message = error instanceof Error ? error.message : String(error);
-  return `The call to ${label} failed: ${message.split('\n')[0]!.slice(0, 300)}`;
+  return `The call to ${label} failed: ${clipText(message.split('\n')[0]!, 300)}`;
 }

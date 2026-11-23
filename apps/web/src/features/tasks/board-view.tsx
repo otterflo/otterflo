@@ -107,11 +107,11 @@ export function BoardView({
             )}
             footer={
               hidden > 0 ? (
-                <button type="button" className="rounded-sm px-1.5 hover:text-foreground" onClick={() => setShowAllDone(true)}>
+                <button type="button" className="rounded-sm px-1.5 outline-none hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground" onClick={() => setShowAllDone(true)}>
                   {hidden} more
                 </button>
               ) : status === "done" && showAllDone && all.length > DONE_VISIBLE ? (
-                <button type="button" className="rounded-sm px-1.5 hover:text-foreground" onClick={() => setShowAllDone(false)}>
+                <button type="button" className="rounded-sm px-1.5 outline-none hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground" onClick={() => setShowAllDone(false)}>
                   Show fewer
                 </button>
               ) : undefined

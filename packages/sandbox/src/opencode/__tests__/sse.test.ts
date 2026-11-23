@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseServerSentEvents } from '../sse.js';
+import { parseServerSentEvents, type ServerSentEvent } from '../sse.js';
 
 async function collect(chunks: string[]) {
   async function* body() {
@@ -24,5 +24,37 @@ describe('parseServerSentEvents', () => {
   it('accepts CRLF line endings and a last event without a blank line', async () => {
     const events = await collect(['data: a\r\n\r\ndata: b']);
     expect(events).toEqual([{ data: 'a' }, { data: 'b' }]);
+  });
+
+  it('finds a blank line split across chunks, in every place it can split', async () => {
+    const stream = 'data: one\r\n\r\ndata: two\n\ndata: three\r\rdata: four\n\n';
+    for (let size = 1; size <= 5; size++) {
+      const chunks = Array.from({ length: Math.ceil(stream.length / size) }, (_, i) => stream.slice(i * size, (i + 1) * size));
+      expect(await collect(chunks), `chunks of ${size}`).toEqual([{ data: 'one' }, { data: 'two' }, { data: 'three' }, { data: 'four' }]);
+    }
+  });
+
+  it('keeps a character split across chunks whole', async () => {
+    async function* body() {
+      const bytes = new TextEncoder().encode('data: Grüße 😀\n\n');
+      for (let i = 0; i < bytes.length; i += 3) yield bytes.subarray(i, i + 3);
+    }
+    const events: ServerSentEvent[] = [];
+    for await (const event of parseServerSentEvents(body())) events.push(event);
+    expect(events).toEqual([{ data: 'Grüße 😀' }]);
+  });
+
+  it('ends the stream when one event is over the limit', async () => {
+    async function* body() {
+      yield new TextEncoder().encode('data: {"type":"server.connected"}\n\n');
+      for (;;) yield new TextEncoder().encode(`data: ${'x'.repeat(100)}`);
+    }
+    const events: ServerSentEvent[] = [];
+    await expect(
+      (async () => {
+        for await (const event of parseServerSentEvents(body(), 1_000)) events.push(event);
+      })(),
+    ).rejects.toThrow('The event stream sent an event longer than 1000 characters.');
+    expect(events).toEqual([{ data: '{"type":"server.connected"}' }]);
   });
 });

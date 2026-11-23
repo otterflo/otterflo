@@ -7,6 +7,7 @@
  * expired, cancelled or used invite. The rows only the preview can fill (teams, people,
  * agents) stay hidden until then.
  */
+import type { AgentKind } from "@/lib/agents";
 import type { TeamColor } from "@/lib/api/types";
 
 export type InviteStatus = "pending" | "accepted" | "canceled" | "rejected" | "expired";
@@ -24,9 +25,11 @@ export interface InvitePreview {
   forYou?: boolean;
   /** The signed-in person is already in the workspace. */
   alreadyMember?: boolean;
-  teams?: { id: string; name: string; color: TeamColor }[];
+  /** `icon` draws each team's square (lib/teams), as the teams list has it. */
+  teams?: { id: string; name: string; color: TeamColor; icon?: string | null; isGeneral?: boolean }[];
   people?: { count: number; sample: { name: string; image?: string | null }[] };
-  agents?: { count: number; sample: { id: string; name: string }[] };
+  /** Each sample as the agents list has it: its `logo` draws its mark (lib/agents). */
+  agents?: { count: number; sample: { id: string; name: string; logo?: string | null; kind?: AgentKind; builtIn?: boolean }[] };
 }
 
 /** Better Auth's invitation, from `organization.getInvitation`. */

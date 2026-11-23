@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/storage"]
+members = ["crates/*", "apps/storage", "apps/runner"]
 
 [workspace.package]
 version = "0.0.1"
@@ -46,6 +46,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 unicode-normalization = "0.1.26"
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
+
+# Runner: sandboxes through the Docker Engine API (Unix socket or plain TCP, no TLS), and the
+# archives that move files in and out of them.
+async-trait = "0.1.92"
+bollard = { version = "0.21.1", default-features = false, features = ["http", "pipe"] }
+tar = { version = "0.4.46", default-features = false }
 
 # Dependencies build faster than they would at opt-level 0, and our own code stays debuggable.
 [profile.dev.package."*"]

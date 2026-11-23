@@ -1,11 +1,13 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { chatKeys, chatsApi, chatsListQuery } from "@/features/chats/api";
-import { agentDisplayName } from "@/features/chats/agents";
 import type { Approval } from "@/features/chats/run-types";
+import { workspaceAgentsQuery } from "@/features/settings/api";
+import { taskKeys } from "@/features/tasks/queries";
 
 /*
  * What the Inbox lists (W24): the person's pending approvals and the tasks they started that wait
@@ -37,6 +39,8 @@ export type InboxItem =
       at: string;
       agentId: string;
       agentName: string;
+      /** The agents list's entry, for its logo (logos go by the list's `logo`, not the id). */
+      agent: AgentLogoProps["agent"];
       approval: Approval;
       /** Where the run came from: the task (`MKT-12` and its title) or the chat's title. */
       context: { id: string | null; title: string | null } | null;
@@ -47,6 +51,7 @@ export type InboxItem =
       at: string;
       agentId: string | null;
       agentName: string | null;
+      agent: AgentLogoProps["agent"];
       task: InboxTask;
       run: TaskRunInfo | null;
     };
@@ -54,11 +59,16 @@ export type InboxItem =
 const taskPath = (workspaceId: string, taskId: string, rest = "") =>
   `/v1/tasks/${encodeURIComponent(taskId)}${rest}?workspaceId=${encodeURIComponent(workspaceId)}`;
 
+/**
+ * The Inbox's task queries sit under the tasks' own key (`taskKeys.all`), so whatever refreshes
+ * tasks (a move out of review, a new title) refreshes the Inbox too.
+ */
 export function inboxKeys(workspaceId: string) {
+  const tasks = taskKeys.all(workspaceId);
   return {
-    reviews: ["workspaces", workspaceId, "inbox", "reviews"] as const,
-    task: (taskId: string) => ["workspaces", workspaceId, "inbox", "task", taskId] as const,
-    taskRun: (taskId: string) => ["workspaces", workspaceId, "inbox", "task-run", taskId] as const,
+    reviews: [...tasks, "inbox", "reviews"] as const,
+    task: (taskId: string) => [...tasks, "inbox", "task", taskId] as const,
+    taskRun: (taskId: string) => [...tasks, "inbox", "task-run", taskId] as const,
   };
 }
 
@@ -90,6 +100,10 @@ export function useInboxItems(options: { history?: boolean; live?: boolean; deta
     refetchInterval: options.live ? 30_000 : false,
   });
   const chats = useQuery({ ...chatsListQuery(ws), enabled: Boolean(options.history) || (pending.data ?? []).some((item) => item.run?.chatId) });
+  // The same list the composer and the settings read: names and logos.
+  const agentList = useQuery({ ...workspaceAgentsQuery(ws), staleTime: 60_000, retry: false });
+  const agentFor = (id: string | null | undefined): AgentLogoProps["agent"] =>
+    agentList.data?.find((entry) => entry.id === id) ?? (id ? { id } : null);
 
   // Task titles for approvals that came from task runs.
   const approvalTaskIds = useMemo(() => {
@@ -145,7 +159,8 @@ export function useInboxItems(options: { history?: boolean; live?: boolean; deta
       key: `approval:${approval.id}`,
       at: approval.status === "pending" ? approval.createdAt : (approval.decidedAt ?? approval.createdAt),
       agentId,
-      agentName: agentDisplayName(agentId, approval.run?.agent.name ?? "Agent", { list: true }),
+      agentName: agentDisplayName({ id: agentId, name: approval.run?.agent.name }, { list: true }),
+      agent: agentFor(agentId),
       approval,
       context: taskId
         ? { id: taskId, title: taskTitles.get(taskId) ?? null }
@@ -166,7 +181,8 @@ export function useInboxItems(options: { history?: boolean; live?: boolean; deta
           key: `review:${task.id}`,
           at: run?.finishedAt ?? task.updatedAt,
           agentId: run?.agent?.id ?? null,
-          agentName: run?.agent ? agentDisplayName(run.agent.id, run.agent.name, { list: true }) : null,
+          agentName: run?.agent ? agentDisplayName(run.agent, { list: true }) : null,
+          agent: agentFor(run?.agent?.id),
           task,
           run,
         };

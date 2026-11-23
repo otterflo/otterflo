@@ -3,14 +3,17 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
-import { conflict, notFound } from '../../common/lib/errors.js';
+import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import type { ChatDto, CreateMessageDto, MessageDto } from '../dto/chats.dto.js';
+import type { ChatDto, CreateMessageDto, ListMessagesQueryDto, MessageDto } from '../dto/chats.dto.js';
 import { ChatMessage } from '../entities/chat-message.entity.js';
 import { Chat } from '../entities/chat.entity.js';
+
+/** Messages a page has when `before` comes without `limit`. */
+const MESSAGES_PAGE = 50;
 
 const toChatDto = (chat: Chat, activeRun: ChatDto['activeRun'] = null): ChatDto => ({
   id: chat.id,
@@ -73,10 +76,28 @@ export class ChatsService {
     return toChatDto(chat, active.get(chat.id) ?? null);
   }
 
-  async listMessages(actor: Actor, chatId: string): Promise<MessageDto[]> {
+  /**
+   * A chat's messages, oldest first: all of them, or with `limit` the newest ones, and with
+   * `before` the ones before that message (50 unless `limit` says otherwise).
+   */
+  async listMessages(actor: Actor, chatId: string, query: ListMessagesQueryDto = {}): Promise<MessageDto[]> {
     const chat = await this.find(actor, chatId);
-    const messages = await this.messages.find({ where: { chatId: chat.id }, order: { createdAt: 'ASC', id: 'ASC' } });
-    return messages.map(toMessageDto);
+    if (query.before === undefined && query.limit === undefined) {
+      const messages = await this.messages.find({ where: { chatId: chat.id }, order: { createdAt: 'ASC', id: 'ASC' } });
+      return messages.map(toMessageDto);
+    }
+    const page = this.messages
+      .createQueryBuilder('m')
+      .where('m.chatId = :chatId', { chatId: chat.id })
+      .orderBy('m.createdAt', 'DESC')
+      .addOrderBy('m.id', 'DESC')
+      .limit(query.limit ?? MESSAGES_PAGE);
+    if (query.before !== undefined) {
+      if (!(await this.messages.existsBy({ id: query.before, chatId: chat.id }))) throw invalid('before must be the id of a message in this chat.');
+      // Compared in the database, at its full timestamp precision.
+      page.andWhere('(m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_messages b WHERE b.id = :before)', { before: query.before });
+    }
+    return (await page.getMany()).reverse().map(toMessageDto);
   }
 
   /**

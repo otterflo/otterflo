@@ -4,10 +4,15 @@
 //! the workspace), check and apply the change, record its event, commit. A change that fails or
 //! turns out to be a no-op rolls back, `seq` included, so the sequence never has gaps.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use otterflo_chunk::Content;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -15,7 +20,41 @@ use crate::auth::{Access, Action, Grants, MoveTicket, TokenError};
 use crate::db::{self, FileState, NewNode, NewVersion, NodeRow, Stamp, VersionRow};
 use crate::error::{ApiError, ApiResult};
 use crate::model::{self, Author, ChangeKind, CommitResult, Event, Node, NodeKind};
-use crate::names;
+use crate::names::{self, MAX_DEPTH};
+
+/// Changes to one workspace that may hold a database connection at once, on this instance. A
+/// workspace's changes run one at a time anyway (the `seq` row lock), so the others wait here,
+/// without a connection: a busy workspace can't take the connections every workspace needs.
+const WRITERS_PER_WORKSPACE: usize = 2;
+
+/// The per-workspace gates in front of write transactions.
+#[derive(Default)]
+pub struct Writers {
+    gates: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
+}
+
+impl Writers {
+    /// Waits, at most `wait`, for a turn to write in the workspace.
+    async fn enter(&self, workspace_id: Uuid, wait: Duration) -> ApiResult<OwnedSemaphorePermit> {
+        let gate = {
+            let mut gates = self
+                .gates
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Gates nobody holds or waits on: only the map has them.
+            gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+            gates
+                .entry(workspace_id)
+                .or_insert_with(|| Arc::new(Semaphore::new(WRITERS_PER_WORKSPACE)))
+                .clone()
+        };
+        match tokio::time::timeout(wait, gate.acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) => Err(ApiError::internal()),
+            Err(_) => Err(ApiError::busy()),
+        }
+    }
+}
 
 /// Who is making a change, and what they may touch.
 #[derive(Debug, Clone, Copy)]
@@ -109,6 +148,24 @@ pub async fn folder_for(
     Ok(node)
 }
 
+fn too_deep() -> ApiError {
+    ApiError::invalid(format!(
+        "Files and folders nest at most {MAX_DEPTH} levels deep in a team folder"
+    ))
+}
+
+/// The ids from `folder` up to its share root (`folder` first), when something may go inside
+/// it: refuses a folder already at the deepest level, or in a damaged tree.
+async fn room_inside(conn: &mut PgConnection, folder: Uuid) -> ApiResult<Vec<Uuid>> {
+    // What goes inside is one level below `folder`, so the chain from `folder` to its share root
+    // may hold at most MAX_DEPTH nodes.
+    let chain = db::ancestry(conn, folder, MAX_DEPTH).await?;
+    match chain.last() {
+        Some((_, None)) => Ok(chain.into_iter().map(|(id, _)| id).collect()),
+        _ => Err(too_deep()),
+    }
+}
+
 /// A node after a change, with its path (and new version, for content changes).
 #[derive(Debug)]
 pub struct Written {
@@ -136,16 +193,32 @@ struct Change {
     tx: Transaction<'static, Postgres>,
     seq: i64,
     at: DateTime<Utc>,
+    /// The workspace's write gate, held until the change ends.
+    _turn: OwnedSemaphorePermit,
 }
 
 impl Change {
     async fn begin(state: &AppState, workspace_id: Uuid) -> ApiResult<Self> {
+        let turn = state
+            .writers
+            .enter(workspace_id, state.timeouts.lock)
+            .await?;
         let mut tx = state.db.begin().await?;
+        // The wait for the workspace's lock and every statement are bounded, so one slow
+        // workspace can't hold connections for long.
+        sqlx::query(
+            "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)",
+        )
+        .bind(format!("{}ms", state.timeouts.lock.as_millis()))
+        .bind(format!("{}ms", state.timeouts.write.as_millis()))
+        .execute(&mut *tx)
+        .await?;
         let seq = db::next_seq(&mut tx, workspace_id).await?;
         Ok(Self {
             tx,
             seq,
             at: model::now(),
+            _turn: turn,
         })
     }
 
@@ -187,6 +260,7 @@ pub async fn create_child(
     let key = names::name_key(new.name);
     let mut change = Change::begin(state, caller.workspace_id).await?;
     let parent = folder_for(&mut change.tx, caller, new.parent_id).await?;
+    room_inside(&mut change.tx, parent.id).await?;
     if db::child_by_key(&mut change.tx, parent.id, &key)
         .await?
         .is_some()
@@ -506,10 +580,26 @@ pub async fn rename(
             if !parent.is_folder() {
                 return Err(ApiError::invalid("You can only move into a folder"));
             }
-            if node.is_folder()
-                && db::is_self_or_ancestor(&mut change.tx, node.id, parent.id).await?
-            {
+            // Every ancestor of the new parent, up to its share root: the check is exact.
+            let above = room_inside(&mut change.tx, parent.id).await?;
+            if above.contains(&node.id) {
                 return Err(ApiError::invalid("A folder can't move into itself"));
+            }
+            if node.is_folder() {
+                // The node lands `above.len()` levels down. Only a move deeper can push what is
+                // inside it past the limit.
+                let level = above.len() as i32;
+                let now = db::ancestry(&mut change.tx, node.id, MAX_DEPTH + 1).await?;
+                let deeper = match now.last() {
+                    Some((_, None)) => level > now.len() as i32 - 1,
+                    // Not a known depth (a tree from before the limit, or damaged): check.
+                    _ => true,
+                };
+                if deeper
+                    && db::subtree_deeper_than(&mut change.tx, node.id, MAX_DEPTH - level).await?
+                {
+                    return Err(too_deep());
+                }
             }
             Some(parent)
         }

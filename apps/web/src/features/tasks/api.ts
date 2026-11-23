@@ -2,13 +2,11 @@ import { api } from "@/lib/api";
 import { isApiError } from "@/lib/http/errors";
 import type {
   ActivityItem,
-  AgentSettings,
   Approval,
   ApprovalDecision,
   Comment,
   CreateProjectInput,
   CreateTaskInput,
-  ModelProvider,
   Project,
   Run,
   StartRunInput,
@@ -67,8 +65,6 @@ export const tasksApi = {
   updateProject: (projectId: string, input: UpdateProjectInput) =>
     api.request<Project>("PATCH", `/v1/projects/${encodeURIComponent(projectId)}`, input),
 
-  agentSettings: (workspaceId: string) => api.request<AgentSettings>("GET", `${ws(workspaceId)}/agent-settings`),
-  modelProviders: (workspaceId: string) => api.request<ModelProvider[]>("GET", `${ws(workspaceId)}/model-providers`),
   getRun: (runId: string) => api.request<Run>("GET", `/v1/runs/${encodeURIComponent(runId)}`),
   stopRun: (runId: string) => api.request<void>("POST", `/v1/runs/${encodeURIComponent(runId)}/stop`),
   pendingApprovals: (workspaceId: string) => api.request<Approval[]>("GET", `${ws(workspaceId)}/approvals?status=pending`),

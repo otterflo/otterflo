@@ -25,6 +25,7 @@ export { SandboxError, isSandboxError, type SandboxErrorCode } from './errors.js
 
 export { DockerEngine, dockerTarget, findDockerSocket, type DockerEngineOptions } from './docker/engine.js';
 export {
+  DEFAULT_DISK,
   DEFAULT_EGRESS_NETWORK,
   DEFAULT_LIMITS,
   DEFAULT_RUN_SUBNETS,
@@ -35,11 +36,13 @@ export {
   subnetPool,
   type DockerSandboxProviderOptions,
   type RunNetworks,
+  type SandboxDisk,
 } from './docker/provider.js';
 
 export { StorageClient, StorageError, type StorageClientOptions } from './storage/client.js';
 export {
   DEFAULT_EXCLUDE,
+  SaveBackError,
   WorkspaceError,
   copyIn,
   saveBack,
@@ -47,6 +50,7 @@ export {
   type WorkspaceLimits,
   type WorkspaceSnapshot,
 } from './workspace/sync.js';
+export { KEEP_FAILED_SANDBOX_MS, type WorkspaceOptions } from './harness/lifecycle.js';
 
 export { createHarness, HARNESS_IDS, type HarnessOptions } from './harnesses.js';
 export { APPROVAL_PRESETS, rulesForPreset, type ApprovalPreset } from './presets.js';

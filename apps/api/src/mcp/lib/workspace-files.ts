@@ -1,16 +1,7 @@
-import { StorageError } from '../../storage/lib/storage-http.js';
+import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import type { Author, StorageNode, StorageVersion } from '../../storage/lib/storage.types.js';
-import {
-  decodeText,
-  isInside,
-  mediaTypeFor,
-  normalizePath,
-  pathSegments,
-  samePath,
-  splitPath,
-  ToolError,
-} from './paths.js';
+import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
 
 /** Files larger than this are described, not returned. */
 export const MAX_READ_BYTES = 1024 * 1024;
@@ -63,6 +54,11 @@ function explain(error: unknown, path: string): never {
   throw error;
 }
 
+const tooLarge = (size: number | null) =>
+  size === null
+    ? `Too large to show (over the limit of ${MAX_READ_BYTES} bytes).`
+    : `Too large to show (${size} bytes; the limit is ${MAX_READ_BYTES}).`;
+
 /**
  * The six MCP tools, on top of the storage service's public API, as one person (and agent)
  * with one access token. Results are plain objects; the MCP server sends them as JSON text.
@@ -70,44 +66,53 @@ function explain(error: unknown, path: string): never {
 export class WorkspaceFiles {
   constructor(private readonly storage: StorageSession) {}
 
+  /** Up to MAX_ENTRIES nodes `depth` levels below a folder, from the storage service's listing. */
   async listFiles(input: { path?: string; depth?: number }) {
     const path = normalizePath(input.path);
     const depth = Math.min(Math.max(input.depth ?? 2, 1), 5);
-    const { nodes } = await this.storage.tree().catch((error) => explain(error, path));
-
-    let base = '/';
+    let base: StorageNode | null = null;
     if (path !== '/') {
-      const node = nodes.find((n) => samePath(n.path, path));
-      if (!node) throw new ToolError(`Nothing at ${path}. Use list_files with path "/" to see the team folders.`);
-      if (node.kind === 'file') return { path: node.path, entries: [entry(node)], truncated: false };
-      base = node.path;
+      base = await this.storage.resolve(path).catch((error) => explain(error, path));
+      if (!base) throw new ToolError(`Nothing at ${path}. Use list_files with path "/" to see the team folders.`);
+      if (base.kind === 'file') return { path: base.path, entries: [entry(base)], truncated: false };
     }
-    const baseDepth = depthOf(base);
-    const inside = nodes
-      .filter((n) => isInside(n.path, base) && depthOf(n.path) - baseDepth <= depth)
-      .sort(byPath);
-    return {
-      path: base,
-      depth,
-      entries: inside.slice(0, MAX_ENTRIES).map(entry),
-      truncated: inside.length > MAX_ENTRIES,
-    };
+    const listing = await this.storage
+      .list({ ...(base ? { under: base.id } : {}), depth, limit: MAX_ENTRIES })
+      .catch((error) => explain(error, path));
+    // The service lists the shallowest first, so a cut keeps the top levels; shown as a tree reads.
+    return { path: base?.path ?? '/', depth, entries: listing.nodes.map(entry).sort(byPath), truncated: listing.truncated };
   }
 
   async readFile(input: { path: string; version?: number }) {
     const path = normalizePath(input.path);
     const node = await this.file(path);
-    if (input.version === undefined && (node.size ?? 0) > MAX_READ_BYTES) {
-      return { meta: this.meta(node, node.version ?? null, node.size ?? null, node.mediaType ?? null), text: null, note: `Too large to show (${node.size} bytes; the limit is ${MAX_READ_BYTES}).` };
+    // Read a version by its number, so the content is the one whose size is checked here.
+    const wanted = await this.versionOf(node, input.version);
+    if (wanted.size !== null && wanted.size > MAX_READ_BYTES) {
+      return { meta: this.meta(node, wanted.version, wanted.size, wanted.mediaType), text: null, note: tooLarge(wanted.size) };
     }
-    const content = await this.storage.readContent(node.id, input.version).catch((error) => explain(error, path));
-    const meta = this.meta(node, content.version ?? input.version ?? node.version ?? null, content.bytes.length, content.mediaType);
-    if (content.bytes.length > MAX_READ_BYTES) {
-      return { meta, text: null, note: `Too large to show (${content.bytes.length} bytes; the limit is ${MAX_READ_BYTES}).` };
+    // Never holds more than the limit, even when the content is larger than its size said.
+    const content = await this.storage
+      .readContent(node.id, wanted.version ?? undefined, { maxBytes: MAX_READ_BYTES })
+      .catch((error) => (error instanceof FileTooLargeError ? null : explain(error, path)));
+    if (!content) {
+      return { meta: this.meta(node, wanted.version, wanted.size, wanted.mediaType), text: null, note: tooLarge(wanted.size) };
     }
+    const meta = this.meta(node, content.version ?? wanted.version, content.bytes.length, content.mediaType);
     const text = decodeText(content.bytes);
     if (text === null) return { meta, text: null, note: 'Binary file: only its details are shown.' };
     return { meta, text, note: null };
+  }
+
+  /** The version read_file reads, with its size: the latest, or `version` from the file's history. */
+  private async versionOf(node: StorageNode, version: number | undefined) {
+    if (version === undefined || version === node.version) {
+      return { version: node.version ?? null, size: node.size ?? null, mediaType: node.mediaType ?? null };
+    }
+    const versions = await this.storage.versions(node.id).catch((error) => explain(error, node.path));
+    const found = versions.find((v) => v.version === version);
+    if (!found) throw new ToolError(`${node.path} has no version ${version}. Use list_versions to see its versions.`);
+    return { version: found.version, size: found.size, mediaType: found.mediaType ?? null };
   }
 
   /** Creates the file (and any missing folders) or saves a new version of it. */
@@ -152,12 +157,12 @@ export class WorkspaceFiles {
     }
   }
 
+  /** Up to MAX_MATCHES files and folders whose name contains the query, found by the storage service. */
   async searchFiles(input: { query: string }) {
-    const query = input.query.trim().toLowerCase();
+    const query = input.query.trim();
     if (!query) throw new ToolError('Search for part of a file or folder name.');
-    const { nodes } = await this.storage.tree().catch((error) => explain(error, '/'));
-    const matches = nodes.filter((n) => n.name.toLowerCase().includes(query)).sort(byPath);
-    return { query: input.query, matches: matches.slice(0, MAX_MATCHES).map(entry), truncated: matches.length > MAX_MATCHES };
+    const listing = await this.storage.list({ match: query, limit: MAX_MATCHES }).catch((error) => explain(error, '/'));
+    return { query: input.query, matches: listing.nodes.map(entry).sort(byPath), truncated: listing.truncated };
   }
 
   async listVersions(input: { path: string }) {

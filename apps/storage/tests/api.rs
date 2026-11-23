@@ -101,7 +101,10 @@ async fn internal_workspaces_and_roots() {
         .internal(Method::GET, &usage_uri, Value::Null)
         .await
         .json();
-    assert_eq!(usage, json!({ "bytes": 100_005, "files": 2 }));
+    assert_eq!(
+        usage,
+        json!({ "bytes": 100_005, "files": 2, "uploadingBytes": 0 })
+    );
 
     let archived = app
         .internal(Method::DELETE, &format!("{roots}/{general}"), Value::Null)
@@ -115,7 +118,10 @@ async fn internal_workspaces_and_roots() {
         .internal(Method::GET, &usage_uri, Value::Null)
         .await
         .json();
-    assert_eq!(usage, json!({ "bytes": 0, "files": 0 }));
+    assert_eq!(
+        usage,
+        json!({ "bytes": 0, "files": 0, "uploadingBytes": 0 })
+    );
     let listed = app.internal(Method::GET, &roots, Value::Null).await.json();
     assert_eq!(listed["roots"].as_array().unwrap().len(), 1);
 

@@ -11,6 +11,11 @@ export const RUN_EVENTS_STREAM = 'otterflo:run-events';
 /** Redis pub/sub between worker instances: control messages for runs another instance is working on. */
 export const WORKER_CONTROL_CHANNEL = 'otterflo:agents:control';
 /**
+ * `<prefix><worker>`: a Redis key each worker renews with its heartbeat, for 90 seconds. Another
+ * worker takes a run whose heartbeat looks stale only when its worker's key is gone.
+ */
+export const WORKER_ALIVE_PREFIX = 'otterflo:agents:alive:';
+/**
  * Redis hash of what the workers can run: `<harness id>|<worker>` → until when (ms since the
  * epoch). The API turns a coding agent on while one is current. Workers refresh it every 30 seconds.
  */
@@ -58,7 +63,12 @@ export interface RunContext {
   run: RunInfo;
   instruction: string;
   history: Array<{ role: 'user' | 'assistant'; content: string; name: string }>;
-  model: { provider: string; id: string; apiKey: string | null; baseUrl: string | null };
+  /**
+   * `providerId`: the workspace's model provider that serves the run's model, or null when it has
+   * none (only then may the worker's development key serve it). `keyUnreadable`: that provider
+   * has a key the API can't decrypt; `apiKey` is null and the run fails.
+   */
+  model: { provider: string; id: string; apiKey: string | null; baseUrl: string | null; providerId?: string | null; keyUnreadable?: boolean };
   mcp: { url: string; token: string; expiresAt: string };
   rules: Record<string, Rule>;
   budget: Budget;

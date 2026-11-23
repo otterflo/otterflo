@@ -1,10 +1,13 @@
 import { hostname } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
 import type { Redis } from 'ioredis';
 import pg from 'pg';
+import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
@@ -15,15 +18,19 @@ import {
   cleanDelta,
   cleanError,
   cleanMessageText,
+  cleanPerson,
   cleanStepFinished,
   cleanStepStarted,
   cleanSummary,
   cleanUsage,
 } from '../lib/run-event-data.js';
 import {
+  entryFields,
+  FINAL_EVENT_TYPES,
   parseRunEventEntry,
   RUN_EVENTS_GROUP,
   RUN_EVENTS_STREAM,
+  type RunEventEntry,
   type RunEventType,
   type StoredRunEvent,
   type StreamEntry,
@@ -41,7 +48,24 @@ const BATCH = 100;
 const BLOCK_MS = 2_000;
 /** A run no worker has picked up after this long fails, with a message saying so. */
 export const QUEUE_TIMEOUT_MINUTES = 10;
+/** A stopped run the worker never ended (no event for this long) is ended by the API. */
+export const STOP_GRACE_MINUTES = 10;
+/** An MCP card still pending this long past `expires_at` lost the instance that held its call. */
+const MCP_CARD_GRACE_SECONDS = 60;
+/** A decision on a worker's card the run hasn't moved past after this long is sent again. */
+const RESUME_GRACE_SECONDS = 60;
+/** The same decision is sent again at most this often. */
+const RESUME_AGAIN_MS = 5 * 60_000;
 const SWEEP_EVERY_MS = 30_000;
+/** The leader's queries fail after this long instead of holding the lock (a partition, a stuck lock). */
+const STATEMENT_TIMEOUT_MS = 30_000;
+const QUERY_TIMEOUT_MS = 45_000;
+/** An entry that keeps failing for a reason that isn't the database being away is set aside after this many deliveries. */
+const MAX_DELIVERIES = 10;
+/** Run-ended hooks run next to the event loop, a few at a time. */
+const HOOK_CONCURRENCY = 4;
+/** How long shutdown waits for hooks that are running. */
+const HOOK_SHUTDOWN_MS = 5_000;
 
 /** `now()` in a column update. */
 const NOW = Symbol('now');
@@ -65,6 +89,59 @@ function compareIds(a: string, b: string): number {
   return aMs - bMs || aSeq - bSeq;
 }
 
+const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** A Postgres error's SQLSTATE, when it has one. */
+function sqlState(error: unknown): string | null {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+}
+
+/**
+ * Postgres refused what the entry holds: NUL (22021), half an emoji (22P05, 22P02), other bad
+ * data (class 22) or a value too large (class 54). Storing it again can't work.
+ */
+export function isPoisonError(error: unknown): boolean {
+  const code = sqlState(error);
+  return !!code && (code.startsWith('22') || code.startsWith('54'));
+}
+
+/** The database or the network is away for a moment: the entry waits and is tried again. */
+export function isTransientError(error: unknown): boolean {
+  const code = sqlState(error);
+  if (code) return ['08', '40', '53', '55', '57'].some((prefix) => code.startsWith(prefix));
+  const errno = (error as { code?: unknown } | null)?.code;
+  if (typeof errno === 'string' && /^E[A-Z]+$/.test(errno)) return true;
+  return /connection|terminated|timeout|not queryable/i.test(describe(error));
+}
+
+/** Ends a connection, without waiting for good on one a partition left hanging. */
+async function closeClient(client: pg.Client): Promise<void> {
+  const timer = new AbortController();
+  const ended = client.end().then(
+    () => true,
+    () => true,
+  );
+  const timedOut = sleep(5_000, false, { signal: timer.signal }).catch(() => true);
+  const done = await Promise.race([ended, timedOut]);
+  timer.abort();
+  if (!done) (client as unknown as { connection?: { stream?: { destroy(): void } } }).connection?.stream?.destroy();
+}
+
+/** Data that ends a run whose own last event could not be stored. */
+function placeholderData(event: RunEventEntry): Record<string, unknown> {
+  if (event.type === 'run.failed') {
+    return { error: 'The run failed, and its last event could not be stored.', usage: cleanUsage(event.data.usage) };
+  }
+  return {
+    status: event.data.status === 'stopped' ? 'stopped' : 'finished',
+    summary: 'The run ended, and its last event could not be stored.',
+    usage: cleanUsage(event.data.usage),
+    changedFiles: [],
+    conflicts: [],
+  };
+}
+
 /**
  * Reads the worker's events from `otterflo:run-events` (consumer group `api`), numbers and
  * stores them, applies them (run status, approvals, the chat's assistant messages), tells every
@@ -73,7 +150,11 @@ function compareIds(a: string, b: string): number {
  * Several API instances can run: only the one holding a Postgres advisory lock reads, and it
  * writes on the connection that holds the lock, so a run's events are stored in stream order
  * even across a takeover. Delivery is at least once; each entry's stream id is stored, so a
- * redelivered entry is a no-op. An entry is acknowledged only after it is stored.
+ * redelivered entry is a no-op. An entry is acknowledged once it is stored, or set aside in
+ * `run_event_failures` when it can't be (one bad entry never holds up the others).
+ *
+ * The run-ended listeners run beside the loop, a few at a time, so a slow one holds up no
+ * events. One that fails is called again later, until it succeeds (`ended_hook_next_at`).
  */
 @Injectable()
 export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -83,12 +164,19 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   private client: pg.Client | null = null;
   private running = false;
   private loop: Promise<void> | null = null;
+  private lastSweep = 0;
+  /** Hooks waiting for a place, and the runs whose hooks are running, by run id. */
+  private readonly hookQueue = new Map<string, RunEndedEvent>();
+  private readonly hooksRunning = new Map<string, Promise<void>>();
+  /** Decisions this instance sent again, and when: approval id → ms. */
+  private readonly resent = new Map<string, number>();
 
   constructor(
     private readonly redisService: RedisService,
     private readonly hub: RunEventsHub,
     private readonly hooks: RunHooks,
     private readonly streams: RunStreamsService,
+    @InjectDataSource() private readonly dataSource: DataSource,
     @InjectEnv() private readonly env: Env,
   ) {}
 
@@ -104,19 +192,39 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     this.running = false;
     this.redis?.disconnect();
     // Closing the connection releases the lock, so another instance takes over at once.
-    await this.client?.end().catch(() => undefined);
+    if (this.client) await closeClient(this.client);
     await this.loop;
+    this.hookQueue.clear();
+    // Hooks still running finish (or are called again by the next leader: they never got their mark).
+    await Promise.race([Promise.allSettled([...this.hooksRunning.values()]), sleep(HOOK_SHUTDOWN_MS)]);
+  }
+
+  /** Sweeps at the next turn of the loop instead of waiting for the next 30 seconds (tests). */
+  sweepSoon(): void {
+    this.lastSweep = 0;
   }
 
   private async run(): Promise<void> {
     while (this.running) {
-      const client = new pg.Client({ connectionString: this.env.DATABASE_URL, application_name: 'otterflo-api-run-events' });
+      const client = new pg.Client({
+        connectionString: this.env.DATABASE_URL,
+        application_name: 'otterflo-api-run-events',
+        connectionTimeoutMillis: 10_000,
+        // A partition must not hold the lock for hours: statements give up, the socket is kept
+        // alive, and the server drops a session it no longer hears from (and with it the lock).
+        statement_timeout: STATEMENT_TIMEOUT_MS,
+        query_timeout: QUERY_TIMEOUT_MS,
+        idle_in_transaction_session_timeout: 60_000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10_000,
+        options: '-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3',
+      });
       client.on('error', () => undefined);
       try {
         await client.connect();
         const { rows } = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock($1) AS "locked"', [LEADER_LOCK]);
         if (!rows[0]?.locked) {
-          await client.end().catch(() => undefined);
+          await closeClient(client);
           await sleep(LEADER_RETRY_MS);
           continue;
         }
@@ -125,11 +233,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         await this.lead(client);
       } catch (error) {
         if (!this.running) break;
-        this.logger.warn(`Run events: ${error instanceof Error ? error.message : String(error)}; retrying`);
+        this.logger.warn(`Run events: ${describe(error)}; retrying`);
         await sleep(2_000);
       } finally {
         this.client = null;
-        await client.end().catch(() => undefined);
+        await closeClient(client);
       }
     }
   }
@@ -137,12 +245,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   /** The loop of the instance that holds the lock. */
   private async lead(client: pg.Client): Promise<void> {
     await this.ensureGroup();
-    await this.refireHooks(client);
-    let lastSweep = 0;
+    this.lastSweep = 0;
     while (this.running) {
-      if (Date.now() - lastSweep > SWEEP_EVERY_MS) {
-        lastSweep = Date.now();
-        await this.sweepQueued(client);
+      if (Date.now() - this.lastSweep > SWEEP_EVERY_MS) {
+        this.lastSweep = Date.now();
+        await this.sweep(client);
       }
       const reply = (await this.redis!.xreadgroup(
         'GROUP',
@@ -192,21 +299,66 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
 
   private async handle(client: pg.Client, entry: StreamEntry): Promise<void> {
     const [streamId, fields] = entry;
+    let stored: Stored = {};
     // Entries trimmed from the stream come back from XAUTOCLAIM without fields.
-    const stored = Array.isArray(fields) ? await this.store(client, streamId, fields) : {};
+    if (Array.isArray(fields)) {
+      const parsed = parseRunEventEntry(fields);
+      if ('skip' in parsed) {
+        this.logger.warn(`Skipping run event ${streamId}: ${parsed.skip}`);
+      } else {
+        try {
+          stored = await this.store(client, streamId, parsed.event);
+        } catch (error) {
+          // The database is away: the entry stays pending, and the leader starts over.
+          if (isTransientError(error)) throw error;
+          // Anything else is tried a few times (a bug fixed by a restart), then set aside.
+          if (!isPoisonError(error) && (await this.deliveries(streamId)) < MAX_DELIVERIES) throw error;
+          stored = await this.setAside(client, streamId, fields, parsed.event, error);
+        }
+      }
+    }
     await this.redis!.xack(RUN_EVENTS_STREAM, RUN_EVENTS_GROUP, streamId);
-    if (stored.event) await this.hub.publish(stored.event);
-    if (stored.ended) await this.fireEnded(client, stored.ended);
+    if (stored.event) await this.hub.publish(stored.event).catch((error: unknown) => this.logger.warn(`Run events: ${describe(error)}`));
+    if (stored.ended) this.queueHook(stored.ended);
+  }
+
+  /** How many times the stream delivered an entry (its XPENDING delivery count). */
+  private async deliveries(streamId: string): Promise<number> {
+    const rows = (await this.redis!.xpending(RUN_EVENTS_STREAM, RUN_EVENTS_GROUP, streamId, streamId, 1)) as Array<[string, string, number, number]>;
+    return Number(rows[0]?.[3] ?? 0);
+  }
+
+  /**
+   * Keeps an entry that can't be stored in `run_event_failures`, so the stream moves on. A run's
+   * last event is replaced by one that ends the run without what could not be stored.
+   */
+  private async setAside(client: pg.Client, streamId: string, fields: string[], event: RunEventEntry, error: unknown): Promise<Stored> {
+    const raw = entryFields(fields);
+    this.logger.error(`Run event ${streamId} (${event.type}, run ${event.runId}) could not be stored, so it was set aside: ${describe(error)}`);
+    try {
+      await client.query(
+        `INSERT INTO "run_event_failures" ("stream_id", "run_id", "type", "data", "error") VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT ("stream_id") DO NOTHING`,
+        [streamId, event.runId, event.type, clipText(raw.data ?? '', 64 * 1024), clipText(describe(error), 2000)],
+      );
+    } catch (failure) {
+      if (isTransientError(failure)) throw failure;
+      this.logger.error(`Run event ${streamId} could not be set aside either: ${describe(failure)}`);
+    }
+    if (!FINAL_EVENT_TYPES.includes(event.type)) return {};
+    try {
+      return await this.store(client, streamId, { ...event, data: placeholderData(event) });
+    } catch (failure) {
+      if (isTransientError(failure)) throw failure;
+      this.logger.error(`Run ${event.runId} could not be ended after its last event was set aside: ${describe(failure)}`);
+      return {};
+    }
   }
 
   /** Stores one entry and applies it, in one transaction on the lock's connection. */
-  private async store(client: pg.Client, streamId: string, fields: string[]): Promise<Stored> {
-    const parsed = parseRunEventEntry(fields);
-    if ('skip' in parsed) {
-      this.logger.warn(`Skipping run event ${streamId}: ${parsed.skip}`);
-      return {};
-    }
-    const { runId, type, data } = parsed.event;
+  private async store(client: pg.Client, streamId: string, event: RunEventEntry): Promise<Stored> {
+    const { runId, type } = event;
+    const data = safeJson(event.data);
     await client.query('BEGIN');
     try {
       const seen = await client.query('SELECT 1 FROM "run_events" WHERE "stream_id" = $1', [streamId]);
@@ -239,7 +391,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return {};
       }
       const updated = await this.updateRun(client, run.id, applied.changes ?? {});
-      const eventData = typeof applied.data === 'function' ? applied.data(updated) : applied.data;
+      const eventData = safeJson(typeof applied.data === 'function' ? applied.data(updated) : applied.data);
       await client.query(`INSERT INTO "run_events" ("run_id", "seq", "type", "data", "stream_id") VALUES ($1, $2, $3, $4, $5)`, [
         run.id,
         updated.lastSeq,
@@ -248,8 +400,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         streamId,
       ]);
       await client.query('COMMIT');
-      const event: StoredRunEvent = { runId: run.id, seq: updated.lastSeq, type, data: eventData };
-      return { event, ended: applied.ended ? this.endedEvent(updated, person) : undefined };
+      const stored: StoredRunEvent = { runId: run.id, seq: updated.lastSeq, type, data: eventData };
+      return { event: stored, ended: applied.ended ? this.endedEvent(updated, person) : undefined };
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -320,28 +472,31 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return { changes, data: { approval: toApprovalDto(rowToApproval(row), run, person.name) } };
       }
       case 'approval.resolved': {
+        const approvalId = isUuid(data.approvalId) ? data.approvalId : null;
         // Nobody answered a tool call the MCP server held: the card goes, if it is still open.
         const expired = data.status === 'expired';
-        if (expired && isUuid(data.approvalId)) {
+        if (expired && approvalId) {
           await client.query(
             `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now() WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending'`,
-            [data.approvalId, run.id],
+            [approvalId, run.id],
           );
         }
         const open = await client.query(`SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' LIMIT 1`, [run.id]);
         const changes: Record<string, ColumnValue> = run.status === 'waiting_approval' && !open.rowCount ? { status: 'running' } : {};
-        const status = expired ? 'expired' : data.decision === 'deny' ? 'denied' : 'allowed';
-        return { changes, data: { approvalId: data.approvalId, status, decision: expired ? null : data.decision, by: expired ? null : data.by } };
+        const decision = data.decision === 'allow_once' || data.decision === 'always_allow' || data.decision === 'deny' ? data.decision : null;
+        const status = expired ? 'expired' : decision === 'deny' ? 'denied' : 'allowed';
+        return { changes, data: { approvalId, status, decision: expired ? null : decision, by: expired ? null : cleanPerson(data.by) } };
       }
       case 'run.stopped': {
         await this.cancelApprovals(client, run.id);
-        const by = (data.by && typeof data.by === 'object' ? data.by : null) as PersonRef | null;
+        const by = cleanPerson(data.by);
         const changes: Record<string, ColumnValue> = isActiveStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
         return { changes, data: { by } };
       }
       case 'run.finished': {
         await this.cancelApprovals(client, run.id);
-        const status: RunStatus = data.status === 'stopped' ? 'stopped' : 'finished';
+        // A run someone stopped stays stopped, even when the agent finished as the stop came.
+        const status: RunStatus = run.status === 'stopped' || data.status === 'stopped' ? 'stopped' : 'finished';
         const summary = cleanSummary(data.summary);
         const usage = cleanUsage(data.usage);
         const changedFiles = cleanChangedFiles(data.changedFiles);
@@ -355,12 +510,15 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'run.failed': {
         await this.cancelApprovals(client, run.id);
         const error = cleanError(data.error);
-        const changes: Record<string, ColumnValue> = { status: 'failed', error, finished_at: NOW };
-        if (data.usage) changes.usage = cleanUsage(data.usage);
-        if (data.changedFiles) changes.changed_files = cleanChangedFiles(data.changedFiles);
-        if (data.conflicts) changes.conflicts = cleanChangedFiles(data.conflicts);
-        if (data.summary) changes.summary = cleanSummary(data.summary);
-        return { changes, data: { error }, ended: true };
+        // A run someone stopped stays stopped; the error is kept.
+        const changes: Record<string, ColumnValue> = { ...(run.status === 'stopped' ? {} : { status: 'failed' }), error, finished_at: NOW };
+        const stored: Record<string, unknown> = { error };
+        if (data.usage) changes.usage = stored.usage = cleanUsage(data.usage);
+        if (data.changedFiles) changes.changed_files = stored.changedFiles = cleanChangedFiles(data.changedFiles);
+        if (data.conflicts) changes.conflicts = stored.conflicts = cleanChangedFiles(data.conflicts);
+        const summary = data.summary ? cleanSummary(data.summary) : null;
+        if (summary) changes.summary = stored.summary = summary;
+        return { changes, data: stored, ended: true };
       }
     }
   }
@@ -377,7 +535,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       if (value === NOW) {
         sets.push(`"${column}" = now()`);
       } else {
-        params.push(value !== null && typeof value === 'object' ? JSON.stringify(value) : value);
+        params.push(value !== null && typeof value === 'object' ? JSON.stringify(safeJson(value)) : typeof value === 'string' ? safeText(value) : value);
         sets.push(`"${column}" = $${params.length}`);
       }
     }
@@ -399,22 +557,112 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     };
   }
 
-  private async fireEnded(client: pg.Client, event: RunEndedEvent): Promise<void> {
-    await this.hooks.ended(event);
-    await client.query(`UPDATE "runs" SET "ended_hook_at" = now() WHERE "id" = $1`, [event.runId]);
+  // --- run-ended hooks ---------------------------------------------------------------------------
+
+  /** Runs a run's hooks soon, beside the event loop. A run already waiting or running is left alone. */
+  private queueHook(event: RunEndedEvent): void {
+    if (this.hookQueue.has(event.runId) || this.hooksRunning.has(event.runId)) return;
+    this.hookQueue.set(event.runId, event);
+    this.drainHooks();
   }
 
-  /** Runs that ended while no instance could call their listeners (it stopped first). */
-  private async refireHooks(client: pg.Client): Promise<void> {
-    const { rows } = await client.query(
-      `SELECT r.*, u."name" AS "person_name", u."email" AS "person_email" FROM "runs" r JOIN "users" u ON u."id" = r."started_by"
-       WHERE r."finished_at" IS NOT NULL AND r."ended_hook_at" IS NULL AND r."finished_at" > now() - interval '1 day'
-       ORDER BY r."finished_at" LIMIT 500`,
+  private drainHooks(): void {
+    while (this.hooksRunning.size < HOOK_CONCURRENCY && this.hookQueue.size) {
+      const [runId, event] = this.hookQueue.entries().next().value as [string, RunEndedEvent];
+      this.hookQueue.delete(runId);
+      const work = this.runHook(event).finally(() => {
+        this.hooksRunning.delete(runId);
+        this.drainHooks();
+      });
+      this.hooksRunning.set(runId, work);
+    }
+  }
+
+  /** Calls the run's listeners; marks the run when they all succeed, or schedules another try. */
+  private async runHook(event: RunEndedEvent): Promise<void> {
+    try {
+      await this.hooks.ended(event);
+      await this.dataSource.query(`UPDATE "runs" SET "ended_hook_at" = now(), "ended_hook_next_at" = NULL WHERE "id" = $1`, [event.runId]);
+    } catch (error) {
+      this.logger.warn(`The run-ended hooks of run ${event.runId} failed; they will be tried again: ${describe(error)}`);
+      // 30 seconds, then twice as long each time, up to an hour.
+      await this.dataSource
+        .query(
+          `UPDATE "runs" SET "ended_hook_attempts" = "ended_hook_attempts" + 1,
+             "ended_hook_next_at" = now() + LEAST(3600, 30 * power(2, LEAST("ended_hook_attempts", 7))) * interval '1 second'
+           WHERE "id" = $1 AND "ended_hook_at" IS NULL`,
+          [event.runId],
+        )
+        .catch((failure: unknown) => this.logger.warn(`Could not schedule the hooks of run ${event.runId} again: ${describe(failure)}`));
+    }
+  }
+
+  // --- sweeps --------------------------------------------------------------------------------------
+
+  private async sweep(client: pg.Client): Promise<void> {
+    await this.sweepQueued(client);
+    await this.sweepStopped(client);
+    await this.sweepHooks(client);
+    await this.sweepMcpCards(client);
+    await this.sweepResumes(client);
+  }
+
+  /**
+   * Expires MCP cards still pending well past `expires_at`: the API instance that held their tool
+   * call stopped before it could. The run moves on, and the Inbox clears.
+   */
+  private async sweepMcpCards(client: pg.Client): Promise<void> {
+    const { rows } = await client.query<{ id: string; run_id: string }>(
+      `SELECT a."id", a."run_id" FROM "approvals" a JOIN "runs" r ON r."id" = a."run_id"
+       WHERE a."status" = 'pending' AND a."source" = 'mcp' AND a."expires_at" < now() - make_interval(secs => $1)
+         AND r."finished_at" IS NULL
+       ORDER BY a."expires_at" LIMIT 100`,
+      [MCP_CARD_GRACE_SECONDS],
     );
-    for (const row of rows as Array<Record<string, unknown>>) {
-      const run = rowToRun(row);
-      const name = String(row.person_name ?? '').trim() || String(row.person_email ?? '');
-      await this.fireEnded(client, this.endedEvent(run, { userId: run.startedBy, name }));
+    for (const row of rows) {
+      await this.streams.appendEvent(row.run_id, 'approval.resolved', { approvalId: row.id, status: 'expired', decision: null, by: null });
+    }
+  }
+
+  /**
+   * Sends a decision on a worker's card again when the run did nothing since it (its last event
+   * is still that `approval.resolved`): the resume may never have reached the worker. A resume
+   * that arrives twice does nothing the second time (the worker claims each one once).
+   */
+  private async sweepResumes(client: pg.Client): Promise<void> {
+    const { rows } = await client.query<{
+      id: string;
+      run_id: string;
+      decision: string;
+      message: string | null;
+      decided_by: string | null;
+      name: string | null;
+      email: string | null;
+    }>(
+      `SELECT a."id", a."run_id", a."decision", a."message", a."decided_by", u."name", u."email"
+       FROM "approvals" a
+       JOIN "runs" r ON r."id" = a."run_id"
+       JOIN "run_events" e ON e."run_id" = r."id" AND e."seq" = r."last_seq"
+       LEFT JOIN "users" u ON u."id" = a."decided_by"
+       WHERE a."source" = 'worker' AND a."status" IN ('allowed', 'denied')
+         AND a."decided_at" < now() - make_interval(secs => $1) AND a."decided_at" > now() - interval '1 day'
+         AND r."finished_at" IS NULL AND r."status" IN ('running', 'waiting_approval')
+         AND e."type" = 'approval.resolved' AND e."data"->>'approvalId' = a."id"::text
+       LIMIT 100`,
+      [RESUME_GRACE_SECONDS],
+    );
+    const now = Date.now();
+    for (const [id, at] of this.resent) if (now - at > RESUME_AGAIN_MS) this.resent.delete(id);
+    for (const row of rows) {
+      if (this.resent.has(row.id)) continue;
+      this.resent.set(row.id, now);
+      this.logger.warn(`Run ${row.run_id} did nothing since approval ${row.id} was answered: sending the answer again`);
+      await this.streams.resume(row.run_id, {
+        approvalId: row.id,
+        decision: row.decision,
+        message: row.message,
+        by: { userId: row.decided_by ?? '', name: String(row.name ?? '').trim() || String(row.email ?? '') },
+      });
     }
   }
 
@@ -429,6 +677,39 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       await this.streams.appendEvent(id, 'run.failed', {
         error: `No agent worker picked up this run within ${QUEUE_TIMEOUT_MINUTES} minutes. Check that the agent worker is running, then try again.`,
       });
+    }
+  }
+
+  /** Ends stopped runs the worker never ended (a lost stop), once nothing happened to them for a while. */
+  private async sweepStopped(client: pg.Client): Promise<void> {
+    const { rows } = await client.query<{ id: string; stopped_by: PersonRef | null; usage: unknown; changed_files: unknown; conflicts: unknown }>(
+      `SELECT "id", "stopped_by", "usage", "changed_files", "conflicts" FROM "runs" WHERE "status" = 'stopped' AND "finished_at" IS NULL
+       AND "updated_at" < now() - make_interval(mins => $1) LIMIT 100`,
+      [STOP_GRACE_MINUTES],
+    );
+    for (const row of rows) {
+      const name = cleanPerson(row.stopped_by)?.name;
+      await this.streams.appendEvent(row.id, 'run.finished', {
+        status: 'stopped',
+        summary: `${name ? `Stopped by ${name}.` : 'Stopped.'} The agent worker didn't confirm the stop, so the run ended here.`,
+        usage: row.usage,
+        changedFiles: row.changed_files,
+        conflicts: row.conflicts,
+      });
+    }
+  }
+
+  /** Runs whose hooks are due: never called (the instance stopped first), or due for another try. */
+  private async sweepHooks(client: pg.Client): Promise<void> {
+    const { rows } = await client.query(
+      `SELECT r.*, u."name" AS "person_name", u."email" AS "person_email" FROM "runs" r JOIN "users" u ON u."id" = r."started_by"
+       WHERE r."finished_at" IS NOT NULL AND r."ended_hook_at" IS NULL AND (r."ended_hook_next_at" IS NULL OR r."ended_hook_next_at" <= now())
+       ORDER BY COALESCE(r."ended_hook_next_at", r."finished_at") LIMIT 100`,
+    );
+    for (const row of rows as Array<Record<string, unknown>>) {
+      const run = rowToRun(row);
+      const name = String(row.person_name ?? '').trim() || String(row.person_email ?? '');
+      this.queueHook(this.endedEvent(run, { userId: run.startedBy, name }));
     }
   }
 }

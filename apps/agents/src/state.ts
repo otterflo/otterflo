@@ -128,6 +128,29 @@ export class RunStateStore {
     await this.pool.query(`UPDATE ${this.table} SET "heartbeat_at" = now() WHERE "owner" = $1 AND "status" = 'running'`, [owner]);
   }
 
+  /** Runs at work whose worker has sent no heartbeat for `staleSeconds`, with that worker. */
+  async staleRuns(staleSeconds: number): Promise<{ runId: string; owner: string | null }[]> {
+    const { rows } = await this.pool.query(
+      `SELECT "run_id", "owner" FROM ${this.table} WHERE "status" = 'running' AND "heartbeat_at" < now() - make_interval(secs => $1)`,
+      [staleSeconds],
+    );
+    return rows.map((row) => ({ runId: row.run_id as string, owner: (row.owner as string | null) ?? null }));
+  }
+
+  /**
+   * Ends a stale run, once, if it is still `owner`'s and still stale: a worker that came back,
+   * or another that took it first, keeps it. Returns it, to report it failed.
+   */
+  async claimStale(runId: string, owner: string | null, staleSeconds: number): Promise<RunState | null> {
+    const { rows } = await this.pool.query(
+      `UPDATE ${this.table} SET "status" = 'ended', "owner" = NULL, "approval" = NULL, "updated_at" = now()
+       WHERE "run_id" = $1 AND "status" = 'running' AND "owner" IS NOT DISTINCT FROM $2 AND "heartbeat_at" < now() - make_interval(secs => $3)
+       RETURNING *`,
+      [runId, owner, staleSeconds],
+    );
+    return rows[0] ? fromRow(rows[0]) : null;
+  }
+
   /**
    * Ends runs a worker was working on when it stopped: `owner`'s own (after a restart), or any
    * whose worker has sent no heartbeat for `staleSeconds`. Returns them, to report them failed.

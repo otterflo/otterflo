@@ -14,8 +14,9 @@ import { RunsService } from './runs.service.js';
 import type { StartTaskRunDto } from '../dto/task-runs.dto.js';
 
 /**
- * Starts and run-ended hooks on one task take turns on a Postgres advisory lock. This is the
- * first key of the two-key form ("ofrt"), so it never meets the run-events leader lock.
+ * Starts on one task take turns on a Postgres advisory lock, and a run-ended hook takes it to
+ * check for a newer run (never across a storage call). This is the first key of the two-key
+ * form ("ofrt"), so it never meets the run-events leader lock.
  */
 const TASK_LOCK = 0x6f66_7274;
 
@@ -122,7 +123,8 @@ export class TaskRunsService implements OnModuleInit {
     try {
       await this.runs.enqueue(run);
     } catch (error) {
-      // No agent will work on it: the task goes back to its status and assignee from before.
+      // No agent will work on it: the task goes back to its status and assignee from before. A
+      // person who moved it meanwhile keeps the status; the assignee still goes back.
       await this.tasks
         .setStatusAs({
           workspaceId: target.workspaceId,
@@ -133,6 +135,7 @@ export class TaskRunsService implements OnModuleInit {
           onlyFrom: ['in_progress'],
           assignee: task.assignee ? `${task.assignee.type}:${task.assignee.id}` : null,
           assigneeIf: `agent:${agent.id}`,
+          guard: async () => !(await this.newerRun(target.workspaceId, task.id, run.id)),
         })
         .catch((revertError: unknown) =>
           this.logger.error(`Run ${run.id} could not be queued, and ${task.id} could not go back to ${task.status}: ${String(revertError)}`),
@@ -145,9 +148,11 @@ export class TaskRunsService implements OnModuleInit {
   /**
    * When a run ends, its task goes back to the person who started it (unless someone assigned it
    * elsewhere meanwhile), so it shows in their My tasks. A finished run also moves the task to In
-   * review, as the agent for the person; failed and stopped runs leave its status where it is.
-   * The hook fires at least once, so this is safe to repeat: the task moves only while it is still
-   * In progress and assigned to the agent, and only for the task's latest run.
+   * review, as the agent for the person, if it is still In progress; failed and stopped runs
+   * leave its status where it is, and so does a person who moved it meanwhile. The hook fires at
+   * least once, so this is safe to repeat. A newer run on the task has the say: that is checked
+   * before each save, and the save is made on the version read, so a start that moves the task
+   * in between is read and checked again. Storage being down throws, so the hook is tried again.
    */
   private async ended(event: RunEndedEvent): Promise<void> {
     if (event.kind !== 'task' || !event.taskId) return;
@@ -156,31 +161,39 @@ export class TaskRunsService implements OnModuleInit {
     const taskId = event.taskId;
     const run = await this.runRows.findOneBy({ id: event.runId });
     if (!run) return;
-    await this.dataSource.transaction(async (tx) => {
-      await lockTask(tx, event.workspaceId, taskId);
-      // A newer run on the task has the say over its status now.
+    try {
+      await this.tasks.setStatusAs({
+        workspaceId: event.workspaceId,
+        taskId,
+        userId: event.startedBy.userId,
+        ...(finished ? { status: 'in_review' as const, onlyFrom: ['in_progress' as const] } : {}),
+        agent: { id: run.agent.id, name: run.agent.name },
+        assignee: `user:${event.startedBy.userId}`,
+        assigneeIf: `agent:${run.agent.id}`,
+        guard: async () => !(await this.newerRun(event.workspaceId, taskId, event.runId)),
+      });
+    } catch (error) {
+      // The person left, lost access to the team, or the file is gone or broken: another try
+      // won't help. Storage being down will pass.
+      if (!(error instanceof AppError) || error.code === 'storage_unavailable') throw error;
+      const what = finished ? 'move to In review' : `go back to ${event.startedBy.name}`;
+      this.logger.warn(`Run ${event.runId} ${event.status}, but ${taskId} could not ${what}: ${error.message}`);
+    }
+  }
+
+  /**
+   * Whether a run newer than `runId` was started on the task: it has the say over the task then.
+   * Takes the task's lock, so a start creating a run right now is waited for.
+   */
+  private newerRun(workspaceId: string, taskId: string, runId: string): Promise<boolean> {
+    return this.dataSource.transaction(async (tx) => {
+      await lockTask(tx, workspaceId, taskId);
       const newer: unknown[] = await tx.query(
         `SELECT 1 FROM runs WHERE workspace_id = $1 AND task_id = $2 AND id <> $3
            AND created_at > (SELECT created_at FROM runs WHERE id = $3) LIMIT 1`,
-        [event.workspaceId, taskId, event.runId],
+        [workspaceId, taskId, runId],
       );
-      if (newer.length) return;
-      try {
-        await this.tasks.setStatusAs({
-          workspaceId: event.workspaceId,
-          taskId,
-          userId: event.startedBy.userId,
-          ...(finished ? { status: 'in_review' as const, onlyFrom: ['in_progress' as const] } : {}),
-          agent: { id: run.agent.id, name: run.agent.name },
-          assignee: `user:${event.startedBy.userId}`,
-          assigneeIf: `agent:${run.agent.id}`,
-        });
-      } catch (error) {
-        // The person left, lost access to the team, or the file is gone or broken.
-        if (!(error instanceof AppError)) throw error;
-        const what = finished ? 'move to In review' : `go back to ${event.startedBy.name}`;
-        this.logger.warn(`Run ${event.runId} ${event.status}, but ${taskId} could not ${what}: ${error.message}`);
-      }
+      return newer.length > 0;
     });
   }
 }

@@ -3,12 +3,15 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Length,
   Matches,
+  Max,
   MaxLength,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
@@ -70,6 +73,29 @@ export class CreateMessageDto {
   @ValidateNested()
   @Type(() => MessageAgentDto)
   agent?: MessageAgentDto;
+}
+
+/** `GET /v1/chats/:chatId/messages`: without either, every message, oldest first. */
+export class ListMessagesQueryDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'A message id: only the messages before it. Page back with the id of the oldest message you have.',
+  })
+  @IsOptional()
+  @IsUUID()
+  before?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 200,
+    description: 'At most this many messages: the newest ones (before `before`), still oldest first. Default 50 with `before`.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
 }
 
 export class ChatActiveRunDto {

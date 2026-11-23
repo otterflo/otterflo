@@ -26,6 +26,11 @@ export interface ChatPanelProps {
 export interface ShellSlots {
   /** The chat column in the files workbench: chats, runs and approval cards. */
   chatPanel: ComponentType<ChatPanelProps>;
+  /**
+   * Dialogs and keys a feature keeps on every signed-in screen, such as the task composer and its
+   * C key. The app frame renders each once, inside the workspace's providers.
+   */
+  overlays: readonly ComponentType[];
 }
 
 export const ShellSlotsContext = createContext<ShellSlots | null>(null);

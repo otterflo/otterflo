@@ -77,4 +77,28 @@ describe('chats and messages (e2e)', () => {
     const message = await t.browser().post(`/v1/chats/${chat.id}/messages`).set({ Authorization: `Bearer ${key}` }).send({ content: 'Report ready' }).expect(201);
     expect(message.body.author).toEqual({ userId: owner.userId, agent: { id: 'api-key', name: 'Nightly script' }, name: 'Priya Shah' });
   });
+
+  it('pages back through messages with before and limit, and still lists every message without them', async () => {
+    const owner = await t.signUp('Priya Shah');
+    const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Paged');
+    const chat = (await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body;
+    const path = `/v1/chats/${chat.id}/messages`;
+    for (const content of ['one', 'two', 'three', 'four', 'five']) await owner.agent.post(path).send({ content }).expect(201);
+    const contents = (body: Array<{ content: string }>) => body.map((message) => message.content);
+
+    const all = (await owner.agent.get(path).expect(200)).body;
+    expect(contents(all)).toEqual(['one', 'two', 'three', 'four', 'five']);
+    const newest = (await owner.agent.get(`${path}?limit=2`).expect(200)).body;
+    expect(contents(newest)).toEqual(['four', 'five']);
+    const before = (await owner.agent.get(`${path}?limit=2&before=${newest[0].id}`).expect(200)).body;
+    expect(contents(before)).toEqual(['two', 'three']);
+    expect(contents((await owner.agent.get(`${path}?before=${before[0].id}`).expect(200)).body)).toEqual(['one']);
+
+    await owner.agent.get(`${path}?limit=0`).expect(400);
+    await owner.agent.get(`${path}?limit=201`).expect(400);
+    await owner.agent.get(`${path}?before=nope`).expect(400);
+    const other = (await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body;
+    const elsewhere = (await owner.agent.post(`/v1/chats/${other.id}/messages`).send({ content: 'elsewhere' }).expect(201)).body;
+    expect((await owner.agent.get(`${path}?before=${elsewhere.id}`).expect(400)).body.error.message).toBe('before must be the id of a message in this chat.');
+  });
 });

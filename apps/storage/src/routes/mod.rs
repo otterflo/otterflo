@@ -12,6 +12,7 @@ use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts};
 use axum::http::{HeaderValue, Request, StatusCode};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
+use otterflo_chunk::MIN_CHUNK_SIZE;
 use serde_json::{Value, json};
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
@@ -22,8 +23,16 @@ use crate::error::{ApiError, ApiResult};
 /// JSON bodies that list chunks (`/v1/uploads`, `/v1/commit`) may be this large.
 pub const MAX_JSON_BODY: usize = 32 * 1024 * 1024;
 
-/// Most chunks one request may list: a file of about 100 GB at the 1 MiB average.
-pub const MAX_CHUNKS_PER_REQUEST: usize = 100_000;
+/// Largest file (one version): 16 GiB.
+pub const MAX_FILE_SIZE: u64 = 16 * 1024 * 1024 * 1024;
+
+/// Most chunks one request may list: a file of [`MAX_FILE_SIZE`] cut at the chunker's smallest
+/// chunk size, plus a shorter last one (65,537).
+pub const MAX_CHUNKS_PER_REQUEST: usize = (MAX_FILE_SIZE / MIN_CHUNK_SIZE as u64) as usize + 1;
+
+pub(crate) fn file_too_large() -> ApiError {
+    ApiError::too_large("A file is at most 16 GiB")
+}
 
 /// `axum::Json` with errors in the API's format.
 #[derive(FromRequest)]

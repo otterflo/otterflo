@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { errorMessage } from '../errors.js';
-import { runInSandbox, StoppedError } from '../harness/lifecycle.js';
+import { runInSandbox, StoppedError, type WorkspaceOptions } from '../harness/lifecycle.js';
 import type {
   Harness,
   HarnessCallbacks,
@@ -11,7 +11,6 @@ import type {
   SandboxNetwork,
   SandboxProvider,
 } from '../types.js';
-import type { WorkspaceLimits } from '../workspace/sync.js';
 import { OpencodeClient } from './client.js';
 import { CONFIG_PATH, INSTRUCTIONS_PATH, buildConfig, buildInstructions, opencodeModel } from './config.js';
 import { planPermissions, type PermissionPlan } from './permissions.js';
@@ -34,13 +33,9 @@ export interface OpencodeHarnessOptions {
   startTimeoutMs?: number;
   /** How long to wait for OpenCode to confirm a stop. Default 15 seconds. */
   stopTimeoutMs?: number;
-  workspace?: {
-    /** Names never saved back. Default: `.git`, `node_modules` and similar. */
-    exclude?: string[];
-    /** Delete files in storage that the agent deleted. Default false. */
-    applyDeletes?: boolean;
-    limits?: WorkspaceLimits;
-  };
+  workspace?: WorkspaceOptions;
+  /** How long to keep a sandbox whose changed files could not be saved. Default one hour. */
+  keepFailedMs?: number;
   fetch?: typeof fetch;
   log?: (message: string, details?: Record<string, unknown>) => void;
 }
@@ -84,6 +79,7 @@ export class OpencodeHarness implements Harness {
         ...(this.#o.network ? { network: this.#o.network } : {}),
         ...(this.#o.labels ? { labels: this.#o.labels } : {}),
         ...(this.#o.workspace ? { workspace: this.#o.workspace } : {}),
+        ...(this.#o.keepFailedMs !== undefined ? { keepFailedMs: this.#o.keepFailedMs } : {}),
         ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}),
       },
       run,

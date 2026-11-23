@@ -32,6 +32,16 @@ describe('team keys, projects and tasks (e2e)', () => {
     return (await res.json()) as { node: { id: string } };
   }
 
+  async function storageCallJson(token: string, method: string, path: string, json: unknown) {
+    const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(json),
+    });
+    expect(res.status).toBeLessThan(300);
+    return (await res.json()) as { id: string };
+  }
+
   async function storageCall(token: string, method: string, path: string, json?: unknown) {
     const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}${path}`, {
       method,
@@ -330,6 +340,7 @@ describe('team keys, projects and tasks (e2e)', () => {
     });
 
     it('follows renamed folders: a project rename renames its folder and keeps its tasks', async () => {
+      const mark = t.storage.treeQueries.length;
       const renamed = await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'Summer launch', status: 'in_progress' }).expect(200);
       expect(renamed.body).toMatchObject({ id: project.id, name: 'Summer launch', status: 'in_progress', path: '/Marketing/Summer launch' });
       expect(textAt(workspaceId, '/Marketing/Summer launch/project.md')).toContain('name: Summer launch\nstatus: in_progress\n');
@@ -345,6 +356,10 @@ describe('team keys, projects and tasks (e2e)', () => {
         return paths.length && paths.every((path) => path.startsWith('/Growth/')) ? true : undefined;
       });
       expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.path).toBe('/Growth/Summer launch');
+      // Each folder event read only that folder's subtree, never the whole tree.
+      await eventually(async () => (t.storage.treeQueries.slice(mark).includes(`under=${project.nodeId}`) ? true : undefined));
+      expect(t.storage.treeQueries.slice(mark)).toEqual(expect.arrayContaining([`under=${project.nodeId}`, `under=${marketing.rootId}`]));
+      expect(t.storage.treeQueries.slice(mark)).not.toContain('');
     });
 
     it('rebuilds the index from the files on reindex (owners and admins)', async () => {
@@ -403,5 +418,102 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect((await tasks.listInReviewStartedBy(workspaceId, owner.userId)).map((task) => task.id)).toEqual(['MKT-51']);
       expect(await idsOf('?startedBy=me&status=in_review')).toEqual(['MKT-51']);
     });
+
+    // --- review fixes: the index -------------------------------------------------------------------
+
+    const generalTasks = () => nodeAt(workspaceId, '/General/tasks')!;
+    const indexService = async () => {
+      const { TaskIndexService } = await import('../src/tasks/services/task-index.service.js');
+      return t.app.get(TaskIndexService);
+    };
+
+    it('lists task files and project.md files over 512 KB with an error, without reading them', async () => {
+      const token = await storageToken(owner.agent, workspaceId);
+      const big = 'x'.repeat(600 * 1024);
+      await writeFile(token, generalTasks().id, 'GEN-90 Huge.md', `---\nid: GEN-90\ntitle: Huge\nstatus: todo\n---\n\n${big}\n`);
+      const tooLarge = "This task file is larger than 512 KB, so Otterflo doesn't read it. Make it smaller.";
+      const listed = await eventually(async () => (await tasksOf()).find((task) => task.id === 'GEN-90'));
+      expect(listed).toMatchObject({ title: 'Huge', status: null, error: tooLarge });
+      expect((await owner.agent.get('/v1/tasks/GEN-90').expect(200)).body).toMatchObject({ id: 'GEN-90', error: tooLarge, description: '' });
+      const refused = await owner.agent.patch('/v1/tasks/GEN-90').send({ status: 'done' }).expect(400);
+      expect(refused.body.error.message).toBe("/General/tasks/GEN-90 Huge.md is larger than 512 KB, so Otterflo doesn't read it. Make it smaller.");
+
+      const folder = await storageCallJson(token, 'POST', '/v1/nodes', { parentId: general.rootId, name: 'Big plans', kind: 'folder' });
+      await writeFile(token, folder.id, 'project.md', `---\nname: Big plans\n---\n${big}`);
+      const bigProject = await eventually(async () =>
+        ((await owner.agent.get(`/v1/workspaces/${workspaceId}/projects`).expect(200)).body as Array<Record<string, unknown>>).find((p) => p.name === 'Big plans'),
+      );
+      expect(bigProject.error).toBe("project.md is larger than 512 KB, so Otterflo doesn't read it. Make it smaller.");
+    });
+
+    it('keeps NUL in a task file out of the index, and indexes the file', async () => {
+      const token = await storageToken(owner.agent, workspaceId);
+      // Past the first 8 KB, so the file still reads as text.
+      await writeFile(token, generalTasks().id, 'GEN-91 Nul.md', `---\nid: GEN-91\ntitle: Has a NUL\n---\n\n${'a'.repeat(9000)}\u0000 needle-after-nul\n`);
+      const found = await eventually(async () => (await tasksOf('?q=needle-after-nul')).find((task) => task.id === 'GEN-91'));
+      expect(found).toMatchObject({ title: 'Has a NUL', error: null });
+      // Postgres can't hold NUL: the row exists because it was left out.
+      const { rows } = await t.db.query(`SELECT description LIKE '%a needle-after-nul' AS kept FROM task_index WHERE task_id = 'GEN-91'`);
+      expect(rows[0]).toEqual({ kept: true });
+    });
+
+    it('keeps the folder that holds a team\'s tasks out of project names', async () => {
+      const refused = await owner.agent.post(`/v1/workspaces/${workspaceId}/projects`).send({ teamId: general.id, name: 'Tasks' }).expect(400);
+      expect(refused.body.error.message).toBe(`"Tasks" is the folder that holds a team's tasks, so it can't be a project's name. Pick another name.`);
+      await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'tasks' }).expect(400);
+      expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.name).toBe('Summer launch');
+    });
+
+    it('ignores a change event older than the last one a row took', async () => {
+      const row = (await t.db.query(`SELECT node_id, root_id, path, version, event_seq FROM task_index WHERE task_id = 'GEN-91'`)).rows[0];
+      expect(Number(row.event_seq)).toBeGreaterThan(1);
+      const index = await indexService();
+      const stale = { seq: 1, workspaceId, nodeId: row.node_id, rootId: row.root_id, parentId: null, nodeKind: 'file' as const, version: row.version };
+      await index.applyEvent({ ...stale, kind: 'delete', path: row.path });
+      await index.applyEvent({ ...stale, kind: 'move', path: '/General/Old place/tasks/GEN-91 Nul.md' });
+      expect((await t.db.query(`SELECT path FROM task_index WHERE node_id = $1`, [row.node_id])).rows).toEqual([{ path: row.path }]);
+    });
+
+    it('goes on past a file it cannot index when it rebuilds the index', async () => {
+      const index = await indexService();
+      const indexFile = index.indexFile;
+      index.indexFile = async (storage, file, options) => {
+        if (file.path.endsWith('/GEN-91 Nul.md')) throw new Error('The storage service failed (500).');
+        return indexFile.call(index, storage, file, options);
+      };
+      try {
+        await t.db.query(`DELETE FROM task_index WHERE workspace_id = $1 AND task_id <> 'GEN-91'`, [workspaceId]);
+        const result = await index.reindex(workspaceId);
+        expect(result).toMatchObject({ failed: 1 });
+      } finally {
+        index.indexFile = indexFile;
+      }
+      // The others are back, and the file that failed keeps its row.
+      expect(await idsOf()).toEqual(expect.arrayContaining(['GEN-1', 'GEN-90', 'GEN-91', 'MKT-51']));
+    });
+
+    it("forgets a deleted folder's tasks, reading nothing", async () => {
+      const token = await storageToken(owner.agent, workspaceId);
+      const folder = await storageCallJson(token, 'POST', '/v1/nodes', { parentId: general.rootId, name: 'Archive', kind: 'folder' });
+      const tasks = await storageCallJson(token, 'POST', '/v1/nodes', { parentId: folder.id, name: 'tasks', kind: 'folder' });
+      await writeFile(token, tasks.id, 'GEN-93 Archived.md', '---\nid: GEN-93\ntitle: Archived\n---\n');
+      await eventually(async () => ((await idsOf()).includes('GEN-93') ? true : undefined));
+      const mark = t.storage.treeQueries.length;
+      await storageCall(token, 'DELETE', `/v1/nodes/${folder.id}`);
+      await eventually(async () => ((await idsOf()).includes('GEN-93') ? undefined : true));
+      expect(t.storage.treeQueries.slice(mark)).toEqual([]);
+    });
+
+    it('makes its consumer groups again when Redis loses the change stream', async () => {
+      await t.redis.del('otterflo:changes');
+      const token = await storageToken(owner.agent, workspaceId);
+      const written = await writeFile(token, generalTasks().id, 'GEN-92 After the loss.md', '---\nid: GEN-92\ntitle: After the loss\n---\n');
+      await eventually(async () => ((await idsOf()).includes('GEN-92') ? true : undefined), 30_000);
+      // The activity log reads the stream again too.
+      await eventually(
+        async () => ((await t.db.query(`SELECT 1 FROM activity WHERE workspace_id = $1 AND event->>'nodeId' = $2`, [workspaceId, written.node.id])).rowCount ? true : undefined),
+        30_000,
+      );
+    }, 60_000);
   });
 });

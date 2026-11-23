@@ -1,20 +1,18 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Alert02Icon, HugeiconsIcon, PencilEdit02Icon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { Markdown } from "@/lib/markdown";
 import { toggleChecklistLine } from "./text-helpers";
 
 /*
- * A task's description (W16): Markdown at 13/20, its checklist as real checkboxes that save
- * when ticked, and Markdown editing in place (⌘↵ saves, Esc cancels).
+ * A task's description (W16): Markdown at 13/20 through the app's safe renderer (lib/markdown),
+ * its checklist as real checkboxes that save when ticked, and Markdown editing in place (⌘↵
+ * saves, Esc cancels).
  */
 
-/** How a save went: a stale version (someone changed the task first) is a conflict. */
-export type SaveResult = "saved" | "conflict" | "failed";
+/** How a save went: saved as a new version, stale (someone changed the task first), or failed. */
+export type SaveResult = { status: "saved"; version: number } | { status: "conflict" | "failed" };
 
 interface DescriptionProps {
   text: string;
@@ -25,7 +23,55 @@ interface DescriptionProps {
   readOnly?: boolean;
 }
 
+/**
+ * Ticks in the checklist: a box changes at once, then saves. Saves go one at a time, the next
+ * based on the version the last one made, so quick ticks don't collide; ticks made meanwhile go
+ * out together. A save that fails or meets someone else's change puts the task's text back.
+ */
+function useChecklistTicks(text: string, version: number, onSave: DescriptionProps["onSave"]) {
+  const [ticked, setTicked] = useState<string | null>(null);
+  const tickedRef = useRef<string | null>(null);
+  const saving = useRef(false);
+
+  const show = (value: string | null) => {
+    tickedRef.current = value;
+    setTicked(value);
+  };
+
+  // The task moved on (the ticks were saved, or someone changed it): its own text shows again.
+  useEffect(() => {
+    if (!saving.current && tickedRef.current !== null) show(null);
+  }, [text, version]);
+
+  async function flush(base: number) {
+    saving.current = true;
+    let from = base;
+    while (tickedRef.current !== null) {
+      const sending = tickedRef.current;
+      const result = await onSave(sending, from);
+      if (result.status !== "saved") {
+        show(null);
+        break;
+      }
+      from = result.version;
+      if (tickedRef.current === sending) break;
+    }
+    saving.current = false;
+  }
+
+  function toggle(line: number) {
+    const current = tickedRef.current ?? text;
+    const next = toggleChecklistLine(current, line);
+    if (next === current) return;
+    show(next);
+    if (!saving.current) void flush(version);
+  }
+
+  return { shown: ticked ?? text, toggle };
+}
+
 export function TaskDescription({ text, version, onSave, readOnly = false }: DescriptionProps) {
+  const ticks = useChecklistTicks(text, version, onSave);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
   const [saving, setSaving] = useState(false);
@@ -65,10 +111,10 @@ export function TaskDescription({ text, version, onSave, readOnly = false }: Des
     setSaving(true);
     const result = await onSave(draft, base === "current" ? version : base);
     setSaving(false);
-    if (result === "saved") {
+    if (result.status === "saved") {
       setConflict(false);
       setEditing(false);
-    } else if (result === "conflict") {
+    } else if (result.status === "conflict") {
       setConflict(true);
       setBase("current");
     }
@@ -126,10 +172,7 @@ export function TaskDescription({ text, version, onSave, readOnly = false }: Des
 
   return (
     <div className="group/description relative">
-      <DescriptionMarkdown
-        text={text}
-        onToggle={readOnly ? undefined : (line) => void onSave(toggleChecklistLine(text, line), version)}
-      />
+      <Markdown text={ticks.shown} onToggleTask={readOnly ? undefined : ticks.toggle} className="max-w-[600px]" />
       {readOnly ? null : (
         <Button
           variant="ghost"
@@ -143,99 +186,4 @@ export function TaskDescription({ text, version, onSave, readOnly = false }: Des
       )}
     </div>
   );
-}
-
-interface MdNode {
-  position?: { start: { line: number } };
-}
-
-/** Markdown at the task page's reading size, with checklists the person can tick. */
-const DescriptionMarkdown = memo(function DescriptionMarkdown({
-  text,
-  onToggle,
-}: {
-  text: string;
-  onToggle?: (line: number) => void;
-}) {
-  const components: Components = {
-    p: ({ node: _node, className, ...props }) => <p className={cn("text-sm leading-5", className)} {...props} />,
-    h1: ({ node: _node, className, ...props }) => <h2 className={cn("pt-1 text-md font-semibold", className)} {...props} />,
-    h2: ({ node: _node, className, ...props }) => <h3 className={cn("pt-1 text-md font-semibold", className)} {...props} />,
-    h3: ({ node: _node, className, ...props }) => <h4 className={cn("text-sm font-semibold", className)} {...props} />,
-    a: ({ node: _node, className, ...props }) => (
-      <a className={cn("text-link underline-offset-4 hover:underline", className)} target="_blank" rel="noreferrer" {...props} />
-    ),
-    ul: ({ node: _node, className, ...props }) => (
-      <ul
-        className={cn(
-          "flex flex-col gap-1 [&.contains-task-list]:gap-0.5 [&_ul]:pt-1 [&_ul]:pl-5",
-          className,
-        )}
-        {...props}
-      />
-    ),
-    ol: ({ node: _node, className, ...props }) => (
-      <ol className={cn("flex list-decimal flex-col gap-1 pl-5 marker:text-muted-foreground", className)} {...props} />
-    ),
-    li: ({ node, className, children, ...props }) => {
-      const taskItem = className?.includes("task-list-item");
-      if (!taskItem) {
-        return (
-          <li
-            className={cn(
-              "relative text-sm leading-5 [ul>&]:pl-[18px] [ul>&]:before:absolute [ul>&]:before:left-0 [ul>&]:before:text-muted-foreground [ul>&]:before:content-['•']",
-              className,
-            )}
-            {...props}
-          >
-            {children}
-          </li>
-        );
-      }
-      const line = (node as MdNode | undefined)?.position?.start.line;
-      return (
-        <li className="flex min-h-[26px] items-center gap-2 text-sm" {...props}>
-          {Array.isArray(children)
-            ? children.map((child, index) => <ChecklistPart key={index} child={child} line={line} onToggle={onToggle} />)
-            : children}
-        </li>
-      );
-    },
-    input: () => null,
-    code: ({ node: _node, className, ...props }) => (
-      <code className={cn("rounded-[4px] bg-muted px-1 py-px font-mono text-[12px]", className)} {...props} />
-    ),
-    pre: ({ node: _node, className, ...props }) => (
-      <pre className={cn("overflow-x-auto rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-xs leading-5", className)} {...props} />
-    ),
-    blockquote: ({ node: _node, className, ...props }) => (
-      <blockquote className={cn("border-l-2 border-border pl-3 text-muted-foreground", className)} {...props} />
-    ),
-  };
-  return (
-    <article className="flex max-w-[600px] flex-col gap-2.5 text-sm leading-5 text-foreground">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {text}
-      </ReactMarkdown>
-    </article>
-  );
-});
-
-/** The pieces of a checklist item: its checkbox becomes the kit checkbox. */
-function ChecklistPart({ child, line, onToggle }: { child: unknown; line: number | undefined; onToggle?: (line: number) => void }) {
-  if (child && typeof child === "object" && "props" in child) {
-    const props = (child as { props: { type?: string; checked?: boolean; node?: { tagName?: string } } }).props;
-    if (props.type === "checkbox" || props.node?.tagName === "input") {
-      return (
-        <Checkbox
-          checked={Boolean(props.checked)}
-          disabled={!onToggle || line === undefined}
-          aria-label="Done"
-          className="size-3.5 rounded-[4px]"
-          onCheckedChange={() => line !== undefined && onToggle?.(line)}
-        />
-      );
-    }
-  }
-  return <>{child as ReactNode}</>;
 }

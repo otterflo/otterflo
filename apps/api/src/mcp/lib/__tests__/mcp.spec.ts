@@ -1,16 +1,17 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
-import { StorageError } from '../../../storage/lib/storage-http.js';
+import { FileTooLargeError, StorageError } from '../../../storage/lib/storage-http.js';
 import type { StorageSession } from '../../../storage/services/storage-public.client.js';
-import type { Author, CommitResult, StorageNode, StorageVersion } from '../../../storage/lib/storage.types.js';
+import type { Author, CommitResult, StorageNode, StorageVersion, TreeQuery } from '../../../storage/lib/storage.types.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { OTTERFLO_TOOLS } from '../../../tool-rules/lib/tool-catalog.js';
 import { agentFromClientInfo } from '../agent.js';
 import { createMcpServer } from '../mcp-server.js';
 import { decodeText, mediaTypeFor, normalizePath, ToolError } from '../paths.js';
+import { type RunTeam, type TaskToolset, teamScopedTasks } from '../run-scope.js';
 import type { ToolGate } from '../tool-gate.js';
-import { describeAuthor, WorkspaceFiles } from '../workspace-files.js';
+import { describeAuthor, MAX_ENTRIES, MAX_READ_BYTES, WorkspaceFiles } from '../workspace-files.js';
 
 /** A client connected to a server made by createMcpServer, in memory. */
 async function connected(gate?: ToolGate) {
@@ -136,8 +137,25 @@ class FakeStorage {
     return { node, version };
   }
 
+  /** Every tree request: 'tree' for the whole tree, else the listing's query. */
+  treeRequests: Array<'tree' | TreeQuery> = [];
   async tree() {
+    this.treeRequests.push('tree');
     return { cursor: '1', full: true, nodes: this.nodes, removed: [] };
+  }
+  /** As the storage service lists: shallowest first, then by name, then id. */
+  async list(query: TreeQuery) {
+    this.treeRequests.push(query);
+    const level = (node: StorageNode) => node.path.split('/').filter(Boolean).length;
+    const base = query.under ? this.nodes.find((n) => n.id === query.under)! : null;
+    const top = base ? level(base) : 0;
+    const found = this.nodes
+      .filter((n) => !base || n.path.toLowerCase().startsWith(`${base.path.toLowerCase()}/`))
+      .filter((n) => query.depth === undefined || level(n) - top <= query.depth)
+      .filter((n) => query.match === undefined || n.name.toLowerCase().includes(query.match.toLowerCase()))
+      .sort((a, b) => level(a) - level(b) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
+    const limit = query.limit ?? found.length;
+    return { cursor: '1', nodes: found.slice(0, limit), truncated: found.length > limit };
   }
   async resolve(path: string) {
     return this.nodes.find((n) => n.path.toLowerCase() === path.toLowerCase()) ?? null;
@@ -157,9 +175,15 @@ class FakeStorage {
     if (current.version !== baseVersion) throw new StorageError(409, 'conflict', 'Someone else saved first', current);
     return this.commit(node, content, mediaType);
   }
-  async readContent(nodeId: string, version?: number) {
+  /** Every content read, as `<nodeId>@<version>`. */
+  reads: string[] = [];
+  async readContent(nodeId: string, version?: number, options: { maxBytes?: number } = {}) {
     const v = version ?? this.history.get(nodeId)!.at(-1)!.version;
-    return { bytes: this.contents.get(`${nodeId}@${v}`)!, mediaType: 'text/plain', version: v };
+    this.reads.push(`${nodeId}@${v}`);
+    const content = this.contents.get(`${nodeId}@${v}`);
+    if (!content) throw new StorageError(404, 'not_found', 'No such version');
+    if (options.maxBytes !== undefined && content.length > options.maxBytes) throw new FileTooLargeError(null, options.maxBytes);
+    return { bytes: content, mediaType: 'text/plain', version: v };
   }
   async versions(nodeId: string) {
     return [...(this.history.get(nodeId) ?? [])].reverse();
@@ -209,8 +233,114 @@ describe('WorkspaceFiles', () => {
     expect(found.matches.map((m) => m.path)).toEqual(['/General/notes/plan.md']);
   });
 
+  it('lists a folder and searches without fetching the whole tree', async () => {
+    const { fake, files: workspace } = files();
+    await workspace.writeFile({ path: '/General/notes/plan.md', content: 'x' });
+    await workspace.writeFile({ path: '/General/notes/deep/plan-b.md', content: 'y' });
+    fake.treeRequests = [];
+
+    const listing = await workspace.listFiles({ path: '/general/NOTES', depth: 1 });
+    expect(listing).toMatchObject({ path: '/General/notes', depth: 1, truncated: false });
+    expect(listing.entries.map((e) => e.path)).toEqual(['/General/notes/deep', '/General/notes/plan.md']);
+    const found = await workspace.searchFiles({ query: ' Plan ' });
+    expect(found.matches.map((m) => m.path)).toEqual(['/General/notes/deep/plan-b.md', '/General/notes/plan.md']);
+    expect(fake.treeRequests).toEqual([
+      { under: '/General/notes', depth: 1, limit: MAX_ENTRIES },
+      { match: 'Plan', limit: 50 },
+    ]);
+    // A file lists as itself, with no listing at all.
+    expect((await workspace.listFiles({ path: '/General/notes/plan.md' })).entries.map((e) => e.path)).toEqual(['/General/notes/plan.md']);
+    expect(fake.treeRequests).toHaveLength(2);
+  });
+
+  it('says when a listing was cut, keeping the top levels', async () => {
+    const { files: workspace } = files();
+    for (let i = 0; i < MAX_ENTRIES; i++) await workspace.writeFile({ path: `/General/many/f${i}.md`, content: '' });
+    const listing = await workspace.listFiles({ path: '/', depth: 3 });
+    expect(listing.truncated).toBe(true);
+    expect(listing.entries).toHaveLength(MAX_ENTRIES);
+    expect(listing.entries.slice(0, 2).map((e) => e.path)).toEqual(['/General', '/General/many']);
+  });
+
   it('describes authors', () => {
     expect(describeAuthor({ userId: 'u', name: 'Priya Shah', agent: null })).toBe('Priya Shah');
     expect(describeAuthor({ userId: 'u', name: 'Priya Shah', agent: { id: 'codex', name: 'Codex' } })).toBe('Codex for Priya Shah');
+  });
+});
+
+describe('read_file and large versions', () => {
+  it("checks a version's size before reading it, so a large one is never read", async () => {
+    const { fake, files: workspace } = files();
+    await workspace.writeFile({ path: '/General/log.txt', content: 'x'.repeat(MAX_READ_BYTES + 10) });
+    await workspace.writeFile({ path: '/General/log.txt', content: 'small now' });
+
+    const old = await workspace.readFile({ path: '/General/log.txt', version: 1 });
+    expect(old).toMatchObject({ text: null, meta: { version: 1, latestVersion: 2, size: MAX_READ_BYTES + 10 } });
+    expect(old.note).toMatch(/^Too large to show/);
+    expect(fake.reads).toEqual([]);
+
+    expect((await workspace.readFile({ path: '/General/log.txt' })).text).toBe('small now');
+    // The latest is read by its number, the version whose size was checked.
+    expect(fake.reads).toEqual(['/General/log.txt@2']);
+    await expect(workspace.readFile({ path: '/General/log.txt', version: 9 })).rejects.toThrow(/has no version 9/);
+  });
+
+  it('still shows nothing when the content turns out larger than its size said', async () => {
+    const { fake, files: workspace } = files();
+    await workspace.writeFile({ path: '/General/a.md', content: 'tiny' });
+    fake.contents.set('/General/a.md@1', Buffer.alloc(MAX_READ_BYTES + 1, 0x61));
+    const read = await workspace.readFile({ path: '/General/a.md' });
+    expect(read).toMatchObject({ text: null, note: expect.stringMatching(/^Too large to show/) });
+  });
+});
+
+describe('the task tools of a task run', () => {
+  const marketing: RunTeam = { id: 'team-mkt', name: 'Marketing', key: 'MKT', rootId: 'root-mkt' };
+  const roots: Record<string, string> = { 'MKT-1': 'root-mkt', 'SAL-1': 'root-sales' };
+
+  function scoped(team: RunTeam | null) {
+    const calls: Array<[string, unknown]> = [];
+    const record = (name: string) => async (input: unknown) => {
+      calls.push([name, input]);
+      return {} as never;
+    };
+    const tools = { list: record('list'), get: record('get'), create: record('create'), update: record('update'), next: record('next') } as unknown as TaskToolset;
+    return { calls, tools: teamScopedTasks(tools, async () => team, async (id) => roots[id] ?? null) };
+  }
+
+  it("keeps lists, next and new tasks to the run's team", async () => {
+    const { calls, tools } = scoped(marketing);
+    await tools.list({ status: ['todo'] });
+    await tools.list({ team: 'mkt' });
+    await tools.next({});
+    await tools.create({ team: 'Marketing', title: 'Draft' });
+    expect(calls).toEqual([
+      ['list', { status: ['todo'], team: 'team-mkt' }],
+      ['list', { team: 'team-mkt' }],
+      ['next', { team: 'team-mkt' }],
+      ['create', { team: 'team-mkt', title: 'Draft' }],
+    ]);
+    await expect(tools.list({ team: 'Sales' })).rejects.toThrow(/works in the Marketing team only/);
+    await expect(tools.create({ team: 'General', title: 'Elsewhere' })).rejects.toThrow(ToolError);
+  });
+
+  it("reads and changes only the team's own tasks", async () => {
+    const { calls, tools } = scoped(marketing);
+    await tools.get({ id: 'MKT-1' });
+    await tools.update({ id: 'MKT-1', status: 'done' });
+    await expect(tools.get({ id: 'SAL-1' })).rejects.toThrow(/No task SAL-1 in Marketing/);
+    await expect(tools.update({ id: 'SAL-1', status: 'done' })).rejects.toThrow(/No task SAL-1 in Marketing/);
+    await expect(tools.get({ id: 'GEN-404' })).rejects.toThrow(/No task GEN-404 in Marketing/);
+    expect(calls.map(([name]) => name)).toEqual(['get', 'update']);
+  });
+
+  it('leaves a run without a team (a chat run) as its person', async () => {
+    const { calls, tools } = scoped(null);
+    await tools.list({ team: 'Sales' });
+    await tools.get({ id: 'SAL-1' });
+    expect(calls).toEqual([
+      ['list', { team: 'Sales' }],
+      ['get', { id: 'SAL-1' }],
+    ]);
   });
 });

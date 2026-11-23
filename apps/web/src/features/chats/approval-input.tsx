@@ -1,0 +1,72 @@
+import { useId, useState } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import { Alert02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { approvalInputText, canAllow, previewLines } from "./approval-text";
+import type { Approval } from "./run-types";
+
+/*
+ * The request an approval holds (the chat's card, the Inbox): its first lines in a mono box, and
+ * all of it on "Show full input". When the API had to cut the input short the card says so: the
+ * person can't check all of it, so Allow is off and only Deny works.
+ */
+export function ApprovalInput({
+  approval,
+  agentName,
+  mine,
+  className,
+}: {
+  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated">;
+  agentName: string;
+  /** The viewer answers this one: the note says what they can do. */
+  mine: boolean;
+  /** For the mono box, such as its background in the Inbox. */
+  className?: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const text = approvalInputText(approval);
+  const preview = text ? previewLines(text) : null;
+  return (
+    <>
+      {text && preview ? (
+        <div className="flex flex-col items-start gap-1">
+          <pre
+            id={id}
+            className={cn(
+              "w-full overflow-auto rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-xs leading-4.5 whitespace-pre-wrap text-foreground",
+              expanded ? "max-h-[28rem]" : "max-h-60",
+              className,
+            )}
+          >
+            {expanded ? text : preview.text}
+          </pre>
+          {preview.more > 0 ? (
+            <Button
+              variant="link"
+              size="sm"
+              aria-expanded={expanded}
+              aria-controls={id}
+              onClick={() => setExpanded((value) => !value)}
+              className="h-5 px-0 text-xs"
+            >
+              {expanded ? "Show less" : "Show full input"}
+            </Button>
+          ) : null}
+        </div>
+      ) : approval.details ? (
+        <p className="text-xs text-muted-foreground">{approval.details}</p>
+      ) : null}
+      {canAllow(approval) ? null : (
+        <p className="flex items-start gap-1.5 text-xs text-warning">
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            {mine
+              ? `Part of this input was cut, so you can't allow it. Deny it and ask ${agentName} to split it up.`
+              : "Part of this input was cut, so it can't be allowed."}
+          </span>
+        </p>
+      )}
+    </>
+  );
+}

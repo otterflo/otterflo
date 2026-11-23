@@ -7,7 +7,7 @@ import type { RunContext } from '../protocol.js';
 import { instructionsFor, messagesFor } from '../otterflo/prompt.js';
 import { redactInput } from '../otterflo/redact.js';
 import { approvalDetails, changedPaths, errorSummary, stepSummary, stepTitle } from '../otterflo/titles.js';
-import { connectTools, OTTERFLO_SERVER, type RunTools } from '../otterflo/tools.js';
+import { connectTools, OTTERFLO_SERVER, type RunTools, toolTimeoutMs } from '../otterflo/tools.js';
 import type { AgentKind, Segment, SegmentResult, SuspendedCall } from './types.js';
 
 export const OTTERFLO_AGENT_ID = 'otterflo';
@@ -69,7 +69,7 @@ export function otterfloKind(options: OtterfloKindOptions): AgentKind {
       try {
         // An allowed approval goes with the resumed call, so the MCP server lets it through once.
         const allowed = mode.type === 'resume' && mode.decision !== 'deny' ? mode.approval.id : undefined;
-        tools = await connectTools(ctx.mcp, ctx.rules, ctx.run.id, allowed);
+        tools = await connectTools(ctx.mcp, ctx.rules, ctx.run.id, allowed, toolTimeoutMs(ctx.approvalTimeoutSeconds));
       } catch (error) {
         return { type: 'failed', error: `The agent could not reach the workspace's tools: ${errorSummary(error)}` };
       }

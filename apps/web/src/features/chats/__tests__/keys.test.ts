@@ -28,6 +28,13 @@ describe("approval keys from the chat panel", () => {
     expect(approvalKeyDecision(press({ key: "Backspace", metaKey: true }), { ...outside, fieldText: "draft" })).toBeNull();
   });
 
+  it("takes no Allow key for an input that was cut short, but still denies", () => {
+    const cut = { ...outside, allowable: false };
+    expect(approvalKeyDecision(press({ key: "Enter", metaKey: true }), cut)).toBeNull();
+    expect(approvalKeyDecision(press({ key: "Enter", metaKey: true, altKey: true }), cut)).toBeNull();
+    expect(approvalKeyDecision(press({ key: "Backspace", metaKey: true }), cut)).toBe("deny");
+  });
+
   it("leaves keys inside the card to the card's own buttons", () => {
     expect(approvalKeyDecision(press({ key: "Enter", metaKey: true }), { ...outside, inApprovalCard: true })).toBeNull();
   });

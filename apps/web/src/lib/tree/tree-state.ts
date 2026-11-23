@@ -1,4 +1,4 @@
-import type { ChangeEvent, StorageNode, TreeResponse } from "@/lib/storage/types";
+import type { FeedEvent, StorageNode, TreeResponse } from "@/lib/storage/types";
 
 /**
  * The file tree as the client knows it: built from `GET /v1/tree`, then kept current by
@@ -40,7 +40,7 @@ export function loadTree(state: TreeState, response: TreeResponse): TreeState {
 }
 
 /** Applies change events in order. Events the tree already includes are skipped. */
-export function applyEvents(state: TreeState, events: readonly ChangeEvent[]): TreeState {
+export function applyEvents(state: TreeState, events: readonly FeedEvent[]): TreeState {
   let cursor = state.cursor;
   let draft: Draft | null = null;
   for (const event of events) {
@@ -52,8 +52,30 @@ export function applyEvents(state: TreeState, events: readonly ChangeEvent[]): T
   return draft ? draft.finish(cursor, state.loaded) : state;
 }
 
-export function applyEvent(state: TreeState, event: ChangeEvent): TreeState {
+export function applyEvent(state: TreeState, event: FeedEvent): TreeState {
   return applyEvents(state, [event]);
+}
+
+/**
+ * Whether a move takes the node, and everything in it, out of this tree's view: the feed sent it
+ * without where it went (`name` null), or it joined a share root this tree doesn't have.
+ */
+export function leavesView(nodes: ReadonlyMap<string, TreeNode>, event: FeedEvent): boolean {
+  if (event.kind !== "move") return false;
+  if (event.name === null || event.path === null) return true;
+  if (event.parentId === null) return event.nodeId !== event.rootId;
+  return nodes.get(event.rootId)?.parentId !== null;
+}
+
+/**
+ * Whether a move brings a node this tree hasn't seen into view, from a share root it can't list.
+ * What's inside it isn't in the tree yet: load what changed since the cursor before the event.
+ */
+export function comesIntoView(state: TreeState, event: FeedEvent): boolean {
+  if (event.kind !== "move" || leavesView(state.nodes, event)) return false;
+  if (!state.nodes.has(event.nodeId)) return true;
+  const from = event.fromRootId;
+  return Boolean(from && from !== event.rootId && state.nodes.get(from)?.parentId !== null);
 }
 
 /** Whether `seq` comes after `cursor`. Cursors are sequence numbers as strings. */
@@ -249,12 +271,29 @@ class Draft {
     this.#childSet(node.parentId).delete(id);
   }
 
-  apply(event: ChangeEvent): void {
-    if (event.kind === "delete") {
+  apply(event: FeedEvent): void {
+    // A move out of view: the node and everything in it are gone for this client.
+    if (event.kind === "delete" || leavesView(this.nodes, event) || event.name === null || event.path === null) {
       this.remove(event.nodeId);
       return;
     }
-    this.upsert(nodeFromEvent(event, this.nodes.get(event.nodeId)));
+    const previous = this.nodes.get(event.nodeId);
+    this.upsert(nodeFromEvent({ ...event, name: event.name, path: event.path }, previous));
+    // Everything in a node that moved to another share root moved with it.
+    if (previous && previous.rootId !== event.rootId) this.#reroot(event.nodeId, event.rootId);
+  }
+
+  #reroot(id: string, rootId: string): void {
+    const stack = [...(this.children.get(id) ?? [])];
+    const seen = new Set<string>([id]);
+    while (stack.length) {
+      const childId = stack.pop()!;
+      if (seen.has(childId)) continue;
+      seen.add(childId);
+      const child = this.nodes.get(childId);
+      if (child && child.rootId !== rootId) this.nodes.set(childId, { ...child, rootId });
+      for (const grandchild of this.children.get(childId) ?? []) stack.push(grandchild);
+    }
   }
 
   finish(cursor: string | null, loaded: boolean): TreeState {
@@ -280,7 +319,7 @@ class Draft {
  * but no hash: a content change (`create`, `update`, `restore`) clears the stale hash until the
  * next tree fetch, and the size too when the event leaves it out.
  */
-function nodeFromEvent(event: ChangeEvent, previous: TreeNode | undefined): TreeNode {
+function nodeFromEvent(event: FeedEvent & { name: string; path: string }, previous: TreeNode | undefined): TreeNode {
   const contentChanged = event.kind === "update" || event.kind === "restore" || event.kind === "create";
   const keptSize = contentChanged || !previous ? null : (previous.size ?? null);
   return {

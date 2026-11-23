@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "@otterflo/ui/components/sonner";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
@@ -6,17 +7,18 @@ import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Alert02Icon, AlertCircleIcon, ArrowReloadHorizontalIcon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
 import { useFilesState } from "@/features/files/files-store";
 import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
-import { agentDisplayName } from "./agents";
+import { workspaceAgentsQuery } from "@/features/settings/api";
 import { ApprovalCard, ApprovalOutcomeRow } from "./approval-card";
 import { ChatMarkdown } from "./chat-markdown";
-import { baseName, firstName, folderLabel, timeLeft, usageLine } from "./format";
-import { hasText, isRunActive, type RunState } from "./run-state";
+import { baseName, firstName, folderLabel, timeLeft } from "./format";
+import { isRunActive, runEndParts, type RunState } from "./run-state";
 import type { ApprovalDecision } from "./run-types";
 import { ToolSteps } from "./tool-steps";
 import { useNow } from "./use-now";
@@ -49,7 +51,10 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
   const run = useRun(runId, { follow: live });
   const store = useRunsStore();
   const agentId = run.run?.agent.id ?? replies[0]?.author.agent?.id ?? fallbackAgent?.id ?? null;
-  const agentName = agentDisplayName(agentId, run.run?.agent.name ?? replies[0]?.author.agent?.name ?? fallbackAgent?.name ?? "Agent");
+  const agentName = agentDisplayName({ id: agentId, name: run.run?.agent.name ?? replies[0]?.author.agent?.name ?? fallbackAgent?.name });
+  // Logos go by the list's `logo`, not the id: the run names its agent, the list draws it.
+  const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
+  const agent: AgentLogoProps["agent"] = agentList.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
   const personName = run.run?.startedBy.name ?? replies[0]?.author.name ?? "";
   const active = isRunActive(run);
 
@@ -87,7 +92,7 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
                 key={block.key}
                 approval={approval}
                 run={run}
-                agentId={agentId ?? ""}
+                agent={agent}
                 agentName={agentName}
                 viewerId={viewerId}
                 denying={denyingId === approval.id}
@@ -140,7 +145,7 @@ function HiddenLine({ sources }: { sources: readonly string[] }) {
 function ApprovalBlock({
   approval,
   run,
-  agentId,
+  agent,
   agentName,
   viewerId,
   denying,
@@ -149,7 +154,7 @@ function ApprovalBlock({
 }: {
   approval: NonNullable<RunState["approvals"][string]>;
   run: RunState;
-  agentId: string;
+  agent: AgentLogoProps["agent"];
   agentName: string;
   viewerId: string;
   denying: boolean;
@@ -164,7 +169,7 @@ function ApprovalBlock({
   return (
     <ApprovalCard
       approval={approval}
-      agentId={agentId}
+      agent={agent}
       agentName={agentName}
       viewerId={viewerId}
       deciding={run.deciding[approval.id]}
@@ -177,38 +182,36 @@ function ApprovalBlock({
 
 /** How the run ended: the reason it failed or stopped, the files it changed, what it used. */
 function RunEnd({ run, viewerId, workspaceId, openPath }: { run: RunState; viewerId: string; workspaceId: string; openPath: (path: string) => void }) {
-  if (!run.ended && run.status !== "stopped" && run.status !== "failed") return null;
-  const startedAt = run.run?.startedAt ? new Date(run.run.startedAt).getTime() : null;
-  const finishedAt = run.run?.finishedAt ? new Date(run.run.finishedAt).getTime() : null;
-  const usage = run.ended ? usageLine(run.usage, startedAt && finishedAt ? finishedAt - startedAt : null) : "";
-  const wroteText = hasText(run);
+  // A failed run shows what it got done the same way a finished one does (runEndParts).
+  const end = runEndParts(run);
+  if (!end) return null;
 
   return (
     <div className="flex flex-col gap-2">
-      {run.status === "failed" && run.error ? (
+      {end.error ? (
         <p className="flex items-start gap-2 text-sm text-destructive">
           <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden className="mt-px size-4 shrink-0" />
-          <span>{run.error}</span>
+          <span>{end.error}</span>
         </p>
       ) : null}
-      {run.status === "stopped" ? (
+      {end.stopped ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <RunStatusIcon status="stopped" />
           <span>{stoppedLine(run, viewerId)}</span>
         </p>
       ) : null}
-      {run.status === "finished" && !wroteText && run.summary ? <p className="text-sm leading-5 text-foreground">{run.summary}</p> : null}
-      {run.conflicts.length > 0 ? (
+      {end.summary ? <p className="text-sm leading-5 text-foreground">{end.summary}</p> : null}
+      {end.conflicts.length > 0 ? (
         <p className="flex items-start gap-2 text-xs text-warning">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
           <span>
-            Not saved, because someone else changed {run.conflicts.length === 1 ? "it" : "them"} during the run:{" "}
-            {run.conflicts.map(baseName).join(", ")}
+            Not saved, because someone else changed {end.conflicts.length === 1 ? "it" : "them"} during the run:{" "}
+            {end.conflicts.map(baseName).join(", ")}
           </span>
         </p>
       ) : null}
-      {run.changedFiles.length > 0 ? <ChangedFiles paths={run.changedFiles} workspaceId={workspaceId} openPath={openPath} /> : null}
-      {usage ? <span className="text-xs text-muted-foreground">{usage}</span> : null}
+      {end.changedFiles.length > 0 ? <ChangedFiles paths={end.changedFiles} workspaceId={workspaceId} openPath={openPath} /> : null}
+      {end.usage ? <span className="text-xs text-muted-foreground">{end.usage}</span> : null}
     </div>
   );
 }

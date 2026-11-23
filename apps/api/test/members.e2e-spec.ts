@@ -25,8 +25,13 @@ describe('workspace members (e2e)', () => {
     await t?.close();
   });
 
+  // A second later than now: the owner's row has the API's clock, which may run ahead of the database's.
   const join = (workspaceId: string, person: Person, role = 'member') =>
-    t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [workspaceId, person.userId, role]);
+    t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES ($1, $2, $3, clock_timestamp() + interval '1 second')`, [
+      workspaceId,
+      person.userId,
+      role,
+    ]);
 
   /** A workspace with an owner (Priya), an admin (Alex) and two members (Sam, Lee). */
   async function workspace(name: string) {
@@ -224,6 +229,10 @@ describe('workspace members (e2e)', () => {
     await priya.agent.post(`/v1/workspaces/${id}/teams/${design.id}/members`).send({ userId: sam.userId }).expect(204);
     await sam.agent.post('/api/auth/organization/set-active').send({ organizationId: id }).expect(200);
     const key = (await sam.agent.post(`/v1/workspaces/${id}/api-keys`).send({ name: 'Codex' }).expect(201)).body;
+    // A key for a workspace of Sam's own, which removal here leaves alone.
+    const own = await t.createWorkspace(sam.agent, 'Sam at home');
+    const ownKey = (await sam.agent.post(`/v1/workspaces/${own.id}/api-keys`).send({ name: 'Home' }).expect(201)).body;
+    await sam.agent.post('/api/auth/organization/set-active').send({ organizationId: id }).expect(200);
     const chatId = (await sam.agent.post(`/v1/workspaces/${id}/chats`).send({}).expect(201)).body.id as string;
     const runId = (await sam.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
     expect((await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body.status).toBe('queued');
@@ -235,7 +244,11 @@ describe('workspace members (e2e)', () => {
     expect(teams.find((team) => team.id === design.id)?.memberCount).toBe(1);
     const counted = await t.db.query(`SELECT member_count FROM teams WHERE id = $1`, [design.id]);
     expect(counted.rows[0].member_count).toBe(1);
-    expect((await t.db.query(`SELECT 1 FROM team_members WHERE user_id = $1`, [sam.userId])).rowCount).toBe(0);
+    const teamRows = await t.db.query(`SELECT 1 FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE tm.user_id = $1 AND t.workspace_id = $2`, [
+      sam.userId,
+      id,
+    ]);
+    expect(teamRows.rowCount).toBe(0);
 
     // Their run stops, as stopped by Alex.
     const stopped = await eventually(async () => {
@@ -244,12 +257,14 @@ describe('workspace members (e2e)', () => {
     });
     expect(stopped.stopped_by).toEqual({ userId: alex.userId, name: 'Alex Kim' });
 
-    // Their key is kept, but works here no more; neither does their session.
-    expect((await t.db.query(`SELECT 1 FROM api_keys WHERE id = $1`, [key.id])).rowCount).toBe(1);
-    await t.browser().get(`/v1/workspaces/${id}`).set('authorization', `Bearer ${key.key}`).expect(404);
-    await t.browser().post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${key.key}` }).send(initialize('codex')).expect(403);
+    // Their key for this workspace is gone; their key elsewhere is kept. Their session no longer reaches here.
+    expect((await t.db.query(`SELECT 1 FROM api_keys WHERE id = $1`, [key.id])).rowCount).toBe(0);
+    await t.browser().get(`/v1/workspaces/${id}`).set('authorization', `Bearer ${key.key}`).expect(401);
+    await t.browser().post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${key.key}` }).send(initialize('codex')).expect(401);
+    expect((await t.db.query(`SELECT 1 FROM api_keys WHERE id = $1`, [ownKey.id])).rowCount).toBe(1);
+    await t.browser().get(`/v1/workspaces/${own.id}`).set('authorization', `Bearer ${ownKey.key}`).expect(200);
     await sam.agent.get(`/v1/workspaces/${id}`).expect(404);
-    expect((await sam.agent.get('/v1/me').expect(200)).body).toMatchObject({ workspaces: [], activeWorkspaceId: null });
+    expect((await sam.agent.get('/v1/me').expect(200)).body).toMatchObject({ workspaces: [{ id: own.id }], activeWorkspaceId: null });
     const session = await t.db.query(`SELECT active_workspace_id FROM sessions WHERE user_id = $1`, [sam.userId]);
     expect(session.rows.map((row) => row.active_workspace_id)).toEqual([null]);
     await remove(priya, sam).expect(404);

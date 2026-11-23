@@ -494,4 +494,303 @@ describe('agent runs (e2e)', () => {
     expect((await t.db.query('SELECT type FROM run_events WHERE run_id = $1', [runId])).rows).toEqual([{ type: 'run.started' }]);
     await owner.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
+
+  // --- review fixes ------------------------------------------------------------------------------
+
+  const AVAILABLE = 'otterflo:agents:available';
+  /** The worker's messages (apps/agents/src/worker.ts) when it stops in the middle of a run. */
+  const INTERRUPTED = 'The agent worker stopped while it was working on this run. Start it again.';
+  const CODING_INTERRUPTED =
+    "The agent worker stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again.";
+  const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
+  /** A worker that can run OpenCode in sandboxes, as far as the API can tell. */
+  const reportOpencode = async () => {
+    for (const field of ['sandbox:docker|worker-1', 'opencode|worker-1']) await t.redis.hset(AVAILABLE, field, String(Date.now() + 120_000));
+  };
+  const chatRun = async (agent = 'otterflo') => {
+    const chatId = await newChat();
+    return (await owner.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Go', agent: { id: agent } }).expect(201)).body.runId as string;
+  };
+  const sweep = async () => {
+    const { RunEventsConsumer } = await import('../src/runs/services/run-events.consumer.js');
+    t.app.get(RunEventsConsumer).sweepSoon();
+  };
+  const storedEvents = async (runId: string) =>
+    (await t.db.query('SELECT type, data FROM run_events WHERE run_id = $1 ORDER BY seq', [runId])).rows as Array<{ type: string; data: Record<string, unknown> }>;
+
+  it('stores an event with NUL and half an emoji, cleaned, and every event after it', async () => {
+    const runId = await chatRun();
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'message.delta', { text: 'a\u0000b\uD83D' });
+    await emit(runId, 'message.completed', { text: 'Done\u0000 \uD83D' });
+    await emit(runId, 'step.started', { stepId: 's\u0000', tool: { name: 'read_file\uDE00', server: 'otterflo' }, title: 'Read \u0000x' });
+    await emit(runId, 'approval.requested', {
+      approval: { id: randomUUID(), tool: 'write_file', title: 'Save\u0000', details: 'x\uD83D', input: { ['pa\u0000th']: 'a\u0000b', content: '\uD83D' } },
+    });
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Sum\u0000mary \uD83D', usage: ZERO, changedFiles: ['/General/a\u0000.md'] });
+    await waitForStatus(runId, 'finished');
+    expect((await storedEvents(runId)).map((event) => event.type)).toEqual([
+      'run.started',
+      'message.delta',
+      'message.completed',
+      'step.started',
+      'approval.requested',
+      'run.finished',
+    ]);
+    const [, delta, , step, approval, finished] = await storedEvents(runId);
+    expect(delta!.data).toEqual({ text: 'ab\uFFFD' });
+    expect(step!.data).toMatchObject({ stepId: 's', tool: { name: 'read_file\uFFFD' }, title: 'Read x' });
+    expect(approval!.data).toMatchObject({ approval: { title: 'Save', details: 'x\uFFFD', input: { path: 'ab', content: '\uFFFD' } } });
+    expect(finished!.data).toMatchObject({ summary: 'Summary \uFFFD', changedFiles: ['/General/a.md'] });
+    expect(await run(runId)).toMatchObject({ summary: 'Summary \uFFFD', changedFiles: ['/General/a.md'] });
+    // Nothing was set aside, and the next run's events store as usual.
+    expect((await t.db.query('SELECT count(*)::int AS n FROM run_event_failures')).rows[0].n).toBe(0);
+    const next = await chatRun();
+    await emit(next, 'run.started', {});
+    await waitForStatus(next, 'running');
+    await owner.agent.post(`/v1/runs/${next}/stop`).expect(202);
+  });
+
+  it('keeps the usage, changed files and conflicts a failed run reports', async () => {
+    const runId = await chatRun();
+    await emit(runId, 'run.started', {});
+    const usage = { inputTokens: 40, outputTokens: 7, costCents: 0.25 };
+    await emit(runId, 'run.failed', { error: 'The model provider refused the key.', usage, changedFiles: ['/General/a.md'], conflicts: ['/General/b.md'] });
+    await waitForStatus(runId, 'failed');
+    expect(await run(runId)).toMatchObject({ error: 'The model provider refused the key.', usage, changedFiles: ['/General/a.md'], conflicts: ['/General/b.md'] });
+    expect((await storedEvents(runId)).at(-1)).toEqual({
+      type: 'run.failed',
+      data: { error: 'The model provider refused the key.', usage, changedFiles: ['/General/a.md'], conflicts: ['/General/b.md'] },
+    });
+  });
+
+  it('fails chat runs no worker picks up within 10 minutes, built-in and coding agents alike', async () => {
+    await reportOpencode();
+    try {
+      const builtIn = await chatRun();
+      const coding = await chatRun('opencode');
+      expect((await run(coding)).agent).toMatchObject({ id: 'opencode' });
+      await t.db.query(`UPDATE runs SET created_at = now() - interval '11 minutes' WHERE id = ANY($1::uuid[])`, [[builtIn, coding]]);
+      await sweep();
+      for (const runId of [builtIn, coding]) {
+        await waitForStatus(runId, 'failed');
+        expect(await run(runId)).toMatchObject({ error: expect.stringMatching(/^No agent worker picked up this run within 10 minutes/), finishedAt: expect.any(String) });
+      }
+    } finally {
+      await t.redis.del(AVAILABLE);
+    }
+  });
+
+  it('fails chat runs whose worker stopped, and cancels their open cards', async () => {
+    await reportOpencode();
+    try {
+      const builtIn = await chatRun();
+      await emit(builtIn, 'run.started', {});
+      await emit(builtIn, 'run.failed', { error: INTERRUPTED, usage: { inputTokens: 3, outputTokens: 1, costCents: 0 } });
+      await waitForStatus(builtIn, 'failed');
+      expect(await run(builtIn)).toMatchObject({ error: INTERRUPTED, usage: { inputTokens: 3 }, finishedAt: expect.any(String) });
+
+      const coding = await chatRun('opencode');
+      await emit(coding, 'run.started', {});
+      const card = randomUUID();
+      await emit(coding, 'approval.requested', {
+        approval: { id: card, tool: 'shell', title: 'Run npm test', details: 'x', input: {}, expiresAt: new Date(Date.now() + 60_000).toISOString() },
+      });
+      await waitForStatus(coding, 'waiting_approval');
+      await emit(coding, 'run.failed', { error: CODING_INTERRUPTED });
+      await waitForStatus(coding, 'failed');
+      expect((await t.db.query('SELECT status FROM approvals WHERE id = $1', [card])).rows[0].status).toBe('canceled');
+      expect((await run(coding)).error).toBe(CODING_INTERRUPTED);
+    } finally {
+      await t.redis.del(AVAILABLE);
+    }
+  });
+
+  it('keeps a stopped run stopped when the worker finishes or fails it anyway', async () => {
+    const finishing = await chatRun();
+    await emit(finishing, 'run.started', {});
+    await waitForStatus(finishing, 'running');
+    await owner.agent.post(`/v1/runs/${finishing}/stop`).expect(202);
+    await waitForStatus(finishing, 'stopped');
+    // The agent finished as the stop came.
+    await emit(finishing, 'run.finished', { status: 'finished', summary: 'Done anyway.', usage: ZERO, changedFiles: [] });
+    await eventually(async () => ((await run(finishing)).finishedAt ? true : undefined));
+    expect(await run(finishing)).toMatchObject({ status: 'stopped', summary: 'Done anyway.' });
+    expect((await storedEvents(finishing)).at(-1)).toMatchObject({ type: 'run.finished', data: { status: 'stopped' } });
+    await eventually(async () => (ended.find((e) => e.runId === finishing)?.status === 'stopped' ? true : undefined));
+
+    const failing = await chatRun();
+    await emit(failing, 'run.started', {});
+    await waitForStatus(failing, 'running');
+    await owner.agent.post(`/v1/runs/${failing}/stop`).expect(202);
+    await waitForStatus(failing, 'stopped');
+    await emit(failing, 'run.failed', { error: 'The sandbox went away.' });
+    await eventually(async () => ((await run(failing)).finishedAt ? true : undefined));
+    expect(await run(failing)).toMatchObject({ status: 'stopped', error: 'The sandbox went away.' });
+  });
+
+  it('runs run-ended hooks beside the event loop, and calls a failing one again until it succeeds', async () => {
+    const { RunsService } = await import('../src/runs/services/runs.service.js');
+    const slow = await chatRun();
+    const failing = await chatRun();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let tries = 0;
+    const remove = t.app.get(RunsService).onRunEnded(async (event) => {
+      if (event.runId === slow) await gate;
+      if (event.runId === failing && tries++ === 0) throw new Error('The storage service is not reachable.');
+    });
+    const hookState = async (runId: string) =>
+      (await t.db.query('SELECT ended_hook_at, ended_hook_attempts, ended_hook_next_at FROM runs WHERE id = $1', [runId])).rows[0];
+    try {
+      await emit(slow, 'run.failed', { error: 'x' });
+      await waitForStatus(slow, 'failed');
+      // The slow hook holds up no events: the next run's are stored, and its hook runs.
+      await emit(failing, 'run.started', {});
+      await emit(failing, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
+      await waitForStatus(failing, 'finished');
+      const failed = await eventually(async () => {
+        const state = await hookState(failing);
+        return state.ended_hook_attempts === 1 ? state : undefined;
+      });
+      expect(failed.ended_hook_at).toBeNull();
+      expect(new Date(failed.ended_hook_next_at).getTime()).toBeGreaterThan(Date.now());
+      expect((await hookState(slow)).ended_hook_at).toBeNull();
+
+      // When it is due, the leader calls it again, and this time it succeeds.
+      await t.db.query(`UPDATE runs SET ended_hook_next_at = now() WHERE id = $1`, [failing]);
+      await sweep();
+      await eventually(async () => ((await hookState(failing)).ended_hook_at ? true : undefined));
+      expect(tries).toBe(2);
+    } finally {
+      release();
+      remove();
+    }
+    await eventually(async () => ((await hookState(slow)).ended_hook_at ? true : undefined));
+  });
+
+  it("ends a stopped run the worker never ends, and sends a claimed run's stop to the worker", async () => {
+    // A worker read the run's context: it has the run, so the stop goes to the worker.
+    const claimed = await chatRun();
+    expect((await context(claimed)).status).toBe(200);
+    await owner.agent.post(`/v1/runs/${claimed}/stop`).expect(202);
+    await waitForStatus(claimed, 'stopped');
+    expect((await controls(claimed)).at(-1)).toEqual({ runId: claimed, type: 'stop' });
+    expect((await run(claimed)).finishedAt).toBeNull();
+
+    // No word from the worker for 10 minutes: the API ends the run.
+    await t.db.query(`UPDATE runs SET updated_at = now() - interval '11 minutes' WHERE id = $1`, [claimed]);
+    await sweep();
+    await eventually(async () => ((await run(claimed)).finishedAt ? true : undefined));
+    expect(await run(claimed)).toMatchObject({
+      status: 'stopped',
+      summary: "Stopped by Priya Shah. The agent worker didn't confirm the stop, so the run ended here.",
+    });
+    await eventually(async () => (ended.some((e) => e.runId === claimed) ? true : undefined));
+
+    // A run no worker read ends at once, and a worker that reads it later sees it stopped.
+    const unclaimed = await chatRun();
+    await owner.agent.post(`/v1/runs/${unclaimed}/stop`).expect(202);
+    expect((await contextJson(unclaimed)).run.status).toBe('stopped');
+    await eventually(async () => ((await run(unclaimed)).finishedAt ? true : undefined));
+    expect(await run(unclaimed)).toMatchObject({ status: 'stopped', summary: 'Stopped by Priya Shah before it started.' });
+    expect((await controls(unclaimed)).some((control) => control.type === 'stop')).toBe(false);
+  });
+
+  it('answers 503 unavailable when the agent queue is down, and fails the run', async () => {
+    const { RunStreamsService } = await import('../src/runs/services/run-streams.service.js');
+    const streams = t.app.get(RunStreamsService);
+    const enqueue = streams.enqueue;
+    streams.enqueue = async () => {
+      throw new Error('Redis is down');
+    };
+    try {
+      const chatId = await newChat();
+      const refused = await owner.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hello', agent: { id: 'otterflo' } }).expect(503);
+      expect(refused.body.error).toEqual({ code: 'unavailable', message: 'The agent queue is unavailable. Try again in a moment.' });
+      const [message] = (await owner.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body;
+      expect(await run(message.runId)).toMatchObject({ status: 'failed', error: 'The run could not be queued. Try again in a moment.' });
+    } finally {
+      streams.enqueue = enqueue;
+    }
+  });
+
+  it("tells the worker which provider serves a run, and when that provider's key can't be read", async () => {
+    const path = `/v1/workspaces/${workspaceId}/model-providers`;
+    const anthropic = (await owner.agent.get(path).expect(200)).body.find((p: { provider: string }) => p.provider === 'anthropic');
+    const readable = await chatRun();
+    expect((await contextJson(readable)).model).toMatchObject({ provider: 'anthropic', apiKey: 'sk-ant-test-0123456789', providerId: anthropic.id, keyUnreadable: false });
+
+    const mistral = (await owner.agent.post(path).send({ provider: 'mistral', apiKey: 'mk-test-0123456789' }).expect(201)).body;
+    // As when BETTER_AUTH_SECRET changed: the sealed key no longer opens.
+    await t.db.query(`UPDATE model_providers SET api_key_sealed = 'v1.AAAA.BBBB.CCCC' WHERE id = $1`, [mistral.id]);
+    const chatId = await newChat();
+    const runId = (
+      await owner.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo', model: { provider: 'mistral', id: 'mistral-small-2603' } } }).expect(201)
+    ).body.runId;
+    const model = (await contextJson(runId)).model;
+    expect(model).toMatchObject({ provider: 'mistral', apiKey: null, providerId: mistral.id, keyUnreadable: true });
+    await owner.agent.delete(`${path}/${mistral.id}`).expect(204);
+    // Without a provider for the model, there is no provider and nothing unreadable.
+    expect((await contextJson(runId)).model).toMatchObject({ apiKey: null, providerId: null, keyUnreadable: false });
+    for (const id of [readable, runId]) await owner.agent.post(`/v1/runs/${id}/stop`).expect(202);
+  });
+
+  it("has the indexes the leader's sweeps use", async () => {
+    const { rows } = await t.db.query(`SELECT indexname FROM pg_indexes WHERE tablename = 'runs' AND indexname = ANY($1::text[]) ORDER BY indexname`, [
+      ['idx_runs_ended_hook_next_at', 'idx_runs_queued_created_at', 'idx_runs_stopped_updated_at'],
+    ]);
+    expect(rows.map((row: { indexname: string }) => row.indexname)).toEqual(['idx_runs_ended_hook_next_at', 'idx_runs_queued_created_at', 'idx_runs_stopped_updated_at']);
+  });
+
+  it('expires an MCP card that the API instance holding its call left behind', async () => {
+    const runId = await chatRun();
+    await emit(runId, 'run.started', {});
+    const card = randomUUID();
+    await emit(runId, 'approval.requested', {
+      approval: { id: card, tool: 'write_file', title: 'Save a.md', details: 'x', input: {}, source: 'mcp', expiresAt: new Date(Date.now() - 2 * 60_000).toISOString() },
+    });
+    await waitForStatus(runId, 'waiting_approval');
+    await sweep();
+    await waitForStatus(runId, 'running');
+    expect((await t.db.query('SELECT status FROM approvals WHERE id = $1', [card])).rows[0].status).toBe('expired');
+    expect((await storedEvents(runId)).at(-1)).toEqual({ type: 'approval.resolved', data: { approvalId: card, status: 'expired', decision: null, by: null } });
+    const inbox = (await owner.agent.get(`/v1/workspaces/${workspaceId}/approvals?status=pending`).expect(200)).body as Array<{ id: string }>;
+    expect(inbox.some((approval) => approval.id === card)).toBe(false);
+    await owner.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+  });
+
+  it('sends an answer again, once, when its resume never reached the worker', async () => {
+    const runId = await chatRun();
+    await emit(runId, 'run.started', {});
+    const card = randomUUID();
+    await emit(runId, 'approval.requested', { approval: { id: card, tool: 'write_file', title: 'Save a.md', details: 'x', input: {} } });
+    await waitForStatus(runId, 'waiting_approval');
+    const { RunStreamsService } = await import('../src/runs/services/run-streams.service.js');
+    const streams = t.app.get(RunStreamsService);
+    const resume = streams.resume;
+    streams.resume = async () => {
+      throw new Error('Redis is down');
+    };
+    try {
+      const saved = await owner.agent.post(`/v1/approvals/${card}`).send({ decision: 'deny', message: 'Not now.' }).expect(503);
+      expect(saved.body.error.message).toMatch(/^Your answer is saved/);
+    } finally {
+      streams.resume = resume;
+    }
+    await waitForStatus(runId, 'running');
+    const resumes = async () => (await controls(runId)).filter((control) => control.type === 'resume');
+    expect(await resumes()).toEqual([]);
+    // A minute on, the run has done nothing since: the leader sends the answer again.
+    await t.db.query(`UPDATE approvals SET decided_at = now() - interval '2 minutes' WHERE id = $1`, [card]);
+    await sweep();
+    await eventually(async () => ((await resumes()).length ? true : undefined));
+    // Not again at the next sweep.
+    await sweep();
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(await resumes()).toEqual([
+      { runId, type: 'resume', approvalId: card, decision: 'deny', message: 'Not now.', by: JSON.stringify({ userId: owner.userId, name: 'Priya Shah' }) },
+    ]);
+    await owner.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+  });
 });

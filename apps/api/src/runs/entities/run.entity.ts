@@ -39,6 +39,10 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
 @Index(['workspaceId', 'createdAt'])
 @Index(['chatId', 'createdAt'])
 @Index(['workspaceId', 'taskId'])
+// Partial indexes for the run-events leader's sweeps, created by a migration:
+@Index('idx_runs_queued_created_at', { synchronize: false })
+@Index('idx_runs_stopped_updated_at', { synchronize: false })
+@Index('idx_runs_ended_hook_next_at', { synchronize: false })
 @Check(`"kind" IN (${list(RUN_KINDS)})`)
 @Check(`"status" IN (${list(RUN_STATUSES)})`)
 @Check(`"mode" IN (${list(RUN_MODES)})`)
@@ -118,6 +122,21 @@ export class Run {
   /** When the run-ended listeners were called; null until they have been. */
   @Column({ type: 'timestamptz', nullable: true })
   endedHookAt: Date | null;
+
+  /** How many times the run-ended listeners failed; they are called again until they succeed. */
+  @Column({ type: 'integer', default: 0 })
+  endedHookAttempts: number;
+
+  /** When the run-ended listeners are called again after a failure. */
+  @Column({ type: 'timestamptz', nullable: true })
+  endedHookNextAt: Date | null;
+
+  /**
+   * When an agent worker first read the run's context while it was queued. From then on a stop
+   * goes to the worker, which ends the run, instead of ending it at once.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  claimedAt: Date | null;
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;

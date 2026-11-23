@@ -67,6 +67,9 @@ export function AppFrame() {
                 initialQuery={palette.query}
                 onOpenChange={(open) => setPalette((previous) => ({ ...previous, open }))}
               />
+              {slots.overlays.map((Overlay, index) => (
+                <Overlay key={index} />
+              ))}
             </CommandPaletteContext>
           </ShellSlotsContext>
         </WorkspaceRuntimeProvider>

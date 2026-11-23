@@ -27,30 +27,18 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
 import { fileTextQuery } from "@/features/files/content";
-import { MarkdownPreview } from "@/features/files/editor/markdown-preview";
 import { filesStore } from "@/features/files/files-store";
+import { Markdown } from "@/lib/markdown";
 import { errorMessage } from "./api";
 import { formatDay } from "./format";
 import { ListView } from "./list-view";
 import { bodyAfterBlurb, projectBlurb, ProjectFiles, splitFrontMatter } from "./project-files";
 import { projectsQuery, tasksQuery, useUpdateProject } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, useTaskTeams } from "./task-bits";
-import { taskPaths } from "./task-paths";
+import { taskPaths, type ProjectSearch, type ProjectTab } from "./task-paths";
 import { NewTaskButton } from "./team-tasks-page";
 import { tasksUi } from "./tasks-ui";
 import type { Project, ProjectStatus } from "./types";
-
-export type ProjectTab = "overview" | "tasks" | "files";
-
-export interface ProjectSearch {
-  tab?: ProjectTab;
-  file?: string;
-}
-
-export function validateProjectSearch(search: Record<string, unknown>): ProjectSearch {
-  const tab = search.tab === "overview" || search.tab === "tasks" || search.tab === "files" ? search.tab : undefined;
-  return { tab, file: typeof search.file === "string" && search.file ? search.file : undefined };
-}
 
 const projectStatusLabels: Record<ProjectStatus, string> = {
   backlog: "Backlog",
@@ -283,7 +271,7 @@ function ProjectView({ project }: { project: Project }) {
                 <Skeleton className="h-3 w-64" />
               </div>
             ) : parts && parts.body.trim() ? (
-              <MarkdownPreview text={bodyAfterBlurb(parts.body)} />
+              <Markdown text={bodyAfterBlurb(parts.body)} className="max-w-[600px]" />
             ) : (
               <p className="text-sm text-muted-foreground">Say what this project is for, what done means and what agents should know, in project.md.</p>
             )}

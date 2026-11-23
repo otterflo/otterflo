@@ -1,11 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Cancel01Icon, Folder01Icon, HugeiconsIcon, InformationCircleIcon, Link01Icon, LockKeyIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { CommandHighlight } from "@otterflo/ui/components/command";
@@ -13,6 +12,7 @@ import type { Member } from "@/lib/api/types";
 import { initials } from "@/lib/api/use-workspace";
 import { rankByMatch } from "@/shell/commands";
 import { chatKeys, chatMembersQuery, chatsApi, membersQuery, type ChatAccess, type ChatMember, type ChatMembers } from "./api";
+import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { firstName, plural } from "./format";
 import { queryKeys } from "@/lib/api/queries";
 
@@ -95,6 +95,8 @@ function ShareForm({
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const listId = `people-${useId().replace(/:/g, "")}`;
+  const sharingOffId = `${listId}-off`;
 
   // Null: the server can't share chats yet. Undefined: still asking.
   const current: ChatMembers | null | undefined = sharing.data;
@@ -132,6 +134,8 @@ function ShareForm({
     input.current?.focus();
   };
 
+  const showList = focused && (typed.trim() !== "" || picked.length === 0) && suggestions.length > 0;
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -139,7 +143,7 @@ function ShareForm({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlight((index) => Math.max(index - 1, 0));
-    } else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && typed.trim()) {
+    } else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && showList) {
       const choice = suggestions[highlight];
       if (choice) {
         event.preventDefault();
@@ -171,7 +175,6 @@ function ShareForm({
 
   const hiddenFor = (userId: string) => check.data?.people.find((person) => person.userId === userId)?.hidden ?? [];
   const blocked = picked.filter((person) => hiddenFor(person.userId).length > 0);
-  const showList = focused && (typed.trim() !== "" || picked.length === 0) && suggestions.length > 0;
 
   return (
     <>
@@ -204,7 +207,7 @@ function ShareForm({
                       type="button"
                       aria-label={`Remove ${person.name}`}
                       onClick={() => setPicked((previous) => previous.filter((item) => item.userId !== person.userId))}
-                      className="flex size-3.5 items-center justify-center rounded-[3px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
+                      className="flex size-3.5 items-center justify-center rounded-[3px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
                     >
                       <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
                     </button>
@@ -215,9 +218,7 @@ function ShareForm({
                   autoFocus
                   value={typed}
                   aria-label="People to share with"
-                  role="combobox"
-                  aria-expanded={showList}
-                  aria-autocomplete="list"
+                  {...comboboxFieldProps(listId, showList, highlight, suggestions.length)}
                   placeholder={picked.length ? "" : "Add people from the workspace"}
                   onChange={(event) => {
                     setTyped(event.target.value);
@@ -231,20 +232,22 @@ function ShareForm({
               </div>
               {showList ? (
                 <div
+                  id={listId}
                   role="listbox"
                   aria-label="People"
                   className="absolute top-full right-0 left-0 z-10 mt-1 flex flex-col rounded-lg border border-foreground/10 bg-popover p-1 shadow-popover"
                 >
                   {suggestions.map(({ person, ranges }, index) => (
-                    <button
+                    <div
                       key={person.userId}
-                      type="button"
+                      id={comboboxOptionId(listId, index)}
                       role="option"
                       aria-selected={index === highlight}
+                      // Focus stays in the field; the highlighted person is its active descendant.
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => add(person)}
                       className={cn(
-                        "flex h-7 items-center gap-2 rounded-sm px-1.5 text-left text-sm outline-none",
+                        "flex h-7 cursor-default items-center gap-2 rounded-sm px-1.5 text-left text-sm",
                         index === highlight ? "bg-accent" : "hover:bg-accent",
                       )}
                     >
@@ -253,7 +256,7 @@ function ShareForm({
                         <CommandHighlight text={person.name} ranges={ranges} />
                       </span>
                       <span className="ml-auto truncate pl-3 text-xs text-muted-foreground">{person.email}</span>
-                    </button>
+                    </div>
                   ))}
                 </div>
               ) : null}
@@ -314,7 +317,7 @@ function ShareForm({
         ) : null}
 
         {!available && !sharing.isLoading ? (
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <p id={sharingOffId} className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
             {SHARING_OFF}. Copy link opens it for you on another device.
           </p>
@@ -328,20 +331,16 @@ function ShareForm({
         </Button>
         <span className="flex-1" />
         <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
-        {available ? (
-          <Button shortcut="mod+enter" loading={saving} disabled={!isCreator || picked.length === 0} onClick={() => void share()}>
-            Share
-          </Button>
-        ) : (
-          <Tooltip>
-            <TooltipTrigger render={<span tabIndex={0} className="rounded-md outline-none" />}>
-              <Button shortcut="mod+enter" disabled>
-                Share
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">{SHARING_OFF}</TooltipContent>
-          </Tooltip>
-        )}
+        {/* Off until the API shares chats; the body says why, so there is no hidden reason to focus. */}
+        <Button
+          shortcut="mod+enter"
+          loading={saving}
+          disabled={!available || !isCreator || picked.length === 0}
+          aria-describedby={available ? undefined : sharingOffId}
+          onClick={() => void share()}
+        >
+          Share
+        </Button>
       </DialogFooter>
     </>
   );

@@ -6,7 +6,8 @@
 
 #![allow(dead_code)]
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -14,11 +15,17 @@ use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use bytes::Bytes;
+use futures::stream::BoxStream;
 use http_body_util::BodyExt;
 use object_store::memory::InMemory;
+use object_store::path::Path;
+use object_store::{
+    CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload, ObjectMeta, ObjectStore,
+    PutMultipartOptions, PutOptions, PutPayload, PutResult,
+};
 use otterflo_storage::auth::TokenVerifier;
 use otterflo_storage::dev::{DevSigner, TokenSpec, all_actions};
-use otterflo_storage::{AppState, db, feed, router};
+use otterflo_storage::{AppState, Timeouts, db, feed, router};
 use serde_json::{Value, json};
 use sqlx::{Connection, Executor, PgConnection, PgPool};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -43,6 +50,15 @@ pub struct TestDb {
 
 impl TestDb {
     pub async fn new() -> Self {
+        let db = Self::empty().await;
+        db::migrate(&db.pool)
+            .await
+            .expect("migrate the test database");
+        db
+    }
+
+    /// A database without the schema.
+    pub async fn empty() -> Self {
         let slot = SLOTS.acquire().await.expect("semaphore closed");
         let admin_url =
             std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.into());
@@ -61,7 +77,6 @@ impl TestDb {
         let pool = db::connect(options, 5)
             .await
             .expect("connect to the test database");
-        db::migrate(&pool).await.expect("migrate the test database");
         Self {
             pool,
             name,
@@ -101,6 +116,8 @@ pub struct TestApp {
     pub signer: DevSigner,
     pub workspace_id: Uuid,
     pub objects: Arc<InMemory>,
+    /// The object store the service uses: `objects`, with its reads counted.
+    pub watched: Arc<Watched>,
     pub db: TestDb,
 }
 
@@ -108,6 +125,7 @@ pub struct Options {
     pub relay: bool,
     pub leeway: u64,
     pub ping: Duration,
+    pub timeouts: Timeouts,
 }
 
 impl Default for Options {
@@ -116,7 +134,98 @@ impl Default for Options {
             relay: false,
             leeway: 30,
             ping: Duration::from_secs(25),
+            timeouts: Timeouts::default(),
         }
+    }
+}
+
+/// An object store that counts reads and can slow them down.
+#[derive(Debug)]
+pub struct Watched {
+    inner: Arc<InMemory>,
+    reads: AtomicUsize,
+    read_delay: Mutex<Duration>,
+}
+
+impl Watched {
+    pub fn new(inner: Arc<InMemory>) -> Self {
+        Self {
+            inner,
+            reads: AtomicUsize::new(0),
+            read_delay: Mutex::new(Duration::ZERO),
+        }
+    }
+
+    /// Object reads (whole or ranges) since the last call.
+    pub fn take_reads(&self) -> usize {
+        self.reads.swap(0, Ordering::SeqCst)
+    }
+
+    pub fn slow_reads(&self, delay: Duration) {
+        *self.read_delay.lock().unwrap() = delay;
+    }
+}
+
+impl std::fmt::Display for Watched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Watched({})", self.inner)
+    }
+}
+
+#[async_trait::async_trait]
+impl ObjectStore for Watched {
+    async fn put_opts(
+        &self,
+        location: &Path,
+        payload: PutPayload,
+        opts: PutOptions,
+    ) -> object_store::Result<PutResult> {
+        self.inner.put_opts(location, payload, opts).await
+    }
+
+    async fn put_multipart_opts(
+        &self,
+        location: &Path,
+        opts: PutMultipartOptions,
+    ) -> object_store::Result<Box<dyn MultipartUpload>> {
+        self.inner.put_multipart_opts(location, opts).await
+    }
+
+    async fn get_opts(
+        &self,
+        location: &Path,
+        options: GetOptions,
+    ) -> object_store::Result<GetResult> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let delay = *self.read_delay.lock().unwrap();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        self.inner.get_opts(location, options).await
+    }
+
+    fn delete_stream(
+        &self,
+        locations: BoxStream<'static, object_store::Result<Path>>,
+    ) -> BoxStream<'static, object_store::Result<Path>> {
+        self.inner.delete_stream(locations)
+    }
+
+    fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
+        self.inner.list(prefix)
+    }
+
+    async fn list_with_delimiter(&self, prefix: Option<&Path>) -> object_store::Result<ListResult> {
+        self.inner.list_with_delimiter(prefix).await
+    }
+
+    async fn copy_opts(
+        &self,
+        from: &Path,
+        to: &Path,
+        options: CopyOptions,
+    ) -> object_store::Result<()> {
+        self.inner.copy_opts(from, to, options).await
     }
 }
 
@@ -133,14 +242,16 @@ impl TestApp {
             TokenVerifier::fixed_with_leeway(&signer.jwks_json(), ISSUER, AUDIENCE, options.leeway)
                 .unwrap();
         let objects = Arc::new(InMemory::new());
+        let watched = Arc::new(Watched::new(objects.clone()));
         let mut state = AppState::new(
             db.pool.clone(),
-            objects.clone(),
+            watched.clone(),
             tokens,
             SERVICE_TOKEN,
             options.relay,
         );
         state.feed_ping = options.ping;
+        state.timeouts = options.timeouts;
         tokio::spawn(feed::listen(
             db.pool.clone(),
             state.hub.clone(),
@@ -154,6 +265,7 @@ impl TestApp {
             signer,
             workspace_id: Uuid::new_v4(),
             objects,
+            watched,
             db,
         };
         let created = app

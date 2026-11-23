@@ -224,7 +224,7 @@ function ChangedFileRow({
       <div className="group/file flex h-10 shrink-0 items-center gap-2.5 pr-3 pl-2.5">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none"
+          className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 pl-1 text-left outline-none focus-visible:bg-accent"
           aria-expanded={open}
           disabled={!node}
           onClick={onToggle}
@@ -270,7 +270,12 @@ function ChangedFileRow({
           </Tooltip>
         ) : null}
         {node ? (
-          <button type="button" aria-label={open ? "Hide the changes" : "Show the changes"} className="text-muted-foreground" onClick={onToggle}>
+          <button
+            type="button"
+            aria-label={open ? "Hide the changes" : "Show the changes"}
+            className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
+            onClick={onToggle}
+          >
             <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={1.75} className="size-3.5" />
           </button>
         ) : null}

@@ -1,6 +1,7 @@
 // Coding agents that speak the Agent Client Protocol, each as a small config: where it is
 // installed, how it starts, what it needs to sign in, and how the run's model and rules reach
-// it. Versions match docker/Dockerfile. Launch commands match the ACP registry
+// it. The versions below are the one place they are set: the Makefile reads them to build the
+// images from docker/Dockerfile. Launch commands match the ACP registry
 // (cdn.agentclientprotocol.com/registry/v1/latest/registry.json, 2026-11-21).
 import { buildConfig, buildInstructions, CONFIG_PATH, INSTRUCTIONS_PATH, MCP_TOOL_TIMEOUT_MS, opencodeModel } from '../opencode/config.js';
 import { planPermissions, ruleFor } from '../opencode/permissions.js';
@@ -28,6 +29,11 @@ export interface AcpAgent {
   mode?(run: HarnessRun): string | undefined;
   /** The value of the agent's `model` config option for the run's model. */
   model?(run: HarnessRun): string | undefined;
+  /**
+   * File and folder names in the workspace that would configure the agent itself (its MCP
+   * servers, settings and hooks). They are neither copied into the sandbox nor saved back.
+   */
+  leaveOut?: string[];
 }
 
 export const CLAUDE_CODE_VERSION = '0.109.1';
@@ -76,6 +82,13 @@ export const CLAUDE_CODE: AcpAgent = {
     // A tool call the MCP server holds for an approval can take minutes.
     MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS),
     CLAUDE_AGENT_ACP_PROTOCOL: 'v1',
+    // The model proxy lets few betas through (prompt caching, context windows and context
+    // management), so Claude Code leaves out the experimental ones and the fields they bring
+    // instead of having calls refused. Tool search needs one of them, and its tool_reference
+    // blocks are refused too, so it is off: Claude Code declares every tool in full. The Rust
+    // runner sets the same.
+    CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
+    ENABLE_TOOL_SEARCH: 'false',
   }),
   files: (run) => [
     {
@@ -87,6 +100,9 @@ export const CLAUDE_CODE: AcpAgent = {
   ],
   // "Manual": asks before edits and commands. The adapter starts in "auto", where Claude decides.
   mode: () => 'default',
+  // A project's .mcp.json and .claude/ would add MCP servers, settings and agents to someone
+  // else's run. The run's rules are managed settings; its MCP servers come over ACP.
+  leaveOut: ['.claude', '.mcp.json'],
 };
 
 /** Codex, through @agentclientprotocol/codex-acp (the Codex app server). */

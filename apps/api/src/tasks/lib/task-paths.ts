@@ -8,6 +8,12 @@ import { PROJECT_FILE_NAME } from './project-file.js';
 
 export const TASKS_FOLDER = 'tasks';
 
+/** Task files and project.md files larger than this are listed with an error, never read. */
+export const MAX_TASK_FILE_BYTES = 512 * 1024;
+
+/** The error for a task file or project.md over MAX_TASK_FILE_BYTES. */
+export const tooLargeMessage = (what: string) => `${what} is larger than ${MAX_TASK_FILE_BYTES / 1024} KB, so Otterflo doesn't read it. Make it smaller.`;
+
 export const segmentsOf = (path: string) => path.split('/').filter(Boolean);
 
 export function dirname(path: string): string {

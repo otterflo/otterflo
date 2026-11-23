@@ -1,4 +1,4 @@
-import type { Message } from "@/lib/api/types";
+import type { Chat, Message } from "@/lib/api/types";
 
 /*
  * A chat's history as the panel draws it: each person's message, followed by the run it started.
@@ -56,6 +56,14 @@ export function latestRunId(messages: readonly Message[]): string | null {
     if (runId) return runId;
   }
   return null;
+}
+
+/**
+ * A chat's newest run, which Stop (⌘.), the approval keys and the queue follow: the last
+ * message's, else the one the chat says is going (before its messages load).
+ */
+export function chatRunId(messages: readonly Message[] | undefined, chat: Pick<Chat, "activeRun"> | null | undefined): string | null {
+  return latestRunId(messages ?? []) ?? chat?.activeRun?.id ?? null;
 }
 
 /** A title from the first message: its first line, cut at a word near 60 characters. */

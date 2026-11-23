@@ -3,6 +3,7 @@ import {
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
+  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -34,12 +35,13 @@ export class ApprovalsController {
   @ApiOperation({
     summary: 'Answer an approval',
     description:
-      'Only the person the run acts for can answer. `always_allow` also allows the tool for them from now on, in ' +
-      "this workspace. With `deny`, `message` goes back to the agent as the reason. The run then resumes.",
+      'Only the person the run acts for can answer, signed in: an API key gets 403. `always_allow` also allows the ' +
+      "tool for them from now on, in this workspace. With `deny`, `message` goes back to the agent as the reason. The run then resumes.",
   })
   @ApiOkResponse({ type: ApprovalDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'Sent with an API key.' })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  @ApiConflictResponse({ type: ErrorResponse, description: 'Already answered, or the run ended.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'Already answered, the run ended, or the card expired (past `expiresAt`).' })
   decide(@CurrentActor() actor: Actor, @Param('approvalId') approvalId: string, @Body() body: DecideApprovalDto): Promise<ApprovalDto> {
     return this.approvals.decide(actor, approvalId, body);
   }

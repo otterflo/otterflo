@@ -28,19 +28,30 @@ export interface UpdateNodeInput {
 // From contracts/change-events.md.
 export type ChangeKind = "create" | "update" | "rename" | "move" | "delete" | "restore";
 
-export interface ChangeEvent {
+/** A change event as the feed sends it (contracts/change-events.md). */
+export interface FeedEvent {
   /** Per-workspace sequence number, from 1. */
   seq: number;
   workspaceId: string;
   nodeId: string;
+  /** The node's share root after the change. */
   rootId: string;
-  /** `null` for share roots. */
+  /**
+   * On a `move` into another share root: the root the node left. `null` on every other event,
+   * moves within one root included. Older servers leave it out.
+   */
+  fromRootId?: string | null;
+  /**
+   * `null` for share roots. Also `null`, with `name` and `path`, in a `move` sent to a token that
+   * can list `fromRootId` but not `rootId`: the node left this client's view.
+   */
   parentId: string | null;
   kind: ChangeKind;
   nodeKind: NodeKind;
-  name: string;
-  /** The node's path after the change. */
-  path: string;
+  /** The node's name after the change; `null` only in a move out of view (see `parentId`). */
+  name: string | null;
+  /** The node's path after the change; `null` only in a move out of view (see `parentId`). */
+  path: string | null;
   /** The file's version after the change; `null` for folders. */
   version: number | null;
   /** The file's size in bytes after the change; `null` for folders. Older servers leave it out. */
@@ -56,4 +67,14 @@ export interface ChangeEvent {
   at: string;
 }
 
-export type FeedMessage = { type: "event"; event: ChangeEvent } | { type: "ping" };
+/**
+ * A change, as the tree tells its subscribers once it has applied it. The same as `FeedEvent`,
+ * except that a move out of view still names the node: `name` and `path` are where it was
+ * before it left, the last this client saw of it.
+ */
+export interface ChangeEvent extends Omit<FeedEvent, "name" | "path"> {
+  name: string;
+  path: string;
+}
+
+export type FeedMessage = { type: "event"; event: FeedEvent } | { type: "ping" };

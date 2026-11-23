@@ -2,7 +2,8 @@
  * The shell registry: the one list a screen edits to join the app (docs/specs/web-shell.md).
  *
  * - `activities`: activity bar order. An entry brings its icon, side panel and routes.
- * - `slots`: parts of other screens a feature fills in (the chat column of the workbench).
+ * - `slots`: parts of other screens a feature fills in (the chat column of the workbench), and
+ *   overlays every signed-in screen keeps (the task composer and its C key).
  * - `commandSources`: what ⌘K searches, in `order`.
  * - `statusItems`: the status bar, left and right.
  */
@@ -16,6 +17,7 @@ import { connectionsActivity, monitorsActivity, searchActivity } from "@/feature
 import { settingsActivity } from "@/features/settings/activity";
 import { tasksActivity } from "@/features/tasks/activity";
 import { taskCommands } from "@/features/tasks/commands";
+import { TasksOverlay } from "@/features/tasks/overlay";
 import type { ActivityDefinition } from "./activity";
 import type { CommandSource } from "./commands";
 import { accountCommands, navigationCommands } from "./shell-commands";
@@ -35,6 +37,7 @@ export const activities: readonly ActivityDefinition[] = [
 
 export const slots: ShellSlots = {
   chatPanel: ChatPanel,
+  overlays: [TasksOverlay],
 };
 
 export const commandSources: readonly CommandSource[] = [fileCommands, chatCommands, taskCommands, navigationCommands(activities), accountCommands];

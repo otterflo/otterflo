@@ -2,11 +2,11 @@ import { Injectable } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { decodeText, mediaTypeFor } from '../../mcp/lib/paths.js';
-import { StorageError } from '../../storage/lib/storage-http.js';
+import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { type ProjectRow, TaskIndexService } from './task-index.service.js';
 import { type RefResolver, TaskAccessService, type TaskScope } from './task-access.service.js';
-import { basename, dirname, joinPath, TASKS_FOLDER } from '../lib/task-paths.js';
+import { basename, dirname, joinPath, MAX_TASK_FILE_BYTES, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
 import { readFrontMatter } from '../lib/front-matter.js';
 import {
@@ -22,6 +22,13 @@ import type { CreateProjectDto, ProjectDto, UpdateProjectDto } from '../dto/proj
 const MARKDOWN = mediaTypeFor(PROJECT_FILE_NAME);
 /** Saves retried when someone else saves project.md at the same moment. */
 const SAVE_ATTEMPTS = 3;
+
+/** A team's tasks/ folder holds its tasks, so no project may take that name. */
+function checkProjectName(name: string): void {
+  if (name.trim().toLowerCase() === TASKS_FOLDER) {
+    throw invalid(`"${name.trim()}" is the folder that holds a team's tasks, so it can't be a project's name. Pick another name.`);
+  }
+}
 
 /**
  * Projects: a folder in a team folder, with its details in project.md and its tasks in tasks/.
@@ -53,6 +60,7 @@ export class ProjectsService {
    * already exists without a project.md becomes the project.
    */
   async create(actor: Actor, workspaceId: string, input: CreateProjectDto): Promise<ProjectDto> {
+    checkProjectName(input.name);
     const scope = await this.access.scope(actor, workspaceId);
     const team = await this.access.team(scope, input.teamId);
     const lead = input.lead ? await this.leadRef(scope, input.lead) : null;
@@ -93,6 +101,7 @@ export class ProjectsService {
 
   /** Changes a project. Renaming renames its folder; the rest is saved in project.md. */
   async update(actor: Actor, projectId: string, input: UpdateProjectDto): Promise<ProjectDto> {
+    if (input.name !== undefined) checkProjectName(input.name);
     const { row, scope } = await this.find(actor, projectId);
     const lead = input.lead === undefined ? undefined : input.lead === null ? null : await this.leadRef(scope, input.lead);
     const storage = await this.files.as(actor, row.workspace_id);
@@ -125,7 +134,10 @@ export class ProjectsService {
         targetDate: input.targetDate,
       };
       for (let attempt = 1; ; attempt++) {
-        const content = await storage.files.readContent(file.id);
+        if ((file.size ?? 0) > MAX_TASK_FILE_BYTES) throw invalid(tooLargeMessage(file.path));
+        const content = await storage.files.readContent(file.id, undefined, { maxBytes: MAX_TASK_FILE_BYTES }).catch((error: unknown) => {
+          throw error instanceof FileTooLargeError ? invalid(tooLargeMessage(file!.path)) : error;
+        });
         const text = decodeText(content.bytes);
         if (text === null) throw invalid(`${file.path} is not a text file.`);
         const problem = readFrontMatter(text).error;

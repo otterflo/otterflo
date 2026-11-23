@@ -73,18 +73,50 @@ type Data = Record<string, unknown>;
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
+/**
+ * Queued, then working (running or waiting for an answer), then ended: finished, failed or
+ * stopped. A run's status only moves forward, so a stopped run never shows as running again,
+ * whatever comes after `run.stopped` (features/chats/run-state.ts keeps the same order).
+ */
+function rank(status: RunStatus | null): number {
+  if (status === null) return -1;
+  if (status === "queued") return 0;
+  if (status === "running" || status === "waiting_approval") return 1;
+  return 2;
+}
+
+/** The status further along: what a run's events say, or what the API has stored, if that is later. */
+export function furthestStatus(live: RunStatus | null | undefined, stored: RunStatus): RunStatus {
+  return live && rank(live) >= rank(stored) ? live : stored;
+}
+
+const CANCELED = { status: "canceled", decision: null } as const;
+
+/** Cards nobody answered are canceled once the run stops or ends. */
+function cancelPending(approvals: RunApproval[]): RunApproval[] {
+  return approvals.some((approval) => !approval.resolved)
+    ? approvals.map((approval) => (approval.resolved ? approval : { ...approval, resolved: CANCELED }))
+    : approvals;
+}
+
+/** Working, and waiting for an answer while a card is still pending. */
+function workingStatus(approvals: readonly RunApproval[]): RunStatus {
+  return approvals.some((approval) => !approval.resolved) ? "waiting_approval" : "running";
+}
+
 /** The view after one event. Events at or before `lastSeq` (a replay) change nothing. */
 export function applyRunEvent(view: RunView, type: string, data: Data): RunView {
   const seq = typeof data.seq === "number" ? data.seq : null;
   if (seq !== null && seq <= view.lastSeq) return view;
   const next: RunView = { ...view, lastSeq: seq ?? view.lastSeq };
+  const working = rank(view.status) < 1 ? "running" : view.status;
   switch (type) {
     case "run.started": {
       const run = data.run as Run | undefined;
-      return { ...next, run: run ?? next.run, status: next.ended ? next.status : "running" };
+      return { ...next, run: run ?? next.run, status: working };
     }
     case "message.delta":
-      return { ...next, streaming: next.streaming + (text(data.text) ?? "") };
+      return { ...next, status: working, streaming: next.streaming + (text(data.text) ?? "") };
     case "message.completed":
       return { ...next, streaming: "", lastMessage: text(data.text) ?? (next.streaming || next.lastMessage) };
     case "step.started": {
@@ -92,7 +124,7 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       if (!stepId) return next;
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as RunStep["tool"]) : null;
       const step: RunStep = { stepId, title: text(data.title) ?? tool?.name ?? "Working", tool, status: "running", summary: null };
-      return { ...next, steps: [...next.steps.filter((item) => item.stepId !== stepId), step] };
+      return { ...next, status: working, steps: [...next.steps.filter((item) => item.stepId !== stepId), step] };
     }
     case "step.finished": {
       const stepId = text(data.stepId);
@@ -109,25 +141,36 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
     case "approval.requested": {
       const approval = data.approval as Approval | undefined;
       if (!approval?.id) return next;
-      return {
-        ...next,
-        status: next.ended ? next.status : "waiting_approval",
-        approvals: [...next.approvals.filter((item) => item.id !== approval.id), { ...approval, resolved: null }],
-      };
+      // A card asked for after the run stopped or ended is stored as canceled; one already
+      // answered comes with its answer. Only a pending card on a working run waits for someone.
+      const over = rank(next.status) === 2;
+      const pending = (approval.status ?? "pending") === "pending" && !over;
+      const resolved: RunApproval["resolved"] = pending
+        ? null
+        : over && approval.status === "pending"
+          ? CANCELED
+          : { status: approval.status, decision: approval.decision ?? null };
+      const approvals = [...next.approvals.filter((item) => item.id !== approval.id), { ...approval, resolved }];
+      return { ...next, approvals, status: over ? next.status : workingStatus(approvals) };
     }
     case "approval.resolved": {
       const id = text(data.approvalId);
       const approvals = next.approvals.map((approval) =>
         approval.id === id ? { ...approval, resolved: { status: text(data.status) ?? "resolved", decision: text(data.decision) } } : approval,
       );
-      const waiting = approvals.some((approval) => !approval.resolved);
-      return { ...next, approvals, status: next.ended ? next.status : waiting ? "waiting_approval" : "running" };
+      return { ...next, approvals, status: rank(next.status) === 2 ? next.status : workingStatus(approvals) };
     }
     case "run.stopped": {
       const by = data.by && typeof data.by === "object" ? text((data.by as Data).name) : null;
-      return { ...next, stoppedBy: by ?? next.stoppedBy, status: next.ended ? next.status : "stopped" };
+      return {
+        ...next,
+        stoppedBy: by ?? next.stoppedBy,
+        approvals: cancelPending(next.approvals),
+        status: rank(next.status) === 2 ? next.status : "stopped",
+      };
     }
     case "run.finished": {
+      // The run's last word: the API records the status it carries.
       const status = text(data.status) === "stopped" ? "stopped" : "finished";
       return {
         ...next,
@@ -137,7 +180,7 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
         usage: (data.usage as Run["usage"] | undefined) ?? next.usage,
         changedFiles: strings(data.changedFiles),
         conflicts: strings(data.conflicts),
-        approvals: next.approvals.map((approval) => approval.resolved ? approval : { ...approval, resolved: { status: "canceled", decision: null } }),
+        approvals: cancelPending(next.approvals),
       };
     }
     case "run.failed":
@@ -149,7 +192,7 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
         usage: (data.usage as Run["usage"] | undefined) ?? next.usage,
         changedFiles: data.changedFiles ? strings(data.changedFiles) : next.changedFiles,
         conflicts: data.conflicts ? strings(data.conflicts) : next.conflicts,
-        approvals: next.approvals.map((approval) => approval.resolved ? approval : { ...approval, resolved: { status: "canceled", decision: null } }),
+        approvals: cancelPending(next.approvals),
       };
     default:
       return next;

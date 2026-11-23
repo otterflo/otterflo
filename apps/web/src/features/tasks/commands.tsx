@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { CheckmarkSquare02Icon, FolderAddIcon, HugeiconsIcon, TaskAdd01Icon } from "@otterflo/ui/lib/icons";
@@ -7,7 +7,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
 import { tasksQuery } from "./queries";
 import { useComposerDefaults } from "./quick-create";
-import { parseTasksPath, taskPaths } from "./task-paths";
+import { taskPaths } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 
 const MAX_TASKS = 6;
@@ -32,7 +32,6 @@ export const taskCommands: CommandSource = {
   useGroups(query) {
     const { workspace } = useActiveWorkspace();
     const navigate = useNavigate();
-    const pathname = useRouterState({ select: (state) => state.location.pathname });
     const defaults = useComposerDefaults(workspace.id);
     const trimmed = query.trim();
     const settled = useSettled(trimmed);
@@ -43,27 +42,20 @@ export const taskCommands: CommandSource = {
     });
     if (!trimmed) return [];
 
-    // The task dialogs live on the task screens: go there first when the palette opens elsewhere.
-    const inTasks = parseTasksPath(pathname).view !== "elsewhere";
+    // The task dialogs are on every screen (the shell's overlays), so they open in place.
     const actions: CommandEntry[] = [
       {
         id: "task:new",
         label: "New task",
         icon: <HugeiconsIcon icon={TaskAdd01Icon} strokeWidth={1.5} />,
         meta: "C",
-        run: () => {
-          tasksUi.openQuickCreate(defaults());
-          if (!inTasks) void navigate({ to: taskPaths.myTasks() });
-        },
+        run: () => tasksUi.openQuickCreate(defaults()),
       },
       {
         id: "task:new-project",
         label: "New project",
         icon: <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />,
-        run: () => {
-          tasksUi.openCreateProject({ teamId: defaults().teamId });
-          if (!inTasks) void navigate({ to: taskPaths.myTasks() });
-        },
+        run: () => tasksUi.openCreateProject({ teamId: defaults().teamId }),
       },
       {
         id: "task:mine",

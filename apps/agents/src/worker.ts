@@ -15,7 +15,7 @@ import type { AgentKind, SegmentMode, SegmentResult, StopReason } from './kinds/
 import { createLogger, describeError, type Logger } from './log.js';
 import { roundUsage, sumUsage } from './models/cost.js';
 import { privateEndpointProblem } from './models/endpoints.js';
-import { modelFor } from './models/model.js';
+import { modelFor, modelKey } from './models/model.js';
 import {
   type ControlMessage,
   type Decision,
@@ -25,12 +25,14 @@ import {
   type RunContext,
   RUNS_STREAM,
   type StreamEntry,
+  WORKER_ALIVE_PREFIX,
   WORKER_CONTROL_CHANNEL,
   WORKER_GROUP,
 } from './protocol.js';
 import { ModelProxy } from './proxy/model-proxy.js';
-import { RunSegment } from './segment.js';
+import { RunSegment, type SaveReport } from './segment.js';
 import { type RunState, RunStateStore } from './state.js';
+import { clipText } from './text.js';
 
 const BLOCK_MS = 2_000;
 const HEARTBEAT_MS = 15_000;
@@ -45,6 +47,11 @@ const CLAIM_IDLE_MS = 60_000;
 const SHUTDOWN_WAIT_MS = 15_000;
 
 export const INTERRUPTED = 'The agent worker stopped while it was working on this run. Start it again.';
+
+/** Whether this worker takes a run: the built-in agent's always, coding agents' unless CODING_RUNNER=rust. */
+export function takesRun(harness: string, codingRunner: 'ts' | 'rust'): boolean {
+  return codingRunner === 'ts' || harness === OTTERFLO_AGENT_ID;
+}
 
 /**
  * What a coding agent's run says when its worker stops. Coding agents wait in the worker's
@@ -70,6 +77,8 @@ export interface WorkerOptions {
   /** Where events go. Default: the `otterflo:run-events` stream. */
   events?: EventWriter;
   maxSteps?: number;
+  /** How long API calls are tried while the API is unreachable, in ms. Default about a minute; tests set less. */
+  apiRetryMs?: number;
 }
 
 /**
@@ -101,13 +110,19 @@ export class Worker {
   private mastra!: Mastra;
   private writer!: EventWriter;
   private proxy: ModelProxy | null = null;
+  /**
+   * With ALLOW_PRIVATE_MODEL_ENDPOINTS=false: the built-in agent's calls to an address a
+   * workspace chose go through it, on this machine only (see builtInModel).
+   */
+  private localProxy: ModelProxy | null = null;
+  private readonly builtInTokens = new Map<string, string>();
   private coding: CodingAgents | null = null;
 
   constructor(private readonly options: WorkerOptions) {
     this.env = options.env;
     this.log = options.log ?? createLogger(options.env.LOG_LEVEL, 'agents');
     this.consumer = options.env.consumer;
-    this.api = new ApiClient(options.env.API_INTERNAL_URL, options.env.AGENTS_SERVICE_TOKEN);
+    this.api = new ApiClient(options.env.API_INTERNAL_URL, options.env.AGENTS_SERVICE_TOKEN, options.apiRetryMs);
   }
 
   async start(): Promise<void> {
@@ -135,9 +150,13 @@ export class Worker {
     });
     await this.mastra.getStorage()?.init();
 
+    if (!env.ALLOW_PRIVATE_MODEL_ENDPOINTS) {
+      this.localProxy = new ModelProxy({ host: '127.0.0.1', port: 0, allowPrivateEndpoints: false, log: this.log });
+      await this.localProxy.start();
+    }
     this.kinds.set(
       'otterflo',
-      otterfloKind({ mastra: this.mastra, modelFor: this.options.modelFor ?? ((ctx) => modelFor(ctx.model, env)), maxSteps: this.options.maxSteps }),
+      otterfloKind({ mastra: this.mastra, modelFor: this.options.modelFor ?? ((ctx) => this.builtInModel(ctx)), maxSteps: this.options.maxSteps }),
     );
     for (const kind of this.options.kinds ?? []) this.kinds.set(kind.harness, kind);
     await this.startCodingAgents();
@@ -161,7 +180,13 @@ export class Worker {
     this.running = true;
     this.loops.push(this.readLoop(this.runsReader, RUNS_STREAM, (entry) => this.takeRun(entry)));
     this.loops.push(this.readLoop(this.controlReader, RUN_CONTROL_STREAM, (entry) => this.takeControl(entry)));
-    this.timers.push(setInterval(() => void this.store.heartbeat(this.consumer).catch(() => undefined), HEARTBEAT_MS));
+    await this.markAlive();
+    this.timers.push(
+      setInterval(() => {
+        void this.store.heartbeat(this.consumer).catch(() => undefined);
+        void this.markAlive();
+      }, HEARTBEAT_MS),
+    );
     this.timers.push(setInterval(() => void this.sweep(), SWEEP_MS));
     if (this.coding) {
       this.timers.push(setInterval(() => void this.reportCodingAgents(), REPORT_MS));
@@ -183,6 +208,10 @@ export class Worker {
   /** The model proxy and the coding agents whose images are here, when this worker runs any. */
   private async startCodingAgents(): Promise<void> {
     const { env } = this;
+    if (env.CODING_RUNNER === 'rust') {
+      this.log.info('Coding agents run on the Rust runner (CODING_RUNNER=rust); this worker skips their runs');
+      return;
+    }
     if (env.SANDBOX_PROVIDER !== 'docker' && !this.options.harnesses?.length) return;
     this.proxy = new ModelProxy({
       host: env.MODEL_PROXY_HOST,
@@ -226,6 +255,8 @@ export class Worker {
     await Promise.race([Promise.allSettled([...this.tasks]), sleep(SHUTDOWN_WAIT_MS)]);
     await Promise.allSettled(this.loops);
     await this.proxy?.stop().catch(() => undefined);
+    await this.localProxy?.stop().catch(() => undefined);
+    await this.redis.del(`${WORKER_ALIVE_PREFIX}${this.consumer}`).catch(() => undefined);
     await this.redis.quit().catch(() => this.redis.disconnect());
     await this.pool.end().catch(() => undefined);
   }
@@ -312,6 +343,8 @@ export class Worker {
     }
     // Stopped (or failed) before a worker picked it up.
     if (ctx.run.status !== 'queued') return this.ack(RUNS_STREAM, entryId);
+    // With CODING_RUNNER=rust, the Rust runner (apps/runner) takes coding agents' runs.
+    if (!takesRun(ctx.run.agent.harness, this.env.CODING_RUNNER)) return this.ack(RUNS_STREAM, entryId);
     const state = await this.store.claimStart(runId, this.consumer);
     await this.ack(RUNS_STREAM, entryId);
     if (!state) return;
@@ -334,6 +367,7 @@ export class Worker {
     });
     this.active.set(runId, segment);
     let result: SegmentResult;
+    let suspended = false;
     try {
       if (mode.type === 'start') await events.send('run.started', { run: ctx.run });
       const harness = ctx.run.agent.harness;
@@ -355,14 +389,24 @@ export class Worker {
           result = segment.signal.aborted ? { type: 'stopped' } : { type: 'failed', error: describeError(error) };
         }
       }
-      await this.finishSegment(ctx, segment, events, result);
+      suspended = await this.finishSegment(ctx, segment, events, result);
     } finally {
       segment.dispose();
       this.active.delete(runId);
+      const token = this.builtInTokens.get(runId);
+      if (token) this.localProxy?.close(token);
+      this.builtInTokens.delete(runId);
+    }
+    // A stop that came while the segment suspended found it still here, after it had read its
+    // stop reason. The run waits for an approval now: end it as a stop while waiting does.
+    if (suspended && segment.stopReason()?.kind === 'stop') {
+      const waiting = await this.store.claimStopWaiting(runId);
+      if (waiting) await this.endWaiting(waiting);
     }
   }
 
-  private async finishSegment(ctx: RunContext, segment: RunSegment, events: EventSink, result: SegmentResult): Promise<void> {
+  /** Reports how the segment ended. True when the run now waits for an approval. */
+  private async finishSegment(ctx: RunContext, segment: RunSegment, events: EventSink, result: SegmentResult): Promise<boolean> {
     const runId = ctx.run.id;
     const reason = segment.stopReason();
     const coding = ctx.run.agent.harness !== OTTERFLO_AGENT_ID;
@@ -402,24 +446,52 @@ export class Worker {
       });
       await events.flush();
       this.log.info(`Run ${runId}: waiting for approval of ${result.call.toolName}`);
-      return;
+      return true;
     }
 
-    const conflicts = segment.conflicts();
+    const report = segment.saveReport();
+    const { conflicts } = report;
     await this.store.markEnded({ runId, usage, activeMs: segment.activeMs(), changedFiles });
     if (result.type === 'failed') {
-      await events.send('run.failed', { error: result.error, usage, changedFiles, conflicts });
+      const error = withSaveNotes(result.error, report);
+      await events.send('run.failed', { error, usage, changedFiles, conflicts });
       this.log.info(`Run ${runId}: failed (${result.error})`);
     } else if (result.type === 'stopped') {
-      const summary = withConflicts(stopSummary(reason ?? { kind: 'stop' }, ctx), conflicts);
+      const summary = withSaveNotes(stopSummary(reason ?? { kind: 'stop' }, ctx), report);
       await events.send('run.finished', { status: 'stopped', summary, usage, changedFiles, conflicts });
       this.log.info(`Run ${runId}: stopped`);
     } else {
-      const summary = withConflicts(finishSummary(result.summary ?? segment.lastMessage, changedFiles), conflicts);
+      const summary = withSaveNotes(finishSummary(result.summary ?? segment.lastMessage, changedFiles), report);
       await events.send('run.finished', { status: 'finished', summary, usage, changedFiles, conflicts });
       this.log.info(`Run ${runId}: finished`);
     }
     await events.flush();
+    return false;
+  }
+
+  /**
+   * The built-in agent's model. With ALLOW_PRIVATE_MODEL_ENDPOINTS=false, a model at an address
+   * the workspace chose (an OpenAI-compatible endpoint, or OpenAI through a proxy) is called
+   * through this worker's own model proxy, on this machine. The proxy checks each address as it
+   * connects and never follows a redirect. Mastra's own client would follow a redirect, and look
+   * the name up again after the check made before the segment.
+   */
+  private builtInModel(ctx: RunContext): MastraModelConfig {
+    // Checks the key first: a run without one fails with the reason.
+    const direct = modelFor(ctx.model, this.env);
+    if (!this.localProxy || !ctx.model.baseUrl) return direct;
+    const proxied = this.localProxy.open(
+      {
+        runId: ctx.run.id,
+        route: { api: 'openai', provider: ctx.model.provider, baseUrl: ctx.model.baseUrl, apiKey: modelKey(ctx.model, this.env), model: ctx.model.id },
+        // The worker counts the built-in agent's calls itself, from Mastra's steps.
+        onUsage: () => undefined,
+        refusal: () => null,
+      },
+      this.localProxy.localUrl,
+    );
+    this.builtInTokens.set(ctx.run.id, proxied.token);
+    return modelFor({ ...ctx.model, apiKey: proxied.token, baseUrl: proxied.baseUrl }, this.env);
   }
 
   /**
@@ -446,10 +518,19 @@ export class Worker {
     this.log.warn(`Run ${state.runId}: ended as interrupted`);
   }
 
-  /** Runs whose worker stopped sending heartbeats (it crashed or lost its connection). */
-  private async sweep(): Promise<void> {
+  /**
+   * Runs whose worker stopped sending heartbeats (it crashed or lost its connection). A run is
+   * taken only once its worker is confirmed gone: a worker that is only slow to write to
+   * Postgres still renews its Redis key (`otterflo:agents:alive:<worker>`) and keeps its runs.
+   * Public for tests; a timer runs it every 30 seconds.
+   */
+  async sweep(): Promise<void> {
     try {
-      for (const state of await this.store.takeInterrupted(this.consumer, STALE_SECONDS)) {
+      for (const stale of await this.store.staleRuns(STALE_SECONDS)) {
+        if (stale.owner === this.consumer && this.active.has(stale.runId)) continue;
+        if (stale.owner && (await this.redis.exists(`${WORKER_ALIVE_PREFIX}${stale.owner}`))) continue;
+        const state = await this.store.claimStale(stale.runId, stale.owner, STALE_SECONDS);
+        if (!state) continue;
         await this.failInterrupted(state);
         // A coding agent's sandbox, on a Docker host this worker shares.
         await this.coding?.removeRunSandbox(state.runId).catch(() => undefined);
@@ -457,6 +538,11 @@ export class Worker {
     } catch (error) {
       this.log.warn(`Looking for interrupted runs: ${describeError(error)}`);
     }
+  }
+
+  /** Renews this worker's Redis key, which says it is alive, for as long as a heartbeat counts. */
+  private async markAlive(): Promise<void> {
+    await this.redis.set(`${WORKER_ALIVE_PREFIX}${this.consumer}`, String(Date.now()), 'PX', STALE_SECONDS * 1000).catch(() => undefined);
   }
 
   /** Forgets Mastra's snapshot of a suspended run that will never resume. */
@@ -488,11 +574,12 @@ export class Worker {
     if (control.type === 'stop') {
       const local = this.active.get(control.runId);
       if (local) return local.abort({ kind: 'stop' });
-      if (!fromStream) return;
+      // A run waiting for an approval ends here, once, whichever worker claims it. A worker that
+      // finished a segment after another worker tried this hears the stop again, so it tries too.
       const waiting = await this.store.claimStopWaiting(control.runId);
       if (waiting) return this.endWaiting(waiting);
       // Another worker may be working on it.
-      await this.redis.publish(WORKER_CONTROL_CHANNEL, JSON.stringify(control));
+      if (fromStream) await this.redis.publish(WORKER_CONTROL_CHANNEL, JSON.stringify(control));
       return;
     }
     if (control.type === 'hold' || control.type === 'release') {
@@ -513,10 +600,11 @@ export class Worker {
       try {
         ctx = await this.api.context(control.runId);
       } catch (error) {
-        await this.store.markEnded({ runId: state.runId, usage: sumUsage(state.usage, state.pendingUsage), activeMs: state.activeMs, changedFiles: state.changedFiles });
+        const usage = roundUsage(sumUsage(state.usage, state.pendingUsage));
+        await this.store.markEnded({ runId: state.runId, usage, activeMs: state.activeMs, changedFiles: state.changedFiles });
         await this.dropSnapshot(state.runId);
         const events = new EventSink(this.writer, state.runId);
-        await events.send('run.failed', { error: `The run could not resume: ${describeError(error)}` });
+        await events.send('run.failed', { error: `The run could not resume: ${describeError(error)}`, usage, changedFiles: state.changedFiles, conflicts: [] });
         await events.flush();
         return;
       }
@@ -572,6 +660,29 @@ function money(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
+/** "/a.md", "/a.md, /b.md and 3 more": a few paths, each cut to a readable length. */
+function listPaths(paths: string[], shown = 3): string {
+  const listed = paths.slice(0, shown).map((path) => clipText(path, 200));
+  if (paths.length <= shown) return listed.length > 1 ? `${listed.slice(0, -1).join(', ')} and ${listed.at(-1)}` : (listed[0] ?? '');
+  return `${listed.join(', ')} and ${paths.length - shown} more`;
+}
+
+/**
+ * A summary that also says what the run's save-back didn't do: files someone else saved
+ * meanwhile (as withConflicts), files not saved and why, files the agent deleted that were kept,
+ * and why the changed files could not be saved at all.
+ */
+export function withSaveNotes(summary: string, report: SaveReport): string {
+  let text = withConflicts(summary, report.conflicts);
+  if (report.skipped.length > 0) {
+    const items = report.skipped.map((item) => `${item.path} (${item.reason.replace(/\.$/, '')})`);
+    text += ` Not saved: ${listPaths(items)}.`;
+  }
+  if (report.deleted.length > 0) text += ` Deleted in the sandbox but kept in the workspace: ${listPaths(report.deleted)}.`;
+  if (report.saveError) text += ` The changed files could not be saved: ${report.saveError}`;
+  return text;
+}
+
 export function stopSummary(reason: StopReason, ctx: RunContext): string {
   if (reason.kind === 'budget' && reason.limit === 'cost') return `Stopped: the run reached its spending limit of ${money(ctx.budget.maxCostCents)}.`;
   if (reason.kind === 'budget') return `Stopped: the run reached its time limit of ${ctx.budget.maxMinutes} minutes.`;
@@ -588,7 +699,7 @@ export function withConflicts(summary: string, conflicts: string[]): string {
 /** The run's summary: the start of the agent's last message, or what it changed. */
 export function finishSummary(lastMessage: string, changedFiles: string[]): string {
   const text = lastMessage.trim().split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').trim();
-  if (text) return text.length > 280 ? `${text.slice(0, 279)}…` : text;
+  if (text) return clipText(text, 280);
   if (!changedFiles.length) return 'Done.';
   return `Done. Changed ${changedFiles.length === 1 ? changedFiles[0] : `${changedFiles.length} files`}.`;
 }

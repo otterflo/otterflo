@@ -209,9 +209,10 @@ describe('coding agents in the worker (fake harness)', () => {
     model.state.usage = { prompt_tokens: 260_000, completion_tokens: 0 };
     const runId = await queueRun(
       async (run, callbacks) => {
-        await callModel(run);
+        // A call names how much it may write, so its worst case fits in the budget.
+        await callModel(run, { model: 'x', max_tokens: 1_000, messages: [] });
         await aborted(callbacks.signal);
-        refused = (await callModel(run)).status;
+        refused = (await callModel(run, { model: 'x', max_tokens: 1_000, messages: [] })).status;
         return { status: 'stopped', summary: 'Stopped.', usage: EMPTY, changedFiles: [] };
       },
       { budget: { maxCostCents: 50, maxMinutes: 30 } },
@@ -220,6 +221,56 @@ describe('coding agents in the worker (fake harness)', () => {
     expect(finished.data).toMatchObject({ status: 'stopped', summary: 'Stopped: the run reached its spending limit of $0.50.', usage: { inputTokens: 260_000, costCents: 52 } });
     expect(refused).toBe(403);
     expect(model.calls).toHaveLength(1);
+  });
+
+  it("refuses a call whose worst case could pass the budget before it goes out, and stops the run", async () => {
+    await startWorker();
+    let answer: { status: number; message: string } | undefined;
+    const runId = await queueRun(
+      async (run, callbacks) => {
+        // No max_tokens: it could write 128,000 tokens of gpt-6.2-sol, up to $1.92, over a 50-cent budget.
+        const res = await callModel(run);
+        answer = { status: res.status, message: ((await res.json()) as { error: { message: string } }).error.message };
+        await aborted(callbacks.signal);
+        return { status: 'stopped', summary: 'Stopped.', usage: EMPTY, changedFiles: [] };
+      },
+      { budget: { maxCostCents: 50, maxMinutes: 30 } },
+    );
+    const finished = await waitFor(runId, 'run.finished');
+    expect(answer).toEqual({
+      status: 403,
+      message: "This model call could cost up to $1.92, more than the $0.50 left of the run's spending limit of $0.50, so Otterflo stopped the run.",
+    });
+    expect(finished.data).toMatchObject({ status: 'stopped', summary: 'Stopped: the run reached its spending limit of $0.50.', usage: { costCents: 0 } });
+    expect(model.calls).toEqual([]);
+  });
+
+  it("says in the run's summary what it did not save, and why", async () => {
+    await startWorker();
+    const saved = await queueRun(async () => ({
+      status: 'finished',
+      summary: 'Drafted the emails.',
+      usage: EMPTY,
+      changedFiles: ['/Marketing/Spring launch/emails.md'],
+      skipped: [{ path: '/Marketing/Spring launch/video.mp4', reason: 'Larger than 100 MiB.' }],
+      deleted: ['/Marketing/Spring launch/old-draft.md'],
+    }));
+    expect((await waitFor(saved, 'run.finished')).data).toMatchObject({
+      status: 'finished',
+      summary:
+        'Drafted the emails. Not saved: /Marketing/Spring launch/video.mp4 (Larger than 100 MiB). Deleted in the sandbox but kept in the workspace: /Marketing/Spring launch/old-draft.md.',
+      changedFiles: ['/Marketing/Spring launch/emails.md'],
+    });
+    const failed = await queueRun(async () => ({
+      status: 'failed',
+      summary: 'Drafted the emails.',
+      usage: EMPTY,
+      changedFiles: [],
+      saveError: "The storage service is not reachable. The run's sandbox is kept for an hour, so they can be recovered.",
+    }));
+    expect((await waitFor(failed, 'run.failed')).data.error).toBe(
+      "Drafted the emails. The changed files could not be saved: The storage service is not reachable. The run's sandbox is kept for an hour, so they can be recovered.",
+    );
   });
 
   it("expires an approval nobody answered in time, and tells the agent to carry on", async () => {
@@ -331,6 +382,29 @@ describe('coding agents in the worker (fake harness)', () => {
         "The agent worker stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again. The file it changed was saved.",
       changedFiles: ['/Marketing/Spring launch/emails.md'],
     });
+  });
+
+  it('leaves coding agents to the Rust runner with CODING_RUNNER=rust, and reports none', async () => {
+    await startWorker({ CODING_RUNNER: 'rust' });
+    let ran = false;
+    const runId = await queueRun(async () => {
+      ran = true;
+      return { status: 'finished', summary: 'Done.', usage: EMPTY, changedFiles: [] };
+    });
+    // Wait until the worker has read the run's entry and acknowledged it.
+    const [[lastId]] = (await redis.xrevrange('otterflo:runs', '+', '-', 'COUNT', 1)) as [[string, string[]]];
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      const groups = (await redis.xinfo('GROUPS', 'otterflo:runs')) as string[][];
+      const group = groups.map((fields) => Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [fields[i * 2], fields[i * 2 + 1]]))).find((g) => g.name === 'agents');
+      if (group && group['last-delivered-id'] === lastId && Number(group.pending) === 0) break;
+      if (Date.now() > deadline) throw new Error('The worker did not read the run');
+      await sleep(50);
+    }
+    expect(api.requests).toContain(runId);
+    expect(ran).toBe(false);
+    expect(await events(runId)).toEqual([]);
+    expect((await redis.hgetall('otterflo:agents:available'))['opencode|agents-coding-test']).toBeUndefined();
   });
 
   it('tells the API which coding agents it can run, and takes it back when it stops', async () => {

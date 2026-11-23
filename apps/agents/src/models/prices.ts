@@ -132,6 +132,21 @@ export const PRICES: Record<string, ModelPrice> = {
   },
 };
 
+/**
+ * Prompt-cache writes cost more than plain input (Anthropic): 1.25 times the input price for
+ * five minutes, twice for an hour. Source: ANTHROPIC, checked 2026-11-22. Reads from the cache
+ * are each model's `cachedInput`.
+ */
+export const CACHE_WRITE_5M = 1.25;
+export const CACHE_WRITE_1H = 2;
+
+/**
+ * One web search on the provider's side, in US dollars, by provider. Anthropic: $10 per 1,000
+ * searches, from ANTHROPIC, checked 2026-11-22. A provider that isn't here has no price for its
+ * web search, so the model proxy refuses it.
+ */
+export const WEB_SEARCH_DOLLARS: Record<string, number> = { anthropic: 0.01 };
+
 /** The rates in force on `date` for a model call with `inputTokens` of input. Null: no price. */
 export function ratesFor(provider: string, modelId: string, inputTokens: number, date = new Date()): Rates | null {
   const price = PRICES[`${provider}/${modelId}`];
@@ -141,4 +156,20 @@ export function ratesFor(provider: string, modelId: string, inputTokens: number,
   // A long-context tier is only known for the base price; after a change, use the changed base.
   if (!change && price.longContext && inputTokens > price.longContext.overInputTokens) return price.longContext;
   return change ?? price;
+}
+
+/**
+ * The highest rates a call to the model could be billed at on `date`, whatever its size: the
+ * long-context tier where there is one. For reserving a call's worst case before it goes out.
+ */
+export function highestRates(provider: string, modelId: string, date = new Date()): Rates | null {
+  const base = ratesFor(provider, modelId, 0, date);
+  if (!base) return null;
+  const long = ratesFor(provider, modelId, Number.MAX_SAFE_INTEGER, date) ?? base;
+  const cached = [base.cachedInput, long.cachedInput].filter((rate): rate is number => rate !== undefined);
+  return {
+    input: Math.max(base.input, long.input),
+    output: Math.max(base.output, long.output),
+    ...(cached.length ? { cachedInput: Math.max(...cached) } : {}),
+  };
 }

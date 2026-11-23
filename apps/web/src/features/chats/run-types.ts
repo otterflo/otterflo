@@ -79,6 +79,8 @@ export interface Approval {
   details: string;
   /** The tool input with secrets removed. */
   input: Record<string, unknown>;
+  /** The input was too long and was cut: what the card shows isn't all the agent would send. */
+  inputTruncated?: boolean;
   /** The person the run acts for: only they can answer. */
   requestedFor: PersonRef;
   createdAt: string;
@@ -187,6 +189,7 @@ function approval(value: unknown): Approval | null {
     title: str(data.title) || tool,
     details: str(data.details) ?? "",
     input: data.input && typeof data.input === "object" && !Array.isArray(data.input) ? (data.input as Data) : {},
+    ...(data.inputTruncated === true ? { inputTruncated: true } : {}),
     requestedFor: person(data.requestedFor) ?? { userId: "", name: "" },
     createdAt: str(data.createdAt) ?? "",
     status: (["pending", "allowed", "denied", "canceled", "expired"].includes(status ?? "") ? status : "pending") as ApprovalStatus,

@@ -4,6 +4,7 @@ import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationB
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
+import { safeJson } from '../../common/lib/safe-text.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { CHANGES_GROUP, CHANGES_STREAM, type ChangeEvent, parseChangeEntry, type StreamEntry } from '../lib/change-events.js';
 
@@ -65,6 +66,11 @@ export class ChangeEventsConsumer implements OnApplicationBootstrap, BeforeAppli
         await this.read('>');
       } catch (error) {
         if (!this.running) break;
+        // The stream or the group is gone (Redis lost its data): make the group again.
+        if (String(error).includes('NOGROUP')) {
+          groupReady = false;
+          ownPendingDone = false;
+        }
         this.logger.warn(`Change events: ${error instanceof Error ? error.message : String(error)}; retrying`);
         await sleep(2_000);
       }
@@ -125,7 +131,8 @@ export class ChangeEventsConsumer implements OnApplicationBootstrap, BeforeAppli
       await this.dataSource.query(
         `INSERT INTO activity (workspace_id, seq, event) VALUES ${values.join(', ')}
          ON CONFLICT (workspace_id, seq) DO NOTHING`,
-        events.flatMap((event) => [event.workspaceId, event.seq, JSON.stringify(event)]),
+        // jsonb refuses NUL and half an emoji: one such name would stop the log for everyone.
+        events.flatMap((event) => [event.workspaceId, event.seq, JSON.stringify(safeJson(event))]),
       );
     }
     await this.redis!.xack(CHANGES_STREAM, CHANGES_GROUP, ...live.map(([id]) => id));

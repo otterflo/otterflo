@@ -28,7 +28,7 @@ import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { OPEN_STATUSES } from "./board";
 import { useMyTasks } from "./my-tasks-data";
 import { projectsQuery, taskQuery, tasksQuery } from "./queries";
-import { BoardViewIcon, TeamFolderSquare, useTaskTeams, type TaskTeam } from "./task-bits";
+import { BoardViewIcon, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
 import { parseTasksPath, taskPaths, type TasksLocation } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 import type { Project } from "./types";
@@ -199,7 +199,7 @@ function TeamRows({
               className="size-3.5 text-muted-foreground"
             />
           </span>
-          <TeamFolderSquare team={team} size={16} />
+          <TaskTeamSquare team={team} size={16} />
           <span>{team.name}</span>
         </SidebarMenuButton>
       </SidebarMenuItem>

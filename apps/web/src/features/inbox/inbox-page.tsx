@@ -19,11 +19,12 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { isEditableTarget, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo } from "@/lib/agents";
 import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { AgentLogo } from "@/features/chats/agent-logo";
 import { chatKeys, chatsApi } from "@/features/chats/api";
-import { approvalOutcome, approvalPlace, approvalPreview, approvalQuestion } from "@/features/chats/approval-text";
+import { ApprovalInput } from "@/features/chats/approval-input";
+import { approvalOutcome, approvalPlace, approvalQuestion, canAllow } from "@/features/chats/approval-text";
 import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/format";
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
@@ -69,10 +70,10 @@ export function InboxSidePanel() {
   const approvals = inbox.needsYou.filter((item) => item.kind === "approval").length;
   const reviews = inbox.needsYou.filter((item) => item.kind === "review").length;
   const agents = useMemo(() => {
-    const byAgent = new Map<string, { id: string; name: string; count: number }>();
+    const byAgent = new Map<string, { id: string; name: string; agent: InboxItem["agent"]; count: number }>();
     for (const item of inbox.needsYou) {
       if (!item.agentId) continue;
-      const entry = byAgent.get(item.agentId) ?? { id: item.agentId, name: item.agentName ?? item.agentId, count: 0 };
+      const entry = byAgent.get(item.agentId) ?? { id: item.agentId, name: item.agentName ?? item.agentId, agent: item.agent, count: 0 };
       entry.count++;
       byAgent.set(item.agentId, entry);
     }
@@ -111,7 +112,7 @@ export function InboxSidePanel() {
               {agents.map((agent) => (
                 <SidebarMenuItem key={agent.id}>
                   <SidebarMenuButton isActive={search.from === agent.id} render={<Link to="/inbox" search={{ from: agent.id }} />}>
-                    <AgentLogo agentId={agent.id} size={16} builtIn="wand" />
+                    <AgentLogo agent={agent.agent} size={16} builtInMark="wand" />
                     <span className="min-w-0 flex-1 truncate">{agent.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{agent.count}</span>
                   </SidebarMenuButton>
@@ -326,7 +327,7 @@ function Crumbs({ item }: { item: Extract<InboxItem, { kind: "approval" }> }) {
 function ItemMark({ item, dim }: { item: InboxItem; dim?: boolean }) {
   return (
     <span className={cn("shrink-0", dim && "opacity-60")}>
-      <AgentLogo agentId={item.agentId} size={28} builtIn="wand" />
+      <AgentLogo agent={item.agent} size={28} builtInMark="wand" />
     </span>
   );
 }
@@ -426,9 +427,9 @@ function ExpandedApproval({
   const [reason, setReason] = useState("");
   const now = useNow(1_000, Boolean(approval.expiresAt));
   const left = timeLeft(approval.expiresAt, now);
-  const preview = approvalPreview(approval);
   const busy = deciding !== undefined;
   const mine = approval.requestedFor.userId === viewerId;
+  const allowable = canAllow(approval);
   const minutes = left ? Math.max(1, Math.ceil(left.ms / 60_000)) : null;
 
   const deny = (event?: FormEvent) => {
@@ -450,11 +451,7 @@ function ExpandedApproval({
           </div>
           <Crumbs item={item} />
         </div>
-        {preview ? (
-          <pre className="max-h-48 overflow-auto rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-[18px] whitespace-pre-wrap text-foreground">{preview}</pre>
-        ) : approval.details ? (
-          <p className="text-xs text-muted-foreground">{approval.details}</p>
-        ) : null}
+        <ApprovalInput approval={approval} agentName={item.agentName} mine={mine} className="bg-background py-2" />
         {denying && mine ? (
           <form onSubmit={deny} className="flex items-center gap-2">
             <Input
@@ -503,7 +500,7 @@ function ExpandedApproval({
                   variant="outline"
                   shortcut={APPROVAL_SHORTCUTS.always_allow}
                   loading={deciding === "always_allow"}
-                  disabled={busy && deciding !== "always_allow"}
+                  disabled={!allowable || (busy && deciding !== "always_allow")}
                   onClick={() => onDecide("always_allow")}
                 >
                   Always allow
@@ -511,7 +508,7 @@ function ExpandedApproval({
                 <Button
                   shortcut={APPROVAL_SHORTCUTS.allow_once}
                   loading={deciding === "allow_once"}
-                  disabled={busy && deciding !== "allow_once"}
+                  disabled={!allowable || (busy && deciding !== "allow_once")}
                   onClick={() => onDecide("allow_once")}
                 >
                   Allow once

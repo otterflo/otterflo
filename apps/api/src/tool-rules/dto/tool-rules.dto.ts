@@ -11,7 +11,10 @@ export class SetToolRuleDto {
   @Matches(TOOL_NAME_PATTERN, { message: 'tool must be a tool name such as write_file, or *' })
   tool: string;
 
-  @ApiProperty({ enum: TOOL_RULE_VALUES, description: 'Allowed runs the tool, Ask waits for an approval, Off never offers it.' })
+  @ApiProperty({
+    enum: TOOL_RULE_VALUES,
+    description: 'Allowed runs the tool, Ask waits for an approval, Off never offers it. `webfetch` takes only Allowed or Off.',
+  })
   @IsIn(TOOL_RULE_VALUES)
   rule: ToolRuleValue;
 

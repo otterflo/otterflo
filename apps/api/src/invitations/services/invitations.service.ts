@@ -7,7 +7,7 @@ import { callAuthAsCaller } from '../../auth/lib/auth-call.js';
 import type { Auth } from '../../auth/lib/auth.options.js';
 import { AUTH } from '../../auth/lib/auth.tokens.js';
 import type { User } from '../../users/entities/user.entity.js';
-import { forbidden, notFound } from '../../common/lib/errors.js';
+import { conflict, forbidden, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { Team } from '../../teams/entities/team.entity.js';
 import { Invitation } from '../../workspaces/entities/invitation.entity.js';
@@ -91,15 +91,23 @@ export class InvitationsService {
     return toDto(invitation, { id: actor.userId, name: displayName(actor), email: actor.email });
   }
 
-  /** Cancels an invitation; its link stops working. */
+  /**
+   * Cancels an invitation; its link stops working. Only a pending one changes, even when the
+   * invitee answers at the same moment: one they already accepted or declined answers 409.
+   */
   async cancel(actor: Actor, workspaceId: string, invitationId: string): Promise<void> {
-    await this.access.requireAdmin(actor, workspaceId, 'cancel invitations');
-    const invitation = isUuid(invitationId)
-      ? await this.invitations.findOneBy({ id: invitationId, workspaceId })
-      : null;
+    const { workspace } = await this.access.requireAdmin(actor, workspaceId, 'cancel invitations');
+    if (!isUuid(invitationId)) throw notFound('Invitation not found.');
+    const canceled = await this.invitations
+      .createQueryBuilder()
+      .update()
+      .set({ status: 'canceled' })
+      .where(`"id" = :id AND "workspace_id" = :workspaceId AND "status" = 'pending'`, { id: invitationId, workspaceId: workspace.id })
+      .execute();
+    if (canceled.affected) return;
+    const invitation = await this.invitations.findOneBy({ id: invitationId, workspaceId: workspace.id });
     if (!invitation) throw notFound('Invitation not found.');
-    if (invitation.status === 'pending') {
-      await this.invitations.update({ id: invitation.id }, { status: 'canceled' });
-    }
+    if (invitation.status === 'accepted') throw conflict('This invitation was already accepted.');
+    if (invitation.status === 'rejected') throw conflict('This invitation was already declined.');
   }
 }

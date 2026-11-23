@@ -101,10 +101,12 @@ export interface ParsedTaskFile extends TaskFields {
 
 /** The description in a body: without the blank line after the front matter and trailing space. */
 export function descriptionOf(body: string): string {
-  return body.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/\s+$/, '');
+  // trimEnd, not /\s+$/: that regex is quadratic on a long run of spaces mid-text, and a task
+  // file is anyone's input.
+  return body.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
 }
 
-const bodyFor = (description: string) => (description.trim() ? `\n${description.replace(/\s+$/, '')}\n` : '');
+const bodyFor = (description: string) => (description.trim() ? `\n${description.trimEnd()}\n` : '');
 
 /** Reads a task file. Never throws: problems are reported in `error`. */
 export function parseTaskFile(text: string, fileName: string): ParsedTaskFile {
@@ -241,7 +243,7 @@ export function updateTaskFile(text: string, changes: TaskChanges): string {
   });
   if (changes.description !== undefined) {
     const parts = splitFrontMatter(next);
-    if (descriptionOf(parts.body) !== changes.description.replace(/\s+$/, '')) {
+    if (descriptionOf(parts.body) !== changes.description.trimEnd()) {
       next = joinFrontMatter({ ...parts, body: bodyFor(changes.description) });
     }
   }

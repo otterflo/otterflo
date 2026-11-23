@@ -6,6 +6,7 @@ import { Redis } from 'ioredis';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parseEnv } from '../src/env.js';
+import { type EventWriter, redisEventWriter } from '../src/events.js';
 import { silentLogger } from '../src/log.js';
 import type { RunContext } from '../src/protocol.js';
 import { INTERRUPTED, Worker } from '../src/worker.js';
@@ -313,4 +314,86 @@ describe('agent worker runs (mock models)', () => {
     expect(model.doStreamCalls).toHaveLength(0);
   });
 
+  /** Waits until the worker group has read and acknowledged `id` on `stream`. */
+  const acked = async (stream: string, id: string) => {
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      const groups = (await redis.xinfo('GROUPS', stream)) as string[][];
+      const group = groups.map((fields) => Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [fields[i * 2], fields[i * 2 + 1]]))).find((g) => g.name === 'agents');
+      if (group && group['last-delivered-id'] >= id && Number(group.pending) === 0) return;
+      if (Date.now() > deadline) throw new Error(`The worker did not read ${id} on ${stream}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  it('ends a run whose stop came while it suspended for an approval', async () => {
+    // The stop arrives while the segment is being put away: after it read its stop reason, before
+    // it left the worker's list. It used to be lost, and the run waited forever.
+    const base = redisEventWriter(redis);
+    const events: EventWriter = {
+      async write(runId, type, data) {
+        await base.write(runId, type, data);
+        if (type !== 'approval.requested') return;
+        const id = (await redis.xadd('otterflo:run-control', '*', 'runId', runId, 'type', 'stop')) as string;
+        await acked('otterflo:run-control', id);
+      },
+    };
+    await startWorker({ events });
+    const runId = await queueRun(scriptedModel([toolTurn('call-w', 'write_file', { path: '/General/x.md', content: 'x' })]));
+    const ended = await waitFor(runId, 'run.finished');
+    expect(ended.data).toMatchObject({ status: 'stopped', summary: 'Stopped while it waited for an approval.' });
+    expect(await types(runId)).toEqual(['run.started', 'step.started', 'approval.requested', 'run.finished']);
+    const { rows } = await db.query(`SELECT status FROM agents.otterflo_run_state WHERE run_id = $1`, [runId]);
+    expect(rows[0]).toEqual({ status: 'ended' });
+  });
+
+  it('reports its usage and changed files when a run can not resume', async () => {
+    await startWorker();
+    const model = scriptedModel([toolTurn('call-w', 'write_file', { path: '/General/x.md', content: 'x' }, usage(2000, 100))]);
+    const runId = await queueRun(model);
+    const { data } = await waitFor(runId, 'approval.requested');
+    // The API no longer knows the run.
+    api.contexts.delete(runId);
+    await resume(runId, data.approval.id, 'allow_once');
+    const failed = await waitFor(runId, 'run.failed');
+    expect(failed.data).toMatchObject({ error: 'The run could not resume: Run not found.', usage: { inputTokens: 2000, outputTokens: 100 }, changedFiles: [], conflicts: [] });
+  });
+
+  it('takes a run from a worker whose heartbeat stopped only once that worker is gone', async () => {
+    const worker = await startWorker();
+    const runId = randomUUID();
+    await db.query(`INSERT INTO agents.otterflo_run_state (run_id, status, owner, heartbeat_at, usage) VALUES ($1, 'running', 'agents-elsewhere', now() - interval '5 minutes', $2)`, [
+      runId,
+      JSON.stringify({ inputTokens: 1, outputTokens: 1, costCents: 0 }),
+    ]);
+    // Its worker is alive, only slow to write to Postgres: the run stays with it.
+    await redis.set('otterflo:agents:alive:agents-elsewhere', String(Date.now()), 'PX', 60_000);
+    await worker.sweep();
+    expect(await events(runId)).toEqual([]);
+    expect((await db.query(`SELECT status, owner FROM agents.otterflo_run_state WHERE run_id = $1`, [runId])).rows[0]).toEqual({ status: 'running', owner: 'agents-elsewhere' });
+    // Gone: its key ran out.
+    await redis.del('otterflo:agents:alive:agents-elsewhere');
+    await worker.sweep();
+    expect((await waitFor(runId, 'run.failed')).data).toMatchObject({ error: INTERRUPTED });
+    // A worker keeps its own key while it runs, and takes it back when it stops.
+    expect(await redis.exists('otterflo:agents:alive:agents-test')).toBe(1);
+    await stopWorker(worker);
+    expect(await redis.exists('otterflo:agents:alive:agents-test')).toBe(0);
+  });
+
+  it('calls a model at an address the workspace chose through its own proxy, with ALLOW_PRIVATE_MODEL_ENDPOINTS=false', async () => {
+    const strict = await startWorker({ env: { ...env(), ALLOW_PRIVATE_MODEL_ENDPOINTS: false }, modelFor: undefined });
+    const ctx = { run: { id: randomUUID() }, model: { provider: 'openai-compatible', id: 'llama3.3:70b', apiKey: null, baseUrl: 'http://localhost:11434/v1' } } as unknown as RunContext;
+    const builtIn = (worker: Worker) => (worker as unknown as { builtInModel(ctx: RunContext): Record<string, string> }).builtInModel(ctx);
+    const config = builtIn(strict);
+    expect(config).toMatchObject({ providerId: 'openai-compatible', modelId: 'llama3.3:70b', url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/), apiKey: expect.stringMatching(/^ofp_/) });
+    // The proxy checks each address as it connects, so a name can't point somewhere private later.
+    const res = await fetch(`${config.url}/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${config.apiKey}` }, body: JSON.stringify({ messages: [] }) });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toMatch(/^localhost is on a private network/);
+    await stopWorker(strict);
+    // With private endpoints allowed, the model client calls the address itself.
+    const open = await startWorker({ modelFor: undefined });
+    expect(builtIn(open)).toMatchObject({ providerId: 'openai-compatible', url: 'http://localhost:11434/v1', apiKey: 'none' });
+  });
 });

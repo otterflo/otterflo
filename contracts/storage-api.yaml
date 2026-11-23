@@ -10,19 +10,33 @@ info:
     - Internal routes (`/internal/v1/*`) take the service token. Only the product API calls them.
     - Errors look like `{ "error": { "code": "not_found", "message": "…" } }`.
       Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `name_taken`, `conflict`,
-      `missing_chunks`, `hash_mismatch`, `too_large`, `cross_root_move`, `invalid_move_ticket`.
+      `missing_chunks`, `hash_mismatch`, `too_large`, `cross_root_move`, `invalid_move_ticket`,
+      `unavailable`, `internal`.
+    - `503 unavailable` means: try again shortly. The workspace was busy (its changes run one
+      at a time, and this one waited more than 5 seconds for the others), a change ran too long
+      (a statement over 30 seconds, a commit over 10 minutes), or a dependency is down.
 
     Rules shared by every route:
     - Names are 1–255 bytes of UTF-8, with no `/` or NUL, and not `.` or `..`.
       Names are unique within a folder, compared case-insensitively.
     - Paths are `/` + names joined by `/`, starting with the share root: `/Marketing/plan.md`.
+    - Files and folders are at most 100 levels below their share root (the root is level 0).
+      Creating or moving anything deeper is `400 invalid`.
     - Versions count from 1 per file. Creating a file makes version 1 (empty if no content).
       Every change to content adds a version; Rewind (restore) adds a version too.
+    - A file (one version) is at most 16 GiB (`413 too_large`).
     - Hashes are BLAKE3, lowercase hex (64 characters). `contentHash` is the hash of the whole file.
     - Content of 64 KiB or less is stored inline with the version. Larger content is split with
       FastCDC (chunker "v1": min 256 KiB, average 1 MiB, max 4 MiB) by `crates/otterflo-chunk`.
     - Chunks are stored per workspace at `ws/<workspaceId>/chunks/<hash[0..2]>/<hash>` in the
       bucket. There is no deduplication across workspaces.
+    - A chunk counts as present for a token (`/v1/uploads`, `/v1/commit`) only when the token can
+      read every share root, can read a file that uses the chunk, or its person uploaded the
+      chunk in the last 24 hours. Otherwise the token is asked to upload it, which shows it has
+      the bytes. So a token learns nothing about what other team folders hold.
+    - Uploaded chunks that no version uses yet count toward the workspace's usage
+      (`uploadingBytes`) and are deleted 24 hours after upload. Commit before then, or upload
+      them again.
     - Deleting a node is a soft delete: it disappears from the tree and gets a `delete` event.
     - Every change records who made it (`Author`) and produces one change event
       (`contracts/change-events.md`).
@@ -51,22 +65,54 @@ paths:
 
   /v1/tree:
     get:
-      summary: The whole tree, or the nodes changed since a cursor
+      summary: The whole tree, the nodes changed since a cursor, or a listing of part of it
       description: |
         Without `since`: every node the token can list, plus the current cursor (`full: true`).
         With `since`: nodes created or changed after the cursor, and the ids of nodes removed:
         deleted, or moved into a share root the token can't list (`full: false`). This is what
         makes files appear instantly on every device.
+
+        With `under`, `depth`, `match` or `limit` the reply is a listing (`TreeListing`) instead:
+        live nodes with their full paths, shallowest first, then by name, then by id, so a folder
+        comes before what is in it. `under` lists what is in a folder or share root, without the
+        folder itself; without `under` the listing starts at the top of the workspace, where the
+        share roots the token can list are level 1. A listing can't be combined with `since`
+        (`400`). An `under` the token can't list is `404`; a file is `400`.
       parameters:
         - name: since
           in: query
           schema: { type: string }
+        - name: under
+          in: query
+          description: List what is in this folder (or share root).
+          schema: { type: string, format: uuid }
+        - name: depth
+          in: query
+          description: |
+            How many levels down: 1 is what is directly in `under` or, without `under`, the share
+            roots. Every level if absent.
+          schema: { type: integer, minimum: 1 }
+        - name: match
+          in: query
+          description: |
+            Only nodes whose name contains this text, compared the way names in a folder are
+            (case-insensitive, Unicode-normalised).
+          schema: { type: string, minLength: 1 }
+        - name: limit
+          in: query
+          description: At most this many nodes; `truncated` says whether more matched.
+          schema: { type: integer, minimum: 1 }
       responses:
         "200":
-          description: Tree
+          description: The tree, or a listing when `under`, `depth`, `match` or `limit` is given
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TreeResponse" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/TreeResponse"
+                  - $ref: "#/components/schemas/TreeListing"
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /v1/resolve:
     get:
@@ -105,6 +151,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: Invalid, or the parent is already 100 levels below its share root
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
   /v1/nodes/{nodeId}:
@@ -129,6 +180,8 @@ paths:
         the roots, `cross_root_move` without a ticket, and `invalid_move_ticket` for a ticket
         that is malformed, expired, badly signed or for another move. Moves within one share
         root ignore `moveTicket`.
+        A move that puts a folder into itself or into a folder inside it, or that puts the node
+        or anything in it more than 100 levels below its share root, is `400 invalid`.
         Share roots themselves are renamed through the internal API.
       requestBody:
         required: true
@@ -148,6 +201,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }
+        "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
     delete:
@@ -183,7 +237,8 @@ paths:
         The server chunks the body itself. Use this from the web app and the MCP server;
         sync clients use uploads + commit instead. `baseVersion` is the version the client
         last saw. If someone saved after it, the reply is `409` with the current version.
-        The request's `Content-Type` becomes the version's media type.
+        The request's `Content-Type` becomes the version's media type. A body over 16 GiB is
+        `413 too_large`.
       parameters:
         - name: baseVersion
           in: query
@@ -208,7 +263,9 @@ paths:
   /v1/files:
     post:
       summary: Create a file with content
-      description: The server chunks the body. `Content-Type` becomes the media type.
+      description: |
+        The server chunks the body. `Content-Type` becomes the media type. A body over 16 GiB
+        is `413 too_large`; a parent already 100 levels below its share root is `400 invalid`.
       parameters:
         - name: parentId
           in: query
@@ -288,7 +345,11 @@ paths:
   /v1/uploads:
     post:
       summary: Ask which chunks the server is missing
-      description: Sync clients chunk files locally with `crates/otterflo-chunk`, then upload only what is missing.
+      description: |
+        Sync clients chunk files locally with `crates/otterflo-chunk`, then upload only what is
+        missing. `missing` lists, once each, the chunks the workspace doesn't have and the ones
+        the token may not know about (see "A chunk counts as present" above). At most 65,537
+        chunks per request (`413 too_large`).
       requestBody:
         required: true
         content:
@@ -320,7 +381,13 @@ paths:
         schema: { type: string, pattern: "^[0-9a-f]{64}$" }
     put:
       summary: Upload one chunk
-      description: The server checks that the body hashes to `hash` (`422 hash_mismatch` if not).
+      description: |
+        The server checks that the body hashes to `hash` (`422 hash_mismatch` if not). `204`
+        when the chunk was already stored and the token may know about it. Otherwise `201`,
+        whether it was stored before or not, so the answer tells nothing about other team
+        folders. Either way the chunk then counts as present for the token's person for 24
+        hours. While the same chunk is being deleted (an unused upload past 24 hours), the
+        upload waits for that, up to 5 seconds, then answers `503`.
       requestBody:
         required: true
         content:
@@ -328,7 +395,9 @@ paths:
       responses:
         "201": { description: Stored }
         "204": { description: Already stored }
+        "413": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     get:
       summary: Download one chunk
       description: "Chunks never change, so responses carry `Cache-Control: private, max-age=31536000, immutable`."
@@ -345,6 +414,12 @@ paths:
         Either `nodeId` (an existing file) or `parentId` + `name` (a new file).
         Either `inline` (base64, at most 64 KiB) or `chunks` (all already uploaded).
         For a new file, `baseVersion` is null.
+        `chunks` lists at most 65,537 chunks (a 16 GiB file cut at the chunker's 256 KiB
+        minimum), each 1 byte to 4 MiB, and `size` is at most 16 GiB: `413 too_large`
+        otherwise. A chunk may come up more than once, always with the same size. Chunks the
+        token may not know about are `422 missing_chunks`, like ones not uploaded. The server
+        reads each chunk back once to check `contentHash`; a commit that takes more than 10
+        minutes is `503`, and nothing is saved.
       requestBody:
         required: true
         content:
@@ -366,7 +441,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Conflict" }
+        "413": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   /v1/feed:
     get:
@@ -491,9 +568,16 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [bytes, files, uploadingBytes]
                 properties:
-                  bytes: { type: integer }
-                  files: { type: integer }
+                  bytes:
+                    type: integer
+                    description: The latest versions of live files, plus `uploadingBytes`
+                  files: { type: integer, description: Live files }
+                  uploadingBytes:
+                    type: integer
+                    description: |
+                      Uploaded chunks no version uses yet. They are deleted 24 hours after upload.
 
 components:
   securitySchemes:
@@ -584,6 +668,18 @@ components:
             Ids of nodes deleted, or moved into a share root the token can't list, since the
             cursor (always empty when `full`)
           items: { type: string, format: uuid }
+
+    TreeListing:
+      type: object
+      description: "`GET /v1/tree` with `under`, `depth`, `match` or `limit`"
+      required: [cursor, nodes, truncated]
+      properties:
+        cursor: { type: string, description: The journal position the listing was read at }
+        nodes:
+          type: array
+          description: Live nodes with their full paths, shallowest first, then by name, then by id
+          items: { $ref: "#/components/schemas/Node" }
+        truncated: { type: boolean, description: More nodes matched than `limit` }
 
     Version:
       type: object

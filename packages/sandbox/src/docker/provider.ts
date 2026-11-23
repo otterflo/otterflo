@@ -23,7 +23,24 @@ export const RUN_NETWORK_LABEL = 'dev.otterflo.sandbox.network';
 export const DEFAULT_EGRESS_NETWORK = 'otterflo-sandbox-egress';
 export const DEFAULT_LIMITS: Required<SandboxLimits> = { cpus: 2, memoryMb: 2048, pids: 512 };
 
+/**
+ * The size of the sandbox's writable folders, in MiB: `/workspace` (owned by `owner`, the sandbox
+ * images' `agent` user) and `/tmp`. Each is a tmpfs volume of its own, removed with the sandbox,
+ * so its contents count toward the sandbox's memory limit and can't fill the Docker host's disk.
+ */
+export interface SandboxDisk {
+  workspaceMb: number;
+  tmpMb: number;
+  owner?: { uid: number; gid: number };
+}
+
+export const DEFAULT_DISK: Required<SandboxDisk> = { workspaceMb: 1024, tmpMb: 512, owner: { uid: 1000, gid: 1000 } };
+
 const DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+/** The largest file `readFile` reads unless told otherwise. */
+export const DEFAULT_MAX_READ_BYTES = 128 * 1024 * 1024;
+/** Room for the tar headers around a file Docker sends back. */
+const TAR_OVERHEAD_BYTES = 64 * 1024;
 const TIMEOUT_EXIT_CODE = 124;
 
 export interface DockerSandboxProviderOptions extends DockerEngineOptions {
@@ -35,6 +52,8 @@ export interface DockerSandboxProviderOptions extends DockerEngineOptions {
   pull?: 'missing' | 'never';
   /** Default limits. Each `create` can lower or raise them. */
   limits?: SandboxLimits;
+  /** The size of `/workspace` and `/tmp`. Default `DEFAULT_DISK`; `false` leaves the image's own folders. */
+  disk?: SandboxDisk | false;
   /** The bridge network for `egress` sandboxes. Created when missing, with traffic between containers off. */
   egressNetwork?: string;
   /**
@@ -151,6 +170,7 @@ export class DockerSandboxProvider implements SandboxProvider {
 
     const memory = Math.round(limits.memoryMb * 1024 * 1024);
     const publishAddress = this.#options.publishAddress ?? '127.0.0.1';
+    const disk = this.#options.disk === false ? null : { ...DEFAULT_DISK, ...this.#options.disk };
     let created: { Id: string };
     try {
       created = await this.engine.json<{ Id: string }>('POST', '/containers/create', {
@@ -172,6 +192,8 @@ export class DockerSandboxProvider implements SandboxProvider {
             CapDrop: ['ALL'],
             SecurityOpt: ['no-new-privileges:true'],
             ...(this.#options.init ? { Init: true } : {}),
+            // Volumes, not HostConfig.Tmpfs: Docker's archive API (writeFiles, readFile) can't reach a tmpfs mount.
+            ...(disk ? { Mounts: diskMounts(disk, labels) } : {}),
           },
         },
       });
@@ -456,7 +478,7 @@ export class DockerSandbox implements Sandbox {
       stderr += `${stderr && !stderr.endsWith('\n') ? '\n' : ''}Stopped after ${timeoutSeconds} seconds.`;
     }
     if (streams.truncated) stderr += `${stderr && !stderr.endsWith('\n') ? '\n' : ''}Output was cut at ${this.#maxOutputBytes} bytes.`;
-    return { exitCode, stdout: streams.stdout.toString('utf8'), stderr };
+    return { exitCode, stdout: streams.stdout.toString('utf8'), stderr, ...(streams.truncated ? { truncated: true } : {}) };
   }
 
   async spawn(command: string[], options: { cwd?: string; env?: Record<string, string> } = {}): Promise<SandboxProcess> {
@@ -538,18 +560,26 @@ export class DockerSandbox implements Sandbox {
     }
   }
 
-  async readFile(path: string): Promise<Uint8Array> {
+  async readFile(path: string, options: { maxBytes?: number } = {}): Promise<Uint8Array> {
     this.#assertRunning();
     const absolute = this.#resolve(path);
+    const maxBytes = options.maxBytes ?? DEFAULT_MAX_READ_BYTES;
     let response;
     try {
-      response = await this.#engine.ok('GET', `/containers/${this.id}/archive`, { query: { path: absolute }, timeoutMs: 5 * 60_000 });
+      // Docker sends the file as a tar archive, all of it, so the read stops past the limit.
+      response = await this.#engine.ok('GET', `/containers/${this.id}/archive`, {
+        query: { path: absolute },
+        timeoutMs: 5 * 60_000,
+        maxBytes: maxBytes + TAR_OVERHEAD_BYTES,
+      });
     } catch (error) {
       if (isSandboxError(error, 'not_found')) throw new SandboxError('not_found', `No file at ${absolute} in the sandbox.`);
+      if (isSandboxError(error, 'too_large')) throw new SandboxError('too_large', `${absolute} is larger than ${formatMiB(maxBytes)}.`);
       throw error;
     }
     const entry = readTar(response.body).find((item) => item.type === 'file');
     if (!entry) throw new SandboxError('invalid', `${absolute} is not a file.`);
+    if (entry.content.length > maxBytes) throw new SandboxError('too_large', `${absolute} is larger than ${formatMiB(maxBytes)}.`);
     return entry.content;
   }
 
@@ -588,11 +618,35 @@ export class DockerSandbox implements Sandbox {
   }
 }
 
+/** The make target that builds one of our sandbox images (docker/Dockerfile), by its tag. */
+export function imageTarget(image: string): string | null {
+  const match = /^otterflo-sandbox:(opencode|claude-code|codex)-[^:@/]+$/.exec(image);
+  if (!match) return null;
+  return match[1] === 'opencode' ? 'make sandbox-image' : `make sandbox-image-${match[1]}`;
+}
+
 function imageMissing(image: string): SandboxError {
-  return new SandboxError(
-    'image_missing',
-    `The sandbox image ${image} is not on this machine and could not be pulled. Build it with \`pnpm --filter @otterflo/sandbox build:image\`.`,
-  );
+  const target = imageTarget(image);
+  const how = target ? `Build it from the repository root with \`${target}\`.` : 'Build it, or pull it, on the Docker host.';
+  return new SandboxError('image_missing', `The sandbox image ${image} is not on this machine and could not be pulled. ${how}`);
+}
+
+/** The tmpfs volumes for `/workspace` and `/tmp`, removed with the sandbox (they are anonymous). */
+function diskMounts(disk: Required<SandboxDisk>, labels: Record<string, string>): Record<string, unknown>[] {
+  const volume = (target: string, options: string) => ({
+    Type: 'volume',
+    Target: target,
+    VolumeOptions: { Labels: labels, DriverConfig: { Name: 'local', Options: { type: 'tmpfs', device: 'tmpfs', o: options } } },
+  });
+  const megabytes = (value: number) => `${Math.max(1, Math.round(value))}m`;
+  return [
+    volume('/workspace', `size=${megabytes(disk.workspaceMb)},uid=${disk.owner.uid},gid=${disk.owner.gid},mode=0755`),
+    volume('/tmp', `size=${megabytes(disk.tmpMb)},mode=1777`),
+  ];
+}
+
+function formatMiB(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${Math.round(bytes / 1024 / 1024)} MiB` : `${Math.round(bytes / 1024)} KiB`;
 }
 
 /** `registry:5000/name:tag@sha256:…` to `fromImage` and `tag` for `POST /images/create`. */

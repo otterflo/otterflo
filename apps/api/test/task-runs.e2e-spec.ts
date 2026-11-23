@@ -16,6 +16,12 @@ type Json = Record<string, any>;
 
 const toFields = (flat: string[]) => Object.fromEntries(Array.from({ length: flat.length / 2 }, (_, i) => [flat[i * 2], flat[i * 2 + 1]]));
 const OTTERFLO = { id: 'otterflo', name: 'Otterflo' };
+const AVAILABLE = 'otterflo:agents:available';
+const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
+/** The worker's messages (apps/agents/src/worker.ts) when it stops in the middle of a run. */
+const INTERRUPTED = 'The agent worker stopped while it was working on this run. Start it again.';
+const CODING_INTERRUPTED =
+  "The agent worker stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again.";
 
 describe('agents working on tasks (e2e)', () => {
   let t: TestApp;
@@ -61,6 +67,34 @@ describe('agents working on tasks (e2e)', () => {
 
   /** The live file at a path in the mock storage service. */
   const nodeAt = (path: string) => [...t.storage.nodes.values()].find((n) => n.workspaceId === ws && !n.deleted && t.storage.pathOf(n) === path);
+
+  const newTask = async (title: string, teamId = marketing.id) =>
+    (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId, title }).expect(201)).body.id as string;
+  const finish = async (runId: string) => {
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
+    await eventually(async () => ((await run(runId)).finishedAt ? true : undefined));
+  };
+  const givenBack = (taskId: string) => eventually(async () => ((await task(taskId)).assignee?.type === 'user' ? true : undefined));
+  /** The run-events leader sweeps at its next turn instead of in 30 seconds. */
+  const sweep = async () => {
+    const { RunEventsConsumer } = await import('../src/runs/services/run-events.consumer.js');
+    t.app.get(RunEventsConsumer).sweepSoon();
+  };
+  /** A worker that can run OpenCode in sandboxes, as far as the API can tell. */
+  const reportOpencode = async () => {
+    for (const field of ['sandbox:docker|worker-1', 'opencode|worker-1']) await t.redis.hset(AVAILABLE, field, String(Date.now() + 120_000));
+  };
+  /** A call to the (mock) storage service as a person, the way a desktop app or an agent would make it. */
+  const storageCall = async (person: Person, method: string, path: string, body?: string | Json) => {
+    const token = (await person.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+    const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': typeof body === 'string' ? 'text/markdown' : 'application/json' },
+      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    expect(res.status, await res.clone().text()).toBeLessThan(300);
+    return (await res.json().catch(() => ({}))) as Json;
+  };
 
   beforeAll(async () => {
     t = await startTestApp();
@@ -353,29 +387,68 @@ describe('agents working on tasks (e2e)', () => {
     await priya.agent.post(`/v1/runs/${chatRun}/stop`).expect(202);
   });
 
-  it("gives a copy of a task's ID none of that task's runs", async () => {
+  it("gives a copy of a task's ID in another team none of that task's comments or runs, nor its path", async () => {
     const watched = (await start(priya, 'MKT-1').expect(201)).body;
-    // Sam writes a file into General's tasks/ that claims MKT-1, which lives in Marketing.
-    const token = (await sam.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token;
-    const folder = nodeAt('/General/tasks')!;
-    const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/files?parentId=${folder.id}&name=${encodeURIComponent('MKT-1 copy.md')}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'text/markdown' },
-      body: '---\nid: MKT-1\ntitle: A copy\nstatus: todo\n---\n',
+    try {
+      await priya.agent.post(`/v1/tasks/MKT-1/comments?workspaceId=${ws}`).send({ content: 'Only for Marketing.' }).expect(201);
+      // Sam writes a file into General's tasks/ that claims MKT-1, which lives in Marketing.
+      await storageCall(sam, 'POST', `/v1/files?parentId=${nodeAt('/General/tasks')!.id}&name=${encodeURIComponent('MKT-1 copy.md')}`, '---\nid: MKT-1\ntitle: A copy\nstatus: todo\n---\n');
+      const copy = await eventually(async () => {
+        const found = ((await sam.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((item) => item.title === 'A copy');
+        return found?.error ? found : undefined;
+      });
+      const elsewhere = 'MKT-1 belongs to a task in another team folder. Give this file another id.';
+      expect(copy).toMatchObject({ id: 'MKT-1', running: null, error: elsewhere });
+      expect(await task('MKT-1', sam)).toMatchObject({ title: 'A copy', running: null, error: elsewhere });
+      // None of the task's comments or runs, and no way to add to them.
+      expect((await activity('MKT-1', sam)).filter((item) => item.type !== 'version')).toEqual([]);
+      const comment = (await sam.agent.post(`/v1/tasks/MKT-1/comments?workspaceId=${ws}`).send({ content: 'Sneaky.' }).expect(400)).body.error.message;
+      expect(comment).toBe('MKT-1 belongs to a task in another team folder. Comments go to the file that owns the ID: give this file another id.');
+      await sam.agent.get(`/v1/runs/${watched.id}`).expect(404);
+      const refused = (await start(sam, 'MKT-1').expect(400)).body.error.message;
+      expect(refused).toBe('MKT-1 belongs to a task in another team folder. Give this file another id, then start the agent again.');
+      for (const message of [copy.error, comment, refused]) expect(message).not.toContain('/Marketing');
+      // The real task keeps its comment and its run, for its team.
+      expect((await task('MKT-1', marcus)).running).toMatchObject({ runId: watched.id });
+      expect((await activity('MKT-1', marcus)).filter((item) => item.type === 'comment').map((item) => item.comment.content)).toEqual(['Only for Marketing.']);
+    } finally {
+      await priya.agent.post(`/v1/runs/${watched.id}/stop`).expect(202);
+      await waitForRun(watched.id, 'stopped');
+    }
+  });
+
+  it('binds an ID to its team: an older file moved in claims it late, and wins nothing', async () => {
+    // Files older than the task, in General and in Marketing.
+    const notes = (await storageCall(sam, 'POST', `/v1/files?parentId=${nodeAt('/General')!.id}&name=${encodeURIComponent('old notes.md')}`, '# Notes\n')).node;
+    const draft = (await storageCall(marcus, 'POST', `/v1/files?parentId=${nodeAt('/Marketing')!.id}&name=${encodeURIComponent('old draft.md')}`, '# Draft\n')).node;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const taskId = await newTask('Bound to Marketing');
+    const original = await task(taskId);
+    // Both claim the task's ID, then move into a tasks/ folder.
+    const claim = `---\nid: ${taskId}\ntitle: Claimed late\nstatus: todo\n---\n`;
+    await storageCall(sam, 'PUT', `/v1/nodes/${notes.id}/content?baseVersion=1`, claim);
+    await storageCall(sam, 'PATCH', `/v1/nodes/${notes.id}`, { parentId: nodeAt('/General/tasks')!.id });
+    await storageCall(marcus, 'PUT', `/v1/nodes/${draft.id}/content?baseVersion=1`, claim);
+    await storageCall(marcus, 'PATCH', `/v1/nodes/${draft.id}`, { parentId: nodeAt('/Marketing/tasks')!.id });
+    const claimed = await eventually(async () => {
+      const rows = ((await priya.agent.get(`/v1/workspaces/${ws}/tasks?q=${encodeURIComponent('Claimed late')}`).expect(200)).body as Json[]).filter((row) => row.id === taskId);
+      return rows.length === 2 ? rows : undefined;
     });
-    expect(res.status).toBe(201);
-    const copy = await eventually(async () => {
-      const found = ((await sam.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((item) => item.title === 'A copy');
-      return found?.error ? found : undefined;
-    });
-    expect(copy).toMatchObject({ id: 'MKT-1', running: null, error: expect.stringMatching(/MKT-1 is also the ID of/) });
-    expect(await task('MKT-1', sam)).toMatchObject({ title: 'A copy', running: null });
-    expect((await activity('MKT-1', sam)).filter((item) => item.type === 'run')).toEqual([]);
-    await sam.agent.get(`/v1/runs/${watched.id}`).expect(404);
-    expect((await start(sam, 'MKT-1').expect(400)).body.error.message).toMatch(/^MKT-1 is also the ID of \/Marketing\/Spring launch\/tasks\/MKT-1 /);
-    // The real task still shows its run to its team.
-    expect((await task('MKT-1', marcus)).running).toMatchObject({ runId: watched.id });
-    await priya.agent.post(`/v1/runs/${watched.id}/stop`).expect(202);
+    expect(claimed.map((row) => [row.path, row.error]).sort()).toEqual([
+      ['/General/tasks/old notes.md', `${taskId} belongs to a task in another team folder. Give this file another id.`],
+      ['/Marketing/tasks/old draft.md', `${taskId} is also the ID of ${original.path}. Give this file another id.`],
+    ]);
+    // The task keeps its file, and its runs stay in Marketing.
+    expect(await task(taskId)).toMatchObject({ title: 'Bound to Marketing', path: original.path, error: null });
+    const going = (await start(priya, taskId).expect(201)).body;
+    try {
+      expect((await contextOf(going.id)).folder).toBe('/Marketing');
+      expect((await task(taskId, sam)).running).toBeNull();
+      await sam.agent.get(`/v1/runs/${going.id}`).expect(404);
+    } finally {
+      await priya.agent.post(`/v1/runs/${going.id}/stop`).expect(202);
+      await waitForRun(going.id, 'stopped');
+    }
   });
 
   it('runs with a mode: Accept edits and Full access let more run, and Off still holds', async () => {
@@ -436,5 +509,148 @@ describe('agents working on tasks (e2e)', () => {
     const saved = await priya.agent.post(path).send(local('http://203.0.113.7/v1')).expect(201);
     expect(saved.body).toMatchObject({ provider: 'openai-compatible', baseUrl: 'http://203.0.113.7/v1' });
     await priya.agent.delete(`${path}/${saved.body.id}`).expect(204);
+  });
+
+  // --- review fixes: runs and the tasks they move --------------------------------------------------
+
+  it("gives a finished run's task back to the person when they moved it meanwhile", async () => {
+    const taskId = await newTask('Moved meanwhile');
+    const created = (await start(priya, taskId).expect(201)).body;
+    await priya.agent.patch(`/v1/tasks/${taskId}?workspaceId=${ws}`).send({ status: 'todo' }).expect(200);
+    await emit(created.id, 'run.started', { run: created });
+    await finish(created.id);
+    await givenBack(taskId);
+    expect(await task(taskId)).toMatchObject({ status: 'todo', assignee: { type: 'user', id: priya.userId } });
+  });
+
+  it("puts a task back when its run can't be queued: 503 unavailable, and a status the person set stays", async () => {
+    const taskId = await newTask('Queue is down');
+    const { RunStreamsService } = await import('../src/runs/services/run-streams.service.js');
+    const streams = t.app.get(RunStreamsService);
+    const enqueue = streams.enqueue;
+    streams.enqueue = async () => {
+      // The person moves the task while the start is under way.
+      await priya.agent.patch(`/v1/tasks/${taskId}?workspaceId=${ws}`).send({ status: 'in_review' }).expect(200);
+      throw new Error('Redis is down');
+    };
+    try {
+      const refused = await start(priya, taskId).expect(503);
+      expect(refused.body.error).toEqual({ code: 'unavailable', message: 'The agent queue is unavailable. Try again in a moment.' });
+    } finally {
+      streams.enqueue = enqueue;
+    }
+    expect(await task(taskId)).toMatchObject({ status: 'in_review', assignee: null, running: null });
+  });
+
+  it('keeps a stopped task run stopped when the worker finishes it anyway: the task stays put and goes back', async () => {
+    const taskId = await newTask('Stopped, then finished');
+    const created = (await start(priya, taskId).expect(201)).body;
+    await emit(created.id, 'run.started', { run: created });
+    await waitForRun(created.id, 'running');
+    await priya.agent.post(`/v1/runs/${created.id}/stop`).expect(202);
+    await waitForRun(created.id, 'stopped');
+    await finish(created.id);
+    expect(await run(created.id)).toMatchObject({ status: 'stopped', summary: 'Done.' });
+    await givenBack(taskId);
+    expect(await task(taskId)).toMatchObject({ status: 'in_progress', assignee: { type: 'user', id: priya.userId } });
+  });
+
+  it('fails task runs no worker picks up within 10 minutes, and gives their tasks back', async () => {
+    await reportOpencode();
+    try {
+      const builtInTask = await newTask('Nobody picks it up');
+      const codingTask = await newTask('No sandbox worker picks it up');
+      const builtIn = (await start(priya, builtInTask).expect(201)).body;
+      const coding = (await start(priya, codingTask, { agent: 'opencode' }).expect(201)).body;
+      await t.db.query(`UPDATE runs SET created_at = now() - interval '11 minutes' WHERE id = ANY($1::uuid[])`, [[builtIn.id, coding.id]]);
+      await sweep();
+      for (const [runId, taskId] of [
+        [builtIn.id, builtInTask],
+        [coding.id, codingTask],
+      ] as const) {
+        await waitForRun(runId, 'failed');
+        expect(await run(runId)).toMatchObject({ error: expect.stringMatching(/^No agent worker picked up this run/), finishedAt: expect.any(String) });
+        await givenBack(taskId);
+        expect(await task(taskId)).toMatchObject({ status: 'in_progress', assignee: { type: 'user', id: priya.userId } });
+      }
+    } finally {
+      await t.redis.del(AVAILABLE);
+    }
+  });
+
+  it('fails task runs whose worker stopped, gives their tasks back, and cancels open cards', async () => {
+    await reportOpencode();
+    try {
+      const builtInTask = await newTask('Interrupted');
+      const builtIn = (await start(priya, builtInTask).expect(201)).body;
+      await emit(builtIn.id, 'run.started', { run: builtIn });
+      await emit(builtIn.id, 'run.failed', { error: INTERRUPTED, usage: { inputTokens: 9, outputTokens: 3, costCents: 0 } });
+      await waitForRun(builtIn.id, 'failed');
+      expect(await run(builtIn.id)).toMatchObject({ error: INTERRUPTED, usage: { inputTokens: 9, outputTokens: 3 } });
+      await givenBack(builtInTask);
+      expect(await task(builtInTask)).toMatchObject({ status: 'in_progress', assignee: { type: 'user', id: priya.userId } });
+
+      const codingTask = await newTask('Interrupted in a sandbox');
+      const coding = (await start(priya, codingTask, { agent: 'opencode' }).expect(201)).body;
+      await emit(coding.id, 'run.started', { run: coding });
+      const card = randomUUID();
+      await emit(coding.id, 'approval.requested', {
+        approval: { id: card, tool: 'shell', title: 'Run npm test', details: 'x', input: {}, expiresAt: new Date(Date.now() + 60_000).toISOString() },
+      });
+      await waitForRun(coding.id, 'waiting_approval');
+      await emit(coding.id, 'run.failed', { error: `${CODING_INTERRUPTED} The file it changed was saved.`, changedFiles: ['/Marketing/notes.md'] });
+      await waitForRun(coding.id, 'failed');
+      expect(await run(coding.id)).toMatchObject({ changedFiles: ['/Marketing/notes.md'] });
+      expect((await t.db.query('SELECT status FROM approvals WHERE id = $1', [card])).rows[0].status).toBe('canceled');
+      await givenBack(codingTask);
+    } finally {
+      await t.redis.del(AVAILABLE);
+    }
+  });
+
+  it('ends a stopped task run the worker never ends, and gives the task back', async () => {
+    const taskId = await newTask('Lost stop');
+    const created = (await start(priya, taskId).expect(201)).body;
+    // A worker read it and started it: the stop goes to the worker, which never answers.
+    await contextOf(created.id);
+    await emit(created.id, 'run.started', { run: created });
+    await waitForRun(created.id, 'running');
+    await priya.agent.post(`/v1/runs/${created.id}/stop`).expect(202);
+    await waitForRun(created.id, 'stopped');
+    expect((await run(created.id)).finishedAt).toBeNull();
+    await t.db.query(`UPDATE runs SET updated_at = now() - interval '11 minutes' WHERE id = $1`, [created.id]);
+    await sweep();
+    await eventually(async () => ((await run(created.id)).finishedAt ? true : undefined));
+    await givenBack(taskId);
+    expect(await task(taskId)).toMatchObject({ status: 'in_progress', running: null });
+  });
+
+  it("refuses a run's storage token when the run is gone or ended, is a chat run, or its person left", async () => {
+    const storageToken = async (runId: string) => {
+      const res = await fetch(`${t.url}/internal/runs/${runId}/storage-token`, { method: 'POST', headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
+      return { status: res.status, body: (await res.json()) as Json };
+    };
+    expect((await storageToken(randomUUID())).status).toBe(404);
+    const chatId = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id;
+    const chatRun = (await priya.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo' } }).expect(201)).body.runId;
+    expect(await storageToken(chatRun)).toMatchObject({ status: 400, body: { error: { message: 'Only task runs work on a workspace folder.' } } });
+    await priya.agent.post(`/v1/runs/${chatRun}/stop`).expect(202);
+
+    const lea = await join(await t.signUp('Lea Park'), 'member');
+    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: lea.userId }).expect(204);
+    const leaRun = (await start(lea, await newTask('Lea works on it')).expect(201)).body;
+    expect((await storageToken(leaRun.id)).status).toBe(200);
+    // She leaves the team: the run can't reach its folder any more.
+    await priya.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${lea.userId}`).expect(204);
+    expect(await storageToken(leaRun.id)).toMatchObject({ status: 403, body: { error: { message: 'Lea Park can no longer reach /Marketing.' } } });
+    // She leaves the workspace.
+    await t.db.query(`DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [ws, lea.userId]);
+    expect(await storageToken(leaRun.id)).toMatchObject({ status: 403, body: { error: { message: expect.stringMatching(/no longer a member of the workspace/) } } });
+    // The run ends; then it is deleted.
+    await emit(leaRun.id, 'run.failed', { error: 'Lea left.' });
+    await waitForRun(leaRun.id, 'failed');
+    expect((await storageToken(leaRun.id)).status).toBe(409);
+    await t.db.query('DELETE FROM runs WHERE id = $1', [leaRun.id]);
+    expect((await storageToken(leaRun.id)).status).toBe(404);
   });
 });

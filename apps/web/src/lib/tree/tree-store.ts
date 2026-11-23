@@ -1,4 +1,4 @@
-import type { ChangeEvent, TreeResponse } from "@/lib/storage/types";
+import type { FeedEvent, TreeResponse } from "@/lib/storage/types";
 import { applyEvents, emptyTree, loadTree, type TreeState } from "./tree-state";
 
 /** Holds one workspace's tree and tells subscribers when it changes. */
@@ -7,8 +7,8 @@ export interface TreeStore {
   subscribe(listener: () => void): () => void;
   /** Applies `GET /v1/tree` (full or delta). */
   load(response: TreeResponse): void;
-  applyEvents(events: readonly ChangeEvent[]): void;
-  applyEvent(event: ChangeEvent): void;
+  applyEvents(events: readonly FeedEvent[]): void;
+  applyEvent(event: FeedEvent): void;
   reset(): void;
 }
 

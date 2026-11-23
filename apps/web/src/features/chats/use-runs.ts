@@ -5,7 +5,8 @@ import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
-import { agentDisplayName } from "./agents";
+import { agentDisplayName } from "@/lib/agents";
+import { workspaceAgentsQuery } from "@/features/settings/api";
 import { chatKeys, chatsApi } from "./api";
 import { emptyRunState, type RunState } from "./run-state";
 import { RunsStore, type ActiveRun } from "./runs-store";
@@ -40,14 +41,10 @@ export function runsStore(workspaceId: string, queryClient: QueryClient): RunsSt
           // A message sent while the run worked goes out now.
           const queued = change.chatId ? messageQueue(workspaceId).get(change.chatId) : undefined;
           if (change.chatId && queued && currentPerson) {
+            const agentId = queued.input.agent.id;
+            const listed = queryClient.getQueryData(workspaceAgentsQuery(workspaceId).queryKey)?.find((agent) => agent.id === agentId);
             void flushQueued(
-              {
-                workspaceId,
-                queryClient,
-                store: created,
-                me: currentPerson,
-                agentName: agentDisplayName(queued.input.agent.id, queued.input.agent.id),
-              },
+              { workspaceId, queryClient, store: created, me: currentPerson, agentName: agentDisplayName(listed ?? { id: agentId }) },
               change.chatId,
             );
           }

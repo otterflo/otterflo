@@ -29,6 +29,10 @@ export interface ModelCredentials {
   id: string;
   apiKey: string | null;
   baseUrl: string | null;
+  /** The workspace's model provider serving the model; null when the workspace has none for it. */
+  providerId: string | null;
+  /** That provider has a key, but it can't be decrypted. The worker must not use its own key then. */
+  keyUnreadable: boolean;
 }
 
 const modelsOf = (row: ModelProvider): string[] =>
@@ -145,21 +149,24 @@ export class ModelProvidersService {
   }
 
   /**
-   * The key and address for a run's model. Without a matching provider, both are null and the
-   * worker uses its development key, if it has one.
+   * The key and address for a run's model. Without a matching provider, both are null
+   * (`providerId` too) and the worker uses its development key, if it has one. A provider whose
+   * key can't be decrypted sends no key and `keyUnreadable`, so the worker doesn't fall back.
    */
   async credentialsFor(workspaceId: string, model: RunModel): Promise<ModelCredentials> {
     const row = pickProvider(await this.rows(workspaceId), model);
     let apiKey: string | null = null;
+    let keyUnreadable = false;
     if (row?.apiKeySealed) {
       try {
         apiKey = openProviderKey(row.apiKeySealed, this.kek, row.id);
       } catch {
+        keyUnreadable = true;
         // Never log the sealed value: only which provider failed.
         this.logger.warn(`The key for model provider ${row.id} can't be decrypted (was BETTER_AUTH_SECRET changed?)`);
       }
     }
-    return { provider: model.provider, id: model.id, apiKey, baseUrl: row?.baseUrl ?? null };
+    return { provider: model.provider, id: model.id, apiKey, baseUrl: row?.baseUrl ?? null, providerId: row?.id ?? null, keyUnreadable };
   }
 
   private rows(workspaceId: string, options: { withAdder?: boolean } = {}): Promise<ModelProvider[]> {

@@ -110,19 +110,25 @@ export class TaskTools {
     return this.explain(async () => {
       const team = input.team ? await this.team(input.team) : null;
       const project = input.project ? await this.project(input.project, team) : null;
-      const tasks = await this.tasks.list(this.actor, this.workspaceId, {
-        teamId: team?.id,
-        projectId: project?.id,
-        status: input.status?.length ? input.status.join(',') : undefined,
-        assignee: this.assignee(input.assignee) ?? undefined,
-        q: input.query,
-      });
       const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+      // The database stops at the limit, and counts the rest.
+      const { tasks, total } = await this.tasks.page(
+        this.actor,
+        this.workspaceId,
+        {
+          teamId: team?.id,
+          projectId: project?.id,
+          status: input.status?.length ? input.status.join(',') : undefined,
+          assignee: this.assignee(input.assignee) ?? undefined,
+          q: input.query,
+        },
+        limit,
+      );
       const names = await this.names();
       return {
-        tasks: tasks.slice(0, limit).map((task) => this.summary(task, names)),
-        total: tasks.length,
-        truncated: tasks.length > limit,
+        tasks: tasks.map((task) => this.summary(task, names)),
+        total,
+        truncated: total > limit,
       };
     });
   }
@@ -130,10 +136,11 @@ export class TaskTools {
   async get(input: { id: string }) {
     return this.explain(async () => {
       const task = await this.tasks.get(this.actor, input.id, this.workspaceId);
-      const activity = await this.tasks.activity(this.actor, input.id, this.workspaceId);
+      // Only the newest items: only their versions are read and compared.
+      const activity = await this.tasks.activity(this.actor, input.id, this.workspaceId, { limit: RECENT_ACTIVITY });
       return {
         ...(await this.detail(task)),
-        recentActivity: activity.slice(-RECENT_ACTIVITY).map((item) => ({
+        recentActivity: activity.map((item) => ({
           at: item.at,
           by: who(item.by),
           type: item.type,

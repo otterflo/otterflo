@@ -2,6 +2,7 @@
 // updates into run events, answers permission requests by the run's rules and approvals,
 // and cancels on the signal or the budget.
 import { errorMessage } from '../errors.js';
+import { clipText, tailText } from '../text.js';
 import type { AgentOutcome, StopReason } from '../harness/lifecycle.js';
 import { stoppedSummary } from '../harness/lifecycle.js';
 import { ruleFor, type ToolRef } from '../opencode/permissions.js';
@@ -118,7 +119,7 @@ export class AcpSession {
       if (this.#o.stopReason()) return this.#stopped();
       const stderr = this.#o.stderr?.().trim();
       const reason = error instanceof AcpError && error.code === ACP_ERRORS.authRequired ? `${agent.name} needs to sign in: ${error.message}` : errorMessage(error);
-      throw new Error(stderr && this.#connection.isClosed ? `${reason} The agent said: ${stderr.slice(-500)}` : reason);
+      throw new Error(stderr && this.#connection.isClosed ? `${reason} The agent said: ${tailText(stderr, 500)}` : reason);
     } finally {
       stop.removeEventListener('abort', onStop);
       this.#connection.close('The run ended.');
@@ -471,6 +472,5 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 function clip(value: string, max = 80): string {
-  const single = value.replace(/\s+/g, ' ').trim();
-  return single.length > max ? `${single.slice(0, max - 1)}…` : single;
+  return clipText(value.replace(/\s+/g, ' ').trim(), max);
 }

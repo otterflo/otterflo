@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
   AlertDialog,
@@ -36,20 +36,23 @@ import type { ConflictError, StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
-import { fileBlobQuery, fileTextQuery, sheetRowsQuery, useObjectUrl, versionsQuery } from "../content";
+import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
 import { FileIcon, TeamFolderSquare } from "../file-icon";
 import { fileKind, isSheetKind, isTextKind, MAX_EDITABLE_BYTES, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type FilesState } from "../files-store";
-import { versionTime } from "../history";
+import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
 import { useFileActions } from "../use-file-actions";
 import { useTeamsByRoot } from "../use-teams";
 import { HistoryDrawer } from "./history-drawer";
-import { MarkdownPreview } from "./markdown-preview";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
 import { SheetView } from "./sheet-view";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
+import { ViewingVersion } from "./viewing-version";
+
+// Loaded on first use: it brings react-markdown, which the rest of the app doesn't need up front.
+const MarkdownPreview = lazy(() => import("./markdown-preview").then((module) => ({ default: module.MarkdownPreview })));
 
 /** How a file opens when nobody chose: documents and sheets as previews, other text in the editor. */
 function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
@@ -240,9 +243,15 @@ function FileEditor({
   const store = filesStore(workspaceId);
   const actions = useFileActions();
   const queryClient = useQueryClient();
-  const kind = fileKind(node.name, node.mediaType);
   const viewing = files.viewing[node.id] ?? null;
   const version = viewing ?? node.version ?? null;
+  // A past version can be another kind of file than the latest: its own media type decides how
+  // it shows (and the fetched content's type has the last word, in blobPreview).
+  const versions = useQuery({ ...versionsQuery(storage, workspaceId, node.id, node.version ?? null), enabled: viewing !== null });
+  const mediaType = viewedMediaType(node.mediaType, viewing, versions.data);
+  const waitingForType = mediaType === undefined && versions.isPending;
+  const kind = fileKind(node.name, mediaType === undefined ? node.mediaType : mediaType);
+  const size = viewing === null ? node.size : (versions.data?.find((item) => item.version === viewing)?.size ?? node.size);
   const kept = files.kept[node.id] ?? null;
   const draft = files.drafts[node.id];
   const review = useAgentReview(storage, workspaceId, viewing === null ? node : undefined, kind, kept);
@@ -260,16 +269,16 @@ function FileEditor({
   const bodyRef = useRef<HTMLDivElement>(null);
   const hunkIndex = useRef(-1);
 
-  const text = useQuery({ ...fileTextQuery(storage, workspaceId, node.id, version), enabled: isTextKind(kind) });
+  const text = useQuery({ ...fileTextQuery(storage, workspaceId, node.id, version), enabled: isTextKind(kind) && !waitingForType });
   const rows = useQuery({
     ...sheetRowsQuery(storage, workspaceId, node.id, version, kind),
-    enabled: isSheetKind(kind) && !editing,
+    enabled: isSheetKind(kind) && !editing && !waitingForType,
   });
   const blob = useQuery({
     ...fileBlobQuery(storage, workspaceId, node.id, version),
-    enabled: kind === "image" || kind === "pdf",
+    enabled: (kind === "image" || kind === "pdf") && !waitingForType,
   });
-  const url = useObjectUrl(blob.data?.blob);
+  const preview = useMemo(() => (blob.data ? blobPreview(node.name, blob.data) : null), [blob.data, node.name]);
 
   async function save(force = false) {
     if (!draft || saving) return;
@@ -329,7 +338,8 @@ function FileEditor({
   const hunks = reviewing ? (review?.hunks ?? []) : [];
 
   let body: ReactNode;
-  if (isTextKind(kind) && (editing || (kind !== "csv" && kind !== "tsv"))) {
+  if (waitingForType) body = <ContentSkeleton />;
+  else if (isTextKind(kind) && (editing || (kind !== "csv" && kind !== "tsv"))) {
     if (text.isPending) body = <ContentSkeleton />;
     else if (text.isError) body = <LoadError onRetry={() => void text.refetch()} />;
     else if (editing)
@@ -346,7 +356,9 @@ function FileEditor({
     else if (kind === "markdown")
       body = (
         <div className="min-h-0 flex-1 overflow-y-auto px-7 pt-2 pb-24">
-          <MarkdownPreview text={textValue} hunks={hunks} />
+          <Suspense fallback={<div className="text-sm leading-[18px] whitespace-pre-wrap text-foreground">{textValue}</div>}>
+            <MarkdownPreview text={textValue} hunks={hunks} />
+          </Suspense>
         </div>
       );
     else body = <CodeView text={textValue} hunks={hunks} />;
@@ -356,22 +368,34 @@ function FileEditor({
       body = (
         <FileCard
           name={node.name}
-          mediaType={node.mediaType}
-          size={node.size}
+          mediaType={mediaType ?? node.mediaType}
+          size={size}
           note="This sheet can't be read here"
           onDownload={() => void actions.download(node.id, viewing ?? undefined)}
         />
       );
     else body = <SheetView rows={rows.data} changes={reviewing ? review?.sheet : null} />;
   } else if (kind === "image" || kind === "pdf") {
-    if (blob.isPending || !url) body = blob.isError ? <LoadError onRetry={() => void blob.refetch()} /> : <ContentSkeleton />;
-    else body = kind === "image" ? <ImagePreview url={url} name={node.name} /> : <PdfPreview url={url} name={node.name} />;
+    if (blob.isError) body = <LoadError onRetry={() => void blob.refetch()} />;
+    else if (!preview) body = <ContentSkeleton />;
+    else if (preview.kind === "image") body = <ImagePreview blob={preview.blob} name={node.name} />;
+    else if (preview.kind === "pdf") body = <PdfPreview blob={preview.blob} name={node.name} />;
+    else
+      body = (
+        <FileCard
+          name={node.name}
+          mediaType={preview.mediaType}
+          size={size}
+          note={viewing === null ? "No preview for this kind of file" : "No preview for this version"}
+          onDownload={() => void actions.download(node.id, viewing ?? undefined)}
+        />
+      );
   } else {
     body = (
       <FileCard
         name={node.name}
-        mediaType={node.mediaType}
-        size={node.size}
+        mediaType={mediaType ?? node.mediaType}
+        size={size}
         onDownload={() => void actions.download(node.id, viewing ?? undefined)}
       />
     );
@@ -491,7 +515,7 @@ function Breadcrumb({ node, trailing, className }: { node: TreeNode; trailing?: 
       <nav aria-label="File location" className="flex min-w-0 flex-1 items-center gap-1.5">
         {chain.map((ancestor, index) => (
           <Fragment key={ancestor.id}>
-            {index === 0 ? <TeamFolderSquare team={byRoot.get(ancestor.id) ?? { name: ancestor.name, isGeneral: false, color: "indigo" }} size={14} /> : null}
+            {index === 0 ? <TeamFolderSquare team={byRoot.get(ancestor.id) ?? { color: "indigo" }} size={14} /> : null}
             <span className="truncate text-xs text-muted-foreground">{ancestor.name}</span>
             <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           </Fragment>
@@ -499,53 +523,6 @@ function Breadcrumb({ node, trailing, className }: { node: TreeNode; trailing?: 
         <span className="truncate text-xs font-medium text-foreground">{node.name}</span>
       </nav>
       <div className="flex shrink-0 items-center gap-2">{trailing}</div>
-    </div>
-  );
-}
-
-/** Looking at an older version: who made it, and the way back. */
-function ViewingVersion({
-  node,
-  storage,
-  workspaceId,
-  version,
-  className,
-  onBack,
-  onRewind,
-}: {
-  node: TreeNode;
-  storage: StorageClient;
-  workspaceId: string;
-  version: number;
-  className?: string;
-  onBack: () => void;
-  onRewind: () => Promise<void>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const versions = useQuery(versionsQuery(storage, workspaceId, node.id, node.version ?? null));
-  const info = versions.data?.find((item) => item.version === version);
-  return (
-    <div className={cn("flex h-9 shrink-0 items-center gap-2 border-y border-border bg-muted/50", className)}>
-      <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Version {version}</span>
-        {info ? ` · ${authorLabel(info.createdBy)} · ${versionTime(info.createdAt)}` : null}
-      </span>
-      <Button size="sm" variant="ghost" onClick={onBack}>
-        Back to latest
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        loading={busy}
-        onClick={async () => {
-          setBusy(true);
-          await onRewind();
-          setBusy(false);
-        }}
-      >
-        Rewind to this
-      </Button>
     </div>
   );
 }

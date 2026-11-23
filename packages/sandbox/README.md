@@ -25,13 +25,13 @@ Sandboxes never share a network, so they can't reach each other. Each network is
 
 ## Images
 
-`docker/Dockerfile` has one target per agent. Build them from the repository root:
+`docker/Dockerfile` has one target per agent. Build them from the repository root. Each version is set in one place, `src/opencode/version.ts` or `src/agents/acp-agents.ts`, and the Makefile reads it from there:
 
 | Image | Command | Publish |
 |---|---|---|
-| `otterflo-sandbox:opencode-2.3.2` | `make sandbox-image` | OpenCode is MIT: the image may be published |
-| `otterflo-sandbox:claude-code-0.109.1` | `make sandbox-image-claude-code` | Never. It installs Claude Code, under its own license |
-| `otterflo-sandbox:codex-2.9.0` | `make sandbox-image-codex` | Never. It installs the Codex CLI, under its own license |
+| `otterflo-sandbox:opencode-<OPENCODE_VERSION>` | `make sandbox-image` | OpenCode is MIT: the image may be published |
+| `otterflo-sandbox:claude-code-<CLAUDE_CODE_VERSION>` | `make sandbox-image-claude-code` | Never. It installs Claude Code, under its own license |
+| `otterflo-sandbox:codex-<CODEX_VERSION>` | `make sandbox-image-codex` | Never. It installs the Codex CLI, under its own license |
 
 Build the Claude Code and Codex images on your own machine only. The provider never pulls these images: the agent worker turns an agent on only while its image is on the machine.
 

@@ -6,11 +6,15 @@ import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { McpApprovalsService } from './services/mcp-approvals.service.js';
 import { McpController } from './controllers/mcp.controller.js';
 import { McpSessionsService } from './services/mcp-sessions.service.js';
+import { RunScopeService } from './services/run-scope.service.js';
 
-/** The MCP server at /mcp, with agent runs' rules applied to their calls (RunsModule). */
+/**
+ * The MCP server at /mcp, with agent runs' rules applied to their calls (RunsModule), and task
+ * runs kept to their task's team (TasksModule).
+ */
 @Module({
   imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule],
   controllers: [McpController],
-  providers: [McpSessionsService, McpApprovalsService],
+  providers: [McpSessionsService, McpApprovalsService, RunScopeService],
 })
 export class McpModule {}

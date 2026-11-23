@@ -20,10 +20,10 @@ import {
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { agentName } from "./agent-catalog";
+import { agentDisplayName } from "@/lib/agents";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
-import type { RunApproval, RunView } from "./run-events";
+import { furthestStatus, type RunApproval, type RunView } from "./run-events";
 import { AgentTile } from "./task-bits";
 import type { ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
 
@@ -52,7 +52,7 @@ export interface RunNow {
 export function runNow(run: Run, live: RunView | null | undefined): RunNow {
   const ended = live?.ended ?? false;
   return {
-    status: live?.status ?? run.status,
+    status: furthestStatus(live?.status, run.status),
     summary: (ended ? live?.summary : null) ?? run.summary,
     error: (ended ? live?.error : null) ?? run.error,
     changedFiles: ended && live ? live.changedFiles : run.changedFiles,
@@ -86,7 +86,7 @@ export function RunCard({
   const [open, setOpen] = useState(false);
   const state = runNow(run, live);
   const forMe = run.startedBy.userId === me;
-  const name = agentName(run.agent.id, run.agent.name);
+  const name = agentDisplayName(run.agent);
   const who = firstName(run.startedBy.name);
   const steps = live?.steps ?? [];
   const done = steps.filter((step) => step.status !== "running");

@@ -29,7 +29,7 @@ import { readStored, writeStored } from "@/lib/local-storage";
 import { errorMessage } from "./api";
 import { taskNumber } from "./board";
 import { projectsQuery, tasksQuery, useCreateProject, useCreateTask } from "./queries";
-import { PersonMark, TeamFolderSquare, useTaskTeams, type TaskTeam } from "./task-bits";
+import { PersonMark, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
 import { taskPaths } from "./task-paths";
 import { tasksUi, useTasksUi } from "./tasks-ui";
 import type { TaskPriority, TaskStatus } from "./types";
@@ -66,7 +66,7 @@ function TeamSelect({ teams, value, onChange, size = "sm" }: { teams: TaskTeam[]
             const team = teams.find((item) => item.id === id);
             return team ? (
               <span className="flex min-w-0 items-center gap-1.5">
-                <TeamFolderSquare team={team} size={size === "lg" ? 16 : 14} />
+                <TaskTeamSquare team={team} size={size === "lg" ? 16 : 14} />
                 <span className="truncate">{team.name}</span>
               </span>
             ) : (
@@ -78,7 +78,7 @@ function TeamSelect({ teams, value, onChange, size = "sm" }: { teams: TaskTeam[]
       <SelectContent>
         {teams.map((team) => (
           <SelectItem key={team.id} value={team.id}>
-            <TeamFolderSquare team={team} size={14} />
+            <TaskTeamSquare team={team} size={14} />
             {team.name}
           </SelectItem>
         ))}
@@ -527,7 +527,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
                 </span>
                 <button
                   type="button"
-                  className="text-xs text-muted-foreground hover:text-foreground"
+                  className="rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4"
                   onClick={() => setFirstTasks((tasks) => tasks.filter((_, i) => i !== index))}
                 >
                   Remove

@@ -12,9 +12,24 @@ import type {
   SandboxNetwork,
   SandboxProvider,
 } from '../types.js';
-import { copyIn, saveBack, type SaveResult, type WorkspaceLimits } from '../workspace/sync.js';
+import { copyIn, DEFAULT_EXCLUDE, SaveBackError, saveBack, type SaveResult, type WorkspaceLimits } from '../workspace/sync.js';
 
 export type StopReason = 'signal' | 'time' | 'cost';
+
+/** How long a sandbox whose changed files could not be saved is kept, so they can be recovered. */
+export const KEEP_FAILED_SANDBOX_MS = 60 * 60_000;
+
+export interface WorkspaceOptions {
+  /** Names never saved back. Default: `.git`, `node_modules` and similar. */
+  exclude?: string[];
+  /** Delete files in storage that the agent deleted. Default false. */
+  applyDeletes?: boolean;
+  limits?: WorkspaceLimits;
+  /** Names neither copied in nor saved back, anywhere in the folder: an agent's own settings, which the workspace's files must not set. */
+  leaveOut?: string[];
+  /** Tries for a storage call while the service is down, and the first wait. Default 5 from 1 second. */
+  retry?: { attempts: number; delayMs: number };
+}
 
 export interface LifecycleOptions {
   sandboxes: SandboxProvider;
@@ -28,7 +43,9 @@ export interface LifecycleOptions {
   /** More labels for the sandbox, such as the worker that started it. */
   labels?: Record<string, string>;
   harness: string;
-  workspace?: { exclude?: string[]; applyDeletes?: boolean; limits?: WorkspaceLimits };
+  workspace?: WorkspaceOptions;
+  /** How long to keep a sandbox whose changed files could not be saved. Default `KEEP_FAILED_SANDBOX_MS`. */
+  keepFailedMs?: number;
   fetch?: typeof fetch;
   log: (message: string, details?: Record<string, unknown>) => void;
 }
@@ -146,6 +163,7 @@ export async function runInSandbox(
         folder: files.folder,
         workdir: run.workdir,
         ...(options.workspace?.limits ? { limits: options.workspace.limits } : {}),
+        ...(options.workspace?.leaveOut ? { exclude: options.workspace.leaveOut } : {}),
       });
     }
     if (stop.signal.aborted) throw new StoppedError();
@@ -171,47 +189,67 @@ export async function runInSandbox(
     if (timer) clearTimeout(timer);
   }
 
+  // A sandbox whose changed files could not be saved is kept for a while, not removed with them.
+  let keep = false;
   try {
     if (sandbox && snapshot && storage) {
-      const saved = await saveBack({
-        storage,
-        sandbox,
-        snapshot,
-        ...(options.workspace?.exclude ? { exclude: options.workspace.exclude } : {}),
-        ...(options.workspace?.applyDeletes ? { applyDeletes: true } : {}),
-        ...(options.workspace?.limits ? { limits: options.workspace.limits } : {}),
-      });
-      result = withSaved(result, saved, options.workspace?.applyDeletes ?? false);
+      const workspace = options.workspace ?? {};
+      try {
+        const saved = await saveBack({
+          storage,
+          sandbox,
+          snapshot,
+          exclude: [...(workspace.exclude ?? DEFAULT_EXCLUDE), ...(workspace.leaveOut ?? [])],
+          ...(workspace.applyDeletes ? { applyDeletes: true } : {}),
+          ...(workspace.limits ? { limits: workspace.limits } : {}),
+          ...(workspace.retry ? { retry: workspace.retry } : {}),
+        });
+        result = withSaved(result, saved, workspace.applyDeletes ?? false);
+      } catch (error) {
+        keep = true;
+        if (error instanceof SaveBackError) result = withSaved(result, error.partial, workspace.applyDeletes ?? false);
+        const keptFor = duration(options.keepFailedMs ?? KEEP_FAILED_SANDBOX_MS);
+        options.log('Could not save the changed files; the sandbox is kept', { error: errorMessage(error), sandbox: sandbox.id, keptFor });
+        result = {
+          ...result,
+          status: result.status === 'finished' ? 'failed' : result.status,
+          saveError: `${errorMessage(error)} The run's sandbox is kept for ${keptFor}, so they can be recovered.`,
+        };
+      }
     }
-  } catch (error) {
-    options.log('Could not save the changed files', { error: errorMessage(error) });
-    result = {
-      ...result,
-      status: result.status === 'finished' ? 'failed' : result.status,
-      summary: `${result.summary}\n\nThe changed files could not be saved: ${errorMessage(error)}`,
-    };
   } finally {
-    await sandbox?.stop().catch((error: unknown) => options.log('Could not remove the sandbox', { error: errorMessage(error) }));
+    if (keep && sandbox) {
+      const kept = sandbox;
+      const timer = setTimeout(() => {
+        void kept.stop().catch((error: unknown) => options.log('Could not remove a kept sandbox', { error: errorMessage(error), sandbox: kept.id }));
+      }, options.keepFailedMs ?? KEEP_FAILED_SANDBOX_MS);
+      timer.unref?.();
+    } else {
+      await sandbox?.stop().catch((error: unknown) => options.log('Could not remove the sandbox', { error: errorMessage(error) }));
+    }
   }
   return result;
 }
 
+/** "an hour", "10 minutes", "5 seconds". */
+function duration(ms: number): string {
+  if (ms === 60 * 60_000) return 'an hour';
+  if (ms >= 60_000) {
+    const minutes = Math.round(ms / 60_000);
+    return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  }
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return `${seconds} second${seconds === 1 ? '' : 's'}`;
+}
+
+/** The result with what save-back did: what it saved, and what it did not save and why. */
 function withSaved(result: HarnessResult, saved: SaveResult, applyDeletes: boolean): HarnessResult {
   const changedFiles = [...saved.saved, ...saved.created, ...(applyDeletes ? saved.deleted : [])].sort();
-  const notes: string[] = [];
-  if (saved.conflicts.length > 0) {
-    notes.push(`Not saved, because someone else changed them during the run: ${saved.conflicts.map((item) => item.path).join(', ')}.`);
-  }
-  if (saved.skipped.length > 0) {
-    notes.push(`Not saved: ${saved.skipped.map((item) => `${item.path} (${item.reason})`).join(', ')}.`);
-  }
-  if (!applyDeletes && saved.deleted.length > 0) {
-    notes.push(`Deleted in the sandbox but kept in the workspace: ${saved.deleted.join(', ')}.`);
-  }
   return {
     ...result,
-    summary: notes.length > 0 ? `${result.summary}\n\n${notes.join('\n')}` : result.summary,
     changedFiles,
     ...(saved.conflicts.length > 0 ? { conflicts: saved.conflicts.map((item) => item.path) } : {}),
+    ...(saved.skipped.length > 0 ? { skipped: saved.skipped } : {}),
+    ...(!applyDeletes && saved.deleted.length > 0 ? { deleted: saved.deleted } : {}),
   };
 }

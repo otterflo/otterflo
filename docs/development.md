@@ -98,11 +98,11 @@ The agent worker runs agent runs (`contracts/agent-runs.md`). In Docker it runs 
 | `LOG_LEVEL` | `info` | `info` |
 | `SANDBOX_PROVIDER` | `docker` | unset (`none`: no coding agents) |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` (mounted) | unset (the usual socket) |
-| `SANDBOX_NETWORK` | `per-run`: a network for each sandbox | unset (sandboxes use the egress network) |
+| `SANDBOX_NETWORK` | `per-run`: a network for each sandbox | unset (sandboxes use the egress network, which needs `SANDBOX_EGRESS=true`) |
 | `SANDBOX_MCP_GATEWAY` | `otterflo-mcp-gateway-1`: the gateway's container, attached to each sandbox's network | unset |
 | `SANDBOX_WORKER_CONTAINER` | unset (this container: its host name) | unset |
 | `SANDBOX_SUBNETS` | unset (`10.213.0.0/16`): where each sandbox network's /28 comes from | unset |
-| `SANDBOX_EGRESS` | `${SANDBOX_EGRESS:-false}`: the most a sandbox may reach | unset (`false`) |
+| `SANDBOX_EGRESS` | `${SANDBOX_EGRESS:-false}`: the most a sandbox may reach | `true` to run coding agents on the host; unset (`false`), the worker won't start with `SANDBOX_PROVIDER=docker` |
 | `SANDBOX_EGRESS_NETWORK` | unset (`otterflo-sandbox-egress`) | unset |
 | `SANDBOX_MCP_URL` | `http://mcp.otterflo.internal/mcp` | see "Sandboxes" |
 | `SANDBOX_EXTRA_HOSTS`, `SANDBOX_IMAGES` | unset | unset |
@@ -140,16 +140,18 @@ Sandboxes never share a network, so they can't reach each other. The API, storag
 
 - **Subnets.** Each network is a /28 from `SANDBOX_SUBNETS` (default `10.213.0.0/16`, 4096 networks), not from Docker's address pools, which hold only a few dozen networks. Pick another range if that one is in use on your network.
 - **The worker** reaches the agent's server in a sandbox (OpenCode's, on port 4096) at the sandbox's address on its network, so no port is published on the host.
-- **Internet access follows the run's `webfetch` rule.** With `SANDBOX_EGRESS=true` (for example `SANDBOX_EGRESS=true make up`), a run whose `webfetch` rule is Allowed (or whose mode allows every tool) also joins `otterflo-sandbox-egress`, a bridge network with the internet and with traffic between its containers off. Ask and Off mean no internet: a sandbox can't ask before each connection. `SANDBOX_EGRESS` stays the ceiling: without it, no sandbox gets the internet. Egress reaches the open internet, the host's network and cloud metadata addresses too, so keep it off unless runs need it (package installs, web fetches).
+- **Internet access follows the run's `webfetch` rule.** With `SANDBOX_EGRESS=true` (for example `SANDBOX_EGRESS=true make up`), a run whose `webfetch` rule is Allowed (or whose mode allows every tool) also joins `otterflo-sandbox-egress`, a bridge network with the internet and with traffic between its containers off. Ask and Off mean no internet: a sandbox can't ask before each connection. `SANDBOX_EGRESS` stays the ceiling: without it, no sandbox gets the internet. Egress reaches the open internet, the host's network and cloud metadata addresses too, so keep it off unless runs need it (package installs, web fetches). The model provider's web search and fetch follow the same rule: the model proxy refuses them otherwise (`contracts/agent-runs.md`, "Model proxy").
+- **Disk.** A sandbox's `/workspace` (1 GiB) and `/tmp` (512 MiB) are tmpfs volumes of their own, removed with it, so a run can't fill the host's disk. What they hold counts toward the sandbox's memory limit (2 GiB). They are volumes, not tmpfs mounts, because Docker's archive API, which copies files in and out, can't reach a tmpfs mount.
 - **Leftovers.** A worker that starts again removes the sandboxes and networks it left behind, by its label.
 
 No model key and no MCP token for another run ever enters a sandbox. The run's MCP token does: the agent's shell can read it, and the MCP server applies the run's rules to every call made with it.
 
 ### A worker on the host
 
-To run coding agents from `pnpm --filter @otterflo/agents dev` on the host, set `SANDBOX_PROVIDER=docker` and leave `SANDBOX_NETWORK` unset. Sandboxes then always use the egress network, whatever the `webfetch` rule, and reach the host as `host.docker.internal` (Docker Desktop and OrbStack; on Linux add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` and listen on `0.0.0.0`). This is for development only:
+To run coding agents from `pnpm --filter @otterflo/agents dev` on the host, set `SANDBOX_PROVIDER=docker` and `SANDBOX_EGRESS=true`, and leave `SANDBOX_NETWORK` unset. Sandboxes then always use the egress network, whatever the `webfetch` rule, and reach the host as `host.docker.internal` (Docker Desktop and OrbStack; on Linux add `SANDBOX_EXTRA_HOSTS=host.docker.internal:host-gateway` and listen on `0.0.0.0`). Without `SANDBOX_EGRESS=true` the worker won't start: it never gives sandboxes the internet unless told to. This is for development only:
 
 ```
+SANDBOX_EGRESS=true
 SANDBOX_MCP_URL=http://host.docker.internal:4302/mcp
 MODEL_PROXY_URL=http://host.docker.internal:4310
 ```

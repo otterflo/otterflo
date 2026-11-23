@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mcpCredentialFromHeaders } from '../../../auth/lib/api-key-header.js';
 import { deriveRunTokenKey, signRunToken, verifyRunToken } from '../../../auth/lib/run-token.js';
-import { approvalDetails, approvalTitle, redactInput } from '../../../mcp/lib/approval-text.js';
 import { duration } from '../../../mcp/services/mcp-approvals.service.js';
 import { deriveProviderKeyKek, openProviderKey, sealProviderKey } from '../../../model-providers/lib/provider-key-crypto.js';
 import { ruleForTool } from '../../../tool-rules/lib/tool-catalog.js';
@@ -113,18 +112,6 @@ describe('tool rules', () => {
 });
 
 describe('approval cards for calls the MCP server holds', () => {
-  it('says what the agent wants in plain words, with secrets removed', () => {
-    expect(approvalTitle('write_file', { path: '/Marketing/Spring launch/plan.md' })).toBe('Save plan.md');
-    expect(approvalDetails('OpenCode', 'write_file', { path: '/Marketing/plan.md' })).toBe('OpenCode wants to save /Marketing/plan.md.');
-    expect(approvalTitle('restore_version', { path: '/General/a.md', version: 2 })).toBe('Restore a.md to version 2');
-    expect(approvalDetails('OpenCode', 'create_task', { title: 'Ship it' })).toBe('OpenCode wants to create the task "Ship it".');
-    expect(approvalTitle('send_invoice', {})).toBe('Send invoice');
-    expect(approvalDetails('Codex', 'send_invoice', {})).toBe('Codex wants to use Send invoice.');
-    const input = redactInput({ path: '/a.md', apiKey: 'sk-1', nested: { password: 'p', ok: 1 }, content: 'x'.repeat(3000) });
-    expect(input).toMatchObject({ path: '/a.md', apiKey: '[removed]', nested: { password: '[removed]', ok: 1 } });
-    expect(String(input.content)).toMatch(/… \(3000 characters in all\)$/);
-  });
-
   it('names timeouts plainly', () => {
     expect(duration(300)).toBe('5 minutes');
     expect(duration(60)).toBe('1 minute');

@@ -124,7 +124,7 @@ function TeamListRow({ team, selected }: { team: SettingsTeam; selected: boolean
       aria-current={selected ? "true" : undefined}
       className={cn(
         "flex h-9 shrink-0 items-center gap-3 rounded-xl pr-3 pl-2 transition-colors outline-none hover:bg-accent focus-visible:bg-accent",
-        selected && "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint",
+        selected && "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
       )}
     >
       <TeamFolderSquare team={team} size={24} className="size-[22px] rounded-[6px] [&_svg]:size-[13px]" />

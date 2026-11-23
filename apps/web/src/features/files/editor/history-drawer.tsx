@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { VersionGroupLabel, VersionRow } from "@otterflo/ui/components/version-history";
+import { VersionGroupLabel, VersionList, VersionRow } from "@otterflo/ui/components/version-history";
 import { Cancel01Icon, HistoryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { StorageClient } from "@/lib/storage/client";
 import type { TreeNode } from "@/lib/tree/tree-state";
@@ -12,8 +12,8 @@ import { groupVersions, versionTime } from "../history";
 
 /**
  * The history drawer (W05): 280 wide at the editor's right. Every version, grouped by day and by
- * who made it. Click a row to look at that version; Rewind (on hover) brings it back as a new
- * version.
+ * who made it. Click a row, or arrow to it and press Enter, to look at that version; Rewind (on
+ * hover or keyboard focus) brings it back as a new version.
  */
 export function HistoryDrawer({
   storage,
@@ -40,6 +40,9 @@ export function HistoryDrawer({
   const versions = useQuery(versionsQuery(storage, workspaceId, node.id, latest));
   const sections = useMemo(() => groupVersions(versions.data ?? []), [versions.data]);
   const current = viewing ?? latest;
+  // Tab reaches the row in view, or the newest when the one in view sits inside a group.
+  const rows = sections.flatMap((section) => section.groups);
+  const tabbable = rows.some((group) => group.version === current) ? current : (rows[0]?.version ?? null);
 
   return (
     <aside aria-label="Version history" className="flex w-[280px] shrink-0 flex-col border-l border-border bg-sidebar px-2">
@@ -53,7 +56,7 @@ export function HistoryDrawer({
           <TooltipContent>Close history</TooltipContent>
         </Tooltip>
       </div>
-      <div role="listbox" aria-label="Versions" className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
+      <VersionList aria-label="Versions" className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
         {versions.isPending ? (
           <div className="flex flex-col gap-3 px-1.5 pt-3" aria-busy="true">
             {Array.from({ length: 4 }, (_, index) => (
@@ -79,6 +82,7 @@ export function HistoryDrawer({
                     detail={group.summary}
                     time={versionTime(group.createdAt)}
                     selected={current === group.version}
+                    tabbable={tabbable === group.version}
                     onSelect={() => onView(isCurrent ? null : group.version)}
                     onRewind={isCurrent ? undefined : () => onRewind(group.version)}
                     rewinding={rewinding === group.version}
@@ -89,7 +93,7 @@ export function HistoryDrawer({
             </div>
           ))
         )}
-      </div>
+      </VersionList>
     </aside>
   );
 }

@@ -17,10 +17,11 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { FileIcon } from "@/features/files/file-icon";
-import { AgentLogo } from "./agent-logo";
-import { approvalOutcome, approvalPlace, approvalPreview, approvalQuestion, isSandboxTool, toolName } from "./approval-text";
+import { ApprovalInput } from "./approval-input";
+import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, toolName } from "./approval-text";
 import { baseName, firstName, timeLeft } from "./format";
 import { APPROVAL_SHORTCUTS } from "./keys";
 import type { Approval, ApprovalDecision, PersonRef } from "./run-types";
@@ -36,7 +37,7 @@ import { useNow } from "./use-now";
 const FILE_TOOLS = new Set(["read_file", "write_file", "restore_version", "list_versions", "list_files", "search_files"]);
 const TASK_TOOLS = new Set(["create_task", "update_task", "get_task", "list_tasks", "next_task"]);
 
-function ToolMark({ approval, agentId }: { approval: Approval; agentId: string }) {
+function ToolMark({ approval, agent }: { approval: Approval; agent: AgentLogoProps["agent"] }) {
   const name = toolName(approval.tool);
   const path = typeof approval.input?.path === "string" ? approval.input.path : null;
   if (!isSandboxTool(approval.tool) && (FILE_TOOLS.has(name) || TASK_TOOLS.has(name))) {
@@ -50,12 +51,12 @@ function ToolMark({ approval, agentId }: { approval: Approval; agentId: string }
       </span>
     );
   }
-  return <AgentLogo agentId={agentId} size={28} builtIn="wand" />;
+  return <AgentLogo agent={agent} size={28} builtInMark="wand" />;
 }
 
 export function ApprovalCard({
   approval,
-  agentId,
+  agent,
   agentName,
   viewerId,
   deciding,
@@ -64,7 +65,8 @@ export function ApprovalCard({
   onDecide,
 }: {
   approval: Approval;
-  agentId: string;
+  /** The agents list's entry (or at least the id): its logo marks tools that aren't a file's. */
+  agent: AgentLogoProps["agent"];
   agentName: string;
   viewerId: string;
   /** The answer on its way to the API. */
@@ -80,7 +82,7 @@ export function ApprovalCard({
   const now = useNow(1_000, Boolean(approval.expiresAt));
   const left = timeLeft(approval.expiresAt, now);
   const busy = deciding !== undefined;
-  const preview = approvalPreview(approval);
+  const allowable = canAllow(approval);
   const place = approvalPlace(approval);
 
   const deny = (event?: FormEvent) => {
@@ -100,7 +102,7 @@ export function ApprovalCard({
     <Card data-approval-card={approval.id} aria-label={approvalQuestion(approval.title)} className="gap-0 bg-background">
       <div className="flex flex-col gap-3 p-3.5">
         <div className="flex items-start gap-3">
-          <ToolMark approval={approval} agentId={agentId} />
+          <ToolMark approval={approval} agent={agent} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="text-sm font-semibold text-foreground">{approvalQuestion(approval.title)}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -133,13 +135,7 @@ export function ApprovalCard({
             </span>
           ) : null}
         </div>
-        {preview ? (
-          <pre className="max-h-60 overflow-auto rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-xs leading-[18px] whitespace-pre-wrap text-foreground">
-            {preview}
-          </pre>
-        ) : approval.details ? (
-          <p className="text-xs text-muted-foreground">{approval.details}</p>
-        ) : null}
+        <ApprovalInput approval={approval} agentName={agentName} mine={mine} />
       </div>
       {!mine ? (
         <div className="flex items-center gap-1.5 px-3.5 pb-3.5 text-xs font-medium text-warning">
@@ -179,7 +175,7 @@ export function ApprovalCard({
             variant="outline"
             shortcut={APPROVAL_SHORTCUTS.always_allow}
             loading={deciding === "always_allow"}
-            disabled={busy && deciding !== "always_allow"}
+            disabled={!allowable || (busy && deciding !== "always_allow")}
             onClick={() => onDecide("always_allow")}
           >
             Always allow
@@ -187,7 +183,7 @@ export function ApprovalCard({
           <Button
             shortcut={APPROVAL_SHORTCUTS.allow_once}
             loading={deciding === "allow_once"}
-            disabled={busy && deciding !== "allow_once"}
+            disabled={!allowable || (busy && deciding !== "allow_once")}
             onClick={() => onDecide("allow_once")}
           >
             Allow once

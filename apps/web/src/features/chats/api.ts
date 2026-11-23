@@ -3,25 +3,17 @@ import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
 import type { Chat, Member, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
-import type { AgentOption, ModelProvider } from "./agents";
-import type { Approval, ApprovalDecision, ModelRef, Run } from "./run-types";
+import type { Approval, ApprovalDecision, Run } from "./run-types";
 
 /*
  * The chat and run endpoints the chat screens use (contracts/product-api.md, "Chats", and
- * contracts/agent-runs.md), on the app's API client.
+ * contracts/agent-runs.md), on the app's API client. The agents list, the agent settings and the
+ * model providers are the settings screens' queries (features/settings/api.ts), shared.
  */
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
 const chat = (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}`;
 const run = (runId: string) => `/v1/runs/${encodeURIComponent(runId)}`;
-
-export interface AgentSettings {
-  defaultAgent: string | null;
-  defaultModel: ModelRef;
-  defaultBudget: { maxCostCents: number; maxMinutes: number };
-  maxRunMode: string;
-  agents: AgentOption[];
-}
 
 /*
  * Chat sharing, from contracts/chat-sharing.md (agreed, not built yet). Everything here is read
@@ -87,17 +79,6 @@ export const chatsApi = {
       ...(message?.trim() ? { message: message.trim() } : {}),
     }),
 
-  agentSettings: (workspaceId: string) => api.request<AgentSettings>("GET", `${ws(workspaceId)}/agent-settings`),
-  /** Newer servers list agents with the model providers each takes; older ones answer 404. */
-  listAgents: async (workspaceId: string): Promise<AgentOption[] | null> => {
-    try {
-      return await api.request<AgentOption[]>("GET", `${ws(workspaceId)}/agents`);
-    } catch (error) {
-      if (isApiError(error, "not_found")) return null;
-      throw error;
-    }
-  },
-  listModelProviders: (workspaceId: string) => api.request<ModelProvider[]>("GET", `${ws(workspaceId)}/model-providers`),
   listMembers: (workspaceId: string) => api.request<Member[]>("GET", `${ws(workspaceId)}/members`),
 
   /** Who a chat is shared with. Null: this server can't share chats yet (404). */
@@ -118,9 +99,6 @@ export const chatsApi = {
 };
 
 export const chatKeys = {
-  agentSettings: (workspaceId: string) => ["workspaces", workspaceId, "agent-settings"] as const,
-  agents: (workspaceId: string) => ["workspaces", workspaceId, "agents"] as const,
-  modelProviders: (workspaceId: string) => ["workspaces", workspaceId, "model-providers"] as const,
   activeRuns: (workspaceId: string, scope: "all" | "me") => ["workspaces", workspaceId, "runs", "active", scope] as const,
   approvals: (workspaceId: string, status: "pending" | "all") => ["workspaces", workspaceId, "approvals", status] as const,
   chatMembers: (chatId: string) => ["chats", chatId, "members"] as const,
@@ -135,25 +113,6 @@ export const chatQuery = (chatId: string) =>
 export const messagesQuery = (chatId: string) =>
   queryOptions({ queryKey: queryKeys.messages(chatId), queryFn: () => chatsApi.listMessages(chatId) });
 
-export const agentSettingsQuery = (workspaceId: string) =>
-  queryOptions({
-    queryKey: chatKeys.agentSettings(workspaceId),
-    queryFn: () => chatsApi.agentSettings(workspaceId),
-    // Coding agents turn on and off as workers report their images.
-    staleTime: 60_000,
-  });
-
-/** The agents with the model providers each takes, on servers that list them. */
-export const agentsQuery = (workspaceId: string) =>
-  queryOptions({ queryKey: chatKeys.agents(workspaceId), queryFn: () => chatsApi.listAgents(workspaceId), staleTime: 60_000 });
-
-export const modelProvidersQuery = (workspaceId: string) =>
-  queryOptions({
-    queryKey: chatKeys.modelProviders(workspaceId),
-    queryFn: () => chatsApi.listModelProviders(workspaceId),
-    staleTime: 60_000,
-  });
-
 export const membersQuery = (workspaceId: string) =>
   queryOptions({ queryKey: queryKeys.members(workspaceId), queryFn: () => chatsApi.listMembers(workspaceId), staleTime: 60_000 });
 
@@ -166,10 +125,4 @@ export function chatCreatorFromError(error: unknown): { userId: string; name: st
   const details = (error.body as { error?: { details?: { creator?: unknown } } } | undefined)?.error?.details;
   const creator = details?.creator as { userId?: unknown; name?: unknown } | undefined;
   return typeof creator?.userId === "string" ? { userId: creator.userId, name: typeof creator.name === "string" ? creator.name : "" } : null;
-}
-
-/** The workspace's agents for a chat: the `/agents` list when the server has it, else agent-settings'. */
-export function mergeAgents(settings: AgentSettings | undefined, agents: AgentOption[] | null | undefined): AgentOption[] | undefined {
-  if (agents) return agents;
-  return settings?.agents;
 }

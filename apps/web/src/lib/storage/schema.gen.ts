@@ -48,15 +48,37 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The whole tree, or the nodes changed since a cursor
+         * The whole tree, the nodes changed since a cursor, or a listing of part of it
          * @description Without `since`: every node the token can list, plus the current cursor (`full: true`).
-         *     With `since`: nodes created or changed after the cursor, and the ids of nodes removed
-         *     (`full: false`). This is what makes files appear instantly on every device.
+         *     With `since`: nodes created or changed after the cursor, and the ids of nodes removed:
+         *     deleted, or moved into a share root the token can't list (`full: false`). This is what
+         *     makes files appear instantly on every device.
+         *
+         *     With `under`, `depth`, `match` or `limit` the reply is a listing (`TreeListing`) instead:
+         *     live nodes with their full paths, shallowest first, then by name, then by id, so a folder
+         *     comes before what is in it. `under` lists what is in a folder or share root, without the
+         *     folder itself; without `under` the listing starts at the top of the workspace, where the
+         *     share roots the token can list are level 1. A listing can't be combined with `since`
+         *     (`400`). An `under` the token can't list is `404`; a file is `400`.
          */
         get: {
             parameters: {
                 query?: {
                     since?: string;
+                    /** @description List what is in this folder (or share root). */
+                    under?: string;
+                    /**
+                     * @description How many levels down: 1 is what is directly in `under` or, without `under`, the share
+                     *     roots. Every level if absent.
+                     */
+                    depth?: number;
+                    /**
+                     * @description Only nodes whose name contains this text, compared the way names in a folder are
+                     *     (case-insensitive, Unicode-normalised).
+                     */
+                    match?: string;
+                    /** @description At most this many nodes; `truncated` says whether more matched. */
+                    limit?: number;
                 };
                 header?: never;
                 path?: never;
@@ -64,15 +86,17 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Tree */
+                /** @description The tree, or a listing when `under`, `depth`, `match` or `limit` is given */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["TreeResponse"];
+                        "application/json": components["schemas"]["TreeResponse"] | components["schemas"]["TreeListing"];
                     };
                 };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
             };
         };
         put?: never;
@@ -161,6 +185,15 @@ export interface paths {
                         "application/json": components["schemas"]["Node"];
                     };
                 };
+                /** @description Invalid, or the parent is already 100 levels below its share root */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 409: components["responses"]["Error"];
             };
         };
@@ -229,9 +262,16 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename, or move within the same share root
-         * @description Moving to a folder in another share root returns `403` with code `cross_root_move`.
-         *     Cross-root moves need a move ticket from the product API; they come later.
+         * Rename and/or move
+         * @description Moving into a folder in another share root needs `write` on both roots and a move
+         *     ticket from the product API in `moveTicket` (`contracts/access-token.md`, "Move
+         *     tickets"). Everything in the node moves with it, in one `move` event. Otherwise the
+         *     reply is `403`, checked in this order: `forbidden` when the token can't write one of
+         *     the roots, `cross_root_move` without a ticket, and `invalid_move_ticket` for a ticket
+         *     that is malformed, expired, badly signed or for another move. Moves within one share
+         *     root ignore `moveTicket`.
+         *     A move that puts a folder into itself or into a folder inside it, or that puts the node
+         *     or anything in it more than 100 levels below its share root, is `400 invalid`.
          *     Share roots themselves are renamed through the internal API.
          */
         patch: {
@@ -249,6 +289,8 @@ export interface paths {
                         name?: string;
                         /** Format: uuid */
                         parentId?: string;
+                        /** @description A move ticket for this move, needed only into another share root */
+                        moveTicket?: string;
                     };
                 };
             };
@@ -262,6 +304,7 @@ export interface paths {
                         "application/json": components["schemas"]["Node"];
                     };
                 };
+                400: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 409: components["responses"]["Error"];
             };
@@ -321,7 +364,8 @@ export interface paths {
          * @description The server chunks the body itself. Use this from the web app and the MCP server;
          *     sync clients use uploads + commit instead. `baseVersion` is the version the client
          *     last saw. If someone saved after it, the reply is `409` with the current version.
-         *     The request's `Content-Type` becomes the version's media type.
+         *     The request's `Content-Type` becomes the version's media type. A body over 16 GiB is
+         *     `413 too_large`.
          */
         put: {
             parameters: {
@@ -378,7 +422,8 @@ export interface paths {
         put?: never;
         /**
          * Create a file with content
-         * @description The server chunks the body. `Content-Type` becomes the media type.
+         * @description The server chunks the body. `Content-Type` becomes the media type. A body over 16 GiB
+         *     is `413 too_large`; a parent already 100 levels below its share root is `400 invalid`.
          */
         post: {
             parameters: {
@@ -558,7 +603,10 @@ export interface paths {
         put?: never;
         /**
          * Ask which chunks the server is missing
-         * @description Sync clients chunk files locally with `crates/otterflo-chunk`, then upload only what is missing.
+         * @description Sync clients chunk files locally with `crates/otterflo-chunk`, then upload only what is
+         *     missing. `missing` lists, once each, the chunks the workspace doesn't have and the ones
+         *     the token may not know about (see "A chunk counts as present" above). At most 65,537
+         *     chunks per request (`413 too_large`).
          */
         post: {
             parameters: {
@@ -631,7 +679,12 @@ export interface paths {
         };
         /**
          * Upload one chunk
-         * @description The server checks that the body hashes to `hash` (`422 hash_mismatch` if not).
+         * @description The server checks that the body hashes to `hash` (`422 hash_mismatch` if not). `204`
+         *     when the chunk was already stored and the token may know about it. Otherwise `201`,
+         *     whether it was stored before or not, so the answer tells nothing about other team
+         *     folders. Either way the chunk then counts as present for the token's person for 24
+         *     hours. While the same chunk is being deleted (an unused upload past 24 hours), the
+         *     upload waits for that, up to 5 seconds, then answers `503`.
          */
         put: {
             parameters: {
@@ -662,7 +715,9 @@ export interface paths {
                     };
                     content?: never;
                 };
+                413: components["responses"]["Error"];
                 422: components["responses"]["Error"];
+                503: components["responses"]["Error"];
             };
         };
         post?: never;
@@ -686,6 +741,12 @@ export interface paths {
          * @description Either `nodeId` (an existing file) or `parentId` + `name` (a new file).
          *     Either `inline` (base64, at most 64 KiB) or `chunks` (all already uploaded).
          *     For a new file, `baseVersion` is null.
+         *     `chunks` lists at most 65,537 chunks (a 16 GiB file cut at the chunker's 256 KiB
+         *     minimum), each 1 byte to 4 MiB, and `size` is at most 16 GiB: `413 too_large`
+         *     otherwise. A chunk may come up more than once, always with the same size. Chunks the
+         *     token may not know about are `422 missing_chunks`, like ones not uploaded. The server
+         *     reads each chunk back once to check `contentHash`; a commit that takes more than 10
+         *     minutes is `503`, and nothing is saved.
          */
         post: {
             parameters: {
@@ -727,7 +788,9 @@ export interface paths {
                         "application/json": components["schemas"]["Conflict"];
                     };
                 };
+                413: components["responses"]["Error"];
                 422: components["responses"]["Error"];
+                503: components["responses"]["Error"];
             };
         };
         delete?: never;
@@ -998,8 +1061,12 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            bytes?: number;
-                            files?: number;
+                            /** @description The latest versions of live files, plus `uploadingBytes` */
+                            bytes: number;
+                            /** @description Live files */
+                            files: number;
+                            /** @description Uploaded chunks no version uses yet. They are deleted 24 hours after upload. */
+                            uploadingBytes: number;
                         };
                     };
                 };
@@ -1065,8 +1132,20 @@ export interface components {
             cursor: string;
             full: boolean;
             nodes: components["schemas"]["Node"][];
-            /** @description Ids of nodes deleted since the cursor (always empty when `full`) */
+            /**
+             * @description Ids of nodes deleted, or moved into a share root the token can't list, since the
+             *     cursor (always empty when `full`)
+             */
             removed: string[];
+        };
+        /** @description `GET /v1/tree` with `under`, `depth`, `match` or `limit` */
+        TreeListing: {
+            /** @description The journal position the listing was read at */
+            cursor: string;
+            /** @description Live nodes with their full paths, shallowest first, then by name, then by id */
+            nodes: components["schemas"]["Node"][];
+            /** @description More nodes matched than `limit` */
+            truncated: boolean;
         };
         Version: {
             /** Format: uuid */

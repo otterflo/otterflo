@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+import { contentSecurityPolicy, withContentSecurityPolicy } from "./src/csp.ts";
 
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
@@ -10,6 +11,23 @@ const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
 // (app.otterflo.localhost:4300, see .docker/nginx/default.conf).
 const allowedHosts = ["app.otterflo.localhost", "localhost"];
 
+/**
+ * Production builds carry a Content-Security-Policy (src/csp.ts) for the API and storage they
+ * were built for. Not in dev: Vite's dev server needs an inline React Refresh script.
+ */
+function contentSecurityPolicyPlugin(env: Record<string, string>): Plugin {
+  // The same defaults as src/env.ts.
+  const policy = contentSecurityPolicy({
+    apiUrl: env.VITE_API_URL?.trim() || "http://localhost:4302",
+    storageUrl: env.VITE_STORAGE_URL?.trim() || "http://localhost:4303",
+  });
+  return {
+    name: "otterflo:content-security-policy",
+    apply: "build",
+    transformIndexHtml: (html) => withContentSecurityPolicy(html, policy),
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // Values come from .env files and the environment (Docker sets them in compose).
   const env = loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_");
@@ -17,7 +35,7 @@ export default defineConfig(({ mode }) => {
   const hmrClientPort = Number(env.VITE_HMR_CLIENT_PORT) || undefined;
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), contentSecurityPolicyPlugin(env)],
     resolve: {
       alias: [
         { find: /^@\//, replacement: `${src}/` },

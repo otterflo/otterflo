@@ -15,8 +15,9 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { ArrowDown01Icon, HugeiconsIcon, Settings01Icon } from "@otterflo/ui/lib/icons";
-import { AgentLogo } from "./agent-logo";
-import { agentDisplayName, canStart, type AgentOption, type ModelChoice } from "./agents";
+import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo, agentDisplayName, canStartAgent, isBuiltInAgent, unavailableText, type AgentEntry } from "@/lib/agents";
+import type { ModelChoice } from "./picker";
 
 /*
  * The composer's agent menu (board 05, Composer; W21 for the agents' look): the agents that can
@@ -32,8 +33,8 @@ export function AgentMenu({
   onModelChange,
   disabled,
 }: {
-  agents: readonly AgentOption[];
-  agent: AgentOption | null;
+  agents: readonly AgentEntry[];
+  agent: AgentEntry | null;
   onAgentChange: (agentId: string) => void;
   models: readonly ModelChoice[];
   model: ModelChoice | null;
@@ -41,7 +42,7 @@ export function AgentMenu({
   disabled?: boolean;
 }) {
   const navigate = useNavigate();
-  const name = agent ? agentDisplayName(agent.id, agent.name) : "Pick an agent";
+  const name = agent ? agentDisplayName(agent) : "Pick an agent";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -58,24 +59,29 @@ export function AgentMenu({
           <DropdownMenuLabel>Works with your access</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={agent?.id ?? ""} onValueChange={(value) => onAgentChange(String(value))}>
             {agents.map((option) => {
-              const unavailable = !canStart(option);
-              const builtIn = option.builtIn || option.kind === "builtin";
+              const unavailable = !canStartAgent(option);
+              const why = unavailable ? (unavailableText(option) ?? { short: "Not available", full: `${option.name} can't start right now.` }) : null;
+              const builtIn = isBuiltInAgent(option);
               return (
                 <DropdownMenuRadioItem
                   key={option.id}
                   value={option.id}
                   disabled={unavailable}
-                  title={unavailable ? (option.unavailableReason ?? "Can't start right now") : undefined}
-                  className="h-auto min-h-7 gap-2 py-1"
+                  title={why?.full}
+                  className="h-7 gap-2"
                 >
-                  <AgentLogo agentId={option.id} size={18} className={unavailable ? "opacity-50" : undefined} />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{builtIn ? "Otterflo agent" : agentDisplayName(option.id, option.name)}</span>
-                    {unavailable ? (
-                      <span className="truncate text-xs text-muted-foreground">{option.unavailableReason ?? "Can't start right now"}</span>
-                    ) : null}
+                  <AgentLogo agent={option} size={18} className={unavailable ? "opacity-50" : undefined} />
+                  <span className={cn("min-w-0 flex-1 truncate", unavailable && "text-muted-foreground")}>
+                    {agentDisplayName(option, { list: true })}
                   </span>
-                  {builtIn ? <span className="shrink-0 text-xs text-border-focus">Built in</span> : null}
+                  {why ? <span className="sr-only">: {why.full}</span> : null}
+                  {builtIn ? (
+                    <span className="shrink-0 text-xs text-border-focus">Built in</span>
+                  ) : why ? (
+                    <span aria-hidden className="shrink-0 text-xs text-muted-foreground">
+                      {why.short}
+                    </span>
+                  ) : null}
                 </DropdownMenuRadioItem>
               );
             })}

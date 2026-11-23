@@ -73,4 +73,44 @@ describe('AcpConnection', () => {
     await expect(answer).rejects.toThrow('The agent closed the connection.');
     await expect(connection.request('session/prompt', {})).rejects.toThrow('The agent is not running.');
   });
+
+  it('keeps a character split across two chunks whole', async () => {
+    const seen: unknown[] = [];
+    const { fromAgent } = pair({ onNotification: (_method, params) => seen.push(params) });
+    const line = Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { text: 'Grüße 😀' } })}\n`);
+    const emoji = line.indexOf(Buffer.from('😀'));
+    // Split inside the emoji's four bytes, and inside the ü.
+    for (const [from, to] of [[0, line.indexOf(Buffer.from('ü')) + 1], [line.indexOf(Buffer.from('ü')) + 1, emoji + 2], [emoji + 2, line.length]] as const) {
+      fromAgent.write(line.subarray(from, to));
+    }
+    await tick();
+    expect(seen).toEqual([{ text: 'Grüße 😀' }]);
+  });
+
+  it('reads many lines from one chunk', async () => {
+    let count = 0;
+    const { fromAgent } = pair({ onNotification: () => count++ });
+    fromAgent.write(Array.from({ length: 5_000 }, (_, i) => JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { i } })).join('\n') + '\n');
+    await tick();
+    expect(count).toBe(5_000);
+  });
+
+  it('closes the connection when a message is over the limit, without keeping it', async () => {
+    const fromAgent = new PassThrough();
+    const logs: string[] = [];
+    const connection = new AcpConnection({
+      input: fromAgent,
+      output: new PassThrough(),
+      onRequest: async () => ({}),
+      onNotification: () => {},
+      log: (message) => logs.push(message),
+      maxMessageBytes: 1_000,
+    });
+    const answer = connection.request('session/prompt', {});
+    // No newline, ever: a message that would grow without end.
+    for (let i = 0; i < 5; i++) fromAgent.write('x'.repeat(400));
+    await expect(answer).rejects.toThrow('The agent sent a message larger than 1000 bytes, so Otterflo stopped reading it.');
+    expect(connection.isClosed).toBe(true);
+    expect(logs).toEqual(['The agent sent a message over the size limit; closing the connection']);
+  });
 });

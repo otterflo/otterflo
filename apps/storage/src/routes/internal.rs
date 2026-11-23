@@ -152,6 +152,8 @@ pub async fn usage(
     if !db::workspace_exists(&mut conn, workspace_id).await? {
         return Err(ApiError::workspace_not_found());
     }
-    let (bytes, files) = db::usage(&mut conn, workspace_id).await?;
-    Ok(Json(json!({ "bytes": bytes, "files": files })))
+    let (file_bytes, files, uploading) = db::usage(&mut conn, workspace_id).await?;
+    Ok(Json(
+        json!({ "bytes": file_bytes + uploading, "files": files, "uploadingBytes": uploading }),
+    ))
 }

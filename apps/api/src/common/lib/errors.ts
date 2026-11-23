@@ -2,7 +2,8 @@ import { HttpException } from '@nestjs/common';
 
 /**
  * Error codes in `{ "error": { "code", "message" } }` (contracts/product-api.md).
- * `rate_limited` and `internal` are additions for 429 and 500 responses.
+ * `rate_limited` and `internal` are additions for 429 and 500 responses; `unavailable` is a 503
+ * worth trying again in a moment (the agent queue is down).
  */
 export type ErrorCode =
   | 'unauthorized'
@@ -12,6 +13,7 @@ export type ErrorCode =
   | 'conflict'
   | 'last_owner'
   | 'storage_unavailable'
+  | 'unavailable'
   | 'rate_limited'
   | 'internal';
 
@@ -51,6 +53,9 @@ export const rateLimited = (message = 'Too many requests. Slow down and try agai
 
 export const storageUnavailable = (message = 'The storage service is unavailable. Try again shortly.') =>
   new AppError('storage_unavailable', message, 503);
+
+/** 503: something the API needs (such as the agent queue) is down for a moment. Try again. */
+export const unavailable = (message: string) => new AppError('unavailable', message, 503);
 
 const CODE_BY_STATUS: Record<number, ErrorCode> = {
   400: 'invalid',

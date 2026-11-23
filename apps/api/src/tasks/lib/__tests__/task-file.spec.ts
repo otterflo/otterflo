@@ -63,6 +63,13 @@ describe('parseTaskFile', () => {
     expect(parseTaskFile('---\n- a list\n---\n', 'GEN-1 x.md').error).toMatch(/key: value/);
     expect(parseTaskFile('---\nid: GEN-1\nid: GEN-2\n---\n', 'x.md').error).toMatch(/not valid YAML/);
   });
+
+  it('trims a long run of spaces in the middle of a description quickly', () => {
+    // /\s+$/ took seconds on this input (quadratic); a task file is anyone's input.
+    const gap = ' '.repeat(160_000);
+    const parsed = parseTaskFile(`---\nid: GEN-1\n---\nbefore${gap}after  \n\n`, 'x.md');
+    expect(parsed.description).toBe(`before${gap}after`);
+  });
 });
 
 describe('updateTaskFile', () => {

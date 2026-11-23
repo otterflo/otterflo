@@ -1,5 +1,7 @@
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import { ChatStopKey } from "@/features/chats/chat-stop-key";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useStoredState } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
@@ -110,9 +112,17 @@ export function FilesWorkbench() {
       />
     ) : null;
 
-  if (editor && layout.maximized) return editor;
-  if (editor && layout.swapped) {
-    return (
+  let content: ReactNode;
+  if (editor && layout.maximized) {
+    // The chat column isn't mounted here, so this keeps ⌘. stopping the chat's run.
+    content = (
+      <>
+        {editor}
+        <ChatStopKey chatId={search.chat ?? null} />
+      </>
+    );
+  } else if (editor && layout.swapped) {
+    content = (
       <SplitView
         storageKey="files-swapped"
         primary={editor}
@@ -123,14 +133,22 @@ export function FilesWorkbench() {
         label="Resize the chat"
       />
     );
+  } else {
+    content = (
+      <SplitView
+        storageKey="files"
+        primary={chat}
+        secondary={editor ?? undefined}
+        extraWidth={files.historyOpen ? 280 : 0}
+        label="Resize the editor"
+      />
+    );
   }
+  // The page's shortcut scope: the chat column's buttons (⌘. to stop) use it. The editor keeps
+  // its own scope inside, and the first-run state above is a page scope of its own.
   return (
-    <SplitView
-      storageKey="files"
-      primary={chat}
-      secondary={editor ?? undefined}
-      extraWidth={files.historyOpen ? 280 : 0}
-      label="Resize the editor"
-    />
+    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1">
+      {content}
+    </ShortcutScope>
   );
 }

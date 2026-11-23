@@ -1,24 +1,30 @@
+import { betterAuth } from 'better-auth';
 import { getAuthTables } from 'better-auth/db';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from '../../../config/lib/env.js';
 import { apiKeyFromHeaders } from '../api-key-header.js';
-import { AUTH_TABLES, buildAuthOptions } from '../auth.options.js';
+import { AUTH_TABLES, BROWSER_ROUTES, buildAuthOptions } from '../auth.options.js';
 
-const options = buildAuthOptions({
-  env: parseEnv({
-    API_PUBLIC_URL: 'http://localhost:4302',
-    WEB_URL: 'http://localhost:4301',
-    DATABASE_URL: 'postgres://user:pass@localhost:1/none',
-    REDIS_URL: 'redis://localhost:1',
-    BETTER_AUTH_SECRET: 'x'.repeat(32),
-    STORAGE_INTERNAL_URL: 'http://localhost:4303',
-    STORAGE_PUBLIC_URL: 'http://localhost:4303',
-    STORAGE_SERVICE_TOKEN: 't',
-  }),
-  pool: new pg.Pool({ connectionString: 'postgres://user:pass@localhost:1/none', max: 1 }),
-  mailer: { sendVerifyEmail: async () => {}, sendResetPassword: async () => {}, sendInvitation: async () => {} },
-});
+const optionsFor = (NODE_ENV: 'development' | 'test' | 'production') =>
+  buildAuthOptions({
+    env: parseEnv({
+      NODE_ENV,
+      API_PUBLIC_URL: 'http://localhost:4302',
+      WEB_URL: 'http://localhost:4301',
+      DATABASE_URL: 'postgres://user:pass@localhost:1/none',
+      REDIS_URL: 'redis://localhost:1',
+      BETTER_AUTH_SECRET: 'x'.repeat(32),
+      STORAGE_INTERNAL_URL: 'http://localhost:4303',
+      STORAGE_PUBLIC_URL: 'http://localhost:4303',
+      STORAGE_SERVICE_TOKEN: 't',
+    }),
+    pool: new pg.Pool({ connectionString: 'postgres://user:pass@localhost:1/none', max: 1 }),
+    mailer: { sendVerifyEmail: async () => {}, sendResetPassword: async () => {}, sendInvitation: async () => {} },
+  });
+
+const options = optionsFor('development');
+const organizationOptions = (built: ReturnType<typeof optionsFor>) => built.plugins.find((plugin) => plugin.id === 'organization')!.options;
 
 describe('Better Auth schema', () => {
   // Columns are snake_case (SnakeNamingStrategy). An unmapped camelCase field would make
@@ -37,6 +43,67 @@ describe('Better Auth schema', () => {
   it('uses the tables the migrations create', () => {
     const tables = Object.values(getAuthTables(options)).map((table) => table.modelName);
     expect(tables.sort()).toEqual(Object.values(AUTH_TABLES).sort());
+  });
+});
+
+describe('production flags', () => {
+  it('requires verified emails in production only: to sign in and to answer invitations', () => {
+    const production = optionsFor('production');
+    expect(production.emailAndPassword.requireEmailVerification).toBe(true);
+    expect(production.emailVerification.sendOnSignUp).toBe(true);
+    expect(organizationOptions(production).requireEmailVerificationOnInvitation).toBe(true);
+
+    for (const env of ['development', 'test'] as const) {
+      const local = optionsFor(env);
+      expect(local.emailAndPassword.requireEmailVerification).toBe(false);
+      expect(local.emailVerification.sendOnSignUp).toBe(false);
+      expect(organizationOptions(local).requireEmailVerificationOnInvitation).toBe(false);
+    }
+  });
+});
+
+describe('routes browsers may call', () => {
+  it('lists only routes Better Auth has', () => {
+    const auth = betterAuth(options);
+    const paths = new Set(Object.values(auth.api).map((endpoint) => (endpoint as { path?: string }).path));
+    expect([...BROWSER_ROUTES].filter((route) => !paths.has(route))).toEqual([]);
+  });
+
+  it('leaves out the routes that would skip the product API', () => {
+    for (const route of [
+      '/organization/invite-member',
+      '/organization/list-invitations',
+      '/organization/get-full-organization',
+      '/organization/cancel-invitation',
+      '/organization/update-member-role',
+      '/organization/remove-member',
+      '/organization/update',
+      '/api-key/create',
+      '/get-access-token',
+    ]) {
+      expect(BROWSER_ROUTES.has(route), route).toBe(false);
+    }
+  });
+});
+
+describe('invitation roles', () => {
+  const create = organizationOptions(options).organizationHooks!.beforeCreateInvitation!;
+  const invite = (role: string) =>
+    create({
+      invitation: { email: 'sam@example.com', role, organizationId: 'w', inviterId: 'u' },
+      inviter: {} as never,
+      organization: {} as never,
+    });
+
+  it('accepts exactly admin or member', async () => {
+    await expect(invite('admin')).resolves.toBeUndefined();
+    await expect(invite('member')).resolves.toBeUndefined();
+  });
+
+  it('refuses owner, lists of roles and padded names', async () => {
+    for (const role of ['member, owner', 'member,owner', 'owner', ' admin', 'admin,member', '']) {
+      await expect(invite(role), role).rejects.toMatchObject({ statusCode: 400 });
+    }
   });
 });
 

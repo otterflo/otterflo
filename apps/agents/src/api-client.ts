@@ -25,36 +25,45 @@ export class ApiError extends Error {
   }
 }
 
+/** How long calls are tried while the API is unreachable or answers 5xx: an API restart. */
+export const API_RETRY_MS = 60_000;
+/** The longest wait between two tries. */
+const MAX_RETRY_DELAY_MS = 10_000;
+
 /** The product API's internal routes for the worker (`Authorization: Bearer <AGENTS_SERVICE_TOKEN>`). */
 export class ApiClient {
   constructor(
     private readonly baseUrl: string,
     private readonly serviceToken: string,
+    /** How long to keep trying while the API is down, in ms. */
+    private readonly retryMs = API_RETRY_MS,
   ) {}
 
-  /** A run's context, retrying while the API is unreachable. The result holds a model key: never log it. */
-  async context(runId: string, attempts = 4): Promise<RunContext> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await this.fetchContext(runId);
-      } catch (error) {
-        if (!(error instanceof ApiError) || !error.transient || attempt >= attempts) throw error;
-        await sleep(500 * 2 ** (attempt - 1));
-      }
-    }
+  /** A run's context, tried for about a minute while the API is unreachable. The result holds a model key: never log it. */
+  context(runId: string): Promise<RunContext> {
+    return this.retrying(() => this.fetchContext(runId));
   }
 
   /**
    * A storage token for a task run's agent (the person, as "<agent> for <person>"), for the share
-   * root of the run's folder. Tokens live 10 minutes. It holds a credential: never log it.
+   * root of the run's folder, tried for about a minute while the API is unreachable. Tokens live
+   * 10 minutes. It holds a credential: never log it.
    */
-  async storageToken(runId: string, attempts = 3): Promise<{ token: string; expiresAt: string }> {
+  storageToken(runId: string): Promise<{ token: string; expiresAt: string }> {
+    return this.retrying(() => this.call<{ token: string; expiresAt: string }>('POST', `/internal/runs/${encodeURIComponent(runId)}/storage-token`));
+  }
+
+  /** Tries `work` again while the API is down (unreachable or 5xx), with waits that double, until `retryMs` has passed. */
+  private async retrying<T>(work: () => Promise<T>): Promise<T> {
+    const deadline = Date.now() + this.retryMs;
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.call<{ token: string; expiresAt: string }>('POST', `/internal/runs/${encodeURIComponent(runId)}/storage-token`);
+        return await work();
       } catch (error) {
-        if (!(error instanceof ApiError) || !error.transient || attempt >= attempts) throw error;
-        await sleep(500 * 2 ** (attempt - 1));
+        if (!(error instanceof ApiError) || !error.transient) throw error;
+        const wait = Math.min(MAX_RETRY_DELAY_MS, 500 * 2 ** (attempt - 1), deadline - Date.now());
+        if (wait <= 0) throw error;
+        await sleep(wait);
       }
     }
   }

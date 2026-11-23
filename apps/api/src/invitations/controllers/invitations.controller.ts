@@ -56,9 +56,10 @@ export class InvitationsController {
 
   @Delete(':invitationId')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Cancel an invitation', description: 'Owners and admins.' })
+  @ApiOperation({ summary: 'Cancel an invitation', description: 'Owners and admins. Canceling one that is canceled already changes nothing.' })
   @ApiNoContentResponse()
   @ApiNotFoundResponse({ type: ErrorResponse })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'The invitee already accepted or declined it.' })
   async cancel(
     @CurrentActor() actor: Actor,
     @Param('id') id: string,

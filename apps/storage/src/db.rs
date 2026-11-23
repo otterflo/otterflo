@@ -8,12 +8,13 @@ use chrono::{DateTime, Utc};
 use otterflo_chunk::{CHUNKER, Content, Hash, Layout, ManifestChunk};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::types::Json;
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{Connection, FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::auth::RootFilter;
 use crate::error::{ApiError, ApiResult};
 use crate::model::{Author, ChangeKind, Event, Node, NodeKind, Version};
+use crate::names::MAX_DEPTH;
 
 /// Name of the Postgres channel that carries change notifications between instances.
 pub const NOTIFY_CHANNEL: &str = "otterflo_changes";
@@ -22,11 +23,24 @@ pub const NOTIFY_CHANNEL: &str = "otterflo_changes";
 /// and read back from the journal.
 const MAX_NOTIFY_PAYLOAD: usize = 7900;
 
+/// Longest any one statement may run, so a runaway query can't hold a connection for good.
+/// Changes set shorter limits of their own (`ops.rs`); migrations lift it.
+pub const STATEMENT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Key of the advisory lock held while creating the schema ("schema" in ASCII).
+const SCHEMA_LOCK: i64 = 0x7363_6865_6d61;
+
 pub fn connect_options(url: &str) -> anyhow::Result<PgConnectOptions> {
     Ok(PgConnectOptions::from_str(url)?
         .application_name("otterflo-storage")
         // Puts sqlx's migration bookkeeping in `storage` too, out of the API's schema.
-        .options([("search_path", "storage")]))
+        .options([
+            ("search_path", "storage".to_string()),
+            (
+                "statement_timeout",
+                format!("{}ms", STATEMENT_TIMEOUT.as_millis()),
+            ),
+        ]))
 }
 
 pub async fn connect(options: PgConnectOptions, max_connections: u32) -> sqlx::Result<PgPool> {
@@ -38,11 +52,30 @@ pub async fn connect(options: PgConnectOptions, max_connections: u32) -> sqlx::R
 }
 
 /// Creates the schema and applies the migrations in `migrations/` (embedded at build time).
+///
+/// Migrations only add (tables, columns, indexes; nothing is dropped or renamed), so a binary
+/// older than the database runs against it: migrations it doesn't know are skipped. Rolling
+/// back is deploying the previous binary.
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
-    sqlx::query("CREATE SCHEMA IF NOT EXISTS storage")
-        .execute(pool)
+    // A connection of its own, without the statement timeout: a migration may take a while.
+    let mut conn = PgConnection::connect_with(&pool.connect_options()).await?;
+    sqlx::query("SET statement_timeout = 0")
+        .execute(&mut conn)
         .await?;
-    sqlx::migrate!("./migrations").run(pool).await?;
+    // Instances that start together would race on CREATE SCHEMA; sqlx locks only its own part.
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(SCHEMA_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("CREATE SCHEMA IF NOT EXISTS storage")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator.run(&mut conn).await?;
+    conn.close().await?;
     Ok(())
 }
 
@@ -368,40 +401,141 @@ pub async fn paths_of(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
+    // Nodes are at most MAX_DEPTH levels below their share root, and a walk that comes back to a
+    // node stops: a damaged tree gives a wrong path, never an endless query.
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "WITH RECURSIVE up AS ( \
-             SELECT id AS start, parent_id, name, 0 AS depth FROM storage.nodes WHERE id = ANY($1) \
+        "WITH RECURSIVE up (start, id, parent_id, name, depth) AS ( \
+             SELECT id, id, parent_id, name, 0 FROM storage.nodes WHERE id = ANY($1) \
              UNION ALL \
-             SELECT up.start, n.parent_id, n.name, up.depth + 1 \
-             FROM storage.nodes n JOIN up ON n.id = up.parent_id WHERE up.depth < 10000 \
-         ) \
-         SELECT start, '/' || string_agg(name, '/' ORDER BY depth DESC) FROM up GROUP BY start",
+             SELECT up.start, n.id, n.parent_id, n.name, up.depth + 1 \
+             FROM storage.nodes n JOIN up ON n.id = up.parent_id WHERE up.depth < $2 \
+         ) CYCLE id SET looped USING trail \
+         SELECT start, '/' || string_agg(name, '/' ORDER BY depth DESC) FROM up WHERE NOT looped GROUP BY start",
     )
     .bind(ids)
+    .bind(MAX_DEPTH)
     .fetch_all(conn)
     .await?;
     Ok(rows.into_iter().collect())
 }
 
-/// Whether `ancestor` is `id` or one of its ancestors.
-pub async fn is_self_or_ancestor(
+/// The chain from `id` up to its share root, as `(id, parent_id)`: `id` first, the root last.
+/// At most `limit` nodes; the walk also stops at a node it has already seen (a damaged tree).
+/// The chain reaches the share root only if its last node has no parent.
+pub async fn ancestry(
     conn: &mut PgConnection,
-    ancestor: Uuid,
     id: Uuid,
-) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
-        "WITH RECURSIVE up AS ( \
-             SELECT id, parent_id, 0 AS depth FROM storage.nodes WHERE id = $2 \
+    limit: i32,
+) -> sqlx::Result<Vec<(Uuid, Option<Uuid>)>> {
+    sqlx::query_as(
+        "WITH RECURSIVE up (id, parent_id, depth) AS ( \
+             SELECT id, parent_id, 1 FROM storage.nodes WHERE id = $1 \
              UNION ALL \
              SELECT n.id, n.parent_id, up.depth + 1 FROM storage.nodes n JOIN up ON n.id = up.parent_id \
-             WHERE up.depth < 10000 \
-         ) \
-         SELECT EXISTS (SELECT 1 FROM up WHERE id = $1)",
+             WHERE up.depth < $2 \
+         ) CYCLE id SET looped USING trail \
+         SELECT id, parent_id FROM up WHERE NOT looped ORDER BY depth",
     )
-    .bind(ancestor)
     .bind(id)
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+/// Whether some live node is more than `levels` levels below `id`.
+pub async fn subtree_deeper_than(
+    conn: &mut PgConnection,
+    id: Uuid,
+    levels: i32,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE down (id, depth) AS ( \
+             SELECT id, 0 FROM storage.nodes WHERE id = $1 \
+             UNION ALL \
+             SELECT n.id, down.depth + 1 FROM storage.nodes n JOIN down ON n.parent_id = down.id \
+             WHERE n.deleted_at IS NULL AND down.depth <= $2 \
+         ) CYCLE id SET looped USING trail \
+         SELECT EXISTS (SELECT 1 FROM down WHERE depth > $2)",
+    )
+    .bind(id)
+    .bind(levels)
     .fetch_one(conn)
     .await
+}
+
+/// What [`listing`] lists.
+#[derive(Debug, Clone, Copy)]
+pub struct ListingQuery<'a> {
+    /// The folder whose contents are listed (without the folder itself), with its path. `None`
+    /// lists from the top of the workspace, where the share roots are one level down.
+    pub under: Option<(Uuid, &'a str)>,
+    /// How many levels down; `None` for all of them.
+    pub depth: Option<i32>,
+    /// Only nodes whose name key contains this (see `names::name_key`).
+    pub name_part: Option<&'a str>,
+    /// At most this many nodes.
+    pub limit: Option<i64>,
+}
+
+/// A live node with its path.
+#[derive(Debug, FromRow)]
+pub struct ListedRow {
+    #[sqlx(flatten)]
+    pub node: NodeRow,
+    pub path: String,
+}
+
+/// Live nodes in the visible roots, shallowest first: what is in a folder, or from the top of
+/// the workspace. Paths are built on the way down.
+pub async fn listing(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    roots: &RootFilter,
+    query: ListingQuery<'_>,
+) -> sqlx::Result<Vec<ListedRow>> {
+    let columns = NODE_COLUMNS
+        .split(", ")
+        .map(|c| format!("n.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // Where the walk starts: the folder (level 0, not listed), or the visible share roots
+    // (level 1). $1 to $3 differ between the two; $4 to $6 are the same.
+    let start = match query.under {
+        Some(_) => {
+            "SELECT id, 0, $2::text FROM storage.nodes \
+             WHERE id = $1 AND workspace_id = $3 AND deleted_at IS NULL"
+        }
+        None => {
+            "SELECT id, 1, '/' || name FROM storage.nodes \
+             WHERE workspace_id = $1 AND parent_id IS NULL AND deleted_at IS NULL \
+                 AND ($2 OR id = ANY($3))"
+        }
+    };
+    let sql = format!(
+        "WITH RECURSIVE sub (id, depth, path) AS ( \
+             {start} \
+             UNION ALL \
+             SELECT n.id, sub.depth + 1, sub.path || '/' || n.name \
+             FROM storage.nodes n JOIN sub ON n.parent_id = sub.id \
+             WHERE n.deleted_at IS NULL AND sub.depth < $4 \
+         ) CYCLE id SET looped USING trail \
+         SELECT {columns}, sub.path FROM sub JOIN storage.nodes n ON n.id = sub.id \
+         WHERE NOT sub.looped AND sub.depth >= 1 AND ($5::text IS NULL OR strpos(n.name_key, $5) > 0) \
+         ORDER BY sub.depth, n.name_key, n.id LIMIT $6"
+    );
+    let rows = sqlx::query_as(&sql);
+    let rows = match query.under {
+        Some((id, path)) => rows.bind(id).bind(path).bind(workspace_id),
+        None => rows
+            .bind(workspace_id)
+            .bind(roots.is_all())
+            .bind(roots.ids()),
+    };
+    rows.bind(query.depth.unwrap_or(MAX_DEPTH + 1))
+        .bind(query.name_part)
+        .bind(query.limit)
+        .fetch_all(conn)
+        .await
 }
 
 /// When, by whom and under which change number a write happens.
@@ -498,10 +632,11 @@ pub async fn set_subtree_root(
     root_id: Uuid,
     seq: i64,
 ) -> sqlx::Result<u64> {
+    // UNION, not UNION ALL: a node seen twice (a damaged tree) ends the walk.
     let done = sqlx::query(
         "WITH RECURSIVE sub AS ( \
              SELECT id FROM storage.nodes WHERE id = $1 AND deleted_at IS NULL \
-             UNION ALL \
+             UNION \
              SELECT n.id FROM storage.nodes n JOIN sub ON n.parent_id = sub.id WHERE n.deleted_at IS NULL \
          ) \
          UPDATE storage.nodes SET root_id = $2, change_seq = $3 WHERE id IN (SELECT id FROM sub)",
@@ -545,10 +680,11 @@ pub async fn delete_subtree(
     id: Uuid,
     stamp: Stamp<'_>,
 ) -> sqlx::Result<u64> {
+    // UNION, not UNION ALL: a node seen twice (a damaged tree) ends the walk.
     let done = sqlx::query(
         "WITH RECURSIVE sub AS ( \
              SELECT id FROM storage.nodes WHERE id = $1 AND deleted_at IS NULL \
-             UNION ALL \
+             UNION \
              SELECT n.id FROM storage.nodes n JOIN sub ON n.parent_id = sub.id WHERE n.deleted_at IS NULL \
          ) \
          UPDATE storage.nodes SET deleted_at = $2, updated_at = $2, updated_by = $3, change_seq = $4 \
@@ -563,11 +699,17 @@ pub async fn delete_subtree(
     Ok(done.rows_affected())
 }
 
-/// Files and their bytes (latest versions of live files).
-pub async fn usage(conn: &mut PgConnection, workspace_id: Uuid) -> sqlx::Result<(i64, i64)> {
+/// What a workspace stores: the bytes and number of the latest versions of live files, and the
+/// bytes of uploaded chunks that no version uses yet.
+pub async fn usage(conn: &mut PgConnection, workspace_id: Uuid) -> sqlx::Result<(i64, i64, i64)> {
     sqlx::query_as(
-        "SELECT COALESCE(SUM(size), 0)::bigint, COUNT(*) FROM storage.nodes \
-         WHERE workspace_id = $1 AND kind = 'file' AND deleted_at IS NULL",
+        "SELECT f.bytes, f.files, u.bytes FROM \
+             (SELECT COALESCE(SUM(size), 0)::bigint AS bytes, COUNT(*) AS files FROM storage.nodes \
+              WHERE workspace_id = $1 AND kind = 'file' AND deleted_at IS NULL) f, \
+             (SELECT COALESCE(SUM(c.size), 0)::bigint AS bytes FROM storage.chunks c \
+              WHERE c.workspace_id = $1 AND NOT c.committed AND NOT EXISTS ( \
+                  SELECT 1 FROM storage.version_chunks vc \
+                  WHERE vc.workspace_id = c.workspace_id AND vc.hash = c.hash)) u",
     )
     .bind(workspace_id)
     .fetch_one(conn)
@@ -629,6 +771,21 @@ pub async fn insert_version(
         .bind(chunks.iter().map(|c| c.hash.as_bytes().to_vec()).collect::<Vec<_>>())
         .bind(chunks.iter().map(|c| c.size as i32).collect::<Vec<_>>())
         .bind(chunks.iter().map(|c| c.offset as i64).collect::<Vec<_>>())
+        .execute(&mut *conn)
+        .await?;
+        // In use now: no longer uploads in flight, and never swept.
+        let mut seen = std::collections::HashSet::new();
+        let hashes: Vec<Vec<u8>> = chunks
+            .iter()
+            .filter(|c| seen.insert(c.hash))
+            .map(|c| c.hash.as_bytes().to_vec())
+            .collect();
+        sqlx::query(
+            "UPDATE storage.chunks SET committed = true \
+             WHERE workspace_id = $1 AND hash = ANY($2) AND NOT committed",
+        )
+        .bind(new.workspace_id)
+        .bind(hashes)
         .execute(conn)
         .await?;
     }
@@ -710,14 +867,30 @@ pub async fn version_content(conn: &mut PgConnection, row: &VersionRow) -> sqlx:
 // Chunks
 // ---------------------------------------------------------------------------------------------
 
-/// The stored size of each of `hashes` that the workspace has.
-pub async fn stored_chunks(
+/// The size of each of `hashes` that the workspace has and a token may know about: chunks of
+/// files in the roots it can read (`readable`), and chunks its person (`user_id`) uploaded less
+/// than `claim_age` ago. A token that reads every root knows about every chunk.
+pub async fn visible_chunks(
     conn: &mut PgConnection,
     workspace_id: Uuid,
     hashes: &[Hash],
+    readable: &RootFilter,
+    user_id: &str,
+    claim_age: Duration,
 ) -> sqlx::Result<HashMap<Hash, u64>> {
     let rows: Vec<(Vec<u8>, i32)> = sqlx::query_as(
-        "SELECT hash, size FROM storage.chunks WHERE workspace_id = $1 AND hash = ANY($2)",
+        "SELECT c.hash, c.size FROM storage.chunks c \
+         WHERE c.workspace_id = $1 AND c.hash = ANY($2) AND ( \
+             $3 \
+             OR EXISTS ( \
+                 SELECT 1 FROM storage.chunk_claims cl \
+                 WHERE cl.workspace_id = c.workspace_id AND cl.hash = c.hash AND cl.user_id = $5 \
+                     AND cl.claimed_at > now() - make_interval(secs => $6)) \
+             OR EXISTS ( \
+                 SELECT 1 FROM storage.version_chunks vc \
+                 JOIN storage.versions v ON v.id = vc.version_id \
+                 JOIN storage.nodes n ON n.id = v.node_id \
+                 WHERE vc.workspace_id = c.workspace_id AND vc.hash = c.hash AND n.root_id = ANY($4)))",
     )
     .bind(workspace_id)
     .bind(
@@ -726,12 +899,142 @@ pub async fn stored_chunks(
             .map(|h| h.as_bytes().to_vec())
             .collect::<Vec<_>>(),
     )
+    .bind(readable.is_all())
+    .bind(readable.ids())
+    .bind(user_id)
+    .bind(claim_age.as_secs_f64())
     .fetch_all(conn)
     .await?;
     Ok(rows
         .into_iter()
         .filter_map(|(hash, size)| Some((Hash::from_slice(&hash)?, size as u64)))
         .collect())
+}
+
+/// Records that `user_id` uploaded the chunk; see [`visible_chunks`].
+pub async fn claim_chunk(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    hash: &Hash,
+    user_id: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO storage.chunk_claims (workspace_id, hash, user_id) VALUES ($1, $2, $3) \
+         ON CONFLICT (workspace_id, hash, user_id) DO UPDATE SET claimed_at = now()",
+    )
+    .bind(workspace_id)
+    .bind(hash.as_bytes().as_slice())
+    .bind(user_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The chunk's size if the workspace has it, and whether it is being deleted (its row is gone
+/// and its object may still be in the bucket).
+pub async fn chunk_status(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    hash: &Hash,
+) -> sqlx::Result<(Option<u64>, bool)> {
+    let (size, deleting): (Option<i32>, bool) = sqlx::query_as(
+        "SELECT (SELECT size FROM storage.chunks WHERE workspace_id = $1 AND hash = $2), \
+             EXISTS (SELECT 1 FROM storage.chunk_tombstones WHERE workspace_id = $1 AND hash = $2)",
+    )
+    .bind(workspace_id)
+    .bind(hash.as_bytes().as_slice())
+    .fetch_one(conn)
+    .await?;
+    Ok((size.map(|s| s as u64), deleting))
+}
+
+/// Sets `committed` on chunks older than `older_than` that a version uses but that don't say
+/// so (versions saved by a binary from before the flag).
+pub async fn mark_used_chunks(conn: &mut PgConnection, older_than: Duration) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE storage.chunks c SET committed = true \
+         WHERE NOT c.committed AND c.created_at < now() - make_interval(secs => $1) \
+             AND EXISTS (SELECT 1 FROM storage.version_chunks vc \
+                         WHERE vc.workspace_id = c.workspace_id AND vc.hash = c.hash)",
+    )
+    .bind(older_than.as_secs_f64())
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Deletes the rows of up to `limit` chunks that no version uses and that were uploaded more
+/// than `older_than` ago, leaving a tombstone for each until its object is removed. Returns how
+/// many. A version committed meanwhile makes the statement fail on its foreign key instead.
+pub async fn doom_unused_chunks(
+    conn: &mut PgConnection,
+    older_than: Duration,
+    limit: i64,
+) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "WITH doomed AS ( \
+             DELETE FROM storage.chunks WHERE (workspace_id, hash) IN ( \
+                 SELECT c.workspace_id, c.hash FROM storage.chunks c \
+                 WHERE NOT c.committed AND c.created_at < now() - make_interval(secs => $1) \
+                     AND NOT EXISTS (SELECT 1 FROM storage.version_chunks vc \
+                                     WHERE vc.workspace_id = c.workspace_id AND vc.hash = c.hash) \
+                 ORDER BY c.created_at LIMIT $2 FOR UPDATE SKIP LOCKED) \
+             RETURNING workspace_id, hash) \
+         INSERT INTO storage.chunk_tombstones (workspace_id, hash) \
+         SELECT workspace_id, hash FROM doomed ON CONFLICT DO NOTHING",
+    )
+    .bind(older_than.as_secs_f64())
+    .bind(limit)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Up to `limit` deleted chunks whose objects may still be in the bucket, oldest first.
+pub async fn tombstones(conn: &mut PgConnection, limit: i64) -> sqlx::Result<Vec<(Uuid, Hash)>> {
+    let rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
+        "SELECT workspace_id, hash FROM storage.chunk_tombstones ORDER BY created_at LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(workspace_id, hash)| Some((workspace_id, Hash::from_slice(&hash)?)))
+        .collect())
+}
+
+/// Forgets deleted chunks once their objects are gone.
+pub async fn remove_tombstones(
+    conn: &mut PgConnection,
+    chunks: &[(Uuid, Hash)],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM storage.chunk_tombstones t \
+         USING unnest($1::uuid[], $2::bytea[]) AS d (workspace_id, hash) \
+         WHERE t.workspace_id = d.workspace_id AND t.hash = d.hash",
+    )
+    .bind(chunks.iter().map(|(ws, _)| *ws).collect::<Vec<_>>())
+    .bind(
+        chunks
+            .iter()
+            .map(|(_, hash)| hash.as_bytes().to_vec())
+            .collect::<Vec<_>>(),
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Forgets who uploaded what more than `older_than` ago (see [`claim_chunk`]).
+pub async fn forget_claims(conn: &mut PgConnection, older_than: Duration) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "DELETE FROM storage.chunk_claims WHERE claimed_at < now() - make_interval(secs => $1)",
+    )
+    .bind(older_than.as_secs_f64())
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 pub async fn chunk_size(

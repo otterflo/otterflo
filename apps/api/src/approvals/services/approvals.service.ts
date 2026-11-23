@@ -1,8 +1,9 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { AppError, conflict, notFound } from '../../common/lib/errors.js';
+import { type AppError, conflict, forbidden, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
@@ -13,9 +14,13 @@ import { toApprovalDto } from '../lib/approval-mapper.js';
 import type { ApprovalDto, DecideApprovalDto } from '../dto/approvals.dto.js';
 import { Approval, type ApprovalStatus } from '../entities/approval.entity.js';
 
+/** How often a decision is sent to the worker before the person is told it hasn't arrived. */
+const RESUME_ATTEMPTS = 3;
+const RESUME_RETRY_MS = 250;
+
 /**
- * Approval cards: tool calls waiting for the person a run acts for. Only that person can decide.
- * A decision resumes the run through `otterflo:run-control`.
+ * Approval cards: tool calls waiting for the person a run acts for. Only that person can decide,
+ * signed in. A decision resumes the run through `otterflo:run-control`.
  */
 @Injectable()
 export class ApprovalsService {
@@ -42,6 +47,10 @@ export class ApprovalsService {
     return rows.filter((row) => row.run).map((row) => toApprovalDto(row, row.run!, name));
   }
 
+  /**
+   * Answers an approval. Only the person the run acts for, signed in: not an API key. A card
+   * past its `expiresAt` is expired, whatever its status says.
+   */
   async decide(actor: Actor, approvalId: string, input: DecideApprovalDto): Promise<ApprovalDto> {
     const approval = isUuid(approvalId) ? await this.approvals.findOne({ where: { id: approvalId }, relations: { run: true } }) : null;
     // Someone else's approval is "not found": only the person the run acts for may know of it.
@@ -49,47 +58,87 @@ export class ApprovalsService {
     await this.access.membership(actor, approval.workspaceId).catch(() => {
       throw notFound('Approval not found.');
     });
+    // A key works for scripts and agents; an approval is the person's own say.
+    if (actor.apiKey) throw forbidden('Approvals are answered by a signed-in person, not an API key.');
     if (approval.status !== 'pending') throw this.answered(approval.status);
+    if (approval.expiresAt && approval.expiresAt.getTime() <= Date.now()) throw this.answered('expired');
 
     const message = input.message?.trim() || null;
     const status: ApprovalStatus = input.decision === 'deny' ? 'denied' : 'allowed';
-    // Only one decision counts, even when two arrive at once.
+    // Only one decision counts, even when two arrive at once, and none once the card expired.
     const decided = await this.approvals
       .createQueryBuilder()
       .update()
       .set({ status, decision: input.decision, message, decidedAt: () => 'now()', decidedBy: actor.userId })
-      .where('"id" = :id AND "status" = :pending', { id: approval.id, pending: 'pending' })
+      .where(`"id" = :id AND "status" = 'pending' AND ("expires_at" IS NULL OR "expires_at" > now())`, { id: approval.id })
       .execute();
     if (!decided.affected) {
       const now = await this.approvals.findOne({ where: { id: approval.id }, select: { id: true, status: true } });
-      throw this.answered(now?.status ?? 'allowed');
+      if (!now) throw notFound('Approval not found.');
+      // Still pending: it expired just now.
+      throw this.answered(now.status === 'pending' ? 'expired' : now.status);
     }
 
-    if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
     const by = { userId: actor.userId, name: displayName(actor) };
     if (approval.source === 'mcp') {
       // The MCP server holds the agent's tool call: wake it on whichever API instance holds it.
-      // It also reads the approval every few seconds, so a lost message only slows it down.
+      // It also reads the approval every few seconds, so the decision stands even when these fail.
       await this.redis.client
         .publish(MCP_APPROVALS_CHANNEL, JSON.stringify({ approvalId: approval.id, status, decision: input.decision, message }))
         .catch((error: unknown) => this.logger.warn(`Could not announce the decision on approval ${approval.id}: ${String(error)}`));
       await this.streams
         .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by })
         .catch((error: unknown) => this.logger.warn(`Could not record the decision on approval ${approval.id}: ${String(error)}`));
-      const updated = await this.approvals.findOneByOrFail({ id: approval.id });
-      return toApprovalDto(updated, approval.run, by.name);
+      if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
+      return this.view(approval, by.name);
     }
+
+    // The worker waits for `resume`. approval.resolved goes first, so it comes before whatever the
+    // agent does next in the run's events.
     try {
       await this.streams.appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by });
-      await this.streams.resume(approval.runId, { approvalId: approval.id, decision: input.decision, message, by });
     } catch (error) {
-      // Without the resume the run would wait forever: put the card back so the person can try again.
-      this.logger.error(`Could not resume run ${approval.runId}: ${String(error)}`);
-      await this.approvals.update({ id: approval.id }, { status: 'pending', decision: null, message: null, decidedAt: null, decidedBy: null });
-      throw new AppError('internal', 'The agent queue is unavailable. Try again in a moment.', 503);
+      // Nothing reached the run: put the card back so the person can try again.
+      this.logger.error(`Could not record the decision on approval ${approval.id}: ${String(error)}`);
+      await this.revert(approval.id, status);
+      throw unavailable('The agent queue is unavailable. Try again in a moment.');
     }
+    // From here the decision stands: it is in the run's events.
+    const resumed = await this.resume(approval.runId, { approvalId: approval.id, decision: input.decision, message, by });
+    if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
+    if (!resumed) {
+      throw unavailable('Your answer is saved, but the agent queue is unavailable, so the agent has not heard it yet.');
+    }
+    return this.view(approval, by.name);
+  }
+
+  /** Puts a decided card back to pending, unless something else changed it since. */
+  private async revert(approvalId: string, decided: ApprovalStatus): Promise<void> {
+    await this.approvals
+      .createQueryBuilder()
+      .update()
+      .set({ status: 'pending', decision: null, message: null, decidedAt: null, decidedBy: null })
+      .where('"id" = :id AND "status" = :decided', { id: approvalId, decided })
+      .execute();
+  }
+
+  /** Sends the decision to the worker, trying a few times. False when it never got through. */
+  private async resume(runId: string, control: Parameters<RunStreamsService['resume']>[1]): Promise<boolean> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.streams.resume(runId, control);
+        return true;
+      } catch (error) {
+        this.logger.error(`Could not resume run ${runId} (attempt ${attempt} of ${RESUME_ATTEMPTS}): ${String(error)}`);
+        if (attempt >= RESUME_ATTEMPTS) return false;
+        await sleep(RESUME_RETRY_MS);
+      }
+    }
+  }
+
+  private async view(approval: Approval, requestedForName: string): Promise<ApprovalDto> {
     const updated = await this.approvals.findOneByOrFail({ id: approval.id });
-    return toApprovalDto(updated, approval.run, by.name);
+    return toApprovalDto(updated, approval.run!, requestedForName);
   }
 
   private answered(status: ApprovalStatus): AppError {

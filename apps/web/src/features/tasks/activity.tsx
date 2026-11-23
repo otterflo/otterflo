@@ -1,36 +1,24 @@
-import { createRoute, Outlet, type AnyRoute } from "@tanstack/react-router";
+import { createRoute, lazyRouteComponent, Outlet, type AnyRoute } from "@tanstack/react-router";
 import { CheckmarkSquare02Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { defineActivity } from "@/shell/activity";
-import { MyTasksPage } from "./my-tasks-page";
-import { ProjectPage, validateProjectSearch } from "./project-page";
 import { useTaskFileUpdates } from "./queries";
-import { useQuickCreateKey } from "./quick-create";
 import { TasksSidePanel } from "./side-panel";
-import { TaskDialogs } from "./task-dialogs";
-import { TaskPage } from "./task-page";
-import { TeamProjectsPage } from "./team-projects-page";
-import { TeamTasksPage, validateTeamTasksSearch } from "./team-tasks-page";
+import { validateProjectSearch, validateTeamTasksSearch } from "./task-paths";
 
 /**
- * Every task screen: keeps boards current as task files change, binds C to the composer and
- * holds the task dialogs, whether or not the side panel is open.
+ * Every task screen keeps boards current as task files change. The composer and its C key work
+ * on every screen, so they live in the shell's overlays (./overlay.tsx), not here.
  */
 function TasksLayout() {
   const { workspace } = useActiveWorkspace();
   useTaskFileUpdates(workspace.id);
-  useQuickCreateKey(workspace.id);
-  return (
-    <>
-      <Outlet />
-      <TaskDialogs />
-    </>
-  );
+  return <Outlet />;
 }
 
 /**
  * Tasks (W13–W21): My tasks at `/tasks`, each team's board and list, its projects, a project's
- * page and a task's page (`/tasks/MKT-12`).
+ * page and a task's page (`/tasks/MKT-12`). Each page loads when it's first opened.
  */
 export const tasksActivity = defineActivity({
   id: "tasks",
@@ -40,21 +28,33 @@ export const tasksActivity = defineActivity({
   sidePanel: TasksSidePanel,
   routes: (parent: AnyRoute) => {
     const tasks = createRoute({ getParentRoute: () => parent, path: "/tasks", component: TasksLayout });
-    const mine = createRoute({ getParentRoute: () => tasks, path: "/", component: MyTasksPage });
+    const mine = createRoute({
+      getParentRoute: () => tasks,
+      path: "/",
+      component: lazyRouteComponent(() => import("./my-tasks-page"), "MyTasksPage"),
+    });
     const team = createRoute({
       getParentRoute: () => tasks,
       path: "teams/$teamId",
       validateSearch: validateTeamTasksSearch,
-      component: TeamTasksPage,
+      component: lazyRouteComponent(() => import("./team-tasks-page"), "TeamTasksPage"),
     });
-    const teamProjects = createRoute({ getParentRoute: () => tasks, path: "teams/$teamId/projects", component: TeamProjectsPage });
+    const teamProjects = createRoute({
+      getParentRoute: () => tasks,
+      path: "teams/$teamId/projects",
+      component: lazyRouteComponent(() => import("./team-projects-page"), "TeamProjectsPage"),
+    });
     const project = createRoute({
       getParentRoute: () => tasks,
       path: "projects/$projectId",
       validateSearch: validateProjectSearch,
-      component: ProjectPage,
+      component: lazyRouteComponent(() => import("./project-page"), "ProjectPage"),
     });
-    const task = createRoute({ getParentRoute: () => tasks, path: "$taskId", component: TaskPage });
+    const task = createRoute({
+      getParentRoute: () => tasks,
+      path: "$taskId",
+      component: lazyRouteComponent(() => import("./task-page"), "TaskPage"),
+    });
     return [tasks.addChildren([mine, team, teamProjects, project, task])];
   },
 });

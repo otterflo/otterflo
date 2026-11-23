@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { TaskAssignee } from "@otterflo/ui/lib/tasks";
-import { agentName } from "./agent-catalog";
+import { agentDisplayName } from "@/lib/agents";
 import { elapsed, firstName, plural } from "./format";
 import { activityQuery } from "./queries";
 import type { ActivityItem, Run, TaskSummary } from "./types";
@@ -14,7 +14,7 @@ import type { ActivityItem, Run, TaskSummary } from "./types";
 export function assigneeOf(task: Pick<TaskSummary, "assignee">): TaskAssignee | null {
   const assignee = task.assignee;
   if (!assignee) return null;
-  return assignee.type === "agent" ? { ...assignee, name: agentName(assignee.id, assignee.name) } : assignee;
+  return assignee.type === "agent" ? { ...assignee, name: agentDisplayName(assignee) } : assignee;
 }
 
 /** "Claude Code for Priya", with how long it has run. Null when no agent is on the task. */

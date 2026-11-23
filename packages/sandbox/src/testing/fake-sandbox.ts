@@ -27,6 +27,8 @@ export class FakeSandbox implements Sandbox {
   readonly execs: ExecCall[] = [];
   readonly endpoints = new Map<number, string>();
   readonly spawns: ExecCall[] = [];
+  /** `readFile` throws these, by absolute path: a file the agent made unreadable, say. */
+  readonly readFailures = new Map<string, Error>();
   stopped = false;
   onExec: (command: string[], options: ExecOptions) => ExecResult | Promise<ExecResult> | undefined = () => undefined;
   onSpawn: (command: string[], options: ExecOptions) => SandboxProcess = () => {
@@ -52,15 +54,20 @@ export class FakeSandbox implements Sandbox {
     }
     if (program === 'find' && args.includes('-printf')) return ok(this.#find(cwd, args));
     if (program === 'xargs' && args.includes('sha256sum')) {
+      // Like sha256sum: files it can't read are left out, said on stderr, and xargs exits 123.
       const paths = String(options.stdin ?? '').split('\0').filter(Boolean);
-      return ok(
-        paths
-          .map((path) => {
-            const content = this.files.get(posix.resolve(cwd, path)) ?? new Uint8Array();
-            return `${createHash('sha256').update(content).digest('hex')}  ${path}\0`;
-          })
-          .join(''),
-      );
+      let stdout = '';
+      const errors: string[] = [];
+      for (const path of paths) {
+        const absolute = posix.resolve(cwd, path);
+        const content = this.files.get(absolute);
+        if (!content || this.readFailures.has(absolute)) {
+          errors.push(`sha256sum: ${path}: ${content ? 'Permission denied' : 'No such file or directory'}`);
+          continue;
+        }
+        stdout += `${createHash('sha256').update(content).digest('hex')}  ${path}\0`;
+      }
+      return { exitCode: errors.length > 0 ? 123 : 0, stdout, stderr: errors.join('\n') };
     }
     return { exitCode: 127, stdout: '', stderr: `${program}: not found` };
   }
@@ -80,9 +87,13 @@ export class FakeSandbox implements Sandbox {
     }
   }
 
-  async readFile(path: string): Promise<Uint8Array> {
-    const content = this.files.get(posix.resolve(this.workdir, path));
+  async readFile(path: string, options: { maxBytes?: number } = {}): Promise<Uint8Array> {
+    const absolute = posix.resolve(this.workdir, path);
+    const failure = this.readFailures.get(absolute);
+    if (failure) throw failure;
+    const content = this.files.get(absolute);
     if (!content) throw new SandboxError('not_found', `No file at ${path} in the sandbox.`);
+    if (options.maxBytes !== undefined && content.length > options.maxBytes) throw new SandboxError('too_large', `${absolute} is too large.`);
     return content;
   }
 

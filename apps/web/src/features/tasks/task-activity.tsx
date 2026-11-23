@@ -13,7 +13,8 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
-import { agentName } from "./agent-catalog";
+import { agentDisplayName } from "@/lib/agents";
+import { Markdown } from "@/lib/markdown";
 import { firstName, formatDay, timeAgo } from "./format";
 import { useAddComment } from "./queries";
 import { ApprovalCard, RunCard } from "./run-card";
@@ -33,7 +34,7 @@ const isPriority = (value: unknown): value is TaskPriority =>
 function refName(value: unknown): string | null {
   if (value && typeof value === "object" && "name" in value && typeof (value as { name: unknown }).name === "string") {
     const ref = value as { type?: string; id?: string; name: string };
-    return ref.type === "agent" ? agentName(ref.id, ref.name) : firstName(ref.name);
+    return ref.type === "agent" ? agentDisplayName(ref) : firstName(ref.name);
   }
   return null;
 }
@@ -115,7 +116,7 @@ function isRunStart(item: ActivityItem, runs: readonly ActivityItem[]): boolean 
 }
 
 function actor(by: AuthorRef): string {
-  return by.agent ? agentName(by.agent.id, by.agent.name) : firstName(by.name);
+  return by.agent ? agentDisplayName(by.agent) : firstName(by.name);
 }
 
 export function ActivityPanel({
@@ -182,9 +183,11 @@ export function ActivityPanel({
                       </span>
                       <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(item.at, now)}</span>
                     </div>
-                    <div className="rounded-lg border border-border bg-muted px-2.5 py-2 text-sm whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
-                      {item.comment.content}
-                    </div>
+                    {/* Markdown, with the line breaks people type (⇧↵) kept. */}
+                    <Markdown
+                      text={item.comment.content}
+                      className="gap-2 rounded-lg border border-border bg-muted px-2.5 py-2 [overflow-wrap:anywhere] [&_p]:whitespace-pre-line"
+                    />
                   </div>
                 </div>
               );
@@ -267,7 +270,7 @@ function RunItem({
       <EventLine
         mark={<PersonMark name={item.by.name} size={20} />}
         who={firstName(item.by.name)}
-        text={`started ${agentName(run.agent.id, run.agent.name)}`}
+        text={`started ${agentDisplayName(run.agent)}`}
         at={timeAgo(item.at, now)}
       />
       <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} />

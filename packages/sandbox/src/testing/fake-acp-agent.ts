@@ -52,6 +52,8 @@ export class FakeAcpAgent {
   /** Answer `session/cancel` by ending the prompt. Off: the agent ignores it. */
   honorCancel = true;
   stderrText = '';
+  /** Bytes written to stderr as they are, one write each, after `stderrText`. */
+  stderrChunks: Uint8Array[] = [];
   script: (context: AgentContext) => Promise<PromptResponse> = async (context) => {
     context.say('Done.');
     return { stopReason: 'end_turn' };
@@ -71,6 +73,7 @@ export class FakeAcpAgent {
   process(): SandboxProcess {
     this.#stdin.on('data', (chunk: Buffer) => this.#receive(chunk.toString('utf8')));
     if (this.stderrText) this.#stderr.write(this.stderrText);
+    for (const chunk of this.stderrChunks) this.#stderr.write(chunk);
     const exit = new Promise<number>((resolve) => (this.#exit = resolve));
     return {
       stdin: this.#stdin,

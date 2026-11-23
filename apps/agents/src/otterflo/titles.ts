@@ -1,6 +1,8 @@
 // Short, plain words for what the agent does: step titles ("Read Q4 roadmap.md"), step
 // summaries ("Version 3") and approval cards ("Otterflo wants to save /General/plan.md.").
 
+import { clipText } from '../text.js';
+
 type Args = Record<string, unknown>;
 
 const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
@@ -13,7 +15,7 @@ export function fileName(path: string | null): string {
   return parts.at(-1) ?? path;
 }
 
-const clip = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const clip = (text: string, max = 80) => clipText(text, max);
 
 /** "write_file" → "Write file". */
 export function humanize(name: string): string {

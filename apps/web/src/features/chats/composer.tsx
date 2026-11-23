@@ -1,19 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { CommandHighlight } from "@otterflo/ui/components/command";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import type { AgentEntry } from "@/lib/agents";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
 import { rankByMatch } from "@/shell/commands";
 import type { ChatPanelFile } from "@/shell/slots";
 import { FileIcon } from "@/features/files/file-icon";
 import { AgentMenu } from "./agent-menu";
-import type { AgentOption, ModelChoice } from "./agents";
+import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
+import type { ModelChoice } from "./picker";
 
 /*
  * The composer (W04, W05; board 05): files ride along as chips (the file in view, and any added
@@ -48,8 +50,8 @@ export function Composer({
   draftKey,
 }: {
   activeFile: ChatPanelFile | null;
-  agents: readonly AgentOption[];
-  agent: AgentOption | null;
+  agents: readonly AgentEntry[];
+  agent: AgentEntry | null;
   onAgentChange: (agentId: string) => void;
   models: readonly ModelChoice[];
   model: ModelChoice | null;
@@ -75,6 +77,7 @@ export function Composer({
   const [mentionClosedAt, setMentionClosedAt] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const listId = `mentions-${useId().replace(/:/g, "")}`;
   const tree = useTreeState();
 
   // Another chat: a fresh composer.
@@ -232,6 +235,7 @@ export function Composer({
     <div className="relative flex flex-col rounded-xl border border-border bg-background focus-within:border-border-focus">
       {mention ? (
         <MentionList
+          listId={listId}
           matches={matches}
           query={mention.query}
           activeIndex={mentionIndex}
@@ -263,8 +267,8 @@ export function Composer({
         onSelect={syncCaret}
         onBlur={() => setMentionClosedAt(mention?.start ?? null)}
         onFocus={() => setMentionClosedAt(null)}
-        aria-autocomplete="list"
-        aria-expanded={Boolean(mention)}
+        // The @ list is a combobox popup: focus stays here, the highlighted file is the active descendant.
+        {...comboboxFieldProps(listId, Boolean(mention), mentionIndex, matches.length)}
         className="max-h-[200px] min-h-10 resize-none bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
       />
       <div className="flex items-center gap-1 px-1 pb-1">
@@ -323,7 +327,9 @@ export function Composer({
   );
 }
 
-function MentionList({
+/** The @ list: a listbox whose options the field points at (./combobox.ts). */
+export function MentionList({
+  listId,
   matches,
   query,
   activeIndex,
@@ -331,6 +337,7 @@ function MentionList({
   onPick,
   folderOf,
 }: {
+  listId: string;
   matches: readonly FileEntry[];
   query: string;
   activeIndex: number;
@@ -338,8 +345,13 @@ function MentionList({
   onPick: (entry: FileEntry) => void;
   folderOf: (entry: FileEntry) => string;
 }) {
+  // Keep the highlighted file in view as ↑ and ↓ move through a long list.
+  useEffect(() => {
+    document.getElementById(comboboxOptionId(listId, activeIndex))?.scrollIntoView({ block: "nearest" });
+  }, [listId, activeIndex]);
   return (
     <div
+      id={listId}
       role="listbox"
       aria-label="Files"
       className="absolute right-0 bottom-full left-0 z-20 mb-1 flex max-h-72 flex-col overflow-y-auto rounded-lg border border-foreground/10 bg-popover p-1 text-popover-foreground shadow-popover"
@@ -353,16 +365,16 @@ function MentionList({
         matches.map((entry, index) => {
           const ranges = query ? (rankByMatch([entry], query, (item) => item.node.name)[0]?.match.ranges ?? []) : [];
           return (
-            <button
+            <div
               key={entry.node.id}
-              type="button"
+              id={comboboxOptionId(listId, index)}
               role="option"
               aria-selected={index === activeIndex}
               // Keep focus in the field: the list is only a helper for it.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onPick(entry)}
               className={cn(
-                "flex h-7 shrink-0 items-center gap-2 rounded-sm px-1.5 text-left text-sm text-foreground outline-none",
+                "flex h-7 shrink-0 cursor-default items-center gap-2 rounded-sm px-1.5 text-left text-sm text-foreground",
                 index === activeIndex ? "bg-accent" : "hover:bg-accent",
               )}
             >
@@ -371,7 +383,7 @@ function MentionList({
                 <CommandHighlight text={entry.node.name} ranges={ranges} />
               </span>
               <span className="ml-auto min-w-0 shrink truncate pl-3 text-xs text-muted-foreground">{folderOf(entry)}</span>
-            </button>
+            </div>
           );
         })
       )}

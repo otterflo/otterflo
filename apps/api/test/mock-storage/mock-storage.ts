@@ -84,6 +84,9 @@ class HttpError extends Error {
 }
 
 const now = () => new Date().toISOString();
+/** Names as the storage service compares them: NFC, case folded. */
+const fold = (text: string) => text.normalize('NFC').toLowerCase();
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 function checkName(name: unknown): string {
@@ -98,6 +101,8 @@ export class MockStorage {
   readonly nodes = new Map<string, MockNode>();
   /** Every request's access (after verification), for tests to inspect. */
   readonly seenAccess: Access[] = [];
+  /** The query of every `GET /v1/tree`, for tests to inspect: '' fetched the whole tree. */
+  readonly treeQueries: string[] = [];
   jwksUrl: string | undefined;
   private jwks: JwkSet = { keys: [] };
   private server: Server | null = null;
@@ -161,7 +166,10 @@ export class MockStorage {
     }
 
     const access = await this.authenticate(req);
-    if (method === 'GET' && path === '/v1/tree') return this.tree(access);
+    if (method === 'GET' && path === '/v1/tree') {
+      this.treeQueries.push(url.searchParams.toString());
+      return this.listing(access, url.searchParams) ?? this.tree(access);
+    }
     if (method === 'GET' && path === '/v1/resolve') return [200, this.view(this.resolve(access, url.searchParams.get('path') ?? ''))];
     if (method === 'POST' && path === '/v1/nodes') return this.createNode(access, json(body));
     if (method === 'POST' && path === '/v1/files') {
@@ -292,6 +300,51 @@ export class MockStorage {
   private tree(access: Access): RouteResult {
     const ws = this.workspaces.get(access.workspaceId)!;
     return [200, { cursor: String(ws.seq), full: true, nodes: this.visible(access).map((n) => this.view(n)), removed: [] }];
+  }
+
+  /**
+   * `GET /v1/tree` with `under`, `depth`, `match` or `limit`: part of the tree, shallowest first,
+   * then by folded name, then id. Null without any of them (the whole tree).
+   */
+  private listing(access: Access, params: URLSearchParams): RouteResult | null {
+    const [under, depth, match, limit] = ['under', 'depth', 'match', 'limit'].map((name) => params.get(name));
+    if (under === null && depth === null && match === null && limit === null) return null;
+    if (params.has('since')) throw new HttpError(400, 'invalid', "since can't be combined with under, depth, match or limit");
+    const levels = depth === null ? null : Number(depth);
+    if (levels !== null && !(Number.isInteger(levels) && levels >= 1)) throw new HttpError(400, 'invalid', 'depth counts from 1');
+    const most = limit === null ? null : Number(limit);
+    if (most !== null && !(Number.isInteger(most) && most >= 1)) throw new HttpError(400, 'invalid', 'limit is at least 1');
+    const text = match === null ? null : fold(match.trim());
+    if (text === '') throw new HttpError(400, 'invalid', 'match is part of a name');
+    let base: MockNode | null = null;
+    if (under !== null) {
+      if (!/^[0-9a-f-]{36}$/i.test(under)) throw new HttpError(400, 'invalid', 'under is a folder id');
+      base = this.node(access, under, 'list');
+      if (base.kind === 'file') throw new HttpError(400, 'invalid', 'under is a file; give a folder');
+    }
+    const top = base ? this.levelOf(base) : 0;
+    const found = this.visible(access)
+      .filter((node) => !base || this.isBelow(node, base))
+      .map((node) => ({ node, level: this.levelOf(node) - top, name: fold(node.name) }))
+      .filter((item) => (levels === null || item.level <= levels) && (text === null || item.name.includes(text)))
+      .sort((a, b) => a.level - b.level || compare(a.name, b.name) || compare(a.node.id, b.node.id));
+    const truncated = most !== null && found.length > most;
+    const ws = this.workspaces.get(access.workspaceId)!;
+    return [200, { cursor: String(ws.seq), nodes: found.slice(0, most ?? undefined).map((item) => this.view(item.node)), truncated }];
+  }
+
+  /** 1 for a share root. */
+  private levelOf(node: MockNode): number {
+    let level = 1;
+    for (let n = node; n.parentId; n = this.nodes.get(n.parentId)!) level++;
+    return level;
+  }
+
+  private isBelow(node: MockNode, folder: MockNode): boolean {
+    for (let n = node.parentId ? this.nodes.get(node.parentId) : undefined; n; n = n.parentId ? this.nodes.get(n.parentId) : undefined) {
+      if (n.id === folder.id) return true;
+    }
+    return false;
   }
 
   private resolve(access: Access, path: string): MockNode {

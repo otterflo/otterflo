@@ -12,12 +12,13 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_SANDBOX_IMAGE } from '@otterflo/sandbox';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 import { E2E_DATABASE_URL, E2E_REDIS_URL } from './setup/test-env.js';
 
-const OPENCODE_IMAGE = 'otterflo-sandbox:opencode-2.3.2';
+const OPENCODE_IMAGE = DEFAULT_SANDBOX_IMAGE;
 const CLAUDE_IMAGE = 'otterflo-sandbox:claude-code-0.109.1';
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 const CONSUMER = 'agents-docker-e2e';
@@ -100,6 +101,8 @@ describe.skipIf(!enabled)('coding agents on tasks, in real sandboxes (opt in)', 
         ANTHROPIC_API_KEY: '',
         OPENAI_API_KEY: '',
         SANDBOX_PROVIDER: 'docker',
+        // No network per sandbox here, so the worker needs the explicit opt-in to the egress network.
+        SANDBOX_EGRESS: 'true',
         SANDBOX_EGRESS_NETWORK: EGRESS,
         // Sandboxes reach this machine's API and the worker's proxy as host.docker.internal.
         SANDBOX_MCP_URL: `http://host.docker.internal:${apiPort}/mcp`,

@@ -9,6 +9,7 @@ import { Spinner } from "@otterflo/ui/components/spinner";
 import { Clock01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { teamGradient } from "@otterflo/ui/lib/team-colors";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo } from "@/lib/agents";
 import { api } from "@/lib/api";
 import { meQuery, queryKeys } from "@/lib/api/queries";
 import { authClient, authErrorMessage } from "@/lib/auth/auth-client";
@@ -26,7 +27,6 @@ import {
   type InvitePreview,
   type InviteProblem,
 } from "./invite";
-import { AgentLogo } from "./logos";
 import { PersonAvatar } from "./settings-page";
 
 /** Better Auth client calls answer `{ data, error }`; this throws the error with its message. */
@@ -135,7 +135,7 @@ export function InvitePage() {
     return (
       <InviteLayout workspaceName={null} inviter={null} title="" subtitle={null}>
         <div className="flex justify-center py-10">
-          <Spinner aria-label="Loading the invite" />
+          <Spinner variant="current" className="text-muted-foreground" aria-label="Loading the invite" />
         </div>
       </InviteLayout>
     );
@@ -222,7 +222,7 @@ export function InvitePage() {
 }
 
 /** The invite: role, teams, people and agents (those the preview gives), then Accept and join. */
-function ReadyCard({
+export function ReadyCard({
   preview,
   accepting,
   declining,
@@ -247,7 +247,7 @@ function ReadyCard({
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {preview.teams.map((team) => (
                   <span key={team.id} className="flex h-[22px] items-center gap-1.5 rounded-sm bg-muted pr-2 pl-1 text-xs font-medium">
-                    <TeamFolderSquare team={{ ...team, isGeneral: team.name === "General" }} size={16} />
+                    <TeamFolderSquare team={team} size={16} />
                     {team.name}
                   </span>
                 ))}
@@ -273,7 +273,7 @@ function ReadyCard({
               <span className="flex items-center gap-2 font-normal">
                 <span className="flex items-center gap-1">
                   {preview.agents.sample.slice(0, 4).map((agent) => (
-                    <AgentLogo key={agent.id} id={agent.id} size={18} />
+                    <AgentLogo key={agent.id} agent={agent} size={18} />
                   ))}
                 </span>
                 {preview.agents.count === 1 ? "1 agent" : `${preview.agents.count} agents`}
@@ -293,7 +293,7 @@ function ReadyCard({
           ) : (
             <span />
           )}
-          <Button variant="ghost" loading={declining} disabled={accepting} onClick={onDecline}>
+          <Button variant="ghost" shortcut="mod+backspace" loading={declining} disabled={accepting} onClick={onDecline}>
             Decline
           </Button>
         </div>

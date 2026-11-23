@@ -37,6 +37,18 @@ export interface RunTools {
   close(): Promise<void>;
 }
 
+/** How long the MCP server may hold a call for an approval when the context doesn't say (MCP_APPROVAL_TIMEOUT_SECONDS). */
+export const DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300;
+
+/**
+ * How long one MCP tool call may take: longer than the MCP server holds a call for an approval,
+ * so the agent hears the server's answer (the person's, or that nobody answered) instead of
+ * giving up first.
+ */
+export function toolTimeoutMs(approvalTimeoutSeconds: number | undefined): number {
+  return (approvalTimeoutSeconds ?? DEFAULT_APPROVAL_TIMEOUT_SECONDS) * 1000 + 60_000;
+}
+
 /**
  * The workspace's Otterflo tools for one run segment, through the API's MCP server with the run's
  * token. Off tools are left out, so the agent never sees them; Ask tools pause for an approval.
@@ -49,6 +61,7 @@ export async function connectTools(
   rules: Record<string, Rule>,
   runId: string,
   approvalId?: string,
+  timeoutMs = toolTimeoutMs(undefined),
 ): Promise<RunTools> {
   const headers: Record<string, string> = { Authorization: `Bearer ${mcp.token}` };
   if (approvalId) headers['X-Otterflo-Approval'] = approvalId;
@@ -63,7 +76,7 @@ export async function connectTools(
         // Otterflo's MCP server speaks the 2025 revision; skip the newer handshake's probe.
         protocolVersion: 'legacy',
         enableServerLogs: false,
-        timeout: 120_000,
+        timeout: timeoutMs,
         requireToolApproval: ({ toolName, annotations }) => ruleFor(toolName, rules, annotations) === 'ask',
       },
     },

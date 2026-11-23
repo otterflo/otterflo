@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, LessThan, MoreThan, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, LessThan, MoreThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -9,7 +9,7 @@ import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { AppError, conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { storageJson } from '../../storage/lib/storage-http.js';
@@ -251,7 +251,7 @@ export class RunsService {
         { id: run.id },
         { status: 'failed', error: 'The run could not be queued. Try again in a moment.', finishedAt: () => 'now()' },
       );
-      throw new AppError('internal', 'The agent queue is unavailable. Try again in a moment.', 503);
+      throw unavailable('The agent queue is unavailable. Try again in a moment.');
     }
   }
 
@@ -304,8 +304,10 @@ export class RunsService {
       order: { createdAt: 'DESC', id: 'DESC' },
       take: Math.min(Math.max(query.limit ?? 100, 1), 200),
     });
-    const names = new Map<string, string>();
-    for (const userId of new Set(rows.map((row) => row.startedBy))) names.set(userId, await this.personName({ startedBy: userId }, actor));
+    // Everyone's names in one query.
+    const userIds = [...new Set(rows.map((row) => row.startedBy))].filter((userId) => userId !== actor.userId);
+    const users = userIds.length ? await this.users.findBy({ id: In(userIds) }) : [];
+    const names = new Map<string, string>([[actor.userId, displayName(actor)], ...users.map((user) => [user.id, displayName(user)] as [string, string])]);
     return rows.map((row) =>
       toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }),
     );
@@ -348,7 +350,7 @@ export class RunsService {
 
   /**
    * Asks a run to stop. The person is recorded right away (`run.stopped`); the worker ends the
-   * run with `run.finished` (status `stopped`). A queued run that no worker has started ends at once.
+   * run with `run.finished` (status `stopped`). A queued run that no worker has read yet ends at once.
    */
   async stop(actor: Actor, runId: string): Promise<void> {
     const { run } = await this.findForActor(actor, runId, 'stop');
@@ -367,16 +369,26 @@ export class RunsService {
   }
 
   private async requestStop(run: Run, by: PersonRef): Promise<void> {
+    // A queued run no worker has read yet stops here, and ends at once. Once a worker has read it
+    // (it may be starting it now), the stop goes to the worker, which ends the run.
+    const stoppedHere = run.status === 'queued' && (await this.stopQueued(run.id, by));
     await this.streams.appendEvent(run.id, 'run.stopped', { by });
-    await this.streams.stop(run.id);
-    if (run.status === 'queued') {
-      await this.streams.appendEvent(run.id, 'run.finished', {
-        status: 'stopped',
-        summary: `Stopped by ${by.name} before it started.`,
-        usage: run.usage,
-        changedFiles: [],
-      });
+    if (!stoppedHere) {
+      await this.streams.stop(run.id);
+      return;
     }
+    await this.streams.appendEvent(run.id, 'run.finished', {
+      status: 'stopped',
+      summary: `Stopped by ${by.name} before it started.`,
+      usage: run.usage,
+      changedFiles: [],
+    });
+  }
+
+  /** Stops a run that is still queued and that no worker has read. False when a worker has it. */
+  private async stopQueued(runId: string, by: PersonRef): Promise<boolean> {
+    const result = await this.runs.update({ id: runId, status: 'queued', claimedAt: IsNull() }, { status: 'stopped', stoppedBy: by });
+    return (result.affected ?? 0) > 0;
   }
 
   /** Stored events after `afterSeq`, oldest first. */
@@ -392,7 +404,11 @@ export class RunsService {
 
   /** What the agent worker needs to run a run. It holds a decrypted model key: never log it. */
   async context(runId: string): Promise<RunContext> {
-    const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
+    if (!isUuid(runId)) throw notFound('Run not found.');
+    // The worker that reads a queued run starts it: from now on a stop goes to the worker. A run
+    // stopped before this reads as stopped, and the worker leaves it.
+    await this.runs.update({ id: runId, status: 'queued', claimedAt: IsNull() }, { claimedAt: () => 'now()' });
+    const run = await this.runs.findOneBy({ id: runId });
     if (!run) throw notFound('Run not found.');
     const [user, workspace] = await Promise.all([
       this.users.findOneBy({ id: run.startedBy }),

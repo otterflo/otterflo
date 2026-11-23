@@ -23,8 +23,13 @@ use crate::model::{Agent, Author};
 /// Allowed clock skew for `exp` and `nbf`.
 pub const LEEWAY_SECS: u64 = 30;
 
-/// At most one key-set fetch per this interval when a token names an unknown key.
+/// At most one key-set fetch per this interval when a token names an unknown key, or after a
+/// fetch failed.
 const REFETCH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// A fetched key set is used for this long, then fetched again: a key the product API drops
+/// (rotated out, or revoked) stops working within this time.
+pub const KEYS_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -294,13 +299,23 @@ struct FetchState {
     last_failed: bool,
 }
 
+/// The keys tokens are checked against.
+struct KeySet {
+    keys: HashMap<String, DecodingKey>,
+    /// When they were fetched; `None` before the first fetch, and for a fixed set.
+    fetched_at: Option<Instant>,
+}
+
 /// Checks access tokens and move tickets against the product API's public keys.
 ///
 /// The key set is fetched on first use (the service starts without the API running), cached,
-/// and fetched again when a token names an unknown `kid`, at most once every 30 seconds.
+/// and fetched again once it is older than [`KEYS_MAX_AGE`], or when a token names an unknown
+/// `kid` (at most once every 30 seconds). While a fetch fails, the keys already fetched stay in
+/// use.
 pub struct TokenVerifier {
     source: KeySource,
-    keys: RwLock<HashMap<String, DecodingKey>>,
+    keys: RwLock<KeySet>,
+    max_age: Duration,
     fetch: tokio::sync::Mutex<FetchState>,
     validation: Validation,
     /// Like `validation`, with the tickets' audience.
@@ -368,11 +383,21 @@ impl TokenVerifier {
         };
         Self {
             source,
-            keys: RwLock::new(keys),
+            keys: RwLock::new(KeySet {
+                keys,
+                fetched_at: None,
+            }),
+            max_age: KEYS_MAX_AGE,
             fetch: tokio::sync::Mutex::new(FetchState::default()),
             validation: validation(audience),
             ticket_validation: validation(&ticket_audience(audience)),
         }
+    }
+
+    /// Fetches the key set again once it is `max_age` old instead of [`KEYS_MAX_AGE`].
+    pub fn with_max_key_age(mut self, max_age: Duration) -> Self {
+        self.max_age = max_age;
+        self
     }
 
     pub fn leeway(&self) -> u64 {
@@ -441,12 +466,23 @@ impl TokenVerifier {
         claims.ticket()
     }
 
-    fn cached(&self, kid: &str) -> Option<DecodingKey> {
-        self.keys.read().ok()?.get(kid).cloned()
+    /// The cached key named `kid`, and whether the set it comes from is fresh: fetched less than
+    /// `max_age` ago, or fixed.
+    fn cached(&self, kid: &str) -> (Option<DecodingKey>, bool) {
+        let Ok(set) = self.keys.read() else {
+            return (None, false);
+        };
+        let fresh = match &self.source {
+            KeySource::Fixed => true,
+            KeySource::Remote { .. } => {
+                set.fetched_at.is_some_and(|at| at.elapsed() < self.max_age)
+            }
+        };
+        (set.keys.get(kid).cloned(), fresh)
     }
 
     async fn key(&self, kid: &str) -> Result<DecodingKey, TokenError> {
-        if let Some(key) = self.cached(kid) {
+        if let (Some(key), true) = self.cached(kid) {
             return Ok(key);
         }
         let KeySource::Remote { url, http } = &self.source else {
@@ -454,13 +490,16 @@ impl TokenVerifier {
         };
         // One fetch at a time; requests waiting here see its result.
         let mut state = self.fetch.lock().await;
-        if let Some(key) = self.cached(kid) {
-            return Ok(key);
+        let (cached, fresh) = self.cached(kid);
+        if let (Some(key), true) = (&cached, fresh) {
+            return Ok(key.clone());
         }
+        // A fresh set without the key, or a fetch that just failed: don't fetch again yet.
         if let Some(at) = state.last_attempt
             && at.elapsed() < REFETCH_INTERVAL
+            && (fresh || state.last_failed)
         {
-            return Err(if state.last_failed {
+            return cached.ok_or(if state.last_failed {
                 TokenError::KeysUnavailable
             } else {
                 TokenError::UnknownKey
@@ -471,15 +510,19 @@ impl TokenVerifier {
             Ok(keys) => {
                 tracing::info!(keys = keys.len(), "fetched the token signing keys");
                 state.last_failed = false;
-                if let Ok(mut cache) = self.keys.write() {
-                    *cache = keys;
+                if let Ok(mut set) = self.keys.write() {
+                    *set = KeySet {
+                        keys,
+                        fetched_at: Some(Instant::now()),
+                    };
                 }
-                self.cached(kid).ok_or(TokenError::UnknownKey)
+                self.cached(kid).0.ok_or(TokenError::UnknownKey)
             }
             Err(err) => {
                 tracing::warn!(error = %err, url, "could not fetch the token signing keys");
                 state.last_failed = true;
-                Err(TokenError::KeysUnavailable)
+                // The keys fetched before stay in use until a fetch works.
+                cached.ok_or(TokenError::KeysUnavailable)
             }
         }
     }

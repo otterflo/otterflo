@@ -202,8 +202,10 @@ export class CodingAgents {
       devKeys: { ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY, OPENAI_API_KEY: env.OPENAI_API_KEY },
       anthropicUrl: env.MODEL_PROXY_ANTHROPIC_URL,
       ...(env.SANDBOX_MCP_URL ? { mcpUrl: env.SANDBOX_MCP_URL } : {}),
-      // Without a network per sandbox (a worker on the host), sandboxes need egress to reach the host.
-      networks: this.provider && !runNetworksFrom(env) ? 'egress-only' : { egress: env.SANDBOX_EGRESS },
+      // Without a network per sandbox (a worker on the host), sandboxes need egress to reach the
+      // host, which SANDBOX_EGRESS must allow (parseEnv insists). Without it no sandbox gets a
+      // network at all, so none starts: it fails closed.
+      networks: this.provider && !runNetworksFrom(env) ? (env.SANDBOX_EGRESS ? 'egress-only' : { egress: false }) : { egress: env.SANDBOX_EGRESS },
       log,
     });
   }

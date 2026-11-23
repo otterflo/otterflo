@@ -1,9 +1,11 @@
-// Checks and trims what the worker sends in events, before the API stores or acts on it.
+// Checks and trims what the worker sends in events, before the API stores or acts on it. Text is
+// cut by characters, never in the middle of one, and loses NUL: Postgres refuses NUL and half
+// an emoji, and one such event used to stop event storage for every run.
+import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isUuid } from '../../common/lib/ids.js';
-import type { RunUsage } from './run-types.js';
+import type { PersonRef, RunUsage } from './run-types.js';
 
-const text = (value: unknown, max: number): string | null =>
-  typeof value === 'string' ? (value.length > max ? `${value.slice(0, max - 1)}…` : value) : null;
+const text = (value: unknown, max: number): string | null => (typeof value === 'string' ? clipText(value, max) : null);
 
 const count = (value: unknown): number => (Number.isFinite(value) && (value as number) >= 0 ? Math.floor(value as number) : 0);
 
@@ -19,7 +21,9 @@ export function cleanUsage(value: unknown): RunUsage {
 
 export function cleanChangedFiles(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  const paths = value.filter((path): path is string => typeof path === 'string' && path.startsWith('/') && path.length <= 4096);
+  const paths = value
+    .filter((path): path is string => typeof path === 'string' && path.startsWith('/') && path.length <= 4096)
+    .map((path) => safeText(path));
   return [...new Set(paths)].slice(0, 500);
 }
 
@@ -37,6 +41,14 @@ export function cleanDelta(value: unknown): string | null {
 
 export function cleanMessageText(value: unknown): string | null {
   return text(value, 200 * 1024);
+}
+
+/** A person named in an event (`by`): `{ userId, name }`, or null. */
+export function cleanPerson(value: unknown): PersonRef | null {
+  const person = (value && typeof value === 'object' ? value : null) as Record<string, unknown> | null;
+  const userId = text(person?.userId, 200);
+  if (!userId) return null;
+  return { userId, name: text(person?.name, 200) ?? '' };
 }
 
 export interface StepStarted {
@@ -84,8 +96,10 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
   const approval = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const tool = text(approval.tool, 100);
   if (!isUuid(approval.id) || !tool) return null;
-  let input = approval.input && typeof approval.input === 'object' && !Array.isArray(approval.input) ? (approval.input as Record<string, unknown>) : {};
-  if (JSON.stringify(input).length > MAX_INPUT_BYTES) input = { note: 'The input was too large to show.' };
+  let input = safeJson(
+    approval.input && typeof approval.input === 'object' && !Array.isArray(approval.input) ? (approval.input as Record<string, unknown>) : {},
+  );
+  if (JSON.stringify(input).length > MAX_INPUT_BYTES) input = { note: 'The input was too large to show.', inputTruncated: true };
   const source = approval.source === 'mcp' ? 'mcp' : 'worker';
   const expires = typeof approval.expiresAt === 'string' ? new Date(approval.expiresAt) : null;
   return {

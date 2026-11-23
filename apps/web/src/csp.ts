@@ -1,0 +1,65 @@
+/**
+ * The Content-Security-Policy of production builds. vite.config.ts writes it into index.html as
+ * a `<meta>` tag, so it holds wherever the static bundle is served. Dev builds go without it:
+ * Vite's dev server injects an inline React Refresh script and talks to its own HMR socket.
+ *
+ * - Scripts come from the app itself only, and plugins (`object`, `embed`) never load.
+ * - Images, fetches and the change feed's WebSocket reach the app, the product API and storage
+ *   only, so a picture in a document or a chat can't carry data to another server. Images may
+ *   also come from Google's profile picture hosts, for people who sign in with Google.
+ * - Frames show `blob:` URLs only: the PDF preview, which is always typed `application/pdf`.
+ *
+ * A `<meta>` policy can't set `frame-ancestors`; the host serving the bundle sends that header.
+ */
+/**
+ * Where profile pictures come from for people who sign in with Google, the only sign-in provider.
+ * A new provider's picture host goes here too, or its people show initials instead.
+ */
+const AVATAR_ORIGINS = [
+  "https://lh3.googleusercontent.com",
+  "https://lh4.googleusercontent.com",
+  "https://lh5.googleusercontent.com",
+  "https://lh6.googleusercontent.com",
+];
+
+export function contentSecurityPolicy({ apiUrl, storageUrl }: { apiUrl: string; storageUrl: string }): string {
+  const api = new URL(apiUrl).origin;
+  const storage = new URL(storageUrl).origin;
+  const directives: [string, string[]][] = [
+    ["default-src", ["'self'"]],
+    ["script-src", ["'self'"]],
+    ["object-src", ["'none'"]],
+    ["base-uri", ["'self'"]],
+    ["form-action", ["'self'"]],
+    ["connect-src", ["'self'", api, storage, socketOrigin(storage)]],
+    ["img-src", ["'self'", "data:", "blob:", api, storage, ...AVATAR_ORIGINS]],
+    ["font-src", ["'self'", "data:"]],
+    // Libraries add <style> tags at run time (toasts, for one).
+    ["style-src", ["'self'", "'unsafe-inline'"]],
+    ["frame-src", ["blob:"]],
+  ];
+  return directives.map(([name, sources]) => `${name} ${[...new Set(sources)].join(" ")}`).join("; ");
+}
+
+/** `https://storage.example.com` → `wss://storage.example.com`. */
+function socketOrigin(origin: string): string {
+  const url = new URL(origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.origin;
+}
+
+const CHARSET = /<meta charset="[^"]*"\s*\/?>/i;
+
+/**
+ * Puts the policy into a built index.html, right after the charset and before any script.
+ * Throws when the page has no charset tag, so a build never ships without its policy.
+ */
+export function withContentSecurityPolicy(html: string, policy: string): string {
+  const charset = CHARSET.exec(html);
+  if (!charset) throw new Error("index.html needs <meta charset> for the Content-Security-Policy to follow");
+  const tag = `<meta http-equiv="Content-Security-Policy" content="${policy.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}" />`;
+  const end = charset.index + charset[0].length;
+  const firstScript = html.search(/<script\b/i);
+  if (firstScript !== -1 && firstScript < end) throw new Error("index.html loads a script before <meta charset>");
+  return `${html.slice(0, end)}\n    ${tag}${html.slice(end)}`;
+}

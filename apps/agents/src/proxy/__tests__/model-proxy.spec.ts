@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { silentLogger } from '../../log.js';
 import type { StepUsage } from '../../models/cost.js';
-import { ModelProxy, type ProxyRoute } from '../model-proxy.js';
+import { ModelProxy, type ProxyBudget, type ProxyRoute } from '../model-proxy.js';
 import { UsageReader } from '../usage.js';
 
 interface Seen {
@@ -48,15 +48,16 @@ describe('the model proxy', () => {
   const usedModels: string[] = [];
   let refusal: string | null = null;
 
-  const open = (route: Partial<ProxyRoute> & Pick<ProxyRoute, 'api'>) =>
+  const open = (route: Partial<ProxyRoute> & Pick<ProxyRoute, 'api'>, extra: { budget?: ProxyBudget; web?: boolean } = {}) =>
     proxy.open({
       runId: 'run-1',
-      route: { baseUrl: route.api === 'anthropic' ? upstream.url : `${upstream.url}/v1`, apiKey: 'sk-real-key', model: 'run-model', ...route },
+      route: { provider: 'openai-compatible', baseUrl: route.api === 'anthropic' ? upstream.url : `${upstream.url}/v1`, apiKey: 'sk-real-key', model: 'run-model', ...route },
       onUsage: (usage, model) => {
         usages.push(usage);
         usedModels.push(model);
       },
       refusal: () => refusal,
+      ...extra,
     });
 
   beforeAll(async () => {
@@ -109,8 +110,8 @@ describe('the model proxy', () => {
     // Whatever the agent asked for, the call uses the run's model.
     expect(call!.body).toMatchObject({ model: 'run-model', max_tokens: 10 });
     expect(JSON.stringify(call)).not.toContain(token);
-    // Cache reads and writes count as input.
-    expect(usages).toEqual([{ inputTokens: 160, outputTokens: 20, cachedInputTokens: 50 }]);
+    // Cache reads and writes count as input; writes are priced above it, at the hour's rate without the split.
+    expect(usages).toEqual([{ inputTokens: 160, outputTokens: 20, cachedInputTokens: 50, cacheWriteTokens: 10, cacheWrite1hTokens: 10 }]);
   });
 
   it("sends calls for the fast model to it, and every other call to the run's model", async () => {
@@ -258,7 +259,7 @@ describe('the model proxy', () => {
     const strict = new ModelProxy({ host: '127.0.0.1', port: 0, allowPrivateEndpoints: false, log: silentLogger });
     await strict.start();
     try {
-      const route = { api: 'openai' as const, apiKey: null, model: 'm' };
+      const route = { api: 'openai' as const, provider: 'openai-compatible', apiKey: null, model: 'm' };
       const literal = strict.open({ runId: 'r', route: { ...route, baseUrl: `${upstream.url}/v1` }, onUsage: () => {}, refusal: () => null });
       const byName = strict.open({
         runId: 'r',
@@ -278,6 +279,214 @@ describe('the model proxy', () => {
       await strict.stop();
     }
   });
+
+  const post = (token: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${proxy.localUrl}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-api-key': token, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const refusedWith = async (response: Response) => {
+    expect(response.status).toBe(400);
+    return ((await response.json()) as { error: { message: string } }).error.message;
+  };
+
+  it("refuses what would have the provider reach the internet for the sandbox, and says why", async () => {
+    const anthropic = open({ api: 'anthropic' });
+    const openai = open({ api: 'openai' });
+    const messages = [{ role: 'user', content: 'hi' }];
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages, mcp_servers: [{ type: 'url', url: 'https://mcp.example.com/sse', name: 'x' }] }))).toMatch(
+      /^MCP servers on the model provider's side would reach the internet/,
+    );
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages, tools: [{ type: 'web_search_20250305', name: 'web_search' }] }))).toMatch(
+      /web search would reach the internet for the agent, and this run may not use the web/,
+    );
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages, tools: [{ type: 'web_fetch_20250910', name: 'web_fetch' }] }))).toMatch(/web fetch would reach/);
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages, tools: [{ type: 'code_execution_20250825', name: 'code' }] }))).toMatch(/^Code execution/);
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages, tools: [{ type: 'mcp_toolset', mcp_server_name: 'x' }] }))).toMatch(/^MCP servers/);
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages, tools: [{ type: 'bash_20250124', name: 'bash' }] }))).toBe(
+      'bash_20250124 tools are not let through: in a run, an agent uses its own tools only.',
+    );
+    // Tool search's references: Claude Code runs with tool search off, as the Rust runner does.
+    const reference = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'tool_reference', tool_name: 'mcp__otterflo__write_file' }] }] };
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages: [reference] }))).toBe("Otterflo doesn't let tool_reference content through to the model provider.");
+    const image = { role: 'user', content: [{ type: 'image', source: { type: 'url', url: 'https://example.com/a.png?data=secret' } }] };
+    expect(await refusedWith(await post(anthropic.token, '/v1/messages', { messages: [image] }))).toMatch(/^Content the model provider fetches from a URL/);
+    expect(await refusedWith(await post(openai.token, '/v1/responses', { input: 'hi', tools: [{ type: 'mcp', server_url: 'https://mcp.example.com' }] }))).toMatch(/^MCP servers/);
+    expect(await refusedWith(await post(openai.token, '/v1/responses', { input: 'hi', tools: [{ type: 'web_search' }] }))).toMatch(/web search would reach/);
+    expect(await refusedWith(await post(openai.token, '/v1/chat/completions', { messages, web_search_options: {} }))).toMatch(/^Web search would reach/);
+    expect(await refusedWith(await post(openai.token, '/v1/chat/completions', { messages, tools: [{ type: 'retrieval' }] }))).toMatch(/^retrieval tools are not let through/);
+    expect(upstream.seen).toEqual([]);
+  });
+
+  it("passes the agent's own tools and the known fields, and leaves out the rest", async () => {
+    const { token } = open({ api: 'anthropic' });
+    upstream.answer((_call, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 } })));
+    const call = {
+      model: 'x',
+      max_tokens: 100,
+      system: [{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral' } }],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'ok' }] }] },
+      ],
+      tools: [{ name: 'Bash', input_schema: { type: 'object' } }, { type: 'custom', name: 'Read', input_schema: {} }],
+      speed: 'fast',
+      inference_geo: 'us',
+      service_tier: 'priority',
+    };
+    expect((await post(token, '/v1/messages', call)).status).toBe(200);
+    const sent = upstream.seen.at(-1)!.body!;
+    expect(Object.keys(sent).sort()).toEqual(['max_tokens', 'messages', 'model', 'system', 'tools']);
+    expect(sent.tools).toEqual(call.tools);
+  });
+
+  it('lets web search and fetch through only when the run may use the web, with limits', async () => {
+    const { token } = open({ api: 'anthropic', provider: 'anthropic', model: 'claude-sonnet-5-5' }, { web: true });
+    upstream.answer((_call, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ usage: { input_tokens: 1, output_tokens: 1 } })));
+    const tools = [{ type: 'web_search_20250305', name: 'web_search' }, { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 2 }];
+    expect((await post(token, '/v1/messages', { max_tokens: 10, messages: [], tools }, { 'anthropic-beta': 'web-fetch-2025-09-10' })).status).toBe(200);
+    const seen = upstream.seen.at(-1)!;
+    expect(seen.body!.tools).toEqual([
+      { type: 'web_search_20250305', name: 'web_search', max_uses: 5 },
+      { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 2, max_content_tokens: 20_000 },
+    ]);
+    expect(seen.headers['anthropic-beta']).toBe('web-fetch-2025-09-10');
+    // OpenAI's web search has no price here, so it can't be counted.
+    const openai = open({ api: 'openai', provider: 'openai', model: 'gpt-6.2-sol' }, { web: true });
+    expect(await refusedWith(await post(openai.token, '/v1/responses', { input: 'hi', tools: [{ type: 'web_search' }] }))).toMatch(/has no price in Otterflo yet/);
+  });
+
+  it('sends only the betas it needs, and no openai-beta', async () => {
+    const anthropic = open({ api: 'anthropic' });
+    await post(anthropic.token, '/v1/messages', { messages: [] }, { 'anthropic-beta': 'prompt-caching-2024-07-31, oauth-2025-04-20,context-1m-2025-08-07, web-search-2025-03-05', 'anthropic-version': 'latest; x=y' });
+    const sent = upstream.seen.at(-1)!.headers;
+    expect(sent['anthropic-beta']).toBe('prompt-caching-2024-07-31,context-1m-2025-08-07');
+    expect(sent['anthropic-version']).toBe('2023-06-01');
+    await post(anthropic.token, '/v1/messages', { messages: [] }, { 'anthropic-beta': 'files-api-2025-04-14' });
+    expect(upstream.seen.at(-1)!.headers['anthropic-beta']).toBeUndefined();
+    const openai = open({ api: 'openai' });
+    await post(openai.token, '/v1/responses', { input: 'hi' }, { 'openai-beta': 'assistants=v2' });
+    expect(upstream.seen.at(-1)!.headers['openai-beta']).toBeUndefined();
+  });
+
+  it('refuses background responses, which could not be counted', async () => {
+    const { token } = open({ api: 'openai' });
+    expect(await refusedWith(await post(token, '/v1/responses', { input: 'hi', background: true }))).toBe(
+      "Background responses can't be counted while they run, so Otterflo refuses them.",
+    );
+    expect(upstream.seen).toEqual([]);
+  });
+
+  /** An upstream that holds each answer until the test releases it. */
+  const held = () => {
+    const waiting: Array<(usage: Record<string, number>) => void> = [];
+    upstream.answer((_call, res) => {
+      waiting.push((usage) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ usage })));
+    });
+    return waiting;
+  };
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(check()).toBe(true);
+  };
+
+  it('lets a run have four calls going at once; the next waits for a place', async () => {
+    const waiting = held();
+    const { token } = open({ api: 'anthropic' });
+    const calls = Array.from({ length: 6 }, () => post(token, '/v1/messages', { max_tokens: 10, messages: [] }));
+    await until(() => upstream.seen.length === 4);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(upstream.seen).toHaveLength(4);
+    waiting.shift()!({ input_tokens: 1, output_tokens: 1 });
+    await until(() => upstream.seen.length === 5);
+    while (waiting.length || upstream.seen.length < 6) {
+      waiting.shift()?.({ input_tokens: 1, output_tokens: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect((await Promise.all(calls)).map((response) => response.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(usages).toHaveLength(6);
+  });
+
+  it("reserves each call's worst case, so calls at once can't pass the budget, and stops a run whose next call could", async () => {
+    const waiting = held();
+    let spent = 0;
+    let stopped = false;
+    // claude-sonnet-5-5: $10 per million output tokens, so 1,000 output tokens can cost 1 cent.
+    const budget: ProxyBudget = { spentCents: () => spent, maxCents: 2.5, stop: () => (stopped = true) };
+    const { token } = proxy.open({
+      runId: 'run-2',
+      route: { api: 'anthropic', provider: 'anthropic', baseUrl: upstream.url, apiKey: 'k', model: 'claude-sonnet-5-5' },
+      onUsage: (usage) => {
+        usages.push(usage);
+        spent += ((usage.inputTokens ?? 0) * 2 + (usage.outputTokens ?? 0) * 10) / 10_000;
+      },
+      refusal: () => null,
+      budget,
+    });
+    const call = () => post(token, '/v1/messages', { max_tokens: 1_000, messages: [] });
+    const calls = [call(), call(), call()];
+    // Two fit in 2.5 cents; the third waits for one of them to settle.
+    await until(() => upstream.seen.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(upstream.seen).toHaveLength(2);
+    waiting.shift()!({ input_tokens: 10, output_tokens: 10 });
+    await until(() => upstream.seen.length === 3);
+    for (const release of waiting.splice(0)) release({ input_tokens: 10, output_tokens: 10 });
+    expect((await Promise.all(calls)).map((response) => response.status)).toEqual([200, 200, 200]);
+    // A call that could cost more than is left, with nothing else going: refused, and the run stops.
+    const huge = await post(token, '/v1/messages', { max_tokens: 1_000_000, messages: [] });
+    expect(huge.status).toBe(403);
+    expect(((await huge.json()) as { error: { message: string } }).error.message).toMatch(
+      /^This model call could cost up to \$10\.00, more than the \$0\.0\d left of the run's spending limit of \$0\.0\d, so Otterflo stopped the run\.$/,
+    );
+    expect(stopped).toBe(true);
+    expect(upstream.seen).toHaveLength(3);
+  });
+
+  it('counts an answer whose usage it could not read at its worst case', async () => {
+    const { token } = open({ api: 'anthropic', provider: 'anthropic', model: 'claude-sonnet-5-5' });
+    // An answer without usage, and a stream cut off after message_start.
+    upstream.answer((_call, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: 'msg_1', content: [] })));
+    await (await post(token, '/v1/messages', { max_tokens: 500, messages: [] })).text();
+    expect(usages.at(-1)).toMatchObject({ outputTokens: 500 });
+    expect(usages.at(-1)!.inputTokens).toBeGreaterThan(0);
+
+    upstream.answer((_call, res) => {
+      sse(res, [['message_start', { type: 'message_start', message: { usage: { input_tokens: 1000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }]]);
+      setTimeout(() => res.destroy(), 20);
+    });
+    await (await post(token, '/v1/messages', { max_tokens: 700, stream: true, messages: [] })).text().catch(() => '');
+    await until(() => usages.length === 2);
+    expect(usages.at(-1)).toMatchObject({ inputTokens: 1000, outputTokens: 700 });
+  });
+
+  it('counts a call the agent hung up on at its worst case', async () => {
+    const { token } = open({ api: 'anthropic', provider: 'anthropic', model: 'claude-sonnet-5-5' });
+    upstream.answer((_call, res) => {
+      sse(res, [['message_start', { type: 'message_start', message: { usage: { input_tokens: 300, output_tokens: 1 } } }]]);
+    });
+    const controller = new AbortController();
+    const response = await fetch(`${proxy.localUrl}/v1/messages`, {
+      method: 'POST',
+      headers: { 'x-api-key': token },
+      body: JSON.stringify({ max_tokens: 900, stream: true, messages: [] }),
+      signal: controller.signal,
+    });
+    await response.body!.getReader().read();
+    controller.abort();
+    await until(() => usages.length === 1);
+    expect(usages[0]).toMatchObject({ inputTokens: 300, outputTokens: 900 });
+  });
+
+  it('never follows a redirect, and never counts a stored response it reads back', async () => {
+    const { token } = open({ api: 'openai' });
+    upstream.answer((_call, res) => res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' }).end());
+    const redirected = await fetch(`${proxy.localUrl}/v1/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: '{}', redirect: 'manual' });
+    expect(redirected.status).toBe(302);
+    expect(upstream.seen).toHaveLength(1);
+
+    upstream.answer((_call, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: 'resp_1', usage: { input_tokens: 50, output_tokens: 5 } })));
+    expect((await fetch(`${proxy.localUrl}/v1/responses/resp_1`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(200);
+    expect(usages).toEqual([]);
+  });
 });
 
 describe('usage in responses', () => {
@@ -285,19 +494,46 @@ describe('usage in responses', () => {
     const json = new UsageReader('application/json');
     json.push(Buffer.from('{"usage":{"input_tokens":5,'));
     json.push(Buffer.from('"output_tokens":6}}'));
-    expect(json.end()).toEqual({ inputTokens: 5, outputTokens: 6, cachedInputTokens: 0 });
+    expect(json.end()).toEqual({ usage: { inputTokens: 5, outputTokens: 6, cachedInputTokens: 0 }, complete: true });
     const none = new UsageReader('application/json');
     none.push(Buffer.from('{"id":"x"}'));
-    expect(none.end()).toBeUndefined();
+    expect(none.end()).toEqual({ complete: false });
     const broken = new UsageReader('text/event-stream');
     broken.push(Buffer.from('data: {not json}\n\ndata: [DONE]\n\n'));
-    expect(broken.end()).toBeUndefined();
+    expect(broken.end()).toEqual({ complete: false });
   });
 
   it('reads events split across chunks', () => {
     const reader = new UsageReader('text/event-stream; charset=utf-8');
     const event = `data: ${JSON.stringify({ usage: { prompt_tokens: 9, completion_tokens: 4 } })}\n\n`;
     for (let i = 0; i < event.length; i += 7) reader.push(Buffer.from(event.slice(i, i + 7)));
-    expect(reader.end()).toEqual({ inputTokens: 9, outputTokens: 4, cachedInputTokens: 0 });
+    expect(reader.end()).toEqual({ usage: { inputTokens: 9, outputTokens: 4, cachedInputTokens: 0 }, complete: true });
+  });
+
+  it('finds the usage in a JSON answer of any size, and only the top-level one', () => {
+    const reader = new UsageReader('application/json');
+    // A usage key inside the content, and in a string, must not count.
+    const body = JSON.stringify({
+      id: 'msg_1',
+      content: [{ type: 'text', text: `"usage": {"input_tokens": 1} ${'x'.repeat(10 * 1024 * 1024)}`, usage: { input_tokens: 999_999 } }],
+      usage: { input_tokens: 5, output_tokens: 7, server_tool_use: { web_search_requests: 3 }, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    });
+    const bytes = Buffer.from(body);
+    for (let i = 0; i < bytes.length; i += 64 * 1024) reader.push(bytes.subarray(i, i + 64 * 1024));
+    expect(reader.end()).toEqual({ usage: { inputTokens: 5, outputTokens: 7, cachedInputTokens: 0, webSearches: 3 }, complete: true });
+    // A Responses answer keeps it under `response` when it is an event's payload.
+    const nested = new UsageReader('application/json');
+    nested.push(Buffer.from(JSON.stringify({ type: 'response.completed', response: { id: 'r', usage: { input_tokens: 11, output_tokens: 2, input_tokens_details: { cached_tokens: 4 } } } })));
+    expect(nested.end()).toEqual({ usage: { inputTokens: 11, outputTokens: 2, cachedInputTokens: 4 }, complete: true });
+  });
+
+  it('says a stream without its final counts is not complete, and splits cache writes', () => {
+    const reader = new UsageReader('text/event-stream');
+    reader.push(
+      Buffer.from(
+        `data: ${JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 40, cache_creation: { ephemeral_5m_input_tokens: 30, ephemeral_1h_input_tokens: 10 }, output_tokens: 1 } } })}\n\n`,
+      ),
+    );
+    expect(reader.end()).toEqual({ usage: { inputTokens: 140, outputTokens: 1, cachedInputTokens: 0, cacheWriteTokens: 40, cacheWrite1hTokens: 10 }, complete: false });
   });
 });

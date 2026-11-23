@@ -61,6 +61,8 @@
   /* Selected rows (file tree, lists). */
   --color-tint: var(--tint);
   --color-tint-foreground: var(--tint-foreground);
+  /* A selected row with keyboard focus: one shade from the tint. */
+  --color-tint-hover: var(--tint-hover);
   /* Agent activity only: the dot and spinner, content an agent changed, text about agents. */
   --color-agent: var(--agent);
   --color-agent-tint: var(--agent-tint);
@@ -161,6 +163,7 @@
 
   --tint: #f0ecfe;
   --tint-foreground: #4a12e0;
+  --tint-hover: #e4dcfd;
   /* Agent activity is orange: dots and spinners, the tint on changed content, and its text. */
   --agent: #ea580c;
   --agent-tint: #fff3ea;
@@ -235,6 +238,7 @@
 
   --tint: #212538;
   --tint-foreground: #a4bbff;
+  --tint-hover: #2b3150;
   --agent: #ff8a3d;
   --agent-tint: #2b2019;
   --agent-foreground: #ff8a3d;
@@ -262,5 +266,26 @@
   /* 13px body text, like a code editor (docs/design.md). */
   body {
     @apply bg-background text-sm text-foreground antialiased;
+  }
+  /*
+   * No focus rings or glows anywhere (docs/design.md): the browser never draws one. Keyboard
+   * focus makes a control one shade darker, like hover, and each control sets that look with
+   * `focus-visible:`. These catch the ones that only set a hover look, so focus never goes
+   * invisible: text links underline, and rows and items take their hover fill.
+   */
+  :focus-visible {
+    outline: none;
+  }
+  [class*="hover:underline"]:focus-visible {
+    text-decoration-line: underline;
+  }
+  [class*="hover:bg-accent"]:focus-visible {
+    background-color: var(--accent);
+  }
+  [class*="hover:bg-sidebar-accent"]:focus-visible {
+    background-color: var(--sidebar-accent);
+  }
+  [class*="hover:text-foreground"]:focus-visible {
+    color: var(--foreground);
   }
 }

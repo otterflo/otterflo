@@ -1,4 +1,5 @@
 // A small logger. Never pass it model keys, tokens or file contents.
+import { clipText } from './text.js';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 const ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
@@ -29,5 +30,5 @@ export const silentLogger: Logger = { debug() {}, info() {}, warn() {}, error() 
 /** An error's message, for logs and for people: one line, no stack. */
 export function describeError(error: unknown): string {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : JSON.stringify(error);
-  return (message ?? 'Unknown error').split('\n')[0]!.slice(0, 500);
+  return clipText((message ?? 'Unknown error').split('\n')[0]!, 500);
 }

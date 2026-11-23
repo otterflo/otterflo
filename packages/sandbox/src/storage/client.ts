@@ -62,6 +62,11 @@ export class StorageError extends Error {
   }
 }
 
+/** Worth trying again: the storage service, or the API for a token, was down or busy. */
+export function isTransientStorageError(error: unknown): boolean {
+  return error instanceof StorageError && (error.status === 0 || error.status === 429 || error.status >= 500);
+}
+
 export class StorageClient {
   readonly #baseUrl: string;
   readonly #token: () => Promise<string>;
@@ -119,6 +124,11 @@ export class StorageClient {
     return this.#json<StorageNode>('POST', '/v1/nodes', { json: { parentId, name, kind: 'folder' } });
   }
 
+  /** Renames a node in its folder, such as `Brief.md` to `brief.md`. */
+  rename(nodeId: string, name: string): Promise<StorageNode> {
+    return this.#json<StorageNode>('PATCH', `/v1/nodes/${encodeURIComponent(nodeId)}`, { json: { name } });
+  }
+
   /** Soft-deletes a node. */
   async remove(nodeId: string): Promise<void> {
     await this.#json<void>('DELETE', `/v1/nodes/${encodeURIComponent(nodeId)}`);
@@ -137,7 +147,18 @@ export class StorageClient {
     options: { accept: string; json?: unknown; body?: Uint8Array; contentType?: string },
     retried = false,
   ): Promise<Response> {
-    const headers: Record<string, string> = { authorization: `Bearer ${await this.#token()}`, accept: options.accept };
+    let token: string;
+    try {
+      token = await this.#token();
+    } catch (cause) {
+      // The worker's API client says whether trying again can help (the API was down).
+      const transient = (cause as { transient?: unknown } | null)?.transient === true;
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      const error = new StorageError(transient ? 503 : 403, 'token_unavailable', `The run could not get a storage token: ${reason}`);
+      (error as Error).cause = cause;
+      throw error;
+    }
+    const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: options.accept };
     let body: RequestInit['body'];
     if (options.json !== undefined) {
       headers['content-type'] = 'application/json';

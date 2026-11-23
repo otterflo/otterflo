@@ -14,6 +14,8 @@ export interface RunContext {
   id: string;
   /** The agent working for the person, recorded as "<agent> for <person>". */
   agent: ActingAgent;
+  /** When the run token expires, if the run hasn't ended by then. */
+  expiresAt: Date;
 }
 
 /** Who is calling: a person with a session cookie, or a person's workspace API key. */

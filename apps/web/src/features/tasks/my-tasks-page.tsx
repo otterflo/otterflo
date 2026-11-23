@@ -12,7 +12,8 @@ import { useMyTasks } from "./my-tasks-data";
 import { projectsQuery } from "./queries";
 import { AgentTile, EmptyState, PageHeader, PersonMark, useNow } from "./task-bits";
 import { applyFilter, NO_FILTER, TaskFilterMenu, type TaskFilter } from "./task-filter";
-import { NewTaskButton, ViewSwitch, type TaskView } from "./team-tasks-page";
+import type { TaskView } from "./task-paths";
+import { NewTaskButton, ViewSwitch } from "./team-tasks-page";
 import { tasksUi } from "./tasks-ui";
 import type { TaskSummary } from "./types";
 

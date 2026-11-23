@@ -58,7 +58,7 @@ import {
   type ModelProviderKind,
   type ModelRef,
 } from "./api";
-import { ProviderLogo } from "./logos";
+import { ProviderLogo } from "./provider-logo";
 import { canManageWorkspace } from "./permissions";
 import {
   EmptyBox,

@@ -2,12 +2,20 @@ import { memo, type ComponentProps } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@otterflo/ui/lib/utils";
+import { env } from "@/env";
+import { markdownComponents } from "@/lib/markdown/renderer";
+import { imageOrigins, markdownUrlTransform } from "@/lib/markdown/urls";
 import type { TextHunk } from "../diff";
 
 /*
  * Markdown preview (W04, document): 13px body at 18px, H1 20, H2 15, H3 13 semibold; tables with
  * 28px rows and a grey 12px header; bullets in grey. Blocks an agent changed sit on the agent
  * tint with an orange line at the left, as the "Risks" section on the board.
+ *
+ * Files hold text agents write, so the app's Markdown rules hold here too (lib/markdown): raw
+ * HTML is ignored, links keep the URL check, and images load only from the app and storage. An
+ * image from anywhere else is a link showing its host, so opening a file can't send data out.
+ * The editor loads this module on first use, which keeps react-markdown out of the main bundle.
  */
 
 interface HastNode {
@@ -64,7 +72,7 @@ function rehypeAgentChanges(options: { hunks: readonly TextHunk[] }) {
   };
 }
 
-const components: Components = {
+const documentParts: Components = {
   h1: ({ node: _node, className, ...props }) => (
     <h1 className={cn("text-[20px] leading-[26px] font-semibold tracking-[-0.01em]", className)} {...props} />
   ),
@@ -90,9 +98,6 @@ const components: Components = {
     >
       {children}
     </li>
-  ),
-  a: ({ node: _node, className, ...props }) => (
-    <a className={cn("text-link underline-offset-4 hover:underline", className)} target="_blank" rel="noreferrer" {...props} />
   ),
   blockquote: ({ node: _node, className, ...props }) => (
     <blockquote className={cn("border-l-2 border-border pl-3 text-muted-foreground", className)} {...props} />
@@ -121,9 +126,6 @@ const components: Components = {
   td: ({ node: _node, className, ...props }) => (
     <td className={cn("h-7 border-b border-border pr-3 text-sm", className)} {...props} />
   ),
-  img: ({ node: _node, className, alt, ...props }) => (
-    <img alt={alt ?? ""} className={cn("max-w-full rounded-md border border-border", className)} {...props} />
-  ),
   input: ({ node: _node, className, ...props }) => (
     <input className={cn("mr-1.5 translate-y-px accent-primary", className)} {...(props as ComponentProps<"input">)} />
   ),
@@ -137,6 +139,23 @@ const components: Components = {
     />
   ),
 };
+
+function pageOrigin(): string {
+  const origin = globalThis.location?.origin;
+  return origin && origin !== "null" ? origin : "http://localhost";
+}
+
+let parts: Components | null = null;
+
+/** The document's look, with lib/markdown's safe links and images. */
+function components(): Components {
+  if (!parts) {
+    const base = pageOrigin();
+    const safe = markdownComponents({ policy: { origins: imageOrigins([base, env.storageUrl]) }, base });
+    parts = { ...documentParts, a: safe.a, img: safe.img };
+  }
+  return parts;
+}
 
 /** A Markdown document. `hunks` marks what an agent changed (W05 review). */
 export const MarkdownPreview = memo(function MarkdownPreview({
@@ -153,7 +172,9 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={hunks.length ? [[rehypeAgentChanges, { hunks }]] : []}
-        components={components}
+        components={components()}
+        urlTransform={markdownUrlTransform}
+        skipHtml
       >
         {text}
       </ReactMarkdown>

@@ -1,10 +1,23 @@
 // The model proxy: how coding agents in sandboxes call models without ever holding a real key.
 //
 // Each run gets a random proxy token and a base URL (`open`). The agent sends its model calls
-// here with the token as its API key. The proxy checks the token, refuses calls once the run's
-// budget is spent, puts the run's model (or its fast model) in the call, injects the workspace's real key (or the
-// development key) and forwards the call to the provider, streaming the answer back as it comes.
-// It reads the token counts on the way through and adds them to the run's usage.
+// here with the token as its API key. The proxy checks the token and the call, puts the run's
+// model (or its fast model) in the call, injects the workspace's real key (or the development
+// key) and forwards the call to the provider, streaming the answer back as it comes. It reads
+// the token counts on the way through and adds them to the run's usage.
+//
+// The budget can't be overspent:
+// - A run has at most MAX_IN_FLIGHT model calls going at once; more wait for a place.
+// - Before a call goes out it reserves its worst case: its max_tokens (or
+//   DEFAULT_MAX_OUTPUT_TOKENS when it names none) at the model's highest output price, plus its
+//   input, estimated from its size. A call goes only while what the run spent plus what its calls
+//   in flight reserved stays within the budget. When it doesn't, the call waits for the calls in
+//   flight; with none left, it is refused and the run stops at its limit.
+// - A successful call of a priced model whose final counts the proxy could not read (an answer it
+//   can't parse, a stream cut short, an agent that hung up) counts at its worst case.
+//
+// The provider can't reach the internet for the sandbox: only the call fields, tools and content
+// the proxy knows go through (calls.ts), and only the headers it needs.
 //
 // It speaks the Anthropic Messages API and the OpenAI-style APIs (Chat Completions, Responses),
 // which covers Anthropic, OpenAI, Mistral and any OpenAI-compatible endpoint. Tokens live in this
@@ -19,12 +32,16 @@ import type { Logger } from '../log.js';
 import { describeError } from '../log.js';
 import type { StepUsage } from '../models/cost.js';
 import { isPrivateAddress } from '../models/endpoints.js';
-import { UsageReader } from './usage.js';
+import { CACHE_WRITE_1H, highestRates, WEB_SEARCH_DOLLARS } from '../models/prices.js';
+import { type Allowance, anthropicBetas, anthropicVersion, CallRefused, checkCall, type Shape } from './calls.js';
+import { type Reading, UsageReader } from './usage.js';
 
 /** Where a run's model calls go. */
 export interface ProxyRoute {
   /** The API the agent speaks: Anthropic Messages, or OpenAI-style (Chat Completions, Responses). */
   api: 'anthropic' | 'openai';
+  /** The run's model provider, for prices: `anthropic`, `openai`, `mistral` or `openai-compatible`. */
+  provider: string;
   /** The provider's base URL: the API root for Anthropic (no /v1), the base with /v1 for OpenAI-style APIs. */
   baseUrl: string;
   /** The real key. It never leaves this process. Null for endpoints that take none. */
@@ -38,6 +55,15 @@ export interface ProxyRoute {
   fastModel?: string;
 }
 
+/** The run's spending, for reserving each call's worst case before it goes out. */
+export interface ProxyBudget {
+  /** What the run spent so far, in cents; null once a call's model had no price. */
+  spentCents(): number | null;
+  maxCents: number;
+  /** Ends the run at its spending limit: its next call could pass it, with nothing else in flight. */
+  stop(): void;
+}
+
 export interface ProxyRun {
   runId: string;
   route: ProxyRoute;
@@ -45,6 +71,10 @@ export interface ProxyRun {
   onUsage(usage: StepUsage, model: string): void;
   /** Why calls are refused now, such as a spent budget; null while they may go through. */
   refusal(): string | null;
+  /** Without it, calls reserve nothing (the built-in agent's calls, which the worker counts itself). */
+  budget?: ProxyBudget;
+  /** The run may use the web (its webfetch rule is Allowed and the server allows the internet): the provider's web tools go through. */
+  web?: boolean;
 }
 
 export interface ModelProxyOptions {
@@ -58,25 +88,41 @@ export interface ModelProxyOptions {
   log: Logger;
 }
 
+/** Model calls one run may have going at once. More wait for a place. */
+export const MAX_IN_FLIGHT = 4;
+/** The output a call that names no limit is reserved for. */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 128_000;
+/** A call's input tokens are reserved as its size in bytes divided by this. */
+export const BYTES_PER_INPUT_TOKEN = 4;
+
+interface Route {
+  method: string;
+  path: RegExp;
+  /** The call's API, for calls with a body the proxy checks. */
+  shape?: Shape;
+  /** A call to the model, which costs tokens: it reserves its worst case and is counted. */
+  modelCall: boolean;
+}
+
 /** Calls the proxy forwards, by API: method and path after the base URL. Everything else is refused. */
-const ROUTES: Record<ProxyRoute['api'], Array<{ method: string; path: RegExp; body: boolean }>> = {
+const ROUTES: Record<ProxyRoute['api'], Route[]> = {
   anthropic: [
-    { method: 'POST', path: /^\/messages$/, body: true },
-    { method: 'POST', path: /^\/messages\/count_tokens$/, body: true },
-    { method: 'GET', path: /^\/models(\/[A-Za-z0-9._:-]+)?$/, body: false },
+    { method: 'POST', path: /^\/messages$/, shape: 'messages', modelCall: true },
+    { method: 'POST', path: /^\/messages\/count_tokens$/, shape: 'messages', modelCall: false },
+    { method: 'GET', path: /^\/models(\/[A-Za-z0-9._:-]+)?$/, modelCall: false },
   ],
   openai: [
-    { method: 'POST', path: /^\/chat\/completions$/, body: true },
-    { method: 'POST', path: /^\/responses$/, body: true },
-    { method: 'POST', path: /^\/responses\/compact$/, body: true },
-    { method: 'GET', path: /^\/responses\/[A-Za-z0-9_-]+$/, body: false },
-    { method: 'POST', path: /^\/responses\/[A-Za-z0-9_-]+\/cancel$/, body: false },
-    { method: 'GET', path: /^\/models(\/[A-Za-z0-9._:/-]+)?$/, body: false },
+    { method: 'POST', path: /^\/chat\/completions$/, shape: 'chat', modelCall: true },
+    { method: 'POST', path: /^\/responses$/, shape: 'responses', modelCall: true },
+    { method: 'POST', path: /^\/responses\/compact$/, shape: 'responses', modelCall: true },
+    { method: 'GET', path: /^\/responses\/[A-Za-z0-9_-]+$/, modelCall: false },
+    { method: 'POST', path: /^\/responses\/[A-Za-z0-9_-]+\/cancel$/, modelCall: false },
+    { method: 'GET', path: /^\/models(\/[A-Za-z0-9._:/-]+)?$/, modelCall: false },
   ],
 };
 
-/** Request headers passed on to the provider. The agent's own key and cookies never are. */
-const FORWARDED_REQUEST_HEADERS = ['content-type', 'accept', 'anthropic-version', 'anthropic-beta', 'openai-beta', 'user-agent'];
+/** Request headers passed on to the provider as they are. The agent's own key and cookies never are. */
+const FORWARDED_REQUEST_HEADERS = ['content-type', 'accept', 'user-agent'];
 /** Response headers not passed back: hop-by-hop ones, and cookies. */
 const DROPPED_RESPONSE_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'set-cookie', 'upgrade']);
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
@@ -92,6 +138,36 @@ class ProxyError extends Error {
   ) {
     super(message);
   }
+}
+
+/** A run's token, and its calls in flight. */
+interface Entry {
+  run: ProxyRun;
+  calls: number;
+  reservedCents: number;
+  /** Calls waiting for a place or for room in the budget. */
+  waiters: Set<() => void>;
+  closed: boolean;
+}
+
+/** A model call as it goes out. */
+interface Outgoing {
+  body: Buffer | undefined;
+  model: string;
+  maxOutputTokens: number | null;
+  webInputTokens: number;
+  webSearches: number;
+}
+
+/** A model call in flight: its place among the run's calls, and what it reserved. */
+interface Ticket {
+  reservedCents: number;
+  /** Its worst case, and whether that has a price. */
+  worst: StepUsage;
+  priced: boolean;
+  /** It went to the provider, so it may have cost something. */
+  sent: boolean;
+  done: boolean;
 }
 
 /**
@@ -129,8 +205,46 @@ async function readBody(req: http.IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+const money = (cents: number) => `$${(Math.max(0, cents) / 100).toFixed(2)}`;
+
+/**
+ * A call's worst case: its estimated input (and what web tools may add to it), all the output it
+ * may write, and every web search it may run, at the model's highest rates. Input is reserved as
+ * if it were all written to Anthropic's prompt cache for an hour, its dearest price. Null cents:
+ * the model has no price, so nothing is reserved.
+ */
+export function worstCase(route: ProxyRoute, call: Pick<Outgoing, 'body' | 'model' | 'maxOutputTokens' | 'webInputTokens' | 'webSearches'>): { usage: StepUsage; cents: number | null } {
+  const input = Math.ceil((call.body?.length ?? 0) / BYTES_PER_INPUT_TOKEN) + call.webInputTokens;
+  const output = call.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  const usage: StepUsage = { inputTokens: input, outputTokens: output, ...(call.webSearches > 0 ? { webSearches: call.webSearches } : {}) };
+  const rates = highestRates(route.provider, call.model);
+  const searchPrice = call.webSearches > 0 ? WEB_SEARCH_DOLLARS[route.provider] : 0;
+  if (!rates || searchPrice === undefined) return { usage, cents: null };
+  const write = route.api === 'anthropic' ? CACHE_WRITE_1H : 1;
+  const cents = ((input * rates.input * write + output * rates.output) / 1_000_000 + call.webSearches * searchPrice) * 100;
+  return { usage, cents };
+}
+
+/**
+ * What a finished model call counts as. A successful call of a priced model without its final
+ * counts counts at its worst case, with the input it reported, if any. A provider error counts
+ * what it reported, usually nothing.
+ */
+export function charge(status: number, reading: Reading, ticket: Pick<Ticket, 'worst' | 'priced'>): StepUsage | undefined {
+  const ok = status >= 200 && status < 300;
+  if (reading.complete || !ok || !ticket.priced) return reading.usage;
+  const seen = reading.usage ?? {};
+  const input = seen.inputTokens && seen.inputTokens > 0 ? seen.inputTokens : (ticket.worst.inputTokens ?? 0);
+  return {
+    ...seen,
+    inputTokens: input,
+    outputTokens: Math.max(ticket.worst.outputTokens ?? 0, seen.outputTokens ?? 0),
+    ...(ticket.worst.webSearches || seen.webSearches ? { webSearches: Math.max(ticket.worst.webSearches ?? 0, seen.webSearches ?? 0) } : {}),
+  };
+}
+
 export class ModelProxy {
-  private readonly runs = new Map<string, ProxyRun>();
+  private readonly runs = new Map<string, Entry>();
   private readonly server: http.Server;
   private readonly options: ModelProxyOptions;
 
@@ -158,12 +272,13 @@ export class ModelProxy {
   }
 
   async stop(): Promise<void> {
+    for (const entry of this.runs.values()) this.end(entry);
     this.runs.clear();
     this.server.closeAllConnections();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
-  /** Where the proxy listens, for tests. */
+  /** Where the proxy listens, for tests and the worker's own calls. */
   get localUrl(): string {
     const address = this.server.address() as AddressInfo;
     return `http://127.0.0.1:${address.port}`;
@@ -174,22 +289,30 @@ export class ModelProxy {
    * API key, and the base URL to send calls to: the root for Anthropic (the agent adds /v1),
    * and the root with /v1 for OpenAI-style APIs.
    */
-  open(run: ProxyRun): { token: string; baseUrl: string } {
+  open(run: ProxyRun, base: string = this.options.publicUrl ?? this.localUrl): { token: string; baseUrl: string } {
     const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
-    this.runs.set(token, run);
-    const base = (this.options.publicUrl ?? this.localUrl).replace(/\/+$/, '');
-    return { token, baseUrl: run.route.api === 'anthropic' ? base : `${base}/v1` };
+    this.runs.set(token, { run, calls: 0, reservedCents: 0, waiters: new Set(), closed: false });
+    const root = base.replace(/\/+$/, '');
+    return { token, baseUrl: run.route.api === 'anthropic' ? root : `${root}/v1` };
   }
 
   /** Ends a run's token. Calls with it are refused from now on. */
   close(token: string): void {
+    const entry = this.runs.get(token);
+    if (entry) this.end(entry);
     this.runs.delete(token);
+  }
+
+  private end(entry: Entry): void {
+    entry.closed = true;
+    for (const wake of [...entry.waiters]) wake();
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const token = tokenOf(req);
-    const run = token ? this.runs.get(token) : undefined;
-    if (!run) throw new ProxyError(401, 'authentication_error', 'This model token is not valid, or its run has ended.');
+    const entry = token ? this.runs.get(token) : undefined;
+    if (!entry) throw new ProxyError(401, 'authentication_error', 'This model token is not valid, or its run has ended.');
+    const { run } = entry;
 
     const url = new URL(req.url ?? '/', 'http://proxy');
     // Agents add /v1 or not depending on their convention; both reach the same call.
@@ -201,49 +324,119 @@ export class ModelProxy {
     const refusal = run.refusal();
     if (refusal) throw new ProxyError(403, 'permission_error', refusal);
 
-    let body: Buffer | undefined;
-    let model = run.route.model;
-    if (route.body) ({ body, model } = this.rewrite(await readBody(req), run.route, path));
+    const allowance: Allowance = { web: run.web === true, pricedSearch: WEB_SEARCH_DOLLARS[run.route.provider] !== undefined };
+    let call: Outgoing = { body: undefined, model: run.route.model, maxOutputTokens: null, webInputTokens: 0, webSearches: 0 };
+    if (route.shape) call = this.rewrite(await readBody(req), run.route, path, route.shape, allowance);
 
     const target = new URL(`${run.route.baseUrl.replace(/\/+$/, '')}${run.route.api === 'anthropic' ? '/v1' : ''}${path}${url.search}`);
-    await this.forward(req, res, run, target, body, model);
+    const host = target.hostname.replace(/^\[|\]$/g, '');
+    if (!this.options.allowPrivateEndpoints && isIP(host) && isPrivateAddress(host)) {
+      throw new ProxyError(403, 'permission_error', `${host} is on a private network. This server doesn't allow model endpoints on private networks.`);
+    }
+    // Model calls wait for a place and room in the budget; others go straight through.
+    const ticket = route.modelCall ? await this.admit(entry, worstCase(run.route, call), res) : null;
+    await this.forward(req, res, entry, target, call, ticket, allowance);
   }
 
   /**
-   * The run's model in every call, or its fast model for a call that asks for that; OpenAI-style
-   * streams also report their usage at the end.
+   * Checks the call (calls.ts), then puts the run's model in it, or its fast model for a call
+   * that asks for it; OpenAI-style streams also report their usage at the end.
    */
-  private rewrite(raw: Buffer, route: ProxyRoute, path: string): { body: Buffer; model: string } {
-    if (raw.length === 0) return { body: raw, model: route.model };
-    let call: Record<string, unknown>;
+  private rewrite(raw: Buffer, route: ProxyRoute, path: string, shape: Shape, allowance: Allowance): Outgoing {
+    if (raw.length === 0) return { body: raw, model: route.model, maxOutputTokens: null, webInputTokens: 0, webSearches: 0 };
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(raw.toString('utf8')) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
-      call = parsed as Record<string, unknown>;
+      parsed = JSON.parse(raw.toString('utf8')) as unknown;
     } catch {
-      throw new ProxyError(400, 'invalid_request_error', 'A model call must send a JSON object.');
+      parsed = null;
     }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ProxyError(400, 'invalid_request_error', 'A model call must send a JSON object.');
+    let checked;
+    try {
+      checked = checkCall(shape, parsed as Record<string, unknown>, allowance);
+    } catch (error) {
+      if (error instanceof CallRefused) throw new ProxyError(400, 'invalid_request_error', error.message);
+      throw error;
+    }
+    const { call } = checked;
     const model = route.fastModel && call.model === route.fastModel ? route.fastModel : route.model;
     call.model = model;
     if (route.api === 'openai' && path === '/chat/completions' && call.stream === true) {
       const options = call.stream_options && typeof call.stream_options === 'object' ? (call.stream_options as Record<string, unknown>) : {};
       call.stream_options = { ...options, include_usage: true };
     }
-    return { body: Buffer.from(JSON.stringify(call)), model };
+    return { body: Buffer.from(JSON.stringify(call)), model, maxOutputTokens: checked.maxOutputTokens, webInputTokens: checked.webInputTokens, webSearches: checked.webSearches };
+  }
+
+  /** Waits for a place among the run's calls and for room in its budget, then reserves. */
+  private async admit(entry: Entry, worst: { usage: StepUsage; cents: number | null }, res: http.ServerResponse): Promise<Ticket> {
+    for (;;) {
+      if (entry.closed) throw new ProxyError(401, 'authentication_error', 'This model token is not valid, or its run has ended.');
+      const refusal = entry.run.refusal();
+      if (refusal) throw new ProxyError(403, 'permission_error', refusal);
+      if (entry.calls < MAX_IN_FLIGHT) {
+        const budget = entry.run.budget;
+        const spent = budget?.spentCents() ?? null;
+        const ticket = (reservedCents: number): Ticket => {
+          entry.calls++;
+          entry.reservedCents += reservedCents;
+          return { reservedCents, worst: worst.usage, priced: worst.cents !== null, sent: false, done: false };
+        };
+        if (!budget || spent === null || worst.cents === null) return ticket(0);
+        if (spent + entry.reservedCents + worst.cents <= budget.maxCents) return ticket(worst.cents);
+        if (entry.calls === 0) {
+          budget.stop();
+          throw new ProxyError(
+            403,
+            'permission_error',
+            `This model call could cost up to ${money(worst.cents)}, more than the ${money(budget.maxCents - spent)} left of the run's spending limit of ${money(budget.maxCents)}, so Otterflo stopped the run.`,
+          );
+        }
+        // The calls in flight may settle for less than they reserved.
+      }
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          entry.waiters.delete(wake);
+          res.off('close', hungUp);
+          resolve();
+        };
+        const hungUp = () => {
+          entry.waiters.delete(wake);
+          reject(new ProxyError(499, 'api_error', 'The agent hung up.'));
+        };
+        entry.waiters.add(wake);
+        res.once('close', hungUp);
+      });
+    }
+  }
+
+  /** Counts a call once (before its reservation goes), then gives its place and reservation back. */
+  private settle(entry: Entry, ticket: Ticket | null, usage: StepUsage | undefined, model: string): void {
+    if (ticket?.done) return;
+    if (ticket) ticket.done = true;
+    if (usage) {
+      try {
+        entry.run.onUsage(usage, model);
+      } catch (error) {
+        this.options.log.warn(`Run ${entry.run.runId}: could not count a model call: ${describeError(error)}`);
+      }
+    }
+    if (!ticket) return;
+    entry.calls = Math.max(0, entry.calls - 1);
+    entry.reservedCents = entry.calls === 0 ? 0 : Math.max(0, entry.reservedCents - ticket.reservedCents);
+    for (const wake of [...entry.waiters]) wake();
   }
 
   private forward(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    run: ProxyRun,
+    entry: Entry,
     target: URL,
-    body: Buffer | undefined,
-    model: string,
+    call: Outgoing,
+    ticket: Ticket | null,
+    allowance: Allowance,
   ): Promise<void> {
-    const host = target.hostname.replace(/^\[|\]$/g, '');
-    if (!this.options.allowPrivateEndpoints && isIP(host) && isPrivateAddress(host)) {
-      throw new ProxyError(403, 'permission_error', `${host} is on a private network. This server doesn't allow model endpoints on private networks.`);
-    }
+    const { run } = entry;
     // Plain answers, so the token counts can be read on the way through.
     const headers: Record<string, string> = { 'accept-encoding': 'identity' };
     for (const name of FORWARDED_REQUEST_HEADERS) {
@@ -251,33 +444,40 @@ export class ModelProxy {
       if (typeof value === 'string') headers[name] = value;
     }
     if (run.route.api === 'anthropic') {
-      headers['anthropic-version'] ??= '2023-06-01';
+      const version = req.headers['anthropic-version'];
+      headers['anthropic-version'] = anthropicVersion(typeof version === 'string' ? version : undefined);
+      const asked = [req.headers['anthropic-beta']].flat().filter((value): value is string => typeof value === 'string').join(',');
+      const betas = asked ? anthropicBetas(asked, allowance) : null;
+      if (betas) headers['anthropic-beta'] = betas;
       if (run.route.apiKey) headers['x-api-key'] = run.route.apiKey;
     } else if (run.route.apiKey) {
       headers.authorization = `Bearer ${run.route.apiKey}`;
     }
-    if (body) headers['content-length'] = String(body.length);
+    if (call.body) headers['content-length'] = String(call.body.length);
 
     const client = target.protocol === 'https:' ? https : http;
     return new Promise((resolve) => {
-      const reader = { usage: null as UsageReader | null, reported: false };
-      const report = () => {
-        if (reader.reported || !reader.usage) return;
-        reader.reported = true;
-        const usage = reader.usage.end();
-        if (!usage) return;
-        try {
-          run.onUsage(usage, model);
-        } catch (error) {
-          this.options.log.warn(`Run ${run.runId}: could not count a model call: ${describeError(error)}`);
+      const reader = { usage: null as UsageReader | null, status: 0 };
+      // Counts the call once: at its end, when it breaks off, or when the agent hangs up.
+      const finish = () => {
+        // Only model calls count: a stored response or the model list costs nothing.
+        if (!ticket || ticket.done) return;
+        const reading: Reading = reader.usage?.end() ?? { complete: false };
+        reader.usage = null;
+        // Before any answer, a call that reached the provider counts at its worst case.
+        const usage = reader.status ? charge(reader.status, reading, ticket) : ticket.sent && ticket.priced ? ticket.worst : undefined;
+        if (reader.status >= 200 && reader.status < 300 && !reading.complete && ticket.priced) {
+          this.options.log.warn(`Run ${run.runId}: a model call ended without its usage, so it counts at its worst case`);
         }
+        this.settle(entry, ticket, usage, call.model);
       };
       const upstream = client.request(
         target,
         {
           method: req.method,
           headers,
-          // Checked when connecting, so a name can't point somewhere else after the check.
+          // Checked when connecting, so a name can't point somewhere else after the check. No
+          // redirect is ever followed: Node's http client doesn't.
           ...(this.options.allowPrivateEndpoints ? {} : { lookup: publicOnlyLookup }),
         },
         (answer) => {
@@ -285,27 +485,36 @@ export class ModelProxy {
           for (const [name, value] of Object.entries(answer.headers)) {
             if (value !== undefined && !DROPPED_RESPONSE_HEADERS.has(name)) out[name] = value;
           }
-          res.writeHead(answer.statusCode ?? 502, out);
+          reader.status = answer.statusCode ?? 502;
+          res.writeHead(reader.status, out);
           reader.usage = new UsageReader(answer.headers['content-type']);
           answer.on('data', (chunk: Buffer) => {
             reader.usage?.push(chunk);
             res.write(chunk);
           });
           answer.on('end', () => {
-            report();
+            finish();
             res.end();
             resolve();
           });
           answer.on('error', () => {
-            report();
+            finish();
             res.destroy();
             resolve();
           });
         },
       );
       upstream.setTimeout(IDLE_MS, () => upstream.destroy(new Error('The model sent nothing for 10 minutes.')));
+      // Once connected, the call may reach the provider and cost something. A refused connection costs nothing.
+      upstream.on('socket', (socket) => {
+        const sent = () => {
+          if (ticket) ticket.sent = true;
+        };
+        if (socket.connecting) socket.once('connect', sent);
+        else sent();
+      });
       upstream.on('error', (error) => {
-        report();
+        finish();
         const blocked = (error as NodeJS.ErrnoException).code === 'EPRIVATE';
         sendError(
           res,
@@ -315,15 +524,15 @@ export class ModelProxy {
         );
         resolve();
       });
-      // The agent hung up (stopped, or out of budget): stop the call too. Tokens used so far still count.
+      // The agent hung up (stopped, or out of budget): stop the call too. It counts as it stands.
       res.on('close', () => {
         if (!res.writableFinished) {
-          report();
+          finish();
           upstream.destroy();
           resolve();
         }
       });
-      upstream.end(body);
+      upstream.end(call.body);
     });
   }
 }
@@ -331,7 +540,7 @@ export class ModelProxy {
 type LookupCallback = (error: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
 /** A DNS lookup that refuses names with any address on a private network (ALLOW_PRIVATE_MODEL_ENDPOINTS=false). */
-function publicOnlyLookup(hostname: string, options: { all?: boolean; family?: number | string }, callback: LookupCallback): void {
+export function publicOnlyLookup(hostname: string, options: { all?: boolean; family?: number | string }, callback: LookupCallback): void {
   dnsLookup(hostname, { ...options, all: true } as never, (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => {
     if (error) return callback(error, []);
     const found = addresses.find((address) => isPrivateAddress(address.address));

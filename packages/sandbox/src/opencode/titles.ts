@@ -1,9 +1,12 @@
 // Short, plain titles for steps and approval cards, such as "Read Q4 roadmap.md" or
 // "Run npm test", and the input shown on an approval card with secrets removed.
+import { clipBytes, clipText, safeText } from '../text.js';
 import type { ToolRef } from './permissions.js';
 
 const MAX_TITLE = 80;
-const MAX_STRING = 2_000;
+/** The most of a tool's input an approval card keeps, as JSON. The API's MCP cards keep as much. */
+export const MAX_CARD_INPUT_BYTES = 64 * 1024;
+const MAX_DEPTH = 12;
 const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|authorization|cookie|credential|private[-_]?key)/i;
 
 type Input = Record<string, unknown>;
@@ -87,7 +90,7 @@ export function approvalDetails(ref: ToolRef, input: unknown): string {
       case 'grep':
         return "It reads the sandbox's copy of the project's files.";
       case 'webfetch':
-        return `It downloads ${text(value.url) ?? 'a page'} from the internet.`;
+        return `It downloads ${clipText(text(value.url) ?? 'a page', 200)} from the internet.`;
       case 'websearch':
         return 'It sends the search to a web search service.';
       case 'skill':
@@ -128,21 +131,65 @@ export function failureSummary(error: unknown): string {
   return message ? clip(firstLine(message), 200) : 'Failed';
 }
 
-/** A copy of a tool's input for an approval card: secrets hidden and long text cut. */
-export function safeInput(input: unknown, depth = 0): unknown {
-  if (depth > 6) return '…';
-  if (typeof input === 'string') {
-    return input.length > MAX_STRING ? `${input.slice(0, MAX_STRING)}… (${input.length - MAX_STRING} more characters)` : input;
+/**
+ * A copy of a tool's input for an approval card: secrets hidden, text safe to store, and at most
+ * `maxBytes` of JSON. When anything was cut, the copy says so with `inputTruncated: true`, so the
+ * card can refuse Allow for an input the person can't see in full. Input that isn't an object
+ * comes back as `{ value }`.
+ */
+export function safeInput(input: unknown, maxBytes = MAX_CARD_INPUT_BYTES): Record<string, unknown> {
+  const budget = { left: maxBytes, cut: false };
+  const cleaned = cutInput(input ?? {}, 0, budget);
+  const out = cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned) ? (cleaned as Record<string, unknown>) : { value: cleaned };
+  return budget.cut ? { ...out, inputTruncated: true } : out;
+}
+
+/** One value of an input, within what is left of the budget (bytes of JSON, roughly). */
+function cutInput(value: unknown, depth: number, budget: { left: number; cut: boolean }): unknown {
+  if (typeof value === 'string') {
+    const text = safeText(value);
+    const size = Buffer.byteLength(text) + 2;
+    if (size <= budget.left) {
+      budget.left -= size;
+      return text;
+    }
+    budget.cut = true;
+    const room = budget.left - 5;
+    budget.left = 0;
+    return room > 0 ? `${clipBytes(text, room)}…` : '…';
   }
-  if (Array.isArray(input)) return input.slice(0, 100).map((item) => safeInput(item, depth + 1));
-  if (input && typeof input === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(input)) {
-      out[key] = SECRET_KEY.test(key) ? '[hidden]' : safeInput(value, depth + 1);
+  if (value === null || typeof value !== 'object') {
+    budget.left -= String(JSON.stringify(value) ?? '').length + 1;
+    return value;
+  }
+  if (depth >= MAX_DEPTH) {
+    budget.cut = true;
+    budget.left -= 5;
+    return '…';
+  }
+  budget.left -= 2;
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (const item of value) {
+      if (budget.left <= 0) {
+        budget.cut = true;
+        break;
+      }
+      out.push(cutInput(item, depth + 1, budget));
     }
     return out;
   }
-  return input;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (budget.left <= 0) {
+      budget.cut = true;
+      break;
+    }
+    const name = safeText(key);
+    budget.left -= Buffer.byteLength(name) + 4;
+    out[name] = SECRET_KEY.test(key) ? '[hidden]' : cutInput(item, depth + 1, budget);
+  }
+  return out;
 }
 
 function asInput(input: unknown): Input {
@@ -201,6 +248,5 @@ function sentence(name: string): string {
 }
 
 function clip(value: string, max = MAX_TITLE): string {
-  const single = value.replace(/\s+/g, ' ').trim();
-  return single.length > max ? `${single.slice(0, max - 1)}…` : single;
+  return clipText(value.replace(/\s+/g, ' ').trim(), max);
 }

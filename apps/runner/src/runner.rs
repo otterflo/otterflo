@@ -1,0 +1,787 @@
+//! The runner in server mode: it takes coding agents' runs from `otterflo:runs` with its own
+//! consumer group, follows `otterflo:run-control` (stops, approval answers, the MCP server's
+//! holds), writes events to `otterflo:run-events`, and tells the API which agents it can run.
+//! Ported from the worker's `worker.ts`. The built-in agent's runs stay with the worker.
+
+use crate::acp::AcpHarness;
+use crate::agents;
+use crate::api::{Api, ApiClient, ApiError, ExpiredApproval};
+use crate::coding::{Coding, Networks, OFFERED, parse_images, report_changes};
+use crate::config::Config;
+use crate::docker::{BollardEngine, DockerProvider, ProviderOptions, RunNetworks, docker_address};
+use crate::events::{EventWriter, RedisEventWriter};
+use crate::harness::Harness;
+use crate::protocol::{
+    AGENTS_AVAILABLE_KEY, Control, RUN_CONTROL_STREAM, RUNNER_CONTROL_CHANNEL, RUNNER_GROUP,
+    RUNS_STREAM, SANDBOX_REPORT, parse_control_entry, parse_run_entry,
+};
+use crate::proxy::{ModelProxy, ProxyOptions};
+use crate::records::{
+    RedisStore, RunRecord, RunStore, Sandboxes, end_own_runs, end_stale_runs, wait_while_stopping,
+};
+use crate::segment::{Answer, Approvals, Segment, StopReason};
+use async_trait::async_trait;
+use futures::StreamExt;
+use redis::aio::{ConnectionManager, MultiplexedConnection};
+use redis::streams::{StreamAutoClaimReply, StreamId, StreamReadReply};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+const BLOCK_MS: usize = 2_000;
+const HEARTBEAT: Duration = Duration::from_secs(15);
+const SWEEP: Duration = Duration::from_secs(30);
+const REPORT: Duration = Duration::from_secs(30);
+const IMAGES: Duration = Duration::from_secs(60);
+/// A report lasts this long; the runner renews it twice as often.
+const AVAILABILITY_TTL_MS: i64 = 90_000;
+/// Entries a dead consumer read but never acknowledged are taken over after this long.
+const CLAIM_IDLE_MS: usize = 60_000;
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(15);
+/// How long a new process waits for the last one with its name to finish stopping.
+const STOPPING_WAIT: Duration = Duration::from_secs(30);
+
+/// Approvals a run waits for in this process, answered by `resume` messages.
+pub struct RunnerApprovals {
+    waiters: Mutex<HashMap<String, oneshot::Sender<Answer>>>,
+    api: Arc<dyn Api>,
+}
+
+impl RunnerApprovals {
+    /// Passes an answer to the run waiting for it here. False: no run here waits for it.
+    fn answer(&self, approval_id: &str, answer: Answer) -> bool {
+        match self.waiters.lock().unwrap().remove(approval_id) {
+            Some(waiter) => waiter.send(answer).is_ok(),
+            None => false,
+        }
+    }
+}
+
+#[async_trait]
+impl Approvals for RunnerApprovals {
+    async fn wait(&self, approval_id: &str, cancel: CancellationToken) -> Option<Answer> {
+        let (waiter, answered) = oneshot::channel();
+        self.waiters
+            .lock()
+            .unwrap()
+            .insert(approval_id.to_string(), waiter);
+        let answer = tokio::select! {
+            answer = answered => answer.ok(),
+            _ = cancel.cancelled() => None,
+        };
+        self.waiters.lock().unwrap().remove(approval_id);
+        answer
+    }
+
+    async fn expire(&self, run_id: &str, approval_id: &str) -> Result<ExpiredApproval, ApiError> {
+        self.api.expire_approval(run_id, approval_id).await
+    }
+}
+
+pub struct Runner {
+    config: Config,
+    coding: Arc<Coding>,
+    api: Arc<dyn Api>,
+    store: Arc<dyn RunStore>,
+    writer: Arc<dyn EventWriter>,
+    redis: ConnectionManager,
+    client: redis::Client,
+    provider: Option<Arc<DockerProvider>>,
+    images: HashMap<String, String>,
+    docker_up: AtomicBool,
+    active: Mutex<HashMap<String, Arc<Segment>>>,
+    approvals: Arc<RunnerApprovals>,
+    shutdown: CancellationToken,
+    tasks: TaskTracker,
+    loops: TaskTracker,
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn fields(entry: &StreamId) -> Vec<(String, String)> {
+    entry
+        .map
+        .iter()
+        .filter_map(|(key, value)| {
+            redis::from_redis_value_ref::<String>(value)
+                .ok()
+                .map(|value| (key.clone(), value))
+        })
+        .collect()
+}
+
+fn default_images() -> HashMap<String, String> {
+    HashMap::from([
+        ("opencode".to_string(), agents::opencode().image),
+        ("claude-code".to_string(), agents::claude_code().image),
+    ])
+}
+
+impl Runner {
+    /// Connects to Redis, the API and Docker, and starts the model proxy.
+    pub async fn connect(config: Config) -> anyhow::Result<Arc<Runner>> {
+        let client = redis::Client::open(config.redis_url.as_str())?;
+        let manager = redis::aio::ConnectionManagerConfig::new()
+            .set_response_timeout(Some(Duration::from_secs(10)));
+        let redis = client.get_connection_manager_with_config(manager).await?;
+        let api: Arc<dyn Api> = Arc::new(ApiClient::new(&config.api_url, &config.service_token)?);
+        let writer: Arc<dyn EventWriter> = Arc::new(RedisEventWriter::new(redis.clone()));
+        let store: Arc<dyn RunStore> = Arc::new(RedisStore::new(redis.clone()));
+
+        let address = docker_address(config.docker_host.as_deref());
+        let provider = match BollardEngine::connect(&address) {
+            Ok(engine) => {
+                let run_networks = config.per_run.then(|| RunNetworks {
+                    attach: vec![
+                        (
+                            config.mcp_gateway.clone().unwrap_or_default(),
+                            config
+                                .mcp_url
+                                .as_deref()
+                                .and_then(Config::host_of)
+                                .unwrap_or_default(),
+                        ),
+                        (
+                            config.runner_container.clone(),
+                            Config::host_of(&config.proxy_url).unwrap_or_default(),
+                        ),
+                    ],
+                    subnets: config.subnets.clone(),
+                });
+                let options = ProviderOptions {
+                    egress_network: config.egress_network.clone(),
+                    run_networks,
+                    extra_hosts: config.extra_hosts.clone(),
+                    ..Default::default()
+                };
+                Some(Arc::new(DockerProvider::new(Arc::new(engine), options)))
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "Coding agents: can't use Docker at {address} ({error}). They stay off."
+                );
+                None
+            }
+        };
+
+        let proxy = Arc::new(
+            ModelProxy::start(ProxyOptions {
+                host: config.proxy_host.clone(),
+                port: config.proxy_port,
+                public_url: Some(config.proxy_url.clone()),
+                allow_private: config.allow_private,
+            })
+            .await?,
+        );
+        let coding = Arc::new(Coding {
+            api: api.clone(),
+            writer: writer.clone(),
+            proxy,
+            harnesses: Mutex::new(HashMap::new()),
+            keys: config.keys.clone(),
+            anthropic_url: config.anthropic_url.clone(),
+            mcp_url: config.mcp_url.clone(),
+            storage_url: None,
+            networks: if config.per_run {
+                Networks::PerRun {
+                    egress: config.egress,
+                }
+            } else {
+                Networks::EgressOnly
+            },
+            allow_private: config.allow_private,
+            consumer: config.consumer.clone(),
+        });
+        let images = parse_images(config.images.as_deref(), &default_images());
+        let approvals = Arc::new(RunnerApprovals {
+            waiters: Mutex::new(HashMap::new()),
+            api: api.clone(),
+        });
+        Ok(Arc::new(Runner {
+            config,
+            coding,
+            api,
+            store,
+            writer,
+            redis,
+            client,
+            provider,
+            images,
+            docker_up: AtomicBool::new(false),
+            active: Mutex::new(HashMap::new()),
+            approvals,
+            shutdown: CancellationToken::new(),
+            tasks: TaskTracker::new(),
+            loops: TaskTracker::new(),
+        }))
+    }
+
+    fn sandboxes(&self) -> Option<&dyn Sandboxes> {
+        self.provider.as_deref().map(|p| p as &dyn Sandboxes)
+    }
+
+    /// Ends the runs it had when it last stopped, then reads the streams.
+    pub async fn start(self: &Arc<Self>) -> anyhow::Result<()> {
+        self.ensure_group(RUNS_STREAM, "0").await?;
+        // Control messages matter only for runs a runner has seen, so a new group starts at the end.
+        self.ensure_group(RUN_CONTROL_STREAM, "$").await?;
+        self.store
+            .heartbeat(&self.config.consumer, now_ms())
+            .await?;
+        self.refresh().await;
+        self.report().await;
+        // After a quick restart the last process may still be ending its runs: let it finish.
+        if wait_while_stopping(self.store.as_ref(), &self.config.consumer, STOPPING_WAIT).await {
+            tracing::warn!(
+                "The last runner named {} did not finish stopping",
+                self.config.consumer
+            );
+        }
+        // A coding agent can't pick up where it left off yet: end what this runner had, clearly.
+        let ended = end_own_runs(
+            self.store.as_ref(),
+            self.writer.as_ref(),
+            self.sandboxes(),
+            &self.config.consumer,
+        )
+        .await?;
+        for run in &ended {
+            tracing::warn!(
+                "Run {run}: ended, because this runner stopped while it was working on it"
+            );
+        }
+
+        let me = self.clone();
+        self.loops.spawn(async move { me.runs_loop().await });
+        let me = self.clone();
+        self.loops.spawn(async move { me.control_loop().await });
+        let me = self.clone();
+        self.loops.spawn(async move { me.broadcast_loop().await });
+        let me = self.clone();
+        self.loops.spawn(async move {
+            me.every(HEARTBEAT, |me| async move {
+                let _ = me.store.heartbeat(&me.config.consumer, now_ms()).await;
+            })
+            .await
+        });
+        let me = self.clone();
+        self.loops.spawn(async move {
+            me.every(SWEEP, |me| async move {
+                if let Err(error) = end_stale_runs(
+                    me.store.as_ref(),
+                    me.writer.as_ref(),
+                    me.sandboxes(),
+                    &me.config.consumer,
+                    now_ms(),
+                )
+                .await
+                {
+                    tracing::warn!("Looking for runs whose runner stopped: {error}");
+                }
+            })
+            .await
+        });
+        let me = self.clone();
+        self.loops.spawn(async move {
+            me.every(REPORT, |me| async move { me.report().await })
+                .await
+        });
+        let me = self.clone();
+        self.loops.spawn(async move {
+            me.every(IMAGES, |me| async move {
+                me.refresh().await;
+                me.report().await;
+            })
+            .await
+        });
+        let offered: Vec<String> = self
+            .coding
+            .harnesses
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        tracing::info!(
+            "Runner {} is running ({} runs at once; coding agents: {})",
+            self.config.consumer,
+            self.config.concurrency,
+            if offered.is_empty() {
+                "none yet".into()
+            } else {
+                offered.join(", ")
+            }
+        );
+        Ok(())
+    }
+
+    async fn every<F, Fut>(self: Arc<Self>, period: Duration, work: F)
+    where
+        F: Fn(Arc<Self>) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        let mut ticks = tokio::time::interval(period);
+        ticks.tick().await;
+        loop {
+            tokio::select! {
+                _ = ticks.tick() => work(self.clone()).await,
+                _ = self.shutdown.cancelled() => return,
+            }
+        }
+    }
+
+    /// Stops reading, ends the runs in progress as interrupted, and takes its reports back.
+    pub async fn stop(&self) {
+        // A new process with this name waits for this one before it ends the runs on record.
+        // The mark is renewed while this one works, so it lapses soon if this one is killed.
+        let marking = {
+            let (store, me) = (self.store.clone(), self.config.consumer.clone());
+            tokio::spawn(async move {
+                loop {
+                    let _ = store.set_stopping(&me, true).await;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            })
+        };
+        self.shutdown.cancel();
+        let active: Vec<Arc<Segment>> = self.active.lock().unwrap().values().cloned().collect();
+        for segment in active {
+            segment.abort(StopReason::Shutdown);
+        }
+        self.withdraw().await;
+        self.tasks.close();
+        if tokio::time::timeout(SHUTDOWN_WAIT, self.tasks.wait())
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                "Some runs did not end within {} seconds",
+                SHUTDOWN_WAIT.as_secs()
+            );
+        }
+        self.loops.close();
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.loops.wait()).await;
+        let _ = self.store.withdraw(&self.config.consumer).await;
+        marking.abort();
+        let _ = self.store.set_stopping(&self.config.consumer, false).await;
+        self.coding.proxy.stop();
+    }
+
+    // --- streams -------------------------------------------------------------------------------
+
+    async fn ensure_group(&self, stream: &str, from: &str) -> anyhow::Result<()> {
+        let mut redis = self.redis.clone();
+        let created: redis::RedisResult<String> = redis::cmd("XGROUP")
+            .arg("CREATE")
+            .arg(stream)
+            .arg(RUNNER_GROUP)
+            .arg(from)
+            .arg("MKSTREAM")
+            .query_async(&mut redis)
+            .await;
+        match created {
+            Ok(_) => Ok(()),
+            Err(error) if error.to_string().contains("BUSYGROUP") => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// A connection of its own for blocking reads, which hold it.
+    async fn reader(&self) -> redis::RedisResult<MultiplexedConnection> {
+        let config = redis::AsyncConnectionConfig::new()
+            .set_response_timeout(Some(Duration::from_millis(BLOCK_MS as u64 + 10_000)));
+        self.client
+            .get_multiplexed_async_connection_with_config(&config)
+            .await
+    }
+
+    async fn ack(&self, stream: &str, id: &str) {
+        let mut redis = self.redis.clone();
+        let acked: redis::RedisResult<i64> = redis::cmd("XACK")
+            .arg(stream)
+            .arg(RUNNER_GROUP)
+            .arg(id)
+            .query_async(&mut redis)
+            .await;
+        if let Err(error) = acked {
+            tracing::warn!("Could not acknowledge {stream} {id}: {error}");
+        }
+    }
+
+    /// Runs at work: a run waiting for a person keeps its sandbox but takes no place.
+    fn busy(&self) -> usize {
+        self.active
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|segment| !segment.waiting())
+            .count()
+    }
+
+    /// Reads a stream with the runner group: first this runner's own unacknowledged entries
+    /// (after a restart), then new ones, and now and then those a dead consumer left behind.
+    async fn read_loop(self: &Arc<Self>, stream: &'static str) {
+        let mut from = "0";
+        let mut last_claim = tokio::time::Instant::now();
+        let mut connection: Option<MultiplexedConnection> = None;
+        while !self.shutdown.is_cancelled() {
+            let runs = stream == RUNS_STREAM;
+            if runs && self.busy() >= self.config.concurrency {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+            if connection.is_none() {
+                match self.reader().await {
+                    Ok(reader) => connection = Some(reader),
+                    Err(error) => {
+                        tracing::warn!("Reading {stream}: {error}; retrying");
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                }
+            }
+            let reader = connection.as_mut().expect("a connection");
+            if last_claim.elapsed() > Duration::from_millis(CLAIM_IDLE_MS as u64) {
+                last_claim = tokio::time::Instant::now();
+                let claimed: redis::RedisResult<StreamAutoClaimReply> = redis::cmd("XAUTOCLAIM")
+                    .arg(stream)
+                    .arg(RUNNER_GROUP)
+                    .arg(&self.config.consumer)
+                    .arg(CLAIM_IDLE_MS)
+                    .arg("0-0")
+                    .arg("COUNT")
+                    .arg(20)
+                    .query_async(reader)
+                    .await;
+                if let Ok(claimed) = claimed {
+                    for entry in claimed.claimed {
+                        self.handle(stream, &entry).await;
+                    }
+                }
+            }
+            let count = if runs {
+                self.config.concurrency.saturating_sub(self.busy()).max(1)
+            } else {
+                20
+            };
+            let mut command = redis::cmd("XREADGROUP");
+            command
+                .arg("GROUP")
+                .arg(RUNNER_GROUP)
+                .arg(&self.config.consumer)
+                .arg("COUNT")
+                .arg(count);
+            if from == ">" {
+                command.arg("BLOCK").arg(BLOCK_MS);
+            }
+            command.arg("STREAMS").arg(stream).arg(from);
+            let reply: redis::RedisResult<Option<StreamReadReply>> =
+                command.query_async(reader).await;
+            let entries = match reply {
+                Ok(reply) => reply
+                    .map(|r| {
+                        r.keys
+                            .into_iter()
+                            .flat_map(|key| key.ids)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
+                Err(error) => {
+                    if self.shutdown.is_cancelled() {
+                        break;
+                    }
+                    tracing::warn!("Reading {stream}: {error}; retrying");
+                    connection = None;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+            };
+            if from == "0" && entries.is_empty() {
+                from = ">";
+                continue;
+            }
+            for entry in entries {
+                self.handle(stream, &entry).await;
+            }
+        }
+    }
+
+    async fn handle(self: &Arc<Self>, stream: &str, entry: &StreamId) {
+        if stream == RUNS_STREAM {
+            self.take_run(entry).await;
+        } else {
+            if let Some(control) = parse_control_entry(&fields(entry)) {
+                self.apply(control, true).await;
+            }
+            self.ack(stream, &entry.id).await;
+        }
+    }
+
+    async fn runs_loop(self: Arc<Self>) {
+        self.read_loop(RUNS_STREAM).await;
+    }
+
+    async fn control_loop(self: Arc<Self>) {
+        self.read_loop(RUN_CONTROL_STREAM).await;
+    }
+
+    // --- runs ----------------------------------------------------------------------------------
+
+    async fn take_run(self: &Arc<Self>, entry: &StreamId) {
+        let Some(run_id) = parse_run_entry(&fields(entry)) else {
+            return self.ack(RUNS_STREAM, &entry.id).await;
+        };
+        let ctx = match self.api.context(&run_id).await {
+            Ok(ctx) => ctx,
+            Err(error) => {
+                // A run that is gone, or whose context can't be read: the agent worker reads every
+                // run too, and ends one that can't start.
+                if error.status != 404 {
+                    tracing::warn!(
+                        "Run {run_id}: could not read its context: {}",
+                        error.message
+                    );
+                }
+                return self.ack(RUNS_STREAM, &entry.id).await;
+            }
+        };
+        // The built-in agent's runs stay with the agent worker; ended or stopped runs need nothing.
+        if !ctx.is_coding() || ctx.run.status != "queued" {
+            return self.ack(RUNS_STREAM, &entry.id).await;
+        }
+        match self.store.claim(&run_id, &self.config.consumer).await {
+            Ok(true) => {}
+            Ok(false) => return self.ack(RUNS_STREAM, &entry.id).await,
+            Err(error) => {
+                // Not acknowledged: the entry comes back.
+                tracing::warn!("Run {run_id}: could not claim it: {error}");
+                return;
+            }
+        }
+        let record = RunRecord {
+            run_id: run_id.clone(),
+            owner: self.config.consumer.clone(),
+            agent: ctx.run.agent.name.clone(),
+            harness: ctx.run.agent.harness.clone(),
+            started_at: now_ms(),
+        };
+        if let Err(error) = self.store.open(&record).await {
+            tracing::warn!("Run {run_id}: could not record it: {error}");
+        }
+        self.ack(RUNS_STREAM, &entry.id).await;
+        let me = self.clone();
+        self.tasks.spawn(async move {
+            let ctx = Arc::new(ctx);
+            let id = run_id.clone();
+            let track = {
+                let me = me.clone();
+                move |segment: Arc<Segment>| {
+                    me.active.lock().unwrap().insert(id, segment);
+                }
+            };
+            me.coding.run(ctx, me.approvals.clone(), track).await;
+            me.active.lock().unwrap().remove(&run_id);
+            if let Err(error) = me.store.close(&run_id).await {
+                tracing::warn!("Run {run_id}: could not forget it: {error}");
+            }
+        });
+    }
+
+    // --- control -------------------------------------------------------------------------------
+
+    /// Applies a stop, a hold or an answer. `from_stream`: this runner read it from the stream,
+    /// so when the run isn't here it tells the other runners.
+    async fn apply(&self, control: Control, from_stream: bool) {
+        let local = self.active.lock().unwrap().get(control.run_id()).cloned();
+        let handled = match (&control, local) {
+            (Control::Stop { .. }, Some(segment)) => {
+                segment.abort(StopReason::Stop);
+                true
+            }
+            (Control::Hold { approval_id, .. }, Some(segment)) => {
+                segment.held(approval_id, true);
+                true
+            }
+            (Control::Release { approval_id, .. }, Some(segment)) => {
+                segment.held(approval_id, false);
+                true
+            }
+            (
+                Control::Resume {
+                    approval_id,
+                    decision,
+                    message,
+                    ..
+                },
+                _,
+            ) => self.approvals.answer(
+                approval_id,
+                Answer {
+                    decision: *decision,
+                    message: message.clone(),
+                },
+            ),
+            _ => false,
+        };
+        if !handled && from_stream {
+            let mut redis = self.redis.clone();
+            let message = serde_json::to_string(&control).unwrap_or_default();
+            let published: redis::RedisResult<i64> = redis::cmd("PUBLISH")
+                .arg(RUNNER_CONTROL_CHANNEL)
+                .arg(message)
+                .query_async(&mut redis)
+                .await;
+            if let Err(error) = published {
+                tracing::warn!("Could not pass a control message on: {error}");
+            }
+        }
+    }
+
+    /// Control messages other runners read for runs that are here.
+    async fn broadcast_loop(self: Arc<Self>) {
+        while !self.shutdown.is_cancelled() {
+            let subscribed = async {
+                let mut pubsub = self.client.get_async_pubsub().await?;
+                pubsub.subscribe(RUNNER_CONTROL_CHANNEL).await?;
+                Ok::<_, redis::RedisError>(pubsub)
+            }
+            .await;
+            let mut messages = match subscribed {
+                Ok(pubsub) => pubsub.into_on_message(),
+                Err(error) => {
+                    tracing::warn!("Subscribing to {RUNNER_CONTROL_CHANNEL}: {error}; retrying");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+            };
+            loop {
+                let message = tokio::select! {
+                    message = messages.next() => message,
+                    _ = self.shutdown.cancelled() => return,
+                };
+                let Some(message) = message else { break };
+                let Ok(payload) = message.get_payload::<String>() else {
+                    continue;
+                };
+                if let Ok(control) = serde_json::from_str::<Control>(&payload) {
+                    self.apply(control, false).await;
+                }
+            }
+        }
+    }
+
+    // --- what this runner can run --------------------------------------------------------------
+
+    /// Checks the images and turns agents on or off.
+    async fn refresh(&self) {
+        let Some(provider) = &self.provider else {
+            return;
+        };
+        let up = provider.engine.ping().await;
+        if up != self.docker_up.swap(up, Ordering::SeqCst) && !up {
+            tracing::warn!(
+                "Coding agents: Docker is not reachable at {}. They stay off until it is.",
+                provider.engine.address()
+            );
+        }
+        for id in OFFERED {
+            let image = self.images.get(id).cloned().unwrap_or_default();
+            let present = up && provider.has_image(&image).await.unwrap_or(false);
+            let has = self.coding.harnesses.lock().unwrap().contains_key(id);
+            if present && !has {
+                let agent = match id {
+                    "opencode" => agents::opencode(),
+                    _ => agents::claude_code(),
+                };
+                let harness: Arc<dyn Harness> = Arc::new(AcpHarness {
+                    agent: agents::AcpAgent {
+                        image: image.clone(),
+                        ..agent
+                    },
+                    provider: provider.clone(),
+                    stop_timeout: Duration::from_secs(15),
+                });
+                self.coding
+                    .harnesses
+                    .lock()
+                    .unwrap()
+                    .insert(id.to_string(), harness);
+                tracing::info!("Coding agents: {id} is available ({image})");
+            } else if !present && has {
+                self.coding.harnesses.lock().unwrap().remove(id);
+                tracing::info!(
+                    "Coding agents: {id} is off: its image {image} is not on this machine"
+                );
+            }
+        }
+    }
+
+    /// Tells the API what this runner can run, for the next 90 seconds, and drops lapsed reports.
+    async fn report(&self) {
+        let mut mine: Vec<String> = self
+            .coding
+            .harnesses
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        if self.provider.is_some() && self.docker_up.load(Ordering::SeqCst) {
+            mine.push(SANDBOX_REPORT.into());
+        }
+        let mut redis = self.redis.clone();
+        let reported: HashMap<String, String> = match redis::cmd("HGETALL")
+            .arg(AGENTS_AVAILABLE_KEY)
+            .query_async(&mut redis)
+            .await
+        {
+            Ok(reported) => reported,
+            Err(error) => {
+                tracing::warn!("Could not tell the API which coding agents can run: {error}");
+                return;
+            }
+        };
+        let now = now_ms();
+        let (stale, set) = report_changes(&reported, &mine, &self.config.consumer, now);
+        let mut pipe = redis::pipe();
+        if !stale.is_empty() {
+            pipe.cmd("HDEL")
+                .arg(AGENTS_AVAILABLE_KEY)
+                .arg(&stale)
+                .ignore();
+        }
+        for field in set {
+            pipe.cmd("HSET")
+                .arg(AGENTS_AVAILABLE_KEY)
+                .arg(field)
+                .arg(now + AVAILABILITY_TTL_MS)
+                .ignore();
+        }
+        let written: redis::RedisResult<()> = pipe.query_async(&mut redis).await;
+        if let Err(error) = written {
+            tracing::warn!("Could not tell the API which coding agents can run: {error}");
+        }
+    }
+
+    /// Takes this runner's reports back, when it stops.
+    async fn withdraw(&self) {
+        let fields: Vec<String> = OFFERED
+            .iter()
+            .copied()
+            .chain([SANDBOX_REPORT])
+            .map(|id| format!("{id}|{}", self.config.consumer))
+            .collect();
+        let mut redis = self.redis.clone();
+        let _: redis::RedisResult<i64> = redis::cmd("HDEL")
+            .arg(AGENTS_AVAILABLE_KEY)
+            .arg(fields)
+            .query_async(&mut redis)
+            .await;
+    }
+}

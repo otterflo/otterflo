@@ -60,8 +60,8 @@ export class MembersController {
     summary: 'Remove someone from the workspace, or leave it',
     description:
       'Owners remove anyone; admins remove members and admins; anyone can remove themselves. Their team ' +
-      'memberships go and the runs they started here stop. Their API keys stop working here. Needs a signed-in ' +
-      'person (not an API key).',
+      'memberships and their API keys for this workspace go, and the runs they started here stop. Needs a ' +
+      'signed-in person (not an API key).',
   })
   @ApiNoContentResponse()
   @ApiForbiddenResponse({ type: ErrorResponse })

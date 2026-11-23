@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeDocker } from '../../testing/fake-docker.js';
-import { DockerSandboxProvider, RUN_NETWORK_LABEL, SANDBOX_LABEL, subnetPool } from '../provider.js';
+import { DockerSandboxProvider, imageTarget, RUN_NETWORK_LABEL, SANDBOX_LABEL, subnetPool } from '../provider.js';
 
 let docker: FakeDocker;
 let provider: DockerSandboxProvider;
@@ -169,8 +169,50 @@ describe('DockerSandboxProvider.create', () => {
     expect(docker.requests.some((request) => request.path.startsWith('/images/create?fromImage=busybox&tag=1.37.0'))).toBe(true);
     await expect(provider.create({ image: 'otterflo-sandbox:opencode-9.9.9' })).rejects.toMatchObject({
       code: 'image_missing',
-      message: expect.stringContaining('pnpm --filter @otterflo/sandbox build:image'),
+      message: expect.stringContaining('Build it from the repository root with `make sandbox-image`.'),
     });
+    // Each of our images names its own make target; other images can only be built or pulled.
+    await expect(provider.create({ image: 'otterflo-sandbox:claude-code-9.9.9' })).rejects.toMatchObject({
+      message: expect.stringContaining('`make sandbox-image-claude-code`'),
+    });
+    expect(imageTarget('otterflo-sandbox:codex-2.9.0')).toBe('make sandbox-image-codex');
+    expect(imageTarget('registry.example.com/agents:1')).toBeNull();
+  });
+
+  it('limits the disk: /workspace and /tmp are tmpfs volumes of their own, removed with the sandbox', async () => {
+    await provider.create({ labels: { 'dev.otterflo.run': 'run-1' } });
+    const host = docker.container().body.HostConfig as { Mounts?: unknown[]; Tmpfs?: unknown };
+    // Not HostConfig.Tmpfs: Docker's archive API can't reach those, and files go in and out through it.
+    expect(host.Tmpfs).toBeUndefined();
+    expect(host.Mounts).toEqual([
+      {
+        Type: 'volume',
+        Target: '/workspace',
+        VolumeOptions: {
+          Labels: { 'dev.otterflo.run': 'run-1', [SANDBOX_LABEL]: '1' },
+          DriverConfig: { Name: 'local', Options: { type: 'tmpfs', device: 'tmpfs', o: 'size=1024m,uid=1000,gid=1000,mode=0755' } },
+        },
+      },
+      {
+        Type: 'volume',
+        Target: '/tmp',
+        VolumeOptions: {
+          Labels: { 'dev.otterflo.run': 'run-1', [SANDBOX_LABEL]: '1' },
+          DriverConfig: { Name: 'local', Options: { type: 'tmpfs', device: 'tmpfs', o: 'size=512m,mode=1777' } },
+        },
+      },
+    ]);
+    // A provider can set other sizes, or leave the image's folders as they are.
+    await docker.close();
+    docker = new FakeDocker();
+    await docker.listen();
+    await new DockerSandboxProvider({ socketPath: docker.socketPath, image: 'otterflo-sandbox:test', disk: { workspaceMb: 4096, tmpMb: 256 } }).create({});
+    expect(JSON.stringify((docker.container().body.HostConfig as { Mounts: unknown }).Mounts)).toContain('size=4096m');
+    await docker.close();
+    docker = new FakeDocker();
+    await docker.listen();
+    await new DockerSandboxProvider({ socketPath: docker.socketPath, image: 'otterflo-sandbox:test', disk: false }).create({});
+    expect((docker.container().body.HostConfig as { Mounts?: unknown }).Mounts).toBeUndefined();
   });
 
   it('removes the container when it fails to start up', async () => {
@@ -239,6 +281,25 @@ describe('DockerSandbox', () => {
   it('reports a missing file as not_found', async () => {
     const sandbox = await provider.create({});
     await expect(sandbox.readFile('nope.txt')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('says when a command printed more than it keeps', async () => {
+    const small = new DockerSandboxProvider({ socketPath: docker.socketPath, image: 'otterflo-sandbox:test', maxOutputBytes: 10 });
+    const sandbox = await small.create({});
+    docker.onExec = (exec) => (exec.Cmd[0] === 'find' ? { stdout: 'x'.repeat(100) } : undefined);
+    const result = await sandbox.exec(['find', '.']);
+    expect(result).toMatchObject({ stdout: 'x'.repeat(10), truncated: true });
+    expect(result.stderr).toMatch(/Output was cut at 10 bytes/);
+    docker.onExec = () => undefined;
+    expect(await sandbox.exec(['true'])).not.toHaveProperty('truncated');
+  });
+
+  it('stops reading a file larger than the limit', async () => {
+    const sandbox = await provider.create({});
+    await sandbox.writeFiles([{ path: 'big.bin', content: new Uint8Array(300_000) }]);
+    await expect(sandbox.readFile('big.bin', { maxBytes: 100_000 })).rejects.toMatchObject({ code: 'too_large', message: '/workspace/big.bin is larger than 98 KiB.' });
+    await expect(sandbox.readFile('big.bin', { maxBytes: 290_000 })).rejects.toMatchObject({ code: 'too_large' });
+    expect((await sandbox.readFile('big.bin', { maxBytes: 300_000 })).length).toBe(300_000);
   });
 
   it('stops by removing the container, once', async () => {

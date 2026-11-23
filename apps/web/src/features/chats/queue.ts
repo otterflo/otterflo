@@ -11,6 +11,30 @@ export interface QueuedMessage {
   input: PostMessageInput & { agent: NonNullable<PostMessageInput["agent"]> };
   /** Set when sending it failed; the panel offers to try again. */
   error?: string;
+  /** Times the API answered 409: another run was going. 0 or unset: not tried yet. */
+  attempts?: number;
+  /** The run that was going at the last 409: the message goes out when it ends. */
+  waitFor?: string | null;
+}
+
+/** How a message comes back to the queue after a failed send. */
+export interface RestoreState {
+  error?: string;
+  attempts?: number;
+  waitFor?: string | null;
+}
+
+function joinAttachments(...lists: ReadonlyArray<PostMessageInput["attachments"]>): NonNullable<PostMessageInput["attachments"]> {
+  const seen = new Set<string>();
+  const out: NonNullable<PostMessageInput["attachments"]> = [];
+  for (const list of lists) {
+    for (const item of list ?? []) {
+      if (seen.has(item.nodeId)) continue;
+      seen.add(item.nodeId);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 /** Where a queue keeps its messages between page loads (sessionStorage in the app). */
@@ -36,22 +60,22 @@ export class MessageQueue {
     return chatId ? this.#messages.get(chatId) : undefined;
   }
 
-  /** Queues a message, or adds to the one already waiting in the chat. */
+  /** Queues a message, or adds to the one already waiting in the chat (keeping its wait). */
   add(message: QueuedMessage): void {
     const waiting = this.#messages.get(message.chatId);
     if (waiting) {
-      const attachments = [...(waiting.input.attachments ?? []), ...(message.input.attachments ?? [])];
-      const seen = new Set<string>();
       this.#messages.set(message.chatId, {
         chatId: message.chatId,
         input: {
           ...message.input,
           content: `${waiting.input.content}\n\n${message.input.content}`,
-          attachments: attachments.filter((item) => !seen.has(item.nodeId) && Boolean(seen.add(item.nodeId))),
+          attachments: joinAttachments(waiting.input.attachments, message.input.attachments),
         },
+        attempts: waiting.attempts,
+        waitFor: waiting.waitFor,
       });
     } else {
-      this.#messages.set(message.chatId, { ...message, error: undefined });
+      this.#messages.set(message.chatId, { chatId: message.chatId, input: message.input });
     }
     this.#emit();
   }
@@ -66,10 +90,20 @@ export class MessageQueue {
     return message;
   }
 
-  /** Puts a message back after a failed send, with the reason. */
-  restore(message: QueuedMessage, error?: string): void {
-    if (this.#messages.has(message.chatId)) return;
-    this.#messages.set(message.chatId, { ...message, error });
+  /**
+   * Puts a message back after a failed send. A message queued while this one was on its way
+   * isn't lost and doesn't push it out: they join, this one first, with the newer agent choice.
+   */
+  restore(message: QueuedMessage, state: RestoreState = {}): void {
+    const newer = this.#messages.get(message.chatId);
+    const input = newer
+      ? {
+          ...newer.input,
+          content: `${message.input.content}\n\n${newer.input.content}`,
+          attachments: joinAttachments(message.input.attachments, newer.input.attachments),
+        }
+      : message.input;
+    this.#messages.set(message.chatId, { chatId: message.chatId, input, ...state });
     this.#emit();
   }
 

@@ -26,6 +26,8 @@ export class FakeStorage {
   readonly requests: { method: string; path: string; token: string | null }[] = [];
   /** Tokens the fake accepts. Empty means any. */
   readonly validTokens = new Set<string>();
+  /** The next this many requests answer 503, as a storage service that is restarting does. */
+  unavailable = 0;
 
   addRoot(name: string): string {
     const id = randomUUID();
@@ -82,6 +84,10 @@ export class FakeStorage {
     if (this.validTokens.size > 0 && (!token || !this.validTokens.has(token))) {
       return json(401, { error: { code: 'unauthorized', message: 'The token expired.' } });
     }
+    if (this.unavailable > 0) {
+      this.unavailable--;
+      return json(503, { error: { code: 'storage_unavailable', message: 'The storage service is restarting.' } });
+    }
     const body = init?.body ? new Uint8Array(await new Response(init.body).arrayBuffer()) : new Uint8Array();
     return this.#route(method, url, headers, body);
   };
@@ -130,6 +136,13 @@ export class FakeStorage {
       }
       node.versions.push({ version: last.version + 1, bytes: body, mediaType: headers.get('content-type') ?? last.mediaType });
       return json(200, this.#commit(node));
+    }
+    if (node && !match?.[2] && method === 'PATCH') {
+      const { name } = JSON.parse(new TextDecoder().decode(body)) as { name: string };
+      const clash = this.#child(node.parentId, name);
+      if (clash && clash.id !== node.id) return json(409, { error: { code: 'name_taken', message: 'That name is taken.' } });
+      node.name = name;
+      return json(200, this.#node(node));
     }
     if (node && !match?.[2] && method === 'DELETE') {
       node.deleted = true;

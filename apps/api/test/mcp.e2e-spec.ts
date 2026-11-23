@@ -1,6 +1,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MAX_SESSIONS } from '../src/mcp/services/mcp-sessions.service.js';
+import { MAX_READ_BYTES } from '../src/mcp/lib/workspace-files.js';
 import { startTestApp, type TestApp } from './setup/test-app.js';
 
 type ToolResult = { isError?: boolean; content: Array<{ type: string; text: string }> };
@@ -10,6 +12,7 @@ describe('MCP server (e2e)', () => {
   let workspaceId: string;
   let key: string;
   let ownerId: string;
+  let owner: Awaited<ReturnType<TestApp['signUp']>>;
   let client: Client;
 
   const call = async (name: string, args: Record<string, unknown> = {}) =>
@@ -18,7 +21,7 @@ describe('MCP server (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    const owner = await t.signUp('Priya Shah');
+    owner = await t.signUp('Priya Shah');
     ownerId = owner.userId;
     workspaceId = (await t.createWorkspace(owner.agent, 'Agents')).id;
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201);
@@ -144,5 +147,65 @@ describe('MCP server (e2e)', () => {
     await http.post('/mcp').set({ ...headers, 'mcp-session-id': '00000000-0000-4000-8000-000000000000' }).send({ jsonrpc: '2.0', id: 3, method: 'tools/list' }).expect(404);
     await http.delete('/mcp').set(headers).expect(200);
     await http.post('/mcp').set(headers).send({ jsonrpc: '2.0', id: 4, method: 'tools/list' }).expect(404);
+  });
+
+  const ACCEPT = 'application/json, text/event-stream';
+  const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } } };
+  const open = async (bearer: string) =>
+    (await t.browser().post('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${bearer}` }).send(initialize).expect(200)).headers['mcp-session-id'] as string;
+  const listTools = (bearer: string, sessionId: string) =>
+    t.browser()
+      .post('/mcp')
+      .set({ accept: ACCEPT, authorization: `Bearer ${bearer}`, 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18' })
+      .send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+
+  it("answers 404 to a session sent with another key, on POST and DELETE, and leaves it alone", async () => {
+    const other = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Laptop' }).expect(201)).body.key as string;
+    const sessionId = await open(key);
+    await listTools(other, sessionId).expect(404);
+    const deleted = await t.browser().delete('/mcp').set({ accept: ACCEPT, authorization: `Bearer ${other}`, 'mcp-session-id': sessionId }).expect(404);
+    expect(deleted.body.error).toEqual({ code: -32001, message: 'Session not found' });
+    // Still the first key's.
+    await listTools(key, sessionId).expect(200);
+  });
+
+  it(`keeps at most ${MAX_SESSIONS} sessions per key, ending the one used least recently`, async () => {
+    const bearer = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Busy client' }).expect(201)).body.key as string;
+    const first = await open(bearer);
+    const second = await open(bearer);
+    // The first is used after the second was opened: the second is now the least recently used.
+    await listTools(bearer, first).expect(200);
+    for (let i = 0; i < MAX_SESSIONS - 1; i++) await open(bearer);
+    await listTools(bearer, second).expect(404);
+    await listTools(bearer, first).expect(200);
+    const keyId = (await t.db.query(`SELECT id FROM api_keys WHERE start = $1`, [bearer.slice(0, 10)])).rows[0].id as string;
+    expect(await t.redis.zcard(`otterflo:mcp:sessions:${keyId}`)).toBe(MAX_SESSIONS);
+    expect(await t.redis.exists(`otterflo:mcp:session:${second}`)).toBe(0);
+  });
+
+  it('lists a subfolder and searches without fetching the whole tree', async () => {
+    json(await call('write_file', { path: '/General/listing/a.md', content: 'a' }));
+    json(await call('write_file', { path: '/General/listing/deeper/b.md', content: 'b' }));
+    const before = t.storage.treeQueries.length;
+    const listing = json(await call('list_files', { path: '/General/listing', depth: 1 }));
+    expect(listing).toMatchObject({ path: '/General/listing', depth: 1, truncated: false });
+    expect(listing.entries.map((e: { path: string }) => e.path)).toEqual(['/General/listing/a.md', '/General/listing/deeper']);
+    expect(json(await call('search_files', { query: 'B.MD' })).matches.map((m: { path: string }) => m.path)).toEqual(['/General/listing/deeper/b.md']);
+    const asked = t.storage.treeQueries.slice(before).map((query) => Object.fromEntries(new URLSearchParams(query)));
+    const folder = [...t.storage.nodes.values()].find((node) => t.storage.pathOf(node) === '/General/listing')!;
+    expect(asked).toEqual([
+      { under: folder.id, depth: '1', limit: '500' },
+      { match: 'B.MD', limit: '50' },
+    ]);
+  });
+
+  it("describes an earlier version that is too large without reading it", async () => {
+    expect(json(await call('write_file', { path: '/General/big.log', content: 'x'.repeat(MAX_READ_BYTES + 10) })).version).toBe(1);
+    expect(json(await call('write_file', { path: '/General/big.log', content: 'short' })).version).toBe(2);
+    const old = await call('read_file', { path: '/General/big.log', version: 1 });
+    expect(old.content).toHaveLength(1);
+    expect(json(old)).toMatchObject({ version: 1, latestVersion: 2, size: MAX_READ_BYTES + 10, note: expect.stringMatching(/^Too large to show/) });
+    expect((await call('read_file', { path: '/General/big.log' })).content[1]!.text).toBe('short');
+    expect((await call('read_file', { path: '/General/big.log', version: 7 })).content[0]!.text).toMatch(/has no version 7/);
   });
 });

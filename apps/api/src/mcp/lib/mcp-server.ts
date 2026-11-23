@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
-import type { TaskTools } from '../../tasks/services/task-tools.js';
 import { ToolError } from './paths.js';
+import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
 import type { WorkspaceFiles } from './workspace-files.js';
 
@@ -45,7 +45,7 @@ const version = z.number().int().min(1);
  * in `act`) and returns the workspace's files as that person and agent. `tasks` gives the task
  * tools for the same person and agent. `gate` applies an agent run's rules (src/mcp/lib/tool-gate.ts).
  */
-export function createMcpServer(open: () => Promise<WorkspaceFiles>, tasks?: () => TaskTools, gate?: ToolGate): McpServer {
+export function createMcpServer(open: () => Promise<WorkspaceFiles>, tasks?: () => TaskToolset, gate?: ToolGate): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
     { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS },
@@ -145,7 +145,7 @@ export function createMcpServer(open: () => Promise<WorkspaceFiles>, tasks?: () 
 // --- task tools ------------------------------------------------------------------------------
 
 /** Runs a task tool and returns its result as JSON. Problems the agent can fix are tool errors. */
-async function runTask(tasks: () => TaskTools, call: (tools: TaskTools) => Promise<unknown>): Promise<CallToolResult> {
+async function runTask(tasks: () => TaskToolset, call: (tools: TaskToolset) => Promise<unknown>): Promise<CallToolResult> {
   try {
     return { content: [json(await call(tasks()))] };
   } catch (error) {
@@ -171,7 +171,7 @@ const description = z.string().max(100_000).describe('Markdown');
 const labels = z.array(z.string().trim().min(1).max(50).regex(/^[^,\r\n]+$/, 'No commas in labels')).max(20);
 const date = z.string().refine(isIsoDate, 'Use a date such as 2026-12-04').describe('YYYY-MM-DD');
 
-function registerTaskTools(server: McpServer, tasks: () => TaskTools, tools: Record<string, RegisteredTool>): void {
+function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: Record<string, RegisteredTool>): void {
   tools.list_tasks = server.registerTool(
     'list_tasks',
     {

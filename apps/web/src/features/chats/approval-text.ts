@@ -7,14 +7,24 @@ import { baseName } from "./format";
  */
 
 const SANDBOX_TOOLS = new Set(["shell", "bash", "edit", "write", "patch", "read", "glob", "grep", "skill", "webfetch"]);
-const MAX_LINES = 12;
+/** Lines the mono box shows before "Show full input". */
+export const PREVIEW_LINES = 12;
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 
-function clipLines(text: string, max = MAX_LINES): string {
-  const lines = text.replace(/\s+$/, "").split("\n");
-  if (lines.length <= max) return lines.join("\n");
-  return [...lines.slice(0, max), `… ${lines.length - max} more lines`].join("\n");
+/** The first `max` lines of the request, and how many more there are. */
+export function previewLines(text: string, max = PREVIEW_LINES): { text: string; more: number } {
+  const lines = text.trimEnd().split("\n");
+  if (lines.length <= max) return { text: lines.join("\n"), more: 0 };
+  return { text: lines.slice(0, max).join("\n"), more: lines.length - max };
+}
+
+/**
+ * Allow is off when the API cut the input short: the person can't check what the agent would
+ * really send. Deny always works.
+ */
+export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
+  return approval.inputTruncated !== true;
 }
 
 /** The tool's rule key without a server prefix: `otterflo:write_file` → `write_file`. */
@@ -27,28 +37,31 @@ export function isSandboxTool(tool: string): boolean {
   return SANDBOX_TOOLS.has(toolName(tool));
 }
 
-/** The request in plain text for the mono box, or null when there is nothing worth showing. */
-export function approvalPreview(approval: Pick<Approval, "tool" | "input">): string | null {
+/**
+ * The whole request in plain text for the mono box, or null when there is nothing worth showing.
+ * The box shows its first lines (`previewLines`) until the person opens it all.
+ */
+export function approvalInputText(approval: Pick<Approval, "tool" | "input">): string | null {
   const input = approval.input ?? {};
   const name = toolName(approval.tool);
   const command = str(input.command) ?? str(input.cmd);
-  if (command) return clipLines(command);
+  if (command) return command.trimEnd();
   const path = str(input.path) ?? str(input.file_path) ?? str(input.filePath);
   if (name === "write_file" || name === "write" || name === "edit" || name === "patch") {
     const content = str(input.content) ?? str(input.new_string) ?? str(input.patch);
-    if (path && content) return clipLines(`${path}\n\n${content}`);
+    if (path && content) return `${path}\n\n${content}`.trimEnd();
     if (path) return path;
   }
   if (name === "restore_version" && path) return `${path} · version ${String(input.version ?? "?")}`;
   const paths = Array.isArray(input.paths) ? input.paths.filter((item): item is string => typeof item === "string") : [];
-  if (paths.length) return clipLines(paths.join("\n"));
+  if (paths.length) return paths.join("\n");
   if (path && Object.keys(input).length === 1) return path;
   const url = str(input.url);
   if (url && Object.keys(input).length <= 2) return url;
   const keys = Object.keys(input);
   if (keys.length === 0) return null;
   try {
-    return clipLines(JSON.stringify(input, null, 2));
+    return JSON.stringify(input, null, 2);
   } catch {
     return null;
   }

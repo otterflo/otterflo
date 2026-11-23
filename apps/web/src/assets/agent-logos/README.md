@@ -29,6 +29,7 @@ Add new files next to these; don't replace one another feature uses.
 | `tiles/claude.svg` | Claude |
 | `tiles/claude-duet.svg` | Claude Duet |
 | `tiles/gemini.svg` | Gemini |
+| `tiles/grok-app.svg` | Grok |
 | `glyphs/grok-bot.svg` | Grok Bot |
 | `glyphs/meta-muse.svg` | Muse |
 | `tiles/deepseek.svg` | DeepSeek |
@@ -40,3 +41,4 @@ Add new files next to these; don't replace one another feature uses.
 | `glyphs/windsurf.svg` | Windsurf |
 | `tiles/zed.svg` | Zed |
 | `tiles/paperclip.svg` | Paperclip |
+| `glyphs/nanoclaw.png` | NanoClaw (scaled down to 96 px) |

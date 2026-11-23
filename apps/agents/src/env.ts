@@ -42,6 +42,12 @@ export const envSchema = z.object({
 
   // --- Coding agents (OpenCode, Claude Code, Codex) in sandboxes ------------------------------
   /**
+   * Who runs coding agents' runs. `ts` (the default): this worker. `rust`: the Rust runner
+   * (apps/runner), and this worker skips them and runs no coding agents. The built-in agent's
+   * runs stay here either way.
+   */
+  CODING_RUNNER: z.enum(['ts', 'rust'], { error: 'must be ts or rust' }).default('ts'),
+  /**
    * Where coding agents run. `docker`: one container per run, through the Docker Engine API
    * (DOCKER_HOST, or the usual socket). `none` (the default): this worker runs no coding agents,
    * and the API keeps them off.
@@ -52,8 +58,9 @@ export const envSchema = z.object({
   /**
    * `per-run`: each sandbox gets an internal network of its own, made and removed with it, where
    * it reaches only the MCP gateway (SANDBOX_MCP_GATEWAY) and this worker's model proxy
-   * (docs/development.md, "Sandboxes"). Unset: sandboxes use the egress network, and the worker
-   * reaches them through ports published on 127.0.0.1 (a worker on the host).
+   * (docs/development.md, "Sandboxes"). Unset: sandboxes use the egress network, with the
+   * internet, and the worker reaches them through ports published on 127.0.0.1 (a worker on the
+   * host). That needs SANDBOX_EGRESS=true, set on purpose: without it the worker won't start.
    */
   SANDBOX_NETWORK: z.enum(['per-run'], { error: 'must be per-run (each sandbox gets a network of its own), or unset' }).optional(),
   /** The MCP gateway's container, by name or id. Each sandbox's network gets it, as the host of SANDBOX_MCP_URL. */
@@ -105,6 +112,12 @@ export function parseEnv(raw: Record<string, unknown>): Env {
   if (result.data.SANDBOX_NETWORK === 'per-run') {
     if (!result.data.SANDBOX_MCP_GATEWAY) missing.push("SANDBOX_MCP_GATEWAY: name the MCP gateway's container, with SANDBOX_NETWORK=per-run");
     if (!result.data.SANDBOX_MCP_URL) missing.push('SANDBOX_MCP_URL: set it to the MCP gateway as sandboxes reach it, with SANDBOX_NETWORK=per-run');
+  } else if (result.data.SANDBOX_PROVIDER === 'docker' && result.data.CODING_RUNNER !== 'rust' && !result.data.SANDBOX_EGRESS) {
+    // Without a network of their own, sandboxes reach this worker only through the internet's
+    // network. That is never the default: it fails closed.
+    missing.push(
+      'SANDBOX_NETWORK: set it to per-run, so each sandbox gets a network of its own. A worker on the host can set SANDBOX_EGRESS=true instead, and every sandbox then reaches the internet',
+    );
   }
   if (missing.length) throw new Error(`Invalid environment (see apps/agents/.env.example):\n${missing.map((line) => `  ${line}`).join('\n')}`);
   return { ...result.data, consumer: result.data.AGENTS_CONSUMER ?? `agents-${hostname()}` };

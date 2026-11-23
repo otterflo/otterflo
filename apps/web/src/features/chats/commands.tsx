@@ -2,11 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, MagicWand01Icon, Message01Icon } from "@otterflo/ui/lib/icons";
+import { agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
-import { agentDisplayName, chatAgents, pickAgent } from "./agents";
-import { agentSettingsQuery, agentsQuery, chatsListQuery, mergeAgents } from "./api";
+import { agentSettingsQuery, workspaceAgentsQuery } from "@/features/settings/api";
+import { chatsListQuery } from "./api";
 import { shortTimeAgo } from "./format";
+import { chatAgents, pickAgent } from "./picker";
 import { postChatMessage } from "./send";
 import { useRunsStore } from "./use-runs";
 
@@ -27,8 +29,8 @@ export const chatCommands: CommandSource = {
     const navigate = useNavigate();
     const pathname = useRouterState({ select: (router) => router.location.pathname });
     const chats = useQuery(chatsListQuery(workspace.id));
-    const settings = useQuery(agentSettingsQuery(workspace.id));
-    const agents = useQuery({ ...agentsQuery(workspace.id), retry: false });
+    const settings = useQuery({ ...agentSettingsQuery(workspace.id), staleTime: 60_000 });
+    const agents = useQuery({ ...workspaceAgentsQuery(workspace.id), staleTime: 60_000, retry: false });
 
     const open = (chatId: string, beside: boolean) => {
       if (beside || pathname === "/") void navigate({ to: "/", search: (previous: Record<string, unknown>) => ({ ...previous, chat: chatId }) });
@@ -50,9 +52,9 @@ export const chatCommands: CommandSource = {
     }));
 
     if (trimmed) {
-      const agent = pickAgent(chatAgents(mergeAgents(settings.data, agents.data)), [settings.data?.defaultAgent]);
+      const agent = pickAgent(chatAgents(agents.data), [settings.data?.defaultAgent]);
       if (agent) {
-        const agentName = agentDisplayName(agent.id, agent.name);
+        const agentName = agentDisplayName(agent);
         entries.push({
           id: "ask-agent",
           label: `Ask an agent about “${trimmed}”`,

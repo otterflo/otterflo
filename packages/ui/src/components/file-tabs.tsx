@@ -5,11 +5,16 @@ import { cn } from "cn"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Cancel01Icon } from "@hugeicons/core-free-icons"
 
+import { moveRovingFocus } from "@otterflo/ui/lib/roving"
+
 /*
  * File tabs (Paper board 05, File tabs; W04 and W05): a 32 bar on the sidebar grey. The open tab
  * is white with a 2px indigo line on top; the others are grey text over a hairline. An orange
  * dot means an agent changed the file, the orange spinner that one is writing it now. Panel
  * actions sit at the right end of the bar.
+ *
+ * Keys: Tab reaches the open tab; the left and right arrows, Home and End move between tabs;
+ * Enter or Space opens the focused one, and Delete closes it.
  */
 
 function FileTabs({
@@ -28,6 +33,13 @@ function FileTabs({
         role="tablist"
         aria-orientation="horizontal"
         className="no-scrollbar flex min-w-0 overflow-x-auto"
+        onKeyDown={(event) => {
+          const moved = moveRovingFocus(event.currentTarget, "[role=tab]", event.nativeEvent, {
+            orientation: "horizontal",
+            wrap: true,
+          })
+          if (moved) event.preventDefault()
+        }}
         onWheel={(event) => {
           if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
         }}
@@ -90,15 +102,31 @@ function FileTab({
         }
       }}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
         if ((event.key === "Enter" || event.key === " ") && onSelect) {
           event.preventDefault()
           onSelect()
+          return
+        }
+        const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+        if (event.key === "Delete" && plain && onClose) {
+          event.preventDefault()
+          const tablist = event.currentTarget.closest<HTMLElement>("[role=tablist]")
+          onClose()
+          // The closed tab goes away: keep focus in the bar, on the tab that's open now, unless
+          // something else took it (a dialog asking about unsaved changes).
+          requestAnimationFrame(() => {
+            if (!tablist?.isConnected) return
+            const focused = tablist.ownerDocument.activeElement
+            if (focused && focused !== tablist.ownerDocument.body && !tablist.contains(focused)) return
+            tablist.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus()
+          })
         }
       }}
       className={cn(
         "group/file-tab relative flex h-8 max-w-60 shrink-0 cursor-default items-center gap-2 border-r border-border text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
         active
-          ? "bg-background pr-2 pl-3 text-foreground shadow-[inset_0_2px_0_var(--primary)] [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"
+          ? "bg-background pr-2 pl-3 text-foreground shadow-[inset_0_2px_0_var(--primary)] focus-visible:bg-accent [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"
           : "border-b px-3 text-muted-foreground hover:text-foreground focus-visible:text-foreground [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-muted-foreground",
         className
       )}

@@ -3,23 +3,23 @@ import { Link } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
+import { TeamSquare, type TeamSquareSize } from "@otterflo/ui/components/team-square";
 import { ArrowRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { initials } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { TeamFolderSquare, teamIcon } from "@/features/files/file-icon";
-import type { AgentLogoSource } from "./agent-catalog";
+import { teamIconFor } from "@/lib/teams/team-icons";
 
 /*
- * Small pieces the task screens share: the page header and its breadcrumb, people's marks,
- * agent logos, the board icon and the teams the person can work in.
+ * Small pieces the task screens share: the page header and its breadcrumb, people's marks, the
+ * agents' wand, team squares, the board icon and the teams the person can work in. Agents' real
+ * logos are lib/agents' AgentLogo.
  */
 
-/** A team as the API sends it: teams gain `key` (MKT) with the tasks API. */
-export type TaskTeam = Team & { key?: string };
+/** A team as the API sends it: its task key (MKT) and the name of its icon (`megaphone`). */
+export type TaskTeam = Team & { key?: string; icon?: string };
 
 /** The teams whose tasks the person can see: General and their teams; every team for owners and admins. */
 export function useTaskTeams(): { teams: TaskTeam[]; byId: ReadonlyMap<string, TaskTeam>; loading: boolean } {
@@ -35,7 +35,18 @@ export function useTaskTeams(): { teams: TaskTeam[]; byId: ReadonlyMap<string, T
   }, [data, isPending, workspace.role]);
 }
 
-export { TeamFolderSquare, teamIcon };
+/** A team's square: its colour as a gradient with the icon the team has (`icon`). */
+export function TaskTeamSquare({
+  team,
+  size = 16,
+  className,
+}: {
+  team: Pick<TaskTeam, "color" | "icon" | "isGeneral"> | null | undefined;
+  size?: TeamSquareSize;
+  className?: string;
+}) {
+  return <TeamSquare color={team?.color} icon={teamIconFor(team)} size={size} className={className} />;
+}
 
 /** The page header (W13–W20): 44 high, breadcrumb or title at the left, actions at the right. */
 export function PageHeader({ children, actions, className }: { children: ReactNode; actions?: ReactNode; className?: string }) {
@@ -56,10 +67,10 @@ export interface Crumb {
 }
 
 /** Team › section › page, with the team's square first. The last crumb is the page. */
-export function Breadcrumb({ team, crumbs }: { team: Pick<Team, "name" | "isGeneral" | "color"> | null | undefined; crumbs: Crumb[] }) {
+export function Breadcrumb({ team, crumbs }: { team: Pick<TaskTeam, "isGeneral" | "color" | "icon"> | null | undefined; crumbs: Crumb[] }) {
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
-      {team ? <TeamFolderSquare team={team} size={16} /> : null}
+      {team ? <TaskTeamSquare team={team} size={16} /> : null}
       {crumbs.map((crumb, index) => {
         const last = index === crumbs.length - 1;
         return (
@@ -76,7 +87,7 @@ export function Breadcrumb({ team, crumbs }: { team: Pick<Team, "name" | "isGene
                 to={crumb.to}
                 params={crumb.params as never}
                 search={crumb.search as never}
-                className="truncate text-sm text-muted-foreground transition-colors hover:text-foreground"
+                className="truncate rounded-sm text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4"
               >
                 {crumb.label}
               </Link>
@@ -99,50 +110,6 @@ export function PersonMark({ name, size = 16, className }: { name: string; size?
 
 /** An agent's wand tile, as on cards and in activity (never a robot). */
 export { AgentTile };
-
-/**
- * An agent's real logo for the picker: a full tile as it comes, a glyph on a white tile with a
- * hairline, the otter for the built-in agent, the wand for agents without a logo.
- */
-export function AgentLogo({
-  logo,
-  builtIn = false,
-  size = 18,
-  className,
-}: {
-  logo: AgentLogoSource | null;
-  builtIn?: boolean;
-  size?: 16 | 18 | 20;
-  className?: string;
-}) {
-  const radius = size === 16 ? 4 : 5;
-  if (builtIn) return <OtterMark size={size} className={className} />;
-  if (!logo) return <AgentTile size={size === 16 ? "xs" : "sm"} className={className} />;
-  if (logo.tile) {
-    return (
-      <img
-        src={logo.src}
-        alt=""
-        aria-hidden
-        width={size}
-        height={size}
-        draggable={false}
-        className={cn("shrink-0 object-contain", className)}
-        style={{ width: size, height: size, borderRadius: radius }}
-      />
-    );
-  }
-  const inner = Math.round(size * (logo.scale ?? 0.62));
-  return (
-    <span
-      aria-hidden
-      className={cn("inline-flex shrink-0 items-center justify-center border border-border bg-white", className)}
-      style={{ width: size, height: size, borderRadius: radius }}
-    >
-      <img src={logo.src} alt="" width={inner} height={inner} draggable={false} className="object-contain" style={{ width: inner, height: inner }} />
-    </span>
-  );
-}
 
 /** The board view's icon (W13): two lanes, one fuller than the other. */
 export function BoardViewIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {

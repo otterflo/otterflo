@@ -88,6 +88,10 @@ describe('MCP task tools (e2e)', () => {
     expect(json(await call('list_tasks', { assignee: 'me' })).tasks.map((task: { id: string }) => task.id)).toEqual(['MKT-1']);
     expect(json(await call('list_tasks', { project: 'Spring launch', status: ['todo'] })).total).toBe(1);
     expect(json(await call('list_tasks', { query: 'webinar', limit: 1 }))).toMatchObject({ total: 1, truncated: false });
+    // The database stops at the limit and still counts every match.
+    const first = json(await call('list_tasks', { team: 'mkt', limit: 1 }));
+    expect(first).toMatchObject({ total: 2, truncated: true });
+    expect(first.tasks.map((task: { id: string }) => task.id)).toEqual(['MKT-1']);
 
     const task = json(await call('get_task', { id: 'mkt-1' }));
     expect(task).toMatchObject({ id: 'MKT-1', description: 'Three emails.', version: 1 });

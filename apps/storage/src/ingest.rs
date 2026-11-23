@@ -14,22 +14,29 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
-use crate::{AppState, db, objects};
+use crate::routes::{MAX_FILE_SIZE, file_too_large};
+use crate::{AppState, chunks};
 
 /// Chunk uploads to object storage in flight at once, per request.
 const PARALLEL_UPLOADS: usize = 4;
 
 /// Reads `body` to the end and stores it: returns the content to commit, with every chunk
-/// already in object storage and recorded for the workspace.
+/// already in object storage and recorded for the workspace. A body over [`MAX_FILE_SIZE`] is
+/// refused (`413`).
 pub async fn ingest(state: &AppState, workspace_id: Uuid, body: Body) -> ApiResult<Content> {
     let mut chunker = Chunker::new();
     let mut uploads = Uploads::new(state.clone(), workspace_id);
     let mut stream = body.into_data_stream();
+    let mut size: u64 = 0;
     while let Some(frame) = stream.next().await {
         let bytes = frame.map_err(|err| {
             tracing::debug!(error = %err, "request body ended early");
             ApiError::invalid("Could not read the request body")
         })?;
+        size += bytes.len() as u64;
+        if size > MAX_FILE_SIZE {
+            return Err(file_too_large());
+        }
         chunker.push(&bytes);
         while let Some(chunk) = chunker.next_chunk() {
             uploads.add(chunk).await?;
@@ -94,29 +101,8 @@ impl Uploads {
     }
 }
 
-/// Stores one chunk unless the workspace already has it. The row is written after the object,
-/// so a recorded chunk is always in the bucket.
+/// Stores one chunk unless the workspace already has it (see [`chunks::store`]).
 pub async fn store_chunk(state: AppState, workspace_id: Uuid, chunk: Chunk) -> ApiResult<()> {
-    let size = chunk.size();
-    if db::chunk_size(&mut *state.db.acquire().await?, workspace_id, &chunk.hash)
-        .await?
-        .is_some()
-    {
-        return Ok(());
-    }
-    objects::put_chunk(
-        &state.objects,
-        workspace_id,
-        &chunk.hash,
-        Bytes::from(chunk.data),
-    )
-    .await?;
-    db::insert_chunk(
-        &mut *state.db.acquire().await?,
-        workspace_id,
-        &chunk.hash,
-        size,
-    )
-    .await?;
+    chunks::store(&state, workspace_id, &chunk.hash, Bytes::from(chunk.data)).await?;
     Ok(())
 }

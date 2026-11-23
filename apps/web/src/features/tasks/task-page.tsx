@@ -32,7 +32,7 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
 import { FileIcon } from "@/features/files/file-icon";
 import { filesStore } from "@/features/files/files-store";
-import { agentName } from "./agent-catalog";
+import { agentDisplayName } from "@/lib/agents";
 import { AgentPicker } from "./agent-picker";
 import { conflictingTask, errorMessage } from "./api";
 import { firstName, folderLabel, plural, relativePath, timeAgo } from "./format";
@@ -110,10 +110,10 @@ function TaskView({ task }: { task: Task }) {
   const change = (input: UpdateTaskInput) => update.mutate({ task, input });
   const saveDescription = async (description: string, baseVersion: number): Promise<SaveResult> => {
     try {
-      await update.mutateAsync({ task, input: { description }, baseVersion });
-      return "saved";
+      const saved = await update.mutateAsync({ task, input: { description }, baseVersion });
+      return { status: "saved", version: saved.version };
     } catch (error) {
-      return conflictingTask(error) ? "conflict" : "failed";
+      return { status: conflictingTask(error) ? "conflict" : "failed" };
     }
   };
   const markDone = async () => {
@@ -308,7 +308,7 @@ function RunSummary({ run, now }: { run: Run; now: Date }) {
       <div className="flex items-center gap-2">
         <AgentTile size="sm" />
         <span className="text-sm text-muted-foreground">
-          <span className="font-semibold text-foreground">{agentName(run.agent.id, run.agent.name)}</span> for {firstName(run.startedBy.name)} · finished{" "}
+          <span className="font-semibold text-foreground">{agentDisplayName(run.agent)}</span> for {firstName(run.startedBy.name)} · finished{" "}
           {timeAgo(run.finishedAt, now)}
         </span>
       </div>

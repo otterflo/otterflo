@@ -273,7 +273,8 @@ describe('OpencodeHarness', () => {
     expect(result.status).toBe('finished');
     expect(result.changedFiles).toEqual(['/Engineering/api/README.md', '/Engineering/api/docs/usage.md']);
     expect(result.conflicts).toEqual(['/Engineering/api/src/index.ts']);
-    expect(result.summary).toBe('Added docs.\n\nNot saved, because someone else changed them during the run: /Engineering/api/src/index.ts.');
+    // What wasn't saved comes in its own fields; the worker adds it to the run's summary.
+    expect(result.summary).toBe('Added docs.');
     expect(storage.text('/Engineering/api/README.md')).toBe('# API\n\nNow with docs.');
     expect(storage.text('/Engineering/api/src/index.ts')).toBe('export const y = 2;');
     expect(storage.requests.every((request) => request.token === 'storage-token')).toBe(true);

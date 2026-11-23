@@ -1,5 +1,5 @@
 import type { StorageTokenSource } from "./client";
-import type { ChangeEvent, FeedMessage } from "./types";
+import type { FeedEvent, FeedMessage } from "./types";
 
 /** The storage service closes the feed with this code when the token expires. */
 export const TOKEN_EXPIRED_CLOSE_CODE = 4401;
@@ -26,7 +26,7 @@ export interface FeedClientOptions {
   tokens: StorageTokenSource;
   /** The last cursor the client has seen. Read on every (re)connect. */
   getCursor: () => string | null;
-  onEvent: (event: ChangeEvent) => void;
+  onEvent: (event: FeedEvent) => void;
   onStatusChange?: (status: FeedStatus) => void;
   /**
    * The server closed with 4410: the cursor is too old to replay from. The feed stops; the
@@ -63,7 +63,7 @@ export function feedUrl(storageUrl: string, token: string, cursor: string | null
 export class FeedClient {
   readonly #tokens: StorageTokenSource;
   readonly #getCursor: () => string | null;
-  readonly #onEvent: (event: ChangeEvent) => void;
+  readonly #onEvent: (event: FeedEvent) => void;
   readonly #onStatusChange: ((status: FeedStatus) => void) | undefined;
   readonly #onReloadRequired: (() => void) | undefined;
   readonly #createSocket: (url: string) => FeedSocket;
@@ -271,7 +271,7 @@ function parseMessage(data: unknown): FeedMessage | null {
     if (!message || typeof message !== "object") return null;
     const { type, event } = message as { type?: unknown; event?: unknown };
     if (type === "ping") return { type: "ping" };
-    if (type === "event" && event && typeof event === "object") return { type: "event", event: event as ChangeEvent };
+    if (type === "event" && event && typeof event === "object") return { type: "event", event: event as FeedEvent };
     return null;
   } catch {
     return null;

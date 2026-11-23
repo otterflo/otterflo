@@ -24,27 +24,22 @@ import { useStoredState } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
+import { agentDisplayName } from "@/lib/agents";
 import { FileIcon } from "@/features/files/file-icon";
-import { agentDisplayName, chatAgents, modelChoices, pickAgent } from "./agents";
-import {
-  agentSettingsQuery,
-  agentsQuery,
-  chatCreatorFromError,
-  chatQuery,
-  mergeAgents,
-  messagesQuery,
-  modelProvidersQuery,
-} from "./api";
+import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
+import { chatCreatorFromError, chatQuery, messagesQuery } from "./api";
+import { canAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
 import { ChatMarkdown } from "./chat-markdown";
 import { Composer, type ComposerSubmit } from "./composer";
 import { firstName } from "./format";
 import { approvalKeyDecision } from "./keys";
+import { chatAgents, modelChoices, pickAgent } from "./picker";
 import { isRunActive, pendingApprovalFor } from "./run-state";
 import { RunView } from "./run-view";
 import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, type SendInput } from "./send";
 import { ShareDialog } from "./share-dialog";
-import { chatTimeline, latestRunId, titleFromMessage } from "./timeline";
+import { chatRunId, chatTimeline, titleFromMessage } from "./timeline";
 import { useRun, useRunsStore } from "./use-runs";
 
 /*
@@ -80,12 +75,14 @@ export function ChatPanel({
 
   const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId), retry: false });
   const messages = useQuery({ ...messagesQuery(chatId ?? ""), enabled: Boolean(chatId) && !chat.isError, retry: false });
-  const settings = useQuery(agentSettingsQuery(workspaceId));
-  const agentList = useQuery({ ...agentsQuery(workspaceId), retry: false });
-  const providers = useQuery({ ...modelProvidersQuery(workspaceId), retry: false });
+  // Shared with the settings screens (the same queries); coding agents come and go as workers
+  // report their images, so a minute's staleness is fine.
+  const settings = useQuery({ ...agentSettingsQuery(workspaceId), staleTime: 60_000 });
+  const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
+  const providers = useQuery({ ...modelProvidersQuery(workspaceId), staleTime: 60_000, retry: false });
 
   // The agent and model: picked here, else the chat's, else the last one used, else the default.
-  const agents = useMemo(() => chatAgents(mergeAgents(settings.data, agentList.data)), [settings.data, agentList.data]);
+  const agents = useMemo(() => chatAgents(agentList.data), [agentList.data]);
   const [picked, setPicked] = useState<{ chatId: string | null; agentId: string } | null>(null);
   const [lastAgent, setLastAgent] = useStoredState<string | null>(
     `otterflo.chats.agent.${workspaceId}`,
@@ -94,14 +91,14 @@ export function ChatPanel({
   );
   const pickedHere = picked && picked.chatId === chatId ? picked.agentId : null;
   const agent = pickAgent(agents, [pickedHere, chat.data?.agentId, chatId ? null : lastAgent, settings.data?.defaultAgent]);
-  const agentName = agent ? agentDisplayName(agent.id, agent.name) : "the agent";
+  const agentName = agent ? agentDisplayName(agent) : "the agent";
   const models = useMemo(() => modelChoices(agent, providers.data, settings.data?.defaultModel), [agent, providers.data, settings.data]);
   const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(`otterflo.chats.models.${workspaceId}`, {}, isModelMemory);
   const model = (agent && models.find((choice) => choice.key === modelMemory[agent.id])) || models[0] || null;
 
   // The newest run: Stop, the approval keys and the queue follow it.
   const history = useMemo(() => messages.data ?? [], [messages.data]);
-  const latest = latestRunId(history) ?? chat.data?.activeRun?.id ?? null;
+  const latest = chatRunId(history, chat.data);
   const run = useRun(latest, { follow: true });
   const running = isRunActive(run);
   const myApproval = pendingApprovalFor(run, me.user.id);
@@ -115,10 +112,17 @@ export function ChatPanel({
   const sendContextRef = useRef(sendContext);
   sendContextRef.current = sendContext;
 
-  // A message queued behind a run that ended without this tab hearing it goes out now.
+  // A message queued behind a run that ended without this tab hearing it (a reload) goes out now.
+  // After a 409 it waits for the run that was going: following that run makes its end send the
+  // message (the runs store's `ended`), so nothing here retries, let alone in a loop.
   useEffect(() => {
-    if (chatId && queued && !queued.error && run.ended) void flushQueued(sendContextRef.current, chatId);
-  }, [chatId, queued, run.ended]);
+    if (!chatId || !queued || queued.error) return;
+    if ((queued.attempts ?? 0) === 0) {
+      if (run.ended) void flushQueued(sendContextRef.current, chatId);
+      return;
+    }
+    if (queued.waitFor && !store.getRun(queued.waitFor).ended) store.follow(queued.waitFor);
+  }, [chatId, queued, run.ended, store]);
 
   // Another chat: nothing half-done carries over.
   useEffect(() => setDenyingId(null), [chatId]);
@@ -177,6 +181,8 @@ export function ChatPanel({
       inApprovalCard: Boolean(target.closest?.("[data-approval-card]")),
       fieldText: isEditableTarget(target) ? ((target as HTMLInputElement | HTMLTextAreaElement).value ?? "") : null,
       platform,
+      // An input the API cut short can't be allowed: the person hasn't seen all of it.
+      allowable: canAllow(myApproval),
     });
     if (!decision) return;
     event.preventDefault();
@@ -197,13 +203,8 @@ export function ChatPanel({
   const readOnly = chat.data?.access === "view";
 
   const missing = chatId && chat.isError;
-  return (
-    <ShortcutScope
-      page={wide}
-      render={<section aria-label="Chat" />}
-      onKeyDown={onKeyDown}
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
-    >
+  const content = (
+    <>
       <ChatHeader
         workspaceId={workspaceId}
         chatId={missing ? null : chatId}
@@ -299,7 +300,21 @@ export function ChatPanel({
           viewerId={me.user.id}
         />
       ) : null}
+    </>
+  );
+
+  // On the Chats page the chat is the page's scope. Beside the files it has none of its own:
+  // Stop (⌘.) binds to the workbench's page scope, so it works from the editor too. The column
+  // still takes focus on click, so the approval keys above hear keys after a click in the chat.
+  const className = "flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none";
+  return wide ? (
+    <ShortcutScope page render={<section aria-label="Chat" />} onKeyDown={onKeyDown} className={className}>
+      {content}
     </ShortcutScope>
+  ) : (
+    <section aria-label="Chat" tabIndex={-1} onKeyDown={onKeyDown} className={className}>
+      {content}
+    </section>
   );
 }
 

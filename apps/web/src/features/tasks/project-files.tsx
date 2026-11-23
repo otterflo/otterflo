@@ -12,11 +12,11 @@ import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-stora
 import { ancestorsOf, childrenOf, getNode, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { fileTextQuery } from "@/features/files/content";
-import { MarkdownPreview } from "@/features/files/editor/markdown-preview";
 import { FileIcon, FolderIcon } from "@/features/files/file-icon";
 import { fileKind } from "@/features/files/file-kinds";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { showsAgentEdit } from "@/features/files/review";
+import { Markdown } from "@/lib/markdown";
 import { firstName, folderLabel, formatDay } from "./format";
 import type { Project, TaskSummary } from "./types";
 
@@ -121,7 +121,7 @@ export function ProjectFiles({
       <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-2.5">
         <div className="flex h-6 shrink-0 items-center gap-1.5 pb-1 pl-1.5">
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{folderLabel(project.path)}</span>
-          <button type="button" className="shrink-0 text-xs font-medium text-link hover:underline" onClick={() => openInFiles(folder)}>
+          <button type="button" className="shrink-0 rounded-sm text-xs font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:underline" onClick={() => openInFiles(folder)}>
             Open in Files
           </button>
         </div>
@@ -264,7 +264,7 @@ function FilePreview({ node, onEdit }: { node: TreeNode; onEdit: () => void }) {
               {parts.front}
             </pre>
           ) : null}
-          <MarkdownPreview text={parts.body} />
+          <Markdown text={parts.body} />
         </div>
       ) : (
         <pre className="max-w-full overflow-x-auto font-mono text-xs leading-5 whitespace-pre text-foreground">{text.data?.text}</pre>

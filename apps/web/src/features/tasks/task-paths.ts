@@ -29,3 +29,30 @@ export function parseTasksPath(pathname: string): TasksLocation {
   if (parts.length === 2 && parts[1]) return { view: "task", taskId: parts[1] };
   return { view: "elsewhere" };
 }
+
+// Search params ----------------------------------------------------------------------------
+
+/** A team's tasks as a board or a list (W13, W14). */
+export type TaskView = "board" | "list";
+
+/** `/tasks/teams/:teamId?view=list`. */
+export interface TeamTasksSearch {
+  view?: TaskView;
+}
+
+export function validateTeamTasksSearch(search: Record<string, unknown>): TeamTasksSearch {
+  return { view: search.view === "list" || search.view === "board" ? search.view : undefined };
+}
+
+export type ProjectTab = "overview" | "tasks" | "files";
+
+/** `/tasks/projects/:projectId?tab=files&file=<node id>`. */
+export interface ProjectSearch {
+  tab?: ProjectTab;
+  file?: string;
+}
+
+export function validateProjectSearch(search: Record<string, unknown>): ProjectSearch {
+  const tab = search.tab === "overview" || search.tab === "tasks" || search.tab === "files" ? search.tab : undefined;
+  return { tab, file: typeof search.file === "string" && search.file ? search.file : undefined };
+}

@@ -1,5 +1,7 @@
+import { StringDecoder } from 'node:string_decoder';
 import type { AcpAgent } from '../agents/acp-agents.js';
-import { runInSandbox } from '../harness/lifecycle.js';
+import { runInSandbox, type WorkspaceOptions } from '../harness/lifecycle.js';
+import { tailText } from '../text.js';
 import type {
   Harness,
   HarnessCallbacks,
@@ -10,7 +12,6 @@ import type {
   SandboxNetwork,
   SandboxProvider,
 } from '../types.js';
-import type { WorkspaceLimits } from '../workspace/sync.js';
 import { AcpSession } from './session.js';
 
 export interface AcpHarnessOptions {
@@ -28,7 +29,9 @@ export interface AcpHarnessOptions {
   labels?: Record<string, string>;
   /** How long the agent may take to stop after a cancel. Default 15 seconds. */
   stopTimeoutMs?: number;
-  workspace?: { exclude?: string[]; applyDeletes?: boolean; limits?: WorkspaceLimits };
+  workspace?: WorkspaceOptions;
+  /** How long to keep a sandbox whose changed files could not be saved. Default one hour. */
+  keepFailedMs?: number;
   fetch?: typeof fetch;
   log?: (message: string, details?: Record<string, unknown>) => void;
 }
@@ -63,7 +66,11 @@ export class AcpHarness implements Harness {
         ...(this.#o.env ? { env: this.#o.env } : {}),
         ...(this.#o.network ? { network: this.#o.network } : {}),
         ...(this.#o.labels ? { labels: this.#o.labels } : {}),
-        ...(this.#o.workspace ? { workspace: this.#o.workspace } : {}),
+        // The agent's own settings never come from the workspace's files, nor go back to them.
+        ...(this.#o.workspace || agent.leaveOut
+          ? { workspace: { ...this.#o.workspace, leaveOut: [...(this.#o.workspace?.leaveOut ?? []), ...(agent.leaveOut ?? [])] } }
+          : {}),
+        ...(this.#o.keepFailedMs !== undefined ? { keepFailedMs: this.#o.keepFailedMs } : {}),
         ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}),
       },
       run,
@@ -72,9 +79,11 @@ export class AcpHarness implements Harness {
         if (files.length > 0) await context.sandbox.writeFiles(files);
         // Secrets go to the agent's process only, never into the container's configuration.
         const process = await context.sandbox.spawn(agent.command, { env, cwd: run.workdir });
+        // Decoded as a stream, so a character split across two chunks stays whole.
+        const decoder = new StringDecoder('utf8');
         let stderr = '';
         process.stderr.on('data', (chunk: Buffer | string) => {
-          stderr = (stderr + String(chunk)).slice(-STDERR_KEPT);
+          stderr = tailText(stderr + (typeof chunk === 'string' ? chunk : decoder.write(chunk)), STDERR_KEPT);
         });
         try {
           const session = new AcpSession({

@@ -5,10 +5,12 @@ import {
   applyEvent,
   applyEvents,
   childrenOf,
+  comesIntoView,
   descendantIds,
   emptyTree,
   findChild,
   getNode,
+  leavesView,
   listFiles,
   loadTree,
   nodeAtPath,
@@ -166,6 +168,42 @@ describe("applying feed events", () => {
     expect(pathOf(state, "brief")).toBe("/Marketing/Launch/brief.md");
     // A move doesn't change content, so size and hash stay.
     expect(getNode(state, "brief")?.size).toBe(10);
+  });
+
+  it("removes a node, and everything in it, that moves into a share root the tree can't list", () => {
+    const moved = event({ seq: 11, nodeId: "m-launch", kind: "move", nodeKind: "folder", rootId: "hidden", parentId: "h1", fromRootId: "m", name: "Launch", path: "/Hidden/Launch", version: null });
+    expect(leavesView(loaded().nodes, moved)).toBe(true);
+    const state = applyEvent(loaded(), moved);
+    expect(getNode(state, "m-launch")).toBeUndefined();
+    expect(getNode(state, "plan")).toBeUndefined();
+    expect(childrenOf(state, "m").map((n) => n.id)).toEqual(["brief"]);
+    expect(state.cursor).toBe("11");
+  });
+
+  it("removes a node that a move sends without where it went", () => {
+    const moved = event({ seq: 11, nodeId: "plan", kind: "move", rootId: "hidden", fromRootId: "m", parentId: null, name: null, path: null });
+    expect(leavesView(loaded().nodes, moved)).toBe(true);
+    const state = applyEvent(loaded(), moved);
+    expect(getNode(state, "plan")).toBeUndefined();
+    expect(childrenOf(state, "m-launch")).toEqual([]);
+  });
+
+  it("keeps a move between share roots it can list, and moves everything inside along", () => {
+    const moved = event({ seq: 11, nodeId: "m-launch", kind: "move", nodeKind: "folder", rootId: "s", parentId: "s", fromRootId: "m", name: "Launch", path: "/Sales/Launch", version: null });
+    expect(leavesView(loaded().nodes, moved)).toBe(false);
+    expect(comesIntoView(loaded(), moved)).toBe(false);
+    const state = applyEvent(loaded(), moved);
+    expect(pathOf(state, "plan")).toBe("/Sales/Launch/plan.md");
+    expect(getNode(state, "plan")?.rootId).toBe("s");
+    expect(getNode(state, "brief")?.rootId).toBe("m");
+  });
+
+  it("knows a move brings a node into view when it hasn't seen it, or it left a root it can't list", () => {
+    const unseen = event({ seq: 11, nodeId: "research", kind: "move", nodeKind: "folder", name: "Research", path: "/Marketing/Research", version: null, fromRootId: "hidden" });
+    expect(comesIntoView(loaded(), unseen)).toBe(true);
+    const withinView = event({ seq: 11, nodeId: "brief", kind: "move", parentId: "m-launch", name: "brief.md", path: "/Marketing/Launch/brief.md" });
+    expect(comesIntoView(loaded(), withinView)).toBe(false);
+    expect(comesIntoView(loaded(), event({ seq: 11, nodeId: "brief", kind: "rename", name: "b.md" }))).toBe(false);
   });
 
   it("removes a deleted folder and everything inside it", () => {

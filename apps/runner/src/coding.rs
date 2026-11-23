@@ -1,0 +1,1367 @@
+//! One coding agent's run, from its start to its last event: the model proxy's route and token,
+//! the harness run with the sandbox's network, the run's MCP server and rules, the files, and
+//! how the run ends. Ported from the worker's `kinds/harness-kind.ts`, `coding/coding-agents.ts`
+//! and `worker.ts`.
+
+use crate::api::Api;
+use crate::endpoints::private_endpoint_problem;
+use crate::events::{EventSink, EventWriter};
+use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
+use crate::protocol::{ModelRef, RunContext};
+use crate::proxy::{Api as ProxyApi, ModelProxy, ProxyRoute, ProxyRun};
+use crate::records::RUNNER_LABEL;
+use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
+use crate::sandbox::SandboxNetwork;
+use crate::segment::{Approvals, Segment, StopReason, stop_summary};
+use crate::storage::Tokens;
+use async_trait::async_trait;
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Mutex as AsyncMutex;
+
+/// Where the agent works in its sandbox. The sandbox images use it as their working directory.
+pub const SANDBOX_WORKDIR: &str = "/workspace";
+/// The harness ids the runner offers. Codex is wired but unverified, so it isn't one.
+pub const OFFERED: [&str; 2] = ["opencode", "claude-code"];
+
+/// Development keys, used when a workspace has no key for a run's model.
+#[derive(Clone, Default)]
+pub struct DevKeys {
+    pub anthropic: Option<String>,
+    pub openai: Option<String>,
+}
+
+fn label(provider: &str) -> &str {
+    match provider {
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "mistral" => "Mistral",
+        "google" => "Google",
+        "openai-compatible" => "OpenAI-compatible",
+        other => other,
+    }
+}
+
+/// Where the proxy sends a run's model calls: the provider, with the workspace's key or the
+/// development key. A message for the person when there is no way.
+pub fn proxy_route(
+    model: &crate::protocol::ContextModel,
+    keys: &DevKeys,
+    anthropic_url: &str,
+    fast: Option<&ModelRef>,
+) -> Result<ProxyRoute, String> {
+    let name = label(&model.provider);
+    if model.key_unreadable {
+        return Err(format!(
+            "The {name} key saved for this workspace can't be read on this server. An owner or admin can add it again under model providers."
+        ));
+    }
+    let base = model.base_url.clone().filter(|b| !b.trim().is_empty());
+    // The development key serves only runs that no provider of the workspace serves, at the
+    // provider's own address. It never goes to a workspace's provider or a custom base URL.
+    let dev = match model.provider.as_str() {
+        _ if model.provider_id.is_some() || base.is_some() => None,
+        "anthropic" => keys.anthropic.clone(),
+        "openai" => keys.openai.clone(),
+        _ => None,
+    };
+    let key = model.api_key.clone().filter(|k| !k.is_empty()).or(dev);
+    let need = || {
+        key.clone().ok_or_else(|| format!("There is no {name} key for this workspace. An owner or admin can add {name} under model providers."))
+    };
+    let (api, base_url, api_key) = match model.provider.as_str() {
+        "anthropic" => (
+            ProxyApi::Anthropic,
+            anthropic_url.to_string(),
+            Some(need()?),
+        ),
+        "openai" => (
+            ProxyApi::OpenAi,
+            base.unwrap_or_else(|| "https://api.openai.com/v1".into()),
+            Some(need()?),
+        ),
+        "mistral" => (
+            ProxyApi::OpenAi,
+            "https://api.mistral.ai/v1".into(),
+            Some(need()?),
+        ),
+        "openai-compatible" => {
+            let Some(base) = base else {
+                return Err("This OpenAI-compatible provider has no address. Add it again with its base URL.".into());
+            };
+            (ProxyApi::OpenAi, base, key)
+        }
+        _ => {
+            return Err(format!(
+                "Coding agents can't use {name} models on this server yet. Pick an Anthropic, OpenAI, Mistral or OpenAI-compatible model."
+            ));
+        }
+    };
+    // The fast model shares the run's provider, key and endpoint.
+    let fast_model = fast
+        .filter(|f| f.provider == model.provider && f.id != model.id)
+        .map(|f| f.id.clone());
+    Ok(ProxyRoute {
+        api,
+        provider: model.provider.clone(),
+        base_url,
+        api_key,
+        model: model.id.clone(),
+        fast_model,
+    })
+}
+
+/// The run's `webfetch` rule: Allowed lets its sandbox and its model provider reach the web.
+fn webfetch_allowed(rules: &Rules) -> bool {
+    rule_for(&ToolRef::sandbox("webfetch", "webfetch"), rules) == Rule::Allowed
+}
+
+/// What the sandboxes of this runner may reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Networks {
+    /// A network per sandbox; `egress` is the server's ceiling (SANDBOX_EGRESS).
+    PerRun { egress: bool },
+    /// A runner on the host has no network per sandbox, so its sandboxes always use egress.
+    EgressOnly,
+}
+
+/// The sandbox's network for a run: the internet only when its webfetch rule is Allowed and the
+/// server allows it.
+pub fn sandbox_network(rules: &Rules, networks: Networks) -> SandboxNetwork {
+    match networks {
+        Networks::EgressOnly => SandboxNetwork::Egress,
+        Networks::PerRun { egress } if egress && webfetch_allowed(rules) => SandboxNetwork::Egress,
+        Networks::PerRun { .. } => SandboxNetwork::Internal,
+    }
+}
+
+/// Whether the model provider may reach the web for the run (its web search and fetch tools):
+/// the same rule and ceiling as the sandbox's own internet.
+pub fn web_allowed(rules: &Rules, egress: bool) -> bool {
+    egress && webfetch_allowed(rules)
+}
+
+/// The run's storage tokens, one at a time: reused until two minutes before they expire.
+pub struct StorageTokens {
+    api: Arc<dyn Api>,
+    run_id: String,
+    current: AsyncMutex<Option<(String, i64)>>,
+}
+
+impl StorageTokens {
+    pub fn new(api: Arc<dyn Api>, run_id: &str) -> Self {
+        Self {
+            api,
+            run_id: run_id.into(),
+            current: AsyncMutex::new(None),
+        }
+    }
+}
+
+const TOKEN_MARGIN_MS: i64 = 2 * 60_000;
+
+#[async_trait]
+impl Tokens for StorageTokens {
+    async fn token(&self) -> Result<String, String> {
+        let mut current = self.current.lock().await;
+        let now = chrono::Utc::now().timestamp_millis();
+        if let Some((token, until)) = current.as_ref()
+            && until - now > TOKEN_MARGIN_MS
+        {
+            return Ok(token.clone());
+        }
+        let fresh = self
+            .api
+            .storage_token(&self.run_id)
+            .await
+            .map_err(|e| e.message)?;
+        let until = chrono::DateTime::parse_from_rfc3339(&fresh.expires_at)
+            .map(|t| t.timestamp_millis())
+            .unwrap_or(now + 2 * TOKEN_MARGIN_MS);
+        *current = Some((fresh.token.clone(), until));
+        Ok(fresh.token)
+    }
+}
+
+/// The run's summary: the start of the agent's last message, or what it changed.
+pub fn finish_summary(last_message: &str, changed: &[String]) -> String {
+    let first = last_message.trim().split("\n\n").next().unwrap_or("");
+    let text = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !text.is_empty() {
+        return if text.chars().count() > 280 {
+            format!("{}…", text.chars().take(279).collect::<String>())
+        } else {
+            text
+        };
+    }
+    match changed {
+        [] => "Done.".into(),
+        [one] => format!("Done. Changed {one}."),
+        many => format!("Done. Changed {} files.", many.len()),
+    }
+}
+
+/// A summary that says which files were not saved because someone else saved them during the run.
+pub fn with_conflicts(summary: &str, conflicts: &[String]) -> String {
+    match conflicts {
+        [] => summary.into(),
+        [one] => {
+            format!("{summary} Not saved, because someone else changed it during the run: {one}.")
+        }
+        many => format!(
+            "{summary} Not saved, because someone else changed them during the run: {} files.",
+            many.len()
+        ),
+    }
+}
+
+/// `opencode=image,claude-code=image` over the defaults.
+pub fn parse_images(
+    value: Option<&str>,
+    defaults: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let mut images = defaults.clone();
+    for pair in value.unwrap_or("").split(',') {
+        if let Some((id, image)) = pair.split_once('=') {
+            let (id, image) = (id.trim(), image.trim());
+            if !id.is_empty() && !image.is_empty() {
+                images.insert(id.into(), image.into());
+            }
+        }
+    }
+    images
+}
+
+/// What to change in `otterflo:agents:available`: the fields to drop (lapsed ones, and this
+/// runner's that it can no longer run) and the ones to set.
+pub fn report_changes(
+    reported: &HashMap<String, String>,
+    mine: &[String],
+    me: &str,
+    now_ms: i64,
+) -> (Vec<String>, Vec<String>) {
+    let mine: Vec<String> = mine.iter().map(|id| format!("{id}|{me}")).collect();
+    let mut stale: Vec<String> = reported
+        .iter()
+        .filter(|(field, until)| {
+            until.parse::<i64>().unwrap_or(0) <= now_ms
+                || (field.ends_with(&format!("|{me}")) && !mine.contains(field))
+        })
+        .map(|(field, _)| field.clone())
+        .collect();
+    stale.sort();
+    (stale, mine)
+}
+
+/// How a coding run ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Finished(String),
+    Stopped,
+    Failed(String),
+}
+
+/// What a coding run needs from the runner.
+pub struct Coding {
+    pub api: Arc<dyn Api>,
+    pub writer: Arc<dyn EventWriter>,
+    pub proxy: Arc<ModelProxy>,
+    /// The harnesses this runner can run now, by id.
+    pub harnesses: Mutex<HashMap<String, Arc<dyn Harness>>>,
+    pub keys: DevKeys,
+    pub anthropic_url: String,
+    /// The Otterflo MCP endpoint as sandboxes reach it. Default: the context's.
+    pub mcp_url: Option<String>,
+    /// The storage service as the runner reaches it. Default: the context's.
+    pub storage_url: Option<String>,
+    pub networks: Networks,
+    pub allow_private: bool,
+    /// The runner's name, on its sandboxes.
+    pub consumer: String,
+}
+
+impl Coding {
+    pub fn harness(&self, id: &str) -> Option<Arc<dyn Harness>> {
+        self.harnesses.lock().unwrap().get(id).cloned()
+    }
+
+    /// Runs a coding run: its events, its harness, and its last event. `track` sees the run's
+    /// segment while it goes, for stops, holds and the concurrency count.
+    pub async fn run(
+        &self,
+        ctx: Arc<RunContext>,
+        approvals: Arc<dyn Approvals>,
+        track: impl FnOnce(Arc<Segment>),
+    ) -> Ended {
+        let events = EventSink::new(self.writer.clone(), &ctx.run.id);
+        let segment = Segment::new(ctx.clone(), events.clone(), approvals);
+        track(segment.clone());
+        events.send("run.started", json!({ "run": ctx.run_raw }));
+        let harness_id = ctx.run.agent.harness.clone();
+        let result = match self.harness(&harness_id) {
+            None if OFFERED.contains(&harness_id.as_str()) => Ended::Failed(format!(
+                "{} can't run on this runner: its sandbox image is not on this machine.",
+                ctx.run.agent.name
+            )),
+            None => Ended::Failed(format!(
+                "{} isn't connected to this runner yet.",
+                ctx.run.agent.name
+            )),
+            Some(harness) => match self.refused_endpoint(&ctx).await {
+                Some(problem) => Ended::Failed(problem),
+                None => {
+                    tracing::info!(
+                        "Run {}: starting {} on {}/{}",
+                        ctx.run.id,
+                        harness_id,
+                        ctx.model.provider,
+                        ctx.model.id
+                    );
+                    self.run_harness(harness, &segment).await
+                }
+            },
+        };
+        let ended = self.finish(&ctx, &segment, &events, result).await;
+        segment.dispose();
+        ended
+    }
+
+    /// With ALLOW_PRIVATE_MODEL_ENDPOINTS off, why the run's model endpoint can't be called.
+    async fn refused_endpoint(&self, ctx: &RunContext) -> Option<String> {
+        if self.allow_private {
+            return None;
+        }
+        private_endpoint_problem(ctx.model.base_url.as_deref()?).await
+    }
+
+    async fn run_harness(&self, harness: Arc<dyn Harness>, segment: &Arc<Segment>) -> Ended {
+        let ctx = segment.ctx.clone();
+        let route = match proxy_route(
+            &ctx.model,
+            &self.keys,
+            &self.anthropic_url,
+            ctx.fast_model.as_ref(),
+        ) {
+            Ok(route) => route,
+            Err(message) => return Ended::Failed(message),
+        };
+        let storage_url = self.storage_url.clone().or_else(|| ctx.storage_url.clone());
+        if ctx.folder.is_some() && storage_url.is_none() {
+            return Ended::Failed("The runner does not know where the storage service is, so it cannot copy the files in.".into());
+        }
+        let egress = matches!(
+            self.networks,
+            Networks::PerRun { egress: true } | Networks::EgressOnly
+        );
+        let fast_id = route.fast_model.clone();
+        let opened = self.proxy.open(ProxyRun {
+            run_id: ctx.run.id.clone(),
+            route,
+            meter: segment.clone(),
+            web: web_allowed(&ctx.rules, egress),
+        });
+        let run = HarnessRun {
+            run_id: ctx.run.id.clone(),
+            instruction: ctx.instruction.clone(),
+            workdir: SANDBOX_WORKDIR.into(),
+            // The proxy token stands in for the key; the base URL is the proxy's.
+            model: HarnessModel {
+                provider: ctx.model.provider.clone(),
+                id: ctx.model.id.clone(),
+                api_key: Some(opened.token.clone()),
+                base_url: Some(opened.base_url.clone()),
+                fast_id,
+            },
+            mcp_servers: vec![McpServer {
+                name: OTTERFLO_SERVER.into(),
+                url: self.mcp_url.clone().unwrap_or_else(|| ctx.mcp.url.clone()),
+                headers: vec![("Authorization".into(), format!("Bearer {}", ctx.mcp.token))],
+            }],
+            rules: harness_rules(&ctx.rules),
+            files: match (&ctx.folder, storage_url) {
+                (Some(folder), Some(storage_url)) => Some(HarnessFiles {
+                    storage_url,
+                    folder: folder.clone(),
+                    tokens: Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
+                }),
+                _ => None,
+            },
+            network: sandbox_network(&ctx.rules, self.networks),
+            labels: BTreeMap::from([(RUNNER_LABEL.to_string(), self.consumer.clone())]),
+        };
+        let result = harness
+            .run(run, segment.clone(), segment.stop.clone())
+            .await;
+        self.proxy.close(&opened.token);
+        // Tokens and cost come from the proxy, which saw every call.
+        segment.changed(&result.changed_files);
+        segment.conflicted(&result.conflicts);
+        if segment.stop.is_cancelled() || result.status == Status::Stopped {
+            return Ended::Stopped;
+        }
+        match result.status {
+            Status::Failed => Ended::Failed(if result.summary.is_empty() {
+                format!("{} failed.", ctx.run.agent.name)
+            } else {
+                result.summary
+            }),
+            _ => Ended::Finished(result.summary),
+        }
+    }
+
+    async fn finish(
+        &self,
+        ctx: &RunContext,
+        segment: &Arc<Segment>,
+        events: &Arc<EventSink>,
+        result: Ended,
+    ) -> Ended {
+        let reason = segment.stop_reason();
+        let changed = segment.changed_files();
+        let result = match (reason, result) {
+            (Some(StopReason::Shutdown), _) => Ended::Failed(crate::records::interrupted_message(
+                &ctx.run.agent.name,
+                changed.len(),
+            )),
+            (Some(_), Ended::Failed(error)) => Ended::Failed(error),
+            (Some(_), _) => Ended::Stopped,
+            (None, result) => result,
+        };
+        segment.complete_message().await;
+        let usage = segment.usage().rounded();
+        let conflicts = segment.conflicts();
+        match &result {
+            Ended::Failed(error) => {
+                events.send("run.failed", json!({ "error": error, "usage": usage, "changedFiles": changed, "conflicts": conflicts }));
+                tracing::info!("Run {}: failed ({error})", ctx.run.id);
+            }
+            Ended::Stopped => {
+                let summary = with_conflicts(
+                    &stop_summary(reason.unwrap_or(StopReason::Stop), ctx),
+                    &conflicts,
+                );
+                events.send("run.finished", json!({ "status": "stopped", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }));
+                tracing::info!("Run {}: stopped", ctx.run.id);
+            }
+            Ended::Finished(summary) => {
+                let base = if summary.trim().is_empty() {
+                    segment.last_message()
+                } else {
+                    summary.clone()
+                };
+                let summary = with_conflicts(&finish_summary(&base, &changed), &conflicts);
+                events.send("run.finished", json!({ "status": "finished", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }));
+                tracing::info!("Run {}: finished", ctx.run.id);
+            }
+        }
+        // The last event must reach the API, or the run would never end.
+        for attempt in 0..5 {
+            match events.flush().await {
+                Ok(()) => break,
+                Err(error) if attempt == 4 => {
+                    tracing::error!("Run {}: could not send its last event: {error}", ctx.run.id)
+                }
+                Err(_) => tokio::time::sleep(Duration::from_secs(1 << attempt)).await,
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{ApiError, ExpiredApproval, StorageToken};
+    use crate::events::MemoryEvents;
+    use crate::harness::{ApprovalRequest, Callbacks, HarnessEvent, HarnessResult, StepStatus};
+    use crate::protocol::{ContextModel, Decision};
+    use crate::proxy::ProxyOptions;
+    use crate::rules::Rule::{Allowed, Ask, Off};
+    use crate::rules::rules;
+    use crate::segment::Answer;
+    use crate::segment::tests::RUN;
+    use serde_json::Value;
+    use tokio_util::sync::CancellationToken;
+
+    fn context_model(
+        provider: &str,
+        id: &str,
+        key: Option<&str>,
+        base: Option<&str>,
+    ) -> ContextModel {
+        serde_json::from_value(
+            json!({ "provider": provider, "id": id, "apiKey": key, "baseUrl": base }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn keeps_the_development_key_to_runs_no_workspace_provider_serves() {
+        let keys = DevKeys {
+            anthropic: Some("sk-dev-anthropic".into()),
+            openai: Some("sk-dev-openai".into()),
+        };
+        let route = |model: Value| {
+            proxy_route(
+                &serde_json::from_value(model).unwrap(),
+                &keys,
+                "https://api.anthropic.com",
+                None,
+            )
+        };
+        // No provider and no address of its own: the development key.
+        let fallback = route(
+            json!({ "provider": "openai", "id": "gpt-6.2-sol", "apiKey": null, "baseUrl": null, "providerId": null, "keyUnreadable": false }),
+        );
+        assert_eq!(fallback.unwrap().api_key.as_deref(), Some("sk-dev-openai"));
+        // A provider the workspace added, without a key: not the server's key.
+        let added = route(
+            json!({ "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": null, "baseUrl": null, "providerId": "5f0e2c1a-0000-4000-8000-000000000001", "keyUnreadable": false }),
+        );
+        assert_eq!(
+            added.unwrap_err(),
+            "There is no Anthropic key for this workspace. An owner or admin can add Anthropic under model providers."
+        );
+        // A custom address never gets the server's key, with or without a provider id.
+        for provider_id in [json!(null), json!("5f0e2c1a-0000-4000-8000-000000000002")] {
+            let custom = route(
+                json!({ "provider": "openai", "id": "gpt-6.2-sol", "apiKey": null, "baseUrl": "https://llm-proxy.example.com/v1", "providerId": provider_id }),
+            );
+            assert!(custom.unwrap_err().starts_with("There is no OpenAI key"));
+            let compatible = route(json!({ "provider": "openai-compatible", "id": "llama", "baseUrl": "https://llm.example.com/v1", "providerId": provider_id })).unwrap();
+            assert_eq!(
+                (compatible.base_url.as_str(), compatible.api_key),
+                ("https://llm.example.com/v1", None)
+            );
+        }
+        // The workspace's own key wins either way.
+        let own = route(json!({ "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-ws", "baseUrl": "https://llm-proxy.example.com/v1", "providerId": "5f0e2c1a-0000-4000-8000-000000000002" })).unwrap();
+        assert_eq!(
+            (own.base_url.as_str(), own.api_key.as_deref()),
+            ("https://llm-proxy.example.com/v1", Some("sk-ws"))
+        );
+        // A key the server can't read fails the run, plainly.
+        let unreadable = route(
+            json!({ "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": null, "baseUrl": null, "providerId": "5f0e2c1a-0000-4000-8000-000000000001", "keyUnreadable": true }),
+        );
+        assert_eq!(
+            unreadable.unwrap_err(),
+            "The Anthropic key saved for this workspace can't be read on this server. An owner or admin can add it again under model providers."
+        );
+        // Contexts from before the fields existed read as no provider and a readable key.
+        let older: ContextModel =
+            serde_json::from_value(json!({ "provider": "openai", "id": "gpt-6.2-sol" })).unwrap();
+        assert_eq!((older.provider_id, older.key_unreadable), (None, false));
+        let debug = format!(
+            "{:?}",
+            context_model("openai", "gpt-6.2-sol", Some("sk-secret"), None)
+        );
+        assert!(!debug.contains("sk-secret") && debug.contains("key_unreadable: false"));
+    }
+
+    #[test]
+    fn routes_model_calls_to_the_provider_with_the_workspace_key_or_the_development_key() {
+        let keys = DevKeys {
+            anthropic: Some("sk-dev-anthropic".into()),
+            openai: Some("sk-dev-openai".into()),
+        };
+        let anthropic = proxy_route(
+            &context_model("anthropic", "claude-sonnet-5-5", Some("sk-ws"), None),
+            &keys,
+            "https://api.anthropic.com",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                anthropic.api,
+                anthropic.base_url.as_str(),
+                anthropic.api_key.as_deref()
+            ),
+            (
+                ProxyApi::Anthropic,
+                "https://api.anthropic.com",
+                Some("sk-ws")
+            )
+        );
+        let openai = proxy_route(
+            &context_model("openai", "gpt-6.2-sol", None, None),
+            &keys,
+            "x",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (openai.base_url.as_str(), openai.api_key.as_deref()),
+            ("https://api.openai.com/v1", Some("sk-dev-openai"))
+        );
+        assert_eq!(
+            proxy_route(
+                &context_model("mistral", "mistral-large-4", Some("k"), None),
+                &DevKeys::default(),
+                "x",
+                None
+            )
+            .unwrap()
+            .base_url,
+            "https://api.mistral.ai/v1"
+        );
+        let local = proxy_route(
+            &context_model(
+                "openai-compatible",
+                "llama",
+                None,
+                Some("http://localhost:11434/v1"),
+            ),
+            &DevKeys::default(),
+            "x",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (local.base_url.as_str(), local.api_key),
+            ("http://localhost:11434/v1", None)
+        );
+        let no_key = proxy_route(
+            &context_model("anthropic", "x", None, None),
+            &DevKeys::default(),
+            "x",
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            no_key,
+            "There is no Anthropic key for this workspace. An owner or admin can add Anthropic under model providers."
+        );
+        let google = proxy_route(
+            &context_model("google", "gemini-4-hydrogen", Some("k"), None),
+            &DevKeys::default(),
+            "x",
+            None,
+        )
+        .unwrap_err();
+        assert!(google.contains("can't use Google models"));
+        assert_eq!(
+            proxy_route(
+                &context_model("anthropic", "x", Some("k"), None),
+                &DevKeys::default(),
+                "http://127.0.0.1:9997",
+                None
+            )
+            .unwrap()
+            .base_url,
+            "http://127.0.0.1:9997"
+        );
+    }
+
+    #[test]
+    fn routes_the_agents_small_calls_to_the_fast_model_on_the_runs_provider() {
+        let model = context_model("anthropic", "claude-sonnet-5-5", Some("sk-ws"), None);
+        let fast = |provider: &str, id: &str| ModelRef {
+            provider: provider.into(),
+            id: id.into(),
+        };
+        let route = proxy_route(
+            &model,
+            &DevKeys::default(),
+            "x",
+            Some(&fast("anthropic", "claude-haiku-5-5")),
+        )
+        .unwrap();
+        assert_eq!(
+            (route.model.as_str(), route.fast_model.as_deref()),
+            ("claude-sonnet-5-5", Some("claude-haiku-5-5"))
+        );
+        assert_eq!(
+            proxy_route(
+                &model,
+                &DevKeys::default(),
+                "x",
+                Some(&fast("openai", "gpt-6-luna"))
+            )
+            .unwrap()
+            .fast_model,
+            None
+        );
+        assert_eq!(
+            proxy_route(
+                &model,
+                &DevKeys::default(),
+                "x",
+                Some(&fast("anthropic", "claude-sonnet-5-5"))
+            )
+            .unwrap()
+            .fast_model,
+            None
+        );
+    }
+
+    #[test]
+    fn gives_the_internet_only_to_runs_whose_webfetch_rule_is_allowed_up_to_the_ceiling() {
+        let on = Networks::PerRun { egress: true };
+        let off = Networks::PerRun { egress: false };
+        assert_eq!(
+            sandbox_network(&rules(&[("webfetch", Allowed)]), on),
+            SandboxNetwork::Egress
+        );
+        assert_eq!(
+            sandbox_network(&rules(&[("*", Allowed)]), on),
+            SandboxNetwork::Egress
+        );
+        assert_eq!(
+            sandbox_network(&rules(&[("webfetch", Ask)]), on),
+            SandboxNetwork::Internal
+        );
+        assert_eq!(sandbox_network(&Rules::new(), on), SandboxNetwork::Internal);
+        assert_eq!(
+            sandbox_network(&rules(&[("*", Allowed), ("webfetch", Off)]), on),
+            SandboxNetwork::Internal
+        );
+        // The server's setting is the ceiling.
+        assert_eq!(
+            sandbox_network(&rules(&[("webfetch", Allowed)]), off),
+            SandboxNetwork::Internal
+        );
+        // A runner on the host reaches its sandboxes through egress only.
+        assert_eq!(
+            sandbox_network(&rules(&[("webfetch", Off)]), Networks::EgressOnly),
+            SandboxNetwork::Egress
+        );
+        assert!(web_allowed(&rules(&[("webfetch", Allowed)]), true));
+        assert!(!web_allowed(&rules(&[("webfetch", Allowed)]), false));
+        assert!(!web_allowed(&rules(&[("webfetch", Ask)]), true));
+    }
+
+    #[test]
+    fn sums_up_a_run() {
+        assert_eq!(
+            finish_summary("Updated the plan.\n\nDetails follow.", &[]),
+            "Updated the plan."
+        );
+        assert_eq!(
+            finish_summary("", &["/General/a.md".into()]),
+            "Done. Changed /General/a.md."
+        );
+        assert_eq!(
+            finish_summary("", &["/a".into(), "/b".into()]),
+            "Done. Changed 2 files."
+        );
+        assert_eq!(finish_summary("", &[]), "Done.");
+        assert_eq!(finish_summary(&"x".repeat(400), &[]).chars().count(), 280);
+        assert_eq!(finish_summary(&"🦦".repeat(400), &[]).chars().count(), 280);
+        assert_eq!(with_conflicts("Done.", &[]), "Done.");
+        assert_eq!(
+            with_conflicts("Done.", &["/a.md".into()]),
+            "Done. Not saved, because someone else changed it during the run: /a.md."
+        );
+        assert_eq!(
+            with_conflicts("Done.", &["/a.md".into(), "/b.md".into()]),
+            "Done. Not saved, because someone else changed them during the run: 2 files."
+        );
+    }
+
+    #[test]
+    fn takes_images_by_harness_id_and_reports_what_it_can_run() {
+        let defaults = HashMap::from([(
+            "opencode".to_string(),
+            "otterflo-sandbox:opencode-2.3.2".to_string(),
+        )]);
+        assert_eq!(parse_images(None, &defaults), defaults);
+        let images = parse_images(
+            Some("opencode=registry.example.com/opencode:2.3.2, nonsense"),
+            &defaults,
+        );
+        assert_eq!(images["opencode"], "registry.example.com/opencode:2.3.2");
+        let reported = HashMap::from([
+            ("opencode|runner-a".to_string(), "5000".to_string()),
+            ("claude-code|runner-a".to_string(), "5000".to_string()),
+            ("opencode|agents-x".to_string(), "500".to_string()),
+            ("opencode|runner-b".to_string(), "5000".to_string()),
+        ]);
+        let (stale, set) = report_changes(
+            &reported,
+            &["opencode".into(), "sandbox:docker".into()],
+            "runner-a",
+            1000,
+        );
+        // Lapsed reports go, and this runner's own for what it can't run now.
+        assert_eq!(stale, ["claude-code|runner-a", "opencode|agents-x"]);
+        assert_eq!(set, ["opencode|runner-a", "sandbox:docker|runner-a"]);
+    }
+
+    // --- Whole runs with a fake harness: the proxy, approvals, budgets, stops and files ---------
+
+    struct FakeApi {
+        expired: Mutex<Vec<String>>,
+        tokens: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl Api for FakeApi {
+        async fn context(&self, _run_id: &str) -> Result<RunContext, ApiError> {
+            Err(ApiError {
+                status: 404,
+                message: "Run not found.".into(),
+            })
+        }
+        async fn storage_token(&self, run_id: &str) -> Result<StorageToken, ApiError> {
+            *self.tokens.lock().unwrap() += 1;
+            let expires = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
+            Ok(serde_json::from_value(
+                json!({ "token": format!("storage-token-for-{run_id}"), "expiresAt": expires }),
+            )
+            .unwrap())
+        }
+        async fn expire_approval(
+            &self,
+            _run_id: &str,
+            approval_id: &str,
+        ) -> Result<ExpiredApproval, ApiError> {
+            self.expired.lock().unwrap().push(approval_id.into());
+            Ok(ExpiredApproval {
+                status: "expired".into(),
+                decision: None,
+                message: None,
+                expired: 1,
+            })
+        }
+    }
+
+    /// Approvals answered from a channel the test controls.
+    struct TestApprovals {
+        api: Arc<FakeApi>,
+        answer: Mutex<Option<Answer>>,
+    }
+
+    #[async_trait]
+    impl Approvals for TestApprovals {
+        async fn wait(&self, _approval_id: &str, cancel: CancellationToken) -> Option<Answer> {
+            if let Some(answer) = self.answer.lock().unwrap().clone() {
+                return Some(answer);
+            }
+            cancel.cancelled().await;
+            None
+        }
+        async fn expire(
+            &self,
+            run_id: &str,
+            approval_id: &str,
+        ) -> Result<ExpiredApproval, ApiError> {
+            self.api.expire_approval(run_id, approval_id).await
+        }
+    }
+
+    type Script = Box<
+        dyn Fn(
+                HarnessRun,
+                Arc<dyn Callbacks>,
+                CancellationToken,
+            ) -> futures::future::BoxFuture<'static, HarnessResult>
+            + Send
+            + Sync,
+    >;
+
+    struct ScriptedHarness {
+        script: Script,
+        seen: Mutex<Option<HarnessRun>>,
+    }
+
+    #[async_trait]
+    impl Harness for ScriptedHarness {
+        fn id(&self) -> &str {
+            "opencode"
+        }
+        fn image(&self) -> &str {
+            "otterflo-sandbox:test"
+        }
+        async fn run(
+            &self,
+            run: HarnessRun,
+            callbacks: Arc<dyn Callbacks>,
+            stop: CancellationToken,
+        ) -> HarnessResult {
+            *self.seen.lock().unwrap() = Some(run.clone());
+            (self.script)(run, callbacks, stop).await
+        }
+    }
+
+    /// The calls a fake model got: the authorization header and the body.
+    type Calls = Arc<Mutex<Vec<(Option<String>, Value)>>>;
+
+    /// A model provider for the proxy: Chat Completions with fixed usage.
+    async fn fake_model(usage: Value) -> (String, Calls) {
+        let calls: Calls = Arc::default();
+        let seen = calls.clone();
+        let app = axum::Router::new().fallback(
+            move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                let seen = seen.clone();
+                let usage = usage.clone();
+                async move {
+                    let auth = headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    seen.lock()
+                        .unwrap()
+                        .push((auth, serde_json::from_slice(&body).unwrap_or(Value::Null)));
+                    axum::Json(json!({ "id": "chatcmpl-1", "choices": [], "usage": usage }))
+                }
+            },
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, calls)
+    }
+
+    struct Setup {
+        coding: Coding,
+        memory: Arc<MemoryEvents>,
+        api: Arc<FakeApi>,
+        harness: Arc<ScriptedHarness>,
+    }
+
+    async fn setup(script: Script) -> Setup {
+        let memory = Arc::new(MemoryEvents::default());
+        let api = Arc::new(FakeApi {
+            expired: Mutex::default(),
+            tokens: Mutex::new(0),
+        });
+        let proxy = Arc::new(
+            ModelProxy::start(ProxyOptions {
+                host: "127.0.0.1".into(),
+                port: 0,
+                public_url: None,
+                allow_private: true,
+            })
+            .await
+            .unwrap(),
+        );
+        let harness = Arc::new(ScriptedHarness {
+            script,
+            seen: Mutex::new(None),
+        });
+        let coding = Coding {
+            api: api.clone(),
+            writer: memory.clone(),
+            proxy,
+            harnesses: Mutex::new(HashMap::from([(
+                "opencode".to_string(),
+                harness.clone() as Arc<dyn Harness>,
+            )])),
+            keys: DevKeys::default(),
+            anthropic_url: "https://api.anthropic.com".into(),
+            mcp_url: Some("http://mcp.otterflo.internal/mcp".into()),
+            storage_url: None,
+            networks: Networks::PerRun { egress: false },
+            allow_private: true,
+            consumer: "runner-test".into(),
+        };
+        Setup {
+            coding,
+            memory,
+            api,
+            harness,
+        }
+    }
+
+    fn context(base_url: &str, budget: (f64, f64), timeout: f64) -> Arc<RunContext> {
+        let body = json!({
+            "run": { "id": RUN, "workspaceId": "w", "kind": "task", "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+            "instruction": "Work on the task MKT-1: Draft launch emails",
+            "model": { "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-workspace-real-key", "baseUrl": base_url },
+            "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
+            "rules": { "write_file": "allowed", "restore_version": "off", "shell": "ask", "*": "ask" },
+            "budget": { "maxCostCents": budget.0, "maxMinutes": budget.1 },
+            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Priya Shah" },
+            "workspace": { "id": "w", "name": "Northwind" },
+            "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
+            "fastModel": { "provider": "openai", "id": "gpt-6-luna" }, "approvalTimeoutSeconds": timeout,
+        });
+        Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap())
+    }
+
+    async fn call_model(run: &HarnessRun, model: &str) -> u16 {
+        reqwest::Client::new()
+            .post(format!(
+                "{}/chat/completions",
+                run.model.base_url.as_deref().unwrap()
+            ))
+            .bearer_auth(run.model.api_key.as_deref().unwrap())
+            .body(json!({ "model": model, "max_tokens": 100, "messages": [] }).to_string())
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    fn kinds(events: &[(String, Value)]) -> Vec<String> {
+        events
+            .iter()
+            .map(|(kind, _)| kind.clone())
+            .filter(|kind| kind != "message.delta")
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn runs_a_coding_agent_through_the_proxy_with_an_approval_files_usage_and_conflicts() {
+        let (model_url, calls) =
+            fake_model(json!({ "prompt_tokens": 1000, "completion_tokens": 100 })).await;
+        let setup = setup(Box::new(|run, callbacks, _stop| {
+            Box::pin(async move {
+                let token = run.files.as_ref().unwrap().tokens.token().await.unwrap();
+                assert!(token.starts_with("storage-token-for-"));
+                callbacks.event(HarnessEvent::Delta("Let me check the tests. ".into()));
+                assert_eq!(call_model(&run, "whatever-the-agent-likes").await, 200);
+                callbacks.event(HarnessEvent::StepStarted {
+                    step_id: "s1".into(),
+                    name: "shell".into(),
+                    server: "sandbox".into(),
+                    title: "Run npm test".into(),
+                });
+                let request = ApprovalRequest {
+                    tool: "shell".into(),
+                    title: "Run npm test".into(),
+                    details: "It runs in the sandbox.".into(),
+                    input: json!({ "command": "npm test", "apiKey": "sk-oops" }),
+                };
+                let answer = callbacks.request_approval(request).await.unwrap();
+                assert_eq!(answer.decision, Decision::AllowOnce);
+                callbacks.event(HarnessEvent::StepFinished {
+                    step_id: "s1".into(),
+                    status: StepStatus::Ok,
+                    summary: "Done".into(),
+                });
+                callbacks.event(HarnessEvent::Delta("Drafted the three emails.".into()));
+                HarnessResult {
+                    status: Status::Finished,
+                    summary: "Drafted the three emails.".into(),
+                    changed_files: vec!["/Marketing/Spring launch/emails.md".into()],
+                    conflicts: vec!["/Marketing/Spring launch/plan.md".into()],
+                }
+            })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(Some(Answer {
+                decision: Decision::AllowOnce,
+                message: None,
+            })),
+        });
+        let ended = setup
+            .coding
+            .run(context(&model_url, (500.0, 30.0), 300.0), approvals, |_| {})
+            .await;
+        assert_eq!(ended, Ended::Finished("Drafted the three emails.".into()));
+        let events = setup.memory.of(RUN);
+        // The text before an approval makes one message, the text after it another.
+        assert_eq!(
+            kinds(&events),
+            [
+                "run.started",
+                "step.started",
+                "message.completed",
+                "approval.requested",
+                "step.finished",
+                "message.completed",
+                "run.finished"
+            ]
+        );
+        let card = &events
+            .iter()
+            .find(|(k, _)| k == "approval.requested")
+            .unwrap()
+            .1["approval"];
+        assert_eq!(
+            card["input"],
+            json!({ "command": "npm test", "apiKey": "[removed]" })
+        );
+        let (_, finished) = events.last().unwrap();
+        // 1,000 input and 100 output tokens of gpt-6.2-sol: 0.2 + 0.1 cents.
+        assert_eq!(
+            *finished,
+            json!({
+                "status": "finished",
+                "summary": "Drafted the three emails. Not saved, because someone else changed it during the run: /Marketing/Spring launch/plan.md.",
+                "usage": { "inputTokens": 1000, "outputTokens": 100, "costCents": 0.3 },
+                "changedFiles": ["/Marketing/Spring launch/emails.md"],
+                "conflicts": ["/Marketing/Spring launch/plan.md"],
+            })
+        );
+        // The provider got the workspace's key and the run's model; the sandbox only had the proxy token.
+        let run = setup.harness.seen.lock().unwrap().clone().unwrap();
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.as_deref(), Some("Bearer sk-workspace-real-key"));
+        assert_eq!(calls[0].1["model"], "gpt-6.2-sol");
+        assert!(run.model.api_key.as_deref().unwrap().starts_with("ofp_"));
+        assert_eq!(run.mcp_servers[0].url, "http://mcp.otterflo.internal/mcp");
+        assert_eq!(
+            run.mcp_servers[0].headers,
+            vec![(
+                "Authorization".to_string(),
+                format!("Bearer ofr_test.{RUN}")
+            )]
+        );
+        let mut kept: Vec<(&str, Rule)> = run.rules.iter().collect();
+        kept.sort_by_key(|(key, _)| key.to_string());
+        assert_eq!(
+            kept,
+            [
+                ("*", Ask),
+                ("otterflo:*", Allowed),
+                ("otterflo:restore_version", Off),
+                ("shell", Ask)
+            ]
+        );
+        assert_eq!(
+            run.files.as_ref().unwrap().folder,
+            "/Marketing/Spring launch"
+        );
+        assert_eq!(run.network, SandboxNetwork::Internal);
+        assert_eq!(run.model.fast_id.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(
+            run.labels.get(RUNNER_LABEL).map(String::as_str),
+            Some("runner-test")
+        );
+        // Once the run ends, its proxy token stops working.
+        assert_eq!(call_model(&run, "x").await, 401);
+    }
+
+    #[tokio::test]
+    async fn stops_a_coding_agent_at_its_spending_limit_and_the_proxy_refuses_its_next_call() {
+        // 260,000 input tokens of gpt-6.2-sol cost 52 cents, over a 70-cent budget less its reservation.
+        let (model_url, calls) =
+            fake_model(json!({ "prompt_tokens": 260_000, "completion_tokens": 0 })).await;
+        let refused = Arc::new(Mutex::new(0u16));
+        let seen = refused.clone();
+        let setup = setup(Box::new(move |run, _callbacks, stop| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                assert_eq!(call_model(&run, "m").await, 200);
+                assert_eq!(call_model(&run, "m").await, 200);
+                stop.cancelled().await;
+                *seen.lock().unwrap() = call_model(&run, "m").await;
+                HarnessResult {
+                    status: Status::Stopped,
+                    summary: "Stopped.".into(),
+                    changed_files: vec![],
+                    conflicts: vec![],
+                }
+            })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = setup
+            .coding
+            .run(context(&model_url, (100.0, 30.0), 300.0), approvals, |_| {})
+            .await;
+        assert_eq!(ended, Ended::Stopped);
+        let (_, finished) = setup.memory.of(RUN).last().unwrap().clone();
+        assert_eq!(
+            finished["summary"],
+            "Stopped: the run reached its spending limit of $1.00."
+        );
+        assert_eq!(finished["usage"]["costCents"], 104.0);
+        assert_eq!(*refused.lock().unwrap(), 403);
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn expires_an_approval_nobody_answered_and_tells_the_agent_to_carry_on() {
+        let (model_url, _) = fake_model(json!({})).await;
+        let answer = Arc::new(Mutex::new(None));
+        let seen = answer.clone();
+        let setup = setup(Box::new(move |_run, callbacks, _stop| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                let request = ApprovalRequest {
+                    tool: "shell".into(),
+                    title: "Run npm test".into(),
+                    details: "d".into(),
+                    input: json!({}),
+                };
+                *seen.lock().unwrap() = callbacks.request_approval(request).await;
+                HarnessResult {
+                    status: Status::Finished,
+                    summary: "Went on without the tests.".into(),
+                    changed_files: vec![],
+                    conflicts: vec![],
+                }
+            })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        setup
+            .coding
+            .run(context(&model_url, (500.0, 30.0), 1.0), approvals, |_| {})
+            .await;
+        let decision = answer.lock().unwrap().clone().unwrap();
+        assert!(decision.expired && decision.decision == Decision::Deny);
+        assert_eq!(
+            decision.message.as_deref(),
+            Some(
+                "Nobody answered the approval for shell within 1 second, so it did not run. Don't wait for it: carry on without it, or say what you need in your last message."
+            )
+        );
+        assert_eq!(setup.api.expired.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stops_a_coding_agent_when_asked_also_while_it_waits_for_an_approval() {
+        let (model_url, _) = fake_model(json!({})).await;
+        let setup = setup(Box::new(|_run, callbacks, _stop| {
+            Box::pin(async move {
+                let request = ApprovalRequest {
+                    tool: "edit".into(),
+                    title: "Edit emails.md".into(),
+                    details: "d".into(),
+                    input: json!({}),
+                };
+                assert_eq!(callbacks.request_approval(request).await, None);
+                HarnessResult {
+                    status: Status::Stopped,
+                    summary: "Stopped.".into(),
+                    changed_files: vec![],
+                    conflicts: vec![],
+                }
+            })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let tracked: Arc<Mutex<Option<Arc<Segment>>>> = Arc::default();
+        let keep = tracked.clone();
+        let running = setup.coding.run(
+            context(&model_url, (500.0, 30.0), 300.0),
+            approvals,
+            move |segment| *keep.lock().unwrap() = Some(segment),
+        );
+        let stopper = async {
+            for _ in 0..100 {
+                let waiting = tracked
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|s| s.waiting());
+                if waiting {
+                    tracked
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .abort(StopReason::Stop);
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let (ended, _) = tokio::join!(running, stopper);
+        assert_eq!(ended, Ended::Stopped);
+        let (_, finished) = setup.memory.of(RUN).last().unwrap().clone();
+        assert_eq!(finished["summary"], "Stopped before it finished.");
+    }
+
+    #[tokio::test]
+    async fn ends_with_a_clear_message_when_the_runner_stops() {
+        let (model_url, _) = fake_model(json!({})).await;
+        let setup = setup(Box::new(|_run, _callbacks, stop| {
+            Box::pin(async move {
+                stop.cancelled().await;
+                HarnessResult {
+                    status: Status::Stopped,
+                    summary: "Stopped.".into(),
+                    changed_files: vec!["/Marketing/Spring launch/emails.md".into()],
+                    conflicts: vec![],
+                }
+            })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = setup.coding.run(
+            context(&model_url, (500.0, 30.0), 300.0),
+            approvals,
+            |segment| {
+                let segment = segment.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    segment.abort(StopReason::Shutdown);
+                });
+            },
+        );
+        let ended = ended.await;
+        let message = "The runner stopped while OpenCode was working on this run. Coding agents can't pick up where they left off yet, so start the run again. The file it changed was saved.";
+        assert_eq!(ended, Ended::Failed(message.into()));
+        let (kind, failed) = setup.memory.of(RUN).last().unwrap().clone();
+        assert_eq!(kind, "run.failed");
+        assert_eq!(failed["error"], message);
+        assert_eq!(
+            failed["changedFiles"],
+            json!(["/Marketing/Spring launch/emails.md"])
+        );
+    }
+
+    #[tokio::test]
+    async fn fails_a_run_whose_model_coding_agents_cannot_use_before_it_starts_a_sandbox() {
+        let setup = setup(Box::new(|_run, _callbacks, _stop| {
+            Box::pin(async { unreachable!("no harness run") })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let mut google: RunContext = (*context("x", (500.0, 30.0), 300.0)).clone();
+        google.model = context_model("google", "gemini-4-hydrogen", Some("k"), None);
+        let ended = setup
+            .coding
+            .run(Arc::new(google), approvals.clone(), |_| {})
+            .await;
+        assert_eq!(ended, Ended::Failed("Coding agents can't use Google models on this server yet. Pick an Anthropic, OpenAI, Mistral or OpenAI-compatible model.".into()));
+        let mut claude: RunContext = (*context("x", (500.0, 30.0), 300.0)).clone();
+        claude.run.agent = crate::protocol::AgentRef {
+            id: "claude-code".into(),
+            name: "Claude Code".into(),
+            harness: "claude-code".into(),
+        };
+        let ended = setup
+            .coding
+            .run(Arc::new(claude), approvals.clone(), |_| {})
+            .await;
+        assert_eq!(
+            ended,
+            Ended::Failed(
+                "Claude Code can't run on this runner: its sandbox image is not on this machine."
+                    .into()
+            )
+        );
+        let mut unreadable: RunContext = (*context("x", (500.0, 30.0), 300.0)).clone();
+        unreadable.model.provider_id = Some("5f0e2c1a-0000-4000-8000-000000000003".into());
+        unreadable.model.api_key = None;
+        unreadable.model.key_unreadable = true;
+        let ended = setup
+            .coding
+            .run(Arc::new(unreadable), approvals, |_| {})
+            .await;
+        assert_eq!(ended, Ended::Failed("The OpenAI key saved for this workspace can't be read on this server. An owner or admin can add it again under model providers.".into()));
+        assert!(setup.harness.seen.lock().unwrap().is_none());
+    }
+}

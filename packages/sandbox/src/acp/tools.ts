@@ -1,6 +1,8 @@
 // Which Otterflo tool an ACP tool call is. Agents name their tools differently (OpenCode:
 // `shell`, `otterflo_read_file`; Claude Code: `Bash`, `mcp__otterflo__read_file`), so this
-// tries MCP names first, then known built-in names, then ACP's tool `kind`.
+// tries the call's name (MCP names, then known built-in names), then ACP's tool `kind`, and
+// only then a title that looks like an MCP tool. A title can be what the agent runs: a shell
+// command named `otterflo_read_file` must not pass for that MCP tool.
 import { mcpServerNames, type McpServerRef, type ToolRef } from '../opencode/permissions.js';
 import type { PermissionOption, ToolCall } from './protocol.js';
 
@@ -56,8 +58,11 @@ export const INTERNAL_KINDS = new Set(['think', 'switch_mode']);
 /** Agent tools that only look things up for the agent itself, such as Claude Code loading MCP tool schemas. */
 export const INTERNAL_NAMES = new Set(['ToolSearch']);
 
+/** Whether the call is the agent thinking, or looking up its own tools. A title counts only for calls of no known kind. */
 export function isInternal(call: Pick<ToolCall, 'name' | 'kind' | 'title'>): boolean {
-  return INTERNAL_KINDS.has(call.kind ?? '') || INTERNAL_NAMES.has(call.name ?? call.title ?? '');
+  if (INTERNAL_KINDS.has(call.kind ?? '')) return true;
+  if (call.name) return INTERNAL_NAMES.has(call.name);
+  return (!call.kind || call.kind === 'other') && INTERNAL_NAMES.has(call.title ?? '');
 }
 
 function sandbox(tool: SandboxTool): ToolRef {
@@ -65,24 +70,32 @@ function sandbox(tool: SandboxTool): ToolRef {
   return { ruleKey, tool: { name: tool, server: 'sandbox' } };
 }
 
-export function acpToolRef(call: Pick<ToolCall, 'name' | 'title' | 'kind'>, servers: McpServerRef[]): ToolRef {
-  const candidates = [call.name, call.title].filter((value): value is string => typeof value === 'string' && value.length > 0);
-  const names = mcpServerNames(servers);
-  for (const candidate of candidates) {
-    for (const [original, normalized] of names) {
-      const prefixes = [`mcp__${normalized}__`, `mcp__${original}__`, `${normalized}_`, `${original}/`, `${original}.`, `${original}:`];
-      for (const prefix of prefixes) {
-        if (candidate.startsWith(prefix) && candidate.length > prefix.length) {
-          const tool = candidate.slice(prefix.length);
-          return { ruleKey: tool, tool: { name: tool, server: original } };
-        }
+/** The MCP tool a name stands for, such as `mcp__otterflo__read_file` or `otterflo_read_file`. */
+function mcpTool(candidate: string | null | undefined, names: Map<string, string>): ToolRef | undefined {
+  if (!candidate) return undefined;
+  for (const [original, normalized] of names) {
+    const prefixes = [`mcp__${normalized}__`, `mcp__${original}__`, `${normalized}_`, `${original}/`, `${original}.`, `${original}:`];
+    for (const prefix of prefixes) {
+      if (candidate.startsWith(prefix) && candidate.length > prefix.length) {
+        const tool = candidate.slice(prefix.length);
+        return { ruleKey: tool, tool: { name: tool, server: original } };
       }
     }
   }
+  return undefined;
+}
+
+export function acpToolRef(call: Pick<ToolCall, 'name' | 'title' | 'kind'>, servers: McpServerRef[]): ToolRef {
+  const names = mcpServerNames(servers);
+  const byName = mcpTool(call.name, names);
+  if (byName) return byName;
   const known = call.name ? NAMES[call.name.toLowerCase()] : undefined;
   if (known) return sandbox(known);
   const byKind = call.kind ? KINDS[call.kind] : undefined;
   if (byKind) return sandbox(byKind);
+  // Some agents name an MCP tool only in the title. Trusted last, for calls of no known kind.
+  const byTitle = call.name ? undefined : mcpTool(call.title, names);
+  if (byTitle) return byTitle;
   const name = call.name || call.kind || 'tool';
   return { ruleKey: name, tool: { name, server: 'agent' } };
 }

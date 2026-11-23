@@ -8,7 +8,7 @@ import { tasksUi, type ComposerDefaults } from "./tasks-ui";
 import type { Project, Task } from "./types";
 
 /*
- * Quick create (C): the composer opens on the team, project or column in view.
+ * Quick create (C): the composer opens on the team, project or column in view, from any screen.
  */
 
 /** Where a new task goes from the screen in view: its team and project. */
@@ -40,7 +40,7 @@ function somethingOpen(): boolean {
   return Boolean(document.querySelector('[data-shortcut-scope="modal"][data-open], [role="dialog"], [role="menu"], [role="listbox"]'));
 }
 
-/** C opens the composer on every task screen, unless the person is typing or a dialog is open. */
+/** C opens the composer on every screen, unless the person is typing or a dialog, menu or the palette is open. */
 export function useQuickCreateKey(workspaceId: string): void {
   const defaults = useComposerDefaults(workspaceId);
   useEffect(() => {

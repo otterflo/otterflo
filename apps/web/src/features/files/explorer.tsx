@@ -512,7 +512,7 @@ function ExplorerNodeRow({
 }) {
   const isRoot = node.parentId === null;
   const icon = isRoot ? (
-    <TeamFolderSquare team={team ?? { name: node.name, isGeneral: false, color: "indigo" }} size={16} />
+    <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
   ) : node.kind === "folder" ? (
     <FolderIcon />
   ) : (

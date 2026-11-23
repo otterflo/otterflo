@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
@@ -12,7 +13,7 @@ import {
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
-import { ChatDto, CreateChatDto, CreateMessageDto, MessageDto } from '../dto/chats.dto.js';
+import { ChatDto, CreateChatDto, CreateMessageDto, ListMessagesQueryDto, MessageDto } from '../dto/chats.dto.js';
 import { ChatsService } from '../services/chats.service.js';
 
 @ApiTags('Chats')
@@ -47,11 +48,15 @@ export class ChatsController {
   }
 
   @Get('chats/:chatId/messages')
-  @ApiOperation({ summary: "A chat's messages, oldest first" })
+  @ApiOperation({
+    summary: "A chat's messages, oldest first",
+    description: 'All of them, or a page: `limit` newest messages, and `before` (a message id) to page back. Fewer than `limit` means none are left.',
+  })
   @ApiOkResponse({ type: MessageDto, isArray: true })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: '`before` is not a message in this chat.' })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  messages(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<MessageDto[]> {
-    return this.chats.listMessages(actor, chatId);
+  messages(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Query() query: ListMessagesQueryDto): Promise<MessageDto[]> {
+    return this.chats.listMessages(actor, chatId, query);
   }
 
   @Post('chats/:chatId/messages')

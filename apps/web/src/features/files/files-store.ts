@@ -49,6 +49,13 @@ function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<
   return rest;
 }
 
+/** The entries whose file still exists; the same record when none is gone. */
+function retained<T>(record: Readonly<Record<string, T>>, exists: (id: string) => boolean): Readonly<Record<string, T>> {
+  const ids = Object.keys(record);
+  if (ids.every(exists)) return record;
+  return Object.fromEntries(ids.filter(exists).map((id) => [id, record[id]!]));
+}
+
 export class FilesStore {
   readonly #keys: { tabs: string; expanded: string; kept: string; history: string };
   readonly #listeners = new Set<() => void>();
@@ -131,19 +138,38 @@ export class FilesStore {
     this.#set({ tabs: moveTab(this.#state.tabs, id, toIndex) });
   }
 
-  /** Drops tabs, selection, edits and open folders for files that are gone. */
+  /**
+   * Drops tabs, selection, edits, open folders, unsaved drafts, modes and old versions in view for
+   * files that are gone. A draft of a deleted file can't be saved, and it would keep the page
+   * asking before every unload.
+   */
   prune(exists: (id: string) => boolean): void {
-    const tabs = retainTabs(this.#state.tabs, exists);
-    const selectedId = this.#state.selectedId && !exists(this.#state.selectedId) ? tabs.active : this.#state.selectedId;
-    const edit = this.#state.edit;
+    const state = this.#state;
+    const tabs = retainTabs(state.tabs, exists);
+    const selectedId = state.selectedId && !exists(state.selectedId) ? tabs.active : state.selectedId;
+    const edit = state.edit;
     const editGone = edit && !exists(edit.mode === "rename" ? edit.nodeId : edit.parentId);
-    const expandedGone = [...this.#state.expanded].some((id) => !exists(id));
-    if (tabs === this.#state.tabs && selectedId === this.#state.selectedId && !editGone && !expandedGone) return;
+    const expandedGone = [...state.expanded].some((id) => !exists(id));
+    const drafts = retained(state.drafts, exists);
+    const modes = retained(state.modes, exists);
+    const viewing = retained(state.viewing, exists);
+    const unchanged =
+      tabs === state.tabs &&
+      selectedId === state.selectedId &&
+      !editGone &&
+      !expandedGone &&
+      drafts === state.drafts &&
+      modes === state.modes &&
+      viewing === state.viewing;
+    if (unchanged) return;
     this.#set({
       tabs,
       selectedId,
       edit: editGone ? null : edit,
-      ...(expandedGone ? { expanded: new Set([...this.#state.expanded].filter(exists)) } : {}),
+      drafts,
+      modes,
+      viewing,
+      ...(expandedGone ? { expanded: new Set([...state.expanded].filter(exists)) } : {}),
     });
   }
 

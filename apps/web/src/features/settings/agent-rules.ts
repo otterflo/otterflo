@@ -2,6 +2,7 @@
  * The rules behind Models (W22) and Agent rules (W23): model names, budgets, the workspace's
  * rule for each tool, and what each task agent's status line says.
  */
+import { agentDisplayName, unavailableText, type AgentEntry, type AgentKind } from "@/lib/agents";
 import type {
   ModelProvider,
   ModelProviderKind,
@@ -13,7 +14,6 @@ import type {
   ToolRule,
   ToolRuleOverride,
   ToolRuleValue,
-  WorkspaceAgent,
 } from "./api";
 
 // Providers and models ----------------------------------------------------------------------
@@ -202,32 +202,44 @@ export function alwaysAllowedBy(tool: string, overrides: readonly ToolRuleOverri
 export interface AgentRow {
   id: string;
   name: string;
+  /** The agents list's logo name (lib/agents draws it); null draws the wand. */
+  logo: string | null;
+  kind: AgentKind;
   builtIn: boolean;
   /** Whether it can run here; null when the API doesn't say. */
   available: boolean | null;
   /** On for this workspace; null when the API can't say yet (no agents list). */
   enabled: boolean | null;
-  status: { ready: boolean; text: string };
+  /** `detail`: the whole reason it can't run, for the status's tooltip. */
+  status: { ready: boolean; text: string; detail?: string };
 }
 
-const UNAVAILABLE: Record<NonNullable<WorkspaceAgent["unavailableReason"]>, string> = {
-  unverified: "Coming soon",
-  not_installed: "Not installed",
-  no_sandbox: "Needs Docker",
-};
-
-/** The agents that run on tasks, built-in first, with the status line W23 shows for each. */
-export function taskAgentRows(agents: readonly WorkspaceAgent[]): AgentRow[] {
+/**
+ * The agents that run on tasks, built-in first, with the status line W23 shows for each. An agent
+ * that can't run says why in the pickers' words (lib/agents `unavailableText`).
+ */
+export function taskAgentRows(agents: readonly AgentEntry[]): AgentRow[] {
   return agents
-    .filter((agent) => agent.builtIn || agent.kind === undefined || agent.kind === "builtin" || agent.kind === "coding")
+    .filter((agent) => agent.builtIn || agent.kind !== "mcp")
     .map((agent) => {
-      const available = agent.builtIn ? true : (agent.available ?? null);
+      const available = agent.builtIn ? true : agent.available;
+      const unavailable = agent.builtIn ? null : unavailableText(agent);
       let status: AgentRow["status"];
       if (agent.builtIn) status = { ready: false, text: "Built in" };
-      else if (available === false) status = { ready: false, text: UNAVAILABLE[agent.unavailableReason ?? "not_installed"] };
+      else if (unavailable) status = { ready: false, text: unavailable.short, detail: unavailable.full };
       else if (agent.personalSignIn) status = { ready: true, text: "Ready · uses each person's plan" };
       else status = { ready: true, text: "Ready on this server" };
-      return { id: agent.id, name: agent.name, builtIn: agent.builtIn, available, enabled: agent.enabled, status };
+      return {
+        id: agent.id,
+        // "Otterflo agent" in lists of agents, as in the pickers.
+        name: agentDisplayName(agent, { list: true }),
+        logo: agent.logo,
+        kind: agent.kind,
+        builtIn: agent.builtIn,
+        available,
+        enabled: agent.enabled,
+        status,
+      };
     })
     .sort((a, b) => Number(b.builtIn) - Number(a.builtIn));
 }
@@ -238,17 +250,25 @@ export function taskAgentRows(agents: readonly WorkspaceAgent[]): AgentRow[] {
  */
 export function registryAgentRows(agents: readonly RegistryAgent[]): AgentRow[] {
   return agents
-    .map((agent) => ({
-      id: agent.id,
-      name: agent.builtIn ? "Otterflo agent" : agent.name,
-      builtIn: agent.builtIn,
-      available: agent.builtIn ? true : agent.enabled,
-      enabled: null,
-      status: agent.builtIn
-        ? { ready: false, text: "Built in" }
-        : agent.enabled
-          ? { ready: true, text: "Ready on this server" }
-          : { ready: false, text: "Not installed" },
-    }))
+    .map((agent): AgentRow => {
+      const unavailable = agent.builtIn
+        ? null
+        : unavailableText({ name: agent.name, kind: "coding", available: agent.enabled, unavailableReason: null });
+      return {
+        id: agent.id,
+        name: agent.builtIn ? "Otterflo agent" : agent.name,
+        // The registry names no logo: never guess one from the id.
+        logo: null,
+        kind: agent.builtIn ? "builtin" : "coding",
+        builtIn: agent.builtIn,
+        available: agent.builtIn ? true : agent.enabled,
+        enabled: null,
+        status: agent.builtIn
+          ? { ready: false, text: "Built in" }
+          : unavailable
+            ? { ready: false, text: unavailable.short, detail: unavailable.full }
+            : { ready: true, text: "Ready on this server" },
+      };
+    })
     .sort((a, b) => Number(b.builtIn) - Number(a.builtIn));
 }

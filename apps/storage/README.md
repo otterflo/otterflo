@@ -64,8 +64,21 @@ The integration tests need Postgres and Redis from `make infra` (or `DATABASE_UR
 | `src/ops.rs` | Changes to the tree: one transaction each, with its change event |
 | `src/db.rs` | Queries |
 | `src/ingest.rs` | Server-side chunking of uploads |
+| `src/chunks.rs` | Storing uploaded chunks, and sweeping the ones no version uses |
 | `src/feed.rs` | The WebSocket feed and the `LISTEN otterflo_changes` fan-out |
-| `src/relay.rs` | The Redis Stream relay (outbox table, at-least-once) |
+| `src/relay.rs` | The Redis Stream relay (outbox table, at-least-once) and stream trimming |
 | `src/auth.rs` | Access tokens (EdDSA JWTs, JWKS cache) and the service token |
 | `src/dev.rs` | Development-only key and token tools |
 | `migrations/` | The `storage` schema |
+
+## Migrations
+
+Migrations only add: new tables, columns and indexes, never a drop or a rename. A binary older than the database skips the migrations it doesn't know, so rolling back is deploying the previous binary. Never rename or change a migration once it has run anywhere; add a new one.
+
+## Limits and housekeeping
+
+- Files and folders are at most 100 levels below their share root, and a file is at most 16 GiB (`contracts/storage-api.yaml`).
+- A workspace's changes run one at a time. On each instance at most two hold a database connection; the others wait up to 5 seconds, then get `503`. A statement in a change may run 30 seconds, any other statement 60 seconds, and a commit 10 minutes.
+- Uploaded chunks that no version uses count toward the workspace's usage, and are deleted 24 hours after upload (swept every 10 minutes, one instance at a time).
+- The Redis Stream `otterflo:changes` is trimmed every 5 minutes to what its consumer groups haven't acknowledged (`contracts/change-events.md`).
+- The token signing keys are fetched again every 10 minutes.

@@ -4,6 +4,7 @@ import { AvatarGroup } from "@otterflo/ui/components/avatar";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   CheckmarkSquare02Icon,
   CodeIcon,
@@ -18,6 +19,7 @@ import {
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import {
@@ -41,7 +43,6 @@ import {
   type ToolRuleOverride,
   type ToolRuleValue,
 } from "./api";
-import { AgentLogo } from "./logos";
 import { canManageWorkspace } from "./permissions";
 import { Segmented } from "./segmented";
 import { LoadError, PersonAvatar, SettingsCard, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
@@ -256,7 +257,7 @@ function AgentsCard({ rows, manage, workspaceId }: { rows: AgentRow[]; manage: b
         const rowProblem = problem?.agentId === row.id ? problem.message : null;
         return (
           <div key={row.id} className="flex min-h-11 items-center gap-3 border-b border-border px-3.5 py-2 last:border-b-0">
-            <AgentLogo id={row.id} builtIn={row.builtIn} />
+            <AgentLogo agent={row} size={20} />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate font-medium">{row.name}</span>
               {rowProblem ? <span className="text-xs text-destructive">{rowProblem}</span> : null}
@@ -268,7 +269,16 @@ function AgentsCard({ rows, manage, workspaceId }: { rows: AgentRow[]; manage: b
                   className={cn("size-1.5 shrink-0 rounded-full", row.status.ready ? "bg-success" : "bg-border-focus/60")}
                 />
               )}
-              <span className="truncate">{row.status.text}</span>
+              {row.status.detail ? (
+                <Tooltip>
+                  <TooltipTrigger render={<span tabIndex={0} className="truncate outline-none focus-visible:text-foreground" />}>
+                    {row.status.text}
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-64">{row.status.detail}</TooltipContent>
+                </Tooltip>
+              ) : (
+                <span className="truncate">{row.status.text}</span>
+              )}
             </span>
             {row.enabled === null ? (
               <span className="w-8 shrink-0" />

@@ -4,21 +4,34 @@ import type { Chat, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { chatsApi } from "./api";
 import { MessageQueue, type QueuedMessage } from "./queue";
+import type { RunState } from "./run-state";
+import { isActiveRunStatus, type Run } from "./run-types";
 import type { RunsStore } from "./runs-store";
-import { titleFromMessage } from "./timeline";
+import { latestRunId, titleFromMessage } from "./timeline";
 
 /*
  * Sending a message: a new chat is made first (titled from the message), the message is posted
  * with the agent that should answer, and the run it starts is followed from its first event.
  */
 
+/** The chat endpoints sending uses; tests pass fakes. */
+export interface SendApi {
+  createChat(workspaceId: string, title?: string): Promise<Chat>;
+  postMessage(chatId: string, input: PostMessageInput): Promise<Message>;
+  listChats(workspaceId: string): Promise<Chat[]>;
+  listMessages(chatId: string): Promise<Message[]>;
+  getRun(runId: string): Promise<Run>;
+}
+
 export interface SendContext {
   workspaceId: string;
   queryClient: QueryClient;
-  store: RunsStore;
+  store: Pick<RunsStore, "seed" | "follow" | "getRun">;
   me: { userId: string; name: string };
   /** The agent's display name, for the run before its first event. */
   agentName: string;
+  /** Default: the app's chat endpoints. */
+  api?: SendApi;
 }
 
 export type SendInput = PostMessageInput & { agent: NonNullable<PostMessageInput["agent"]> };
@@ -26,15 +39,16 @@ export type SendInput = PostMessageInput & { agent: NonNullable<PostMessageInput
 /** Posts a message; makes the chat first when `chatId` is null. Returns the chat and the message. */
 export async function postChatMessage(context: SendContext, chatId: string | null, input: SendInput): Promise<{ chatId: string; message: Message }> {
   const { workspaceId, queryClient, store } = context;
+  const api = context.api ?? chatsApi;
   let id = chatId;
   if (!id) {
-    const chat = await chatsApi.createChat(workspaceId, titleFromMessage(input.content));
+    const chat = await api.createChat(workspaceId, titleFromMessage(input.content));
     id = chat.id;
     queryClient.setQueryData<Chat>(queryKeys.chat(chat.id), chat);
     queryClient.setQueryData<Message[]>(queryKeys.messages(chat.id), []);
     queryClient.setQueryData<Chat[]>(queryKeys.chats(workspaceId), (chats) => (chats ? [chat, ...chats] : chats));
   }
-  const message = await chatsApi.postMessage(id, input);
+  const message = await api.postMessage(id, input);
   queryClient.setQueryData<Message[]>(queryKeys.messages(id), (messages) =>
     messages && !messages.some((item) => item.id === message.id) ? [...messages, message] : (messages ?? [message]),
   );
@@ -91,7 +105,59 @@ export function messageQueue(workspaceId: string): MessageQueue {
   return queue;
 }
 
-/** Sends the message waiting in a chat, now that its run ended. A chat still busy keeps it. */
+/**
+ * The run going in a chat, if the API can say: the chat list's `activeRun`, else the chat's
+ * newest run when it is still active.
+ */
+export async function findRunningRun(context: SendContext, chatId: string): Promise<string | null> {
+  const api = context.api ?? chatsApi;
+  try {
+    const chats = await api.listChats(context.workspaceId);
+    context.queryClient.setQueryData<Chat[]>(queryKeys.chats(context.workspaceId), chats);
+    const listed = chats.find((chat) => chat.id === chatId);
+    if (listed?.activeRun) return listed.activeRun.id;
+    // A server that lists `activeRun` and says none: nothing is running any more.
+    if (listed && "activeRun" in listed) return null;
+  } catch {
+    // Fall back to the chat's messages.
+  }
+  try {
+    const messages = await api.listMessages(chatId);
+    context.queryClient.setQueryData<Message[]>(queryKeys.messages(chatId), messages);
+    const runId = latestRunId(messages);
+    if (!runId) return null;
+    const run = await api.getRun(runId);
+    return isActiveRunStatus(run.status) ? run.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Retries after a 409 with no run to wait on, backing off: 2 s, 4 s, … 30 s. */
+export function retryDelay(attempts: number): number {
+  return Math.min(30_000, 2_000 * 2 ** Math.max(0, attempts - 1));
+}
+
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleRetry(context: SendContext, chatId: string, attempts: number): void {
+  const key = `${context.workspaceId}:${chatId}`;
+  const pending = retryTimers.get(key);
+  if (pending) clearTimeout(pending);
+  retryTimers.set(
+    key,
+    setTimeout(() => {
+      retryTimers.delete(key);
+      void flushQueued(context, chatId);
+    }, retryDelay(attempts)),
+  );
+}
+
+/**
+ * Sends the message waiting in a chat, now that its run ended. When the API answers 409 (another
+ * run went first), the message waits for that run to end: its events (`ended`) send it again. If
+ * no running run can be found, it tries again later, backing off, never in a loop.
+ */
 export async function flushQueued(context: SendContext, chatId: string): Promise<void> {
   const queue = messageQueue(context.workspaceId);
   const waiting: QueuedMessage | undefined = queue.take(chatId);
@@ -99,7 +165,19 @@ export async function flushQueued(context: SendContext, chatId: string): Promise
   try {
     await postChatMessage(context, chatId, waiting.input);
   } catch (error) {
-    // Still busy (another run started first): it waits for that one. Anything else waits for a retry.
-    queue.restore(waiting, isBusy(error) ? undefined : error instanceof Error ? error.message : "Couldn't send it.");
+    if (!isBusy(error)) {
+      queue.restore(waiting, { error: error instanceof Error ? error.message : "Couldn't send it." });
+      return;
+    }
+    const attempts = (waiting.attempts ?? 0) + 1;
+    const runId = await findRunningRun(context, chatId);
+    queue.restore(waiting, { attempts, waitFor: runId });
+    const running: RunState | null = runId ? context.store.getRun(runId) : null;
+    if (runId && !running?.ended) {
+      // Its end sends the message (the runs store tells the chat when a run ends).
+      context.store.follow(runId);
+    } else {
+      scheduleRetry(context, chatId, attempts);
+    }
   }
 }

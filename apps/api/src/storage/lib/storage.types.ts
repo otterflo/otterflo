@@ -37,6 +37,25 @@ export interface TreeResponse {
   removed: string[];
 }
 
+/** What `GET /v1/tree` lists with `under`, `depth`, `match` or `limit`. */
+export interface TreeQuery {
+  /** A folder or share root: its descendants, not the folder itself. Without it, from the top (the share roots are level 1). */
+  under?: string;
+  /** Levels to include, from 1 (the children). Every level when left out. */
+  depth?: number;
+  /** Only names containing this text (case-insensitive). */
+  match?: string;
+  /** At most this many nodes; `truncated` says when more matched. */
+  limit?: number;
+}
+
+/** A listing from `GET /v1/tree`: shallowest first, then by name, parents before children. */
+export interface TreeListing {
+  cursor: string;
+  nodes: StorageNode[];
+  truncated: boolean;
+}
+
 export interface StorageVersion {
   nodeId: string;
   version: number;

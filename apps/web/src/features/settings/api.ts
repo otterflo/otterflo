@@ -4,6 +4,7 @@
  * column they feed until the API sends them, so nothing on screen is made up.
  */
 import { queryOptions, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { AgentEntry } from "@/lib/agents";
 import { api } from "@/lib/api";
 import { membersQuery, queryKeys, teamsQuery } from "@/lib/api/queries";
 import { isApiError } from "@/lib/http/errors";
@@ -33,10 +34,7 @@ export interface SettingsMember extends Member {
   lastActiveAt?: string | null;
 }
 
-export interface SettingsTeam extends Team {
-  /** The prefix of the team's task IDs: MKT in MKT-12. */
-  key: string;
-}
+export type SettingsTeam = Team;
 
 export interface SettingsInvitation extends Invitation {
   createdAt?: string;
@@ -169,26 +167,6 @@ export interface ToolRules {
   overrides?: ToolRuleOverride[];
 }
 
-/**
- * An agent and whether this workspace runs it (`GET /v1/workspaces/:id/agents`, which the API is
- * adding). Fields are optional until it lands.
- */
-export interface WorkspaceAgent {
-  id: string;
-  name: string;
-  /** `builtin` and `coding` agents run on tasks; `mcp` assistants work over MCP. */
-  kind?: "builtin" | "coding" | "mcp";
-  logo?: string | null;
-  builtIn: boolean;
-  /** This server can run it now. */
-  available?: boolean;
-  unavailableReason?: "not_installed" | "unverified" | "no_sandbox" | null;
-  /** On for this workspace. */
-  enabled: boolean;
-  /** It runs on each person's own plan (their sign-in), not a workspace key. */
-  personalSignIn?: boolean;
-  models?: { id: string; name: string }[];
-}
 
 // Queries ---------------------------------------------------------------------------------
 
@@ -254,7 +232,7 @@ export const workspaceAgentsQuery = (workspaceId: string) =>
     queryKey: settingsKeys.agents(workspaceId),
     queryFn: async () => {
       try {
-        return await api.request<WorkspaceAgent[]>("GET", `${ws(workspaceId)}/agents`);
+        return await api.request<AgentEntry[]>("GET", `${ws(workspaceId)}/agents`);
       } catch (error) {
         if (isApiError(error, "not_found")) return null;
         throw error;
@@ -270,6 +248,17 @@ export const workspaceAgentsQuery = (workspaceId: string) =>
  */
 export function refreshRoleOnForbidden(queryClient: QueryClient, error: unknown) {
   if (isApiError(error, "forbidden")) void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+}
+
+/**
+ * A model provider or the agent defaults changed. `GET /agents` builds each agent's models from
+ * the providers and the default model, so the agents list is stale too, with the providers and
+ * (unless the caller just wrote them) the defaults.
+ */
+export function invalidateAgentModels(queryClient: QueryClient, workspaceId: string, { settings = true } = {}) {
+  void queryClient.invalidateQueries({ queryKey: settingsKeys.modelProviders(workspaceId) });
+  if (settings) void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: settingsKeys.agents(workspaceId) });
 }
 
 /** Renames the workspace or changes its slug (owners and admins). The switcher reads `me`. */
@@ -399,10 +388,7 @@ export function useAddProvider(workspaceId: string) {
     onError: (error) => refreshRoleOnForbidden(queryClient, error),
     mutationFn: (input: AddProviderInput) =>
       api.request<ModelProvider>("POST", `${ws(workspaceId)}/model-providers`, input),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.modelProviders(workspaceId) });
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
-    },
+    onSuccess: () => invalidateAgentModels(queryClient, workspaceId),
   });
 }
 
@@ -412,10 +398,7 @@ export function useRemoveProvider(workspaceId: string) {
     onError: (error) => refreshRoleOnForbidden(queryClient, error),
     mutationFn: (providerId: string) =>
       api.request<void>("DELETE", `${ws(workspaceId)}/model-providers/${encodeURIComponent(providerId)}`),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.modelProviders(workspaceId) });
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
-    },
+    onSuccess: () => invalidateAgentModels(queryClient, workspaceId),
   });
 }
 
@@ -428,8 +411,8 @@ export function useUpdateAgentSettings(workspaceId: string) {
       api.request<AgentSettings>("PATCH", `${ws(workspaceId)}/agent-settings`, input),
     onSuccess: (settings) => {
       queryClient.setQueryData(settingsKeys.agentSettings(workspaceId), settings);
-      // Which provider serves the default model may have changed.
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.modelProviders(workspaceId) });
+      // Which provider serves the default model may have changed, and each agent's models with it.
+      invalidateAgentModels(queryClient, workspaceId, { settings: false });
     },
   });
 }
@@ -453,7 +436,7 @@ export function useSetAgentEnabled(workspaceId: string) {
   return useMutation({
     onError: (error) => refreshRoleOnForbidden(queryClient, error),
     mutationFn: ({ agentId, enabled }: { agentId: string; enabled: boolean }) =>
-      api.request<WorkspaceAgent>("PATCH", `${ws(workspaceId)}/agents/${encodeURIComponent(agentId)}`, { enabled }),
+      api.request<AgentEntry>("PATCH", `${ws(workspaceId)}/agents/${encodeURIComponent(agentId)}`, { enabled }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: settingsKeys.agents(workspaceId) });
       void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });

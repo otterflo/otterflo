@@ -37,6 +37,10 @@ export interface ApprovalRequest {
   tool: string;
   title: string;
   details: string;
+  /**
+   * The tool's input, safe to show: secrets hidden, at most 64 KiB of JSON. Added: it carries
+   * `inputTruncated: true` when some of it was cut, so a card can refuse Allow.
+   */
   input: unknown;
 }
 
@@ -66,6 +70,16 @@ export interface HarnessResult {
   changedFiles: string[]; // workspace paths
   /** Added: workspace paths someone else changed during the run. The agent's version was not saved. */
   conflicts?: string[];
+  /** Added: files the agent changed or created that were not saved, with why (too large, a name the workspace refuses, over the run's limits). */
+  skipped?: { path: string; reason: string }[];
+  /** Added: workspace paths the agent deleted in the sandbox. They were kept in the workspace. */
+  deleted?: string[];
+  /**
+   * Added: why the changed files could not be saved back, when the storage service or Docker
+   * stayed out of reach. The sandbox is kept for a while so they can be recovered, and a run
+   * that had finished counts as failed.
+   */
+  saveError?: string;
 }
 
 export interface Harness {
@@ -85,6 +99,8 @@ export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** Added: the output was longer than the provider keeps, so `stdout` or `stderr` is cut short. */
+  truncated?: boolean;
 }
 
 /** Added: a file to write into a sandbox. */
@@ -118,8 +134,11 @@ export interface Sandbox {
   spawn(command: string[], options?: Omit<ExecOptions, 'timeoutMs' | 'stdin'>): Promise<SandboxProcess>;
   /** Added: writes files, creating missing folders. */
   writeFiles(files: SandboxFile[]): Promise<void>;
-  /** Added: reads one file. Throws `SandboxError` with code `not_found` when it is missing. */
-  readFile(path: string): Promise<Uint8Array>;
+  /**
+   * Added: reads one file. Throws `SandboxError` with code `not_found` when it is missing, and
+   * `too_large` when it is larger than `maxBytes` (the provider's default when unset).
+   */
+  readFile(path: string, options?: { maxBytes?: number }): Promise<Uint8Array>;
   /** Added: the base URL where the worker reaches `port` inside the sandbox. List it in `create({ ports })`. */
   endpoint(port: number): Promise<string>;
 }

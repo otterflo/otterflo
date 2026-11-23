@@ -7,6 +7,9 @@ use crate::error::ApiError;
 /// Longest name, in bytes of UTF-8.
 pub const MAX_NAME_BYTES: usize = 255;
 
+/// Deepest a file or folder may be: levels below its share root (the root is level 0).
+pub const MAX_DEPTH: i32 = 100;
+
 /// Names are 1–255 bytes of UTF-8, with no `/` or NUL, and not `.` or `..`.
 pub fn validate(name: &str) -> Result<(), ApiError> {
     if name.is_empty() || name.len() > MAX_NAME_BYTES {

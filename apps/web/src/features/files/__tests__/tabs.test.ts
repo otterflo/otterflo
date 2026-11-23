@@ -85,6 +85,33 @@ describe("the files store", () => {
     expect([...state.expanded]).toEqual(["m"]);
   });
 
+  it("drops a deleted file's unsaved draft, mode and old version, so leaving the page doesn't ask", () => {
+    const store = new FilesStore("ws-prune-drafts");
+    store.openFile("a");
+    store.openFile("b");
+    store.setDraft("a", { text: "kept", baseVersion: 2 });
+    store.setDraft("b", { text: "lost with the file", baseVersion: 4 });
+    store.setMode("b", "edit");
+    store.view("b", 3);
+    store.prune((id) => id !== "b");
+    const state = store.getSnapshot();
+    expect(state.drafts).toEqual({ a: { text: "kept", baseVersion: 2 } });
+    expect(state.modes).toEqual({});
+    expect(state.viewing).toEqual({});
+    // What the editor panel's beforeunload guard reads.
+    store.prune((id) => id !== "a" && id !== "b");
+    expect(Object.keys(store.getSnapshot().drafts)).toHaveLength(0);
+  });
+
+  it("leaves the state alone when nothing is gone", () => {
+    const store = new FilesStore("ws-prune-none");
+    store.openFile("a");
+    store.setDraft("a", { text: "x", baseVersion: 1 });
+    const before = store.getSnapshot();
+    store.prune(() => true);
+    expect(store.getSnapshot()).toBe(before);
+  });
+
   it("opens the folder a new file goes into", () => {
     const store = new FilesStore("ws-create");
     store.startEdit({ mode: "create", parentId: "m", kind: "file" });

@@ -1,5 +1,5 @@
 import type { StorageToken } from "@/lib/api/types";
-import type { ChangeEvent, StorageNode, TreeResponse } from "@/lib/storage/types";
+import type { FeedEvent, StorageNode, TreeResponse } from "@/lib/storage/types";
 
 export const WORKSPACE_ID = "0b9c6c1e-0000-4000-8000-000000000001";
 
@@ -49,10 +49,12 @@ export function fullTree(nodes: StorageNode[] = sampleNodes(), cursor = "10"): T
   return { cursor, full: true, nodes, removed: [] };
 }
 
-export function event(partial: Partial<ChangeEvent> & Pick<ChangeEvent, "seq" | "nodeId" | "kind">): ChangeEvent {
+/** A change event as the feed sends it; `fromRootId` is null, as on every event but a move between roots. */
+export function event(partial: Partial<FeedEvent> & Pick<FeedEvent, "seq" | "nodeId" | "kind">): FeedEvent {
   return {
     workspaceId: WORKSPACE_ID,
     rootId: "m",
+    fromRootId: null,
     parentId: "m",
     nodeKind: "file",
     name: `${partial.nodeId}.md`,

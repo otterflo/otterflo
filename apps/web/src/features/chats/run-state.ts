@@ -1,3 +1,4 @@
+import { usageLine } from "./format";
 import type { RunStreamStatus } from "./run-stream";
 import {
   isActiveRunStatus,
@@ -413,4 +414,36 @@ export function pendingApprovalFor(state: RunState, userId: string): Approval | 
 /** Whether the agent wrote anything a person can read. */
 export function hasText(state: RunState): boolean {
   return state.blocks.some((block) => block.kind === "text" && block.text.trim() !== "");
+}
+
+/**
+ * What the end of a run shows (W04's finish). A run that failed shows the same parts as one that
+ * finished (the summary when the agent wrote no text, files it couldn't save, the files it
+ * changed with Keep or Rewind, what it used), with its error first.
+ */
+export interface RunEndParts {
+  error: string | null;
+  stopped: boolean;
+  summary: string | null;
+  conflicts: readonly string[];
+  changedFiles: readonly string[];
+  usage: string;
+}
+
+export function runEndParts(state: RunState): RunEndParts | null {
+  if (!state.ended && state.status !== "stopped" && state.status !== "failed") return null;
+  const failed = state.status === "failed";
+  const startedAt = state.run?.startedAt ? Date.parse(state.run.startedAt) : Number.NaN;
+  const finishedAt = state.run?.finishedAt ? Date.parse(state.run.finishedAt) : Number.NaN;
+  const duration = Number.isFinite(startedAt) && Number.isFinite(finishedAt) ? finishedAt - startedAt : null;
+  const summary =
+    (state.status === "finished" || failed) && !hasText(state) && state.summary && state.summary !== state.error ? state.summary : null;
+  return {
+    error: failed ? (state.error ?? "The run failed.") : null,
+    stopped: state.status === "stopped",
+    summary,
+    conflicts: state.conflicts,
+    changedFiles: state.changedFiles,
+    usage: state.ended ? usageLine(state.usage, duration) : "",
+  };
 }

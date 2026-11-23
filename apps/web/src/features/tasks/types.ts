@@ -161,35 +161,6 @@ export interface Approval {
   run?: { kind: "chat" | "task"; chatId: string | null; taskId: string | null; agent: RunAgent };
 }
 
-/** An agent from `packages/agent-registry`, with `enabled` as this server has it now. */
-export interface AgentOption {
-  id: string;
-  name: string;
-  harness: string;
-  builtIn: boolean;
-  enabled: boolean;
-}
-
-export interface AgentSettings {
-  defaultAgent: string | null;
-  defaultModel: { provider: string; id: string };
-  defaultBudget: { maxCostCents: number; maxMinutes: number };
-  /** The highest mode a run may start in. */
-  maxRunMode: RunMode;
-  agents: AgentOption[];
-}
-
-export interface ModelProvider {
-  id: string;
-  provider: string;
-  label: string;
-  baseUrl: string | null;
-  models: string[];
-  isDefault: boolean;
-  hasKey: boolean;
-  createdAt: string;
-}
-
 // Requests ---------------------------------------------------------------------------------
 
 /** `GET /v1/workspaces/:id/tasks` filters. */

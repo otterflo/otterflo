@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/lib/api/types";
 import { mentionAt, removeMention } from "../mention";
-import { chatTimeline, latestRunId, titleFromMessage } from "../timeline";
+import { chatRunId, chatTimeline, latestRunId, titleFromMessage } from "../timeline";
 
 function message(partial: Partial<Message> & Pick<Message, "id" | "role">): Message {
   return {
@@ -28,6 +28,15 @@ describe("chat timeline", () => {
     const first = items[1];
     expect(first?.kind === "run" && first.replies.map((reply) => reply.id)).toEqual(["m2", "m3"]);
     expect(latestRunId([message({ id: "m1", role: "user", runId: "r1" }), message({ id: "m4", role: "user" })])).toBe("r1");
+  });
+
+  it("finds the run Stop (⌘.) acts on: the newest message's, else the chat's active run", () => {
+    const going = { activeRun: { id: "r9", status: "running" as const } };
+    expect(chatRunId([message({ id: "m1", role: "user", runId: "r1" })], going)).toBe("r1");
+    // Before the messages load, maximized or not, the chat's own word decides.
+    expect(chatRunId(undefined, going)).toBe("r9");
+    expect(chatRunId([], { activeRun: null })).toBeNull();
+    expect(chatRunId(undefined, undefined)).toBeNull();
   });
 
   it("keeps agent messages without a run, from older servers", () => {

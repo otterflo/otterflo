@@ -37,6 +37,9 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
  */
 @Entity({ name: 'approvals' })
 @Index(['workspaceId', 'requestedFor', 'status', 'createdAt'])
+// Partial indexes for the run-events leader's approval sweeps, created by a migration:
+@Index('idx_approvals_mcp_pending_expires_at', { synchronize: false })
+@Index('idx_approvals_worker_decided_at', { synchronize: false })
 @Check(`"status" IN (${list(APPROVAL_STATUSES)})`)
 @Check(`"decision" IS NULL OR "decision" IN (${list(APPROVAL_DECISIONS)})`)
 @Check(`"source" IN (${list(APPROVAL_SOURCES)})`)

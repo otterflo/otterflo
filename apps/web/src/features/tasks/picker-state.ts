@@ -1,11 +1,23 @@
-import { ASSISTANT_AGENTS, RUNNER_AGENTS, type CatalogAgent } from "./agent-catalog";
+import {
+  agentDisplayName,
+  BUILT_IN_AGENT_ID,
+  canStartAgent,
+  isBuiltInAgent,
+  offeredAgents,
+  unavailableText,
+  type AgentEntry,
+  type AgentKind,
+  type AgentModel,
+  type UnavailableText,
+} from "@/lib/agents";
 import { dollars, modelLabel } from "./format";
-import type { AgentSettings, ModelProvider, RunMode, SandboxKind, StartRunInput } from "./types";
+import type { RunMode, SandboxKind, StartRunInput } from "./types";
 
 /*
- * "Start with an agent" (W21): which agent, model, place, approvals mode and budget. Plain
- * functions, so the rules (what can start, the workspace's mode cap, Start against Assign) are
- * tested on their own (picker-state.test.ts).
+ * "Start with an agent" (W21): which agent, model, place, approvals mode and budget. The agents
+ * come from the agents list (`GET /v1/workspaces/:id/agents`, lib/agents). Plain functions, so
+ * the rules (what can start, the workspace's mode cap, Start against Assign) are tested on their
+ * own (picker-state.test.ts).
  */
 
 export const RUN_MODES: readonly RunMode[] = ["ask_before_changes", "accept_edits", "full_access"];
@@ -32,49 +44,7 @@ export function clampMode(mode: RunMode, cap: RunMode): RunMode {
   return modeAllowed(mode, cap) ? mode : cap;
 }
 
-/** A catalog agent with what this server can do with it now. */
-export interface PickerAgent extends CatalogAgent {
-  available: boolean;
-  /** Why it can't be picked, in a few words. Null when it can. */
-  reason: string | null;
-}
-
-/**
- * The picker's agents: the catalog, with `available` from the API's registry. Agents the
- * registry knows that the catalog doesn't are added at the end of their group.
- */
-export function pickerAgents(settings: Pick<AgentSettings, "agents"> | undefined): {
-  runners: PickerAgent[];
-  assistants: PickerAgent[];
-} {
-  const registry = new Map((settings?.agents ?? []).map((agent) => [agent.id, agent]));
-  const runners: PickerAgent[] = RUNNER_AGENTS.map((agent) => {
-    const entry = registry.get(agent.id);
-    if (!settings) return { ...agent, available: false, reason: "Loading" };
-    if (!entry) return { ...agent, available: false, reason: "Not available yet" };
-    return { ...agent, available: entry.enabled, reason: entry.enabled ? null : "Not set up on this server" };
-  });
-  for (const entry of settings?.agents ?? []) {
-    if (runners.some((agent) => agent.id === entry.id)) continue;
-    runners.push({
-      id: entry.id,
-      name: entry.name,
-      kind: entry.builtIn ? "builtin" : "coding",
-      logo: null,
-      available: entry.enabled,
-      reason: entry.enabled ? null : "Not set up on this server",
-    });
-  }
-  const assistants: PickerAgent[] = ASSISTANT_AGENTS.map((agent) => ({ ...agent, available: true, reason: null }));
-  return { runners, assistants };
-}
-
-/** Agents whose name matches the search, case-insensitively. */
-export function filterAgents<T extends Pick<CatalogAgent, "name">>(agents: readonly T[], query: string): T[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...agents];
-  return agents.filter((agent) => agent.name.toLowerCase().includes(q));
-}
+// Models -----------------------------------------------------------------------------------
 
 export interface ModelChoice {
   /** `provider/id`. */
@@ -88,33 +58,117 @@ export interface ModelChoice {
 
 export const modelKey = (model: { provider: string; id: string }) => `${model.provider}/${model.id}`;
 
-/** The models people can pick, the workspace's default first. */
-export function modelChoices(
-  providers: readonly ModelProvider[] | undefined,
-  defaultModel: { provider: string; id: string } | undefined,
-): ModelChoice[] {
+/** What the picker needs from the agent settings and the model providers to name models. */
+export interface ModelDefaults {
+  /** The workspace's default model. */
+  defaultModel?: { provider: string; id: string } | null;
+  /** The workspace's model providers, for the names it gave them. */
+  providers?: ReadonlyArray<{ provider: string; label: string }> | null;
+}
+
+const PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  mistral: "Mistral",
+  "openai-compatible": "Your endpoint",
+};
+
+/** A provider's name: the workspace's label for it, else the company's. */
+export function providerName(provider: string, providers?: ModelDefaults["providers"]): string {
+  return providers?.find((item) => item.provider === provider)?.label || PROVIDER_NAMES[provider] || provider;
+}
+
+/** The models a run of an agent can pick, the workspace's default first. */
+export function modelChoices(models: readonly AgentModel[], defaults: ModelDefaults = {}): ModelChoice[] {
   const choices: ModelChoice[] = [];
   const seen = new Set<string>();
-  for (const provider of providers ?? []) {
-    for (const id of provider.models) {
-      const key = modelKey({ provider: provider.provider, id });
-      if (seen.has(key)) continue;
-      seen.add(key);
-      choices.push({ key, provider: provider.provider, id, label: modelLabel(id), detail: provider.label });
-    }
+  for (const model of models) {
+    const key = modelKey(model);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    choices.push({
+      key,
+      provider: model.provider,
+      id: model.id,
+      label: model.name || modelLabel(model.id),
+      detail: providerName(model.provider, defaults.providers),
+    });
   }
-  if (defaultModel) {
-    const key = modelKey(defaultModel);
-    const index = choices.findIndex((choice) => choice.key === key);
-    if (index === -1) {
-      choices.unshift({ key, provider: defaultModel.provider, id: defaultModel.id, label: modelLabel(defaultModel.id), detail: "Workspace default" });
-    } else {
-      const [choice] = choices.splice(index, 1);
-      choices.unshift({ ...choice!, detail: `${choice!.detail} · default` });
-    }
+  const preferred = defaults.defaultModel ? modelKey(defaults.defaultModel) : null;
+  const index = preferred ? choices.findIndex((choice) => choice.key === preferred) : -1;
+  if (index > -1) {
+    const [choice] = choices.splice(index, 1);
+    choices.unshift({ ...choice!, detail: `${choice!.detail} · default` });
   }
   return choices;
 }
+
+// Agents -----------------------------------------------------------------------------------
+
+/** How many of each group show before "N more" (W21): ten agents that run, five assistants. */
+export const RUNNERS_SHOWN = 10;
+export const ASSISTANTS_SHOWN = 5;
+
+/** An agent as the picker shows it. */
+export interface PickerAgent {
+  id: string;
+  /** "Otterflo agent", "Claude Code". */
+  name: string;
+  /** `builtin` and `coding` agents run on the task; `mcp` assistants are assigned it. */
+  kind: AgentKind;
+  /** The agents list's `logo`, for AgentLogo. */
+  logo: string | null;
+  /** An agent that runs: it can start now. An assistant: it can be assigned, which it always can. */
+  available: boolean;
+  /** Why an agent that runs can't start. Null when it can. */
+  reason: UnavailableText | null;
+  /** Behind "N more" until its group opens or a search finds it. */
+  more: boolean;
+  /** The models a run of it can pick, the workspace's default first. Empty: it brings its own. */
+  models: ModelChoice[];
+}
+
+/**
+ * The picker's agents, from the agents list: the ones that run on the task (the built-in agent,
+ * then the coding agents) and the assistants that work over MCP, each in the list's order.
+ * Agents the workspace turned off are left out.
+ */
+export function pickerAgents(
+  list: readonly AgentEntry[] | null | undefined,
+  defaults: ModelDefaults = {},
+): { runners: PickerAgent[]; assistants: PickerAgent[] } {
+  const offered = offeredAgents(list);
+  const assistant = (agent: AgentEntry) => agent.kind === "mcp" && !isBuiltInAgent(agent);
+  const runners = [...offered.filter(isBuiltInAgent), ...offered.filter((agent) => !isBuiltInAgent(agent) && !assistant(agent))];
+  const assistants = offered.filter(assistant);
+  const toPicker = (agent: AgentEntry, index: number, shown: number): PickerAgent => {
+    const mcp = assistant(agent);
+    return {
+      id: agent.id,
+      name: agentDisplayName(agent, { list: true }),
+      kind: isBuiltInAgent(agent) ? "builtin" : agent.kind,
+      logo: agent.logo,
+      available: mcp || canStartAgent(agent),
+      reason: mcp ? null : unavailableText(agent),
+      more: index >= shown,
+      models: mcp ? [] : modelChoices(agent.models ?? [], defaults),
+    };
+  };
+  return {
+    runners: runners.map((agent, index) => toPicker(agent, index, RUNNERS_SHOWN)),
+    assistants: assistants.map((agent, index) => toPicker(agent, index, ASSISTANTS_SHOWN)),
+  };
+}
+
+/** Agents whose name matches the search, case-insensitively. */
+export function filterAgents<T extends Pick<PickerAgent, "name">>(agents: readonly T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...agents];
+  return agents.filter((agent) => agent.name.toLowerCase().includes(q));
+}
+
+// Budgets and places -----------------------------------------------------------------------
 
 export interface BudgetChoice {
   key: string;
@@ -162,6 +216,8 @@ export const PLACES: readonly PlaceChoice[] = [
   { kind: "desktop", label: "Your Mac", reason: "Open the desktop app" },
 ];
 
+// State ------------------------------------------------------------------------------------
+
 export interface PickerState {
   agentId: string | null;
   modelKey: string | null;
@@ -183,43 +239,46 @@ export interface PickerMemory {
 
 export interface PickerContext {
   agents: readonly PickerAgent[];
-  models: readonly ModelChoice[];
   budgets: readonly BudgetChoice[];
   maxRunMode: RunMode;
   defaultAgent: string | null;
   defaultBudgetKey: string | null;
 }
 
-const canStart = (agent: PickerAgent | undefined): agent is PickerAgent => Boolean(agent?.available) && agent?.kind !== "assistant";
+const startable = (agent: PickerAgent | undefined): agent is PickerAgent => Boolean(agent?.available) && agent?.kind !== "mcp";
+
+/** The model for an agent: the one wanted when the agent offers it, else its first (the default comes first). */
+function modelFor(agent: PickerAgent | undefined, wanted: string | null | undefined): string | null {
+  if (!agent?.models.length) return null;
+  return wanted && agent.models.some((model) => model.key === wanted) ? wanted : agent.models[0]!.key;
+}
 
 /** The picker as it opens: what was picked last time, else the workspace's defaults. */
 export function initialPickerState(context: PickerContext, memory: PickerMemory = {}): PickerState {
-  const byId = (id: string | null | undefined) => context.agents.find((agent) => agent.id === id);
+  const byId = (id: string | null | undefined) => (id ? context.agents.find((agent) => agent.id === id) : undefined);
   const remembered = byId(memory.agentId);
-  const agentId =
-    (remembered?.available ? remembered.id : null) ??
-    (canStart(byId(context.defaultAgent)) ? context.defaultAgent : null) ??
-    (canStart(byId("otterflo")) ? "otterflo" : null) ??
-    context.agents.find(canStart)?.id ??
-    null;
-  const modelKey =
-    (memory.modelKey && context.models.some((model) => model.key === memory.modelKey) ? memory.modelKey : null) ??
-    context.models[0]?.key ??
-    null;
+  const defaultAgent = byId(context.defaultAgent);
+  const builtIn = byId(BUILT_IN_AGENT_ID);
+  const agent =
+    (remembered?.available ? remembered : undefined) ??
+    (startable(defaultAgent) ? defaultAgent : undefined) ??
+    (startable(builtIn) ? builtIn : undefined) ??
+    context.agents.find(startable);
   const budgetKey =
     (memory.budgetKey && context.budgets.some((budget) => budget.key === memory.budgetKey) ? memory.budgetKey : null) ??
     context.defaultBudgetKey ??
     context.budgets[0]?.key ??
     null;
   return {
-    agentId,
-    modelKey,
+    agentId: agent?.id ?? null,
+    modelKey: modelFor(agent, memory.modelKey),
     where: "docker",
     mode: clampMode(memory.mode ?? "ask_before_changes", context.maxRunMode),
     budgetKey,
     query: "",
-    showMoreRunners: false,
-    showMoreAssistants: false,
+    // An agent picked from behind "N more" opens with its group shown.
+    showMoreRunners: Boolean(agent?.more && agent.kind !== "mcp"),
+    showMoreAssistants: Boolean(agent?.more && agent.kind === "mcp"),
   };
 }
 
@@ -234,14 +293,15 @@ export type PickerAction =
 
 /** The picker's state after an action. Choices that aren't allowed change nothing. */
 export function pickerReducer(state: PickerState, action: PickerAction, context: PickerContext): PickerState {
+  const byId = (id: string | null) => context.agents.find((candidate) => candidate.id === id);
   switch (action.type) {
     case "agent": {
-      const agent = context.agents.find((candidate) => candidate.id === action.id);
+      const agent = byId(action.id);
       if (!agent?.available || state.agentId === agent.id) return state;
-      return { ...state, agentId: agent.id };
+      return { ...state, agentId: agent.id, modelKey: modelFor(agent, state.modelKey) };
     }
     case "model":
-      return context.models.some((model) => model.key === action.key) ? { ...state, modelKey: action.key } : state;
+      return byId(state.agentId)?.models.some((model) => model.key === action.key) ? { ...state, modelKey: action.key } : state;
     case "where": {
       const place = PLACES.find((candidate) => candidate.kind === action.where);
       return place && !place.reason ? { ...state, where: action.where } : state;
@@ -268,22 +328,24 @@ export interface PrimaryAction {
 
 export function primaryAction(state: PickerState, agents: readonly PickerAgent[]): PrimaryAction {
   const agent = agents.find((candidate) => candidate.id === state.agentId);
-  if (agent?.kind === "assistant") return { kind: "assign", label: "Assign", disabled: !agent.available };
-  return { kind: "start", label: "Start", disabled: !agent?.available || !state.modelKey };
+  if (agent?.kind === "mcp") return { kind: "assign", label: "Assign", disabled: !agent.available };
+  const needsModel = Boolean(agent?.models.length);
+  return { kind: "start", label: "Start", disabled: !agent?.available || (needsModel && !state.modelKey) };
 }
 
-/** The settings rows apply to agents Otterflo runs; `where` only to coding agents. */
-export function pickerRows(state: PickerState, agents: readonly PickerAgent[]): { settings: boolean; where: boolean } {
+/** The settings rows apply to agents Otterflo runs: the model only when it offers models, `where` only for coding agents. */
+export function pickerRows(state: PickerState, agents: readonly PickerAgent[]): { settings: boolean; model: boolean; where: boolean } {
   const agent = agents.find((candidate) => candidate.id === state.agentId);
-  if (!agent || agent.kind === "assistant") return { settings: false, where: false };
-  return { settings: true, where: agent.kind === "coding" };
+  if (!agent || agent.kind === "mcp") return { settings: false, model: false, where: false };
+  return { settings: true, model: agent.models.length > 0, where: agent.kind === "coding" };
 }
 
 /** The body of `POST /v1/tasks/:taskId/runs`. Null when nothing can start. */
 export function startRunInput(state: PickerState, context: PickerContext): StartRunInput | null {
   const agent = context.agents.find((candidate) => candidate.id === state.agentId);
-  if (!agent?.available || agent.kind === "assistant") return null;
-  const model = context.models.find((choice) => choice.key === state.modelKey);
+  if (!startable(agent)) return null;
+  const model = agent.models.find((choice) => choice.key === state.modelKey);
+  if (agent.models.length > 0 && !model) return null;
   const budget = context.budgets.find((choice) => choice.key === state.budgetKey);
   return {
     agent: agent.id,
@@ -292,4 +354,13 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
     ...(budget ? { budget: { maxCostCents: budget.maxCostCents, maxMinutes: budget.maxMinutes } } : {}),
     mode: clampMode(state.mode, context.maxRunMode),
   };
+}
+
+/**
+ * The change that hands a task to an assistant. It holds the agent's registry id, which is the id
+ * an MCP client acts as when the registry knows it, so `next_task` gives the task to that client.
+ * Null for agents that run.
+ */
+export function assignInput(agent: PickerAgent | undefined): { assignee: string } | null {
+  return agent?.kind === "mcp" && agent.available ? { assignee: `agent:${agent.id}` } : null;
 }

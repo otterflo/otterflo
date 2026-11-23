@@ -8,8 +8,9 @@ import type { ApprovalDecision } from "./run-types";
  * - An approval card answers ⌘↵ (Allow once), ⌥⌘↵ (Always allow) and ⌘⌫ (Deny) while focus is
  *   inside it (the card is a shortcut scope). The person usually has the composer focused when
  *   a card arrives, so the panel passes those keys on to the card that waits for them, except
- *   ⌘⌫ while there is text to delete.
- * - Stop (⌘.) is the Stop button's own shortcut, scoped to the chat panel.
+ *   ⌘⌫ while there is text to delete. A card whose input was cut short takes no Allow key.
+ * - Stop (⌘.) is the Stop button's own shortcut, scoped to the page: the whole files workbench
+ *   (editor and chat), or the Chats page.
  */
 
 type KeyEventLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
@@ -30,13 +31,16 @@ export interface ApprovalKeyContext {
   /** The text of the focused field, or null when focus isn't in a text field. */
   fieldText: string | null;
   platform: ShortcutPlatform;
+  /** False when the card's input was cut short (`canAllow`): only Deny answers it. */
+  allowable?: boolean;
 }
 
 /** The answer a key gives the waiting approval from elsewhere in the chat panel, if any. */
 export function approvalKeyDecision(event: KeyEventLike, context: ApprovalKeyContext): ApprovalDecision | null {
   if (context.inApprovalCard || event.isComposing) return null;
-  if (matchesShortcut(event, APPROVAL_SHORTCUTS.always_allow, context.platform)) return "always_allow";
-  if (matchesShortcut(event, APPROVAL_SHORTCUTS.allow_once, context.platform)) return "allow_once";
+  const allowable = context.allowable ?? true;
+  if (matchesShortcut(event, APPROVAL_SHORTCUTS.always_allow, context.platform)) return allowable ? "always_allow" : null;
+  if (matchesShortcut(event, APPROVAL_SHORTCUTS.allow_once, context.platform)) return allowable ? "allow_once" : null;
   if (matchesShortcut(event, APPROVAL_SHORTCUTS.deny, context.platform)) {
     // ⌘⌫ deletes to the start of the line while typing; it denies only from an empty field.
     return context.fieldText === null || context.fieldText === "" ? "deny" : null;

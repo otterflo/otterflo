@@ -27,6 +27,8 @@ export interface EngineRequest {
   body?: Uint8Array;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /** The most of the response body to read. A larger one fails with `too_large` and is not read further. */
+  maxBytes?: number;
 }
 
 export interface EngineResponse {
@@ -107,7 +109,16 @@ export class DockerEngine {
       req.on('error', (error) => reject(this.#transportError(error)));
       req.on('response', (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        let size = 0;
+        res.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (request.maxBytes !== undefined && size > request.maxBytes) {
+            reject(new SandboxError('too_large', `Docker's answer is larger than ${request.maxBytes} bytes.`));
+            req.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on('error', (error) => reject(this.#transportError(error)));
         res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
       });

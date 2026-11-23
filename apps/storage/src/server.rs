@@ -15,7 +15,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::TokenVerifier;
 use crate::config::{Config, KeyConfig};
-use crate::{AppState, db, feed, objects, relay, router};
+use crate::{AppState, chunks, db, feed, objects, relay, router};
 
 /// How long open requests get to finish after a shutdown signal.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -49,6 +49,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     let relay_wake = Arc::new(Notify::new());
     let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(chunks::run(
+        pool.clone(),
+        state.objects.clone(),
+        state.shutdown.clone(),
+    ));
     tasks.spawn(feed::listen(
         pool.clone(),
         state.hub.clone(),

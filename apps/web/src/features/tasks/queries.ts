@@ -1,6 +1,7 @@
 import { queryOptions, useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
+import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
 import { pendingApprovalsQuery } from "@/lib/api/queries";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
@@ -25,7 +26,9 @@ import type {
 /*
  * Queries and changes for the task screens. Everything about tasks and projects sits under
  * ["workspaces", id, "tasks"], so one invalidation refreshes boards, lists, details and
- * activity when a task file changes.
+ * activity when a task file changes. The agent picker reads the agents list, the agent settings
+ * and the model providers through the settings screens' own queries (features/settings/api.ts),
+ * so a change made there refreshes it.
  */
 
 export const taskKeys = {
@@ -35,8 +38,6 @@ export const taskKeys = {
   detail: (workspaceId: string, taskId: string) => ["workspaces", workspaceId, "tasks", "detail", taskId] as const,
   activity: (workspaceId: string, taskId: string) => ["workspaces", workspaceId, "tasks", "activity", taskId] as const,
   projects: (workspaceId: string) => ["workspaces", workspaceId, "tasks", "projects"] as const,
-  agentSettings: (workspaceId: string) => ["workspaces", workspaceId, "task-agents", "settings"] as const,
-  modelProviders: (workspaceId: string) => ["workspaces", workspaceId, "task-agents", "model-providers"] as const,
 };
 
 // Versions --------------------------------------------------------------------------------
@@ -97,19 +98,15 @@ export const projectsQuery = (workspaceId: string) =>
     queryFn: () => tasksApi.listProjects(workspaceId),
   });
 
-export const agentSettingsQuery = (workspaceId: string) =>
-  queryOptions({
-    queryKey: taskKeys.agentSettings(workspaceId),
-    queryFn: () => tasksApi.agentSettings(workspaceId),
-    staleTime: 15_000,
-  });
-
-export const modelProvidersQuery = (workspaceId: string) =>
-  queryOptions({
-    queryKey: taskKeys.modelProviders(workspaceId),
-    queryFn: () => tasksApi.modelProviders(workspaceId),
-    staleTime: 60_000,
-  });
+/**
+ * What the agent picker reads: the settings screens' own queries, under settingsKeys, so turning
+ * an agent off, adding a model provider or changing a default there refreshes the picker.
+ */
+export const pickerQueries = (workspaceId: string) => ({
+  agents: workspaceAgentsQuery(workspaceId),
+  settings: agentSettingsQuery(workspaceId),
+  providers: modelProvidersQuery(workspaceId),
+});
 
 /** The caller's pending approvals: the same cache as the Inbox count. */
 export const approvalsQuery = (workspaceId: string) =>

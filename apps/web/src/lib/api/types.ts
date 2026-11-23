@@ -48,7 +48,14 @@ export type TeamColor = "indigo" | "violet" | "magenta" | "red" | "orange" | "sa
 export interface Team {
   id: string;
   name: string;
+  /** The prefix of the team's task IDs: `MKT` in `MKT-12` (contracts/tasks-api.md). */
+  key: string;
   color: TeamColor;
+  /**
+   * What the team's square shows: `home`, `megaphone`, `chart` and so on (contracts/product-api.md).
+   * The API gives every team one; lib/teams draws it.
+   */
+  icon: string;
   /** The team's folder: its share root in the storage service. */
   rootId: string;
   /** General is the team every member belongs to. */

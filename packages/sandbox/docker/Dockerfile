@@ -4,12 +4,12 @@
 #
 # Every image has a non-root user, `agent` (uid 1000), the workdir /workspace, and tini as
 # PID 1, so background processes are reaped and `docker stop` is quick. Each target adds one
-# coding agent at a pinned version. Change a version here, in src/opencode/version.ts or
-# src/agents/acp-agents.ts, and in the Makefile together.
+# coding agent at a pinned version. The versions are set in one place each,
+# src/opencode/version.ts and src/agents/acp-agents.ts; the Makefile reads them from there and
+# passes them in, so build with make.
 #
 # Targets (from the repository root):
 #   opencode     make sandbox-image
-#                (docker build -t otterflo-sandbox:opencode-2.3.2 packages/sandbox/docker)
 #   claude-code  make sandbox-image-claude-code
 #   codex        make sandbox-image-codex
 #
@@ -46,7 +46,8 @@ CMD ["sleep", "infinity"]
 # Claude Code, through the ACP adapter for the Claude Agent SDK (Apache-2.0)
 # ---------------------------------------------------------------------------------------
 FROM base AS claude-code
-ARG CLAUDE_AGENT_ACP_VERSION=0.109.1
+ARG CLAUDE_AGENT_ACP_VERSION
+RUN test -n "$CLAUDE_AGENT_ACP_VERSION" || { echo 'Build with make sandbox-image-claude-code, which passes the version.' >&2; exit 1; }
 RUN npm install --global --no-fund --no-audit --no-update-notifier "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
  && npm cache clean --force \
  && mkdir -p /etc/claude-code
@@ -63,7 +64,8 @@ WORKDIR /workspace
 # Codex, through the ACP adapter for the Codex app server (Apache-2.0)
 # ---------------------------------------------------------------------------------------
 FROM base AS codex
-ARG CODEX_ACP_VERSION=2.9.0
+ARG CODEX_ACP_VERSION
+RUN test -n "$CODEX_ACP_VERSION" || { echo 'Build with make sandbox-image-codex, which passes the version.' >&2; exit 1; }
 RUN npm install --global --no-fund --no-audit --no-update-notifier "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
  && npm cache clean --force
 # No browser sign-in inside a sandbox: API keys only.
@@ -76,7 +78,8 @@ WORKDIR /workspace
 # OpenCode (MIT). The last stage, so it is what a plain `docker build` makes.
 # ---------------------------------------------------------------------------------------
 FROM base AS opencode
-ARG OPENCODE_VERSION=2.3.2
+ARG OPENCODE_VERSION
+RUN test -n "$OPENCODE_VERSION" || { echo 'Build with make sandbox-image, which passes the version.' >&2; exit 1; }
 # The npm package links the native binary for the platform into bin/ in a postinstall
 # script. npm also installs the other libc variant, so the platform packages are removed
 # once the binary is in place (about 240 MB).

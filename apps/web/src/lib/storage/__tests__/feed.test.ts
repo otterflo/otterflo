@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { event } from "@/test/fixtures";
 import { FeedClient, feedUrl, RELOAD_REQUIRED_CLOSE_CODE, TOKEN_EXPIRED_CLOSE_CODE, type FeedSocket, type FeedStatus } from "../feed";
 import type { StorageCredentials } from "../token-manager";
-import type { ChangeEvent } from "../types";
+import type { FeedEvent } from "../types";
 
 class FakeSocket implements FeedSocket {
   onopen: FeedSocket["onopen"] = null;
@@ -59,7 +59,7 @@ function fakeTokens() {
 function setup(options: { cursor?: string | null } = {}) {
   const sockets: FakeSocket[] = [];
   const tokens = fakeTokens();
-  const events: ChangeEvent[] = [];
+  const events: FeedEvent[] = [];
   const statuses: FeedStatus[] = [];
   let cursor = options.cursor === undefined ? "10" : options.cursor;
   const feed = new FeedClient({

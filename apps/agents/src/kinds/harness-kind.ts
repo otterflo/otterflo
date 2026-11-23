@@ -2,7 +2,7 @@ import { isSandboxRuleKey, ruleFor } from '@otterflo/sandbox';
 import type { ApiClient } from '../api-client.js';
 import type { Harness, HarnessRun, Rule } from '../harness.js';
 import type { Logger } from '../log.js';
-import { type DevKeys, RunError } from '../models/model.js';
+import { type DevKeys, modelKey, RunError } from '../models/model.js';
 import { OTTERFLO_SERVER } from '../otterflo/tools.js';
 import type { RunContext } from '../protocol.js';
 import type { ModelProxy, ProxyRoute } from '../proxy/model-proxy.js';
@@ -37,8 +37,19 @@ export interface HarnessKindOptions {
  */
 export function sandboxNetwork(rules: Record<string, Rule>, networks: HarnessKindOptions['networks'] = { egress: false }): 'internal' | 'egress' {
   if (networks === 'egress-only') return 'egress';
-  const webfetch = ruleFor({ ruleKey: 'webfetch', tool: { name: 'webfetch', server: 'sandbox' } }, rules);
-  return networks.egress && webfetch === 'allowed' ? 'egress' : 'internal';
+  return networks.egress && webfetchAllowed(rules) ? 'egress' : 'internal';
+}
+
+/**
+ * Whether the model provider may reach the web for the run (its web search and fetch tools): the
+ * run's `webfetch` rule is Allowed and the server lets sandboxes reach the internet.
+ */
+export function providerWebAllowed(rules: Record<string, Rule>, networks: HarnessKindOptions['networks'] = { egress: false }): boolean {
+  return webfetchAllowed(rules) && (networks === 'egress-only' || networks.egress);
+}
+
+function webfetchAllowed(rules: Record<string, Rule>): boolean {
+  return ruleFor({ ruleKey: 'webfetch', tool: { name: 'webfetch', server: 'sandbox' } }, rules) === 'allowed';
 }
 
 const LABELS: Record<string, string> = {
@@ -91,22 +102,21 @@ export function proxyRoute(
 
 function baseRoute(model: RunContext['model'], devKeys: DevKeys, anthropicUrl: string): ProxyRoute {
   const label = LABELS[model.provider] ?? model.provider;
-  const devKey = model.provider === 'anthropic' ? devKeys.ANTHROPIC_API_KEY : model.provider === 'openai' ? devKeys.OPENAI_API_KEY : undefined;
-  const apiKey = model.apiKey ?? devKey ?? null;
+  const apiKey = modelKey(model, devKeys);
   const needKey = () => {
     if (!apiKey) throw new RunError(`There is no ${label} key for this workspace. An owner or admin can add ${label} under model providers.`);
     return apiKey;
   };
   switch (model.provider) {
     case 'anthropic':
-      return { api: 'anthropic', baseUrl: anthropicUrl, apiKey: needKey(), model: model.id };
+      return { api: 'anthropic', provider: model.provider, baseUrl: anthropicUrl, apiKey: needKey(), model: model.id };
     case 'openai':
-      return { api: 'openai', baseUrl: model.baseUrl ?? 'https://api.openai.com/v1', apiKey: needKey(), model: model.id };
+      return { api: 'openai', provider: model.provider, baseUrl: model.baseUrl ?? 'https://api.openai.com/v1', apiKey: needKey(), model: model.id };
     case 'mistral':
-      return { api: 'openai', baseUrl: 'https://api.mistral.ai/v1', apiKey: needKey(), model: model.id };
+      return { api: 'openai', provider: model.provider, baseUrl: 'https://api.mistral.ai/v1', apiKey: needKey(), model: model.id };
     case 'openai-compatible':
       if (!model.baseUrl) throw new RunError('This OpenAI-compatible provider has no address. Add it again with its base URL.');
-      return { api: 'openai', baseUrl: model.baseUrl, apiKey, model: model.id };
+      return { api: 'openai', provider: model.provider, baseUrl: model.baseUrl, apiKey, model: model.id };
     default:
       throw new RunError(`Coding agents can't use ${label} models on this server yet. Pick an Anthropic, OpenAI, Mistral or OpenAI-compatible model.`);
   }
@@ -163,7 +173,13 @@ export function harnessKind(harness: Harness, options: HarnessKindOptions): Agen
         runId: ctx.run.id,
         route,
         onUsage: (usage, model) => segment.modelStep(usage, model),
-        refusal: () => (segment.overBudget() ? `This run reached its spending limit of ${money(ctx.budget.maxCostCents)}, so Otterflo stopped its model calls.` : null),
+        refusal: () => {
+          if (segment.overBudget()) return `This run reached its spending limit of ${money(ctx.budget.maxCostCents)}, so Otterflo stopped its model calls.`;
+          return segment.signal.aborted ? 'This run has stopped, so Otterflo stopped its model calls.' : null;
+        },
+        // Each call reserves its worst case against what is left of the run's budget.
+        budget: { spentCents: () => segment.usage().costCents, maxCents: ctx.budget.maxCostCents, stop: () => segment.stopAtCostLimit() },
+        web: providerWebAllowed(ctx.rules, options.networks),
       });
       try {
         const run: HarnessRun = {
@@ -199,6 +215,11 @@ export function harnessKind(harness: Harness, options: HarnessKindOptions): Agen
         // Tokens and cost come from the proxy, which saw every call; the agent's own count is not added.
         segment.changed(result.changedFiles);
         segment.conflicted(result.conflicts ?? []);
+        segment.notSaved({
+          ...(result.skipped ? { skipped: result.skipped } : {}),
+          ...(result.deleted ? { deleted: result.deleted } : {}),
+          ...(result.saveError ? { saveError: result.saveError } : {}),
+        });
         if (segment.signal.aborted || result.status === 'stopped') return { type: 'stopped' };
         if (result.status === 'failed') return { type: 'failed', error: result.summary || `${ctx.run.agent.name} failed.` };
         return { type: 'finished', summary: result.summary };

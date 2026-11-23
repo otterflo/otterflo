@@ -1,25 +1,44 @@
 import type { Usage } from '../protocol.js';
-import { ratesFor } from './prices.js';
+import { CACHE_WRITE_1H, CACHE_WRITE_5M, ratesFor, WEB_SEARCH_DOLLARS } from './prices.js';
 
-/** One model call's token counts, as Mastra reports them in `step-finish` (`output.usage`). */
+/**
+ * One model call's counts: as Mastra reports them in `step-finish` (`output.usage`), or as the
+ * model proxy reads them. `inputTokens` holds every input token, cache reads and writes included.
+ */
 export interface StepUsage {
   inputTokens?: number;
   outputTokens?: number;
   cachedInputTokens?: number;
-  raw?: { inputTokens?: { cacheRead?: number } };
+  /** Input tokens written to the prompt cache (Anthropic). */
+  cacheWriteTokens?: number;
+  /** Of those, the ones written for an hour. Unset: every write counts as one, the dearer price. */
+  cacheWrite1hTokens?: number;
+  /** Web searches the provider ran for the call. */
+  webSearches?: number;
+  raw?: { inputTokens?: { cacheRead?: number; cacheWrite?: number } };
 }
 
 const count = (value: unknown) => (Number.isFinite(value) && (value as number) > 0 ? Math.floor(value as number) : 0);
 
-/** A step's cost in US cents, or null when the model has no price. */
+/** A step's cost in US cents, or null when the model (or its web search) has no price. */
 export function stepCostCents(provider: string, modelId: string, usage: StepUsage, date = new Date()): number | null {
   const input = count(usage.inputTokens);
   const output = count(usage.outputTokens);
   const rates = ratesFor(provider, modelId, input, date);
   if (!rates) return null;
   const cached = Math.min(count(usage.cachedInputTokens ?? usage.raw?.inputTokens?.cacheRead), input);
-  const dollars = ((input - cached) * rates.input + cached * (rates.cachedInput ?? rates.input) + output * rates.output) / 1_000_000;
-  return dollars * 100;
+  const writes = Math.min(count(usage.cacheWriteTokens ?? usage.raw?.inputTokens?.cacheWrite), input - cached);
+  const longWrites = Math.min(usage.cacheWrite1hTokens === undefined ? writes : count(usage.cacheWrite1hTokens), writes);
+  const tokens =
+    (input - cached - writes) * rates.input +
+    cached * (rates.cachedInput ?? rates.input) +
+    (writes - longWrites) * rates.input * CACHE_WRITE_5M +
+    longWrites * rates.input * CACHE_WRITE_1H +
+    output * rates.output;
+  const searches = count(usage.webSearches);
+  const searchPrice = WEB_SEARCH_DOLLARS[provider];
+  if (searches > 0 && searchPrice === undefined) return null;
+  return (tokens / 1_000_000 + searches * (searchPrice ?? 0)) * 100;
 }
 
 /** Usage plus one step. Once any step has no price, the run's cost is unknown (null). */

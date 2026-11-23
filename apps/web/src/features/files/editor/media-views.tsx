@@ -1,18 +1,26 @@
 import { Button } from "@otterflo/ui/components/button";
 import { Download04Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { useObjectUrl } from "../content";
 import { fileIcon } from "../file-icon";
+import { PDF_MEDIA_TYPE, type PdfBlob } from "../preview";
 
-/** An image, scaled to fit. */
-export function ImagePreview({ url, name }: { url: string; name: string }) {
+/** An image, scaled to fit. An `<img>` never runs scripts, whatever the blob holds. */
+export function ImagePreview({ blob, name }: { blob: Blob; name: string }) {
+  const url = useObjectUrl(blob);
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/40 p-6">
-      <img src={url} alt={name} className="max-h-full max-w-full rounded-md border border-border object-contain" />
+      {url ? <img src={url} alt={name} className="max-h-full max-w-full rounded-md border border-border object-contain" /> : null}
     </div>
   );
 }
 
-/** A PDF in the browser's own viewer. */
-export function PdfPreview({ url, name }: { url: string; name: string }) {
+/**
+ * A PDF in the browser's own viewer. The frame only takes a blob typed `application/pdf`
+ * (`blobPreview` builds one), so it can only ever open the PDF viewer, never a page.
+ */
+export function PdfPreview({ blob, name }: { blob: PdfBlob; name: string }) {
+  const url = useObjectUrl(blob.type === PDF_MEDIA_TYPE ? blob : null);
+  if (!url) return <div className="min-h-0 flex-1 bg-muted/40" />;
   return <iframe src={url} title={name} className="min-h-0 w-full flex-1 border-0 bg-muted/40" />;
 }
 

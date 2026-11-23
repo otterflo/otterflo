@@ -105,6 +105,16 @@ pub struct TreeResponse {
     pub removed: Vec<Uuid>,
 }
 
+/// `GET /v1/tree` with `under`, `depth`, `match` or `limit`: live nodes with their paths,
+/// shallowest first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TreeListing {
+    pub cursor: String,
+    pub nodes: Vec<Node>,
+    /// More nodes matched than `limit` allowed.
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeKind {

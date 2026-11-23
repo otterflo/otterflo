@@ -33,7 +33,7 @@ Every node belongs to exactly one share root (its `rootId`, the top-level folder
 
 - The API keeps Ed25519 key pairs in its database (table `signing_key`) and creates the first one on boot. Rotation adds a new key and keeps the old public key in the set until every token signed with it has expired.
 - The API serves the public keys as a JWK Set at `GET /.well-known/jwks.json` (public, no auth). Each key: `{ "kty": "OKP", "crv": "Ed25519", "x": "<base64url>", "kid": "<key id>", "alg": "EdDSA", "use": "sig" }`.
-- The storage service fetches the set from `JWKS_URL`, caches it, and refetches when it sees an unknown `kid` (at most once every 30 seconds).
+- The storage service fetches the set from `JWKS_URL` and caches it. It fetches it again once the cached set is 10 minutes old, so a key dropped from the set stops working within 10 minutes, and when it sees an unknown `kid` (at most once every 30 seconds). While the set can't be fetched, the keys fetched before stay in use.
 - Leeway for clock skew: 30 seconds.
 
 ## Passing the token
@@ -50,6 +50,8 @@ The `/internal/v1/*` routes take `Authorization: Bearer <service token>`: a shar
 ## Agents
 
 An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya".
+
+A task run's agent gets the root of its task's team folder only, as the task is now, from the worker (`POST /internal/runs/:runId/storage-token`) and from the MCP server alike. When the person can no longer reach that root, it gets no token.
 
 ## Move tickets
 
