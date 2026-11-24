@@ -13,6 +13,11 @@
 //!   its input, estimated from its size. A call goes only while what the run spent plus what
 //!   its calls in flight reserved stays within the budget. When it doesn't, the call waits for
 //!   the calls in flight; with none left, it is refused and the run stops at its limit.
+//! - A run that spends the workspace's money ([`Lending`]) must also have borrowed what its
+//!   calls may cost from the workspace's monthly budgets: when it hasn't, it borrows the
+//!   difference, at least a slice, one borrow at a time (contracts/spend.md, "Slices"). A refused
+//!   slice lets the calls in flight finish and starts no other; then the run stops, naming the
+//!   budget.
 //! - A successful call whose final counts the proxy could not read (an answer it can't parse, a
 //!   stream cut short) counts at its worst case. Nothing goes through uncounted.
 //!
@@ -24,8 +29,11 @@
 
 use crate::calls::{self, Allowance, Entries, Shape};
 use crate::endpoints::{is_private, is_private_literal, private_message};
-use crate::prices::{CACHE_WRITE_1H, StepUsage, highest_rates, web_search_dollars};
+use crate::prices::{
+    CACHE_WRITE_1H, CustomPrice, StepUsage, highest_rates_with, web_search_dollars,
+};
 use crate::usage::{Reading, UsageReader};
+use async_trait::async_trait;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -87,6 +95,8 @@ pub struct ProxyRoute {
     pub model: String,
     /// The model for the agent's small, quick calls, on the same provider.
     pub fast_model: Option<String>,
+    /// The workspace's prices for the provider's models the runner's table doesn't have.
+    pub prices: Vec<CustomPrice>,
 }
 
 impl fmt::Debug for ProxyRoute {
@@ -98,6 +108,7 @@ impl fmt::Debug for ProxyRoute {
             .field("api_key", &self.api_key.as_ref().map(|_| "[hidden]"))
             .field("model", &self.model)
             .field("fast_model", &self.fast_model)
+            .field("prices", &self.prices)
             .finish()
     }
 }
@@ -114,6 +125,40 @@ pub trait Meter: Send + Sync {
     fn refusal(&self) -> Option<String>;
     /// The run's next call could go past its budget, with nothing else in flight: it stops.
     fn stop_ahead_of_budget(&self);
+    /// A monthly budget refused the run's slice, and its calls in flight are done: it stops, with
+    /// `summary` (such as "Marketing's budget for November is spent.") in its summary.
+    fn stop_for_spend(&self, summary: &str) {
+        let _ = summary;
+        self.stop_ahead_of_budget();
+    }
+}
+
+/// Why a slice was refused: what the waiting call answers the agent, and the line for the run's
+/// summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub message: String,
+    pub summary: String,
+}
+
+/// Where a run borrows its money: the API's ledger (`POST /internal/runs/:runId/spend/borrow`).
+#[async_trait]
+pub trait Lender: Send + Sync {
+    /// Borrows at least `min_cents`, up to `want_cents`, reporting `spent_cents` so far. Returns
+    /// what was granted: never less than `min_cents`.
+    async fn borrow(
+        &self,
+        spent_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
+    ) -> Result<f64, Refusal>;
+}
+
+/// A run that spends the workspace's money borrows it in slices of at least `slice_cents`.
+#[derive(Clone)]
+pub struct Lending {
+    pub lender: Arc<dyn Lender>,
+    pub slice_cents: f64,
 }
 
 pub struct ProxyRun {
@@ -123,6 +168,8 @@ pub struct ProxyRun {
     /// The run may use the web: its webfetch rule is Allowed and the server allows the internet.
     /// Only then do the provider's web search and fetch go through.
     pub web: bool,
+    /// Where the run borrows its money. None: only its own budget applies.
+    pub lending: Option<Lending>,
 }
 
 #[derive(Default)]
@@ -131,9 +178,20 @@ struct Flight {
     reserved_cents: f64,
 }
 
+/// What a run borrowed from the workspace's budgets.
+#[derive(Default)]
+struct Credit {
+    borrowed_cents: f64,
+    /// A slice was refused: no call starts any more.
+    refused: Option<Refusal>,
+}
+
 struct Entry {
     run: ProxyRun,
     flight: Mutex<Flight>,
+    credit: Mutex<Credit>,
+    /// One borrow at a time for the run.
+    borrowing: tokio::sync::Mutex<()>,
     settled: Notify,
     closed: CancellationToken,
 }
@@ -233,6 +291,8 @@ impl ModelProxy {
         let entry = Entry {
             run,
             flight: Mutex::new(Flight::default()),
+            credit: Mutex::new(Credit::default()),
+            borrowing: tokio::sync::Mutex::new(()),
             settled: Notify::new(),
             closed: CancellationToken::new(),
         };
@@ -590,7 +650,7 @@ fn worst_case(
         0 => Some(0.0),
         n => web_search_dollars(&route.provider).map(|price| n as f64 * price * 100.0),
     };
-    let cents = highest_rates(&route.provider, model, chrono::Utc::now())
+    let cents = highest_rates_with(&route.prices, &route.provider, model, chrono::Utc::now())
         .zip(searches)
         .map(|(rates, searches)| {
             (input as f64 * rates.input * write + call.max_output_tokens as f64 * rates.output)
@@ -670,7 +730,18 @@ impl Drop for Ticket {
     }
 }
 
-/// Waits for a place among the run's calls and for room in its budget, then reserves.
+/// What an admitted call needs next.
+enum Next {
+    Wait,
+    /// It needs this much more than the run borrowed, from this much borrowed.
+    Borrow {
+        short_cents: f64,
+        from_cents: f64,
+    },
+}
+
+/// Waits for a place among the run's calls and for room in its budget (and in what it borrowed),
+/// then reserves.
 async fn admit(
     entry: &Arc<Entry>,
     reserve_cents: Option<f64>,
@@ -681,6 +752,7 @@ async fn admit(
         let settled = entry.settled.notified();
         tokio::pin!(settled);
         settled.as_mut().enable();
+        let mut next = Next::Wait;
         {
             let mut flight = entry.flight.lock().unwrap();
             if entry.closed.is_cancelled() {
@@ -706,12 +778,42 @@ async fn admit(
                 match (meter.spent_cents(), reserve_cents) {
                     (Some(spent), Some(worst_cents)) => {
                         let budget = meter.budget_cents();
-                        if spent + flight.reserved_cents + worst_cents <= budget {
-                            flight.calls += 1;
-                            flight.reserved_cents += worst_cents;
-                            return Ok(ticket(worst_cents));
-                        }
-                        if flight.calls == 0 {
+                        let needed = spent + flight.reserved_cents + worst_cents;
+                        if needed <= budget {
+                            let credit = entry.credit.lock().unwrap();
+                            match (&entry.run.lending, &credit.refused) {
+                                (None, _) => {
+                                    flight.calls += 1;
+                                    flight.reserved_cents += worst_cents;
+                                    return Ok(ticket(worst_cents));
+                                }
+                                // A refused slice: the calls in flight finish, and no other starts.
+                                (Some(_), Some(refusal)) => {
+                                    if flight.calls == 0 {
+                                        let refusal = refusal.clone();
+                                        drop(credit);
+                                        drop(flight);
+                                        meter.stop_for_spend(&refusal.summary);
+                                        return Err(ProxyError::new(
+                                            StatusCode::FORBIDDEN,
+                                            "permission_error",
+                                            refusal.message,
+                                        ));
+                                    }
+                                }
+                                (Some(_), None) if needed <= credit.borrowed_cents => {
+                                    flight.calls += 1;
+                                    flight.reserved_cents += worst_cents;
+                                    return Ok(ticket(worst_cents));
+                                }
+                                (Some(_), None) => {
+                                    next = Next::Borrow {
+                                        short_cents: needed - credit.borrowed_cents,
+                                        from_cents: credit.borrowed_cents,
+                                    };
+                                }
+                            }
+                        } else if flight.calls == 0 {
                             drop(flight);
                             meter.stop_ahead_of_budget();
                             return Err(ProxyError::new(
@@ -734,11 +836,60 @@ async fn admit(
                 }
             }
         }
+        if let Next::Borrow {
+            short_cents,
+            from_cents,
+        } = next
+        {
+            borrow(entry, short_cents, from_cents).await;
+            continue;
+        }
         tokio::select! {
             _ = &mut settled => {}
             _ = entry.closed.cancelled() => {}
         }
     }
+}
+
+/// Borrows what a call is short of, at least a slice, unless another call of the run borrowed
+/// since `from_cents` was read. Wakes the run's waiting calls when it is done.
+async fn borrow(entry: &Arc<Entry>, short_cents: f64, from_cents: f64) {
+    let Some(lending) = entry.run.lending.clone() else {
+        return;
+    };
+    let turn = tokio::select! {
+        turn = entry.borrowing.lock() => turn,
+        _ = entry.closed.cancelled() => return,
+    };
+    {
+        let credit = entry.credit.lock().unwrap();
+        if credit.refused.is_some() || credit.borrowed_cents > from_cents {
+            return;
+        }
+    }
+    // The API grants whole cents, rounding the least up.
+    let min = short_cents.max(0.01);
+    let want = min.max(lending.slice_cents);
+    let spent = entry.run.meter.spent_cents().unwrap_or(0.0);
+    let outcome = tokio::select! {
+        outcome = lending.lender.borrow(spent, min, want) => outcome,
+        _ = entry.closed.cancelled() => return,
+    };
+    {
+        let mut credit = entry.credit.lock().unwrap();
+        match outcome {
+            Ok(granted) if granted >= min => credit.borrowed_cents += granted,
+            Ok(_) => {
+                credit.refused = Some(Refusal {
+                    message: "The workspace's budgets gave this run less than its next model call could cost, so Otterflo stopped its model calls.".into(),
+                    summary: "The workspace's budgets had too little left for the run's next model call.".into(),
+                })
+            }
+            Err(refusal) => credit.refused = Some(refusal),
+        }
+    }
+    drop(turn);
+    entry.settled.notify_waiters();
 }
 
 async fn handle(State(inner): State<Arc<Inner>>, request: Request) -> Response {
@@ -1215,6 +1366,8 @@ mod tests {
         counted: Vec<(StepUsage, String)>,
         refusal: Option<String>,
         stopped_ahead: usize,
+        /// What happened, in order: "count" for a counted call, "stop: <summary>" for a spend stop.
+        log: Vec<String>,
     }
 
     impl TestMeter {
@@ -1253,6 +1406,7 @@ mod tests {
             state.spent =
                 add_step(total, &self.provider, model, usage, chrono::Utc::now()).cost_cents;
             state.counted.push((usage, model.to_string()));
+            state.log.push("count".into());
         }
         fn refusal(&self) -> Option<String> {
             let state = self.state.lock().unwrap();
@@ -1269,6 +1423,12 @@ mod tests {
         }
         fn stop_ahead_of_budget(&self) {
             self.state.lock().unwrap().stopped_ahead += 1;
+        }
+        fn stop_for_spend(&self, summary: &str) {
+            let mut state = self.state.lock().unwrap();
+            state.refusal =
+                Some("This run has stopped, so Otterflo stopped its model calls.".into());
+            state.log.push(format!("stop: {summary}"));
         }
     }
 
@@ -1308,6 +1468,7 @@ mod tests {
             api_key: Some("sk-real-key".into()),
             model: model.into(),
             fast_model: None,
+            prices: vec![],
         }
     }
 
@@ -1317,6 +1478,7 @@ mod tests {
             route,
             meter,
             web: false,
+            lending: None,
         })
     }
 
@@ -1852,6 +2014,7 @@ mod tests {
             api_key: Some("sk-real-key".into()),
             model: "gemini-4-carbon".into(),
             fast_model: None,
+            prices: vec![],
         };
         let opened = open(&setup, route, meter.clone());
         assert!(opened.base_url.ends_with("/v1"));
@@ -1941,12 +2104,14 @@ mod tests {
                 api_key: None,
                 model: "m".into(),
                 fast_model: None,
+                prices: vec![],
             };
             let opened = strict.open(ProxyRun {
                 run_id: "r".into(),
                 route,
                 meter: TestMeter::new("openai-compatible", 500.0),
                 web: false,
+                lending: None,
             });
             let (status, body) = error_of(
                 post(
@@ -2290,6 +2455,7 @@ mod tests {
             route,
             meter: meter.clone(),
             web: true,
+            lending: None,
         });
         setup.upstream.answer(|_| {
             json_answer(200, serde_json::json!({ "usage": { "input_tokens": 1000, "output_tokens": 100, "server_tool_use": { "web_search_requests": 2 } } }))
@@ -2354,6 +2520,261 @@ mod tests {
         for name in ["openai-beta", "x-stainless-os", "cookie", "authorization"] {
             assert!(headers.get(name).is_none(), "{name}");
         }
+    }
+
+    /// What a scripted lender answers to each borrow, in order.
+    enum Lend {
+        /// What the call asked for.
+        Want,
+        /// The least the call needs.
+        Min,
+        Refuse,
+    }
+
+    /// The API's ledger, scripted: it records each borrow and answers in turn (refusing once the
+    /// script runs out).
+    struct FakeLender {
+        script: Mutex<std::collections::VecDeque<Lend>>,
+        asked: Mutex<Vec<(f64, f64, f64)>>,
+    }
+
+    impl FakeLender {
+        fn new(script: Vec<Lend>) -> Arc<FakeLender> {
+            Arc::new(FakeLender {
+                script: Mutex::new(script.into()),
+                asked: Mutex::default(),
+            })
+        }
+        fn asked(&self) -> Vec<(f64, f64, f64)> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    const SPENT: &str = "Marketing's budget for November is spent.";
+
+    #[async_trait]
+    impl Lender for FakeLender {
+        async fn borrow(&self, spent: f64, min: f64, want: f64) -> Result<f64, Refusal> {
+            self.asked.lock().unwrap().push((spent, min, want));
+            match self.script.lock().unwrap().pop_front() {
+                Some(Lend::Want) => Ok(want),
+                Some(Lend::Min) => Ok(min),
+                Some(Lend::Refuse) | None => Err(Refusal {
+                    message: format!("{SPENT} Otterflo stopped the run's model calls."),
+                    summary: SPENT.into(),
+                }),
+            }
+        }
+    }
+
+    fn open_lending(setup: &Setup, meter: Arc<TestMeter>, lender: Arc<FakeLender>) -> Opened {
+        setup.proxy.open(ProxyRun {
+            run_id: "run-1".into(),
+            route: route_to(setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5"),
+            meter,
+            web: false,
+            lending: Some(Lending {
+                lender,
+                slice_cents: 100.0,
+            }),
+        })
+    }
+
+    async fn message(setup: &Setup, token: &str, max_tokens: u64) -> reqwest::Response {
+        post(
+            format!("{}/v1/messages", setup.proxy.local_url()),
+            token,
+            true,
+            serde_json::json!({ "max_tokens": max_tokens, "messages": [] }),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn borrows_a_slice_before_a_call_and_more_when_a_call_needs_it() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Want, Lend::Want]);
+        let opened = open_lending(&setup, meter.clone(), lender.clone());
+        setup.upstream.answer(|_| {
+            json_answer(
+                200,
+                serde_json::json!({ "usage": { "input_tokens": 10, "output_tokens": 2 } }),
+            )
+        });
+        // 1,000 tokens out at $10 per million is a cent, plus its input: less than a slice.
+        for _ in 0..2 {
+            let response = message(&setup, &opened.token, 1_000).await;
+            assert_eq!(response.status(), 200);
+            let _ = response.bytes().await;
+        }
+        let asked = lender.asked();
+        assert_eq!(asked.len(), 1, "the second call fits in the first slice");
+        let (spent, min, want) = asked[0];
+        assert_eq!(spent, 0.0);
+        assert!(min > 1.0 && min < 1.1, "min {min}");
+        assert_eq!(want, 100.0);
+        // 200,000 tokens out may cost $2: more than the slice has left, so it borrows the difference.
+        let response = message(&setup, &opened.token, 200_000).await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        let asked = lender.asked();
+        assert_eq!(asked.len(), 2);
+        let (spent, min, want) = asked[1];
+        assert!(spent > 0.0, "it reports what it spent");
+        assert!(min > 100.0 && min < 101.0, "min {min}");
+        assert_eq!(want, min);
+        assert_eq!(setup.upstream.seen().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_refused_slice_stops_the_run_naming_the_budget_without_calling_the_model() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Refuse]);
+        let opened = open_lending(&setup, meter.clone(), lender.clone());
+        let (status, error) = error_of(message(&setup, &opened.token, 1_000).await).await;
+        assert_eq!(status, 403);
+        assert_eq!(
+            error["error"]["message"],
+            format!("{SPENT} Otterflo stopped the run's model calls.")
+        );
+        assert_eq!(
+            meter.state.lock().unwrap().log,
+            vec![format!("stop: {SPENT}")]
+        );
+        assert!(setup.upstream.seen().is_empty());
+        // The run has stopped: later calls are refused without asking the ledger again.
+        let (status, _) = error_of(message(&setup, &opened.token, 1_000).await).await;
+        assert_eq!(status, 403);
+        assert_eq!(lender.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_slice_lets_the_call_in_flight_finish_and_then_stops() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        // The first call gets just what it needs; the next borrow is refused.
+        let lender = FakeLender::new(vec![Lend::Min, Lend::Refuse]);
+        let opened = open_lending(&setup, meter.clone(), lender.clone());
+        *setup.upstream.delay.lock().unwrap() = Duration::from_millis(300);
+        setup.upstream.answer(|_| {
+            json_answer(
+                200,
+                serde_json::json!({ "usage": { "input_tokens": 10, "output_tokens": 2 } }),
+            )
+        });
+        let first = {
+            let url = format!("{}/v1/messages", setup.proxy.local_url());
+            let token = opened.token.clone();
+            tokio::spawn(async move {
+                let response = post(
+                    url,
+                    &token,
+                    true,
+                    serde_json::json!({ "max_tokens": 1_000, "messages": [] }),
+                )
+                .await;
+                let status = response.status().as_u16();
+                let _ = response.bytes().await;
+                status
+            })
+        };
+        // The second call starts while the first is with the model.
+        while setup.upstream.seen().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (status, error) = error_of(message(&setup, &opened.token, 1_000).await).await;
+        assert_eq!(first.await.unwrap(), 200);
+        assert_eq!(status, 403);
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with(SPENT)
+        );
+        // The first call was counted before the run stopped, and the second never reached the model.
+        assert_eq!(
+            meter.state.lock().unwrap().log,
+            vec!["count".to_string(), format!("stop: {SPENT}")]
+        );
+        assert_eq!(setup.upstream.seen().len(), 1);
+        assert_eq!(lender.asked().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn borrows_once_for_calls_that_wait_together() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Want]);
+        let opened = open_lending(&setup, meter.clone(), lender.clone());
+        let calls = (0..3).map(|_| {
+            let url = format!("{}/v1/messages", setup.proxy.local_url());
+            let token = opened.token.clone();
+            tokio::spawn(async move {
+                let response = post(
+                    url,
+                    &token,
+                    true,
+                    serde_json::json!({ "max_tokens": 1_000, "messages": [] }),
+                )
+                .await;
+                let status = response.status().as_u16();
+                let _ = response.bytes().await;
+                status
+            })
+        });
+        for call in calls.collect::<Vec<_>>() {
+            assert_eq!(call.await.unwrap(), 200);
+        }
+        assert_eq!(lender.asked().len(), 1, "one slice covers them all");
+    }
+
+    #[tokio::test]
+    async fn keeps_prompt_caching_on_the_system_prompt_the_tools_and_the_messages() {
+        let setup = setup().await;
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5"),
+            TestMeter::new("anthropic", 500.0),
+        );
+        let ephemeral = serde_json::json!({ "type": "ephemeral" });
+        let call = serde_json::json!({
+            "max_tokens": 100,
+            "system": [{ "type": "text", "text": "You are Otterflo's agent.", "cache_control": ephemeral }],
+            "tools": [
+                { "name": "read_file", "input_schema": { "type": "object" } },
+                { "name": "write_file", "input_schema": { "type": "object" }, "cache_control": ephemeral },
+            ],
+            "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Summarize the notes." }] },
+                { "role": "assistant", "content": [{ "type": "tool_use", "id": "t1", "name": "read_file", "input": { "path": "/General/notes.md" } }] },
+                { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "Notes.", "cache_control": ephemeral }] },
+            ],
+        });
+        let response = reqwest::Client::new()
+            .post(format!("{}/v1/messages", setup.proxy.local_url()))
+            .header("x-api-key", &opened.token)
+            .header("anthropic-version", "2023-06-01")
+            .header("anthropic-beta", "prompt-caching-2024-07-31")
+            .header("content-type", "application/json")
+            .body(call.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        let seen = &setup.upstream.seen()[0];
+        assert_eq!(seen.body["system"][0]["cache_control"], ephemeral);
+        assert_eq!(seen.body["tools"][1]["cache_control"], ephemeral);
+        assert_eq!(
+            seen.body["messages"][2]["content"][0]["cache_control"],
+            ephemeral
+        );
+        assert_eq!(
+            seen.headers.get("anthropic-beta").unwrap(),
+            "prompt-caching-2024-07-31"
+        );
     }
 
     #[test]

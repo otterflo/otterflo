@@ -2,8 +2,10 @@
 //! as contracts/agent-runs.md has them under "Runner protocol".
 
 use crate::protocol::{Decision, RunContext};
+use crate::proxy::{Lender, Refusal};
 use async_trait::async_trait;
 use serde::Deserialize;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The API answered with an error. `status` 0: it could not be reached.
@@ -29,6 +31,27 @@ pub struct ExpiredApproval {
     pub message: Option<String>,
     #[serde(default)]
     pub expired: u32,
+}
+
+/// `POST /internal/runs/:runId/spend/borrow`: the slice the run got (contracts/spend.md, "Slices").
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendGrant {
+    pub granted_cents: f64,
+    #[serde(default)]
+    pub borrowed_cents: f64,
+    #[serde(default)]
+    pub held_cents: f64,
+}
+
+/// Why a borrow got no slice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BorrowError {
+    /// A budget refused it (`403` `budget_spent`): the API's message for the agent, and the line
+    /// for the run's summary.
+    Refused { message: String, summary: String },
+    /// The API couldn't be reached, or answered something else.
+    Failed(ApiError),
 }
 
 #[derive(Clone, Deserialize)]
@@ -62,6 +85,20 @@ pub trait Api: Send + Sync {
         run_id: &str,
         approval_id: &str,
     ) -> Result<ExpiredApproval, ApiError>;
+    /// Borrows a slice of the run's money from the budgets that charge it.
+    async fn borrow_spend(
+        &self,
+        run_id: &str,
+        spent_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
+    ) -> Result<SpendGrant, BorrowError> {
+        let _ = (run_id, spent_cents, min_cents, want_cents);
+        Err(BorrowError::Failed(ApiError {
+            status: 501,
+            message: "This API does not lend runs money.".into(),
+        }))
+    }
 }
 
 pub struct ApiClient {
@@ -144,6 +181,60 @@ impl ApiClient {
     }
 }
 
+impl ApiClient {
+    /// Sends a JSON body, trying again while the API is down or answers 5xx. An error answer
+    /// comes back with its body, for the fields beside its message.
+    async fn post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<bytes::Bytes, (ApiError, serde_json::Value)> {
+        let url = format!("{}{path}", self.base_url);
+        let mut delays = self.delays.iter();
+        loop {
+            let sent = self
+                .http
+                .post(&url)
+                .bearer_auth(&self.token)
+                .header("accept", "application/json")
+                .json(body)
+                .send()
+                .await;
+            let failure = match sent {
+                Err(error) => (
+                    ApiError {
+                        status: 0,
+                        message: format!(
+                            "The API at {} is not reachable ({error}).",
+                            self.base_url
+                        ),
+                    },
+                    serde_json::Value::Null,
+                ),
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let bytes = response.bytes().await.unwrap_or_default();
+                    if status < 400 {
+                        return Ok(bytes);
+                    }
+                    let value: serde_json::Value =
+                        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+                    let message = value
+                        .pointer("/error/message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("The API answered {status}."));
+                    (ApiError { status, message }, value)
+                }
+            };
+            match delays.next() {
+                Some(delay) if failure.0.transient() => tokio::time::sleep(*delay).await,
+                _ => return Err(failure),
+            }
+        }
+    }
+}
+
 fn path(run_id: &str, rest: &str) -> String {
     format!("/internal/runs/{}{rest}", urlencode(run_id))
 }
@@ -205,6 +296,84 @@ impl Api for ApiClient {
             message: "The API's answer about an approval can't be read.".into(),
         })
     }
+
+    /// A slice of the run's money. A budget's refusal is `403` `budget_spent`, with `summary`.
+    async fn borrow_spend(
+        &self,
+        run_id: &str,
+        spent_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
+    ) -> Result<SpendGrant, BorrowError> {
+        let body = serde_json::json!({ "spentCents": spent_cents, "minCents": min_cents, "wantCents": want_cents });
+        match self.post_json(&path(run_id, "/spend/borrow"), &body).await {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+                BorrowError::Failed(ApiError {
+                    status: 502,
+                    message: "The API sent a slice the runner can't read.".into(),
+                })
+            }),
+            Err((error, value)) => {
+                let code = value.pointer("/error/code").and_then(|c| c.as_str());
+                let summary = value.pointer("/error/summary").and_then(|s| s.as_str());
+                match (error.status, code, summary) {
+                    (403, Some("budget_spent"), Some(summary)) => Err(BorrowError::Refused {
+                        message: error.message,
+                        summary: summary.to_string(),
+                    }),
+                    _ => Err(BorrowError::Failed(error)),
+                }
+            }
+        }
+    }
+}
+
+/// What the agent hears when the budgets can't be asked: money is never spent without their say.
+pub const LEDGER_UNREACHABLE: &str =
+    "Otterflo couldn't check the workspace's budgets, so it stopped the run's model calls.";
+
+/// The model proxy's lender for one run: the API's ledger.
+pub struct ApiLender {
+    api: Arc<dyn Api>,
+    run_id: String,
+}
+
+impl ApiLender {
+    pub fn new(api: Arc<dyn Api>, run_id: &str) -> ApiLender {
+        ApiLender {
+            api,
+            run_id: run_id.to_string(),
+        }
+    }
+}
+
+#[async_trait]
+impl Lender for ApiLender {
+    async fn borrow(
+        &self,
+        spent_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
+    ) -> Result<f64, Refusal> {
+        match self
+            .api
+            .borrow_spend(&self.run_id, spent_cents, min_cents, want_cents)
+            .await
+        {
+            Ok(grant) => Ok(grant.granted_cents),
+            Err(BorrowError::Refused { message, summary }) => Err(Refusal { message, summary }),
+            Err(BorrowError::Failed(error)) => {
+                tracing::warn!(
+                    "Run {}: could not borrow from the workspace's budgets: {error}",
+                    self.run_id
+                );
+                Err(Refusal {
+                    message: LEDGER_UNREACHABLE.into(),
+                    summary: "Otterflo couldn't check the workspace's budgets.".into(),
+                })
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -261,6 +430,47 @@ mod tests {
             .unwrap()
             .with_delays(vec![]);
         assert_eq!(unreachable.context("r").await.err().unwrap().status, 0);
+    }
+
+    #[tokio::test]
+    async fn borrows_a_slice_and_reads_a_budgets_refusal() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+            let seen = seen.clone();
+            async move {
+                assert_eq!(uri.path(), "/internal/runs/r-1/spend/borrow");
+                let asked: serde_json::Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(asked["minCents"], 1.5);
+                match seen.fetch_add(1, Ordering::SeqCst) {
+                    0 => (axum::http::StatusCode::OK, serde_json::json!({ "grantedCents": 100, "borrowedCents": 100, "heldCents": 100 }).to_string()),
+                    1 => (
+                        axum::http::StatusCode::FORBIDDEN,
+                        serde_json::json!({ "error": { "code": "budget_spent", "message": "Marketing's budget for November is spent. Otterflo stopped the run's model calls.", "summary": "Marketing's budget for November is spent." } }).to_string(),
+                    ),
+                    _ => (axum::http::StatusCode::CONFLICT, serde_json::json!({ "error": { "code": "conflict", "message": "This run has ended." } }).to_string()),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api: Arc<dyn Api> = Arc::new(ApiClient::new(&url, "t").unwrap().with_delays(vec![]));
+        let lender = ApiLender::new(api, "r-1");
+        assert_eq!(lender.borrow(0.0, 1.5, 100.0).await, Ok(100.0));
+        assert_eq!(
+            lender.borrow(0.5, 1.5, 100.0).await,
+            Err(Refusal {
+                message: "Marketing's budget for November is spent. Otterflo stopped the run's model calls.".into(),
+                summary: "Marketing's budget for November is spent.".into(),
+            })
+        );
+        // Anything else the ledger answers counts as a refusal too: money is never spent without its say.
+        assert_eq!(
+            lender.borrow(0.5, 1.5, 100.0).await.unwrap_err().message,
+            LEDGER_UNREACHABLE
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]

@@ -52,11 +52,18 @@ describe('MCP task tools (e2e)', () => {
       'search_files',
       'list_versions',
       'restore_version',
+      // contracts/search.md.
+      'search',
+      'grep_files',
       'list_tasks',
       'get_task',
       'create_task',
       'update_task',
       'next_task',
+      // contracts/data-sources.md.
+      'list_sources',
+      'describe_source',
+      'query_source',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     expect(byName.list_tasks!.annotations).toMatchObject({ readOnlyHint: true });

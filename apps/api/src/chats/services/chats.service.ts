@@ -3,14 +3,16 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
-import { AppError, conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
+import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { attachmentFor, folderNames, hiddenRoots, messageRoots, type Reader, readerFor, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { AccessRequestsService } from '../../sharing/services/access-requests.service.js';
 import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
+import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { User } from '../../users/entities/user.entity.js';
@@ -82,8 +84,10 @@ export class ChatsService {
     private readonly agentSettings: AgentSettingsService,
     private readonly readers: ChatReadersService,
     private readonly shareRoots: ShareRootsService,
+    private readonly accessRequests: AccessRequestsService,
     private readonly storageAccess: StorageAccessService,
     private readonly storage: StoragePublicClient,
+    private readonly searchIndex: SearchIndexService,
   ) {}
 
   /** The caller's chats in a workspace, theirs and those shared with them, most recently active first. */
@@ -110,6 +114,7 @@ export class ChatsService {
   async create(actor: Actor, workspaceId: string, title?: string): Promise<ChatDto> {
     await this.access.membership(actor, workspaceId);
     const chat = await this.chats.save(this.chats.create({ workspaceId, createdBy: actor.userId, title: title ?? null }));
+    this.searchIndex.chatChanged(chat.id);
     return toChatDto(chat, { access: 'owner', memberCount: 0 });
   }
 
@@ -125,6 +130,7 @@ export class ChatsService {
     // Not through the entity: `updatedAt` moves with messages only.
     await this.dataSource.query(`UPDATE "chats" SET "title" = $2 WHERE "id" = $1`, [chat.id, title]);
     chat.title = title;
+    this.searchIndex.chatChanged(chat.id);
     return this.view(chat, access);
   }
 
@@ -161,7 +167,8 @@ export class ChatsService {
    */
   async postMessage(actor: Actor, chatId: string, input: CreateMessageDto): Promise<MessageDto> {
     const { chat, access } = await this.find(actor, chatId);
-    if (access === 'view') throw forbidden('You can read this chat, not reply in it. Ask its creator for reply access.');
+    // 403 with whom to ask for reply access, and their request (contracts/chat-sharing.md, "Requesting access").
+    if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
     const attachments = await this.attachmentsOf(actor, chat.workspaceId, input.attachments ?? []);
     const agentId =
       input.agent?.id ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null;
@@ -206,6 +213,7 @@ export class ChatsService {
       await tx.update(Chat, { id: chat.id }, { updatedAt: () => 'now()', ...(input.agent ? { agentId: input.agent.id } : {}) });
       return { message: saved, run };
     });
+    this.searchIndex.messagePosted(message.id);
     if (run) await this.runs.enqueue(run);
     return toMessageDto(message);
   }
@@ -238,6 +246,8 @@ export class ChatsService {
         .values(people.map((person) => ({ chatId: chat.id, userId: person.userId, workspaceId: chat.workspaceId, access: person.access, addedBy: actor.userId })))
         .orUpdate(['access'], ['chat_id', 'user_id'])
         .execute();
+      // Their open requests for access this covers are approved, by the creator.
+      await this.accessRequests.settle(chat, people, actor.userId);
     }
     return this.membersOf(chat);
   }
@@ -289,17 +299,9 @@ export class ChatsService {
     await this.access.membership(actor, found.chat.workspaceId).catch(() => {
       throw notFound('Chat not found.');
     });
-    if (!found.access) throw await this.notShared(found.chat);
+    // 403 with `details.creator`, whom to ask and the caller's request for access. Nothing else about the chat.
+    if (!found.access) throw await this.accessRequests.notShared(found.chat, actor);
     return { chat: found.chat, access: found.access };
-  }
-
-  /** 403 with `details.creator`, so the web app can say whom to ask. Nothing else about the chat. */
-  private async notShared(chat: Chat): Promise<AppError> {
-    const creator = await this.users.findOneBy({ id: chat.createdBy });
-    const name = creator ? displayName(creator) : '';
-    return new AppError('forbidden', `${name || 'Its creator'} hasn't shared this chat with you. Ask them to share it.`, 403, {
-      details: { creator: { userId: chat.createdBy, name } },
-    });
   }
 
   private async view(chat: Chat, access: ChatAccess): Promise<ChatDto> {

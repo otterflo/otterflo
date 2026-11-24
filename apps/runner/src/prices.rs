@@ -1,8 +1,9 @@
 //! Model prices and what a run's model calls cost, in US dollars per million tokens, read from
-//! each provider's own pricing page. A model that isn't here has no price: its runs report
+//! each provider's own pricing page. A model that isn't here has no price, unless the workspace
+//! set one (an OpenAI-compatible model: [`CustomPrice`], from the run's context): its runs report
 //! `costCents` as null, and only their time budget applies. Never guess a price; leave the model
-//! out instead. Keep the model lists in apps/api/src/model-providers/lib/model-catalog.ts in
-//! step with this file.
+//! out instead. Keep the model lists in apps/api/src/model-providers/lib/model-catalog.ts and
+//! apps/api/src/spend/lib/prices.ts in step with this file (a test there reads it).
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -137,6 +138,48 @@ pub const PRICES: &[ModelPrice] = &[
     },
 ];
 
+/// A workspace's own price for a model the table doesn't have, in US dollars per million tokens
+/// (contracts/spend.md, "Model prices"). It comes in the run's context as `model.prices`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomPrice {
+    pub model: String,
+    pub input: f64,
+    pub output: f64,
+    #[serde(default)]
+    pub cached_input: Option<f64>,
+}
+
+impl CustomPrice {
+    fn rates(&self) -> Option<Rates> {
+        let fine = |value: f64| value.is_finite() && value >= 0.0;
+        (fine(self.input) && fine(self.output) && self.cached_input.is_none_or(fine)).then_some(
+            Rates {
+                input: self.input,
+                output: self.output,
+                cached_input: self.cached_input,
+            },
+        )
+    }
+}
+
+/// The rates for a call: the table's, else the workspace's own price for the model. The table
+/// always wins, so a workspace can't price a model below what its provider charges.
+pub fn rates_with(
+    custom: &[CustomPrice],
+    provider: &str,
+    model: &str,
+    input_tokens: u64,
+    date: DateTime<Utc>,
+) -> Option<Rates> {
+    rates_for(provider, model, input_tokens, date).or_else(|| {
+        custom
+            .iter()
+            .find(|price| price.model == model)
+            .and_then(CustomPrice::rates)
+    })
+}
+
 /// The rates in force on `date` for a call with `input_tokens` of input. None: no price.
 pub fn rates_for(
     provider: &str,
@@ -166,14 +209,27 @@ pub fn rates_for(
 }
 
 pub fn has_price(provider: &str, model: &str) -> bool {
-    rates_for(provider, model, 0, Utc::now()).is_some()
+    has_price_with(&[], provider, model)
+}
+
+pub fn has_price_with(custom: &[CustomPrice], provider: &str, model: &str) -> bool {
+    rates_with(custom, provider, model, 0, Utc::now()).is_some()
 }
 
 /// The highest rates a call to the model could be billed at on `date`, whatever its size: the
 /// long-context tier where there is one. For reserving a call's worst case before it runs.
 pub fn highest_rates(provider: &str, model: &str, date: DateTime<Utc>) -> Option<Rates> {
-    let base = rates_for(provider, model, 0, date)?;
-    let long = rates_for(provider, model, u64::MAX, date).unwrap_or(base);
+    highest_rates_with(&[], provider, model, date)
+}
+
+pub fn highest_rates_with(
+    custom: &[CustomPrice],
+    provider: &str,
+    model: &str,
+    date: DateTime<Utc>,
+) -> Option<Rates> {
+    let base = rates_with(custom, provider, model, 0, date)?;
+    let long = rates_with(custom, provider, model, u64::MAX, date).unwrap_or(base);
     let cached = match (base.cached_input, long.cached_input) {
         (Some(a), Some(b)) => Some(a.max(b)),
         (a, b) => a.or(b),
@@ -257,8 +313,19 @@ pub fn step_cost_cents(
     usage: StepUsage,
     date: DateTime<Utc>,
 ) -> Option<f64> {
+    step_cost_cents_with(&[], provider, model, usage, date)
+}
+
+/// [`step_cost_cents`], with the workspace's own prices for models the table doesn't have.
+pub fn step_cost_cents_with(
+    custom: &[CustomPrice],
+    provider: &str,
+    model: &str,
+    usage: StepUsage,
+    date: DateTime<Utc>,
+) -> Option<f64> {
     let input = usage.input_tokens;
-    let rates = rates_for(provider, model, input, date)?;
+    let rates = rates_with(custom, provider, model, input, date)?;
     let cached = usage.cached_input_tokens.min(input);
     let writes = usage.cache_write_tokens.min(input - cached);
     let long_writes = usage.cache_write_1h_tokens.min(writes);
@@ -283,7 +350,19 @@ pub fn add_step(
     step: StepUsage,
     date: DateTime<Utc>,
 ) -> Usage {
-    let cost = step_cost_cents(provider, model, step, date);
+    add_step_with(&[], total, provider, model, step, date)
+}
+
+/// [`add_step`], with the workspace's own prices for models the table doesn't have.
+pub fn add_step_with(
+    custom: &[CustomPrice],
+    total: Usage,
+    provider: &str,
+    model: &str,
+    step: StepUsage,
+    date: DateTime<Utc>,
+) -> Usage {
+    let cost = step_cost_cents_with(custom, provider, model, step, date);
     Usage {
         input_tokens: total.input_tokens + step.input_tokens,
         output_tokens: total.output_tokens + step.output_tokens,
@@ -427,6 +506,88 @@ mod tests {
             Some(rates(4.0, 20.0, 0.2))
         );
         assert_eq!(highest_rates("openai-compatible", "llama", now), None);
+    }
+
+    #[test]
+    fn prices_cache_reads_and_writes_at_their_own_rates() {
+        let now = at("2026-11-22");
+        // claude-opus-5-5: $4 in, $0.20 cached in. 1M read from the cache, 1M written for five
+        // minutes, 1M for an hour, and 1M plain: 0.2 + 5 + 8 + 4 dollars.
+        let usage = StepUsage {
+            input_tokens: 4_000_000,
+            cached_input_tokens: 1_000_000,
+            cache_write_tokens: 2_000_000,
+            cache_write_1h_tokens: 1_000_000,
+            ..Default::default()
+        };
+        assert!(near(
+            step_cost_cents("anthropic", "claude-opus-5-5", usage, now),
+            1_720.0
+        ));
+    }
+
+    #[test]
+    fn prices_a_model_the_table_lacks_with_the_workspace_price() {
+        let now = at("2026-11-22");
+        let custom = [CustomPrice {
+            model: "llama3.3:70b".into(),
+            input: 0.6,
+            output: 2.4,
+            cached_input: None,
+        }];
+        let call = StepUsage::tokens(1_000_000, 100_000, 500_000);
+        assert_eq!(
+            step_cost_cents("openai-compatible", "llama3.3:70b", call, now),
+            None
+        );
+        // Cached input costs the input price when the workspace gave it none.
+        assert!(near(
+            step_cost_cents_with(&custom, "openai-compatible", "llama3.3:70b", call, now),
+            84.0
+        ));
+        assert!(has_price_with(&custom, "openai-compatible", "llama3.3:70b"));
+        assert!(!has_price_with(&custom, "openai-compatible", "qwen3:32b"));
+        assert_eq!(
+            highest_rates_with(&custom, "openai-compatible", "llama3.3:70b", now),
+            Some(Rates {
+                input: 0.6,
+                output: 2.4,
+                cached_input: None
+            })
+        );
+        // The table wins over a workspace's price, and a broken price is no price.
+        let cheap = [CustomPrice {
+            model: "claude-opus-5-5".into(),
+            input: 0.0,
+            output: 0.0,
+            cached_input: None,
+        }];
+        assert!(near(
+            step_cost_cents_with(
+                &cheap,
+                "anthropic",
+                "claude-opus-5-5",
+                StepUsage::tokens(1_000_000, 0, 0),
+                now
+            ),
+            400.0
+        ));
+        let broken = [CustomPrice {
+            model: "m".into(),
+            input: f64::NAN,
+            output: 1.0,
+            cached_input: None,
+        }];
+        assert!(!has_price_with(&broken, "openai-compatible", "m"));
+        let total = add_step_with(
+            &custom,
+            Usage::ZERO,
+            "openai-compatible",
+            "llama3.3:70b",
+            StepUsage::tokens(1_000_000, 0, 0),
+            now,
+        );
+        assert!(near(total.cost_cents, 60.0));
     }
 
     #[test]

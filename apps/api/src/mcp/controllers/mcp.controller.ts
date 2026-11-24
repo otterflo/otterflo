@@ -10,6 +10,9 @@ import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import type { SearchToolset } from '../../search/lib/mcp-tools.js';
+import { SearchToolsFactory } from '../../search/services/search-tools.js';
+import { SourceToolsService } from '../../sources/services/source-tools.service.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { TaskToolsFactory } from '../../tasks/services/task-tools.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
@@ -101,6 +104,8 @@ export class McpController {
     private readonly approvals: McpApprovalsService,
     private readonly activity: MemberActivityService,
     private readonly keyUsage: ApiKeyUsageService,
+    private readonly searchTools: SearchToolsFactory,
+    private readonly sourceTools: SourceToolsService,
   ) {}
 
   @Post()
@@ -148,6 +153,12 @@ export class McpController {
       () => this.files(actor, agent, team, run),
       () => this.tasks(actor, agent, team),
       gate,
+      () => this.search(actor, agent, team, run),
+      // A task run reaches the sources in its task's team folder only (contracts/data-sources.md).
+      () => this.sourceTools.for(actor, async () => {
+        const scope = await team();
+        return scope ? { rootId: scope.rootId, name: scope.name } : null;
+      }),
     );
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
@@ -240,6 +251,16 @@ export class McpController {
     team: () => Promise<RunTeam | null>,
     run: (() => Promise<Run>) | null,
   ): Promise<WorkspaceFiles> {
+    return new WorkspaceFiles(this.storage.withToken(await this.storageToken(actor, agent, team, run)));
+  }
+
+  /** A storage token as the key's owner and this agent (a run's is kept for a few seconds); a task run's reaches its team's folder only. */
+  private async storageToken(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    run: (() => Promise<Run>) | null,
+  ): Promise<string> {
     const scope = await team();
     const onlyRoots = scope ? [scope.rootId] : undefined;
     const access = run
@@ -248,7 +269,26 @@ export class McpController {
     if (scope && !Object.keys(access.roots).length) {
       throw new ToolError(`${displayName(actor)} can no longer reach the ${scope.name} folder, so this run can't either.`);
     }
-    return new WorkspaceFiles(this.storage.withToken(access.token));
+    return access.token;
+  }
+
+  /** search and grep_files as the key's owner, or the run's person with what the run reaches (contracts/search.md). */
+  private search(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): SearchToolset {
+    return this.searchTools.for({
+      actor,
+      workspaceId: actor.apiKey!.workspaceId,
+      reach: async () => {
+        if (!run) return null;
+        const record = await run();
+        const scope = await team();
+        if (record.kind === 'task') {
+          if (!scope) throw new ToolError(`${record.taskId ?? 'This task'}'s file was not found, so this run has no folder to search.`);
+          return { kind: 'task', rootId: scope.rootId, teamName: scope.name };
+        }
+        return { kind: 'chat', chatId: record.chatId };
+      },
+      storageToken: () => this.storageToken(actor, agent, team, run),
+    });
   }
 
   /** The task tools as the key's owner and this agent; a task run's, kept to its team. */

@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SharingModule } from '../sharing/sharing.module.js';
+import { SearchIndexModule } from '../search/search-index.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
@@ -22,6 +23,8 @@ import { Chat } from './entities/chat.entity.js';
     SharingModule,
     // Storage tokens, to find the folder of each attached file.
     TokensModule,
+    // The search index's hooks (contracts/search.md).
+    SearchIndexModule,
   ],
   controllers: [ChatsController],
   providers: [ChatsService],

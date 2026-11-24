@@ -15,6 +15,7 @@ Otterflo uses the local port block 4300.
 | 4371 | Object storage (S3-compatible, versitygw) | |
 | 4379 | Redis | |
 | 4310 | The runner's model proxy, inside Docker only | |
+| none | `demo-db`, the demo data source (Postgres), inside Docker only: see "Demo database" | |
 
 Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379, object storage 7070, Mailpit 1025). Docker publishes only nginx, Postgres, Redis, object storage and Mailpit to the host.
 
@@ -99,6 +100,7 @@ The runner carries out every agent run (`contracts/agent-runs.md`), the built-in
 | `MODEL_PROXY_HOST`, `MODEL_PROXY_PORT` | `0.0.0.0`, `4310` |
 | `MODEL_PROXY_URL` | `http://models.otterflo.internal:4310` |
 | `MODEL_PROXY_ANTHROPIC_URL` | `${MODEL_PROXY_ANTHROPIC_URL:-https://api.anthropic.com}`. The Claude Code smoke points it at a scripted model |
+| `ALLOW_PRIVATE_SOURCES` | `true`: data sources may be on private networks, as `demo-db` is. Set it to `false` on a server many workspaces share, so a source can't point at the deployment's own databases (`contracts/data-sources.md`) |
 
 - `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are a development fallback, used only when a workspace has no model provider for a run's model. They cost money; leave them unset unless you want real model calls. The runner's debug builds, the one in Docker included, read them from `apps/runner/.env`, which is never committed.
 - Without a key, a run fails at once with a message that says so. That is how the smoke test checks the pipeline.
@@ -182,6 +184,17 @@ Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.e
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
 
 The values above are for local development only. Production secrets never go in the repository.
+
+## Demo database
+
+`demo-db` is the demo data source (`contracts/data-sources.md`): Postgres 18, like `postgres`, with Larkspur Analytics, an invented B2B SaaS company. Every name, company, address, email and number in it is made up. It holds about 750 rows: 30 accounts, 120 contacts with emails and phones, subscriptions, 180 invoices, support tickets and product events.
+
+- **Reach.** It publishes no port. The runner reaches it as `demo-db:5432` on the stack's network; sandboxes, each on a network of its own, can't. For a shell: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec demo-db psql -U demo_admin larkspur`.
+- **Seed.** Its disk is a tmpfs, so it is seeded from `.docker/demo-db/*.sql` each time it starts: `00-schema.sql`, `10-seed.sql` (rows from arithmetic on the row number, so the same every time), `20-otterflo-setup.sql` and `30-roles.sql`. Start or reseed it alone with `docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --force-recreate demo-db`.
+- **Roles.** `otterflo_reader` (password `local-only-demo-reader`) is the demo source's role: it reads nothing itself, and the runner switches to an audience's role, `otterflo_support`, `otterflo_finance` or `otterflo_default`, to read its masked views. That is masking layer (a), under the runner's column check (b). `demo_readonly` is a plain read-only role on the tables, for a source with the column check alone; `demo_writer` can change `accounts`, so the connection test has something to refuse. The passwords are local only.
+- **The rules** are in `.docker/demo-db/demo-source.json`: the source's settings, its two audiences (Support for the team Customer success, Finance for Finance) and each column's levels. `20-otterflo-setup.sql` is the API's setup script for them; after changing the rules, write it again with `cd apps/api && node --import @swc-node/register/esm-register ../../.docker/demo-db/generate-setup.mjs`.
+- **Add it to a workspace:** `OTTERFLO_API_KEY=ofk_… node .docker/demo-db/add-demo-source.mjs`, with an owner's or admin's API key. It makes the team folders Customer data, Customer success and Finance when the workspace has none by those names, adds the source in Customer data with its audiences and rules, and tests it. Put people in those teams to see one query visible, masked or refused. `OTTERFLO_API_URL` defaults to `http://api.otterflo.localhost:4300`.
+- **Tests.** The runner's connector tests read it, opt-in: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -T -e OTTERFLO_SOURCES_PG=1 storage cargo test -p otterflo-runner --test sources_postgres`. The API's `test/sources.e2e-spec.ts` reads it through a source worker it starts in the `runner` container (`otterflo-runner sources --until-stdin-closes`, on the suites' Redis database), and is skipped, saying why, without `demo-db` or the runner.
 
 ## Database
 

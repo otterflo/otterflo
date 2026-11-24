@@ -19,6 +19,7 @@ pub mod rules;
 pub mod runner;
 pub mod sandbox;
 pub mod segment;
+pub mod sources;
 pub mod storage;
 pub mod text;
 pub mod titles;

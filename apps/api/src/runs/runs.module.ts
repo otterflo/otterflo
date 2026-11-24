@@ -6,6 +6,7 @@ import { ChatMessage } from '../chats/entities/chat-message.entity.js';
 import { Chat } from '../chats/entities/chat.entity.js';
 import { ModelProvidersModule } from '../model-providers/model-providers.module.js';
 import { SharingModule } from '../sharing/sharing.module.js';
+import { SpendModule } from '../spend/spend.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { ToolRulesModule } from '../tool-rules/tool-rules.module.js';
@@ -20,6 +21,7 @@ import { RunHooks } from './services/run-hooks.js';
 import { RunStreamsService } from './services/run-streams.service.js';
 import { RunsInternalController } from './controllers/runs-internal.controller.js';
 import { RunsController } from './controllers/runs.controller.js';
+import { RunSpendService } from './services/run-spend.service.js';
 import { RunsService } from './services/runs.service.js';
 import { TaskRunsController } from './controllers/task-runs.controller.js';
 import { TaskRunsService } from './services/task-runs.service.js';
@@ -43,9 +45,11 @@ import { WorkspaceRunsController } from './controllers/workspace-runs.controller
     TasksModule,
     // Who reads a chat run, and the folders its parts used (contracts/chat-sharing.md).
     SharingModule,
+    // Budgets, role caps' checks, slices and settling a run's spend (contracts/spend.md).
+    SpendModule,
   ],
   controllers: [RunsController, RunsInternalController, TaskRunsController, WorkspaceRunsController],
-  providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService, RunChangesService],
+  providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService, RunChangesService, RunSpendService],
   exports: [RunsService, RunStreamsService],
 })
 export class RunsModule {}

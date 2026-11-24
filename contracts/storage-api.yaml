@@ -478,6 +478,52 @@ paths:
         "101":
           description: "Switching protocols, with `Sec-WebSocket-Protocol: otterflo.feed`"
 
+  /v1/grep:
+    post:
+      summary: Search the text of files with a regular expression
+      description: |
+        Searches the latest version of each live text file under `under` (a folder, a share root
+        or one file), or under every share root the token can `read` when `under` is absent, one
+        line at a time. The product API's MCP tool `grep_files` calls it with the person's (or a
+        run's) token (`contracts/search.md`).
+
+        - `under` must be a node the token can `read`: `404` when the token can't `list` its share
+          root, `403` when it can list but not read it. Files in other roots are never looked at.
+        - `pattern` is a regular expression in the Rust `regex` crate's syntax, which runs in time
+          linear in the text (no look-around, no backreferences). A pattern that doesn't compile,
+          or whose compiled form is over 1 MiB, is `400 invalid`. `ignoreCase` (default false).
+          `^` and `$` match at the ends of each line.
+        - Text files: at most 1 MiB, no NUL in the first 8 KiB, and not an image (SVG is text),
+          audio, video, font, PDF or archive by media type. Invalid UTF-8 is read as U+FFFD. Other files count in
+          `filesSkipped`.
+        - Files are searched in tree order (shallowest first, then by name). At most one match
+          per line: the first. `line` counts from 1, `column` is the character (code point) the
+          match starts at, from 1. `text` is the line without its line ending, cut to 400
+          characters around the match (`…` marks a cut).
+        - Limits: `maxMatches` (1 to 1,000, default 100); 5,000 files looked at; 64 MiB read; 10
+          seconds. Past one, the search stops and says which in `stoppedBy`, with `truncated: true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pattern]
+              properties:
+                under: { type: string, format: uuid }
+                pattern: { type: string, minLength: 1, maxLength: 1000 }
+                ignoreCase: { type: boolean, default: false }
+                maxMatches: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+      responses:
+        "200":
+          description: The matches
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrepResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /internal/v1/workspaces:
     post:
       summary: Create the storage side of a workspace
@@ -770,3 +816,29 @@ components:
         chunks:
           type: array
           items: { $ref: "#/components/schemas/ChunkRef" }
+
+    GrepResult:
+      type: object
+      required: [matches, filesSearched, filesSkipped, bytesSearched, truncated, stoppedBy]
+      properties:
+        matches:
+          type: array
+          items:
+            type: object
+            required: [nodeId, path, line, column, text]
+            properties:
+              nodeId: { type: string, format: uuid }
+              path: { type: string, examples: ["/Marketing/plan.md"] }
+              line: { type: integer, minimum: 1 }
+              column: { type: integer, minimum: 1 }
+              text: { type: string }
+        filesSearched: { type: integer, description: Text files read and searched }
+        filesSkipped:
+          type: integer
+          description: Files left out as binary, larger than 1 MiB, or of a media type that isn't text
+        bytesSearched: { type: integer }
+        truncated: { type: boolean, description: The search stopped before the end }
+        stoppedBy:
+          type: [string, "null"]
+          enum: [matches, files, bytes, time, null]
+          description: The limit that stopped it; null when every file was searched

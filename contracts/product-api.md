@@ -241,6 +241,10 @@ A message can start an agent run, and the agent's replies are saved as messages.
 - Message: `{ id, chatId, role: "user" | "assistant" | "tool", content, attachments: [{ nodeId }], author: { userId, agent: { id, name } | null, name }, runId: string | null, createdAt }`. `runId` is the run a person's message started, or the run an agent's message came from. For a reader who can't open a folder it came from, an agent's message has `content: ""`, `hidden: true` and `sources` (the folders' names), and an attachment is `{ hidden: true, name }` (`contracts/chat-sharing.md`, "Hidden parts").
 - Paging: the web app shows a chat's newest 200 messages; "Load earlier" asks for `?before=<oldest id>` until `X-Has-More` is `false` (or a page comes back shorter than `limit`). Before 2026-11-23 a request without `before` or `limit` returned every message.
 
+## Search
+
+`GET /v1/workspaces/:id/search?q=&kind=&team=&limit=&cursor=` finds files, tasks and chats, each person only in what they may open, without the parts of shared chats hidden from them. `POST /v1/workspaces/:id/search/reindex` (owners and admins) rebuilds the index. Both are in `contracts/search.md`.
+
 ## Agents
 
 `GET /v1/workspaces/:id/agents` lists every agent Otterflo knows, for pickers: what this server can start, the workspace's switch, logos and models. `PATCH /v1/workspaces/:id/agents/:agentId` with `{ enabled }` turns one on or off for the workspace. Both are in `contracts/agent-runs.md`, "Agents list".
@@ -263,11 +267,26 @@ What each person did with an agent's changes to a file: kept them, or rewound th
 
 The Inbox puts together what agents need from a person: their pending approvals (`GET /v1/workspaces/:id/approvals`, `contracts/agent-runs.md`) and their reviews, below. "Handled today" is the approvals they answered (`?status=allowed,denied,expired&since=<start of today>`) and the reviews they handled (`?status=handled&since=<start of today>`).
 
+Each kind of item comes from its own list, and the web app puts them together:
+
+| Kind | What it is | Needs you until | List |
+|---|---|---|---|
+| `approval` | An agent's tool call waiting for the person a run acts for | It is answered or expires | `GET /v1/workspaces/:id/approvals` |
+| `review` | A run of theirs that ended with changed files, or a task run that finished | Marked done, or every file kept or rewound | `GET /v1/workspaces/:id/inbox/reviews` |
+| `access_request` | Someone asks for access to a chat the caller answers for: its creator, or owners and admins once the creator has left (`contracts/chat-sharing.md`, "Requesting access") | It is approved, denied, withdrawn or expires | `GET /v1/workspaces/:id/inbox/access-requests` |
+| `access_denied` | A request of the caller's for access to a chat was denied | Marked done | `GET /v1/workspaces/:id/inbox/access-requests` |
+| `budget_warning` | A monthly budget reached 80% of its limit. Owners and admins (`contracts/spend.md`, "At 80% and 100%") | Marked done | `GET /v1/workspaces/:id/inbox/budgets` |
+| `budget_spent` | A monthly budget reached 100%, or refused a run or a slice. Owners and admins | Marked done | `GET /v1/workspaces/:id/inbox/budgets` |
+
 | Method and path | Body | Returns |
 |---|---|---|
 | `GET /v1/workspaces/:id/inbox/reviews?status=&since=&limit=` | | `200` InboxReview[], the caller's, newest first. `status`: `open` (Needs you), `handled`, or `all` (the default). `since`: only reviews handled at or after it (open ones: whose run ended then). `limit` 1–200, default 100 |
 | `POST /v1/workspaces/:id/inbox/done` | `{ "runIds"?: string[] }` or `{ "all": true }` | `200` `{ runIds }`: the reviews this marked done. `all` is Mark all done: every review still open. Runs that aren't the caller's, haven't ended, or are done already are left out. `400` with neither |
 | `DELETE /v1/workspaces/:id/inbox/done/:runId` | | `204`: back to open (unless every file is reviewed). `404` for a run that isn't the caller's or hasn't ended |
+| `GET /v1/workspaces/:id/inbox/access-requests?status=&since=&limit=` | | `200` InboxAccessRequest[], the caller's `access_request` and `access_denied` items, newest first. `status`: `open` (Needs you), `handled`, or `all` (the default). `since`: only items handled at or after it (open ones: asked, or denied, then). `limit` 1–200, default 100 |
+| `GET /v1/workspaces/:id/inbox/budgets?status=&since=&limit=` | | `200` InboxBudgetNotice[], for owners and admins (members get `[]`), newest first. `status`: `open` (Needs you), `handled`, or `all` (the default). `since`: only items created (handled ones: marked done) at or after it. `limit` 1–200, default 100 |
+| `POST /v1/workspaces/:id/inbox/budgets/done` | `{ "noticeIds"?: string[] }` or `{ "all": true }` | `200` `{ noticeIds }`: the items this marked done, for the caller. `400` with neither |
+| `POST /v1/workspaces/:id/inbox/access-requests/done` | `{ "requestIds"?: string[] }` or `{ "all": true }` | `200` `{ requestIds }`: the `access_denied` items this marked done. Requests that aren't the caller's, weren't denied, or are done already are left out. `400` with neither |
 
 - A review is one of the caller's runs that ended having changed files, or a task run that finished (it put its task in review). They come from the caller's newest 500 such runs.
 - InboxReview: `{ runId, kind, taskId, chatId, agent: { id, name }, status, finishedAt, files, kept, rewound, lines: { added, removed } | null, doneAt, reviewedAt, handledAt }`.
@@ -276,6 +295,23 @@ The Inbox puts together what agents need from a person: their pending approvals 
   - The API counts a run's changes once it ends (a run-ended listener), from the versions its agent saved for its person while it ran. A changed path it can't find (moved, deleted, or never saved by the run) can't be reviewed, so such a review stays open until marked done.
   - `doneAt`: when the caller marked it done. `reviewedAt`: when the last of its files was kept or rewound, once every one has been. `handledAt` is the earlier of the two, and null while the review is open.
 - Each person sees and marks only their own reviews. Approvals are answered, never marked done.
+- InboxBudgetNotice: `{ id, kind, budget: { id, scope, name, teamId, userId }, month, limitCents, spentCents, createdAt, doneAt }`. `kind` is `budget_warning` or `budget_spent`. Each person marks their own done.
+- InboxAccessRequest: `{ kind, request, chat: { id, title, creator: { userId, name } }, handledAt }`.
+  - `kind` is `access_request` or `access_denied`; `request` is the AccessRequest (`contracts/chat-sharing.md`, "Requesting access").
+  - `access_request`: open requests the caller can answer now (Needs you), and the ones they answered (handled, `handledAt` is when). Someone else's answer, a withdrawal or an expiry takes it out of their Inbox.
+  - `access_denied`: the caller's requests that were denied. Needs you until marked done (`POST …/inbox/access-requests/done`); `handledAt` is when.
+  - `chat.title` is shown to the chat's creator only. Owners and admins answering for a creator who left, and requesters, get null: they can't read the chat.
+  - Who answers is worked out each time the list is read, so a request waiting on a creator who leaves the workspace moves to the owners and admins at once.
+
+## Spend
+
+Monthly budgets, model prices and usage are in `contracts/spend.md`:
+
+| Method and path | Returns |
+|---|---|
+| `GET`, `PUT /v1/workspaces/:id/budgets`, `DELETE /v1/workspaces/:id/budgets/:budgetId` | The workspace's, teams' and people's monthly budgets, with this month's spend. Changes by owners and admins |
+| `GET`, `PUT /v1/workspaces/:id/model-prices`, `DELETE /v1/workspaces/:id/model-prices/:priceId` | Prices for OpenAI-compatible models. Changes by owners and admins |
+| `GET /v1/workspaces/:id/usage?month=YYYY-MM` | `200` Usage: totals by team, person, agent and model, and the top runs. Owners and admins see the workspace; members only their own runs |
 
 ## Move tickets
 
@@ -326,6 +362,9 @@ Tools. Paths are workspace paths; the first segment is the team folder, as in `/
 | `search_files` | `{ query }` | Files and folders whose name contains the query, ignoring case. At most 50, the shallowest first; `truncated: true` when there were more (`GET /v1/tree?match=&limit=`) |
 | `list_versions` | `{ path }` | Versions, with who made each and when |
 | `restore_version` | `{ path, version }` | Rewinds the file (adds a new version) |
+| `search` | `{ query, kind?, team?, limit?, cursor? }` | Files, tasks and chats by their words, best first, with snippets (`contracts/search.md`) |
+| `grep_files` | `{ pattern, path?, ignoreCase?, maxMatches? }` | Lines matching a regular expression in the text files under a folder, from the storage service (`contracts/search.md`) |
+| `list_sources`, `describe_source`, `query_source` | See `contracts/data-sources.md` | The data sources the run's person can query, their tables and columns as that person's audience sees them, and read-only query results with masking applied. `query_source` asks by default |
 
 To connect Claude Code:
 

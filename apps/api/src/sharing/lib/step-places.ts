@@ -97,6 +97,9 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
   search_files: { rule: { kind: 'everywhere' }, within: [], other: ['query'] },
   list_versions: { rule: { kind: 'path', arg: 'path' }, within: [], other: [] },
   restore_version: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['version'] },
+  // contracts/search.md. `search` finds chats and tasks too, so a team never narrows it.
+  search: { rule: { kind: 'everywhere' }, within: [], other: ['query', 'kind', 'team', 'limit', 'cursor'] },
+  grep_files: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['pattern', 'ignoreCase', 'maxMatches'] },
   list_tasks: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: ['status', 'assignee', 'query', 'limit'] },
   get_task: { rule: { kind: 'task', arg: 'id' }, within: [], other: [] },
   create_task: {

@@ -139,6 +139,8 @@ Connected tools such as a production database, GitHub or Google Drive will appea
 
 ### Databases and warehouses
 
+**Built (v1, PostgreSQL, read-only): `contracts/data-sources.md`.** A source is mounted in one team folder; whoever can read the folder can query it, as their audience (a set of teams), and each column is visible, masked or hidden per audience. The connector runs in the runner (`apps/runner/src/sources`), never in a sandbox: agents use it only through the MCP tools `list_sources`, `describe_source` and `query_source`. The API sends each request to the runners over Redis, sealed with a key derived from `AGENTS_SERVICE_TOKEN`, and waits for the sealed reply; it never connects to a runner, so a runner on a customer's network can serve the same requests later by dialling out. The tree's mount entries come later: for now the API lists sources by folder.
+
 The runner reads databases and warehouses through one source interface. For each source it can:
 - list what's there (schemas, tables, columns) for the tree;
 - run read-only queries, with row and time limits;
@@ -152,8 +154,8 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 | Next: databases | CockroachDB, Oracle, MongoDB, DynamoDB, Firebase, Elasticsearch, Spanner, Convex, Athena |
 | Next: warehouses | BigQuery, Snowflake, Databricks, Redshift, ClickHouse, MotherDuck, PostHog |
 
-- **Read-only and masking are enforced by the database first.** The runner connects with a read-only account for each audience. Masked columns come from views (Postgres, MySQL) or from the database's own masking (SQL Server's dynamic data masking). Hidden rows come from row-level security (Postgres, Supabase, SQL Server).
-- **The runner adds a second layer:** only reads pass its SQL check, results are capped, and the masking rules apply again to what it returns.
+- **Read-only and masking are enforced by the database first** where it is set up (layer (a), `enforcement: "database"`). For Postgres, the source's setup script makes a read-only login role and, for each audience, a role and a schema of masked views; the runner sets the asker's audience role in each read-only transaction. Later, MySQL views and SQL Server's dynamic data masking do the same, and hidden rows come from row-level security (Postgres, Supabase, SQL Server); v1 has no hidden rows.
+- **The runner adds the layer every source has (b):** its SQL check (sqlparser, PostgreSQL dialect) resolves every column a query names against the live columns, with the asker's levels. Only one SELECT passes; hidden columns don't exist for the asker; masked columns may appear only bare in the outer select list, and their output is masked; `*`, whole rows and functions off an allowlist are refused. Every query runs in `BEGIN READ ONLY` with a statement timeout, through a cursor with row and byte caps, and Postgres' errors are cut down to their SQLSTATE.
 - **Warehouses bill by the query.** A query that would cost more than a set limit asks first, using the same Allowed / Ask / Off rules and budgets as other tools.
 - **The same connectors run in two places:** in a remote runner, for private databases whose credentials never leave the customer's network; or in our cloud, as a direct connection to a database that is reachable from the internet.
 

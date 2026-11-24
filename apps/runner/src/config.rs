@@ -16,6 +16,8 @@ pub struct Config {
     /// Runs at work at once. A run waiting for a person takes no place.
     pub concurrency: usize,
     pub allow_private: bool,
+    /// Whether data sources may be on private networks (ALLOW_PRIVATE_SOURCES, default true).
+    pub allow_private_sources: bool,
     pub keys: DevKeys,
     pub docker_host: Option<String>,
     /// A network per sandbox, with the MCP gateway and this runner on it.
@@ -184,6 +186,7 @@ impl Config {
             consumer: var("RUNNER_CONSUMER").unwrap_or_else(|| format!("runner-{}", hostname())),
             concurrency,
             allow_private: flag("ALLOW_PRIVATE_MODEL_ENDPOINTS", true, &mut problems),
+            allow_private_sources: flag("ALLOW_PRIVATE_SOURCES", true, &mut problems),
             keys: DevKeys {
                 anthropic: var("ANTHROPIC_API_KEY"),
                 openai: var("OPENAI_API_KEY"),

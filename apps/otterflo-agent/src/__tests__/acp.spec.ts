@@ -111,6 +111,8 @@ describe('the built-in agent over ACP', () => {
     // The workspace's tools, from the MCP server, with the run token.
     expect((call.body.tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name).sort()).toEqual(['list_files', 'read_file', 'write_file']);
     expect(new Set(mcp.authorizations)).toEqual(new Set([`Bearer ${MCP_TOKEN}`]));
+    // Chat Completions providers cache on their own: the call carries no cache breakpoints.
+    expect(JSON.stringify(call.body)).not.toContain('cache_control');
   });
 
   it('reports each tool call with its kind, title, redacted input and MCP name, then its result and the paths it changed', async () => {
@@ -229,6 +231,14 @@ describe('the built-in agent over ACP', () => {
       ['tool_call', 'in_progress', 'write_file'],
       ['tool_call_update', 'completed', 'write_file'],
     ]);
+    // Every step marks the system prompt, the last tool and the newest message for the cache.
+    for (const { body } of model.calls) {
+      expect(body.system.at(-1).cache_control).toEqual({ type: 'ephemeral' });
+      expect(body.tools.at(-1).cache_control).toEqual({ type: 'ephemeral' });
+      expect(body.messages.at(-1).content.at(-1).cache_control).toEqual({ type: 'ephemeral' });
+      expect(JSON.stringify(body).match(/"cache_control"/g)).toHaveLength(3);
+    }
+    expect(model.calls[1]!.body.messages.at(-1).content.at(-1).type).toBe('tool_result');
   });
 
   it("fails the prompt with the proxy's own words when a model call is refused", async () => {

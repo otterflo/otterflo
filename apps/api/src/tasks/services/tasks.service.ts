@@ -30,6 +30,7 @@ import {
   updateTaskFile,
 } from '../lib/task-file.js';
 import { commentTimeAfter } from '../lib/comment-time.js';
+import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
 import { dirname, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
@@ -191,6 +192,7 @@ export class TasksService {
     private readonly teams: TeamsService,
     @InjectRepository(TaskComment) private readonly comments: Repository<TaskComment>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly searchIndex: SearchIndexService,
   ) {}
 
   // --- reading ---------------------------------------------------------------------------------
@@ -391,6 +393,7 @@ export class TasksService {
         ...(createdAt ? { createdAt } : {}),
       }),
     );
+    this.searchIndex.commentAdded(comment.id);
     return toCommentDto(comment);
   }
 

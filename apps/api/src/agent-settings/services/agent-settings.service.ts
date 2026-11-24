@@ -2,11 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
-import { invalid } from '../../common/lib/errors.js';
+import { forbidden, invalid } from '../../common/lib/errors.js';
 import { SMALL_MODELS, type ModelProviderKind } from '../../model-providers/lib/model-catalog.js';
 import { ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { turnedOffMessage } from '../../runs/lib/agents-catalog.js';
 import { DEFAULT_BUDGET, MAX_RUN_MODE, type RunBudget, type RunMode, type RunModel } from '../../runs/lib/run-types.js';
+import { mergeCaps, resolveCaps } from '../../spend/lib/role-caps.js';
+import type { RunBudgetCaps } from '../../spend/lib/spend-types.js';
 import { RuleChangesService } from '../../tool-rules/services/rule-changes.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { AgentAvailabilityService } from './agent-availability.service.js';
@@ -23,6 +25,8 @@ export interface ResolvedAgentSettings {
   fastModel: RunModel | null;
   /** Agents the workspace turned off, by id. */
   disabledAgents: string[];
+  /** The largest `maxCostCents` a run may start with, by its person's role (contracts/spend.md). */
+  runBudgetCaps: RunBudgetCaps;
 }
 
 /**
@@ -52,7 +56,9 @@ export class AgentSettingsService {
   }
 
   async update(actor: Actor, workspaceId: string, input: UpdateAgentSettingsDto): Promise<AgentSettingsDto> {
-    await this.access.requireAdmin(actor, workspaceId, "change the workspace's agent settings");
+    const membership = await this.access.requireAdmin(actor, workspaceId, "change the workspace's agent settings");
+    // Caps on what each role's runs may spend are the owners' call (contracts/spend.md).
+    if (input.runBudgetCaps !== undefined && membership.role !== 'owner') throw forbidden('Only owners can change the run budget caps.');
     const current = (await this.settings.findOneBy({ workspaceId })) ?? this.settings.create({ workspaceId, disabledAgents: [] });
     if (input.defaultAgent) {
       const agent = await this.availability.find(input.defaultAgent);
@@ -70,6 +76,7 @@ export class AgentSettingsService {
         : null;
     }
     if (input.maxRunMode !== undefined) current.maxRunMode = input.maxRunMode;
+    if (input.runBudgetCaps !== undefined) current.runBudgetCaps = mergeCaps(current.runBudgetCaps ?? null, input.runBudgetCaps);
     await this.settings.save(current);
     // The highest run mode caps every run's rules.
     this.ruleChanges.changed(workspaceId);
@@ -79,13 +86,15 @@ export class AgentSettingsService {
   /** The defaults runs start with, with the built-in fallbacks filled in. */
   async resolved(workspaceId: string): Promise<ResolvedAgentSettings> {
     const row = await this.settings.findOneBy({ workspaceId });
+    const defaultBudget = row?.defaultBudget ?? { ...DEFAULT_BUDGET };
     return {
       defaultAgent: row?.defaultAgent ?? null,
       defaultModel: row?.defaultModel ?? (await this.providers.defaultModel(workspaceId)),
-      defaultBudget: row?.defaultBudget ?? { ...DEFAULT_BUDGET },
+      defaultBudget,
       maxRunMode: row?.maxRunMode ?? MAX_RUN_MODE,
       fastModel: row?.fastModel ?? null,
       disabledAgents: row?.disabledAgents ?? [],
+      runBudgetCaps: resolveCaps(row?.runBudgetCaps, defaultBudget.maxCostCents),
     };
   }
 

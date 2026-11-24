@@ -35,7 +35,9 @@ import { ChatsService } from '../services/chats.service.js';
 export const HAS_MORE_HEADER = 'X-Has-More';
 
 const NOT_SHARED =
-  "The chat isn't shared with the caller (a member of its workspace): `error.details.creator` is `{ userId, name }` of the person to ask. Nothing else about the chat.";
+  "The chat isn't shared with the caller (a member of its workspace): `error.details` has `creator` (`{ userId, name }`), `askFrom` " +
+  '(`creator`, or `admins` once the creator left), `canRequestAccess` and `request` (their open request, or null): POST ' +
+  '/v1/chats/{chatId}/access-requests asks for access. Nothing else about the chat.';
 
 @ApiTags('Chats')
 @ApiCookieAuth()

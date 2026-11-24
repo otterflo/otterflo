@@ -245,6 +245,9 @@ services:
       # Where the model proxy sends Anthropic calls. The Claude Code smoke points it at a scripted
       # model in the app container: MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up.
       MODEL_PROXY_ANTHROPIC_URL: ${MODEL_PROXY_ANTHROPIC_URL:-https://api.anthropic.com}
+      # Data sources may be on private networks, as demo-db is. Set it to false on a server many
+      # workspaces share (contracts/data-sources.md).
+      ALLOW_PRIVATE_SOURCES: "true"
     volumes:
       - ..:/repo
       - cargo-registry:/usr/local/cargo/registry
@@ -264,6 +267,27 @@ services:
         condition: service_healthy
       mcp-gateway:
         condition: service_started
+
+  # The demo data source: Larkspur Analytics, an invented company's Postgres (docs/development.md,
+  # "Demo database"). Seeded from .docker/demo-db each time it starts, since its disk is a tmpfs,
+  # with the roles and masked views of masking layer (a). No ports: the runner reaches it as
+  # demo-db:5432, and sandboxes, each on a network of its own, can't. psql:
+  # docker compose -p otterflo -f .docker/docker-compose.dev.yml exec demo-db psql -U demo_admin larkspur
+  demo-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: demo_admin
+      POSTGRES_PASSWORD: local-only-demo-admin
+      POSTGRES_DB: larkspur
+    volumes:
+      - ./demo-db:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo_admin -d larkspur"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   # The one way from a sandbox to the API: /mcp with a run token, and nothing else. The runner
   # attaches it to each sandbox's network as mcp.otterflo.internal.

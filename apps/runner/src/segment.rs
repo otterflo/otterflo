@@ -5,7 +5,7 @@
 use crate::api::{ApiError, ExpiredApproval};
 use crate::events::EventSink;
 use crate::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent};
-use crate::prices::{StepUsage, Usage, add_step, has_price};
+use crate::prices::{StepUsage, Usage, add_step_with, has_price_with};
 use crate::protocol::{Decision, RunContext};
 use crate::proxy::Meter;
 use crate::titles::redact_input;
@@ -45,6 +45,8 @@ pub enum StopReason {
     Cost,
     /// Its next model call could have gone past the budget.
     CostAhead,
+    /// A monthly budget refused its next slice (contracts/spend.md, "Slices").
+    Spend,
     Time,
     /// The runner is stopping.
     Shutdown,
@@ -119,6 +121,9 @@ pub fn stop_summary(reason: StopReason, ctx: &RunContext) -> String {
             "Stopped: the run reached its time limit of {} minutes.",
             minutes(ctx.budget.max_minutes)
         ),
+        StopReason::Spend => {
+            "Stopped: a spending budget had too little left for the run's next model call.".into()
+        }
         StopReason::Stop | StopReason::Shutdown => "Stopped before it finished.".into(),
     }
 }
@@ -148,6 +153,8 @@ struct State {
     last_text: String,
     /// The run's approvals that expired, as far as this runner knows.
     expired_approvals: u32,
+    /// The budget that stopped the run, as its summary names it.
+    spend_stop: Option<String>,
 }
 
 pub struct Segment {
@@ -168,7 +175,8 @@ impl Segment {
         approvals: Arc<dyn Approvals>,
     ) -> Arc<Segment> {
         // A model with no price has no known cost; only the time budget applies to it.
-        let cost = has_price(&ctx.model.provider, &ctx.model.id).then_some(0.0);
+        let cost =
+            has_price_with(&ctx.model.prices, &ctx.model.provider, &ctx.model.id).then_some(0.0);
         let segment = Arc::new_cyclic(|me| Segment {
             ctx,
             stop: CancellationToken::new(),
@@ -191,6 +199,7 @@ impl Segment {
                 message_units: 0,
                 last_text: String::new(),
                 expired_approvals: 0,
+                spend_stop: None,
             }),
             clock: Mutex::new(Clock {
                 started_at: Instant::now(),
@@ -232,7 +241,8 @@ impl Segment {
     pub fn model_step(&self, usage: StepUsage, model: &str) {
         {
             let mut state = self.state.lock().unwrap();
-            state.committed = add_step(
+            state.committed = add_step_with(
+                &self.ctx.model.prices,
                 state.committed,
                 &self.ctx.model.provider,
                 model,
@@ -391,6 +401,15 @@ impl Segment {
 
     pub fn stop_reason(&self) -> Option<StopReason> {
         *self.reason.lock().unwrap()
+    }
+
+    /// Why the run stopped, for its summary: a budget that refused its slice names itself.
+    pub fn stop_text(&self) -> String {
+        let reason = self.stop_reason().unwrap_or(StopReason::Stop);
+        match (reason, self.state.lock().unwrap().spend_stop.clone()) {
+            (StopReason::Spend, Some(summary)) => format!("Stopped: {summary}"),
+            _ => stop_summary(reason, &self.ctx),
+        }
     }
 
     /// Sends the text written since the last message as `message.completed`.
@@ -571,6 +590,16 @@ impl Meter for Segment {
 
     fn stop_ahead_of_budget(&self) {
         self.abort(StopReason::CostAhead);
+    }
+
+    fn stop_for_spend(&self, summary: &str) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.spend_stop.is_none() {
+                state.spend_stop = Some(summary.to_string());
+            }
+        }
+        self.abort(StopReason::Spend);
     }
 }
 
@@ -1049,5 +1078,48 @@ pub(crate) mod tests {
         unpriced.count(StepUsage::tokens(10_000_000, 0, 0), "scripted-model");
         assert_eq!(unpriced.usage().cost_cents, None);
         assert_eq!(unpriced.stop_reason(), None);
+    }
+
+    #[tokio::test]
+    async fn a_budget_that_refused_a_slice_names_itself_in_the_summary() {
+        let (segment, _) = make(
+            context((500.0, 30.0), ("anthropic", "claude-sonnet-5-5"), None),
+            TestApprovals::never(0),
+        );
+        segment.stop_for_spend("Marketing's budget for November is spent.");
+        assert_eq!(segment.stop_reason(), Some(StopReason::Spend));
+        assert!(segment.stop.is_cancelled());
+        assert_eq!(
+            segment.stop_text(),
+            "Stopped: Marketing's budget for November is spent."
+        );
+        // Another stop that came first keeps its own words.
+        let (stopped, _) = make(
+            context((500.0, 30.0), ("anthropic", "claude-sonnet-5-5"), None),
+            TestApprovals::never(0),
+        );
+        stopped.abort(StopReason::Stop);
+        stopped.stop_for_spend("Marketing's budget for November is spent.");
+        assert_eq!(stopped.stop_text(), "Stopped before it finished.");
+    }
+
+    #[tokio::test]
+    async fn prices_a_model_with_the_workspace_price_from_the_context() {
+        let body = json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "openai-compatible", "id": "llama3.3:70b", "baseUrl": "http://llm:8000/v1",
+                       "prices": [{ "model": "llama3.3:70b", "input": 1.0, "output": 2.0 }] },
+            "mcp": { "url": "http://api:4302/mcp", "token": "ofr_test" },
+            "budget": { "maxCostCents": 50, "maxMinutes": 30 },
+            "person": { "userId": "u1", "name": "Priya Shah" }, "workspace": { "id": "w", "name": "Northwind" },
+        });
+        let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
+        let (segment, _) = make(ctx, TestApprovals::never(0));
+        assert_eq!(segment.usage().cost_cents, Some(0.0));
+        // 600,000 tokens in at $1 per million: 60 cents, over the 50-cent budget.
+        segment.count(StepUsage::tokens(600_000, 0, 0), "llama3.3:70b");
+        assert_eq!(segment.usage().rounded().cost_cents, Some(60.0));
+        assert_eq!(segment.stop_reason(), Some(StopReason::Cost));
     }
 }

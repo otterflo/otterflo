@@ -15,6 +15,9 @@ export type ErrorCode =
   | 'storage_unavailable'
   | 'unavailable'
   | 'rate_limited'
+  | 'budget_spent'
+  | 'run_budget_over_cap'
+  | 'model_unpriced'
   | 'internal';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */

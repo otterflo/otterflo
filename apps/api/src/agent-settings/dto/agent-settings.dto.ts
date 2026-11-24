@@ -35,6 +35,47 @@ export class BudgetDto {
   maxMinutes: number;
 }
 
+const CAP_DESCRIPTION = 'The largest maxCostCents a run of this role may start with, in US cents.';
+
+/** `runBudgetCaps`: the largest run budget each role may start (contracts/spend.md). */
+export class RunBudgetCapsDto {
+  @ApiProperty({ example: 500, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents, description: `${CAP_DESCRIPTION} Default: the workspace's default budget.` })
+  member: number;
+
+  @ApiProperty({ example: 5_000, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents, description: `${CAP_DESCRIPTION} Default 5000.` })
+  admin: number;
+
+  @ApiProperty({ example: 100_000, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents, description: `${CAP_DESCRIPTION} Default 100000.` })
+  owner: number;
+}
+
+/** A change to the caps: a role left out stays as it is; null goes back to its default. */
+export class UpdateRunBudgetCapsDto {
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(1)
+  @Max(BUDGET_LIMITS.maxCostCents)
+  member?: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(1)
+  @Max(BUDGET_LIMITS.maxCostCents)
+  admin?: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(1)
+  @Max(BUDGET_LIMITS.maxCostCents)
+  owner?: number | null;
+}
+
 export class UpdateAgentSettingsDto {
   @ApiPropertyOptional({
     type: String,
@@ -84,6 +125,17 @@ export class UpdateAgentSettingsDto {
   @ValidateNested()
   @Type(() => ModelRefDto)
   fastModel?: ModelRefDto | null;
+
+  @ApiPropertyOptional({
+    type: UpdateRunBudgetCapsDto,
+    nullable: true,
+    description: 'Owners only (403 for admins). The largest run budget each role may start; null for a role, or for all, goes back to the default.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => UpdateRunBudgetCapsDto)
+  runBudgetCaps?: UpdateRunBudgetCapsDto | null;
 }
 
 /** @deprecated `GET /v1/workspaces/:id/agents` lists agents with the workspace's switch. */
@@ -127,6 +179,12 @@ export class AgentSettingsDto {
     description: "The model for agents' small, quick calls. Null: the run's provider's small model, else the run's model.",
   })
   fastModel: ModelRefDto | null;
+
+  @ApiProperty({
+    type: RunBudgetCapsDto,
+    description: 'The largest maxCostCents a run may start with, by the role of its person. A run above it answers 403 run_budget_over_cap.',
+  })
+  runBudgetCaps: RunBudgetCapsDto;
 
   @ApiProperty({
     type: AgentOptionDto,

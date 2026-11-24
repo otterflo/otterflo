@@ -2,16 +2,16 @@
 //! and token, the harness run with the sandbox's network, the run's MCP server and rules, the
 //! files, and how the run ends.
 
-use crate::api::Api;
+use crate::api::{Api, ApiLender};
 use crate::endpoints::private_endpoint_problem;
 use crate::events::{EventSink, EventWriter};
 use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
 use crate::protocol::{ModelRef, RunContext};
-use crate::proxy::{Api as ProxyApi, ModelProxy, ProxyRoute, ProxyRun};
+use crate::proxy::{Api as ProxyApi, Lending, ModelProxy, ProxyRoute, ProxyRun};
 use crate::records::RUNNER_LABEL;
 use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
 use crate::sandbox::SandboxNetwork;
-use crate::segment::{Approvals, SaveReport, Segment, StopReason, stop_summary};
+use crate::segment::{Approvals, SaveReport, Segment, StopReason};
 use crate::storage::Tokens;
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -114,6 +114,7 @@ pub fn proxy_route(
         api_key,
         model: model.id.clone(),
         fast_model,
+        prices: model.prices.clone(),
     })
 }
 
@@ -526,6 +527,11 @@ impl Coding {
             route,
             meter: segment.clone(),
             web: !built_in && web_allowed(&ctx.rules, egress),
+            // A run that spends the workspace's money borrows it in slices (contracts/spend.md).
+            lending: ctx.spend.filter(|terms| terms.borrow).map(|terms| Lending {
+                lender: Arc::new(ApiLender::new(self.api.clone(), &ctx.run.id)),
+                slice_cents: terms.slice_cents,
+            }),
         });
         let run_file = built_in.then(|| {
             built_in_run_file(
@@ -637,7 +643,7 @@ impl Coding {
                 )
             }
             Ended::Stopped => {
-                let summary = explained(&stop_summary(reason.unwrap_or(StopReason::Stop), ctx));
+                let summary = explained(&segment.stop_text());
                 tracing::info!("Run {}: stopped", ctx.run.id);
                 (
                     "run.finished",

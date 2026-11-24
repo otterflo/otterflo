@@ -2,6 +2,7 @@
 
 mod feed;
 mod files;
+mod grep;
 mod internal;
 mod nodes;
 mod sync;
@@ -68,6 +69,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/chunks/{hash}", get(sync::get_chunk).put(sync::put_chunk))
         .route("/v1/commit", post(sync::commit).layer(chunk_lists))
         .route("/v1/feed", get(feed::feed))
+        .route("/v1/grep", post(grep::grep))
         .route("/internal/v1/workspaces", post(internal::create_workspace))
         .route(
             "/internal/v1/workspaces/{workspace_id}/roots",

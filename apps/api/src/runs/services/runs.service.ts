@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
-import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
+import { AgentSettingsService, fastModelFor } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
@@ -22,6 +22,13 @@ import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { hiddenRoots, messageRoots, RunEventsView, runFor } from '../../sharing/lib/hidden-parts.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
+import { monthOf } from '../../spend/lib/budget-math.js';
+import type { CustomPrice } from '../../spend/lib/prices.js';
+import { checkCap } from '../../spend/lib/role-caps.js';
+import { spendError } from '../../spend/lib/spend-errors.js';
+import { SLICE_CENTS } from '../../spend/lib/spend-types.js';
+import { LedgerService, type RunCharge } from '../../spend/services/ledger.service.js';
+import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
 import { RunEvent } from '../entities/run-event.entity.js';
@@ -98,11 +105,11 @@ export interface StartRunInput {
   where?: SandboxKind | null;
 }
 
-/** A run that was checked and filled in with the workspace's defaults, ready to save. */
+/** A run that was checked and filled in with the workspace's defaults, ready to save, with who it charges. */
 export type PreparedRun = Pick<
   Run,
   'workspaceId' | 'kind' | 'chatId' | 'messageId' | 'taskId' | 'agent' | 'model' | 'budget' | 'mode' | 'sandbox' | 'instruction' | 'startedBy' | 'status'
->;
+> & { charge: RunCharge };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
 export type RunAccess = 'see' | 'events' | 'stop';
@@ -119,11 +126,14 @@ export interface RunContext {
   run: RunDto;
   instruction: string;
   history: HistoryMessage[];
-  model: ModelCredentials;
+  /** `prices`: the workspace's prices for the provider's models the runner's table doesn't have. */
+  model: ModelCredentials & { prices: CustomPrice[] };
   mcp: { url: string; token: string; expiresAt: Date };
   /** The person's tool rules, with the run's mode on top. */
   rules: Record<string, ToolRuleValue>;
   budget: RunBudget;
+  /** The run borrows its money from the workspace's budgets in slices (contracts/spend.md). Null: it spends none, or it predates budgets. */
+  spend: { borrow: true; sliceCents: number } | null;
   /** The person the run acts for, and the workspace, for the agent's instructions. */
   person: PersonRef;
   workspace: { id: string; name: string };
@@ -182,6 +192,8 @@ export class RunsService {
     @InjectEnv() env: Env,
     private readonly shareRoots: ShareRootsService,
     private readonly chatReaders: ChatReadersService,
+    private readonly ledger: LedgerService,
+    private readonly modelPrices: ModelPricesService,
   ) {
     this.sandboxMcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/internal/mcp`;
     this.storageUrl = env.STORAGE_INTERNAL_URL;
@@ -230,11 +242,23 @@ export class RunsService {
     }
     const instruction = input.instruction.trim();
     if (!instruction) throw invalid('A run needs an instruction.');
+    // Owners cap what one run of each role may spend (contracts/spend.md, "Role caps for one run").
+    const { role } = await this.access.membership(input.startedBy, input.workspaceId);
+    const cap = checkCap(role, settings.runBudgetCaps, input.budget?.maxCostCents, settings.defaultBudget.maxCostCents);
+    if ('overCap' in cap) {
+      const { message, ...details } = cap.overCap;
+      throw spendError('run_budget_over_cap', message, 403, details);
+    }
     const budget: RunBudget = {
-      maxCostCents: clamp(input.budget?.maxCostCents ?? settings.defaultBudget.maxCostCents, 1, BUDGET_LIMITS.maxCostCents),
+      maxCostCents: clamp(cap.maxCostCents, 1, BUDGET_LIMITS.maxCostCents),
       maxMinutes: clamp(input.budget?.maxMinutes ?? settings.defaultBudget.maxMinutes, 1, BUDGET_LIMITS.maxMinutes),
     };
     const model = input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    const charge = await this.chargeFor(input, !agent.personalSignIn);
+    // A price for every model the run may call, and money left in each budget that charges it.
+    const fast = fastModelFor(model, settings.fastModel);
+    const models = fast.id === model.id ? [model] : [model, fast];
+    await this.ledger.checkStart(input.workspaceId, charge, models);
     return {
       workspaceId: input.workspaceId,
       kind: input.kind,
@@ -249,12 +273,29 @@ export class RunsService {
       instruction,
       startedBy: input.startedBy.userId,
       status: 'queued',
+      charge,
     };
   }
 
-  /** Saves a prepared run, in `manager`'s transaction when given. Call `enqueue` after it commits. */
-  insert(prepared: PreparedRun, manager: EntityManager = this.dataSource.manager): Promise<Run> {
-    return manager.save(manager.create(Run, prepared));
+  /**
+   * Who a run charges (contracts/spend.md): its person, the team whose folder holds a task run's
+   * folder, and the workspace. A chat run has no folder and belongs to no team.
+   */
+  private async chargeFor(input: StartRunInput, money: boolean): Promise<RunCharge> {
+    let teamId: string | null = null;
+    if (input.kind === 'task' && input.taskId) {
+      const folder = await this.tasks.folderOf(input.workspaceId, input.taskId);
+      teamId = folder ? await this.ledger.teamOfRoot(input.workspaceId, folder.rootId) : null;
+    }
+    return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()) };
+  }
+
+  /** Saves a prepared run and who it charges, in `manager`'s transaction when given. Call `enqueue` after it commits. */
+  async insert(prepared: PreparedRun, manager: EntityManager = this.dataSource.manager): Promise<Run> {
+    const { charge, ...row } = prepared;
+    const run = await manager.save(manager.create(Run, row));
+    await this.ledger.record(run.id, run.workspaceId, charge, run.budget.maxCostCents, manager);
+    return run;
   }
 
   /** Puts a created run on `otterflo:runs`. If Redis is down, the run fails at once and this throws. */
@@ -484,13 +525,15 @@ export class RunsService {
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
     const personName = displayName(actor);
-    const [instruction, history, model, rules, folder, fastModel] = await Promise.all([
+    const [instruction, history, model, rules, folder, fastModel, prices, spend] = await Promise.all([
       this.instructionFor(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
       this.providers.credentialsFor(run.workspaceId, run.model),
       this.rulesFor(run),
       run.kind === 'task' && run.taskId ? this.tasks.folderOf(run.workspaceId, run.taskId) : Promise.resolve(null),
       this.settings.fastModel(run.workspaceId, run.model),
+      this.modelPrices.forProvider(run.workspaceId, run.model.provider),
+      this.ledger.ofRun(run.id),
     ]);
     // Every run works in a sandbox, the built-in agent's too, and its agent gets one token for the
     // whole run, so approval waits fit in it. It stops working as soon as the run ends.
@@ -506,11 +549,12 @@ export class RunsService {
       run: toRunDto(run, personName),
       instruction,
       history,
-      model,
+      model: { ...model, prices },
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so).
       mcp: { url: this.sandboxMcpUrl, token, expiresAt },
       rules,
       budget: run.budget,
+      spend: spend?.money ? { borrow: true, sliceCents: SLICE_CENTS } : null,
       person: { userId: user.id, name: personName },
       workspace: { id: workspace.id, name: workspace.name },
       folder: folder?.path ?? null,

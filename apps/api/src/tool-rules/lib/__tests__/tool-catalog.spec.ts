@@ -7,12 +7,14 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'restore', 'tasks', 'shell', 'code', 'web']);
+    expect(groups).toEqual(['read', 'write', 'restore', 'tasks', 'data', 'shell', 'code', 'web']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
       ['search_files', 'Read files and tasks'],
       ['list_versions', 'Read files and tasks'],
+      ['search', 'Read files and tasks'],
+      ['grep_files', 'Read files and tasks'],
       ['list_tasks', 'Read files and tasks'],
       ['get_task', 'Read files and tasks'],
       ['next_task', 'Read files and tasks'],
@@ -24,6 +26,9 @@ describe('tool groups for the agent rules page', () => {
       ['restore_version', 'Restore old versions'],
       ['create_task', 'Create and update tasks'],
       ['update_task', 'Create and update tasks'],
+      ['list_sources', 'Query data sources'],
+      ['describe_source', 'Query data sources'],
+      ['query_source', 'Query data sources'],
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
       ['webfetch', 'Fetch web pages'],
@@ -37,13 +42,14 @@ describe('tool groups for the agent rules page', () => {
       'Move, rename and delete',
       'Restore old versions',
       'Create and update tasks',
+      'Query data sources',
       'Run shell commands',
       'Edit code',
       'Fetch web pages',
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'move', 'restore', 'tasks', 'shell', 'code', 'web']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'move', 'restore', 'tasks', 'data', 'shell', 'code', 'web']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -57,6 +63,14 @@ describe('tool groups for the agent rules page', () => {
     expect(shown.webfetch).toEqual(['off', 'allowed/off']);
     expect(shown.write_file).toEqual(['ask', 'allowed/ask/off']);
     expect(shown.list_files).toEqual(['allowed', 'allowed/ask/off']);
+    // Data sources: describing reads, querying asks, since rows go to the agent's model provider.
+    expect([shown.list_sources, shown.describe_source]).toEqual([['allowed', 'allowed/ask/off'], ['allowed', 'allowed/ask/off']]);
+    expect(shown.query_source).toEqual(['ask', 'allowed/ask/off']);
+    expect(ruleForTool('query_source', {}, true)).toBe('ask');
+    expect(ruleForTool('query_source', { '*': 'allowed' }, true)).toBe('allowed');
+    // Search only reads: Allowed unless a rule says otherwise.
+    expect(shown.search).toEqual(['allowed', 'allowed/ask/off']);
+    expect(shown.grep_files).toEqual(['allowed', 'allowed/ask/off']);
   });
 
   it("settles webfetch in a run's rules: Off unless a rule allows it, never Ask", () => {

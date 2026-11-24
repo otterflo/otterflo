@@ -12,6 +12,7 @@ pub mod dev;
 pub mod error;
 pub mod feed;
 pub mod gates;
+pub mod grep;
 pub mod ingest;
 pub mod model;
 pub mod names;
@@ -67,6 +68,8 @@ pub struct AppState {
     /// How many commits may read their chunks back at once.
     pub commits: Arc<gates::CommitGates>,
     pub timeouts: Timeouts,
+    /// How much one `POST /v1/grep` may do.
+    pub grep_limits: grep::Limits,
     /// Cancelled when the service shuts down; open feeds close.
     pub shutdown: CancellationToken,
 }
@@ -90,6 +93,7 @@ impl AppState {
             writers: Arc::new(gates::Gates::new(ops::WRITERS_PER_WORKSPACE)),
             commits: Arc::default(),
             timeouts: Timeouts::default(),
+            grep_limits: grep::Limits::default(),
             shutdown: CancellationToken::new(),
         }
     }

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { SearchIndexModule } from '../search/search-index.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { ProjectIndexRow } from './entities/project-index-row.entity.js';
 import { ProjectsController } from './controllers/projects.controller.js';
@@ -23,7 +24,7 @@ import { TasksService } from './services/tasks.service.js';
  * the task tools of the MCP server.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule],
+  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule],
   controllers: [ProjectsController, TasksController],
   providers: [
     TaskStorageService,

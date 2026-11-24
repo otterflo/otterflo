@@ -16,7 +16,10 @@ import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { RunsModule } from './runs/runs.module.js';
+import { SearchModule } from './search/search.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
+import { SourcesModule } from './sources/sources.module.js';
+import { SpendModule } from './spend/spend.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { TeamsModule } from './teams/teams.module.js';
@@ -51,6 +54,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     ChatsModule,
     ApiKeysModule,
     McpModule,
+    // Search across files, tasks and chats, and its index (contracts/search.md).
+    SearchModule,
     ActivityModule,
     TasksModule,
     // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
@@ -61,6 +66,10 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     ToolRulesModule,
     ModelProvidersModule,
     AgentSettingsModule,
+    // Monthly budgets, the spend ledger, model prices and usage (contracts/spend.md).
+    SpendModule,
+    // Data sources: read-only databases with column rules per audience (contracts/data-sources.md).
+    SourcesModule,
     HealthModule,
   ],
 })

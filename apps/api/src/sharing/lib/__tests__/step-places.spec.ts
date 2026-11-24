@@ -38,6 +38,7 @@ describe('which arguments of the built-in tools say where they work', () => {
     expect(stepPlaces(otterflo('read_file'), { path: '/Finance/q4.md' })).toEqual({ everywhere: false, paths: ['/Finance/q4.md'], teams: [], taskIds: [] });
     expect(stepPlaces(otterflo('write_file'), { path: 'General/plan.md', content: '# Plan' })).toMatchObject({ paths: ['General/plan.md'] });
     expect(stepPlaces(otterflo('list_files'), { path: '/Sales' })).toMatchObject({ paths: ['/Sales'] });
+    expect(stepPlaces(otterflo('grep_files'), { pattern: 'q4', path: '/Finance' })).toMatchObject({ paths: ['/Finance'] });
     expect(stepPlaces(otterflo('list_tasks'), { team: 'MKT', project: 'Spring launch' })).toMatchObject({ teams: ['MKT'] });
     expect(stepPlaces(otterflo('create_task'), { team: 'Marketing', title: 'Draft' })).toMatchObject({ teams: ['Marketing'] });
     expect(stepPlaces(otterflo('update_task'), { id: 'DEV-31', comment: 'Done' })).toMatchObject({ taskIds: ['DEV-31'] });
@@ -46,6 +47,9 @@ describe('which arguments of the built-in tools say where they work', () => {
   it('fails closed: anything it cannot pin to a place is every folder', () => {
     // Tools that work across folders.
     expect(stepPlaces(otterflo('search_files'), { query: 'budget' })).toBe(EVERYWHERE);
+    expect(stepPlaces(otterflo('search'), { query: 'budget', team: 'Finance' })).toBe(EVERYWHERE);
+    expect(stepPlaces(otterflo('grep_files'), { pattern: 'budget' })).toBe(EVERYWHERE);
+    expect(stepPlaces(otterflo('grep_files'), { pattern: 'budget', path: '/' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('list_files'), {})).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('list_files'), { path: '/' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('list_tasks'), { project: 'Spring launch' })).toBe(EVERYWHERE);

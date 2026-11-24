@@ -1,0 +1,329 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
+import { isUuid } from '../../common/lib/ids.js';
+import type { DocumentKind } from '../entities/search-document.entity.js';
+import { cleanText, folderOf, splitParts, wordsOf } from '../lib/text.js';
+
+/** One thing to index, before its text is cleaned and cut into parts. */
+export interface DocumentInput {
+  workspaceId: string;
+  kind: DocumentKind;
+  /** The node id (files, tasks), or the chat, message or comment id. */
+  sourceId: string;
+  nodeId?: string | null;
+  rootId?: string | null;
+  chatId?: string | null;
+  messageId?: string | null;
+  commentId?: string | null;
+  taskId?: string | null;
+  title: string;
+  path?: string | null;
+  body: string;
+  /** The file version (files, tasks): a row never goes back to an older one. */
+  version?: number | null;
+  eventSeq?: number | null;
+  updatedAt: Date | string;
+}
+
+/** A name, title or path is at most this many characters in the index. */
+const MAX_TITLE_CHARS = 2_000;
+const NODE_KINDS = ['file', 'task'] as const;
+/** Messages and comments written in one backfill statement batch. */
+const BATCH = 200;
+
+/** The tsvector of a part: title (A), folder (B), text (D). Parameters: title words, folder words, text words. */
+const TSV = (title: string, folder: string, text: string) =>
+  `setweight(to_tsvector('simple', ${title}), 'A') || setweight(to_tsvector('simple', ${folder}), 'B') || setweight(to_tsvector('simple', ${text}), 'D')`;
+
+/** Writes of one thing take turns, across API instances: a file's file and task rows share one lock. */
+const lockKey = (kind: DocumentKind, sourceId: string) =>
+  kind === 'file' || kind === 'task' ? `search:node:${sourceId}` : `search:${kind}:${sourceId}`;
+
+const lock = (tx: EntityManager, key: string) => tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [key]);
+
+/** The workspace, chat, message or comment went while it was being indexed. */
+export const isGoneRow = (error: unknown) => (error as { driverError?: { code?: string } } | null)?.driverError?.code === '23503';
+
+/**
+ * Writes the search index (contracts/search.md, "Index"): every part of a file, task file,
+ * comment, chat title or message, replaced at once. Chats and tasks call the small hooks below
+ * as they write (one call each); they never wait for the index, and a hook that fails is logged
+ * and left to the next backfill.
+ */
+@Injectable()
+export class SearchIndexService {
+  private readonly logger = new Logger(SearchIndexService.name);
+
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  // --- hooks ---------------------------------------------------------------------------------
+
+  /** A chat was created or renamed. */
+  chatChanged(chatId: string): void {
+    this.later(`chat ${chatId}`, () => this.indexChat(chatId));
+  }
+
+  /** A person posted a message. Agents' messages are indexed when their run ends. */
+  messagePosted(messageId: string): void {
+    this.later(`message ${messageId}`, () => this.indexMessages({ ids: [messageId] }));
+  }
+
+  /** A comment was added to a task. */
+  commentAdded(commentId: string): void {
+    this.later(`comment ${commentId}`, () => this.indexComments({ ids: [commentId] }));
+  }
+
+  private later(what: string, work: () => Promise<unknown>): void {
+    void work().catch((error: unknown) => {
+      this.logger.warn(`Search: ${what} was not indexed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  // --- writes --------------------------------------------------------------------------------
+
+  /**
+   * Replaces every part of one thing. A file's row of the other node kind goes (a task file that
+   * became a plain file, or back); its own kind's rows are overwritten, never removed first.
+   * False, and nothing written, when a newer version of the file is already indexed.
+   */
+  async write(doc: DocumentInput): Promise<boolean> {
+    return this.dataSource.transaction(async (tx) => {
+      await lock(tx, lockKey(doc.kind, doc.sourceId));
+      return this.writeIn(tx, doc);
+    });
+  }
+
+  private async writeIn(tx: EntityManager, doc: DocumentInput): Promise<boolean> {
+    if (doc.version !== undefined && doc.version !== null) {
+      const rows: Array<{ version: number | null }> = await tx.query(
+        `SELECT max(version) AS version FROM search_documents WHERE kind = $1 AND source_id = $2`,
+        [doc.kind, doc.sourceId],
+      );
+      const known = rows[0]?.version ?? null;
+      if (known !== null && known > doc.version) return false;
+    }
+    if ((doc.kind === 'file' || doc.kind === 'task') && doc.nodeId) {
+      await tx.query(`DELETE FROM search_documents WHERE node_id = $1 AND kind = $2`, [doc.nodeId, doc.kind === 'file' ? 'task' : 'file']);
+    }
+    const title = cleanText(doc.title, MAX_TITLE_CHARS);
+    const path = doc.path ? cleanText(doc.path, MAX_TITLE_CHARS) : null;
+    const parts = splitParts(cleanText(doc.body));
+    const taskId = doc.taskId ? cleanText(doc.taskId, 50) : null;
+    await tx.query(
+      `INSERT INTO search_documents (workspace_id, kind, source_id, part, node_id, root_id, chat_id, message_id, comment_id, task_id,
+         title, path, body, tsv, version, event_seq, updated_at, indexed_at)
+       SELECT $1::uuid, $2::text, $3::text, (p.n - 1)::int, $4::uuid, $5::uuid, $6::uuid, $7::uuid, $8::uuid, $9::text,
+         $10::text, $11::text, p.body, ${TSV('$12::text', '$13::text', 'p.words')}, $14::int, $15::bigint, $16::timestamptz, now()
+       FROM unnest($17::text[], $18::text[]) WITH ORDINALITY AS p(body, words, n)
+       ON CONFLICT (kind, source_id, part) DO UPDATE SET
+         workspace_id = EXCLUDED.workspace_id, node_id = EXCLUDED.node_id, root_id = EXCLUDED.root_id,
+         chat_id = EXCLUDED.chat_id, message_id = EXCLUDED.message_id, comment_id = EXCLUDED.comment_id,
+         task_id = EXCLUDED.task_id, title = EXCLUDED.title, path = EXCLUDED.path, body = EXCLUDED.body, tsv = EXCLUDED.tsv,
+         version = EXCLUDED.version, event_seq = GREATEST(search_documents.event_seq, EXCLUDED.event_seq),
+         updated_at = EXCLUDED.updated_at, indexed_at = now()`,
+      [
+        doc.workspaceId,
+        doc.kind,
+        doc.sourceId,
+        doc.nodeId ?? null,
+        doc.rootId ?? null,
+        doc.chatId ?? null,
+        doc.messageId ?? null,
+        doc.commentId ?? null,
+        taskId,
+        title,
+        path,
+        wordsOf(taskId ? `${taskId} ${title}` : title),
+        path ? wordsOf(folderOf(path)) : '',
+        doc.version ?? null,
+        doc.eventSeq ?? null,
+        doc.updatedAt,
+        parts,
+        parts.map(wordsOf),
+      ],
+    );
+    await tx.query(`DELETE FROM search_documents WHERE kind = $1 AND source_id = $2 AND part >= $3`, [doc.kind, doc.sourceId, parts.length]);
+    return true;
+  }
+
+  /**
+   * A file's new name, path or folder, when its content didn't change (a rename or a move): every
+   * part's title, path and words are rewritten from the text already stored.
+   */
+  async repath(change: { nodeId: string; rootId: string; path: string; title: string; eventSeq?: number | null }): Promise<void> {
+    await this.dataSource.transaction(async (tx) => {
+      await lock(tx, lockKey('file', change.nodeId));
+      const rows: Array<{ id: string; body: string; task_id: string | null }> = await tx.query(
+        `SELECT id, body, task_id FROM search_documents WHERE node_id = $1 AND kind = 'file'`,
+        [change.nodeId],
+      );
+      if (!rows.length) return;
+      const title = cleanText(change.title, MAX_TITLE_CHARS);
+      const path = cleanText(change.path, MAX_TITLE_CHARS);
+      await tx.query(
+        `UPDATE search_documents d SET title = $2::text, path = $3::text, root_id = $4::uuid, tsv = ${TSV('$5::text', '$6::text', 'v.words')},
+           event_seq = GREATEST(d.event_seq, $7::bigint), indexed_at = now()
+         FROM unnest($1::uuid[], $8::text[]) AS v(id, words) WHERE d.id = v.id`,
+        [
+          rows.map((row) => row.id),
+          title,
+          path,
+          change.rootId,
+          wordsOf(title),
+          wordsOf(folderOf(path)),
+          change.eventSeq ?? null,
+          rows.map((row) => wordsOf(row.body)),
+        ],
+      );
+    });
+  }
+
+  /** Forgets files (their file and task rows). */
+  async removeNodes(nodeIds: string[]): Promise<void> {
+    const ids = nodeIds.filter(isUuid);
+    if (!ids.length) return;
+    await this.dataSource.query(`DELETE FROM search_documents WHERE node_id = ANY($1::uuid[]) AND kind = ANY($2::text[])`, [ids, NODE_KINDS]);
+  }
+
+  /**
+   * Forgets the files under a deleted folder, by path. Rows a later change event wrote stay, and
+   * so do the rows of `keep`: files that are live there now.
+   */
+  async removeUnder(workspaceId: string, rootId: string, folderPath: string, seq: number | null, keep: string[]): Promise<void> {
+    await this.dataSource.query(
+      `DELETE FROM search_documents
+       WHERE workspace_id = $1 AND root_id = $2 AND kind = ANY($6::text[]) AND starts_with(lower(path), $3 || '/')
+         AND ($4::bigint IS NULL OR event_seq IS NULL OR event_seq < $4::bigint) AND NOT (node_id = ANY($5::uuid[]))`,
+      [workspaceId, rootId, folderPath.toLowerCase(), seq, keep, NODE_KINDS],
+    );
+  }
+
+  /**
+   * Forgets the file rows of a workspace that aren't in `live`, except rows written at or after
+   * `since` (by a change event while a backfill read the tree). Returns how many went.
+   */
+  async removeFilesNotIn(workspaceId: string, live: string[], since: Date): Promise<number> {
+    const result: [unknown[], number] = await this.dataSource.query(
+      `DELETE FROM search_documents
+       WHERE workspace_id = $1 AND kind = ANY($4::text[]) AND NOT (node_id = ANY($2::uuid[])) AND indexed_at < $3`,
+      [workspaceId, live, since, NODE_KINDS],
+    );
+    return Number(result[1] ?? 0);
+  }
+
+  /** What is indexed of a file: its node kind, version, path and folder. */
+  async known(nodeId: string): Promise<{ kind: 'file' | 'task'; version: number | null; path: string | null; rootId: string | null } | null> {
+    const rows: Array<{ kind: 'file' | 'task'; version: number | null; path: string | null; root_id: string | null }> = await this.dataSource.query(
+      `SELECT kind, version, path, root_id FROM search_documents WHERE node_id = $1 AND kind = ANY($2::text[]) ORDER BY part LIMIT 1`,
+      [nodeId, NODE_KINDS],
+    );
+    const row = rows[0];
+    return row ? { kind: row.kind, version: row.version, path: row.path, rootId: row.root_id } : null;
+  }
+
+  // --- chats and comments, read from their tables -------------------------------------------
+
+  /** A chat's title, as the chat is now: written, or removed when it has none. */
+  async indexChat(chatId: string): Promise<void> {
+    if (!isUuid(chatId)) return;
+    await this.dataSource.transaction(async (tx) => {
+      await lock(tx, lockKey('chat', chatId));
+      const rows: Array<{ workspace_id: string; title: string | null; updated_at: Date }> = await tx.query(
+        `SELECT workspace_id, title, updated_at FROM chats WHERE id = $1`,
+        [chatId],
+      );
+      const chat = rows[0];
+      if (!chat || !chat.title?.trim()) {
+        await tx.query(`DELETE FROM search_documents WHERE kind = 'chat' AND source_id = $1`, [chatId]);
+        return;
+      }
+      await this.writeIn(tx, {
+        workspaceId: chat.workspace_id,
+        kind: 'chat',
+        sourceId: chatId,
+        chatId,
+        title: chat.title,
+        body: '',
+        updatedAt: chat.updated_at,
+      });
+    });
+  }
+
+  /**
+   * People's and agents' messages (`role` user or assistant), by id, by run, or a workspace's in
+   * pages after `after` (a backfill). `missingOnly` skips messages already indexed: they never
+   * change. Returns how many were read and the last id, for paging.
+   */
+  async indexMessages(where: { ids?: string[]; runId?: string; workspaceId?: string; after?: string | null; missingOnly?: boolean }): Promise<{ read: number; last: string | null }> {
+    const params: unknown[] = [];
+    const add = (value: unknown) => `$${params.push(value)}`;
+    const filters = [`m.role IN ('user', 'assistant')`];
+    if (where.ids) filters.push(`m.id = ANY(${add(where.ids.filter(isUuid))}::uuid[])`);
+    if (where.runId) filters.push(`m.run_id = ${add(where.runId)}::uuid`);
+    if (where.workspaceId) filters.push(`c.workspace_id = ${add(where.workspaceId)}::uuid`);
+    if (where.after) filters.push(`m.id > ${add(where.after)}::uuid`);
+    if (where.missingOnly) filters.push(`NOT EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = 'message' AND d.source_id = m.id::text)`);
+    const rows: Array<{ id: string; chat_id: string; workspace_id: string; content: string; created_at: Date }> = await this.dataSource.query(
+      `SELECT m.id, m.chat_id, c.workspace_id, m.content, m.created_at
+       FROM chat_messages m JOIN chats c ON c.id = m.chat_id
+       WHERE ${filters.join(' AND ')} ORDER BY m.id LIMIT ${BATCH}`,
+      params,
+    );
+    for (const row of rows) {
+      await this.writeGone(() =>
+        this.write({
+          workspaceId: row.workspace_id,
+          kind: 'message',
+          sourceId: row.id,
+          chatId: row.chat_id,
+          messageId: row.id,
+          title: '',
+          body: row.content,
+          updatedAt: row.created_at,
+        }),
+      );
+    }
+    return { read: rows.length, last: rows.at(-1)?.id ?? null };
+  }
+
+  /** Task comments, by id or a workspace's in pages, as indexMessages. */
+  async indexComments(where: { ids?: string[]; workspaceId?: string; after?: string | null; missingOnly?: boolean }): Promise<{ read: number; last: string | null }> {
+    const params: unknown[] = [];
+    const add = (value: unknown) => `$${params.push(value)}`;
+    const filters = ['true'];
+    if (where.ids) filters.push(`t.id = ANY(${add(where.ids.filter(isUuid))}::uuid[])`);
+    if (where.workspaceId) filters.push(`t.workspace_id = ${add(where.workspaceId)}::uuid`);
+    if (where.after) filters.push(`t.id > ${add(where.after)}::uuid`);
+    if (where.missingOnly) filters.push(`NOT EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = 'comment' AND d.source_id = t.id::text)`);
+    const rows: Array<{ id: string; workspace_id: string; task_id: string; content: string; created_at: Date }> = await this.dataSource.query(
+      `SELECT t.id, t.workspace_id, t.task_id, t.content, t.created_at FROM task_comments t
+       WHERE ${filters.join(' AND ')} ORDER BY t.id LIMIT ${BATCH}`,
+      params,
+    );
+    for (const row of rows) {
+      await this.writeGone(() =>
+        this.write({
+          workspaceId: row.workspace_id,
+          kind: 'comment',
+          sourceId: row.id,
+          commentId: row.id,
+          taskId: row.task_id,
+          title: '',
+          body: row.content,
+          updatedAt: row.created_at,
+        }),
+      );
+    }
+    return { read: rows.length, last: rows.at(-1)?.id ?? null };
+  }
+
+  /** A write whose chat, message, comment or workspace went meanwhile: nothing to index. */
+  private async writeGone(write: () => Promise<unknown>): Promise<void> {
+    try {
+      await write();
+    } catch (error) {
+      if (!isGoneRow(error)) throw error;
+    }
+  }
+}

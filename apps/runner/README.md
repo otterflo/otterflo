@@ -26,6 +26,7 @@ Status: server mode runs every run: the built-in agent (its own image, `apps/ott
 - **Model routes for five providers:** Anthropic, OpenAI, Google (through its OpenAI-compatible endpoint, `generativelanguage.googleapis.com/v1beta/openai`), Mistral and OpenAI-compatible addresses. Coding agents take every provider but Google; the built-in agent takes all five.
 - **Approvals** with their ids, events and expiry as the contract has them (the context's `approvalTimeoutSeconds`, default 300), and its limits: a message to carry on with, and a stop after two expired ones.
 - **Its steps**, each classed by its tool and sent with its input: every string or string-list argument, each cut to 4,096 characters, and the paths the agent reports. A path of the agent's own tools under the sandbox's workdir becomes the run folder's path, so chat sharing can place the step. A step with any other path (outside the workdir, or any path in a chat run, which copies nothing in) is sent without input, so it counts as every folder. MCP tools' arguments are workspace paths already and pass as they are.
+- **Spend borrowed from the workspace's budgets.** Besides the run's own budget, the proxy borrows spend in slices from the workspace's monthly budgets (workspace, team and person) through the API, and settles what it didn't use when the run ends. When a slice is refused, calls already running finish, no new call starts, and the run stops with a summary that names the budget ([contracts/spend.md](../../contracts/spend.md)).
 - **Its files saved back** as new versions, with conflicts reported instead of overwritten. First the agent's processes are stopped, so nothing changes files while they are read. A file that can't be read or saved is reported with the reason and the rest are saved, up to 10,000 files and 500 MiB, changed files first. A file renamed only in case is renamed in the workspace too. The summary says what was not saved, after the agent's own words. When storage stays out of reach, the sandbox is kept for an hour so the files can be recovered; restarts leave it alone until then.
 
 ## The built-in agent
@@ -41,6 +42,10 @@ Its approvals wait at the API's MCP server, not in the runner, so the runner rel
 
 On start the runner ends the runs it still has on record with a clear `run.failed` and removes every sandbox and network it left behind. A runner whose heartbeat stops has its runs ended by another runner. Picking a run back up after a restart isn't possible yet: an ACP agent's connection ends with the process that held it.
 
+## Data sources
+
+The runner also serves the workspace's data sources ([contracts/data-sources.md](../../contracts/data-sources.md)): Postgres today. The API sends each request (list, describe, a read-only query) over Redis, sealed with a key derived from `AGENTS_SERVICE_TOKEN`, and the runner answers the same way, so it opens no port and a runner on a customer's network can serve them later by dialling out. Queries never run inside a sandbox. Each one passes a read-only SQL check and a masking check against the source's schema, runs in a read-only transaction with a statement timeout and row and size caps, and comes back with masking applied again and errors stripped of values. `otterflo-runner sources` serves data sources alone, without runs.
+
 ## Environment
 
 | Variable | Required | Meaning |
@@ -51,6 +56,7 @@ On start the runner ends the runs it still has on record with a clear `run.faile
 | `RUNNER_CONSUMER` | no (`runner-<host name>`) | Its name in the consumer group and on its sandboxes. Keep it stable across restarts |
 | `RUNNER_CONCURRENCY` | no (4) | Runs at work at once, 1 to 100. Runs waiting for a person don't count |
 | `ALLOW_PRIVATE_MODEL_ENDPOINTS` | no (true) | Whether model calls may go to private networks. Keep it the same as the API's |
+| `ALLOW_PRIVATE_SOURCES` | no (true) | Whether data sources may be on private networks, as the development `demo-db` is. Set it to false on a server many workspaces share |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | development only | Used when a workspace has no provider for a run's model |
 | `DOCKER_HOST` | no (the usual socket) | `unix:///var/run/docker.sock` or `tcp://host:2375` (no TLS) |
 | `SANDBOX_NETWORK` | no | `per-run`: a network per sandbox, as above. Unset: sandboxes use the egress network |
@@ -82,7 +88,13 @@ runs the unit tests, with fakes for Docker, the API, storage and the models. The
 OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker
 ```
 
-checks real sandboxes: a run's network reaches the gateway by name and nothing else, leftovers are removed with their networks, files and listings come through byte for byte, every writable folder stops at its size while the image stays read only, the agent's processes stop before save-back, and OpenCode, Claude Code and the built-in agent start that way (busybox:1.37.0, plus the sandbox images, each test skipped without its image).
+and, against the development `demo-db`:
+
+```sh
+OTTERFLO_SOURCES_PG=1 cargo test -p otterflo-runner --test sources_postgres
+```
+
+The first checks real sandboxes: a run's network reaches the gateway by name and nothing else, leftovers are removed with their networks, files and listings come through byte for byte, every writable folder stops at its size while the image stays read only, the agent's processes stop before save-back, and OpenCode, Claude Code and the built-in agent start that way (busybox:1.37.0, plus the sandbox images, each test skipped without its image).
 
 End to end, against scripted models:
 
@@ -102,4 +114,5 @@ make up
 - `docker.rs`, `sandbox.rs`: sandboxes and their networks through the Docker Engine API.
 - `proxy.rs`, `calls.rs`, `usage.rs`, `prices.rs`, `endpoints.rs`: the model proxy, its request allowlist, token counting and prices.
 - `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions.
+- `sources/`: data sources. `postgres.rs` the connector, `checker.rs` the read-only and masking check, `mask.rs` the masks, `errors.rs` value-free errors, `protocol.rs` the sealed requests over Redis.
 - `api.rs`, `protocol.rs`, `events.rs`, `text.rs`, `rules.rs`, `titles.rs`, `config.rs`: the API client, the wire formats, event text and the run's tool rules.

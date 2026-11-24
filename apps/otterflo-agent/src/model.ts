@@ -1,6 +1,7 @@
 // The run's model, through the runner's model proxy (contracts/builtin-agent.md, "Run file").
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { withPromptCache } from './prompt-cache.js';
 import type { RunModel } from './run-file.js';
 import { clipText } from './text.js';
 
@@ -17,10 +18,11 @@ export const providerLabel = (provider: string) => LABELS[provider] ?? provider;
 /**
  * The language model for the run. Anthropic models speak Messages; every other provider speaks
  * Chat Completions to the proxy, which reaches the provider. The token is the run's proxy token,
- * never a provider key.
+ * never a provider key. Anthropic calls carry cache breakpoints; Chat Completions providers cache
+ * on their own.
  */
 export function modelFor(model: RunModel) {
-  if (model.api === 'anthropic') return createAnthropic({ baseURL: model.baseUrl, apiKey: model.apiKey })(model.id);
+  if (model.api === 'anthropic') return withPromptCache(createAnthropic({ baseURL: model.baseUrl, apiKey: model.apiKey })(model.id));
   return createOpenAICompatible({ name: model.provider, baseURL: model.baseUrl, apiKey: model.apiKey, includeUsage: true }).chatModel(model.id);
 }
 

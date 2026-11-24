@@ -76,7 +76,12 @@ describe('chats and messages (e2e)', () => {
     // whom to ask (contracts/chat-sharing.md). People outside the workspace get 404.
     const member = await t.signUp('Sam Lee');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
-    expect((await member.agent.get(`/v1/chats/${untitled.body.id}`).expect(403)).body.error.details).toEqual({ creator: { userId: owner.userId, name: 'Priya Shah' } });
+    expect((await member.agent.get(`/v1/chats/${untitled.body.id}`).expect(403)).body.error.details).toEqual({
+      creator: { userId: owner.userId, name: 'Priya Shah' },
+      askFrom: 'creator',
+      canRequestAccess: true,
+      request: null,
+    });
     await member.agent.get(`/v1/chats/${untitled.body.id}/messages`).expect(403);
     await member.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'hi' }).expect(403);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/chats`).expect(200)).body).toEqual([]);

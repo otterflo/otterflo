@@ -1,11 +1,13 @@
 import { timingSafeEqual } from 'node:crypto';
-import { Controller, Get, Header, HttpCode, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Req } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Public } from '../../auth/decorators/public.decorator.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { AppError, unauthorized } from '../../common/lib/errors.js';
+import { BorrowSpendDto } from '../../spend/dto/spend.dto.js';
+import { type BorrowResult, LedgerService } from '../../spend/services/ledger.service.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
 
 function sameSecret(a: string, b: string): boolean {
@@ -25,6 +27,7 @@ export class RunsInternalController {
   constructor(
     private readonly runs: RunsService,
     @InjectEnv() private readonly env: Env,
+    private readonly ledger: LedgerService,
   ) {}
 
   @Get(':runId/context')
@@ -50,6 +53,17 @@ export class RunsInternalController {
   expireApproval(@Req() req: Request, @Param('runId') runId: string, @Param('approvalId') approvalId: string): Promise<ExpiredApproval> {
     this.checkServiceToken(req);
     return this.runs.expireApproval(runId, approvalId);
+  }
+
+  /**
+   * The model proxy borrows a slice of the run's money from the budgets that charge it
+   * (contracts/spend.md, "Slices"). 403 `budget_spent`, with the run's `summary`, when none fits.
+   */
+  @Post(':runId/spend/borrow')
+  @HttpCode(200)
+  borrow(@Req() req: Request, @Param('runId') runId: string, @Body() body: BorrowSpendDto): Promise<BorrowResult> {
+    this.checkServiceToken(req);
+    return this.ledger.borrow(runId, body);
   }
 
   private checkServiceToken(req: Request): void {

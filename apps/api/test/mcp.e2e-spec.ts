@@ -50,12 +50,19 @@ describe('MCP server (e2e)', () => {
       'search_files',
       'list_versions',
       'restore_version',
+      // contracts/search.md.
+      'search',
+      'grep_files',
       // test/tasks-mcp.e2e-spec.ts covers these.
       'list_tasks',
       'get_task',
       'create_task',
       'update_task',
       'next_task',
+      // contracts/data-sources.md.
+      'list_sources',
+      'describe_source',
+      'query_source',
     ]);
   });
 

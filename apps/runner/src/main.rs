@@ -1,7 +1,10 @@
-//! `otterflo-runner` carries out every agent run in server mode. README.md has the setup.
+//! `otterflo-runner` carries out every agent run in server mode, and serves data sources beside
+//! them. `otterflo-runner sources` serves data sources alone (`--until-stdin-closes`: until its
+//! standard input closes, for a parent process). README.md has the setup.
 
 use otterflo_runner::config::Config;
 use otterflo_runner::runner::Runner;
+use otterflo_runner::sources::{SourceWorker, SourcesConfig, serve_alone};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {
@@ -15,18 +18,29 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| EnvFilter::new("info,otterflo_runner=debug")),
         )
         .init();
-    let config = Config::from_env().map_err(anyhow::Error::msg)?;
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?
-        .block_on(async move {
-            let runner = Runner::connect(config).await?;
-            runner.start().await?;
-            shutdown_signal().await;
-            tracing::info!("Stopping the runner");
-            runner.stop().await;
-            Ok(())
-        })
+        .build()?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("sources") {
+        let config =
+            SourcesConfig::from_vars(&std::env::vars().collect()).map_err(anyhow::Error::msg)?;
+        let until_stdin_closes = args.iter().any(|arg| arg == "--until-stdin-closes");
+        return runtime.block_on(serve_alone(config, until_stdin_closes));
+    }
+    let config = Config::from_env().map_err(anyhow::Error::msg)?;
+    let sources = SourcesConfig::from_runner(&config);
+    runtime.block_on(async move {
+        let runner = Runner::connect(config).await?;
+        runner.start().await?;
+        let sources = SourceWorker::connect(sources).await?;
+        sources.start().await?;
+        shutdown_signal().await;
+        tracing::info!("Stopping the runner");
+        sources.stop().await;
+        runner.stop().await;
+        Ok(())
+    })
 }
 
 async fn shutdown_signal() {

@@ -115,7 +115,11 @@ describe('chat sharing (e2e)', () => {
     for (const person of [sam, dana]) {
       const res = await person.agent.get(`/v1/chats/${chat.id}`).expect(403);
       expect(res.body).toEqual({
-        error: { code: 'forbidden', message: "Priya Shah hasn't shared this chat with you. Ask them to share it.", details: { creator: { userId: priya.userId, name: 'Priya Shah' } } },
+        error: {
+          code: 'forbidden',
+          message: "Priya Shah hasn't shared this chat with you. Ask them to share it.",
+          details: { creator: { userId: priya.userId, name: 'Priya Shah' }, askFrom: 'creator', canRequestAccess: true, request: null },
+        },
       });
       expect(JSON.stringify(res.body)).not.toContain('Q4 review');
       await person.agent.get(`/v1/chats/${chat.id}/messages`).expect(403);

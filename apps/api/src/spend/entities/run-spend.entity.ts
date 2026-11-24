@@ -1,0 +1,69 @@
+import { Column, CreateDateColumn, Entity, Index, JoinColumn, OneToOne, PrimaryColumn, type Relation } from 'typeorm';
+import { Run } from '../../runs/entities/run.entity.js';
+
+/**
+ * What one run is charged to and what it borrowed, holds and spent (contracts/spend.md,
+ * "Slices"). Made with the run. Changed only under a row lock (LedgerService).
+ */
+@Entity({ name: 'run_spend' })
+@Index(['workspaceId', 'month'])
+export class RunSpend {
+  @PrimaryColumn({ type: 'uuid' })
+  runId: string;
+  @OneToOne(() => Run, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'run_id' })
+  run?: Relation<Run>;
+
+  @Column({ type: 'uuid' })
+  workspaceId: string;
+
+  /** The month the run counts in: the first day of the month it started, UTC. */
+  @Column({ type: 'date' })
+  month: string;
+
+  /** The person charged: the one the run acts for. */
+  @Column({ type: 'uuid' })
+  userId: string;
+
+  /** The team charged: the one that owns the run's folder. Null for chat runs. */
+  @Column({ type: 'uuid', nullable: true })
+  teamId: string | null;
+
+  /** The run that started this one (child runs, not built yet). */
+  @Column({ type: 'uuid', nullable: true })
+  parentRunId: string | null;
+
+  /** False for runs on a person's own plan: they count tokens, never money. */
+  @Column({ type: 'boolean', default: true })
+  money: boolean;
+
+  /** The run's own limit (`budget.maxCostCents`) when it started. */
+  @Column({ type: 'integer' })
+  limitCents: number;
+
+  /** Every slice granted to the run, in cents. */
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  borrowedCents: string;
+
+  /** Borrowed and not spent yet: given back when the run settles. */
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  heldCents: string;
+
+  /** What the run spent, as reported while it ran and settled when it ended. */
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  spentCents: string;
+
+  /** False once it ended on a model without a price: its money is unknown. */
+  @Column({ type: 'boolean', default: true })
+  priced: boolean;
+
+  /** The budget that refused it, when one did. */
+  @Column({ type: 'jsonb', nullable: true })
+  refused: Record<string, unknown> | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  settledAt: Date | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+}

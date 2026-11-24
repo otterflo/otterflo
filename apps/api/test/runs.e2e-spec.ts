@@ -133,6 +133,7 @@ describe('agent runs (e2e)', () => {
       defaultBudget: { maxCostCents: 500, maxMinutes: 30 },
       maxRunMode: 'full_access',
       fastModel: null,
+      runBudgetCaps: { member: 500, admin: 5_000, owner: 100_000 },
       agents: expect.arrayContaining([
         { id: 'otterflo', name: 'Otterflo', harness: 'otterflo', builtIn: true, enabled: true },
         { id: 'codex', name: 'Codex', harness: 'codex', builtIn: false, enabled: false },

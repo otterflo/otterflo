@@ -3,6 +3,8 @@ import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
+import { registerSearchTools, type SearchToolset } from '../../search/lib/mcp-tools.js';
+import { registerSourceTools, type SourceToolset } from '../../sources/lib/source-tools.js';
 import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { ToolError } from './paths.js';
@@ -20,6 +22,8 @@ export const MCP_INSTRUCTIONS = [
   'on behalf of the person whose API key you use.',
   'Tasks are Markdown files in tasks/ folders, with IDs such as MKT-12: use list_tasks, get_task, create_task,',
   'update_task and next_task to work with them.',
+  'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
+  'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
 ].join(' ');
 
 const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });
@@ -45,7 +49,13 @@ const version = z.number().int().min(1);
  * in `act`) and returns the workspace's files as that person and agent. `tasks` gives the task
  * tools for the same person and agent. `gate` applies an agent run's rules (src/mcp/lib/tool-gate.ts).
  */
-export function createMcpServer(open: () => Promise<WorkspaceFiles>, tasks?: () => TaskToolset, gate?: ToolGate): McpServer {
+export function createMcpServer(
+  open: () => Promise<WorkspaceFiles>,
+  tasks?: () => TaskToolset,
+  gate?: ToolGate,
+  search?: () => SearchToolset,
+  sources?: () => SourceToolset,
+): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
     { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS },
@@ -137,7 +147,11 @@ export function createMcpServer(open: () => Promise<WorkspaceFiles>, tasks?: () 
     (args) => run(open, async (files) => ({ content: [json(await files.restoreVersion(args))] })),
   );
 
+  // search and grep_files (contracts/search.md): listed always, like the file tools.
+  registerSearchTools(server, tools, search);
   if (tasks) registerTaskTools(server, tasks, tools);
+  // list_sources, describe_source and query_source (contracts/data-sources.md).
+  if (sources) registerSourceTools(server, sources, tools);
   if (gate) applyGate(tools, gate);
   return server;
 }

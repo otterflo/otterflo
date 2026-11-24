@@ -15,6 +15,7 @@ export const TOOL_GROUPS = [
   { id: 'move', title: 'Move, rename and delete' },
   { id: 'restore', title: 'Restore old versions' },
   { id: 'tasks', title: 'Create and update tasks' },
+  { id: 'data', title: 'Query data sources' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
   { id: 'web', title: 'Fetch web pages' },
@@ -51,6 +52,9 @@ export const OTTERFLO_TOOLS: readonly ToolInfo[] = [
   { tool: 'search_files', title: 'Search files', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'list_versions', title: 'List versions', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'restore_version', title: 'Restore a version', source: 'otterflo', readOnly: false, group: 'restore' },
+  // contracts/search.md. `grep_files`, not `grep`: that key is the sandbox's own grep, which follows `read`.
+  { tool: 'search', title: 'Search', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'grep_files', title: 'Grep files', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'list_tasks', title: 'List tasks', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'get_task', title: 'Get a task', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'create_task', title: 'Create a task', source: 'otterflo', readOnly: false, group: 'tasks' },
@@ -72,7 +76,23 @@ export const SANDBOX_TOOLS: readonly ToolInfo[] = [
   { tool: 'webfetch', title: 'Fetch web pages', source: 'sandbox', readOnly: false, group: 'web' },
 ];
 
-export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SANDBOX_TOOLS];
+/**
+ * The data source tools (src/sources/lib/source-tools.ts, contracts/data-sources.md), served by
+ * the same MCP server. All three only read; `query_source` still asks by default (ASK_BY_DEFAULT).
+ */
+export const SOURCE_TOOLS: readonly ToolInfo[] = [
+  { tool: 'list_sources', title: 'List data sources', source: 'otterflo', readOnly: true, group: 'data' },
+  { tool: 'describe_source', title: 'Describe a data source', source: 'otterflo', readOnly: true, group: 'data' },
+  { tool: 'query_source', title: 'Query a data source', source: 'otterflo', readOnly: true, group: 'data' },
+];
+
+export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SOURCE_TOOLS, ...SANDBOX_TOOLS];
+
+/**
+ * Tools that only read but ask when no rule is set: a query sends rows of the workspace's data to
+ * the agent's model provider. A workspace or a person can set them to Allowed.
+ */
+export const ASK_BY_DEFAULT: ReadonlySet<string> = new Set(['query_source']);
 
 /**
  * Tools whose rule can only be Allowed or Off: a sandbox can't ask before each connection. With no
@@ -90,6 +110,7 @@ export function rulesTaken(tool: string): ToolRuleValue[] {
 /** The rule a tool follows with no rule of its own and no `*` rule. */
 export function defaultRule(tool: string, readOnly: boolean): ToolRuleValue {
   if (NO_ASK_TOOLS.has(tool)) return 'off';
+  if (ASK_BY_DEFAULT.has(tool)) return 'ask';
   return readOnly ? 'allowed' : 'ask';
 }
 

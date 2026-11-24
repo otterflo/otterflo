@@ -1,6 +1,7 @@
 //! The runner protocol, as contracts/agent-runs.md has it under "Runner protocol" and "Events".
 //! Runners share one consumer group, so each run goes to one of them.
 
+use crate::prices::CustomPrice;
 use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -99,6 +100,9 @@ pub struct ContextModel {
     /// The provider's saved key can't be decrypted on this server.
     #[serde(default)]
     pub key_unreadable: bool,
+    /// The workspace's prices for the provider's models the runner's table doesn't have.
+    #[serde(default)]
+    pub prices: Vec<CustomPrice>,
 }
 
 impl fmt::Debug for ContextModel {
@@ -110,6 +114,7 @@ impl fmt::Debug for ContextModel {
             .field("base_url", &self.base_url)
             .field("provider_id", &self.provider_id)
             .field("key_unreadable", &self.key_unreadable)
+            .field("prices", &self.prices)
             .finish()
     }
 }
@@ -128,6 +133,16 @@ impl fmt::Debug for McpAccess {
             .field("token", &"[hidden]")
             .finish()
     }
+}
+
+/// How a run spends money: it borrows it from the workspace's budgets in slices
+/// (contracts/spend.md, "Slices").
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendTerms {
+    pub borrow: bool,
+    /// What the proxy borrows at least, in cents.
+    pub slice_cents: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -150,6 +165,10 @@ pub struct RunContext {
     #[serde(default)]
     pub rules: Rules,
     pub budget: Budget,
+    /// Null: the run spends no money from the workspace's budgets (a person's own plan, or a run
+    /// from before budgets), so the proxy borrows nothing.
+    #[serde(default)]
+    pub spend: Option<SpendTerms>,
     pub person: PersonRef,
     pub workspace: WorkspaceRef,
     /// The workspace folder a task run works in, such as "/Marketing/Spring launch".
@@ -438,6 +457,33 @@ mod tests {
         assert_eq!(context.approval_timeout_seconds, Some(300.0));
         let printed = format!("{context:?}");
         assert!(!printed.contains("sk-secret") && !printed.contains("ofr_secret"));
+        // A context from before budgets: no spend terms, no prices.
+        assert_eq!(context.spend, None);
+        assert!(context.model.prices.is_empty());
+    }
+
+    #[test]
+    fn reads_the_spend_terms_and_the_workspace_prices() {
+        let body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "openai-compatible", "id": "llama3.3:70b", "baseUrl": "http://llm:8000/v1",
+                       "prices": [{ "model": "llama3.3:70b", "input": 0.6, "output": 2.4, "cachedInput": null }] },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "spend": { "borrow": true, "sliceCents": 100 },
+            "person": { "userId": "u", "name": "Priya Shah" }, "workspace": { "id": "w", "name": "Northwind" },
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            context.spend,
+            Some(SpendTerms {
+                borrow: true,
+                slice_cents: 100.0
+            })
+        );
+        assert_eq!(context.model.prices.len(), 1);
+        assert_eq!(context.model.prices[0].output, 2.4);
     }
 
     #[test]

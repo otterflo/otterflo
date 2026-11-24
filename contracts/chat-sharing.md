@@ -1,6 +1,6 @@
 # Chat sharing
 
-**Status: built (2026-11-23).** The web app builds W07 (Share a chat) against this contract. Chats, messages and runs are in `contracts/product-api.md` and `contracts/agent-runs.md`.
+**Status: built (2026-11-23).** The web app builds W07 (Share a chat) against this contract. "Requesting access" is built in the API (2026-11-23); its screens wait for their Paper design. Chats, messages and runs are in `contracts/product-api.md` and `contracts/agent-runs.md`.
 
 A chat starts private to the person who created it. They can share it with other members of the workspace, either to view or to reply. Anything in the chat that came from a place a member can't open stays hidden from that member.
 
@@ -19,7 +19,8 @@ A chat starts private to the person who created it. They can share it with other
 - **Renaming** is the creator's alone: `PATCH /v1/chats/:chatId` from a member answers `403` ("Only the chat's creator can rename it.").
 - A run started by a message acts for **whoever sent that message**: their access to files and tools, their rules, their budget. Its approvals go to them, and only they answer them. Everyone who reads the chat can see the run; the person it acts for, the chat's creator, and owners and admins can stop it (`403` for other members).
 - When someone leaves the workspace, or is removed from it, their chat memberships go with them (the rows hang on their workspace membership). A chat they created stays, with its members.
-- The `403` body: `{ "error": { "code": "forbidden", "message": "Priya Shah hasn't shared this chat with you. Ask them to share it.", "details": { "creator": { "userId", "name" } } } }`.
+- The `403` body: `{ "error": { "code": "forbidden", "message": "Priya Shah hasn't shared this chat with you. Ask them to share it.", "details": { "creator": { "userId", "name" }, "askFrom": "creator", "canRequestAccess": true, "request": null } } }`. `askFrom`, `canRequestAccess` and `request` are in "Requesting access", below. When the creator has left the workspace, the message says so and to ask an owner or admin ("Priya Shah started this chat and has left the workspace. Ask an owner or admin for access.").
+- A member with `view` who posts gets `403` with the same `details`, for reply access.
 
 ## Endpoints
 
@@ -36,6 +37,47 @@ A chat starts private to the person who created it. They can share it with other
 - **Share-check** lists, for each person, the places that the chat has used and they can't open: each folder (share root), with the number of items that will be hidden from them: attachments in it, steps that used it, and agents' messages whose run used it before them (an item that used two such folders counts in each). An empty `hidden` means they will see everything. It is advice for the sharer. Sharing doesn't depend on it, because hiding happens when a member reads the chat.
 - **Chat list.** `GET /v1/workspaces/:id/chats` also returns chats shared with the caller. Each chat (there, in `GET /v1/chats/:chatId` and in `PATCH`) has `access` (`"owner"`, `"reply"` or `"view"`, for the caller) and `memberCount` (not counting the creator).
 - **Attachments** must be files or folders the sender can open now (`400` otherwise; `503` `storage_unavailable` while the storage service is down). The API records the share root each one is in, for hiding.
+
+## Requesting access
+
+A member of the workspace who gets the `403` can ask for access, and a member with `view` can ask for `reply`. The request goes to the Inbox of whoever answers for the chat.
+
+**Who answers.** The chat's creator, while they are a member of the workspace. Once they have left it, its owners and admins. Nobody answers their own request: an owner or admin who asks for a chat whose creator has left needs another owner or admin. Answering, asking and withdrawing need a signed-in person: an API key gets `403`.
+
+| Method and path | Body | Who | Returns |
+|---|---|---|---|
+| `POST /v1/chats/:chatId/access-requests` | `{ access: "view" \| "reply", note? }` | A member of the workspace without that access | `201` AccessRequest. `400` when they have it already (the creator; a member with `reply`; `view` asking for `view`), or when nobody can answer. `409` `conflict` while they have a request open on this chat, with `details.request`. `429` `rate_limited` with `Retry-After` (limits below). `404` outside the workspace |
+| `POST /v1/chats/:chatId/access-requests/:requestId/approve` | `{ access?: "view" \| "reply" }` | Whoever answers | `200` AccessRequest, `status: "approved"`. Shares the chat with the requester as `PUT …/members` does, at `access`: the requested access by default, or lower. Higher than requested answers `400`. It never lowers access they have already (shared with `reply` meanwhile stays `reply`). `409` once the request isn't open |
+| `POST /v1/chats/:chatId/access-requests/:requestId/deny` | `{ note? }` | Whoever answers | `200` AccessRequest, `status: "denied"`. The requester gets an `access_denied` item in their Inbox. `409` once the request isn't open |
+| `DELETE /v1/chats/:chatId/access-requests/:requestId` | | The requester | `204` (also when withdrawn already). `409` once it was answered or expired |
+
+- Someone in the workspace who may not answer (or withdraw) gets `403`; outside the workspace, `404`. A request id that isn't on this chat answers `404`.
+- `AccessRequest`: `{ id, chatId, requester: Person, access, note, status, createdAt, expiresAt, answeredBy: { userId, name } | null, answeredAt, grantedAccess, answerNote }`. `status` is `open`, `approved`, `denied`, `withdrawn` or `expired`. `grantedAccess` is what an approval gave (`view` or `reply`), else null. `answerNote` is the note sent with a denial, else null. `answeredBy` is null once that person is deleted.
+- **One open request per person per chat.** A second one answers `409` with the open one in `details.request`; withdraw it first to ask for other access.
+- **Notes** (`note` on a request or a denial) are optional, trimmed, at most 280 characters, and may hold no control characters: none of U+0000–U+001F (newlines and tabs included), U+007F–U+009F, the line and paragraph separators U+2028 and U+2029, or the bidirectional controls U+202A–U+202E and U+2066–U+2069 (`400`). An empty note is stored as null.
+- **Requests expire after 7 days**, as invitations do. An expired request can't be answered or withdrawn (`409`), and its person may ask again.
+- **Rate limits.** A person makes at most 10 requests an hour, across every chat, and at most 3 a day for one chat, withdrawn and answered ones included. Over either, `429` `rate_limited` with `Retry-After` in seconds.
+- **Sharing settles a request.** When the creator shares the chat (`PUT …/members`) with someone at the access they asked for, or more, their open request becomes `approved`, answered by the creator, with the requested access as `grantedAccess`.
+- **People who leave.** A request goes with its requester's membership of the workspace, as chat members do. One waiting on a creator who leaves moves to the owners and admins at once: who answers is worked out each time.
+- Approving adds an ordinary member, so hidden parts work for them as for anyone the chat is shared with. An owner or admin who approves for a creator who left gets no access to the chat themselves.
+
+### What the `403` tells the requester
+
+`details` on the `403` from any chat endpoint (and on a `view` member's `403` when posting):
+
+| Field | Notes |
+|---|---|
+| `creator` | `{ userId, name }`: who started the chat |
+| `askFrom` | `creator`, or `admins` once the creator has left the workspace |
+| `canRequestAccess` | `true` when the caller can make a request now: signed in (not an API key), without an open request on this chat, and someone other than them can answer. The rate limits aren't checked here: a request over them answers `429` |
+| `request` | The caller's open request on this chat (AccessRequest), or null. Withdrawn, answered and expired ones aren't shown |
+
+### In the Inbox
+
+`GET /v1/workspaces/:id/inbox/access-requests` (`contracts/product-api.md`, "Inbox") lists two kinds of item for the caller:
+
+- `access_request`: an open request they answer for (Needs you), or one they answered (handled). For an owner or admin answering because the creator left, the chat's `title` is null: they can't read the chat.
+- `access_denied`: a request of theirs that was denied, until they mark it done.
 
 ## Hidden parts
 
@@ -65,5 +107,5 @@ These are worked out for each reader every time they read, so access changes app
 ## Later
 
 - Presence ("3 here") and live member lists need a realtime channel. The header shows the member list until then.
-- "Request access" from the `403` screen, delivered to the creator's Inbox.
+- An Inbox item telling the requester their request was approved (the chat appears in their list today).
 - Sharing with a whole team.

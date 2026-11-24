@@ -84,6 +84,8 @@ class HttpError extends Error {
 }
 
 const now = () => new Date().toISOString();
+/** The task index's and the search index's own tokens (src/tasks/services/task-storage.ts, src/search/services/search-storage.service.ts). */
+const INDEX_READERS = new Set(['otterflo-tasks-index', 'otterflo-search-index']);
 /** Names as the storage service compares them: NFC, case folded. */
 const fold = (text: string) => text.normalize('NFC').toLowerCase();
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -99,7 +101,10 @@ function checkName(name: unknown): string {
 export class MockStorage {
   readonly workspaces = new Map<string, { name: string; seq: number }>();
   readonly nodes = new Map<string, MockNode>();
-  /** Every request's access (after verification), for tests to inspect. */
+  /**
+   * Every request's access (after verification), for tests to inspect, except the API's own
+   * index readers': they read in the background, at any moment.
+   */
   readonly seenAccess: Access[] = [];
   /** The query of every `GET /v1/tree`, for tests to inspect: '' fetched the whole tree. */
   readonly treeQueries: string[] = [];
@@ -214,7 +219,7 @@ export class MockStorage {
       roots: (claims.roots ?? {}) as Record<string, Action[]>,
     };
     if (!this.workspaces.has(access.workspaceId)) throw new HttpError(404, 'not_found', 'Unknown workspace');
-    this.seenAccess.push(access);
+    if (!INDEX_READERS.has(access.author.userId)) this.seenAccess.push(access);
     return access;
   }
 
