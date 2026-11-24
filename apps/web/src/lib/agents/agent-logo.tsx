@@ -23,7 +23,8 @@ export interface AgentLogoProps {
 export function AgentLogo({ agent, size = 18, className, builtInMark = "otter" }: AgentLogoProps) {
   const radius = Math.max(4, Math.round(size * 0.28));
   const builtIn = isBuiltInAgent(agent);
-  if (builtIn && builtInMark === "otter") return <OtterMark size={size} className={cn("shrink-0", className)} />;
+  // A tile beside the other agents' tiles; the logo's glyph is for the app's own chrome.
+  if (builtIn && builtInMark === "otter") return <OtterMark variant="tile" size={size} className={cn("shrink-0", className)} />;
   const logo = builtIn ? null : agentLogo(agent?.logo);
   if (!logo) {
     return (

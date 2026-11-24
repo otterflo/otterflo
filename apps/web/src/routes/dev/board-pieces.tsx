@@ -293,6 +293,8 @@ export function PiecesBoard() {
             <OtterMark size={20} />
             <OtterMark size={36} />
             <OtterMark size={40} />
+            <OtterMark variant="tile" size={20} />
+            <OtterMark variant="tile" size={40} />
           </div>
           <Resize />
         </div>
