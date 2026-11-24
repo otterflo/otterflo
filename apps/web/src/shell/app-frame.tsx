@@ -1,10 +1,11 @@
 import { Outlet, useMatches, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
+import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { SidebarProvider } from "@otterflo/ui/components/sidebar";
 import { StatusBar, StatusBarGroup } from "@otterflo/ui/components/status-bar";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { ActiveWorkspaceContext, useActiveWorkspaceQuery, type ActiveWorkspace } from "@/lib/api/use-workspace";
-import { isBoolean, useStoredState } from "@/lib/local-storage";
+import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
 import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
 import { activeActivityId } from "./activity";
 import { ActivityBar } from "./activity-bar";
@@ -13,6 +14,7 @@ import { CommandPaletteContext, type CommandPaletteControls } from "./command-pa
 import { activities, commandSources, slots, statusItems } from "./registry";
 import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
 import { ShellSlotsContext } from "./slots";
+import { clampSidePanelWidth, SIDE_PANEL_WIDTH } from "./split-view";
 import { TitleBar } from "./title-bar";
 
 /**
@@ -80,7 +82,9 @@ export function AppFrame() {
 
 /**
  * The shell (W04): the activity bar, the open activity's side panel, its main view and the
- * status bar. ⌘B, or clicking the open activity again, hides and shows the side panel.
+ * status bar. ⌘B, or clicking the open activity again, hides and shows the side panel. Its right
+ * edge drags to resize it (one width for every activity, kept on this device); a double-click
+ * puts it back to 260px.
  */
 export function ShellLayout() {
   const matches = useMatches();
@@ -88,18 +92,31 @@ export function ShellLayout() {
   const active = activities.find((activity) => activity.id === activeId) ?? null;
   const [sidePanelOpen, setSidePanelOpen] = useStoredState("otterflo.shell.side-panel", true, isBoolean);
   const SidePanel = active?.sidePanel;
+  const [storedWidth, setStoredWidth] = useStoredState("otterflo.shell.side-panel-width", SIDE_PANEL_WIDTH.default, isNumber);
+  const sidePanelWidth = clampSidePanelWidth(storedWidth);
 
   return (
     <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1">
         <ActivityBar activities={activities} activeId={activeId} onToggleSidePanel={() => setSidePanelOpen((open) => !open)} />
         {SidePanel && sidePanelOpen ? (
-          <aside
-            aria-label={active.label}
-            className="flex w-[260px] shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground"
-          >
-            <SidePanel />
-          </aside>
+          <>
+            <aside
+              aria-label={active.label}
+              className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
+              style={{ width: sidePanelWidth }}
+            >
+              <SidePanel />
+            </aside>
+            <ResizeHandle
+              label="Resize the side panel"
+              value={sidePanelWidth}
+              min={SIDE_PANEL_WIDTH.min}
+              max={SIDE_PANEL_WIDTH.max}
+              onResize={(delta) => setStoredWidth((previous) => clampSidePanelWidth(clampSidePanelWidth(previous) + delta))}
+              onReset={() => setStoredWidth(SIDE_PANEL_WIDTH.default)}
+            />
+          </>
         ) : null}
         <main className="flex min-w-0 flex-1 flex-col">
           <Outlet />

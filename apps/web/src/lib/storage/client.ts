@@ -4,6 +4,7 @@ import type {
   CommitResult,
   ConflictBody,
   CreateNodeInput,
+  DownloadLink,
   StorageNode,
   TreeResponse,
   UpdateNodeInput,
@@ -165,6 +166,16 @@ export function createStorageClient({ tokens, fetch: fetchImpl }: StorageClientO
     /** A file's versions, newest first. */
     listVersions: async (nodeId: string): Promise<Version[]> =>
       (await json<{ versions: Version[] }>(`${node(nodeId)}/versions`)).versions,
+
+    /**
+     * A 2-minute link that downloads the file without a token (`contracts/access-token.md`,
+     * "Download links"): for a drag out of the browser. Pinned to `version`, else the latest.
+     */
+    createDownloadLink: (nodeId: string, options: { version?: number; signal?: AbortSignal } = {}) =>
+      json<DownloadLink>(`${node(nodeId)}/download-link${options.version === undefined ? "" : `?version=${options.version}`}`, {
+        method: "POST",
+        signal: options.signal,
+      }),
 
     /** Rewinds a file to an earlier version. This adds a new version with the old content. */
     restore: (nodeId: string, version: number) => commit(`${node(nodeId)}/restore`, jsonBody("POST", { version })),

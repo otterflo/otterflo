@@ -265,11 +265,11 @@ export interface paths {
          * Rename and/or move
          * @description Moving into a folder in another share root needs `write` on both roots and a move
          *     ticket from the product API in `moveTicket` (`contracts/access-token.md`, "Move
-         *     tickets"). Everything in the node moves with it, in one `move` event. Otherwise the
-         *     reply is `403`, checked in this order: `forbidden` when the token can't write one of
-         *     the roots, `cross_root_move` without a ticket, and `invalid_move_ticket` for a ticket
-         *     that is malformed, expired, badly signed or for another move. Moves within one share
-         *     root ignore `moveTicket`.
+         *     tickets"). Everything in the node moves with it, deleted files and folders included, in
+         *     one `move` event. Otherwise the reply is `403`, checked in this order: `forbidden` when
+         *     the token can't write one of the roots, `cross_root_move` without a ticket, and
+         *     `invalid_move_ticket` for a ticket that is malformed, expired, badly signed or for
+         *     another move. Moves within one share root ignore `moveTicket`.
          *     A move that puts a folder into itself or into a folder inside it, or that puts the node
          *     or anything in it more than 100 levels below its share root, is `400 invalid`.
          *     Share roots themselves are renamed through the internal API.
@@ -404,6 +404,134 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/nodes/{nodeId}/download-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeId: components["parameters"]["NodeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A short-lived link that downloads one file without a token
+         * @description For handing a file to something that can't send the access token. The web app puts the
+         *     link in a drag (`DownloadURL`), so a file dragged out of the browser lands on the
+         *     computer as a copy and stays where it is. See `contracts/access-token.md`, "Download
+         *     links".
+         *
+         *     Needs `read` on the file's share root (`403 forbidden` otherwise). A folder, a deleted
+         *     file, a file the token can't see or a `version` it doesn't have is `404 not_found`. The
+         *     link is for the file at `version`, or at its latest version now. It works for 2 minutes,
+         *     as often as asked. No body.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    version?: number;
+                };
+                header?: never;
+                path: {
+                    nodeId: components["parameters"]["NodeId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The link */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DownloadLink"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/downloads/{ticket}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a file through a download link
+         * @description Takes no access token: the ticket is the proof (`contracts/access-token.md`, "Download
+         *     links"). An `Authorization` header is ignored.
+         *
+         *     Streams the version the ticket names, as `GET /v1/nodes/{nodeId}/content` does (one
+         *     `Range: bytes=…` request is supported, `206`), with these headers:
+         *     - `Content-Type`: the version's media type
+         *     - `Content-Disposition: attachment; filename="<ASCII fallback>"; filename*=UTF-8''<the name, percent-encoded>`
+         *     - `Cache-Control: private, no-store`
+         *     - `X-Content-Type-Options: nosniff`
+         *     - `Content-Security-Policy: sandbox; default-src 'none'`
+         *     - `Referrer-Policy: no-referrer`
+         *     - `ETag: "<contentHash>"`, `X-Otterflo-Version`
+         *
+         *     The name is the file's name now.
+         *     `403 invalid_download_link` for a ticket that is malformed, badly signed or expired.
+         *     `404 not_found` when the file was deleted since the link was made.
+         *
+         *     Front ends serve this route on their own origin at `/_downloads/{ticket}` (nginx in
+         *     development; the host's rewrites in production), because Chromium may refuse a dragged
+         *     download from another origin. The storage service logs this path without the ticket.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    ticket: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The content */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": unknown;
+                    };
+                };
+                /** @description Part of the content */
+                206: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": unknown;
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -681,10 +809,11 @@ export interface paths {
          * Upload one chunk
          * @description The server checks that the body hashes to `hash` (`422 hash_mismatch` if not). `204`
          *     when the chunk was already stored and the token may know about it. Otherwise `201`,
-         *     whether it was stored before or not, so the answer tells nothing about other team
-         *     folders. Either way the chunk then counts as present for the token's person for 24
-         *     hours. While the same chunk is being deleted (an unused upload past 24 hours), the
-         *     upload waits for that, up to 5 seconds, then answers `503`.
+         *     whether it was stored before or not, and the server does the same work either way, so
+         *     neither the answer nor its timing tells anything about other team folders. Either way
+         *     the chunk then counts as present for the token's person for 24 hours, and an unused
+         *     chunk's 24 hours start again. While the same chunk is being deleted (an unused upload
+         *     past 24 hours), the upload waits for that, up to 5 seconds, then answers `503`.
          */
         put: {
             parameters: {
@@ -746,7 +875,9 @@ export interface paths {
          *     otherwise. A chunk may come up more than once, always with the same size. Chunks the
          *     token may not know about are `422 missing_chunks`, like ones not uploaded. The server
          *     reads each chunk back once to check `contentHash`; a commit that takes more than 10
-         *     minutes is `503`, and nothing is saved.
+         *     minutes is `503`, and nothing is saved. Only so many commits read chunks back at once,
+         *     per workspace and in all (by default 2 and 8 on each instance of the service): past
+         *     that the reply is `503` with `Retry-After`.
          */
         post: {
             parameters: {
@@ -808,21 +939,31 @@ export interface paths {
         };
         /**
          * Live change feed (WebSocket)
-         * @description See `contracts/change-events.md`. The token goes in `access_token`.
+         * @description See `contracts/change-events.md`. The token never goes in the URL: the client offers it
+         *     as a second WebSocket subprotocol, `bearer.<token>`, next to `otterflo.feed`, and the
+         *     server answers with `otterflo.feed` only.
          */
         get: {
             parameters: {
-                query: {
+                query?: {
                     since?: string;
-                    access_token: string;
+                    /**
+                     * @deprecated
+                     * @description The token in the URL, which proxies log. Still accepted for one more release, with a
+                     *     warning in the server's log.
+                     */
+                    access_token?: string;
                 };
-                header?: never;
+                header: {
+                    /** @description `otterflo.feed, bearer.<token>` */
+                    "Sec-WebSocket-Protocol": string;
+                };
                 path?: never;
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description Switching protocols */
+                /** @description Switching protocols, with `Sec-WebSocket-Protocol: otterflo.feed` */
                 101: {
                     headers: {
                         [name: string]: unknown;
@@ -833,6 +974,79 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/grep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search the text of files with a regular expression
+         * @description Searches the latest version of each live text file under `under` (a folder, a share root
+         *     or one file), or under every share root the token can `read` when `under` is absent, one
+         *     line at a time. The product API's MCP tool `grep_files` calls it with the person's (or a
+         *     run's) token (`contracts/search.md`).
+         *
+         *     - `under` must be a node the token can `read`: `404` when the token can't `list` its share
+         *       root, `403` when it can list but not read it. Files in other roots are never looked at.
+         *     - `pattern` is a regular expression in the Rust `regex` crate's syntax, which runs in time
+         *       linear in the text (no look-around, no backreferences). A pattern that doesn't compile,
+         *       or whose compiled form is over 1 MiB, is `400 invalid`. `ignoreCase` (default false).
+         *       `^` and `$` match at the ends of each line.
+         *     - Text files: at most 1 MiB, no NUL in the first 8 KiB, and not an image (SVG is text),
+         *       audio, video, font, PDF or archive by media type. Invalid UTF-8 is read as U+FFFD. Other files count in
+         *       `filesSkipped`.
+         *     - Files are searched in tree order (shallowest first, then by name). At most one match
+         *       per line: the first. `line` counts from 1, `column` is the character (code point) the
+         *       match starts at, from 1. `text` is the line without its line ending, cut to 400
+         *       characters around the match (`…` marks a cut).
+         *     - Limits: `maxMatches` (1 to 1,000, default 100); 5,000 files looked at; 64 MiB read; 10
+         *       seconds. Past one, the search stops and says which in `stoppedBy`, with `truncated: true`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        under?: string;
+                        pattern: string;
+                        /** @default false */
+                        ignoreCase?: boolean;
+                        /** @default 100 */
+                        maxMatches?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The matches */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GrepResult"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -1097,6 +1311,11 @@ export interface components {
                 id: string;
                 name: string;
             };
+            /**
+             * Format: uuid
+             * @description The agent run whose storage token made the change (the token's `run` claim, contracts/access-token.md); null otherwise, and on records from before runs were recorded. Taken from the token only: a `runId` in a request (the internal routes' `by` included) is ignored.
+             */
+            runId?: string | null;
         };
         Node: {
             /** Format: uuid */
@@ -1159,6 +1378,21 @@ export interface components {
             createdBy: components["schemas"]["Author"];
             restoredFrom?: number | null;
         };
+        DownloadLink: {
+            /** @description Goes in the path of `GET /v1/downloads/{ticket}` */
+            ticket: string;
+            /** @description `/v1/downloads/<ticket>`, on the storage service */
+            path: string;
+            /** @description The file's name */
+            name: string;
+            /** @description The version's media type, `application/octet-stream` when it has none */
+            mediaType: string;
+            size: number;
+            /** @description The version the link downloads */
+            version: number;
+            /** Format: date-time */
+            expiresAt: string;
+        };
         CommitResult: {
             node: components["schemas"]["Node"];
             version: components["schemas"]["Version"];
@@ -1201,6 +1435,29 @@ export interface components {
             contentHash?: string;
             inline?: string;
             chunks?: components["schemas"]["ChunkRef"][];
+        };
+        GrepResult: {
+            matches: {
+                /** Format: uuid */
+                nodeId: string;
+                /** @example /Marketing/plan.md */
+                path: string;
+                line: number;
+                column: number;
+                text: string;
+            }[];
+            /** @description Text files read and searched */
+            filesSearched: number;
+            /** @description Files left out as binary, larger than 1 MiB, or of a media type that isn't text */
+            filesSkipped: number;
+            bytesSearched: number;
+            /** @description The search stopped before the end */
+            truncated: boolean;
+            /**
+             * @description The limit that stopped it; null when every file was searched
+             * @enum {string|null}
+             */
+            stoppedBy: "matches" | "files" | "bytes" | "time" | null;
         };
     };
     responses: {

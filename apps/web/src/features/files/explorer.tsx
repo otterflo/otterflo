@@ -56,6 +56,7 @@ import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { showsAgentEdit } from "./review";
+import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
 import { checkMove, targetFolderId } from "./tree-ops";
 import { useFileActions } from "./use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "./use-teams";
@@ -70,11 +71,13 @@ export function fileLink(nodeId: string): string {
 /**
  * The Files side panel (W04): team folders and their files. Click a file to open it, a folder
  * to open or close it. Drag to move within a team folder, drop files from the computer to
- * upload, right-click for more. Keys: arrows move, Enter opens, F2 renames, ⌫ deletes.
+ * upload, drag a file out of the browser to save a copy on the computer (Chromium, ./drag-out),
+ * right-click for more. Keys: arrows move, Enter opens, F2 renames, ⌫ deletes.
  */
 export function FilesSidePanel() {
   const { workspace } = useActiveWorkspace();
   const session = useWorkspaceStorage();
+  const downloadLinks = useDownloadLinks(session?.storage);
   const state = useTreeState();
   const sync = useTreeSyncStatus();
   const files = useFilesState(workspace.id);
@@ -421,6 +424,7 @@ export function FilesSidePanel() {
                       onDragOver={(event) => onRowDragOver(event, row.node)}
                       onDrop={(event) => onRowDrop(event, row.node)}
                       onDragEnd={endDrag}
+                      downloadLinks={downloadLinks}
                     />
                     {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
                     {row.node.parentId === null && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
@@ -498,6 +502,7 @@ function ExplorerNodeRow({
   onDragOver,
   onDrop,
   onDragEnd,
+  downloadLinks,
 }: {
   node: TreeNode;
   depth: number;
@@ -515,8 +520,21 @@ function ExplorerNodeRow({
   onDragOver: (event: DragEvent) => void;
   onDrop: (event: DragEvent) => void;
   onDragEnd: () => void;
+  /** Null where a file can't be dragged out of the browser. */
+  downloadLinks: DownloadLinks | null;
 }) {
   const isRoot = node.parentId === null;
+  // A file's download link is asked for while the pointer rests on it, so a drag has one ready.
+  const draggableOut = node.kind === "file" && downloadLinks !== null;
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prepareDragOut = () => {
+    if (draggableOut) downloadLinks.prefetch(node.id, node.version);
+  };
+  const stopHover = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  };
+  useEffect(() => stopHover, []);
   const icon = isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
   ) : node.kind === "folder" ? (
@@ -540,9 +558,26 @@ function ExplorerNodeRow({
       draggable={!isRoot && !renaming}
       onToggle={onToggle}
       onClick={onActivate}
+      onPointerEnter={
+        draggableOut
+          ? () => {
+              stopHover();
+              hoverTimer.current = setTimeout(prepareDragOut, HOVER_DELAY_MS);
+            }
+          : undefined
+      }
+      onPointerLeave={draggableOut ? stopHover : undefined}
+      onPointerDown={draggableOut ? prepareDragOut : undefined}
       onDragStart={(event) => {
         event.dataTransfer.setData(NODE_DRAG_TYPE, node.id);
-        event.dataTransfer.effectAllowed = "move";
+        // Dropped inside Otterflo it moves; dropped on the computer it's copied there and stays here.
+        const link = draggableOut ? downloadLinks.ready(node.id, node.version) : null;
+        if (link) {
+          event.dataTransfer.setData(DOWNLOAD_URL_TYPE, downloadUrlValue(link, pageDownloadsBase()));
+          event.dataTransfer.effectAllowed = "copyMove";
+        } else {
+          event.dataTransfer.effectAllowed = "move";
+        }
       }}
       onDragOver={onDragOver}
       onDrop={onDrop}

@@ -23,7 +23,7 @@ The service starts without the product API: it fetches the API's signing keys on
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | no | Object storage credentials |
 | `JWKS_URL` | yes, unless `DEV_JWKS_JSON` | The product API's public keys |
 | `TOKEN_ISSUER`, `TOKEN_AUDIENCE` | no (`otterflo-api`, `otterflo-storage`) | Expected `iss` and `aud` |
-| `SERVICE_TOKEN` | yes | Shared secret for `/internal/v1/*` |
+| `SERVICE_TOKEN` | yes | Shared secret for `/internal/v1/*`. Download links are signed with a key derived from it, so changing it ends every link |
 | `CORS_ORIGINS` | no | Comma-separated origins allowed to call the API from a browser |
 | `COMMIT_READBACK_LIMIT` | no (`8`) | Commits that may read their chunks back at once on this instance; more get `503` with `Retry-After` |
 | `COMMIT_READBACK_LIMIT_PER_WORKSPACE` | no (`2`) | The same, per workspace |
@@ -62,7 +62,7 @@ The integration tests need Postgres and Redis from `make infra` (or `DATABASE_UR
 
 | Path | What |
 |---|---|
-| `src/routes/` | HTTP handlers, one file per area (tree, nodes, files, sync, internal, feed) |
+| `src/routes/` | HTTP handlers, one file per area (tree, nodes, files, downloads, sync, internal, feed) |
 | `src/ops.rs` | Changes to the tree: one transaction each, with its change event |
 | `src/db.rs` | Queries |
 | `src/ingest.rs` | Server-side chunking of uploads |
@@ -70,6 +70,7 @@ The integration tests need Postgres and Redis from `make infra` (or `DATABASE_UR
 | `src/feed.rs` | The WebSocket feed and the `LISTEN otterflo_changes` fan-out |
 | `src/relay.rs` | The Redis Stream relay (outbox table, at-least-once) and stream trimming |
 | `src/auth.rs` | Access tokens (EdDSA JWTs, JWKS cache) and the service token |
+| `src/downloads.rs` | Download links: their tickets (HS256 JWTs the service signs itself) and `Content-Disposition` |
 | `src/dev.rs` | Development-only key and token tools |
 | `migrations/` | The `storage` schema |
 

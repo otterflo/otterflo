@@ -11,7 +11,7 @@ info:
     - Errors look like `{ "error": { "code": "not_found", "message": "…" } }`.
       Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `name_taken`, `conflict`,
       `missing_chunks`, `hash_mismatch`, `too_large`, `cross_root_move`, `invalid_move_ticket`,
-      `unavailable`, `internal`.
+      `invalid_download_link`, `unavailable`, `internal`.
     - `503 unavailable` means: try again shortly. The workspace was busy (its changes run one
       at a time, and this one waited more than 5 seconds for the others), too many commits were
       reading their chunks back (then `Retry-After` says how many seconds to wait), a change ran
@@ -261,6 +261,76 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Conflict" }
+
+  /v1/nodes/{nodeId}/download-link:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+    post:
+      summary: A short-lived link that downloads one file without a token
+      description: |
+        For handing a file to something that can't send the access token. The web app puts the
+        link in a drag (`DownloadURL`), so a file dragged out of the browser lands on the
+        computer as a copy and stays where it is. See `contracts/access-token.md`, "Download
+        links".
+
+        Needs `read` on the file's share root (`403 forbidden` otherwise). A folder, a deleted
+        file, a file the token can't see or a `version` it doesn't have is `404 not_found`. The
+        link is for the file at `version`, or at its latest version now. It works for 2 minutes,
+        as often as asked. No body.
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadLink" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/downloads/{ticket}:
+    parameters:
+      - name: ticket
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Download a file through a download link
+      security: []
+      description: |
+        Takes no access token: the ticket is the proof (`contracts/access-token.md`, "Download
+        links"). An `Authorization` header is ignored.
+
+        Streams the version the ticket names, as `GET /v1/nodes/{nodeId}/content` does (one
+        `Range: bytes=…` request is supported, `206`), with these headers:
+        - `Content-Type`: the version's media type
+        - `Content-Disposition: attachment; filename="<ASCII fallback>"; filename*=UTF-8''<the name, percent-encoded>`
+        - `Cache-Control: private, no-store`
+        - `X-Content-Type-Options: nosniff`
+        - `Content-Security-Policy: sandbox; default-src 'none'`
+        - `Referrer-Policy: no-referrer`
+        - `ETag: "<contentHash>"`, `X-Otterflo-Version`
+
+        The name is the file's name now.
+        `403 invalid_download_link` for a ticket that is malformed, badly signed or expired.
+        `404 not_found` when the file was deleted since the link was made.
+
+        Front ends serve this route on their own origin at `/_downloads/{ticket}` (nginx in
+        development; the host's rewrites in production), because Chromium may refuse a dragged
+        download from another origin. The storage service logs this path without the ticket.
+      responses:
+        "200":
+          description: The content
+          content:
+            application/octet-stream: {}
+        "206":
+          description: Part of the content
+          content:
+            application/octet-stream: {}
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /v1/files:
     post:
@@ -764,6 +834,18 @@ components:
         createdAt: { type: string, format: date-time }
         createdBy: { $ref: "#/components/schemas/Author" }
         restoredFrom: { type: [integer, "null"] }
+
+    DownloadLink:
+      type: object
+      required: [ticket, path, name, mediaType, size, version, expiresAt]
+      properties:
+        ticket: { type: string, description: "Goes in the path of `GET /v1/downloads/{ticket}`" }
+        path: { type: string, description: "`/v1/downloads/<ticket>`, on the storage service" }
+        name: { type: string, description: The file's name }
+        mediaType: { type: string, description: "The version's media type, `application/octet-stream` when it has none" }
+        size: { type: integer }
+        version: { type: integer, description: The version the link downloads }
+        expiresAt: { type: string, format: date-time }
 
     CommitResult:
       type: object

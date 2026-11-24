@@ -88,3 +88,27 @@ A ticket is a JWT signed like an access token (EdDSA, the same keys and JWK Set)
 | `jti` | Unique id |
 
 The storage service makes a cross-root move only when the ticket is valid, names this node, this folder and both roots as they are now, and the access token can `write` both roots. Otherwise it answers `403`: `cross_root_move` without a ticket, `invalid_move_ticket` for a ticket that is expired, badly signed or for another move, and `forbidden` when the token can't write one of the roots. A ticket allows its one move, as often as asked, until it expires.
+
+## Download links
+
+A download link lets something that can't send an access token fetch one file: the web app puts it in a drag (`DownloadURL`), so a file dragged out of the browser is saved on the computer as a copy and stays in Otterflo. The storage service makes the links itself; the product API isn't asked.
+
+1. The client asks with its access token: `POST /v1/nodes/{nodeId}/download-link` (optionally `?version=`). The token needs `read` on the file's share root. The answer is `{ ticket, path, name, mediaType, size, version, expiresAt }` (`contracts/storage-api.yaml`).
+2. Anyone with the ticket gets the file at `GET /v1/downloads/{ticket}`, without a token, as an attachment. Front ends serve that route on their own origin at `/_downloads/{ticket}`.
+
+A ticket is a JWT signed with HMAC-SHA256 (`alg: HS256`). The key is BLAKE3 `derive_key("otterflo-storage 2026-11-24 download links", SERVICE_TOKEN)`, so only the storage service can make or check one, and changing `SERVICE_TOKEN` ends every link.
+
+| Claim | Meaning |
+|---|---|
+| `iss` | `otterflo-storage` |
+| `aud` | `otterflo-storage:download`. Neither an access token nor a move ticket works as one, nor one as them |
+| `sub` | The person whose token asked for it |
+| `ws` | The workspace |
+| `node` | The file |
+| `ver` | The version it downloads: the one asked for, else the latest when the link was made |
+| `iat`, `exp` | Links live 2 minutes. Leeway 5 seconds |
+| `jti` | Unique id |
+
+- **It grants less than the token that asked for it**: one version of one file, to read, for 2 minutes. Access isn't checked again when it's used, as an access token isn't for its 10 minutes.
+- **It stops working when the file is deleted** (`404`), and when it expires (`403 invalid_download_link`, as for a malformed or badly signed ticket).
+- **It ends up in URLs**: the browser's download list and proxies' logs. The storage service logs the path as `/v1/downloads/…`, without the ticket, and a ticket is useless after 2 minutes.

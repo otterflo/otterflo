@@ -4,15 +4,18 @@ import * as React from "react"
 import { cn } from "cn"
 
 /*
- * Resize handle (W04, between the chat and the file): a 1px hairline between two panels. On
- * hover, keyboard focus or while dragging, a 7×32 grip with a darker border shows in the middle.
- * Drag it, or focus it and use the arrow keys (16px a step, Shift for 64px).
+ * Resize handle (W04, between the chat and the file, and at the side panel's edge): a 1px
+ * hairline between two panels, grabbed anywhere in the 13px around it. On hover, keyboard focus
+ * or while dragging, the line turns one shade darker and a 7×32 grip shows in the middle. Drag
+ * it, or focus it and use the arrow keys (16px a step, Shift for 64px). A double-click calls
+ * `onReset`, which puts the panel back to its default width.
  */
 function ResizeHandle({
   className,
   onResize,
   onResizeStart,
   onResizeEnd,
+  onReset,
   value,
   min,
   max,
@@ -23,6 +26,8 @@ function ResizeHandle({
   onResize: (deltaX: number) => void
   onResizeStart?: () => void
   onResizeEnd?: () => void
+  /** Double-click: back to the default size. */
+  onReset?: () => void
   /** The current size of the panel it resizes, for assistive technology. */
   value?: number
   min?: number
@@ -70,6 +75,14 @@ function ResizeHandle({
         setDragging(false)
         onResizeEnd?.()
       }}
+      onDoubleClick={
+        onReset
+          ? (event) => {
+              event.preventDefault()
+              onReset()
+            }
+          : undefined
+      }
       onKeyDown={(event) => {
         const step = event.shiftKey ? 64 : 16
         if (event.key === "ArrowLeft") onResize(-step)
@@ -79,9 +92,9 @@ function ResizeHandle({
         onResizeEnd?.()
       }}
       className={cn(
-        "group/resize-handle relative z-10 w-px shrink-0 cursor-col-resize bg-border outline-none select-none",
-        // A wider, invisible hit area.
-        "before:absolute before:inset-y-0 before:-right-1 before:-left-1 before:content-['']",
+        "group/resize-handle relative z-10 w-px shrink-0 cursor-col-resize bg-border outline-none transition-colors select-none hover:bg-border-focus focus-visible:bg-border-focus data-dragging:bg-border-focus",
+        // A wider, invisible hit area: 6px on each side of the line.
+        "before:absolute before:inset-y-0 before:-right-1.5 before:-left-1.5 before:content-['']",
         className
       )}
       {...props}

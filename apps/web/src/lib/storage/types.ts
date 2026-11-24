@@ -11,6 +11,7 @@ export type TreeResponse = Schemas["TreeResponse"];
 export type Version = Schemas["Version"];
 export type CommitResult = Schemas["CommitResult"];
 export type ConflictBody = Schemas["Conflict"];
+export type DownloadLink = Schemas["DownloadLink"];
 
 export interface CreateNodeInput {
   parentId: string;

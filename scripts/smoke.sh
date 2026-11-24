@@ -91,6 +91,22 @@ STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: B
 [ "$STATUS" = 200 ] || fail "rewind"; st GET "/v1/nodes/$FILE/content"
 cmp -s "$work/body" "$work/plan.md" || fail "rewound content matches version 1"; ok "Rewind to version 1"
 
+# A download link (contracts/access-token.md, "Download links"), fetched without a token from the
+# storage host and from the app's own origin, as a file dragged out of the browser is.
+st POST "/v1/nodes/$FILE/download-link"
+[ "$STATUS" = 200 ] || fail "download link"; TICKET=$(get 'd["ticket"]'); LINK=$(get 'd["path"]')
+[ "$LINK" = "/v1/downloads/$TICKET" ] || fail "download link path is $LINK"
+for from in storage app; do
+  if [ "$from" = storage ]; then url="$ST$LINK"; else url="$WEB/_downloads/$TICKET"; fi
+  STATUS=$(curl -sS -o "$work/body" -D "$work/headers" -w '%{http_code}' "$url")
+  [ "$STATUS" = 200 ] && cmp -s "$work/body" "$work/plan.md" || fail "download plan.md from the $from host"
+  grep -qiF "content-disposition: attachment; filename=\"plan.md\"; filename*=UTF-8''plan.md" "$work/headers" || fail "Content-Disposition from the $from host"
+done
+ok "download link: plan.md from storage and from the app's /_downloads/, as an attachment"
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$WEB/_downloads/${TICKET%?????}AAAAA")
+[ "$STATUS" = 403 ] && [ "$(get 'd["error"]["code"]')" = invalid_download_link ] || fail "a garbled download link"
+ok "a garbled download link is refused (403 invalid_download_link)"
+
 st GET "/v1/tree?since=$CURSOR"
 [ "$(get 'd["full"]')" = False ] || fail "incremental tree"; ok "tree since cursor returns only changes ($(get 'len(d["nodes"])') nodes)"
 

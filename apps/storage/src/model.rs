@@ -104,6 +104,21 @@ pub struct CommitResult {
     pub version: Version,
 }
 
+/// `POST /v1/nodes/{nodeId}/download-link` (`contracts/access-token.md`, "Download links").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadLink {
+    pub ticket: String,
+    /// `/v1/downloads/<ticket>`, on the storage service.
+    pub path: String,
+    pub name: String,
+    pub media_type: String,
+    pub size: i64,
+    pub version: i32,
+    #[serde(with = "timestamp")]
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TreeResponse {
     pub cursor: String,

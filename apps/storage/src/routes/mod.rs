@@ -1,5 +1,6 @@
 //! HTTP routes (contracts/storage-api.yaml).
 
+mod downloads;
 mod feed;
 mod files;
 mod grep;
@@ -64,6 +65,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/nodes/{node_id}/versions", get(files::versions))
         .route("/v1/nodes/{node_id}/restore", post(files::restore))
         .route("/v1/nodes/{node_id}/manifest", get(files::manifest))
+        .route("/v1/nodes/{node_id}/download-link", post(downloads::create))
+        .route("/v1/downloads/{ticket}", get(downloads::download))
         .route("/v1/files", post(files::create))
         .route("/v1/uploads", post(sync::uploads).layer(chunk_lists))
         .route("/v1/chunks/{hash}", get(sync::get_chunk).put(sync::put_chunk))
@@ -84,15 +87,26 @@ pub fn router(state: AppState) -> Router {
         .method_not_allowed_fallback(method_not_allowed)
         .layer(
             TraceLayer::new_for_http()
-                // The path only: the feed's query string holds the access token.
+                // The path only: the feed's query string holds the access token. A download
+                // link's ticket is left out of it too.
                 .make_span_with(|request: &Request<Body>| {
-                    tracing::info_span!("request", method = %request.method(), path = %request.uri().path())
+                    tracing::info_span!("request", method = %request.method(), path = %logged_path(request.uri().path()))
                 })
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
         // Added after the trace layer, so the healthcheck every few seconds isn't logged.
         .route("/health", get(health))
         .with_state(state)
+}
+
+/// The path a request is logged with: a download link's (`/v1/downloads/<ticket>`, in any
+/// letter case) without its ticket, which lets anyone fetch the file until it expires.
+fn logged_path(path: &str) -> &str {
+    let prefix = crate::downloads::PATH_PREFIX;
+    match path.get(..prefix.len()) {
+        Some(start) if start.eq_ignore_ascii_case(prefix) => "/v1/downloads/…",
+        _ => path,
+    }
 }
 
 async fn health() -> Json<Value> {
@@ -157,6 +171,19 @@ pub(crate) fn pick_media_type(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logged_paths() {
+        assert_eq!(
+            logged_path("/v1/downloads/eyJhbGciOiJIUzI1NiJ9.e30.c2ln"),
+            "/v1/downloads/…"
+        );
+        assert_eq!(logged_path("/V1/Downloads/eyJ.e30.c2ln"), "/v1/downloads/…");
+        assert_eq!(logged_path("/v1/downloads/"), "/v1/downloads/…");
+        assert_eq!(logged_path("/v1/downloads"), "/v1/downloads");
+        assert_eq!(logged_path("/v1/tree"), "/v1/tree");
+        assert_eq!(logged_path("/"), "/");
+    }
 
     #[test]
     fn media_types() {

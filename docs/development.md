@@ -23,6 +23,8 @@ Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379,
 
 nginx answers `404` for `/internal` on `api.otterflo.localhost`, in any letter case, as the production proxy must. Those routes are for services inside the network: the runner reaches the API at `http://api:4302` without nginx. `make smoke` checks both.
 
+nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/downloads/`, and logs neither path. Those are download links (`contracts/access-token.md`, "Download links"): the web app puts one in a file dragged out of the browser, and Chromium may refuse a dragged download from another origin. Whatever serves a front end must route `/_downloads/` to storage's `/v1/downloads/` the same way, production hosting included.
+
 ## Two ways to run
 
 **Everything in Docker** (the default): `make up`, then open http://app.otterflo.localhost:4300.
@@ -200,6 +202,9 @@ Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.e
 | `VITE_API_URL` | `http://api.otterflo.localhost:4300` | `http://localhost:4302` |
 | `VITE_STORAGE_URL` | `http://storage.otterflo.localhost:4300` | `http://localhost:4303` |
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
+| `VITE_DOWNLOADS_URL` | unset | unset |
+
+`VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
 
 The values above are for local development only. Production secrets never go in the repository.
 

@@ -9,6 +9,7 @@ pub mod chunks;
 pub mod config;
 pub mod db;
 pub mod dev;
+pub mod downloads;
 pub mod error;
 pub mod feed;
 pub mod gates;
@@ -58,6 +59,8 @@ pub struct AppState {
     pub objects: objects::Objects,
     pub tokens: Arc<auth::TokenVerifier>,
     pub service_token: Arc<str>,
+    /// Signs and checks download links, with a key derived from the service token.
+    pub downloads: Arc<downloads::DownloadLinks>,
     pub hub: Arc<feed::Hub>,
     /// Whether changes are queued for the Redis Stream (`REDIS_URL` is set).
     pub relay: bool,
@@ -82,11 +85,13 @@ impl AppState {
         service_token: impl Into<Arc<str>>,
         relay: bool,
     ) -> Self {
+        let service_token = service_token.into();
         Self {
             db,
             objects,
             tokens: Arc::new(tokens),
-            service_token: service_token.into(),
+            downloads: Arc::new(downloads::DownloadLinks::new(&service_token)),
+            service_token,
             hub: Arc::new(feed::Hub::default()),
             relay,
             feed_ping: feed::PING_INTERVAL,

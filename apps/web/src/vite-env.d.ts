@@ -5,6 +5,8 @@ interface ImportMetaEnv {
   readonly VITE_API_URL?: string;
   /** Storage service base URL, used when a storage token arrives without one. */
   readonly VITE_STORAGE_URL?: string;
+  /** Where storage's `/v1/downloads/` is served on the front end's origin. Default: `/_downloads` on the page's origin. */
+  readonly VITE_DOWNLOADS_URL?: string;
 }
 
 interface ImportMeta {

@@ -17,11 +17,13 @@ use futures::StreamExt;
 use otterflo_chunk::{Manifest, ManifestChunk};
 use serde::Deserialize;
 use serde_json::json;
+use sqlx::Postgres;
+use sqlx::pool::PoolConnection;
 use uuid::Uuid;
 
 use super::{ApiJson, ApiPath, ApiQuery, pick_media_type};
 use crate::auth::{Access, Action};
-use crate::db::{self, VersionRow};
+use crate::db::{self, NodeRow, VersionRow};
 use crate::error::{ApiError, ApiResult};
 use crate::model::CommitResult;
 use crate::ops::{self, Caller, NewChild, SaveVersion};
@@ -39,7 +41,7 @@ pub struct VersionQuery {
 }
 
 impl VersionQuery {
-    fn checked(&self) -> ApiResult<Option<i32>> {
+    pub(super) fn checked(&self) -> ApiResult<Option<i32>> {
         match self.version {
             Some(v) if v < 1 => Err(ApiError::invalid("Versions count from 1")),
             other => Ok(other),
@@ -55,6 +57,15 @@ async fn file_version(
     version: Option<i32>,
 ) -> ApiResult<VersionRow> {
     let node = ops::file_for(conn, &Caller::token(access), node_id, Action::Read).await?;
+    node_version(conn, &node, version).await
+}
+
+/// A file node's version: the latest, or the one asked for.
+pub(super) async fn node_version(
+    conn: &mut sqlx::PgConnection,
+    node: &NodeRow,
+    version: Option<i32>,
+) -> ApiResult<VersionRow> {
     let number = version.or(node.version).unwrap_or(1);
     db::version(conn, node.id, number)
         .await?
@@ -72,12 +83,26 @@ pub async fn read(
     let asked = query.checked()?;
     let mut conn = state.db.acquire().await?;
     let row = file_version(&mut conn, &access, node_id, asked).await?;
-    let etag = format!("\"{}\"", db::hex(&row.content_hash));
     let cache = if asked.is_some() {
         IMMUTABLE
     } else {
         REVALIDATE
     };
+    send_version(&state, conn, access.workspace_id, row, &headers, cache).await
+}
+
+/// Answers a `GET` for a version's bytes, with its `ETag`, `X-Otterflo-Version` and `cache` as
+/// `Cache-Control`: `304` when `If-None-Match` matches, one `Range` (`206`, or `416`), else the
+/// whole content. `conn` is released before the chunks stream.
+pub(super) async fn send_version(
+    state: &AppState,
+    mut conn: PoolConnection<Postgres>,
+    workspace_id: Uuid,
+    row: VersionRow,
+    headers: &HeaderMap,
+    cache: &str,
+) -> ApiResult<Response> {
+    let etag = format!("\"{}\"", db::hex(&row.content_hash));
     let common = [
         (ETAG, etag.clone()),
         (CACHE_CONTROL, cache.to_string()),
@@ -116,7 +141,7 @@ pub async fn read(
         None => {
             let chunks = db::version_chunks(&mut conn, row.id).await?;
             drop(conn);
-            stream_chunks(&state, access.workspace_id, chunks, range.clone())
+            stream_chunks(state, workspace_id, chunks, range.clone())
         }
     };
     let mut response = Response::new(body);
