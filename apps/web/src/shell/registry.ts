@@ -13,8 +13,13 @@ import { chatCommands } from "@/features/chats/commands";
 import { filesActivity } from "@/features/files/activity";
 import { fileCommands } from "@/features/files/commands";
 import { inboxActivity } from "@/features/inbox/activity";
-import { connectionsActivity, monitorsActivity, searchActivity } from "@/features/placeholders/activities";
+import { monitorsActivity } from "@/features/placeholders/activities";
+import { searchActivity } from "@/features/search/activity";
+import { searchCommands } from "@/features/search/commands";
+import { SearchHotkey } from "@/features/search/hotkey";
 import { settingsActivity } from "@/features/settings/activity";
+import { sourcesActivity } from "@/features/sources/activity";
+import { sourceCommands } from "@/features/sources/commands";
 import { tasksActivity } from "@/features/tasks/activity";
 import { taskCommands } from "@/features/tasks/commands";
 import { TasksOverlay } from "@/features/tasks/overlay";
@@ -31,16 +36,16 @@ export const activities: readonly ActivityDefinition[] = [
   searchActivity,
   inboxActivity,
   monitorsActivity,
-  connectionsActivity,
+  sourcesActivity,
   settingsActivity,
 ];
 
 export const slots: ShellSlots = {
   chatPanel: ChatPanel,
-  overlays: [TasksOverlay],
+  overlays: [TasksOverlay, SearchHotkey],
 };
 
-export const commandSources: readonly CommandSource[] = [fileCommands, chatCommands, taskCommands, navigationCommands(activities), accountCommands];
+export const commandSources: readonly CommandSource[] = [fileCommands, chatCommands, taskCommands, searchCommands, sourceCommands, navigationCommands(activities), accountCommands];
 
 export const statusItems = {
   start: [SyncStatus, RunnerStatus],

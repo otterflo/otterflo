@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { instructionsFor, messagesFor } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
-const file = (kind: 'chat' | 'task') =>
+const file = (kind: 'chat' | 'task', posts?: boolean) =>
   parseRunFile({
     version: 1,
-    run: { id: 'run-1', kind, taskId: kind === 'task' ? 'MKT-12' : null, agent: { name: 'Scout' } },
+    run: { id: 'run-1', kind, taskId: kind === 'task' ? 'MKT-12' : null, agent: { name: 'Scout' }, ...(posts === undefined ? {} : { posts }) },
     history: [
       { role: 'user', content: 'Look at the plan.', name: 'Priya Shah' },
       { role: 'assistant', content: 'Done.', name: 'Scout' },
@@ -20,12 +20,32 @@ const file = (kind: 'chat' | 'task') =>
 describe('the prompt', () => {
   it('says who the agent works for, where, and what kind of run it is', () => {
     const now = new Date('2026-11-23T12:00:00Z');
-    const chat = instructionsFor(file('chat'), now);
+    const chat = instructionsFor(file('chat'), { now });
     expect(chat.startsWith('You are Scout, the built-in agent of the Otterflo workspace "Acme". You work for Priya Shah.')).toBe(true);
     expect(chat).toContain('Answer in the chat.');
     expect(chat).toContain("Some actions wait for Priya Shah's approval.");
     expect(chat.endsWith('Today is 2026-11-23.')).toBe(true);
-    expect(instructionsFor(file('task'), now)).toContain('You are working on a task (MKT-12). Do the work, then say briefly what you did.');
+    expect(instructionsFor(file('task'), { now })).toContain('You are working on a task (MKT-12). Do the work, then say briefly what you did.');
+    // Without posts, nothing about posting.
+    expect(chat).not.toContain('post_message');
+    expect(file('chat').run.posts).toBe(false);
+  });
+
+  it('tells a run with posts that people see only what it posts', () => {
+    const now = new Date('2026-11-23T12:00:00Z');
+    const posting = file('chat', true);
+    expect(posting.run.posts).toBe(true);
+    const chat = instructionsFor(posting, { now, canPost: true });
+    expect(chat).toContain('People see only what you post with post_message in the chat.');
+    expect(chat).toContain('Your other text is your working notes: people see it only when they open your steps');
+    expect(chat).toContain('If you post nothing, your final answer is posted for you.');
+    expect(chat).not.toContain('Answer in the chat.');
+    const task = instructionsFor(file('task', true), { now, canPost: true });
+    expect(task).toContain('You are working on a task (MKT-12). Do the work. People see only what you post with post_message: each post becomes a comment on the task.');
+    // post_message turned off for this run: its final answer is what people see.
+    const off = instructionsFor(posting, { now, canPost: false });
+    expect(off).not.toContain('post_message');
+    expect(off).toContain('People see only your final answer: the text you write after your last step.');
   });
 
   it("puts the chat so far before the person's message, naming other people", () => {

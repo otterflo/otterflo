@@ -40,9 +40,17 @@ export interface ChatMembers {
   members: ChatMember[];
 }
 
-/** `POST /v1/chats/:chatId/share-check`: the folders each person can't open, with how much in each. */
+/**
+ * `POST /v1/chats/:chatId/share-check`: the folders each person can't open, and the data sources
+ * they'd see less of, with how much in each.
+ */
 export interface ShareCheck {
-  people: Array<{ userId: string; hidden: Array<{ rootId: string; name: string; items: number }> }>;
+  people: Array<{
+    userId: string;
+    hidden: Array<{ rootId: string; name: string; items: number }>;
+    /** Servers before data sources leave it out. */
+    dataSources?: Array<{ sourceId: string; name: string; items: number }>;
+  }>;
 }
 
 export interface ListRunsQuery {
@@ -195,6 +203,15 @@ export function applyRenamedChat(queryClient: QueryClient, workspaceId: string, 
 export function chatTitleInput(title: string): string | null {
   const trimmed = title.replace(/\s+/g, " ").trim();
   return trimmed ? trimmed.slice(0, 200) : null;
+}
+
+/**
+ * What renaming a chat sends (W33): the new title, or null to clear it (back to "New chat"); or
+ * nothing at all when the typed title is the one it has.
+ */
+export function renameChange(current: string | null | undefined, typed: string): { title: string | null } | null {
+  const title = chatTitleInput(typed);
+  return title === (current ?? null) ? null : { title };
 }
 
 export const membersQuery = (workspaceId: string) =>

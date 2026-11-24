@@ -43,6 +43,13 @@ export class AgentSettings {
   @Column({ type: 'jsonb', nullable: true })
   runBudgetCaps: RunBudgetCapsSetting | null;
 
+  /**
+   * Agents talk in posts: runs created while it is on talk to people with post_message, and their
+   * events are their session (contracts/agent-runs.md, "Posts and the session"). Off by default.
+   */
+  @Column({ type: 'boolean', default: false })
+  agentPosts: boolean;
+
   /** Agents turned off for this workspace, by id. Agents added to the registry later start on. */
   @Column({ type: 'jsonb', default: () => "'[]'" })
   disabledAgents: string[];

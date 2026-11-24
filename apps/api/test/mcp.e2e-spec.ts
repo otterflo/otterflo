@@ -63,6 +63,10 @@ describe('MCP server (e2e)', () => {
       'list_sources',
       'describe_source',
       'query_source',
+      // contracts/automations.md.
+      'list_automations',
+      'create_automation',
+      'update_automation',
     ]);
   });
 

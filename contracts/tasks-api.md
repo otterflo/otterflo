@@ -67,6 +67,7 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 - Change events apply in any order: each row keeps the last event it took (`seq`), and an older one that comes late is ignored. A file is indexed as storage has it when its event is applied. A failed event is retried, and skipped after 8 failures of its own, counted in Redis per event (`otterflo:tasks-index:failures:<entry id>`, kept a day, deleted once the event is applied or skipped). Failures while storage or Postgres is down don't count, however often the event is delivered meanwhile. If the stream or its consumer group disappears, the API makes the group again.
 - A reindex goes on past a file it can't read: that file keeps its row, and the others are rebuilt.
 - `running` and `lastRun` come from the runs table in the list's own query, so the board needs one request and one query, however many tasks it shows.
+- **Task changes for automations.** When the index stores a task file it had no row for, or a newer version whose status differs, it tells the automations' task triggers (`task.created`, `task.status_changed`: `contracts/automations.md`, "Event"), in the background, so the index never waits for them. Whichever write stores a version first reports it: the API's own write or the change event. A reindex reports nothing.
 
 ## Inbox
 

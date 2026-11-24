@@ -14,6 +14,7 @@ import {
   EyeIcon,
   Globe02Icon,
   HugeiconsIcon,
+  Message01Icon,
   PencilEdit02Icon,
   Time02Icon,
   Wrench01Icon,
@@ -46,6 +47,7 @@ import {
   type ToolRuleOverride,
   type ToolRuleValue,
 } from "./api";
+import { PostsSetting } from "@/features/chats/session/posts-setting";
 import { canManageWorkspace } from "./permissions";
 import { Segmented } from "./segmented";
 import { LoadError, PersonAvatar, SettingsCard, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
@@ -60,6 +62,7 @@ const GROUP_ICONS: Record<string, IconSvgElement> = {
   shell: ComputerTerminal01Icon,
   code: CodeIcon,
   web: Globe02Icon,
+  post: Message01Icon,
 };
 
 const MODE_LABEL: Record<RunMode, string> = {
@@ -115,6 +118,8 @@ export function AgentRulesPage() {
           </SettingsCard>
         )}
       </SettingsSection>
+
+      <PostsSetting workspaceId={workspace.id} manage={manage} />
 
       <SettingsSection title="Tools" count={rules.data ? toolGroups(rules.data.tools, rules.data.workspace).length : undefined}>
         {rules.isPending ? (

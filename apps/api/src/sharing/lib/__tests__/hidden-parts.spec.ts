@@ -84,21 +84,21 @@ describe('a chat run’s events as a reader sees them', () => {
     // A later step in a folder the reader opens still shows...
     expect(shown(event('step.started', { stepId: 's3', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read brief.md', roots: [DESIGN] }))).toMatchObject({ title: 'Read brief.md' });
     // ...but the agent's words after the hidden step don't, nor its approval cards.
-    expect(shown(event('message.delta', { text: 'Revenue was ' }))).toEqual({ hidden: true, sources: ['Finance'] });
-    expect(shown(event('message.completed', { messageId: 'm2', text: 'Revenue was up.' }))).toEqual({ messageId: 'm2', hidden: true, sources: ['Finance'] });
+    expect(shown(event('message.delta', { text: 'Revenue was ' }))).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(shown(event('message.completed', { messageId: 'm2', text: 'Revenue was up.' }))).toEqual({ messageId: 'm2', hidden: true, sources: ['Finance'], dataSources: [] });
     const card = shown(
       event('approval.requested', {
         approval: { id: 'a1', runId: 'r1', tool: 'write_file', title: 'Save summary.md', details: 'Otterflo wants to save /General/summary.md.', input: { path: '/General/summary.md', content: 'Revenue was up.' }, status: 'pending', requestedFor: { userId: 'u1', name: 'Priya Shah' } },
         roots: [GENERAL],
       }),
     );
-    expect(card).toEqual({ approval: { id: 'a1', runId: 'r1', status: 'pending', requestedFor: { userId: 'u1', name: 'Priya Shah' }, hidden: true, sources: ['Finance'] } });
+    expect(card).toEqual({ approval: { id: 'a1', runId: 'r1', status: 'pending', requestedFor: { userId: 'u1', name: 'Priya Shah' }, hidden: true, sources: ['Finance'], dataSources: [] } });
     // A person's answer is never hidden.
     const resolved = { approvalId: 'a1', status: 'denied', decision: 'deny', by: { userId: 'u1', name: 'Priya Shah' }, message: 'Not that file.' };
     expect(shown(event('approval.resolved', resolved))).toEqual(resolved);
     expect(
       shown(event('run.finished', { status: 'finished', summary: 'Revenue was up 12%.', usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md', '/Finance/q4.md'], conflicts: [] })),
-    ).toEqual({ status: 'finished', summary: null, usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md'], conflicts: [], hidden: true, sources: ['Finance'] });
+    ).toEqual({ status: 'finished', summary: null, usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md'], conflicts: [], hidden: true, sources: ['Finance'], dataSources: [] });
     expect(view.usedRoots()).toEqual([GENERAL, FINANCE, DESIGN]);
   });
 
@@ -117,13 +117,13 @@ describe('a chat run’s events as a reader sees them', () => {
       hidden: true,
       source: 'Finance',
     });
-    expect(view.view(event('message.delta', { text: 'x' })).data).toEqual({ hidden: true, sources: ['Finance'] });
+    expect(view.view(event('message.delta', { text: 'x' })).data).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
   });
 
   it('applies a change of access at once, to every part after it', () => {
     const view = new RunEventsView(member, []);
     view.view(event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] }));
-    expect(view.view(event('message.delta', { text: 'a' })).data).toEqual({ hidden: true, sources: ['Finance'] });
+    expect(view.view(event('message.delta', { text: 'a' })).data).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
     view.setReader(readerFor(teams, { all: false, roots: new Set([GENERAL, FINANCE]) }));
     expect(view.view(event('message.delta', { text: 'b' })).data).toEqual({ text: 'b' });
     expect(view.view(event('step.finished', { stepId: 's1', status: 'ok', summary: 'Version 7' })).data).toEqual({ stepId: 's1', status: 'ok', summary: 'Version 7' });

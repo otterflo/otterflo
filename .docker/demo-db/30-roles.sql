@@ -4,7 +4,7 @@
 --   reads nothing itself; the runner switches to an audience's role and reads its masked views.
 -- demo_readonly: a plain read-only role on the tables, for a source that uses the column check
 --   alone (enforcement "checker").
--- demo_writer: a role that can change a table, so the connection test has something to refuse.
+-- demo_writer: a role that can change a table, so the connection test has a login to warn about.
 
 ALTER ROLE otterflo_reader PASSWORD 'local-only-demo-reader';
 

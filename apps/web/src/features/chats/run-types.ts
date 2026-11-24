@@ -103,27 +103,40 @@ export interface Approval {
   hidden?: boolean;
   /** The folders a hidden card's run used, by name. */
   sources?: string[];
+  /** The data sources a hidden card's run queried as an audience more open than the reader's, by name. */
+  dataSources?: string[];
 }
 
 export type StepStatus = "ok" | "error" | "denied";
 
 /**
  * The server-sent events of a run, with their `seq`. In a shared chat, parts that came from a
- * folder the reader can't open arrive redacted (contracts/chat-sharing.md, "Hidden parts"):
- * `hidden` lists the folders, in place of the text, title or summary.
+ * folder the reader can't open, or from a data source queried as an audience more open than
+ * theirs, arrive redacted (contracts/chat-sharing.md, "Hidden parts"): `hidden` lists the folders
+ * and `hiddenDataSources` the data sources, in place of the text, title or summary. A part hidden
+ * by data sources alone has `hidden: []`.
  */
 export type RunEvent =
   | { type: "run.started"; seq: number; run: Run | null }
-  | { type: "message.delta"; seq: number; text: string; hidden?: string[] }
-  | { type: "message.completed"; seq: number; messageId: string | null; text: string; hidden?: string[] }
+  | { type: "message.delta"; seq: number; text: string; hidden?: string[]; hiddenDataSources?: string[] }
+  | {
+      type: "message.completed";
+      seq: number;
+      messageId: string | null;
+      text: string;
+      hidden?: string[];
+      hiddenDataSources?: string[];
+    }
   | {
       type: "step.started";
       seq: number;
       stepId: string;
       tool: { name: string; server: string };
       title: string;
-      /** The folder the step used, when it is hidden from this reader. */
+      /** The folder or data source the step used, by name, when it is hidden from this reader. */
       hidden?: string;
+      /** What `hidden` names: a folder (`source`) or a data source (`dataSource`). */
+      hiddenKind?: HiddenKind;
     }
   | { type: "step.finished"; seq: number; stepId: string; status: StepStatus; summary: string }
   | { type: "approval.requested"; seq: number; approval: Approval }
@@ -147,6 +160,7 @@ export type RunEvent =
       conflicts: string[];
       /** In a shared chat: the run used these folders, which the reader can't open; `summary` is null. */
       hidden?: string[];
+      hiddenDataSources?: string[];
     }
   | {
       type: "run.failed";
@@ -158,8 +172,12 @@ export type RunEvent =
       changedFiles: string[];
       conflicts: string[];
       hidden?: string[];
+      hiddenDataSources?: string[];
     }
   | { type: "run.stopped"; seq: number; by: PersonRef | null };
+
+/** Why a part of a shared chat is hidden: a folder the reader can't open, or a data source. */
+export type HiddenKind = "folder" | "dataSource";
 
 export type RunEventType = RunEvent["type"];
 
@@ -171,8 +189,14 @@ type Data = Record<string, unknown>;
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-/** The folders a hidden part came from. */
+/** The folders (or data sources) a hidden part came from. */
 const sources = (value: unknown): string[] => strings(value).filter((name) => name.trim() !== "");
+
+/** A hidden part's places: its folders (`sources`) and data sources (`dataSources`). */
+function hiddenParts(data: Data): { hidden: string[]; hiddenDataSources?: string[] } {
+  const dataSources = sources(data.dataSources);
+  return { hidden: sources(data.sources), ...(dataSources.length ? { hiddenDataSources: dataSources } : {}) };
+}
 
 function person(value: unknown): PersonRef | null {
   if (!value || typeof value !== "object") return null;
@@ -217,7 +241,7 @@ export function parseApproval(value: unknown): Approval | null {
     details: hidden ? "" : (str(data.details) ?? ""),
     input,
     ...(truncated ? { inputTruncated: true } : {}),
-    ...(hidden ? { hidden: true, sources: sources(data.sources) } : {}),
+    ...(hidden ? { hidden: true, sources: sources(data.sources), ...(sources(data.dataSources).length ? { dataSources: sources(data.dataSources) } : {}) } : {}),
     requestedFor: person(data.requestedFor) ?? { userId: "", name: "" },
     createdAt: str(data.createdAt) ?? "",
     status: (["pending", "allowed", "denied", "canceled", "expired"].includes(status ?? "") ? status : "pending") as ApprovalStatus,
@@ -248,20 +272,23 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
     case "run.started":
       return { type, seq, run: data.run && typeof data.run === "object" ? (data.run as Run) : null };
     case "message.delta": {
-      if (data.hidden === true) return { type, seq, text: "", hidden: sources(data.sources) };
+      if (data.hidden === true) return { type, seq, text: "", ...hiddenParts(data) };
       const text = str(data.text);
       return text === null ? null : { type, seq, text };
     }
     case "message.completed": {
-      if (data.hidden === true) return { type, seq, messageId: str(data.messageId), text: "", hidden: sources(data.sources) };
+      if (data.hidden === true) return { type, seq, messageId: str(data.messageId), text: "", ...hiddenParts(data) };
       const text = str(data.text);
       return text === null ? null : { type, seq, messageId: str(data.messageId), text };
     }
     case "step.started": {
       const stepId = str(data.stepId);
       if (stepId && data.hidden === true) {
-        const source = str(data.source) ?? "";
-        return { type, seq, stepId, tool: { name: "", server: "" }, title: "", hidden: source };
+        // A folder hides it (`source`), or else a data source (`dataSource`); an unnamed one is a folder.
+        const folder = str(data.source);
+        const dataSource = str(data.dataSource);
+        const hiddenKind: HiddenKind = !folder && dataSource ? "dataSource" : "folder";
+        return { type, seq, stepId, tool: { name: "", server: "" }, title: "", hidden: (hiddenKind === "folder" ? folder : dataSource) ?? "", hiddenKind };
       }
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as Data) : {};
       const name = str(tool.name);
@@ -312,7 +339,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
         usage: usage(data.usage),
         changedFiles: strings(data.changedFiles),
         conflicts: strings(data.conflicts),
-        ...(data.hidden === true ? { hidden: sources(data.sources) } : {}),
+        ...(data.hidden === true ? hiddenParts(data) : {}),
       };
     case "run.failed":
       return {
@@ -324,7 +351,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
         usage: usage(data.usage),
         changedFiles: strings(data.changedFiles),
         conflicts: strings(data.conflicts),
-        ...(data.hidden === true ? { hidden: sources(data.sources) } : {}),
+        ...(data.hidden === true ? hiddenParts(data) : {}),
       };
     case "run.stopped":
       return { type, seq, by: person(data.by) };

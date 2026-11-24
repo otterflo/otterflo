@@ -62,7 +62,17 @@ export class TaskRunsService implements OnModuleInit {
    * the agent for the person, assigned to the agent, then the run is queued. 409 while another
    * run is on the task. When the run can't be queued, the task goes back to where it was.
    */
-  async start(actor: Actor, taskId: string, input: StartTaskRunDto, workspaceId?: string): Promise<RunDto> {
+  async start(
+    actor: Actor,
+    taskId: string,
+    input: StartTaskRunDto,
+    workspaceId?: string,
+    /**
+     * For an automation's run (contracts/automations.md): the automation and firing it records,
+     * and what to tell the agent after the task's own instruction.
+     */
+    options: { automation?: { automationId: string; firingId: string }; extraInstruction?: string } = {},
+  ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
     const { task } = target;
     const agent = await this.availability.find(input.agent);
@@ -81,13 +91,16 @@ export class TaskRunsService implements OnModuleInit {
       workspaceId: target.workspaceId,
       kind: 'task',
       startedBy: actor,
-      instruction: taskInstruction(task, target.folder),
+      instruction: options.extraInstruction
+        ? `${taskInstruction(task, target.folder)}\n\n${options.extraInstruction}`
+        : taskInstruction(task, target.folder),
       agent: agent.id,
       model: input.model ?? null,
       budget: input.budget ?? null,
       mode: input.mode ?? null,
       where: input.where ?? null,
       taskId: task.id,
+      automation: options.automation ?? null,
     });
 
     // Starts on one task take turns, so two at once can't both pass the check.

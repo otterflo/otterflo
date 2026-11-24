@@ -8,6 +8,7 @@ import { TokensModule } from '../tokens/tokens.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ChatsController } from './controllers/chats.controller.js';
+import { ChatPostsService } from './services/chat-posts.service.js';
 import { ChatsService } from './services/chats.service.js';
 import { ChatMember } from './entities/chat-member.entity.js';
 import { ChatMessage } from './entities/chat-message.entity.js';
@@ -27,6 +28,9 @@ import { Chat } from './entities/chat.entity.js';
     SearchIndexModule,
   ],
   controllers: [ChatsController],
-  providers: [ChatsService],
+  // ChatPostsService: post_message on the MCP server (contracts/agent-runs.md, "Posts and the session").
+  providers: [ChatsService, ChatPostsService],
+  // ChatsService: Allow this run sends the refused message (spend/spend-requests.module.ts).
+  exports: [ChatPostsService, ChatsService],
 })
 export class ChatsModule {}

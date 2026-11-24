@@ -1,19 +1,29 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Cancel01Icon, Folder01Icon, HugeiconsIcon, InformationCircleIcon, Link01Icon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import {
+  AlertCircleIcon,
+  Cancel01Icon,
+  Folder01Icon,
+  HugeiconsIcon,
+  InformationCircleIcon,
+  Link01Icon,
+  LockKeyIcon,
+} from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { CommandHighlight } from "@otterflo/ui/components/command";
 import type { Member } from "@/lib/api/types";
-import { initials } from "@/lib/api/use-workspace";
+import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { rankByMatch } from "@/shell/commands";
 import { chatKeys, chatMembersQuery, chatsApi, membersQuery, type ChatAccess, type ChatMember, type ChatMembers } from "./api";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { firstName, plural } from "./format";
+import { PeopleWithAccess } from "./people-list";
 import { queryKeys } from "@/lib/api/queries";
 
 /*
@@ -26,6 +36,20 @@ import { queryKeys } from "@/lib/api/queries";
 
 const ACCESS: Record<ChatAccess, string> = { reply: "Can reply", view: "Can view" };
 export const SHARING_OFF = "Sharing chats isn't on this server yet";
+
+/** Something typed that reads as an email address. */
+export function looksLikeEmail(text: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text.trim());
+}
+
+/**
+ * What an email typed into the people field becomes (W29): the workspace member with that email,
+ * or, for someone outside the workspace, an entry the dialog marks as one it can't share with.
+ */
+export function personForEmail<T extends { email: string }>(people: readonly T[], email: string): T | null {
+  const wanted = email.trim().toLowerCase();
+  return people.find((person) => person.email.toLowerCase() === wanted) ?? null;
+}
 
 export function chatLink(chatId: string): string {
   return `${window.location.origin}/chats/${encodeURIComponent(chatId)}`;
@@ -95,6 +119,9 @@ function ShareForm({
   const [highlight, setHighlight] = useState(0);
   const [focused, setFocused] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Emails typed that belong to nobody in the workspace (W29): shown in red, and they block Share.
+  const [outside, setOutside] = useState<string[]>([]);
+  const { workspace } = useActiveWorkspace();
   const input = useRef<HTMLInputElement>(null);
   const listId = `people-${useId().replace(/:/g, "")}`;
   const sharingOffId = `${listId}-off`;
@@ -144,14 +171,24 @@ function ShareForm({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlight((index) => Math.max(index - 1, 0));
+    } else if ((event.key === "Enter" || event.key === ",") && !event.metaKey && !event.ctrlKey && looksLikeEmail(typed)) {
+      // An email: its person, or an address outside the workspace.
+      event.preventDefault();
+      const person = personForEmail(people.data ?? [], typed);
+      if (person && !taken.has(person.userId)) add(person);
+      else if (!person) {
+        setOutside((previous) => (previous.includes(typed.trim()) ? previous : [...previous, typed.trim()]));
+        setTyped("");
+      } else setTyped("");
     } else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && showList) {
       const choice = suggestions[highlight];
       if (choice) {
         event.preventDefault();
         add(choice.person);
       }
-    } else if (event.key === "Backspace" && !typed && picked.length > 0) {
-      setPicked((previous) => previous.slice(0, -1));
+    } else if (event.key === "Backspace" && !typed && (picked.length > 0 || outside.length > 0)) {
+      if (outside.length > 0) setOutside((previous) => previous.slice(0, -1));
+      else setPicked((previous) => previous.slice(0, -1));
     }
   };
 
@@ -176,8 +213,11 @@ function ShareForm({
     }
   };
 
-  const hiddenFor = (userId: string) => check.data?.people.find((person) => person.userId === userId)?.hidden ?? [];
-  const blocked = picked.filter((person) => hiddenFor(person.userId).length > 0);
+  const checkFor = (userId: string) => check.data?.people.find((person) => person.userId === userId);
+  const hiddenFor = (userId: string) => checkFor(userId)?.hidden ?? [];
+  const dataSourcesFor = (userId: string) => checkFor(userId)?.dataSources ?? [];
+  const blocked = picked.filter((person) => hiddenFor(person.userId).length > 0 || dataSourcesFor(person.userId).length > 0);
+  const canInvite = workspace.role === "owner" || workspace.role === "admin";
 
   return (
     <>
@@ -216,13 +256,27 @@ function ShareForm({
                     </button>
                   </span>
                 ))}
+                {outside.map((email) => (
+                  <span key={email} className="flex h-5 items-center gap-1 rounded-sm border border-destructive pr-1.25 pl-1 text-xs text-destructive">
+                    <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} aria-hidden className="size-3" />
+                    {email}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${email}`}
+                      onClick={() => setOutside((previous) => previous.filter((item) => item !== email))}
+                      className="flex size-3.5 items-center justify-center rounded-[3px] outline-none hover:bg-destructive/10 focus-visible:bg-destructive/10"
+                    >
+                      <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+                    </button>
+                  </span>
+                ))}
                 <input
                   ref={input}
                   autoFocus
                   value={typed}
                   aria-label="People to share with"
                   {...comboboxFieldProps(listId, showList, highlight, suggestions.length)}
-                  placeholder={picked.length ? "" : "Add people from the workspace"}
+                  placeholder={picked.length || outside.length ? "" : "Add people from the workspace, by name or email"}
                   onChange={(event) => {
                     setTyped(event.target.value);
                     setHighlight(0);
@@ -276,8 +330,29 @@ function ShareForm({
           </div>
         ) : null}
 
+        {outside.map((email) => (
+          <div key={email} className="flex items-start gap-1.5 pl-0.5" role="alert">
+            <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} aria-hidden className="mt-px size-3.5 shrink-0 text-destructive" />
+            <span className="flex min-w-0 flex-col gap-0.5 text-xs">
+              <span className="font-medium text-destructive">
+                {email} isn't in {workspace.name}
+              </span>
+              <span className="text-muted-foreground">
+                Chats are shared inside the workspace only.{" "}
+                {canInvite ? (
+                  <Link to="/settings/members" className="font-medium text-link outline-none hover:underline focus-visible:underline">
+                    Invite to {workspace.name}
+                  </Link>
+                ) : (
+                  "Ask an owner or admin to invite them."
+                )}
+              </span>
+            </span>
+          </div>
+        ))}
+
         {blocked.map((person) => {
-          const hidden = hiddenFor(person.userId);
+          const hidden = [...hiddenFor(person.userId), ...dataSourcesFor(person.userId)];
           const items = hidden.reduce((sum, folder) => sum + folder.items, 0);
           const folders = hidden.map((folder) => folder.name);
           return (
@@ -308,16 +383,7 @@ function ShareForm({
           );
         })}
 
-        {current && current.members.length > 0 ? (
-          <MemberList
-            members={current.members}
-            chatId={chatId}
-            workspaceId={workspaceId}
-            viewerId={viewerId}
-            isCreator={isCreator}
-            close={close}
-          />
-        ) : null}
+        {current ? <MemberList members={current} chatId={chatId} workspaceId={workspaceId} viewerId={viewerId} isCreator={isCreator} close={close} /> : null}
 
         {!available && !sharing.isLoading ? (
           <p id={sharingOffId} className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -338,7 +404,7 @@ function ShareForm({
         <Button
           shortcut="mod+enter"
           loading={saving}
-          disabled={!available || !isCreator || picked.length === 0}
+          disabled={!available || !isCreator || picked.length === 0 || outside.length > 0}
           aria-describedby={available ? undefined : sharingOffId}
           onClick={() => void share()}
         >
@@ -357,7 +423,7 @@ function MemberList({
   isCreator,
   close,
 }: {
-  members: readonly ChatMember[];
+  members: ChatMembers;
   chatId: string;
   workspaceId: string;
   viewerId: string;
@@ -372,6 +438,7 @@ function MemberList({
     void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
   };
   const change = async (member: ChatMember, access: ChatAccess) => {
+    if (member.access === access) return;
     try {
       queryClient.setQueryData(chatKeys.chatMembers(chatId), await chatsApi.putChatMembers(chatId, [{ userId: member.userId, access }]));
     } catch (error) {
@@ -390,32 +457,11 @@ function MemberList({
     }
   };
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-muted-foreground">Shared with</span>
-      {members.map((member) => (
-        <div key={member.userId} className="flex h-8 items-center gap-2">
-          <PersonAvatar name={member.name} image={member.image} size="xs" />
-          <span className="min-w-0 flex-1 truncate text-sm">{member.userId === viewerId ? `${member.name} (you)` : member.name}</span>
-          {isCreator ? (
-            <Select value={member.access} onValueChange={(value) => void change(member, value as ChatAccess)} items={ACCESS}>
-              <SelectTrigger size="sm" aria-label={`What ${firstName(member.name)} can do`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                <SelectItem value="reply">Can reply</SelectItem>
-                <SelectItem value="view">Can view</SelectItem>
-              </SelectContent>
-            </Select>
-          ) : (
-            <span className="text-xs text-muted-foreground">{ACCESS[member.access]}</span>
-          )}
-          {isCreator || member.userId === viewerId ? (
-            <Button size="sm" variant="ghost" onClick={() => void remove(member)}>
-              {member.userId === viewerId ? "Leave" : "Remove"}
-            </Button>
-          ) : null}
-        </div>
-      ))}
-    </div>
+    <PeopleWithAccess
+      members={members}
+      viewerId={viewerId}
+      onChange={isCreator ? (member, access) => void change(member, access) : undefined}
+      onRemove={isCreator ? (member) => void remove(member) : undefined}
+    />
   );
 }

@@ -5,9 +5,17 @@ import { Button } from "@otterflo/ui/components/button";
 import { RunList, RunRow, RunStatusIcon } from "@otterflo/ui/components/run-row";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Alert02Icon, AlertCircleIcon, ArrowReloadHorizontalIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import {
+  Alert02Icon,
+  AlertCircleIcon,
+  ArrowReloadHorizontalIcon,
+  CancelCircleIcon,
+  HugeiconsIcon,
+  LockKeyIcon,
+  Tick02Icon,
+} from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { agentDisplayName, type AgentLogoProps } from "@/lib/agents";
+import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
@@ -15,11 +23,15 @@ import { useFilesState } from "@/features/files/files-store";
 import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
 import { workspaceAgentsQuery } from "@/features/settings/api";
-import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard } from "./approval-card";
+import { BudgetStopNotice } from "@/features/spend/ask";
+import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
+import { ChatLine, ForChip, LineHeader } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
-import { HiddenLine } from "./hidden-line";
-import { baseName, firstName, folderLabel, timeLeft } from "./format";
+import { HiddenAnswer, PlaceList } from "./hidden-line";
+import { hiddenEndLead, hiddenPlaces } from "./hidden-text";
+import { baseName, duration, firstName, folderLabel, timeLeft } from "./format";
 import { isRunActive, runEndParts, type RunState } from "./run-state";
+import { useSharedChat } from "./shared-chat";
 import type { ApprovalDecision } from "./run-types";
 import { ToolSteps } from "./tool-steps";
 import { useNow } from "./use-now";
@@ -57,7 +69,13 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
   const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
   const agent: AgentLogoProps["agent"] = agentList.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
   const personName = run.run?.startedBy.name ?? replies[0]?.author.name ?? "";
+  const personId = run.run?.startedBy.userId ?? replies[0]?.author.userId ?? null;
   const active = isRunActive(run);
+  const { shared } = useSharedChat();
+  const forViewer = personId === viewerId;
+  // In a shared chat the first step says whose access the agent works with (W28).
+  const accessNote = shared && personName ? `with ${forViewer ? "your" : `${firstName(personName)}'s`} access` : null;
+  const firstSteps = run.blocks.find((block) => block.kind === "steps")?.key;
 
   const decide = (approvalId: string, decision: ApprovalDecision, message?: string) => {
     store
@@ -69,25 +87,31 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
   if (run.hidden) return <HiddenRun run={run} agentName={agentName} personName={personName} />;
 
   const loaded = run.lastSeq > 0;
-  return (
-    <article aria-label={`${agentName} for ${firstName(personName) || "you"}`} className="flex flex-col gap-2.5">
-      <header className="flex items-center gap-2">
-        <AgentTile size="sm" variant={run.status === "stopped" || run.status === "failed" ? "muted" : "default"} />
-        <span className="text-sm font-semibold text-foreground">{agentName}</span>
-        {personName ? <span className="text-xs text-muted-foreground">for {firstName(personName)}</span> : null}
-      </header>
-
+  const stop = () => void store.stop(runId).catch((error: unknown) => toast.error("Couldn't stop the agent", { description: errorText(error) }));
+  const body = (
+    <>
       {loaded
         ? run.blocks.map((block) => {
-            if (block.kind === "steps") return <ToolSteps key={block.key} steps={block.steps} run={run} viewerId={viewerId} />;
+            if (block.kind === "steps") {
+              return (
+                <ToolSteps
+                  key={block.key}
+                  steps={block.steps}
+                  run={run}
+                  viewerId={viewerId}
+                  accessNote={block.key === firstSteps ? accessNote : null}
+                />
+              );
+            }
             if (block.kind === "text") {
-              if (block.hidden) return <HiddenLine key={block.key} sources={block.hidden} />;
+              if (block.hidden) return <HiddenAnswer key={block.key} sources={block.hidden} dataSources={block.hiddenDataSources} />;
               return block.text.trim() ? <ChatMarkdown key={block.key} text={block.text} /> : null;
             }
             const approval = run.approvals[block.approvalId];
             if (!approval) return null;
             // Once answered, the step it held says how it went ("Created version 1", "Denied by you").
-            if (approval.status !== "pending" && Object.values(run.stepApproval).includes(approval.id)) return null;
+            // A hidden step says nothing, so a hidden card keeps its line: whom it asked, how it went (W28).
+            if (approval.status !== "pending" && !approval.hidden && Object.values(run.stepApproval).includes(approval.id)) return null;
             return (
               <ApprovalBlock
                 key={block.key}
@@ -99,11 +123,16 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
                 denying={denyingId === approval.id}
                 onDenyingChange={(denying) => onDenyingChange(denying ? approval.id : null)}
                 onDecide={(decision, message) => decide(approval.id, decision, message)}
+                onStop={active ? stop : undefined}
               />
             );
           })
         : replies.map((reply) =>
-            reply.hidden ? <HiddenLine key={reply.id} sources={reply.sources} /> : <ChatMarkdown key={reply.id} text={reply.content} />,
+            reply.hidden ? (
+              <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} />
+            ) : (
+              <ChatMarkdown key={reply.id} text={reply.content} />
+            ),
           )}
 
       {active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
@@ -128,6 +157,30 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
       ) : null}
 
       <RunEnd run={run} viewerId={viewerId} workspaceId={workspaceId} openPath={openPath} />
+    </>
+  );
+
+  if (shared) {
+    // W28: the agent's mark at the left, its name, whose access, and when, like a person's line.
+    return (
+      <article aria-label={`${agentName} for ${forViewer ? "you" : firstName(personName) || "its person"}`}>
+        <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="wand" />} className="[&>div]:gap-2">
+          <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
+            {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
+          </LineHeader>
+          {body}
+        </ChatLine>
+      </article>
+    );
+  }
+  return (
+    <article aria-label={`${agentName} for ${firstName(personName) || "you"}`} className="flex flex-col gap-2.5">
+      <header className="flex items-center gap-2">
+        <AgentTile size="sm" variant={run.status === "stopped" || run.status === "failed" ? "muted" : "default"} />
+        <span className="text-sm font-semibold text-foreground">{agentName}</span>
+        {personName ? <span className="text-xs text-muted-foreground">for {firstName(personName)}</span> : null}
+      </header>
+      {body}
     </article>
   );
 }
@@ -145,6 +198,7 @@ function ApprovalBlock({
   denying,
   onDenyingChange,
   onDecide,
+  onStop,
 }: {
   approval: NonNullable<RunState["approvals"][string]>;
   run: RunState;
@@ -154,6 +208,8 @@ function ApprovalBlock({
   denying: boolean;
   onDenyingChange: (denying: boolean) => void;
   onDecide: (decision: ApprovalDecision, message?: string) => void;
+  /** Stops the run (a hidden card that waits for the reader offers Stop). */
+  onStop?: () => void;
 }) {
   const now = useNow(1_000, approval.status === "pending" && Boolean(approval.expiresAt));
   const expired = approval.status === "pending" && Boolean(approval.expiresAt) && timeLeft(approval.expiresAt, now) === null;
@@ -169,9 +225,11 @@ function ApprovalBlock({
         denying={denying}
         onDenyingChange={onDenyingChange}
         onDecide={onDecide}
+        onStop={onStop}
+        stopping={run.stopping}
       />
     ) : (
-      <HiddenLine sources={approval.sources} />
+      <HiddenApprovalRow approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} expired={expired} />
     );
   }
   if (approval.status !== "pending" || expired) {
@@ -196,6 +254,7 @@ function RunEnd({ run, viewerId, workspaceId, openPath }: { run: RunState; viewe
   // A failed run shows what it got done the same way a finished one does (runEndParts).
   const end = runEndParts(run);
   if (!end) return null;
+  if (end.hidden) return <HiddenRunEnd run={run} hidden={end.hidden} dataSources={end.hiddenDataSources} durationMs={end.durationMs} />;
 
   return (
     <div className="flex flex-col gap-2">
@@ -211,6 +270,8 @@ function RunEnd({ run, viewerId, workspaceId, openPath }: { run: RunState; viewe
           <span>{stoppedLine(run, viewerId)}</span>
         </p>
       ) : null}
+      {/* A budget stopped it: its person can ask to carry on (features/spend, W44). */}
+      {end.stopped ? <BudgetStopNotice runId={run.runId} summary={run.summary} startedBy={run.run?.startedBy.userId} viewerId={viewerId} /> : null}
       {end.summary ? <p className="text-sm leading-5 text-foreground">{end.summary}</p> : null}
       {end.conflicts.length > 0 ? (
         <p className="flex items-start gap-2 text-xs text-warning">
@@ -224,6 +285,48 @@ function RunEnd({ run, viewerId, workspaceId, openPath }: { run: RunState; viewe
       {end.changedFiles.length > 0 ? <ChangedFiles paths={end.changedFiles} workspaceId={workspaceId} openPath={openPath} /> : null}
       {end.usage ? <span className="text-xs text-muted-foreground">{end.usage}</span> : null}
     </div>
+  );
+}
+
+/**
+ * How a run ended, for a reader it used folders or data sources they can't see (W28, W31): that it
+ * finished or failed, and how long it took, with its summary, error and changed files hidden.
+ */
+function HiddenRunEnd({
+  run,
+  hidden,
+  dataSources,
+  durationMs,
+}: {
+  run: RunState;
+  hidden: readonly string[];
+  dataSources: readonly string[] | null;
+  durationMs: number | null;
+}) {
+  const status = run.status === "failed" ? "failed" : run.status === "stopped" ? "stopped" : "finished";
+  const lead = hiddenEndLead(status, durationMs !== null && durationMs >= 1000 ? duration(durationMs) : null);
+  const places = hiddenPlaces(hidden, dataSources);
+  return (
+    <p className="flex min-h-4.5 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-0.5 text-xs">
+      {status === "failed" ? (
+        <HugeiconsIcon icon={CancelCircleIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-destructive" />
+      ) : status === "stopped" ? (
+        <RunStatusIcon status="stopped" />
+      ) : (
+        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-success" />
+      )}
+      <span className="shrink-0 text-foreground">{lead}</span>
+      <span className="shrink-0 text-muted-foreground">·</span>
+      <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      {status === "failed" ? (
+        <>
+          <span className="shrink-0 text-muted-foreground">Error hidden, it used</span>
+          <PlaceList places={places} />
+        </>
+      ) : (
+        <span className="text-muted-foreground">Summary and changed files hidden</span>
+      )}
+    </p>
   );
 }
 

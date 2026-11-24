@@ -100,14 +100,36 @@ export function startOfToday(now: Date = new Date()): string {
   return today.toISOString();
 }
 
-/** How a handled review ended, from the person's side: "You kept 2 of 3 files", "Marked done". */
-export function reviewOutcome(review: Pick<InboxReview, "files" | "kept" | "rewound">): string {
+/** The mark beside each part of a review's outcome (W30): ✓ kept, ↩ rewound, ✓✓ marked done. */
+export type ReviewMark = "kept" | "rewound" | "done";
+
+/**
+ * How a handled review ended, from the person's side (W30): "You kept all 4", "2 kept" and
+ * "1 rewound", "You rewound all 3"; marked done before every file was reviewed, "Done, kept 1 of 3"
+ * or "Done, not reviewed".
+ */
+export function reviewOutcomeParts(review: Pick<InboxReview, "files" | "kept" | "rewound">): Array<{ mark: ReviewMark; text: string }> {
   const files = review.files ?? 0;
   const kept = review.kept ?? 0;
   const rewound = review.rewound ?? 0;
-  const of = (done: number) => (files > done ? ` of ${files} files` : done === 1 ? " file" : " files");
-  if (kept && rewound) return `You kept ${kept}, rewound ${rewound}${of(kept + rewound)}`;
-  if (kept) return `You kept ${kept}${of(kept)}`;
-  if (rewound) return `You rewound ${rewound}${of(rewound)}`;
-  return "Marked done";
+  if (files > 0 && kept + rewound >= files) {
+    if (kept >= files) return [{ mark: "kept", text: files === 1 ? "You kept it" : `You kept all ${files}` }];
+    if (rewound >= files) return [{ mark: "rewound", text: files === 1 ? "You rewound it" : `You rewound all ${files}` }];
+    return [
+      { mark: "kept", text: `${kept} kept` },
+      { mark: "rewound", text: `${rewound} rewound` },
+    ];
+  }
+  if (files === 0) return [{ mark: "done", text: "Marked done" }];
+  if (kept && rewound) return [{ mark: "done", text: `Done, kept ${kept}, rewound ${rewound} of ${files}` }];
+  if (kept) return [{ mark: "done", text: `Done, kept ${kept} of ${files}` }];
+  if (rewound) return [{ mark: "done", text: `Done, rewound ${rewound} of ${files}` }];
+  return [{ mark: "done", text: "Done, not reviewed" }];
+}
+
+/** The outcome in one line, for places with room for text only. */
+export function reviewOutcome(review: Pick<InboxReview, "files" | "kept" | "rewound">): string {
+  return reviewOutcomeParts(review)
+    .map((part) => part.text)
+    .join(", ");
 }

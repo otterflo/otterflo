@@ -7,6 +7,8 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { mcpCredentialFromHeaders } from '../../auth/lib/api-key-header.js';
 import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
 import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js';
+import { AutomationToolsService } from '../../automations/services/automation-tools.service.js';
+import { ChatPostsService } from '../../chats/services/chat-posts.service.js';
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
@@ -19,6 +21,7 @@ import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { agentFromClientInfo, type McpClientInfo } from '../lib/agent.js';
+import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
 import { ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
@@ -106,6 +109,8 @@ export class McpController {
     private readonly keyUsage: ApiKeyUsageService,
     private readonly searchTools: SearchToolsFactory,
     private readonly sourceTools: SourceToolsService,
+    private readonly automationTools: AutomationToolsService,
+    private readonly posts: ChatPostsService,
   ) {}
 
   @Post()
@@ -159,6 +164,13 @@ export class McpController {
         const scope = await team();
         return scope ? { rootId: scope.rootId, name: scope.name } : null;
       }),
+      // A run an automation started can't create or change automations; a task run keeps to its team.
+      () => this.automationTools.for(actor, run, async () => {
+        const scope = await team();
+        return scope ? { id: scope.id, name: scope.name } : null;
+      }),
+      // post_message: listed only for a run token whose run has posts (contracts/agent-runs.md).
+      run && usesTools(body) && (await run()).posts ? () => this.postsFor(actor, agent, team, run) : undefined,
     );
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
@@ -169,6 +181,21 @@ export class McpController {
     });
     await server.connect(transport);
     await transport.handleRequest(req, res, body);
+  }
+
+  /** post_message for a run with posts: its chat, or a comment on its task, with what the run reaches. */
+  private postsFor(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: () => Promise<Run>): PostToolset {
+    return {
+      post: async (input) =>
+        this.posts
+          .for(await run(), {
+            resolve: async (path) => this.storage.withToken(await this.storageToken(actor, agent, team, run)).resolve(path),
+            comment: async (taskId, text) => {
+              await this.tasks(actor, agent, team).update({ id: taskId, comment: text });
+            },
+          })
+          .post(input),
+    };
   }
 
   /** The rules of a run token's run, as they are now, for every tool call in this request. */

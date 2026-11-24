@@ -12,7 +12,9 @@ import { OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
+import { isSourceTool, useKey } from '../../sharing/lib/source-uses.js';
+import { ShareRootsService, type StepUse } from '../../sharing/services/share-roots.service.js';
+import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import type { Run } from '../entities/run.entity.js';
 import type { RunRootKind } from '../entities/run-root.entity.js';
 import {
@@ -38,6 +40,7 @@ import {
   type StoredRunEvent,
   type StreamEntry,
 } from '../lib/run-events.js';
+import { cleanPost, finalAnswerText, type SessionEvent } from '../lib/posts.js';
 import { RunEventsHub } from './run-events.hub.js';
 import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 import { rowToRun, toRunDto } from '../lib/run-mapper.js';
@@ -190,6 +193,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectEnv() private readonly env: Env,
     private readonly shareRoots: ShareRootsService,
+    private readonly sourceUses: SourceUsesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -438,12 +442,18 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const text = cleanMessageText(data.text);
         if (!text?.trim()) return null;
         let messageId: string | null = null;
-        if (run.kind === 'chat' && run.chatId) {
-          // `source_roots`: the share roots the run used before this message, for its chat's hidden parts.
+        // A run with posts saves no message: its text is its session (contracts/agent-runs.md).
+        if (run.kind === 'chat' && run.chatId && !run.posts) {
+          // `source_roots`: the share roots the run used before this message, for its chat's hidden parts;
+          // `source_uses`: the data sources it looked at, as which audience, at its steps and in its calls.
           const saved = await client.query<{ id: string }>(
-            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source_roots")
+            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source_roots", "source_uses")
              VALUES ($1, 'assistant', $2, '[]', $3, $4, $5, $6,
-               (SELECT COALESCE(array_agg(DISTINCT u."root"), '{}') FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $6))
+               (SELECT COALESCE(array_agg(DISTINCT u."root"), '{}') FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $6),
+               (SELECT COALESCE(array_agg(DISTINCT k."key"), '{}') FROM (
+                  SELECT unnest(rr."sources") AS "key" FROM "run_roots" rr WHERE rr."run_id" = $6
+                  UNION SELECT c."source_id"::text || ':' || c."audience_key" || ':' || c."levels_id" FROM "run_source_calls" c WHERE c."run_id" = $6
+                ) k))
              RETURNING "id"`,
             [run.chatId, text, person.name, JSON.stringify({ id: run.agent.id, name: run.agent.name }), run.startedBy, run.id],
           );
@@ -452,13 +462,23 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         }
         return { data: { messageId, text } };
       }
+      case 'post.created': {
+        // An agent's post, from the MCP server: saved after every event the runner sent before the call.
+        if (!isChatRun(run) || !run.posts) return null;
+        const post = cleanPost(data);
+        if (!post) return null;
+        const saved = await this.savePost(client, run, person, post.text, 'post', post.attachments);
+        return {
+          data: { messageId: saved.id, text: post.text, attachments: post.attachments, source: 'post', roots: saved.roots },
+        };
+      }
       case 'step.started': {
         const step = cleanStepStarted(data);
         if (!step) return null;
         if (!isChatRun(run)) return { data: { ...step } };
         // Where the step works, from the runner's `input` (never stored): its chat's hidden parts.
-        const roots = await this.rootsFor(run, step.tool, data.input);
-        return { data: { ...step, roots }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, roots) };
+        const used = await this.useFor(run, step.tool, data.input);
+        return { data: { ...step, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, used) };
       }
       case 'step.finished': {
         const step = cleanStepFinished(data);
@@ -494,8 +514,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A card the MCP server holds is for an Otterflo tool, and so is any card of the built-in
         // agent, whose tools are all Otterflo's; a coding agent's own cards are for its sandbox's tools.
         const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
-        const roots = await this.rootsFor(run, { name: approval.tool, server }, approval.input);
-        return { changes, data: { approval: dto, roots }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, roots) };
+        const used = await this.useFor(run, { name: approval.tool, server }, approval.input);
+        return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
       }
       case 'approval.resolved': {
         const approvalId = isUuid(data.approvalId) ? data.approvalId : null;
@@ -543,6 +563,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           changes: { status, summary, usage, changed_files: changedFiles, conflicts, finished_at: NOW },
           data: { status, summary, usage, changedFiles, conflicts },
           ended: true,
+          // A chat run with posts that finished without posting: its final answer is its post.
+          after: status === 'finished' && isChatRun(run) && run.posts ? () => this.postFinalAnswer(client, run, person) : undefined,
         };
       }
       case 'run.failed': {
@@ -562,29 +584,90 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   }
 
   /**
-   * The share roots a chat run's step or approval card uses. When they can't be worked out for a
-   * reason another try won't fix, it counts as every folder the run's person can open.
+   * The share roots a chat run's step or approval card uses, and for a source tool the data
+   * sources it looked at. When they can't be worked out for a reason another try won't fix, it
+   * counts as every folder the run's person can open, and every source they can query.
    */
-  private async rootsFor(run: Run, tool: { name: string; server: string }, input: unknown): Promise<string[]> {
+  private async useFor(run: Run, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
     try {
-      return await this.shareRoots.rootsForStep(run, tool, input);
+      return await this.shareRoots.useOfStep(run, tool, input);
     } catch (error) {
       if (isTransientError(error)) throw error;
       this.logger.warn(`Run ${run.id}: could not tell where ${tool.name} works, so it counts as every folder: ${describe(error)}`);
-      return this.shareRoots.rootsOf(run.workspaceId, run.startedBy);
+      const roots = await this.shareRoots.rootsOf(run.workspaceId, run.startedBy);
+      if (!isSourceTool(tool)) return { roots, sources: null };
+      return { roots, sources: { uses: await this.sourceUses.recordedPersonUses(run.workspaceId, run.startedBy), all: true } };
     }
   }
 
-  /** Records the share roots a chat run's step or approval card used (none: nothing recorded). */
-  private async recordRoots(client: pg.Client, runId: string, seq: number, kind: RunRootKind, ref: string, roots: string[]): Promise<void> {
-    if (!roots.length) return;
-    await client.query(`INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots") VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, [
-      runId,
-      seq,
-      kind,
-      ref,
-      roots,
-    ]);
+  /** Records the share roots and data sources a chat run's step or approval card used (none: nothing recorded). */
+  private async recordRoots(client: pg.Client, runId: string, seq: number, kind: RunRootKind, ref: string, used: StepUse): Promise<void> {
+    const sources = (used.sources?.uses ?? []).map(useKey);
+    if (!used.roots.length && !sources.length) return;
+    await client.query(
+      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots", "sources") VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+      [runId, seq, kind, ref, used.roots, sources],
+    );
+  }
+
+  /**
+   * Saves an agent's post (or final answer) in its run's chat, as the agent for the person, with
+   * the run's model. Its roots: every share root the run used before it, and its attachments'.
+   */
+  private async savePost(
+    client: pg.Client,
+    run: Run,
+    person: PersonRef,
+    text: string,
+    source: 'post' | 'final_answer',
+    attachments: Array<{ nodeId: string; rootId: string }>,
+  ): Promise<{ id: string; roots: string[] }> {
+    const saved = await client.query<{ id: string; source_roots: string[] }>(
+      `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source", "model", "source_roots", "source_uses")
+       VALUES ($1, 'assistant', $2, $3, $4, $5, $6, $7, $8, $9,
+         (SELECT COALESCE(array_agg(DISTINCT x."root"), '{}') FROM (
+            SELECT u."root" FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $7
+            UNION ALL SELECT unnest($10::uuid[])) AS x("root")),
+         -- The data sources it looked at before, as which audience, as an agent's message records them.
+         (SELECT COALESCE(array_agg(DISTINCT k."key"), '{}') FROM (
+            SELECT unnest(rr."sources") AS "key" FROM "run_roots" rr WHERE rr."run_id" = $7
+            UNION SELECT c."source_id"::text || ':' || c."audience_key" || ':' || c."levels_id" FROM "run_source_calls" c WHERE c."run_id" = $7
+          ) k))
+       RETURNING "id", "source_roots"`,
+      [
+        run.chatId,
+        text,
+        JSON.stringify(attachments),
+        person.name,
+        JSON.stringify({ id: run.agent.id, name: run.agent.name }),
+        run.startedBy,
+        run.id,
+        source,
+        JSON.stringify({ provider: run.model.provider, id: run.model.id }),
+        attachments.map((attachment) => attachment.rootId),
+      ],
+    );
+    await client.query(`UPDATE "chats" SET "updated_at" = now() WHERE "id" = $1`, [run.chatId]);
+    const row = saved.rows[0]!;
+    return { id: row.id, roots: row.source_roots ?? [] };
+  }
+
+  /**
+   * A chat run with posts that finished without posting: the text it wrote after its last step
+   * becomes its post (`final_answer`). A run that posted at least once gets none.
+   */
+  private async postFinalAnswer(client: pg.Client, run: Run, person: PersonRef): Promise<void> {
+    const posted = await client.query(`SELECT 1 FROM "chat_messages" WHERE "run_id" = $1 AND "source" = 'post' LIMIT 1`, [run.id]);
+    if (run.postCount > 0 || posted.rowCount) return;
+    const { rows } = await client.query<SessionEvent>(
+      `SELECT "seq", "type", "data" FROM "run_events"
+       WHERE "run_id" = $1 AND "type" IN ('message.delta', 'message.completed')
+         AND "seq" > (SELECT COALESCE(max("seq"), 0) FROM "run_events" WHERE "run_id" = $1 AND "type" IN ('step.started', 'step.finished'))
+       ORDER BY "seq" LIMIT 5000`,
+      [run.id],
+    );
+    const text = finalAnswerText(rows);
+    if (text) await this.savePost(client, run, person, text, 'final_answer', []);
   }
 
   private async cancelApprovals(client: pg.Client, runId: string): Promise<void> {
@@ -776,4 +859,16 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       this.queueHook(this.endedEvent(run, { userId: run.startedBy, name }));
     }
   }
+}
+
+/**
+ * What a chat run's step or card stores of where it worked, for hidden parts: `roots`, and for a
+ * source tool `sourceUses` (with `sourceUsesAll` when its source couldn't be told). The API's own:
+ * never sent to clients.
+ */
+function storedUse(used: StepUse): Record<string, unknown> {
+  if (!used.sources) return { roots: used.roots };
+  // The levels themselves are in `source_level_sets`; the event keeps their id.
+  const sourceUses = used.sources.uses.map(({ sourceId, audienceId, levelsId }) => ({ sourceId, audienceId, levelsId }));
+  return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}) };
 }

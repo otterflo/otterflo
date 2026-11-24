@@ -23,6 +23,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { ApprovalInput } from "@/features/chats/approval-input";
 import { canAllow } from "@/features/chats/approval-text";
 import { agentDisplayName } from "@/lib/agents";
+import { BudgetStopNotice } from "@/features/spend/ask";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
 import { furthestStatus, type RunApproval, type RunView } from "./run-events";
@@ -196,6 +197,8 @@ export function RunCard({
             <Line icon={<RunStatusIcon status="stopped" />} className="text-muted-foreground">
               {live?.stoppedBy ? `Stopped by ${firstName(live.stoppedBy)}` : (state.summary ?? "Stopped")}
             </Line>
+            {/* A budget stopped it: its person can ask to carry on (features/spend, W44). */}
+            <BudgetStopNotice runId={run.id} summary={state.summary} startedBy={run.startedBy.userId} viewerId={me} className="pb-1.5 pl-7" />
             {forMe && onMoveBack ? (
               <div className="flex gap-1.5 pb-1.5 pl-7">
                 {onRetry ? (

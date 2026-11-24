@@ -53,7 +53,7 @@ The runner writes it before the agent starts: JSON, owned by root, mode `0640`, 
 ```
 
 - `run`, `instruction`, `history`, `person`, `workspace`, `folder`, `rules` and `approvalTimeoutSeconds` are the API context's own values (`contracts/agent-runs.md`, "Context, in full").
-- The agent uses `run.kind`, `run.taskId`, `run.agent.name`, `person.name`, `workspace.name` and `history` for its prompt. It ignores `folder`, `rules` (the MCP server applies them), `approvalTimeoutSeconds` (see `mcpToolTimeoutMs`) and `fastId`.
+- The agent uses `run.kind`, `run.taskId`, `run.posts`, `run.agent.name`, `person.name`, `workspace.name` and `history` for its prompt. It ignores `folder`, `rules` (the MCP server applies them), `approvalTimeoutSeconds` (see `mcpToolTimeoutMs`) and `fastId`.
 - `model.api` is the wire format. `anthropic`: Anthropic Messages, `POST {baseUrl}/messages`, the token as `x-api-key`. `openai`: Chat Completions, `POST {baseUrl}/chat/completions`, the token as a bearer token. Google, Mistral and OpenAI-compatible models all use `openai`, and so does OpenAI itself: the agent never calls `/responses`. Calls stream. The proxy counts usage and holds the budget, so the agent reports no usage.
 - `mcpToolTimeoutMs`: (`approvalTimeoutSeconds` + 60) × 1000. The agent keeps each MCP call open at least this long, because a call under Ask waits at the API's MCP server until it is answered.
 - `maxSteps`: the most model calls one prompt makes. Default 50.
@@ -99,6 +99,8 @@ The agent reads the run file, connects to every HTTP server in `mcpServers` with
 `{ sessionId, prompt: [{ type: "text", text }] }`, once per run, with the run's instruction. The agent joins the prompt's text blocks into the person's message, after the run file's `history`, and runs its tool loop: model call, tool calls, model call, until the model answers without a tool call or the loop hits `maxSteps`. It answers `{ "stopReason": … }` when the loop ends ("Stop reasons").
 
 The prompt logic belongs to the agent: its system prompt (who it works for, the workspace, chat or task) and how `history` becomes messages (another person's message starts with their name).
+
+**Runs with `posts`** (`run.posts: true`, `contracts/agent-runs.md`, "Posts and the session"). The MCP server lists `post_message` for them, and the system prompt says: people see only what you post with `post_message`; post a result, a question or a decision for them, in plain words; your own text is your working notes, which people see only when they open your steps; a run that posts nothing has its final answer posted for it. Nothing else changes: the agent's text still goes out as `agent_message_chunk`, which the API keeps in the session.
 
 ### session/cancel
 

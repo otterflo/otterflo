@@ -52,6 +52,9 @@ describe('chats and messages (e2e)', () => {
       attachments: [{ nodeId }],
       author: { userId: owner.userId, agent: null, name: 'Priya Shah' },
       runId: null,
+      // A person's message: no source or model (contracts/product-api.md, "Chats").
+      source: null,
+      model: null,
       createdAt: expect.any(String),
     });
     await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'And the budget.' }).expect(201);

@@ -74,7 +74,16 @@ function fakeClient(failInsert: (data: string) => Error | null) {
 function consumerWith(deliveries = 1) {
   // The hooks' bookkeeping goes through the pool, not the leader's connection.
   const dataSource = { query: vi.fn(async () => []) };
-  const shareRoots = { rootsForStep: vi.fn(async () => [] as string[]), rootsOf: vi.fn(async () => [] as string[]) };
+  const rootsForStep = vi.fn(async (..._args: unknown[]) => [] as string[]);
+  const shareRoots = {
+    rootsForStep,
+    // As the service does for tools other than the data source ones.
+    useOfStep: vi.fn(async (...args: unknown[]): Promise<{ roots: string[]; sources: { uses: unknown[]; all: boolean } | null }> => ({
+      roots: await rootsForStep(...args),
+      sources: null,
+    })),
+    rootsOf: vi.fn(async () => [] as string[]),
+  };
   const consumer = new RunEventsConsumer(
     {} as never,
     { publish: vi.fn(async () => undefined) } as never,
@@ -83,6 +92,7 @@ function consumerWith(deliveries = 1) {
     dataSource as never,
     {} as never,
     shareRoots as never,
+    { personUses: vi.fn(async () => []), recordedPersonUses: vi.fn(async () => []) } as never,
   );
   const redis = {
     xack: vi.fn(async () => 1),
@@ -217,7 +227,26 @@ describe('run events of a chat run', () => {
     await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', input }));
     expect(shareRoots.rootsForStep).toHaveBeenCalledWith(expect.objectContaining({ id: runId, chatId }), { name: 'read_file', server: 'otterflo' }, input);
     expect(stored).toEqual([{ type: 'step.started', data: { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [root] } }]);
-    expect(roots).toEqual([[runId, 1, 'step', 's1', [root]]]);
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], []]]);
+  });
+
+  it('records the data source a source tool looked at, as which audience and with which levels', async () => {
+    const { client, stored, roots } = chatClient();
+    const { handle, shareRoots } = consumerWith();
+    const levels = { public: { accounts: { id: 'visible' } } };
+    const use = { sourceId: '5e6f7a8b-1111-4222-8333-944455556666', audienceId: null, levelsId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', levels };
+    shareRoots.useOfStep.mockResolvedValueOnce({ roots: [root], sources: { uses: [use], all: false } });
+    const input = { source: 'Larkspur', sql: 'SELECT id FROM accounts' };
+    await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'query_source', server: 'otterflo' }, title: 'Query Larkspur', input }));
+    // The event keeps the level set's id; the levels themselves are in source_level_sets.
+    expect(stored[0]!.data).toEqual({
+      stepId: 's1',
+      tool: { name: 'query_source', server: 'otterflo' },
+      title: 'Query Larkspur',
+      roots: [root],
+      sourceUses: [{ sourceId: use.sourceId, audienceId: null, levelsId: use.levelsId }],
+    });
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [`${use.sourceId}:default:${use.levelsId}`]]]);
   });
 
   it('counts a step as every folder its person can open when where it works cannot be told', async () => {
@@ -228,7 +257,7 @@ describe('run events of a chat run', () => {
     await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read', input: { path: '/x' } }));
     expect(shareRoots.rootsOf).toHaveBeenCalledWith(userId, userId);
     expect(stored[0]!.data.roots).toEqual([root]);
-    expect(roots).toEqual([[runId, 1, 'step', 's1', [root]]]);
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], []]]);
   });
 
   it('records nothing for a step that used no folder, and asks nothing for a task run', async () => {

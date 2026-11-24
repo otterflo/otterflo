@@ -136,6 +136,18 @@ export class UpdateAgentSettingsDto {
   @ValidateNested()
   @Type(() => UpdateRunBudgetCapsDto)
   runBudgetCaps?: UpdateRunBudgetCapsDto | null;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    nullable: true,
+    description:
+      'Agents talk in posts: runs created from now on post to people with post_message, and their steps are their session ' +
+      '(contracts/agent-runs.md, "Posts and the session"). Runs already created keep the old way. Null: off, the default.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsBoolean()
+  agentPosts?: boolean | null;
 }
 
 /** @deprecated `GET /v1/workspaces/:id/agents` lists agents with the workspace's switch. */
@@ -185,6 +197,11 @@ export class AgentSettingsDto {
     description: 'The largest maxCostCents a run may start with, by the role of its person. A run above it answers 403 run_budget_over_cap.',
   })
   runBudgetCaps: RunBudgetCapsDto;
+
+  @ApiProperty({
+    description: 'Agents talk in posts, for runs created while it is on (contracts/agent-runs.md, "Posts and the session"). Default false.',
+  })
+  agentPosts: boolean;
 
   @ApiProperty({
     type: AgentOptionDto,

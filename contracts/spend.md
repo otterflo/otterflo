@@ -1,6 +1,6 @@
 # Spend
 
-**Status: built (2026-11-23), backend only.** Screens for budgets, usage and asking to go over are designed in Paper first. Runs, their `budget` and the model proxy are in `contracts/agent-runs.md`; the Inbox is in `contracts/product-api.md`.
+**Status: built (2026-11-23).** Budgets, usage, the Inbox items and asking to go over (Allow this run, Raise the budget) are built, backend and web app (Paper, "Web app · Spend, search and access"). Runs, their `budget` and the model proxy are in `contracts/agent-runs.md`; the Inbox is in `contracts/product-api.md`.
 
 A workspace never gets a surprise model bill. Every run has its own limit (`budget.maxCostCents`), and on top of it the workspace, its teams and its people can each have a monthly budget. A run spends only what fits inside every budget above it, and the model proxy borrows money from those budgets in slices, so runs going at the same time can't overspend them.
 
@@ -29,14 +29,16 @@ A workspace never gets a surprise model bill. Every run has its own limit (`budg
 | `GET /v1/workspaces/:id/budgets?month=` | | Any member | `200` `{ month, budgets: Budget[] }`. Owners and admins get every budget; members those that charge them (the workspace's, their teams', their own). `month` defaults to this month |
 | `PUT /v1/workspaces/:id/budgets` | `{ scope, teamId?, userId?, limitCents }` | Owners and admins | `200` Budget. Sets the scope's budget (one per scope and team or person), or changes its limit. `teamId` only with `team`, `userId` only with `person`. `400` for a team or person not in the workspace |
 | `DELETE /v1/workspaces/:id/budgets/:budgetId` | | Owners and admins | `204` |
+| `POST /v1/workspaces/:id/budgets/:budgetId/raise` | `{ amountCents }` | Owners and admins | `200` Budget. Raise the budget for this month only ("Asking to go over") |
 | `GET /v1/workspaces/:id/usage?month=` | | Any member | `200` Usage ("Usage") |
 | `GET /v1/workspaces/:id/model-prices` | | Any member | `200` ModelPrice[] |
 | `PUT /v1/workspaces/:id/model-prices` | `{ provider: "openai-compatible", model, inputUsdPerMTok, outputUsdPerMTok, cachedInputUsdPerMTok? }` | Owners and admins | `200` ModelPrice. Sets the price of one of the workspace's OpenAI-compatible models, in US dollars per million tokens (0 to 1,000) |
 | `DELETE /v1/workspaces/:id/model-prices/:priceId` | | Owners and admins | `204` |
 
-- Budget: `{ id, scope, team: { id, name } | null, person: { userId, name } | null, name, limitCents, month, spentCents, heldCents, percent, updatedAt, updatedBy: { userId, name } | null }`.
+- Budget: `{ id, scope, team: { id, name } | null, person: { userId, name } | null, name, limitCents, raisedCents, month, spentCents, heldCents, percent, updatedAt, updatedBy: { userId, name } | null }`.
   - `name` is how messages name it: the workspace's name, the team's name, or the person's.
-  - `spentCents` is what runs spent in `month`, as far as the runners have reported (hundredths of a cent). `heldCents` is what runs going now have borrowed and not spent yet. `percent` is `spentCents` over `limitCents`, rounded down.
+  - `limitCents` is the monthly limit as set. `raisedCents` is what Raise the budget added for `month`: the month's limit is `limitCents + raisedCents`, and every check, refusal and Inbox item uses that.
+  - `spentCents` is what runs spent in `month`, as far as the runners have reported (hundredths of a cent). `heldCents` is what runs going now have borrowed and not spent yet. `percent` is `spentCents` over the month's limit, rounded down.
 - ModelPrice: `{ id, provider, model, inputUsdPerMTok, outputUsdPerMTok, cachedInputUsdPerMTok, updatedAt, updatedBy }`. `cachedInputUsdPerMTok` is null when the model has no cache price; cached input then costs the input price.
 
 ## Role caps for one run
@@ -59,11 +61,62 @@ Before a run is created (`POST /v1/tasks/:taskId/runs`, or a chat message that s
 
 1. **The role cap:** `403` with code `run_budget_over_cap`: "Members can start runs of up to $5.00. Ask an owner to raise the cap, or start this one with less." `details`: `{ role, capCents, requestedCents }`.
 2. **A price, when a budget charges the run:** when any monthly budget charges it and its model (or its fast model, when it differs) has no price, `400` with code `model_unpriced`: "llama3.3:70b has no price, and runs here have a spending budget, so Otterflo can't keep this run inside it. An owner or admin can set its price under model providers." `details`: `{ provider, model }`. Models in the runner's price table (`apps/runner/src/prices.rs`) have prices; an OpenAI-compatible model has one once the workspace sets it ("Model prices"). With no monthly budget, an unpriced model runs as before: only its time limit applies, and its `costCents` is null.
-3. **Money left:** when a budget that charges the run has nothing left this month (what was spent plus what is held reaches its limit), `403` with code `budget_spent`: "Marketing's budget for November is spent: $100.00 of $100.00. An owner or admin can raise it." `details`: `{ budget: { id, scope, name, teamId, userId }, month, limitCents, spentCents, heldCents }`. The budget's owners get its `budget_spent` Inbox item, if they don't have it yet. When several are spent, the narrowest is named: person, then team, then workspace.
+3. **Money left:** when a budget that charges the run has nothing left this month (what was spent plus what is held reaches its limit), `403` with code `budget_spent`: "Marketing's budget for November is spent: $100.00 of $100.00. An owner or admin can raise it." `details`: `{ budget: { id, scope, name, teamId, userId }, month, limitCents, spentCents, heldCents, requestable: true }`. The budget's owners get its `budget_spent` Inbox item, if they don't have it yet. When several are spent, the narrowest is named: person, then team, then workspace. `requestable: true`: the person can ask to go over it ("Asking to go over").
 
 The check at start is advice: a budget that runs out after a run starts stops it at its next slice ("Slices").
 
-**Asking to go over (not built).** "Allow this run" and "Raise the budget" are designed in Paper first. The room left for them: `budget_spent` and `run_budget_over_cap` carry the budget's `id` or the role, so a request can name what it asks to go over, and `POST /v1/workspaces/:id/spend/requests` is kept for it. The error will gain `requestable: true` once it exists.
+`run_budget_over_cap` is not requestable: a request lets a run go past a monthly budget, and a run above its role's cap would need the cap changed, which is a setting only owners change. The person starts the run with less, or asks an owner to raise the cap.
+
+## Asking to go over
+
+A person whose run a monthly budget refuses can ask to go over it. The budget's owners (the workspace's owners and admins, as for its Inbox items) answer with one of:
+
+- **Allow this run.** That one run starts, and may go past **every monthly budget that was spent and charged it when its person asked** (the request's `budgets`), each by up to the single-run cap of the person it acts for (`runBudgetCaps`, "Role caps for one run"), as the cap is when it is allowed: $5 for a member by default. There is no amount to type. A run's spend charges all its budgets at once, so it still goes at most one cap past what it could spend before. The run's slices see each of those budgets' limits as its limit plus that cap; every other run sees them as they are, so they stay refused. A budget that charges the run but wasn't spent when the person asked isn't stretched: if it is spent by the time the run starts, the run can't start and the request stays pending. Each budget gets its own grant.
+- **Raise the budget.** Adds an amount to the budget's limit for this month only (UTC); next month it is back to its limit. Then the run starts, as any run would.
+- **Deny.**
+
+Allowing or raising starts the run **as its person**, with what they asked to start, checked again then. The run is the same as one they started: their access, their role's cap, their name on it.
+
+- **A run refused at its start** (`POST /v1/tasks/:taskId/runs`, or a chat message that starts a run): the request holds what was sent. Allowed, the task run starts; a chat message is sent then, as its person, and starts its run (the message isn't saved while its run is refused).
+- **A run a budget stopped** (a slice was refused, and the run ended `stopped`): the runner protocol has no way to give a run money after a refusal, and the run has saved its files and ended, so the request carries it on in a **new run**: the same task with the same agent, model, budget, mode and where; or, in a chat, a message from its person, "Carry on where you stopped.", with the same agent and model. The new run sees what the stopped one saved.
+- If the run can't start when an owner or admin allows it (its task has a run going, the agent was turned off, another budget is spent), the answer fails with that error, nothing is granted, and the request stays pending. After a raise the raise stays, and the request is `raised` with `startError` saying why the run didn't start; its person starts it again.
+
+| Method and path | Body | Who | Returns |
+|---|---|---|---|
+| `POST /v1/workspaces/:id/spend/requests` | One of `{ task: { taskId, agent, model?, where?, budget?, mode? } }`, `{ chat: { chatId, content, attachments?, agent? } }` (as the refused start was sent), or `{ runId }` (a run of the caller's a budget stopped) | Any member, for themselves | `201` SpendRequest. The run is checked again as it would start now, as the caller: only monthly budgets may stop it. The request names the budget a refusal names (`budget`) and keeps every spent budget that charges the run (`budgets`). `200` with the same request when one is pending already for the same person and task or chat. `409` when no budget stops the run now ("Start it again"); other refusals come back as they are (`run_budget_over_cap`, `model_unpriced`, `409` for a task with a run going, `403` to read a chat only). `400` for none or more than one of `task`, `chat`, `runId`, or a run a budget didn't stop; `404` for someone else's run |
+| `GET /v1/workspaces/:id/spend/requests/:requestId` | | Its asker; owners and admins | `200` SpendRequest |
+| `POST /v1/workspaces/:id/spend/requests/:requestId/decision` | `{ decision: "allow" \| "raise" \| "deny", amountCents? }` (`amountCents` 1 to 100,000,000, with `raise` only) | Owners and admins, signed in | `200` SpendRequest. `403` for the asker ("You can't answer your own request"), and for an API key; `404` for members; `409` once answered or expired, or while someone else is answering it; `400` for `raise` without `amountCents`. An `allow` whose run can't start answers that error |
+| `GET /v1/workspaces/:id/spend/runs/:runId` | | The run's person | `200` `{ runId, kind, refusedBy: { id, scope, name, teamId, userId } \| null, requestable, request: SpendRequest \| null }`: the budget that refused one of its slices, whether they can ask to carry it on (it ended `stopped` and the budget still exists), and their latest request for it. `404` for anyone else |
+| `GET /v1/workspaces/:id/inbox/spend-requests?status=&since=&limit=` | | Any member | `200` SpendRequest[] for the Inbox (`contracts/product-api.md`, "Inbox") |
+| `POST /v1/workspaces/:id/inbox/spend-requests/done` | `{ requestIds? }` or `{ all: true }` | Any member | `200` `{ requestIds }`: their own answered or expired requests marked done |
+
+SpendRequest:
+
+```
+{
+  "id", "status": "pending" | "allowed" | "raised" | "denied" | "expired",
+  "role": "asker" | "approver",
+  "budget": { "id", "scope", "name", "teamId", "userId", "month", "limitCents", "raisedCents", "spentCents", "heldCents" },
+  "budgets": [{ "id", "scope", "name", "teamId", "userId" }],
+  "month": "2026-11",
+  "askedBy": { "userId", "name" },
+  "run": { "kind": "task" | "chat", "taskId", "chatId", "title", "folder", "agent": { "id", "name" }, "model": { "provider", "id" }, "maxCostCents", "maxMinutes", "stoppedRunId" },
+  "allowCents", "spenders": [{ "userId", "name", "spentCents" }],
+  "createdAt", "expiresAt", "decidedBy": { "userId", "name" } | null, "decidedAt",
+  "raisedCents", "startedRunId", "startError", "doneAt"
+}
+```
+
+- `budget` is the budget the refusal named, as it stands this month (raises included in `limitCents`); `month` is when it refused the run. `budgets` lists every monthly budget that was spent and charged the run when its person asked, `budget` first: the ones Allow this run lets it go past (a deleted one leaves the list).
+- `role`: `asker` when the caller asked, `approver` when they may answer (an owner or admin, not the asker).
+- `run` is what starts once allowed. `title` is the task's title, or the chat's for its asker; for someone else's chat run, an approver gets `chatId` and `title` null, as owners and admins can't read others' chats ("Who can see runs", `contracts/agent-runs.md`). `stoppedRunId` is the run a budget stopped, when this carries it on.
+- `allowCents` is what Allow this run lets the run go over by: its person's single-run cap now, or what was allowed once it was. `spenders`, for approvers only, are who spent the budget this month, most first, up to 3.
+- `raisedCents` is what Raise the budget added; `startedRunId` the run it started; `startError` why the run didn't start after a raise.
+- **Expiry.** A request waits 7 days (`expiresAt`), then reads `expired`: it leaves the approvers' Inbox, and its asker sees the outcome.
+- **The Inbox.** Owners and admins see others' pending requests (Needs you) and the ones they answered. The asker sees their own: pending ones (for the screens that show "Asked"), and the outcome once it is allowed, raised, denied or expired, until they mark it done. Who answers is worked out each time the list is read.
+- **Asking again.** The same person's pending request for the same task or chat is answered again; after an answer or an expiry, asking again makes a new request.
+- **Every grant is recorded** in `spend_grants`: who granted what, for which budget and month, the request it answered, and for Allow this run the run it went to (one grant per budget it covers). An allowance goes to one run only.
+- A request goes when its budget is deleted, or its asker leaves the workspace.
 
 ## Slices
 
@@ -127,9 +180,11 @@ The runner prices calls with its own table (`apps/runner/src/prices.rs`), which 
 | `run_spend` | One row per run: who it charges (person, team), its month, `money`, what it borrowed, holds and spent, and when it settled |
 | `budget_notices`, `budget_notice_done` | The 80% and 100% items, and who marked them done |
 | `model_prices` | Workspaces' prices for OpenAI-compatible models |
+| `spend_requests` | Requests to go over a budget: the asker, the budget a refusal named and every spent budget that charged the run (`budget_ids`), what to start once allowed, the answer and the run it started |
+| `spend_grants` | Every grant: a budget raised for a month (`raise`), or one run allowed past it (`allow_run`, with the run), with who granted it and the request it answered |
 
 ## Later
 
-- "Allow this run" and "Raise the budget", from the Paper design.
 - Child runs (the rule is above).
+- Owners chosen per budget, budgets that only warn, and alerts by email (in the Paper design; the build sends every budget's items to the owners and admins, and every budget is a hard limit).
 - Budgets in another time zone than UTC.

@@ -54,6 +54,9 @@ export function stepTitle(tool: string, args: Args, toolTitle?: string): string 
       return clip(`Update task ${str(args.id) ?? str(args.taskId) ?? ''}`.trim());
     case 'next_task':
       return 'Find the next task';
+    case 'post_message':
+      // A run with posts talks to people (contracts/agent-runs.md, "Posts and the session").
+      return 'Post a message';
     default:
       return clip(toolTitle ?? humanize(tool));
   }
@@ -110,6 +113,7 @@ export function stepSummary(tool: string, result: unknown): string {
   const json = resultJson(result);
   if (!json) return 'Done';
   if (num(json.restoredFrom) && num(json.version)) return `Restored version ${json.restoredFrom} as version ${json.version}`;
+  if (tool === 'post_message' && json.posted === true) return 'Posted';
   if (tool === 'write_file' && num(json.version)) return json.created ? 'Created version 1' : `Saved version ${json.version}`;
   if (Array.isArray(json.entries)) return plural(json.entries.length, 'item');
   if (Array.isArray(json.matches)) return plural(json.matches.length, 'match').replace('matchs', 'matches');

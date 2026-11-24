@@ -155,6 +155,7 @@ describe('spend controls (e2e)', () => {
       limitCents: 100,
       spentCents: 100,
       heldCents: 0,
+      requestable: true,
     });
     // A run in another team isn't charged to Marketing.
     const lunch = (await start(priya, await newTask('Order team lunch', general.id)).expect(201)).body;

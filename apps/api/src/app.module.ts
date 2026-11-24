@@ -3,6 +3,7 @@ import { ActivityModule } from './activity/activity.module.js';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
 import { ApiKeysModule } from './api-keys/api-keys.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
+import { AutomationsModule } from './automations/automations.module.js';
 import { AuthModule, AuthProvidersModule, AuthRoutesModule } from './auth/auth.module.js';
 import { ChatsModule } from './chats/chats.module.js';
 import { AppConfigModule } from './config/config.module.js';
@@ -19,6 +20,7 @@ import { RunsModule } from './runs/runs.module.js';
 import { SearchModule } from './search/search.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
 import { SourcesModule } from './sources/sources.module.js';
+import { SpendRequestsModule } from './spend/spend-requests.module.js';
 import { SpendModule } from './spend/spend.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
@@ -68,8 +70,12 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     AgentSettingsModule,
     // Monthly budgets, the spend ledger, model prices and usage (contracts/spend.md).
     SpendModule,
+    // Asking to go over a budget: Allow this run and Raise the budget (contracts/spend.md).
+    SpendRequestsModule,
     // Data sources: read-only databases with column rules per audience (contracts/data-sources.md).
     SourcesModule,
+    // Automations: runs that start on a schedule, a change or a webhook (contracts/automations.md).
+    AutomationsModule,
     HealthModule,
   ],
 })

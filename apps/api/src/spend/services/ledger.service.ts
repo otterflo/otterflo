@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
@@ -6,6 +7,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import { bindingBudget, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, startRefusal, subjectsOf } from '../lib/budget-math.js';
 import { hasPrice } from '../lib/prices.js';
+import { withAllowances } from '../lib/spend-requests.js';
 import { spendError } from '../lib/spend-errors.js';
 import type { BudgetRef, BudgetScope, BudgetState, Subject } from '../lib/spend-types.js';
 import { BudgetNoticesService } from './budget-notices.service.js';
@@ -44,6 +46,31 @@ export interface RunOutcome {
   usageKnown: boolean;
   /** `usage.costCents`: null for a model without a price. */
   costCents: number | null;
+}
+
+/**
+ * One run allowed past the spent budgets that charge it (contracts/spend.md, "Asking to go over"):
+ * the grants Allow this run made, one per budget, for the run its request starts. It applies to
+ * the run started inside `LedgerService.withAllowance`, and only for the person it was granted to.
+ */
+export interface Allowance {
+  /** One `allow_run` grant per budget; the run takes them all. */
+  grantIds: string[];
+  workspaceId: string;
+  /** The budgets the run may go past, each by `extraCents`. */
+  budgetIds: string[];
+  userId: string;
+  extraCents: number;
+}
+
+/** A start that monthly budgets refuse, as `probeStart` reports it instead of throwing. */
+export interface StartRefusal {
+  /** The budget the refusal names: the one with the least left, then the narrowest. */
+  budget: BudgetRef;
+  /** Every spent budget that charges the run, the named one first. */
+  spent: BudgetRef[];
+  /** The month's first day, UTC. */
+  month: string;
 }
 
 interface RunSpendRow {
@@ -92,6 +119,11 @@ export function budgetRef(budget: BudgetState & { teamId?: string | null; userId
  */
 @Injectable()
 export class LedgerService {
+  /** The allowance for the run being started in this call, if an approval starts it. */
+  private readonly allowance = new AsyncLocalStorage<Allowance>();
+  /** Set while `probeStart` checks a start: a budget's refusal is recorded here, not thrown. */
+  private readonly probe = new AsyncLocalStorage<{ refusal: StartRefusal | null }>();
+
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly notices: BudgetNoticesService,
@@ -114,10 +146,11 @@ export class LedgerService {
     charge: { userId: string; teamId: string | null },
     manager: EntityManager = this.dataSource.manager,
   ): Promise<BudgetState[]> {
-    const rows: Array<BudgetRow & { spent: string | null; held: string | null }> = await manager.query(
+    const rows: Array<BudgetRow & { spent: string | null; held: string | null; raised: string | null }> = await manager.query(
       `SELECT b."id", b."scope", b."team_id", b."user_id", b."workspace_id", b."limit_cents",
               CASE b."scope" WHEN 'workspace' THEN w."name" WHEN 'team' THEN tm."name" ELSE COALESCE(NULLIF(u."name", ''), u."email") END AS "name",
-              t."spent_cents" AS "spent", t."held_cents" AS "held"
+              t."spent_cents" AS "spent", t."held_cents" AS "held",
+              (SELECT SUM(g."amount_cents") FROM "spend_grants" g WHERE g."budget_id" = b."id" AND g."month" = $2 AND g."kind" = 'raise') AS "raised"
        FROM "spend_budgets" b
        JOIN "workspaces" w ON w."id" = b."workspace_id"
        LEFT JOIN "teams" tm ON tm."id" = b."team_id"
@@ -133,7 +166,8 @@ export class LedgerService {
       scope: row.scope,
       subjectId: row.team_id ?? row.user_id ?? row.workspace_id,
       name: row.name ?? 'Former member',
-      limitCents: row.limit_cents,
+      // The month's limit: what is set, plus the month's raises.
+      limitCents: row.limit_cents + num(row.raised),
       spentCents: num(row.spent),
       heldCents: num(row.held),
     }));
@@ -160,9 +194,22 @@ export class LedgerService {
         );
       }
     }
-    const spent = budgets.filter(isSpent);
+    // A run an owner or admin allowed sees its budgets' limits plus the allowance.
+    const allowance = this.allowanceFor(workspaceId, charge.userId);
+    const stretched = withAllowances(budgets, new Map(allowance ? allowance.budgetIds.map((id) => [id, allowance.extraCents]) : []));
+    const spentIds = new Set(stretched.filter(isSpent).map((budget) => budget.budgetId));
+    const spent = budgets.filter((budget) => spentIds.has(budget.budgetId));
     if (!spent.length) return;
     const budget = bindingBudget(spent, 1) ?? spent[0]!;
+    const probe = this.probe.getStore();
+    if (probe) {
+      probe.refusal = {
+        budget: budgetRef(budget),
+        spent: [budget, ...spent.filter((other) => other.budgetId !== budget.budgetId)].map((spentBudget) => budgetRef(spentBudget)),
+        month: charge.month,
+      };
+      return;
+    }
     await this.notices.reached(workspaceId, charge.month, [budget], budget.budgetId);
     throw spendError('budget_spent', startRefusal(budget, charge.month), 403, {
       budget: budgetRef(budget),
@@ -170,7 +217,42 @@ export class LedgerService {
       limitCents: budget.limitCents,
       spentCents: budget.spentCents,
       heldCents: budget.heldCents,
+      // The person can ask to go over it: POST /v1/workspaces/:id/spend/requests.
+      requestable: true,
     });
+  }
+
+  /**
+   * Starts a run with an allowance past its spent budgets: `start` creates the run (as the run's
+   * person), and the run that `record` saves inside it takes the grants. Used by Allow this run.
+   */
+  withAllowance<T>(allowance: Allowance, start: () => Promise<T>): Promise<T> {
+    return this.allowance.run(allowance, start);
+  }
+
+  /**
+   * Runs `check` (a run's `prepare`, which saves nothing) with a monthly budget's refusal recorded
+   * instead of thrown, so a request to go over can be checked exactly as the run would start. Any
+   * other refusal (the role cap, a model without a price) still throws.
+   */
+  async probeStart<T>(check: () => Promise<T>): Promise<{ result: T; refusal: StartRefusal | null }> {
+    const probe: { refusal: StartRefusal | null } = { refusal: null };
+    const result = await this.probe.run(probe, check);
+    return { result, refusal: probe.refusal };
+  }
+
+  private allowanceFor(workspaceId: string, userId: string): Allowance | null {
+    const allowance = this.allowance.getStore();
+    return allowance && allowance.workspaceId === workspaceId && allowance.userId === userId ? allowance : null;
+  }
+
+  /** The allowances granted to a run, by budget. */
+  private async allowancesOf(manager: EntityManager, runId: string): Promise<Map<string, number>> {
+    const rows: Array<{ budget_id: string; extra: string }> = await manager.query(
+      `SELECT "budget_id", SUM("amount_cents") AS "extra" FROM "spend_grants" WHERE "run_id" = $1 AND "kind" = 'allow_run' GROUP BY "budget_id"`,
+      [runId],
+    );
+    return new Map(rows.map((row) => [row.budget_id, num(row.extra)]));
   }
 
   /** Records who a new run charges, in the run's transaction. */
@@ -184,6 +266,16 @@ export class LedgerService {
       charge.money,
       Math.round(limitCents),
     ]);
+    // A run started by Allow this run takes its grants: once, so only one run goes over.
+    const allowance = charge.money ? this.allowanceFor(workspaceId, charge.userId) : null;
+    if (allowance && allowance.grantIds.length) {
+      const linked: unknown[] = await manager.query(`UPDATE "spend_grants" SET "run_id" = $1 WHERE "id" = ANY($2::uuid[]) AND "run_id" IS NULL RETURNING "id"`, [
+        runId,
+        allowance.grantIds,
+      ]);
+      const rows = Array.isArray(linked[0]) ? (linked[0] as unknown[]) : linked;
+      if (rows.length !== allowance.grantIds.length) throw conflict('This run was allowed past its budgets once already.');
+    }
   }
 
   /** A run's ledger row, or null for a run from before budgets existed. */
@@ -216,7 +308,14 @@ export class LedgerService {
       const spent = cents(num(run.spent_cents) + delta);
       const runHeld = cents(held - fromHeld);
       const used = Math.max(num(run.borrowed_cents), cents(spent + runHeld));
-      const plan = planGrant({ budgets, runRemainingCents: run.limit_cents - used, minCents: input.minCents, wantCents: input.wantCents });
+      // A budget this run was allowed past lends it up to its limit plus the allowance.
+      const allowances = await this.allowancesOf(tx, runId);
+      const plan = planGrant({
+        budgets: withAllowances(budgets, allowances),
+        runRemainingCents: run.limit_cents - used,
+        minCents: input.minCents,
+        wantCents: input.wantCents,
+      });
       const granted = 'grantedCents' in plan ? plan.grantedCents : 0;
       const refused = 'refused' in plan ? plan.refused : null;
 

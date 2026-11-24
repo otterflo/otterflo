@@ -25,6 +25,8 @@ A run is one agent working for one person, on a chat message or a task.
 | `changedFiles` | Workspace paths the agent changed, set when the run ends |
 | `conflicts` | Workspace paths someone else saved during the run, so the agent's version was not saved. Set when the run ends |
 | `contentHidden` | True for an owner or admin looking at someone else's chat run: `summary`, `error`, `changedFiles` and `conflicts` are left out (null or empty), and its events can't be read. See "Who can see runs" |
+| `posts` | True when the workspace's `agentPosts` was on as the run was created: the agent talks to people with `post_message`, and its events are its session ("Posts and the session"). It never changes after |
+| `automationId`, `firingId` | The automation and its firing that started the run (`contracts/automations.md`), or null. An automation's run is an ordinary chat or task run acting for the automation's owner |
 | `createdAt`, `startedAt`, `finishedAt` | `finishedAt` is set with the run's last event |
 
 ## Endpoints (product API)
@@ -42,7 +44,7 @@ A run is one agent working for one person, on a chat message or a task.
 | `GET /v1/workspaces/:id/model-providers` | | `[{ id, provider, label, baseUrl, models, isDefault, hasKey, addedBy, createdAt }]`. Keys are never returned. `isDefault` marks the provider that serves the workspace's default model. `addedBy` is `{ userId, name }` of the person who added it, or `null` for providers added before this was recorded (or when that person was deleted). `POST` returns the same shape |
 | `POST /v1/workspaces/:id/model-providers` | `{ provider, apiKey?, baseUrl?, label?, models? }`, owner or admin | `201`. `provider` is `anthropic`, `openai`, `google`, `mistral` or `openai-compatible`. The key is stored encrypted. `apiKey` is required except for `openai-compatible`. `baseUrl` is required for `openai-compatible`, allowed for `openai` (a proxy) and refused for the others. `models` lists an `openai-compatible` endpoint's models; known providers list their own. With `ALLOW_PRIVATE_MODEL_ENDPOINTS=false`, a `baseUrl` on a private network answers `400` ("Private model endpoints") |
 | `DELETE /v1/workspaces/:id/model-providers/:providerId` | owner or admin | `204` |
-| `GET` and `PATCH /v1/workspaces/:id/agent-settings` | `{ defaultAgent, defaultModel, fastModel, defaultBudget, maxRunMode, runBudgetCaps }`; `PATCH` by owners and admins (`runBudgetCaps` by owners only: `403` for admins), `null` resets a field | Settings, with the defaults filled in. `runBudgetCaps` is `{ member, admin, owner }`: the largest `maxCostCents` a run of each role may start with (`contracts/spend.md`, "Role caps for one run"). `maxRunMode` is the highest mode a run may start in: `ask_before_changes`, `accept_edits` or `full_access` (the default). `fastModel` (`{ provider, id }` or `null`) is the "Fast model" row next to the model providers: see "Fast model". `defaultAgent` must be an agent this server can start and the workspace has on (`400` otherwise; an assistant over MCP can't be one). Deprecated: `agents`, `[{ id, name, harness, builtIn, enabled }]` for the built-in and coding agents, where `enabled` means this server can start the agent now; use `GET /v1/workspaces/:id/agents` |
+| `GET` and `PATCH /v1/workspaces/:id/agent-settings` | `{ defaultAgent, defaultModel, fastModel, defaultBudget, maxRunMode, runBudgetCaps, agentPosts }`; `PATCH` by owners and admins (`runBudgetCaps` by owners only: `403` for admins), `null` resets a field | Settings, with the defaults filled in. `agentPosts` (default `false`) turns on posts for runs created from then on ("Posts and the session"). `runBudgetCaps` is `{ member, admin, owner }`: the largest `maxCostCents` a run of each role may start with (`contracts/spend.md`, "Role caps for one run"). `maxRunMode` is the highest mode a run may start in: `ask_before_changes`, `accept_edits` or `full_access` (the default). `fastModel` (`{ provider, id }` or `null`) is the "Fast model" row next to the model providers: see "Fast model". `defaultAgent` must be an agent this server can start and the workspace has on (`400` otherwise; an assistant over MCP can't be one). Deprecated: `agents`, `[{ id, name, harness, builtIn, enabled }]` for the built-in and coding agents, where `enabled` means this server can start the agent now; use `GET /v1/workspaces/:id/agents` |
 | `GET /v1/workspaces/:id/agents` | any member | `200` AgentEntry[]: every agent in the registry, for pickers and the agent settings ("Agents list") |
 | `PATCH /v1/workspaces/:id/agents/:agentId` | `{ enabled }`, owner or admin | `200` AgentEntry. Turns the agent on or off for the workspace. `400` for the built-in agent (`otterflo` can't be turned off); `409` for the workspace's `defaultAgent` ("Choose another default agent first."); `404` for an unknown agent |
 | `GET /v1/workspaces/:id/tool-rules` | | `{ workspace: Rule[], personal: Rule[], defaults, tools, overrides? }`: the workspace's rules and the caller's own. Rule: `{ tool, rule, personal, updatedAt }`. `tools` lists the tools rules cover, for a settings page: `[{ tool, title, source: "otterflo" \| "sandbox", readOnly, follows?, group: { id, title }, default, takes }]`, by group in the page's order ("Rule keys"). `default` is the tool's rule when nothing is set (no rule of its own, no `*`); `takes` lists the rules it can be set to. For owners and admins, `overrides` lists the other members' personal rules, read only, by person and then tool: `[{ tool, rule, user: { userId, name, image } }]`. Members get no `overrides` field |
@@ -57,16 +59,17 @@ Server-sent events. Each has an `event:` name, an `id:` (its `seq`) and JSON `da
 |---|---|
 | `run.started` | `{ run }` |
 | `message.delta` | `{ text }`: the assistant's text as it streams |
-| `message.completed` | `{ messageId, text }`. The message is also saved to the chat, as the agent for the person, with `runId`. The runner sends `{ text }`; the API adds `messageId` (null for task runs). The text since the last `message.completed` makes one message, so a run has one before each approval and one at the end |
+| `message.completed` | `{ messageId, text }`. The message is also saved to the chat, as the agent for the person, with `runId`. The runner sends `{ text }`; the API adds `messageId` (null for task runs). The text since the last `message.completed` makes one message, so a run has one before each approval and one at the end. A run with `posts` saves none: its text is its session, and `messageId` is null |
 | `step.started` | `{ stepId, tool: { name, server }, title }`. The title is short and plain, for example "Read Q4 roadmap.md". The runner also sends `input`: the call's arguments that are strings or lists of strings, each cut to 4,096 characters (a list of more than 100 items is left out). The API reads where the call works from it, for a shared chat's hidden parts (`contracts/chat-sharing.md`), and never stores it or sends it to clients. For a coding agent's own tools, paths become workspace paths (ACP `locations` included), and there is no `input` when such a path stands for no workspace path: outside the run's folder, or in a chat run, which copies nothing in. For the built-in agent, `input` comes from its step's `rawInput`, and there is none when that was cut. A step without it counts as using every folder its person can open |
 | `step.finished` | `{ stepId, status: "ok" \| "error" \| "denied", summary }` |
 | `approval.requested` | `{ approval }` (below) |
 | `approval.resolved` | `{ approvalId, status, decision, by, message }`. `status` is `allowed`, `denied` or `expired`. `message` is what the person said with the answer (a denial's reason, as the agent hears it), or null; replaying the events later gives the same. Written by the API when the person answers, and by the MCP server when a call it held expires (`decision`, `by` and `message` are then null) |
 | `run.finished` | `{ status, summary, usage, changedFiles, conflicts }`. `status` is `finished`, or `stopped` when a person stopped the run or a budget ran out (`summary` says which). `conflicts` lists the files someone else saved during the run, which the agent's version did not overwrite; the summary names them too. After `run.stopped` the status stays `stopped`, even when the runner says `finished` (the agent finished as the stop came) |
 | `run.failed` | `{ error }`, plus `usage`, `changedFiles`, `conflicts` and `summary` when the runner sends them: they are kept on the run and in the event. After `run.stopped` the run stays `stopped`, with the error |
+| `post.created` | `{ messageId, text, attachments: [{ nodeId }], source: "post" }`: the agent posted in its chat with `post_message` (chat runs with `posts` only). The MCP server adds it to the run's events; the API saves the message as it stores the event, so it has `messageId`. Readers who can't open a folder the post depends on get `{ messageId, source, hidden: true, sources, dataSources }` |
 | `run.stopped` | `{ by }`: who asked to stop. Written by the API at once, so the run shows `stopped`; the runner then ends the run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends right away; once a runner has read its context, the stop goes to that runner. A stopped run the runner never ends gets `run.finished` (status `stopped`) from the API after 10 minutes without an event |
 
-In a shared chat, each reader gets these events with the parts they can't open hidden: a step that used such a folder as `{ stepId, hidden: true, source }`, and once the run used one, its `message.delta`, `message.completed`, approval cards and `run.finished` or `run.failed` with `hidden: true` and `sources` in place of what the agent wrote (`contracts/chat-sharing.md`, "Hidden parts"). The API's own `roots` on stored events never reaches a client.
+In a shared chat, each reader gets these events with the parts they can't open hidden (and a hidden post as above): a step that used such a folder as `{ stepId, hidden: true, source }` (or, for a data source looked at more openly than the reader may see it now, `{ stepId, hidden: true, dataSource }`), and once the run used one, its `message.delta`, `message.completed`, approval cards and `run.finished` or `run.failed` with `hidden: true`, `sources` and `dataSources` in place of what the agent wrote (`contracts/chat-sharing.md`, "Hidden parts"). The API's own `roots` and `sourceUses` on stored events never reach a client.
 
 ## Agents list
 
@@ -102,6 +105,41 @@ Some agents make small, quick calls next to their main ones (Claude Code's "smal
 
 The run's context carries it as `fastModel`. The model proxy sends a call that names it there, and counts its tokens at its own price against the run's budget ("Model proxy"). The setting is the "Fast model" row on the model providers screen; it lives in the agent settings.
 
+## Posts and the session
+
+`docs/specs/conversation-and-session.md` (decided 2026-11-23). A workspace turns it on with agent settings' `agentPosts` (owners and admins; off by default). Runs created while it is on have `posts: true`; runs created before keep the old way, so one chat can hold both.
+
+- **The conversation** is what people and agents say on purpose: people's messages, and agents' posts. An agent posts by calling `post_message`.
+- **The session** is how the agent got there: the run's events (`GET /v1/runs/:runId/events`), with its own text (`message.*`), its steps, its approval cards and how it ended. Everyone who reads the chat may open it, with the parts hidden from them as `contracts/chat-sharing.md` says.
+
+### `post_message`
+
+An Otterflo MCP tool (`contracts/product-api.md`, "MCP server"), listed for a run token whose run has `posts`, and for nothing else: not for other runs, never for API keys.
+
+| Input | Notes |
+|---|---|
+| `text` | 1 to 20,000 characters, Markdown. What people read |
+| `attachments` | Optional, at most 10 workspace paths (`/General/plan.md`): files or folders the run's person can open now, through what the run reaches (a task run: its task's team folder). One it can't open is a tool error, and nothing is posted |
+
+- **A chat run** adds an agent's message to its own chat (`source: "post"`, the run's `runId` and `model`), as "<agent> for <person>", and `post.created` to its events. The message is saved when the event is stored, after every event the runner sent before the call, so its hidden parts count every step the agent took before it ("Hidden parts" in `contracts/chat-sharing.md`).
+- **A task run** adds a comment to its own task, as "<agent> for <person>", with the attachments' paths after the text. Its run's events get no `post.created`.
+- **At most 20 posts a run.** The 21st call is a tool error: "This run has posted 20 times, the most one run may. Don't post again: finish the work, and say anything else in your last post." Nothing is posted.
+- It answers `{ posted: true, count, left }`: how many the run posted, and how many it may still post.
+- Its rule key is `post_message`, in the group `post`, Allowed when nothing is set: it writes only where the run already works. A workspace or person can set it to Ask or Off like any tool.
+- Coding agents (Claude Code, OpenCode, Codex) reach it on the same MCP server. A run with `posts` adds to their instruction: "People see only what you post with the otterflo tool post_message: post your result, a question or a decision for them, in plain words. If you post nothing, your final answer is posted for you." (for a task run: "… Each post becomes a comment on the task."). The built-in agent's own prompt says it (`contracts/builtin-agent.md`).
+
+### A run that posts nothing
+
+- When a chat run with `posts` ends with `run.finished` status `finished` without having posted, the API saves its **final answer** as its post, in the same transaction: the text the agent wrote after its last step (its `message.delta` events after its last `step.*` event), trimmed and cut to 20,000 characters, with `source: "final_answer"`. Blank text saves nothing. A run that posted at least once gets none, so a run never posts twice.
+- A run that fails or is stopped never gets one: clients show a short line ("Codex stopped: budget spent") from the run itself.
+- Task runs get none: their summary is on the task already.
+
+### What changes for a run with `posts`
+
+- `message.completed` saves no message (`messageId` is null). The run's text is its session only.
+- `history` in the context (`GET /internal/runs/:runId/context`) is the conversation as the run's person reads it: people's messages and agents' messages (posts, final answers, and older runs' messages), never other runs' sessions; and after each earlier run with `posts` in the chat that ended, `{ role: "assistant", name: <agent>, content: "<agent>'s run ended: <summary>\nChanged: <paths>" }` when the person may see its summary (the run used no folder they can't open now) and it had a summary or changed files.
+- Nothing changes for the runner: ACP events stay as they are, and the API decides what becomes a post.
+
 ## Who can see runs
 
 | Who | Chat runs | Task runs |
@@ -131,7 +169,7 @@ A run picks a mode on top of the tool rules. The context's `rules` already have 
 - When the workspace's `*` rule is Off, a mode changes nothing: it can't open what the workspace did not allow itself.
 - The workspace's `maxRunMode` caps the mode. A start above it answers `403`, saying how far the workspace goes. A run already going when an owner or admin lowers the cap follows the lower mode from its next context and its next MCP call.
 - The runner applies the context's `rules`, which already have the mode applied, to a coding agent's own tools.
-- Chat runs use the default mode.
+- Chat runs use the default mode, except an automation's, which use the automation's `mode` (`contracts/automations.md`).
 
 ## Rule keys
 
@@ -139,9 +177,11 @@ One set of rules, in the same settings, covers every tool a run can use:
 
 | Key | Tool | Enforced by | With no rule |
 |---|---|---|---|
-| `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `list_tasks`, `get_task`, `next_task`, `list_sources`, `describe_source` | Otterflo MCP tools that only read (`readOnlyHint`) | The MCP server | Allowed |
+| `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `list_tasks`, `get_task`, `next_task`, `list_sources`, `describe_source`, `list_automations` | Otterflo MCP tools that only read (`readOnlyHint`) | The MCP server | Allowed |
 | `query_source` | A read-only query on a data source (`contracts/data-sources.md`). It only reads, but its rows go to the agent's model provider | The MCP server | Ask |
 | `write_file`, `restore_version`, `create_task`, `update_task` | Otterflo MCP tools that change something | The MCP server | Ask |
+| `create_automation`, `update_automation` | Make or change an automation, which acts for the run's person (`contracts/automations.md`, "MCP tools"). A run an automation started gets a tool error instead | The MCP server | Ask |
+| `post_message` | Posting to people: the run's own chat, or a comment on a task run's own task ("Posts and the session"). Offered to runs with `posts` only | The MCP server | Allowed: it writes only where the run already works |
 | `shell` | A coding agent's commands in its sandbox | The runner | Ask |
 | `edit` | Writing, editing and patching files in the sandbox's copy (saved as versions when the run ends) | The runner | Ask |
 | `read` | Reading files in the sandbox | The runner | Allowed |
@@ -162,9 +202,11 @@ One set of rules, in the same settings, covers every tool a run can use:
 | `restore` | Restore old versions | `restore_version` |
 | `tasks` | Create and update tasks | `create_task`, `update_task` |
 | `data` | Query data sources | `list_sources`, `describe_source`, `query_source` |
+| `automations` | Automations | `list_automations`, `create_automation`, `update_automation` |
 | `shell` | Run shell commands | `shell` |
 | `code` | Edit code | `edit` |
 | `web` | Fetch web pages | `webfetch`: Allowed or Off only |
+| `post` | Post to people | `post_message` |
 - The runner also reads `bash` for `shell`, and `write` and `patch` for `edit`, and `<server>:<tool>` or `<server>:*` for MCP tools. The API's rules use the plain names above.
 
 ## Approvals
@@ -242,7 +284,7 @@ The API and the runners talk through three Redis streams and three internal endp
 - **Context.** The runner reads what a run needs with `GET /internal/runs/:runId/context`, using the agents service token (`AGENTS_SERVICE_TOKEN`). The decrypted key stays in the runner's memory. It is never logged, never written to Redis, and never enters a sandbox.
   - `model.providerId` is the workspace's model provider that serves the run's model, or null when it has none: only then may the runner's development key serve it ("Runner"). `model.keyUnreadable` is true when that provider has a key the API can't decrypt; `apiKey` is null then, and the run fails with a message saying so.
   - The runner tries the context again while the API is unreachable or answers `5xx` (an API restart), for about a minute. A run whose context can't be read ends with `run.failed`.
-- **Context, in full.** `{ run, instruction, history, model: { provider, id, apiKey, baseUrl, providerId, keyUnreadable, prices }, mcp: { url, token, expiresAt }, rules, budget, spend, person: { userId, name }, workspace: { id, name }, folder, storageUrl, fastModel, approvalTimeoutSeconds }`. `model.prices` is the workspace's prices for the provider's models, `[{ model, input, output, cachedInput }]` in US dollars per million tokens, for models the runner's table doesn't price. `spend` is `{ borrow: true, sliceCents }` when the run spends money from the workspace's budgets, else null (`contracts/spend.md`, "Slices"). `fastModel` is `{ provider, id }`: where an agent's small, quick calls go ("Fast model"). `approvalTimeoutSeconds` is `MCP_APPROVAL_TIMEOUT_SECONDS`: how long a card waits. `history` is the chat's earlier messages, oldest first: `[{ role: "user" | "assistant", content, name }]`, as the run's person reads the chat: agents' messages hidden from them in a shared chat are left out (`contracts/chat-sharing.md`). `instruction` adds the paths of attached files. `rules` have the run's mode applied, capped at the workspace's `maxRunMode`. `folder` is the workspace folder a task run works in (its project folder, or its team folder), as the task is now, such as `/Marketing/Spring launch`; it is null for chat runs. A coding agent's run copies it in. `storageUrl` is the storage service as the API reaches it (`STORAGE_INTERNAL_URL`). `404`: the run is gone; `403`: its person left the workspace.
+- **Context, in full.** `{ run, instruction, history, model: { provider, id, apiKey, baseUrl, providerId, keyUnreadable, prices }, mcp: { url, token, expiresAt }, rules, budget, spend, person: { userId, name }, workspace: { id, name }, folder, storageUrl, fastModel, approvalTimeoutSeconds }`. `model.prices` is the workspace's prices for the provider's models, `[{ model, input, output, cachedInput }]` in US dollars per million tokens, for models the runner's table doesn't price. `spend` is `{ borrow: true, sliceCents }` when the run spends money from the workspace's budgets, else null (`contracts/spend.md`, "Slices"). `fastModel` is `{ provider, id }`: where an agent's small, quick calls go ("Fast model"). `approvalTimeoutSeconds` is `MCP_APPROVAL_TIMEOUT_SECONDS`: how long a card waits. `history` is the chat's earlier messages, oldest first: `[{ role: "user" | "assistant", content, name }]`, as the run's person reads the chat: agents' messages hidden from them in a shared chat are left out (`contracts/chat-sharing.md`), and earlier runs with `posts` add their summaries ("Posts and the session"). `instruction` adds the paths of attached files, and for a coding agent's run with `posts`, the line about `post_message` ("Posts and the session"). `rules` have the run's mode applied, capped at the workspace's `maxRunMode`. `folder` is the workspace folder a task run works in (its project folder, or its team folder), as the task is now, such as `/Marketing/Spring launch`; it is null for chat runs. A coding agent's run copies it in. `storageUrl` is the storage service as the API reaches it (`STORAGE_INTERNAL_URL`). `404`: the run is gone; `403`: its person left the workspace.
 - **Storage tokens.** `POST /internal/runs/:runId/storage-token` (agents service token) returns `{ token, expiresAt }`: a storage token for a task run's agent, as "<agent> for <person>", for the share root of the run's folder only. Tokens live 10 minutes; the runner asks again as it needs, and tries again for about a minute while the API is down, as for the context. `404`: the run is gone; `409`: the run's last event is stored; `400`: a chat run; `403`: the person left the workspace or can no longer reach the folder.
 - **Approvals that time out.** `POST /internal/runs/:runId/approvals/:approvalId/expire` (agents service token): a card of the runner's that nobody answered within `approvalTimeoutSeconds`. The card expires and the API adds `approval.resolved` with `status: "expired"`. It returns `{ status: "expired", decision: null, message: null, expired }`, or, when the person decided first, `{ status: "allowed" | "denied", decision, message, expired }`, and the runner uses that decision. `expired` counts the run's expired approvals, this one included. A card not stored yet expires when it is. `404` for ids that aren't UUIDs.
 - **`/internal` is never public.** The runner calls the API inside the network (`API_INTERNAL_URL`, `http://api:4302` in Docker). The public proxy answers `404` for `/internal` on the API's host, in any letter case, in development as in production.
@@ -329,6 +371,20 @@ The runner runs every agent in a sandbox, over ACP: the built-in agent (`otterfl
 The built-in agent's run differs: nothing is copied in or saved back (it works only through the MCP server's tools), the runner writes its run file, and its approvals all wait at the MCP server ("Rules on the MCP server"). `contracts/builtin-agent.md` has the rest.
 
 **Not built yet: reattach.** An ACP agent's connection ends with the process that held it, so nothing picks a run up after its runner stops. A runner that stops on purpose (`make down`) ends its runs first, saving the files they changed; one that crashes or is rebuilt has its runs failed when it starts again, or by another runner once its heartbeat is stale ("The runner's records"). Their cards are canceled, and their MCP and proxy tokens stop working.
+
+## What changed for automations (2026-11-23)
+
+- Runs gain `automationId` and `firingId`: the automation and firing that started a run (`contracts/automations.md`). Every rule for runs applies to them; they act for the automation's owner.
+- The MCP tools `list_automations` (read-only, Allowed), `create_automation` and `update_automation` (Ask), in the rules group `automations`. The runner counts `list_automations` among the Otterflo tools that only read. A run an automation started can't create or change automations.
+- Migration `1795380000500` adds `runs.automation_id` and `runs.firing_id`.
+
+## What changed for posts (2026-11-23)
+
+- Agent settings gain `agentPosts` (off by default). Runs gain `posts`, set as they are created ("Posts and the session").
+- The MCP tool `post_message`, for run tokens of runs with `posts`: rule key `post_message`, group `post`, Allowed by default. At most 20 posts a run.
+- The event `post.created`. A run with `posts` saves no message for `message.completed`; a chat run that finished without posting gets its final answer posted (`source: "final_answer"`).
+- The context's `history` gains earlier runs' summaries, and a coding agent's `instruction` a line about posting, for runs with `posts`.
+- Migration `1795380000900` adds `agent_settings.agent_posts`, `runs.posts`, `runs.post_count`, `chat_messages.source` and `chat_messages.model`.
 
 ## What changed when the runner took every run (2026-11-23)
 

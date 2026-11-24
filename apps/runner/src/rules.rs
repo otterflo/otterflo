@@ -120,7 +120,7 @@ const ALIASES: [(&str, &str); 3] = [("bash", "shell"), ("write", "edit"), ("patc
 const TOOL_ACTIONS: [(&str, &str); 2] = [("write", "edit"), ("patch", "edit")];
 
 /// Otterflo MCP tools that only read (`readOnlyHint`).
-pub const OTTERFLO_READ_ONLY: [&str; 8] = [
+pub const OTTERFLO_READ_ONLY: [&str; 9] = [
     "list_files",
     "read_file",
     "search_files",
@@ -129,6 +129,7 @@ pub const OTTERFLO_READ_ONLY: [&str; 8] = [
     "grep_files",
     "list_sources",
     "describe_source",
+    "list_automations",
 ];
 
 /// The MCP server's name for the run's tools, in step events (`tool.server`).

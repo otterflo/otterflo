@@ -1,6 +1,7 @@
 import { createRoute, lazyRouteComponent, redirect, type AnyRoute, type RouteComponent } from "@tanstack/react-router";
 import { Settings01Icon } from "@otterflo/ui/lib/icons";
 import { defineActivity } from "@/shell/activity";
+import { validateUsageSearch } from "@/features/spend/usage";
 import { SettingsLayout } from "./settings-layout";
 
 /** `/settings/teams?team=<id>`: the team open on the right. */
@@ -43,8 +44,18 @@ export const settingsActivity = defineActivity({
         }),
         page("api-keys", lazyRouteComponent(() => import("./api-keys-page"), "ApiKeysPage")),
         page("connections", lazyRouteComponent(() => import("./connections-page"), "ConnectionsPage")),
+        // Connect Postgres (W37): features/sources.
+        page("connections/postgres", lazyRouteComponent(() => import("@/features/sources/connect-page"), "ConnectSourcePage")),
         page("models", lazyRouteComponent(() => import("./models-page"), "ModelsPage")),
         page("agent-rules", lazyRouteComponent(() => import("./agent-rules-page"), "AgentRulesPage")),
+        // Spend (W42, W43): features/spend.
+        createRoute({
+          getParentRoute: () => settings,
+          path: "usage",
+          validateSearch: validateUsageSearch,
+          component: lazyRouteComponent(() => import("@/features/spend/usage-page"), "UsagePage"),
+        }),
+        page("budgets", lazyRouteComponent(() => import("@/features/spend/budgets-page"), "BudgetsPage")),
       ]),
     ];
   },

@@ -28,6 +28,8 @@ export const RUN_EVENT_TYPES = [
   'step.finished',
   'approval.requested',
   'approval.resolved',
+  // The MCP server's: an agent's post (contracts/agent-runs.md, "Posts and the session").
+  'post.created',
   'run.finished',
   'run.failed',
   'run.stopped',

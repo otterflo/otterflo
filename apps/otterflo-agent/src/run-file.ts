@@ -24,7 +24,11 @@ export interface HistoryMessage {
 
 export interface RunFile {
   version: 1;
-  run: { id: string; kind: 'chat' | 'task'; taskId: string | null; agent: { name: string } };
+  /**
+   * `posts`: the run talks to people with post_message, and its own text is its session
+   * (contracts/agent-runs.md, "Posts and the session"). False when the run file doesn't say.
+   */
+  run: { id: string; kind: 'chat' | 'task'; taskId: string | null; agent: { name: string }; posts: boolean };
   history: HistoryMessage[];
   person: { name: string };
   workspace: { name: string };
@@ -84,6 +88,7 @@ export function parseRunFile(parsed: unknown): RunFile {
       kind: run!.kind as 'chat' | 'task',
       taskId: text(run!.taskId),
       agent: { name: text(agent?.name) ?? 'Otterflo' },
+      posts: run!.posts === true,
     },
     history: history
       .map((item) => object(item))

@@ -15,6 +15,14 @@ import { Chat } from './chat.entity.js';
 export const MESSAGE_ROLES = ['user', 'assistant', 'tool'] as const;
 export type MessageRole = (typeof MESSAGE_ROLES)[number];
 
+/**
+ * How an agent's message came to be (contracts/agent-runs.md, "Posts and the session"): the agent
+ * posted it with post_message, or its run posted nothing and its final answer was posted for it.
+ * Agents' messages saved the old way have none (`legacy` to clients).
+ */
+export const MESSAGE_SOURCES = ['post', 'final_answer'] as const;
+export type MessageSource = (typeof MESSAGE_SOURCES)[number];
+
 export interface MessageAttachment {
   nodeId: string;
   /**
@@ -33,6 +41,7 @@ export interface AgentRef {
 @Entity({ name: 'chat_messages' })
 @Index(['chatId', 'createdAt'])
 @Check(`"role" IN (${MESSAGE_ROLES.map((role) => `'${role}'`).join(', ')})`)
+@Check(`"source" IS NULL OR "source" IN (${MESSAGE_SOURCES.map((source) => `'${source}'`).join(', ')})`)
 export class ChatMessage {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -60,6 +69,22 @@ export class ChatMessage {
    */
   @Column({ type: 'uuid', array: true, nullable: true })
   sourceRoots: string[] | null;
+
+  /**
+   * For an agent's message: the data sources its run had looked at before it, as
+   * `<sourceId>:<audienceId>` (`:default` for the default audience). Null on messages from before
+   * this was recorded, which count as every source their person can query now.
+   */
+  @Column({ type: 'text', array: true, nullable: true })
+  sourceUses: string[] | null;
+
+  /** An agent's post or final answer; null for people's messages and agents' messages saved the old way. */
+  @Column({ type: 'text', nullable: true })
+  source: MessageSource | null;
+
+  /** For a post or final answer: the model of the run that wrote it. */
+  @Column({ type: 'jsonb', nullable: true })
+  model: { provider: string; id: string } | null;
 
   /** The run this message started (a person's message) or came from (an agent's). */
   @Index()

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { SharingModule } from '../sharing/sharing.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { SourcesController } from './controllers/sources.controller.js';
 import { WorkspaceSourcesController } from './controllers/workspace-sources.controller.js';
@@ -13,7 +14,7 @@ import { SourcesService } from './services/sources.service.js';
  * column rules per audience. Queries run in a runner, which the API reaches only through Redis.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([Source]), WorkspacesModule],
+  imports: [TypeOrmModule.forFeature([Source]), WorkspacesModule, SharingModule],
   controllers: [WorkspaceSourcesController, SourcesController],
   providers: [SourcesService, SourceRunnerService, SourceToolsService],
   exports: [SourceToolsService],

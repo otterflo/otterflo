@@ -5,9 +5,18 @@ import { isUuid } from '../../common/lib/ids.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import { folderKey, type Reader, readerFor, type RootAccess, type TeamRoot } from '../lib/hidden-parts.js';
+import { isSourceTool, type SourceUse } from '../lib/source-uses.js';
 import { stepPlaces, teamFolderOf } from '../lib/step-places.js';
+import { SourceUsesService } from './source-uses.service.js';
 
 const NONE: RootAccess = { all: false, roots: new Set() };
+
+/** Where a chat run's step or approval card works: its share roots, and for a source tool the data sources it looked at. */
+export interface StepUse {
+  roots: string[];
+  /** Set for `query_source` and `describe_source` only. */
+  sources: { uses: SourceUse[]; all: boolean } | null;
+}
 
 /**
  * Share roots (team folders) as the hidden parts of shared chats need them: what a person can
@@ -20,6 +29,7 @@ export class ShareRootsService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly tasks: TasksService,
+    private readonly sourceUses: SourceUsesService,
   ) {}
 
   /** The workspace's teams and their folders. */
@@ -61,6 +71,20 @@ export class ShareRootsService {
   async reader(workspaceId: string, userId: string, teams?: readonly TeamRoot[]): Promise<Reader> {
     const [all, access] = await Promise.all([teams ? Promise.resolve(teams) : this.teams(workspaceId), this.accessOf(workspaceId, userId)]);
     return readerFor(all, access);
+  }
+
+  /**
+   * Where a chat run's step (or approval card) works. A `query_source` or `describe_source` call
+   * works in the folder of the source it names, as its person's audience on it; when the source
+   * can't be told, in every folder and every source its person can reach (fail closed). Other
+   * tools: `rootsForStep`.
+   */
+  async useOfStep(run: { workspaceId: string; startedBy: string }, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
+    if (!isSourceTool(tool)) return { roots: await this.rootsForStep(run, tool, input), sources: null };
+    const teams = await this.teams(run.workspaceId);
+    const found = await this.sourceUses.forStep(run, input, new Map(teams.map((team) => [team.id, team.rootId])));
+    const roots = found.rootId ? [found.rootId] : await this.rootsOf(run.workspaceId, run.startedBy, teams);
+    return { roots, sources: { uses: found.uses, all: found.all } };
   }
 
   /**

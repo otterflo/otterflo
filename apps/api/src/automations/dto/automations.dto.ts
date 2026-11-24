@@ -1,0 +1,699 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
+import { Trim } from '../../common/dto/common.dto.js';
+import { PersonRefDto } from '../../runs/dto/runs.dto.js';
+import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
+import { BUDGET_LIMITS, RUN_MODES, RUN_STATUSES, type RunMode } from '../../runs/lib/run-types.js';
+import { TASK_STATUSES } from '../../tasks/lib/task-file.js';
+import {
+  ACTION_KINDS,
+  AUTOMATION_STATES,
+  type AutomationState,
+  EVENT_KINDS,
+  FIRING_KINDS,
+  FIRING_STATUSES,
+  type FiringKind,
+  type FiringStatus,
+  LIMITS,
+  PAUSED_REASONS,
+  type PausedReason,
+  SKIP_REASONS,
+  type SkipReason,
+  TRIGGER_KINDS,
+  type TriggerKind,
+} from '../lib/automation-types.js';
+
+const ONE_LINE = /^[^\r\n]*$/;
+
+// --- requests -----------------------------------------------------------------------------------
+
+export class AutomationFolderInputDto {
+  @ApiProperty({ format: 'uuid', description: 'The team folder.' })
+  @IsUUID('all')
+  teamId: string;
+
+  @ApiPropertyOptional({ type: String, format: 'uuid', nullable: true, description: 'A project folder inside the team folder.' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID('all')
+  projectId?: string | null;
+}
+
+export class AutomationAgentInputDto {
+  @ApiProperty({ example: 'otterflo', description: 'An agent this server can start and the workspace has on.' })
+  @IsString()
+  @Matches(AGENT_ID_PATTERN, { message: 'agent.id must be an agent id such as otterflo' })
+  id: string;
+
+  @ApiPropertyOptional({ type: ModelRefDto, description: "Default: the workspace's default model, saved as it is now." })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ModelRefDto)
+  model?: ModelRefDto;
+}
+
+export class AutomationBudgetInputDto {
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents, description: "US cents; null: the workspace's default." })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(1)
+  @Max(BUDGET_LIMITS.maxCostCents)
+  maxCostCents?: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 1, maximum: BUDGET_LIMITS.maxMinutes, description: "Working minutes; null: the workspace's default." })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(1)
+  @Max(BUDGET_LIMITS.maxMinutes)
+  maxMinutes?: number | null;
+}
+
+export class AutomationActionInputDto {
+  @ApiProperty({ enum: ACTION_KINDS, default: 'chat' })
+  @IsIn(ACTION_KINDS)
+  kind: 'chat' | 'task';
+
+  @ApiPropertyOptional({ example: 'Weekly report {{date}}', description: 'For `task`: the title template. `{{date}}`, `{{time}}`, `{{trigger}}`, `{{automation}}`.' })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @Length(1, LIMITS.title)
+  @Matches(ONE_LINE, { message: 'action.title is one line' })
+  title?: string;
+
+  @ApiPropertyOptional({ description: "For `task`: the task's description, with the same placeholders." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(LIMITS.taskDescription)
+  description?: string;
+
+  @ApiPropertyOptional({ enum: TASK_STATUSES, default: 'todo', description: "For `task`: the task's status before the run moves it to In progress." })
+  @IsOptional()
+  @IsIn(TASK_STATUSES)
+  status?: string;
+}
+
+export class AutomationTriggerInputDto {
+  @ApiPropertyOptional({ description: 'Keeps the id of a trigger of the same kind (PATCH).' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 64)
+  id?: string;
+
+  @ApiProperty({ enum: TRIGGER_KINDS })
+  @IsIn(TRIGGER_KINDS)
+  kind: TriggerKind;
+
+  @ApiPropertyOptional({ example: '0 9 * * 1', description: 'For `schedule`: five cron fields, at most every 5 minutes.' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 200)
+  cron?: string;
+
+  @ApiPropertyOptional({ example: 'Europe/London', default: 'UTC', description: 'For `schedule`: an IANA time zone.' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 64)
+  timeZone?: string;
+
+  @ApiPropertyOptional({ enum: EVENT_KINDS, isArray: true, description: 'For `event`: the changes it listens to.' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(EVENT_KINDS.length)
+  @IsIn(EVENT_KINDS, { each: true })
+  on?: string[];
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'reports/**/*.csv', description: "For `event`: a glob relative to the automation's folder." })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @Length(1, LIMITS.glob)
+  path?: string | null;
+
+  @ApiPropertyOptional({ enum: TASK_STATUSES, isArray: true, nullable: true, description: "For task events: the task's new status must be one of these." })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(TASK_STATUSES.length)
+  @IsIn(TASK_STATUSES, { each: true })
+  status?: string[] | null;
+}
+
+export class AutomationLimitsInputDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: LIMITS.maxRunsPerDay, default: LIMITS.defaultRunsPerDay })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(LIMITS.maxRunsPerDay)
+  maxRunsPerDay?: number;
+}
+
+export class CreateAutomationDto {
+  @ApiProperty({ example: 'Weekly report' })
+  @Trim()
+  @IsString()
+  @Length(1, LIMITS.name)
+  @Matches(ONE_LINE, { message: 'name is one line' })
+  name: string;
+
+  @ApiPropertyOptional({ maxLength: LIMITS.description })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @MaxLength(LIMITS.description)
+  description?: string;
+
+  @ApiProperty({ type: AutomationFolderInputDto })
+  @ValidateNested()
+  @Type(() => AutomationFolderInputDto)
+  folder: AutomationFolderInputDto;
+
+  @ApiPropertyOptional({ type: AutomationAgentInputDto, description: "Default: the workspace's default agent and model, saved as they are now." })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationAgentInputDto)
+  agent?: AutomationAgentInputDto;
+
+  @ApiPropertyOptional({ enum: RUN_MODES, default: 'ask_before_changes' })
+  @IsOptional()
+  @IsIn(RUN_MODES)
+  mode?: RunMode;
+
+  @ApiPropertyOptional({ type: AutomationBudgetInputDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationBudgetInputDto)
+  budget?: AutomationBudgetInputDto;
+
+  @ApiProperty({ example: 'Summarise what changed in the folder this week, in five bullet points.' })
+  @IsString()
+  @Length(1, LIMITS.instruction)
+  instruction: string;
+
+  @ApiPropertyOptional({ type: AutomationActionInputDto, description: 'Default `{ kind: "chat" }`.' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationActionInputDto)
+  action?: AutomationActionInputDto;
+
+  @ApiProperty({ type: AutomationTriggerInputDto, isArray: true, minItems: 1, maxItems: LIMITS.triggers })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(LIMITS.triggers)
+  @ValidateNested({ each: true })
+  @Type(() => AutomationTriggerInputDto)
+  triggers: AutomationTriggerInputDto[];
+
+  @ApiPropertyOptional({ type: AutomationLimitsInputDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationLimitsInputDto)
+  limits?: AutomationLimitsInputDto;
+}
+
+export class UpdateAutomationDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @Length(1, LIMITS.name)
+  @Matches(ONE_LINE, { message: 'name is one line' })
+  name?: string;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @Trim()
+  @IsString()
+  @MaxLength(LIMITS.description)
+  description?: string | null;
+
+  @ApiPropertyOptional({ type: AutomationFolderInputDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationFolderInputDto)
+  folder?: AutomationFolderInputDto;
+
+  @ApiPropertyOptional({ type: AutomationAgentInputDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationAgentInputDto)
+  agent?: AutomationAgentInputDto;
+
+  @ApiPropertyOptional({ enum: RUN_MODES })
+  @IsOptional()
+  @IsIn(RUN_MODES)
+  mode?: RunMode;
+
+  @ApiPropertyOptional({ type: AutomationBudgetInputDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationBudgetInputDto)
+  budget?: AutomationBudgetInputDto;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, LIMITS.instruction)
+  instruction?: string;
+
+  @ApiPropertyOptional({ type: AutomationActionInputDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationActionInputDto)
+  action?: AutomationActionInputDto;
+
+  @ApiPropertyOptional({ type: AutomationTriggerInputDto, isArray: true, description: 'Replaces the triggers.' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(LIMITS.triggers)
+  @ValidateNested({ each: true })
+  @Type(() => AutomationTriggerInputDto)
+  triggers?: AutomationTriggerInputDto[];
+
+  @ApiPropertyOptional({ type: AutomationLimitsInputDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AutomationLimitsInputDto)
+  limits?: AutomationLimitsInputDto;
+}
+
+export class ListAutomationsQueryDto {
+  @ApiPropertyOptional({ format: 'uuid', description: "Only this team folder's (its projects' included)." })
+  @IsOptional()
+  @IsUUID('all')
+  teamId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: "Only this project folder's." })
+  @IsOptional()
+  @IsUUID('all')
+  projectId?: string;
+}
+
+export class ListFiringsQueryDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'A firing id: the page before it.' })
+  @IsOptional()
+  @IsUUID('all')
+  before?: string;
+}
+
+const NOTICE_FILTERS = ['open', 'handled', 'all'] as const;
+
+export class ListAutomationNoticesQueryDto {
+  @ApiPropertyOptional({ enum: NOTICE_FILTERS, default: 'all' })
+  @IsOptional()
+  @IsIn(NOTICE_FILTERS)
+  status?: (typeof NOTICE_FILTERS)[number];
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Only items created (handled ones: marked done) at or after it.' })
+  @IsOptional()
+  @IsISO8601()
+  since?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+export class MarkAutomationNoticesDoneDto {
+  @ApiPropertyOptional({ type: String, isArray: true, format: 'uuid', maxItems: 200 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('all', { each: true })
+  noticeIds?: string[];
+
+  @ApiPropertyOptional({ description: 'Every item still open.' })
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
+}
+
+// --- responses ----------------------------------------------------------------------------------
+
+export class AutomationFolderDto {
+  @ApiProperty({ format: 'uuid' })
+  teamId: string;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  projectId: string | null;
+
+  @ApiProperty({ example: 'Spring launch' })
+  name: string;
+
+  @ApiProperty({ example: '/Marketing/Spring launch' })
+  path: string;
+}
+
+class AutomationModelDto {
+  @ApiProperty({ example: 'anthropic' })
+  provider: string;
+
+  @ApiProperty({ example: 'claude-sonnet-5-5' })
+  id: string;
+}
+
+export class AutomationAgentDto {
+  @ApiProperty({ example: 'otterflo' })
+  id: string;
+
+  @ApiProperty({ example: 'Otterflo' })
+  name: string;
+
+  @ApiProperty({ type: AutomationModelDto })
+  model: AutomationModelDto;
+}
+
+export class AutomationBudgetDto {
+  @ApiProperty({ type: Number, nullable: true })
+  maxCostCents: number | null;
+
+  @ApiProperty({ type: Number, nullable: true })
+  maxMinutes: number | null;
+}
+
+export class AutomationActionDto {
+  @ApiProperty({ enum: ACTION_KINDS })
+  kind: 'chat' | 'task';
+
+  @ApiPropertyOptional({ type: String, format: 'uuid', nullable: true, description: 'For `chat`: the chat it posts in.' })
+  chatId?: string | null;
+
+  @ApiPropertyOptional({ description: 'For `task`.' })
+  title?: string;
+
+  @ApiPropertyOptional({ description: 'For `task`.' })
+  description?: string;
+
+  @ApiPropertyOptional({ enum: TASK_STATUSES, description: 'For `task`.' })
+  status?: string;
+}
+
+export class AutomationTriggerDto {
+  @ApiProperty()
+  id: string;
+
+  @ApiProperty({ enum: TRIGGER_KINDS })
+  kind: TriggerKind;
+
+  @ApiPropertyOptional({ example: '0 9 * * 1' })
+  cron?: string;
+
+  @ApiPropertyOptional({ example: 'Europe/London' })
+  timeZone?: string;
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true })
+  nextAt?: string | null;
+
+  @ApiPropertyOptional({ enum: EVENT_KINDS, isArray: true })
+  on?: string[];
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  path?: string | null;
+
+  @ApiPropertyOptional({ enum: TASK_STATUSES, isArray: true, nullable: true })
+  status?: string[] | null;
+
+  @ApiPropertyOptional({ example: 'ofh_…' })
+  hookId?: string;
+
+  @ApiPropertyOptional({ example: 'https://api.example.com/v1/hooks/ofh_…' })
+  url?: string;
+}
+
+export class AutomationLimitsDto {
+  @ApiProperty({ example: 24 })
+  maxRunsPerDay: number;
+}
+
+export class LastFiringDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ enum: FIRING_KINDS })
+  kind: FiringKind;
+
+  @ApiProperty({ enum: FIRING_STATUSES })
+  status: FiringStatus;
+
+  @ApiProperty({ enum: SKIP_REASONS, nullable: true })
+  reason: SkipReason | null;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  at: Date;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  runId: string | null;
+}
+
+export class AutomationDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ format: 'uuid' })
+  workspaceId: string;
+
+  @ApiProperty({ example: 'Weekly report' })
+  name: string;
+
+  @ApiProperty()
+  description: string;
+
+  @ApiProperty({ type: AutomationFolderDto })
+  folder: AutomationFolderDto;
+
+  @ApiProperty({ type: PersonRefDto, description: 'The person it acts for.' })
+  owner: PersonRefDto;
+
+  @ApiProperty({ type: AutomationAgentDto })
+  agent: AutomationAgentDto;
+
+  @ApiProperty({ enum: RUN_MODES })
+  mode: RunMode;
+
+  @ApiProperty({ type: AutomationBudgetDto })
+  budget: AutomationBudgetDto;
+
+  @ApiProperty()
+  instruction: string;
+
+  @ApiProperty({ type: AutomationActionDto })
+  action: AutomationActionDto;
+
+  @ApiProperty({ type: AutomationTriggerDto, isArray: true })
+  triggers: AutomationTriggerDto[];
+
+  @ApiProperty({ type: AutomationLimitsDto })
+  limits: AutomationLimitsDto;
+
+  @ApiProperty({ enum: AUTOMATION_STATES })
+  state: AutomationState;
+
+  @ApiProperty({ enum: PAUSED_REASONS, nullable: true })
+  pausedReason: PausedReason | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  pausedAt: Date | null;
+
+  @ApiProperty({ type: PersonRefDto, nullable: true })
+  pausedBy: PersonRefDto | null;
+
+  @ApiProperty({ example: 3 })
+  runsToday: number;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  nextRunAt: Date | null;
+
+  @ApiProperty({ type: LastFiringDto, nullable: true })
+  lastFiring: LastFiringDto | null;
+
+  @ApiProperty({ description: 'The caller is its owner, so they may change it.' })
+  canEdit: boolean;
+
+  @ApiProperty({ description: 'The caller may pause, resume and delete it.' })
+  canManage: boolean;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt: Date;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  updatedAt: Date;
+
+  @ApiPropertyOptional({ description: 'Only when a webhook was added, or its secret rotated (a take-over): shown once.' })
+  webhookSecret?: string;
+}
+
+export class WebhookSecretDto {
+  @ApiProperty({ example: 'ofh_…' })
+  hookId: string;
+
+  @ApiProperty({ example: 'https://api.example.com/v1/hooks/ofh_…' })
+  url: string;
+
+  @ApiProperty({ example: 'ofwh_…', description: 'Shown once.' })
+  secret: string;
+}
+
+class FiringTriggerDto {
+  @ApiProperty({ type: String, nullable: true })
+  id: string | null;
+
+  @ApiProperty({ enum: FIRING_KINDS })
+  kind: FiringKind;
+}
+
+class FiringRunDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ enum: RUN_STATUSES })
+  status: string;
+}
+
+class FiringPayloadDto {
+  @ApiProperty({ type: String, nullable: true })
+  contentType: string | null;
+
+  @ApiProperty()
+  bytes: number;
+
+  @ApiProperty()
+  truncated: boolean;
+
+  @ApiProperty()
+  text: string;
+}
+
+export class FiringDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ format: 'uuid' })
+  automationId: string;
+
+  @ApiProperty({ type: FiringTriggerDto })
+  trigger: FiringTriggerDto;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  scheduledFor: Date | null;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  receivedAt: Date;
+
+  @ApiProperty({ enum: FIRING_STATUSES })
+  status: FiringStatus;
+
+  @ApiProperty({ enum: SKIP_REASONS, nullable: true })
+  reason: SkipReason | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  error: string | null;
+
+  @ApiProperty({ type: FiringRunDto, nullable: true })
+  run: FiringRunDto | null;
+
+  @ApiProperty({ example: '3 changes in /Marketing' })
+  summary: string;
+
+  @ApiProperty({ type: Object, isArray: true, nullable: true })
+  changes: unknown[] | null;
+
+  @ApiProperty({ type: Number, nullable: true })
+  total: number | null;
+
+  @ApiProperty({ type: FiringPayloadDto, nullable: true, description: 'For a webhook, to the owner only.' })
+  payload: FiringPayloadDto | null;
+
+  @ApiProperty({ type: PersonRefDto, nullable: true })
+  by: PersonRefDto | null;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt: Date;
+}
+
+export class HookAcceptedDto {
+  @ApiProperty({ format: 'uuid' })
+  firingId: string;
+
+  @ApiProperty({ enum: FIRING_STATUSES })
+  status: FiringStatus;
+
+  @ApiProperty({ enum: SKIP_REASONS, nullable: true })
+  reason: SkipReason | null;
+}
+
+class NoticeAutomationDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty()
+  name: string;
+
+  @ApiProperty({ type: PersonRefDto })
+  owner: PersonRefDto;
+}
+
+export class InboxAutomationNoticeDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ enum: ['automation_paused'] })
+  kind: 'automation_paused';
+
+  @ApiProperty({ enum: PAUSED_REASONS })
+  reason: PausedReason;
+
+  @ApiProperty()
+  message: string;
+
+  @ApiProperty({ type: NoticeAutomationDto })
+  automation: NoticeAutomationDto;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt: Date;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  doneAt: Date | null;
+}
+
+export class MarkAutomationNoticesDoneResultDto {
+  @ApiProperty({ type: String, isArray: true, format: 'uuid' })
+  noticeIds: string[];
+}

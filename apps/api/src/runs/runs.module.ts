@@ -50,6 +50,7 @@ import { WorkspaceRunsController } from './controllers/workspace-runs.controller
   ],
   controllers: [RunsController, RunsInternalController, TaskRunsController, WorkspaceRunsController],
   providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService, RunChangesService, RunSpendService],
-  exports: [RunsService, RunStreamsService],
+  // TaskRunsService: automations start task runs (contracts/automations.md).
+  exports: [RunsService, RunStreamsService, TaskRunsService],
 })
 export class RunsModule {}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,6 +50,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
+import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
@@ -387,38 +388,41 @@ export function FilesSidePanel() {
                     />
                   </TreeRow>
                 ) : (
-                  <ExplorerNodeRow
-                    key={row.node.id}
-                    node={row.node}
-                    depth={row.depth}
-                    team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
-                    expanded={row.node.kind === "folder" ? files.expanded.has(row.node.id) : undefined}
-                    selected={files.selectedId === row.node.id}
-                    focusable={currentFocus === row.node.id}
-                    renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
-                    dropTarget={dropTargetId === row.node.id}
-                    trailing={
-                      agents.nodes.has(row.node.id) ? (
-                        <TreeAgentWorking />
-                      ) : syncing.busyNodes.has(row.node.id) || busyFolders.has(row.node.id) ? (
-                        <TreeSyncing />
-                      ) : showsAgentEdit(row.node, files.kept[row.node.id] ?? null) ? (
-                        <TreeAgentDot />
-                      ) : row.node.parentId === null && !canWrite(row.node.id) ? (
-                        <TreeReadOnly />
-                      ) : null
-                    }
-                    onActivate={() => activate(row.node)}
-                    onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
-                    onRename={async (name) => {
-                      store.startEdit(null);
-                      await actions.rename(row.node.id, name);
-                    }}
-                    onCancelRename={() => store.startEdit(null)}
-                    onDragOver={(event) => onRowDragOver(event, row.node)}
-                    onDrop={(event) => onRowDrop(event, row.node)}
-                    onDragEnd={endDrag}
-                  />
+                  <Fragment key={row.node.id}>
+                    <ExplorerNodeRow
+                      node={row.node}
+                      depth={row.depth}
+                      team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
+                      expanded={row.node.kind === "folder" ? files.expanded.has(row.node.id) : undefined}
+                      selected={files.selectedId === row.node.id}
+                      focusable={currentFocus === row.node.id}
+                      renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
+                      dropTarget={dropTargetId === row.node.id}
+                      trailing={
+                        agents.nodes.has(row.node.id) ? (
+                          <TreeAgentWorking />
+                        ) : syncing.busyNodes.has(row.node.id) || busyFolders.has(row.node.id) ? (
+                          <TreeSyncing />
+                        ) : showsAgentEdit(row.node, files.kept[row.node.id] ?? null) ? (
+                          <TreeAgentDot />
+                        ) : row.node.parentId === null && !canWrite(row.node.id) ? (
+                          <TreeReadOnly />
+                        ) : null
+                      }
+                      onActivate={() => activate(row.node)}
+                      onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
+                      onRename={async (name) => {
+                        store.startEdit(null);
+                        await actions.rename(row.node.id, name);
+                      }}
+                      onCancelRename={() => store.startEdit(null)}
+                      onDragOver={(event) => onRowDragOver(event, row.node)}
+                      onDrop={(event) => onRowDrop(event, row.node)}
+                      onDragEnd={endDrag}
+                    />
+                    {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
+                    {row.node.parentId === null && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
+                  </Fragment>
                 ),
               )}
             </ContextMenuTrigger>

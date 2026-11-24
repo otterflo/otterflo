@@ -1,14 +1,16 @@
 import { ConnectIcon } from "@otterflo/ui/lib/icons";
+import { ConnectDatabaseButton, DatabasesSection } from "@/features/sources/settings-section";
 import { EmptyBox, SettingsPage } from "./settings-page";
 
 /**
- * W12, Connections. The API doesn't serve connections or runners yet, so the page is the
- * board's empty state: nothing connected, and no catalog to add from until adding works.
+ * W12, Connections. Databases are built (features/sources, W37); other connections and runners
+ * aren't served by the API yet, so they keep the board's empty state.
  */
 export function ConnectionsPage() {
   return (
-    <SettingsPage title="Connections">
-      <EmptyBox icon={ConnectIcon}>No connections yet.</EmptyBox>
+    <SettingsPage title="Connections" action={<ConnectDatabaseButton />}>
+      <DatabasesSection />
+      <EmptyBox icon={ConnectIcon}>No other connections yet.</EmptyBox>
     </SettingsPage>
   );
 }

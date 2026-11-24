@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vitest";
+import type { Message } from "@/lib/api/types";
+import { applyRunEvents, emptyRunState, type RunState } from "../../run-state";
+import type { Approval, Run, RunEvent } from "../../run-types";
+import { endLine, isPostsRun, postMayHaveLanded, runCostLine, runSteps, sessionLog, statusLine, stepCounts, stepKind } from "../posts";
+
+const priya = { userId: "u_priya", name: "Priya Shah" };
+const sam = { userId: "u_sam", name: "Sam Okafor" };
+
+function run(partial: Partial<Run> & { posts?: boolean } = {}): Run {
+  return {
+    id: "run-1",
+    workspaceId: "ws",
+    kind: "chat",
+    chatId: "chat-1",
+    taskId: null,
+    agent: { id: "otterflo", name: "Otterflo", harness: "otterflo" },
+    model: { provider: "anthropic", id: "claude-opus-5-5" },
+    startedBy: priya,
+    status: "running",
+    mode: "ask_before_changes",
+    budget: { maxCostCents: 500, maxMinutes: 30 },
+    usage: { inputTokens: 0, outputTokens: 0, costCents: 0 },
+    sandbox: null,
+    summary: null,
+    error: null,
+    changedFiles: [],
+    conflicts: [],
+    contentHidden: false,
+    createdAt: "2026-11-23T09:00:00.000Z",
+    startedAt: "2026-11-23T09:00:00.000Z",
+    finishedAt: null,
+    ...partial,
+  } as Run;
+}
+
+function message(partial: Partial<Message> = {}): Message {
+  return {
+    id: "m-1",
+    chatId: "chat-1",
+    role: "assistant",
+    content: "Done.",
+    attachments: [],
+    author: { userId: priya.userId, agent: { id: "otterflo", name: "Otterflo" }, name: priya.name },
+    runId: "run-1",
+    createdAt: "2026-11-23T09:01:00.000Z",
+    ...partial,
+  };
+}
+
+const step = (seq: number, stepId: string, name: string, title: string, extra: Partial<Extract<RunEvent, { type: "step.started" }>> = {}): RunEvent => ({
+  type: "step.started",
+  seq,
+  stepId,
+  tool: { name, server: "otterflo" },
+  title,
+  ...extra,
+});
+const done = (seq: number, stepId: string, summary = "Done"): RunEvent => ({ type: "step.finished", seq, stepId, status: "ok", summary });
+
+function state(events: RunEvent[], partial: Partial<RunState> = {}): RunState {
+  return { ...applyRunEvents(emptyRunState("run-1"), [{ type: "run.started", seq: 1, run: run({ posts: true }) }, ...events]), ...partial };
+}
+
+describe("posts and the session", () => {
+  it("knows a run with posts by the run, or by its posts", () => {
+    expect(isPostsRun(run({ posts: true }), [])).toBe(true);
+    expect(isPostsRun(run(), [])).toBe(false);
+    expect(isPostsRun(null, [message({ source: "post" })])).toBe(true);
+    expect(isPostsRun(null, [message({ source: "final_answer" })])).toBe(true);
+    // Older messages and older servers: the old way.
+    expect(isPostsRun(null, [message({ source: "legacy" })])).toBe(false);
+    expect(isPostsRun(null, [message()])).toBe(false);
+  });
+
+  it("counts what a run did for the folded bar, leaving out hidden steps and its posts", () => {
+    const current = state([
+      step(2, "s1", "read_file", "Read plan.md"),
+      step(3, "s2", "query_source", "Query Larkspur"),
+      step(4, "s3", "write_file", "Save plan.md"),
+      step(5, "s4", "search", 'Search for "churn"'),
+      step(6, "s5", "read_file", "Read q4.md"),
+      step(7, "s6", "post_message", "Post a message"),
+      { type: "step.started", seq: 8, stepId: "s7", tool: { name: "", server: "" }, title: "", hidden: "Finance" },
+      step(9, "s8", "Bash", "npm test", { tool: { name: "Bash", server: "sandbox" } }),
+    ]);
+    expect(runSteps(current)).toHaveLength(8);
+    expect(stepCounts(runSteps(current)).map((count) => count.label)).toEqual(["2 reads", "1 query", "1 edit", "1 search", "1 command"]);
+    expect(stepKind({ tool: { name: "post_message", server: "otterflo" } })).toBe("post");
+    expect(stepKind({ tool: { name: "summarize", server: "slack" } })).toBe("other");
+  });
+
+  it("says what the run is doing while it works, and nothing once it ended", () => {
+    const working = state([step(2, "s1", "read_file", "Read plan.md"), done(3, "s1"), step(4, "s2", "read_file", "Read q4.md")]);
+    expect(statusLine(working, "Otterflo", priya.userId)).toBe("Otterflo is working: reading q4.md · 2 steps");
+    const posting = state([step(2, "s1", "post_message", "Post a message")]);
+    expect(statusLine(posting, "Otterflo", priya.userId)).toBe("Otterflo is working: posting · 1 step");
+    const hidden = state([{ type: "step.started", seq: 2, stepId: "s1", tool: { name: "", server: "" }, title: "", hidden: "Finance" }]);
+    expect(statusLine(hidden, "Otterflo", sam.userId)).toBe("Otterflo is working: working in Finance · 1 step");
+    expect(statusLine(state([]), "Otterflo", priya.userId)).toBe("Otterflo is working");
+    expect(statusLine(applyRunEvents(emptyRunState("run-1"), []), "Otterflo", priya.userId)).toBeNull();
+    const queued = { ...emptyRunState("run-1"), status: "queued" as const };
+    expect(statusLine(queued, "Codex", priya.userId)).toBe("Queued, waiting for Codex to start");
+    const card: Approval = {
+      id: "ap-1",
+      runId: "run-1",
+      tool: "write_file",
+      title: "Save plan.md",
+      details: "",
+      input: {},
+      requestedFor: priya,
+      createdAt: "",
+      status: "pending",
+      decision: null,
+      message: null,
+      decidedAt: null,
+      expiresAt: null,
+    };
+    const waiting = state([step(2, "s1", "write_file", "Save plan.md"), { type: "approval.requested", seq: 3, approval: card }]);
+    expect(statusLine(waiting, "Otterflo", priya.userId)).toBe("Otterflo is waiting for your approval");
+    expect(statusLine(waiting, "Otterflo", sam.userId)).toBe("Otterflo is waiting for Priya's approval");
+    const ended = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: null, changedFiles: [], conflicts: [] }]);
+    expect(statusLine(ended, "Otterflo", priya.userId)).toBeNull();
+  });
+
+  it("gives a run that failed or was stopped without posting a short line, not a post", () => {
+    const failed = state([{ type: "run.failed", seq: 2, error: "The call to Anthropic failed.", summary: null, usage: null, changedFiles: [], conflicts: [] }]);
+    expect(endLine(failed, "Codex", false, priya.userId)).toBe("Codex failed: the call to Anthropic failed");
+    expect(endLine(failed, "Codex", true, priya.userId)).toBeNull();
+    const budget = state([{ type: "run.finished", seq: 2, status: "stopped", summary: "Stopped: budget spent.", usage: null, changedFiles: [], conflicts: [] }]);
+    expect(endLine(budget, "Codex", false, priya.userId)).toBe("Codex stopped: budget spent");
+    const byPerson = state([
+      { type: "run.stopped", seq: 2, by: sam },
+      { type: "run.finished", seq: 3, status: "stopped", summary: "Stopped by Sam Okafor.", usage: null, changedFiles: [], conflicts: [] },
+    ]);
+    expect(endLine(byPerson, "Codex", false, priya.userId)).toBe("Codex stopped by Sam");
+    expect(endLine(byPerson, "Codex", false, sam.userId)).toBe("Codex stopped by you");
+    // Hidden from this reader: no error, no summary.
+    const hidden = state([{ type: "run.failed", seq: 2, error: null, summary: null, usage: null, changedFiles: [], conflicts: [], hidden: ["Finance"] }]);
+    expect(endLine(hidden, "Codex", false, priya.userId)).toBe("Codex failed");
+    const silent = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: null, changedFiles: [], conflicts: [] }]);
+    expect(endLine(silent, "Codex", false, priya.userId)).toBe("Codex finished without posting");
+    expect(endLine(state([]), "Codex", false, priya.userId)).toBeNull();
+  });
+
+  it("reads the chat's messages again when a post may have landed", () => {
+    const before = state([step(2, "s1", "post_message", "Post a message")]);
+    const after = applyRunEvents(before, [done(3, "s1", "Posted")]);
+    expect(postMayHaveLanded(before, after)).toBe(true);
+    expect(postMayHaveLanded(after, after)).toBe(false);
+    const reading = state([step(2, "s1", "read_file", "Read plan.md")]);
+    expect(postMayHaveLanded(reading, applyRunEvents(reading, [done(3, "s1")]))).toBe(false);
+    // A step hidden from this reader might have been a post.
+    const hidden = state([{ type: "step.started", seq: 2, stepId: "s1", tool: { name: "", server: "" }, title: "", hidden: "Finance" }]);
+    expect(postMayHaveLanded(hidden, applyRunEvents(hidden, [{ type: "step.finished", seq: 3, stepId: "s1", status: "ok", summary: "" }]))).toBe(true);
+  });
+
+  it("puts what the run took and cost in one line", () => {
+    const ended = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: { inputTokens: 1, outputTokens: 1, costCents: 62 }, changedFiles: [], conflicts: [] }]);
+    ended.run = run({ posts: true, startedAt: "2026-11-23T09:00:00.000Z", finishedAt: "2026-11-23T09:04:00.000Z" });
+    expect(runCostLine(ended)).toBe("4 min · $0.62");
+    const working = state([]);
+    expect(runCostLine(working, Date.parse("2026-11-23T09:00:40.000Z"))).toBe("40 s");
+  });
+
+  it("copies the session as plain text, without what is hidden", () => {
+    const current = state([
+      { type: "message.delta", seq: 2, text: "Reading the plan first." },
+      { type: "message.completed", seq: 3, messageId: null, text: "Reading the plan first." },
+      step(4, "s1", "read_file", "Read plan.md"),
+      done(5, "s1", "Version 3"),
+      { type: "step.started", seq: 6, stepId: "s2", tool: { name: "", server: "" }, title: "", hidden: "Finance" },
+      { type: "run.finished", seq: 7, status: "finished", summary: "Tidied it.", usage: null, changedFiles: [], conflicts: [] },
+    ]);
+    expect(sessionLog(current, "Otterflo")).toBe(
+      ["Otterflo for Priya Shah · claude-opus-5-5 · running", "> Reading the plan first.", "- [ok] Read plan.md — Version 3", "- hidden step (used Finance)", "Summary: Tidied it."].join("\n"),
+    );
+  });
+});

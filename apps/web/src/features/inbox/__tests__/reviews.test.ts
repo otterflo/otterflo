@@ -59,12 +59,15 @@ describe("Inbox reviews", () => {
   });
 
   it("says how a handled review ended, from the person's side", () => {
-    expect(reviewOutcome({ files: 3, kept: 2, rewound: 0 })).toBe("You kept 2 of 3 files");
-    expect(reviewOutcome({ files: 3, kept: 3, rewound: 0 })).toBe("You kept 3 files");
-    expect(reviewOutcome({ files: 1, kept: 1, rewound: 0 })).toBe("You kept 1 file");
-    expect(reviewOutcome({ files: 3, kept: 0, rewound: 3 })).toBe("You rewound 3 files");
-    expect(reviewOutcome({ files: 4, kept: 2, rewound: 1 })).toBe("You kept 2, rewound 1 of 4 files");
-    expect(reviewOutcome({ files: 3, kept: 0, rewound: 0 })).toBe("Marked done");
+    // W30: every file reviewed, or marked done first.
+    expect(reviewOutcome({ files: 3, kept: 2, rewound: 0 })).toBe("Done, kept 2 of 3");
+    expect(reviewOutcome({ files: 4, kept: 4, rewound: 0 })).toBe("You kept all 4");
+    expect(reviewOutcome({ files: 1, kept: 1, rewound: 0 })).toBe("You kept it");
+    expect(reviewOutcome({ files: 3, kept: 0, rewound: 3 })).toBe("You rewound all 3");
+    expect(reviewOutcome({ files: 3, kept: 2, rewound: 1 })).toBe("2 kept, 1 rewound");
+    expect(reviewOutcome({ files: 4, kept: 2, rewound: 1 })).toBe("Done, kept 2, rewound 1 of 4");
+    expect(reviewOutcome({ files: 3, kept: 0, rewound: 1 })).toBe("Done, rewound 1 of 3");
+    expect(reviewOutcome({ files: 3, kept: 0, rewound: 0 })).toBe("Done, not reviewed");
     expect(reviewOutcome({ files: null, kept: null, rewound: null })).toBe("Marked done");
   });
 

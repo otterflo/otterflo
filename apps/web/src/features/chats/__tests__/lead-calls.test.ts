@@ -43,7 +43,7 @@ describe("a hidden card the person it waits for can't see", () => {
     expect(approvalKeyDecision(press("Backspace", { metaKey: true }), context)).toBe("deny");
   });
 
-  it("shows the hidden line and Deny with its ⌘⌫ chip, and no Allow", () => {
+  it("says it waits for them and why they can't allow it (W28): Deny with its ⌘⌫ chip, Allow locked", () => {
     const html = renderToStaticMarkup(
       createElement(HiddenApprovalCard, {
         approval: hidden,
@@ -54,9 +54,15 @@ describe("a hidden card the person it waits for can't see", () => {
         onDecide: () => {},
       }),
     );
-    expect(html).toContain("Hidden: used Customer data");
+    expect(html).toContain("Otterflo is waiting for you");
+    expect(html).toContain("You can&#x27;t see what it&#x27;s asking, so you can&#x27;t allow it.");
+    expect(html).toContain("You can&#x27;t open Customer data");
     expect(html).toMatch(/<button[^>]*aria-keyshortcuts="Meta\+Backspace"[^>]*>Deny<kbd[^>]*>⌘⌫<\/kbd><\/button>/);
-    expect(html).not.toMatch(/Allow/);
+    // Allow once shows, locked and off: it never answers ⌘↵.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Allow once: you can&#x27;t see what it asks"/);
+    expect(html).not.toMatch(/aria-keyshortcuts="Meta\+Enter"/);
+    // No Stop unless the chat gives one.
+    expect(html).not.toContain(">Stop");
     // The reason field once Deny is pressed (or ⌘⌫ from the composer).
     const denying = renderToStaticMarkup(
       createElement(HiddenApprovalCard, {

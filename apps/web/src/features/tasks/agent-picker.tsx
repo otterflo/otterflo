@@ -8,6 +8,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { ArrowDown01Icon, ArrowUp01Icon, HugeiconsIcon, Search01Icon, SquareLock02Icon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { AgentSettings, ModelProvider } from "@/features/settings/api";
+import { AskToGoOverButton, BudgetRefusedPanel } from "@/features/spend/ask";
+import { budgetRefusal, type BudgetRefusal } from "@/features/spend/requests";
 import { AgentLogo, type AgentEntry } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
@@ -33,7 +35,7 @@ import {
   type PickerMemory,
 } from "./picker-state";
 import { pickerQueries, useStartRun, useUpdateTask } from "./queries";
-import type { RunMode, Task } from "./types";
+import type { RunMode, StartRunInput, Task } from "./types";
 
 /*
  * Start with an agent (W21): the agents the workspace offers, the ones this server can't run
@@ -116,6 +118,8 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
   const start = useStartRun(workspace.id, task.id ?? "");
   const assign = useUpdateTask(workspace.id);
   const [failed, setFailed] = useState<string | null>(null);
+  // A monthly budget refused the start: the person can ask to go over it (features/spend, W44).
+  const [refused, setRefused] = useState<{ refusal: BudgetRefusal; input: StartRunInput } | null>(null);
 
   const runners = context.agents.filter((agent) => agent.kind !== "mcp");
   const assistants = context.agents.filter((agent) => agent.kind === "mcp");
@@ -125,6 +129,7 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
   const moreRunners = runners.filter((agent) => agent.more);
   const moreAssistants = assistants.filter((agent) => agent.more);
   const action = primaryAction(state, context.agents);
+  const asking = refused !== null && action.kind === "start";
   const rows = pickerRows(state, context.agents);
   const selected = context.agents.find((agent) => agent.id === state.agentId);
   const busy = start.isPending || assign.isPending;
@@ -167,6 +172,11 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
         if (conflictingRunId(error)) {
           onClose();
           toast("An agent is already working on this task", { description: "Its card is in the activity." });
+          return;
+        }
+        const refusal = budgetRefusal(error);
+        if (refusal) {
+          setRefused({ refusal, input });
           return;
         }
         setFailed(errorMessage(error, "The agent couldn't start. Try again."));
@@ -374,6 +384,7 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
         <p className="px-1.5 py-2 text-xs text-muted-foreground">Pick an agent above.</p>
       )}
 
+      {refused && asking ? <BudgetRefusedPanel refusal={refused.refusal} className="-mx-1.5 mt-1.5" /> : null}
       {failed ? (
         <p role="alert" className="mx-1 mt-1 rounded-md bg-destructive/8 px-2.5 py-2 text-xs text-destructive">
           {failed}
@@ -389,9 +400,10 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
           <Button variant="outline" shortcut="escape" onClick={onClose}>
             Cancel
           </Button>
-          <Button shortcut="mod+enter" disabled={action.disabled} loading={busy} onClick={submit}>
+          <Button shortcut={asking ? undefined : "mod+enter"} disabled={action.disabled || asking} loading={busy} onClick={submit}>
             {action.label}
           </Button>
+          {refused && asking && task.id ? <AskToGoOverButton input={{ task: { taskId: task.id, ...refused.input } }} onAsked={onClose} /> : null}
         </span>
       </PopoverFooter>
     </>

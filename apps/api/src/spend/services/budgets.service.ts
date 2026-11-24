@@ -2,12 +2,20 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
-import { invalid, notFound } from '../../common/lib/errors.js';
+import { forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { monthKey, monthOf, parseMonth, percentOf } from '../lib/budget-math.js';
 import type { BudgetScope } from '../lib/spend-types.js';
 import type { BudgetDto, BudgetsDto, SetBudgetDto } from '../dto/spend.dto.js';
+
+/** A raise for this month, as Raise the budget records it. */
+export interface RaiseInput {
+  budgetId: string;
+  amountCents: number;
+  /** The request it answers, if one. */
+  requestId?: string | null;
+}
 
 interface BudgetListRow {
   id: string;
@@ -23,6 +31,7 @@ interface BudgetListRow {
   updater_name: string | null;
   spent: string | null;
   held: string | null;
+  raised: string | null;
 }
 
 /** `?month=`, or this month. */
@@ -78,6 +87,27 @@ export class BudgetsService {
     return toBudgetDto(row!, month);
   }
 
+  /**
+   * Raise the budget (contracts/spend.md, "Asking to go over"): adds `amountCents` to the budget's
+   * limit for this month only, and records the grant. Owners and admins, signed in or with a key.
+   */
+  async raise(actor: Actor, workspaceId: string, input: RaiseInput): Promise<BudgetDto> {
+    const membership = await this.access.membership(actor, workspaceId);
+    if (membership.role === 'member') throw forbidden('Only owners and admins can raise a budget.');
+    const month = monthOf(new Date());
+    const found: unknown[] = isUuid(input.budgetId)
+      ? await this.dataSource.query(`SELECT 1 FROM "spend_budgets" WHERE "id" = $1 AND "workspace_id" = $2`, [input.budgetId, workspaceId])
+      : [];
+    if (!found.length) throw notFound('Budget not found.');
+    await this.dataSource.query(
+      `INSERT INTO "spend_grants" ("workspace_id", "budget_id", "month", "kind", "amount_cents", "request_id", "granted_by") VALUES ($1, $2, $3, 'raise', $4, $5, $6)`,
+      [workspaceId, input.budgetId, month, input.amountCents, input.requestId ?? null, actor.userId],
+    );
+    const row = (await this.rows(workspaceId, month, null)).find((budget) => budget.id === input.budgetId);
+    if (!row) throw notFound('Budget not found.');
+    return toBudgetDto(row, month);
+  }
+
   async remove(actor: Actor, workspaceId: string, budgetId: string): Promise<void> {
     await this.access.requireAdmin(actor, workspaceId, 'remove budgets');
     const rows: unknown[] = isUuid(budgetId)
@@ -92,7 +122,8 @@ export class BudgetsService {
     return this.dataSource.query(
       `SELECT b."id", b."scope", b."team_id", tm."name" AS "team_name", b."user_id", COALESCE(NULLIF(u."name", ''), u."email") AS "user_name",
               w."name" AS "workspace_name", b."limit_cents", b."updated_at", b."updated_by",
-              COALESCE(NULLIF(up."name", ''), up."email") AS "updater_name", t."spent_cents" AS "spent", t."held_cents" AS "held"
+              COALESCE(NULLIF(up."name", ''), up."email") AS "updater_name", t."spent_cents" AS "spent", t."held_cents" AS "held",
+              (SELECT SUM(g."amount_cents") FROM "spend_grants" g WHERE g."budget_id" = b."id" AND g."month" = $2 AND g."kind" = 'raise') AS "raised"
        FROM "spend_budgets" b
        JOIN "workspaces" w ON w."id" = b."workspace_id"
        LEFT JOIN "teams" tm ON tm."id" = b."team_id"
@@ -111,6 +142,7 @@ export class BudgetsService {
 
 function toBudgetDto(row: BudgetListRow, month: string): BudgetDto {
   const spentCents = Number(row.spent ?? 0);
+  const raisedCents = Number(row.raised ?? 0);
   const name = row.scope === 'workspace' ? row.workspace_name : row.scope === 'team' ? (row.team_name ?? 'Team') : (row.user_name ?? 'Former member');
   return {
     id: row.id,
@@ -119,10 +151,11 @@ function toBudgetDto(row: BudgetListRow, month: string): BudgetDto {
     person: row.user_id ? { userId: row.user_id, name: row.user_name ?? 'Former member' } : null,
     name,
     limitCents: row.limit_cents,
+    raisedCents,
     month: monthKey(month),
     spentCents,
     heldCents: Number(row.held ?? 0),
-    percent: percentOf(row.limit_cents, spentCents),
+    percent: percentOf(row.limit_cents + raisedCents, spentCents),
     updatedAt: row.updated_at,
     updatedBy: row.updated_by ? { userId: row.updated_by, name: row.updater_name ?? 'Former member' } : null,
   };

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage } from "@otterflo/ui/components/avatar";
+import { useRef, useState, type KeyboardEvent } from "react";
+import { Avatar, AvatarFallback, AvatarGroup, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -16,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import {
   Add01Icon,
   ArrowDown01Icon,
+  Edit02Icon,
   HistoryIcon,
   HugeiconsIcon,
   Link01Icon,
@@ -27,35 +29,68 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Chat } from "@/lib/api/types";
 import { initials } from "@/lib/api/use-workspace";
-import { chatMembersQuery, chatsListQuery } from "./api";
-import { timeAgo } from "./format";
+import { chatMembersQuery, chatsListQuery, renameChange } from "./api";
+import { firstName, timeAgo } from "./format";
 import { copyChatLink } from "./share-dialog";
 
 /*
- * The chat header (W04 to W07): the chat's title with its menu, who it's shared with, Share, the
- * chat history and a new chat. 32 high, like the editor's tab bar beside it.
+ * The chat header (W04 to W07, W28 to W36): the chat's title with its menu (Rename, for its
+ * creator), who shared it, the people in it, Share, the chat history and a new chat. 32 high,
+ * like the editor's tab bar beside it.
  */
 export function ChatHeader({
   workspaceId,
   chatId,
   title,
+  storedTitle,
   where,
   canShare,
   onShare,
+  sharedBy,
+  onPeople,
+  rename,
   onNewChat,
   onOpenChat,
 }: {
   workspaceId: string;
   chatId: string | null;
   title: string;
+  /** The chat's own title (null: "New chat"), which renaming starts from. */
+  storedTitle?: string | null;
   /** Beside the files (the workbench) or on its own page (Chats). */
   where: "files" | "chats";
   canShare: boolean;
   onShare: () => void;
+  /** Who shared the chat with the reader (W28): "Shared by Priya". Null for the creator. */
+  sharedBy?: string | null;
+  /** Opens who's in the chat: the Share dialog for its creator, the people list for members (W34). */
+  onPeople?: () => void;
+  /** Renaming, for the chat's creator (W33, W36). */
+  rename?: ChatRename | null;
   onNewChat: () => void;
   onOpenChat: (chatId: string) => void;
 }) {
   const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  if (chatId && rename && (editing || rename.saving !== null)) {
+    return (
+      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5">
+        <RenameField
+          initial={rename.saving ?? storedTitle ?? ""}
+          saving={rename.saving !== null}
+          onCancel={() => setEditing(false)}
+          onSave={(typed) => {
+            setEditing(false);
+            const change = renameChange(storedTitle, typed);
+            if (change) rename.save(change.title);
+          }}
+        />
+        <span className="truncate text-xs text-muted-foreground">Clear it to go back to New chat</span>
+        <span className="flex-1" />
+        <ChatMembersStack chatId={chatId} onOpen={onPeople} />
+      </header>
+    );
+  }
   return (
     <header className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4">
       {chatId ? (
@@ -76,6 +111,12 @@ export function ChatHeader({
                 Open beside the files
               </DropdownMenuItem>
             )}
+            {rename ? (
+              <DropdownMenuItem onClick={() => setEditing(true)}>
+                <HugeiconsIcon icon={Edit02Icon} strokeWidth={1.5} />
+                Rename
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem onClick={() => copyChatLink(chatId)}>
               <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
               Copy link
@@ -85,10 +126,18 @@ export function ChatHeader({
       ) : (
         <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
       )}
+      {chatId && sharedBy ? (
+        <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm border border-border pr-1.5 pl-0.75">
+          <Avatar className="size-3.5 after:hidden" aria-hidden>
+            <AvatarFallback className="text-[7px] leading-2">{initials(sharedBy)}</AvatarFallback>
+          </Avatar>
+          <span className="text-2xs font-medium text-foreground">Shared by {firstName(sharedBy)}</span>
+        </span>
+      ) : null}
       <span className="flex-1" />
-      {chatId ? <ChatMembersStack chatId={chatId} /> : null}
-      {chatId ? (
-        <Button variant="ghost" size="sm" disabled={!canShare} onClick={onShare} className="pl-1.5">
+      {chatId ? <ChatMembersStack chatId={chatId} onOpen={onPeople} /> : null}
+      {chatId && canShare ? (
+        <Button variant="ghost" size="sm" onClick={onShare} className="pl-1.5">
           <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} data-icon="inline-start" />
           Share
         </Button>
@@ -104,22 +153,100 @@ export function ChatHeader({
   );
 }
 
-/** Who the chat is shared with (W06): the creator and its members, until there is presence. */
-function ChatMembersStack({ chatId }: { chatId: string }) {
+/** Renaming, as the panel runs it: the title on its way to the API, if any, and the save itself. */
+export interface ChatRename {
+  /** The title being saved (null clears it); null while nothing is being saved. */
+  saving: string | null;
+  save: (title: string | null) => void;
+}
+
+/** The title as a field (W33): ↵ saves, Esc keeps the old one; a spinner says it's saving. */
+function RenameField({
+  initial,
+  saving,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  saving: boolean;
+  onSave: (typed: string) => void;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState(initial);
+  // ↵ or Esc settled it: the blur that follows as the field goes changes nothing.
+  const settled = useRef(false);
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (saving) return;
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      settled.current = true;
+      onSave(typed);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      settled.current = true;
+      onCancel();
+    }
+  };
+  return (
+    <span className="flex h-6 w-75 max-w-[55%] shrink-0 items-center gap-2 rounded-sm border border-border-focus bg-background px-1.5">
+      <input
+        autoFocus
+        aria-label="Chat name"
+        value={typed}
+        maxLength={200}
+        readOnly={saving}
+        placeholder="New chat"
+        onChange={(event) => setTyped(event.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={() => {
+          // Clicking away saves, as ↵ does.
+          if (saving || settled.current) return;
+          settled.current = true;
+          onSave(typed);
+        }}
+        onFocus={(event) => event.currentTarget.select()}
+        className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
+      />
+      {saving ? (
+        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" role="status">
+          <Spinner variant="current" className="size-3" />
+          Saving
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** Who's in the chat (W28, W34): the creator and its members, "3 people"; it opens the list. */
+function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => void }) {
   const { data } = useQuery({ ...chatMembersQuery(chatId), retry: false });
   if (!data || data.members.length === 0) return null;
   const people = [data.creator, ...data.members];
-  const shown = people.slice(0, 3);
+  const shown = people.slice(0, 4);
   return (
     <Tooltip>
-      <TooltipTrigger render={<AvatarGroup className="mr-1" />}>
-        {shown.map((person) => (
-          <Avatar key={person.userId} size="xs">
-            {person.image ? <AvatarImage src={person.image} alt="" /> : null}
-            <AvatarFallback>{initials(person.name)}</AvatarFallback>
-          </Avatar>
-        ))}
-        {people.length > shown.length ? <AvatarGroupCount className="size-5">+{people.length - shown.length}</AvatarGroupCount> : null}
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`${people.length} people: ${people.map((person) => person.name).join(", ")}`}
+            onClick={onOpen}
+            disabled={!onOpen}
+            className="gap-1.5 pr-2 pl-1"
+          />
+        }
+      >
+        <AvatarGroup>
+          {shown.map((person) => (
+            <Avatar key={person.userId} size="xs" aria-hidden>
+              {person.image ? <AvatarImage src={person.image} alt="" /> : null}
+              <AvatarFallback className="text-[9px] leading-2.5">{initials(person.name).slice(0, 1)}</AvatarFallback>
+            </Avatar>
+          ))}
+        </AvatarGroup>
+        {people.length} people
       </TooltipTrigger>
       <TooltipContent>{people.map((person) => person.name).join(", ")}</TooltipContent>
     </Tooltip>

@@ -33,4 +33,11 @@ export class RunRoot {
   /** Share root ids. */
   @Column({ type: 'uuid', array: true })
   roots: string[];
+
+  /**
+   * For `query_source` and `describe_source`: the data sources it looked at, as
+   * `<sourceId>:<audienceId>` (`:default` for the default audience).
+   */
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  sources: string[];
 }

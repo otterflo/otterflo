@@ -11,6 +11,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { TaskComment } from './entities/task-comment.entity.js';
 import { TaskIndexRow } from './entities/task-index-row.entity.js';
 import { TaskAccessService } from './services/task-access.service.js';
+import { TaskChangeHooks } from './services/task-change-hooks.js';
 import { TaskIndexConsumer } from './services/task-index.consumer.js';
 import { TaskIndexService } from './services/task-index.service.js';
 import { TaskStorageService } from './services/task-storage.js';
@@ -34,7 +35,9 @@ import { TasksService } from './services/tasks.service.js';
     ProjectsService,
     TasksService,
     TaskToolsFactory,
+    TaskChangeHooks,
   ],
-  exports: [TasksService, TaskToolsFactory],
+  // TaskChangeHooks: the index's writes, for automations' task triggers (contracts/automations.md).
+  exports: [TasksService, TaskToolsFactory, TaskChangeHooks],
 })
 export class TasksModule {}

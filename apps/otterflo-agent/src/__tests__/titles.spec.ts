@@ -21,6 +21,9 @@ describe('steps', () => {
     expect([toolKind('summarize_folder', true), toolKind('send_email', false)]).toEqual(['read', 'other']);
     expect(stepSummary('write_file', result({ path: '/a.md', version: 4 }))).toBe('Saved version 4');
     expect(stepSummary('list_files', result({ entries: [{}, {}] }))).toBe('2 items');
+    // A post (a run with posts): its own title, and Posted.
+    expect(stepTitle('post_message', { text: 'Done.' }, 'Post a message')).toBe('Post a message');
+    expect(stepSummary('post_message', result({ posted: true, count: 2, left: 18 }))).toBe('Posted');
     expect(errorSummary({ isError: true, content: [{ type: 'text', text: 'The person you work for said no.\nMore.' }] })).toBe('The person you work for said no.');
   });
 

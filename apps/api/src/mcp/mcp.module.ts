@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { AutomationsModule } from '../automations/automations.module.js';
+import { ChatsModule } from '../chats/chats.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SearchModule } from '../search/search.module.js';
 import { SourcesModule } from '../sources/sources.module.js';
@@ -18,7 +20,7 @@ import { RunScopeService } from './services/run-scope.service.js';
  * for a few seconds between its calls (RunCallCache); rule changes (ToolRulesModule) apply at once.
  */
 @Module({
-  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule],
+  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, AutomationsModule, ChatsModule],
   controllers: [McpController],
   providers: [McpSessionsService, McpApprovalsService, RunScopeService, RunCallCache],
 })

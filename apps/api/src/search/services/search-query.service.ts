@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
+import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import type { DocumentKind } from '../entities/search-document.entity.js';
 import { decodeCursor, encodeCursor, type SearchCursor } from '../lib/cursor.js';
 import { hitPattern, type ParsedQuery } from '../lib/query.js';
@@ -65,12 +66,17 @@ interface BestRow {
  * - chat titles and messages: chats the reader created or that are shared with them. A message
  *   counts only when the reader would see it: a person's message, or an agent's message whose
  *   run used only folders the reader can open (one from before sharing, with no folders on
- *   record: owners and admins, and its own person). Other roles never match.
+ *   record: owners and admins, and its own person), and whose looks at data sources were all as
+ *   an audience the reader may see as (contracts/chat-sharing.md; one from before those were
+ *   recorded: its own person). Other roles never match.
  * Each result is its best visible row; the snippet comes from that row alone.
  */
 @Injectable()
 export class SearchQueryService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly sourceUses: SourceUsesService,
+  ) {}
 
   async search(workspaceId: string, scope: ReaderScope, query: ParsedQuery, options: { limit?: number; cursor?: SearchCursor | null } = {}): Promise<SearchPage> {
     const limit = Math.min(Math.max(options.limit ?? DEFAULT_RESULTS, 1), MAX_RESULTS);
@@ -115,6 +121,9 @@ export class SearchQueryService {
                $4::boolean
                OR (cm.source_roots IS NOT NULL AND cm.source_roots <@ $5::uuid[])
                OR (cm.source_roots IS NULL AND cm.author_user_id = $8::uuid)
+             ) AND (
+               (cm.source_uses IS NOT NULL AND cm.source_uses <@ $13::text[])
+               OR (cm.source_uses IS NULL AND cm.author_user_id = $8::uuid)
              ))
            )))
        ),
@@ -140,6 +149,7 @@ export class SearchQueryService {
         cursor?.updatedAt ?? null,
         cursor?.key ?? null,
         limit + 1,
+        chatsAllowed ? await this.sourceUses.visibleKeys(workspaceId, scope.userId) : [],
       ],
     );
     const page = rows.slice(0, limit);

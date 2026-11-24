@@ -1,6 +1,6 @@
 # Data sources
 
-**Status: v1 built (2026-11-23), read-only, PostgreSQL only.** No screens yet: they are designed in Paper first. The architecture is in `docs/architecture.md`, "Databases and warehouses".
+**Status: v1 built (2026-11-23), read-only, PostgreSQL only.** The web app's screens are in `apps/web/src/features/sources` (Paper boards W37 to W40): Connect Postgres under Settings › Connections, and the Connections activity with each database's Tables, Masking and Access. The architecture is in `docs/architecture.md`, "Databases and warehouses".
 
 A workspace connects a database it already has. An owner or admin decides, for each column and each audience, whether people see it as it is (**visible**), see it masked (**masked**), or don't see it at all (**hidden**). People, and the agents working for them, then query the database, and each sees only what their audience may.
 
@@ -37,6 +37,7 @@ An audience is a set of teams, with a level for every column. Each source has an
 - Someone in none of those teams gets the **default audience**. It sees **visible columns only**: its level for a column is `visible` or `hidden`, never `masked`.
 - Owners and admins get an audience the same way, by their teams. Managing a source doesn't let them see more through it. They can change the rules, and every change is recorded (`updatedAt`; an audit log comes later).
 - For an agent run, the asker is the run's person (`startedBy`), with their teams as they are at the call.
+- In a shared chat, what an agent saw as its person's audience is hidden from readers whose levels now don't cover the levels it saw (`contracts/chat-sharing.md`, "Hidden parts", "Data sources"). The MCP server records the audience and the column levels each of a run's `describe_source` and `query_source` calls runs with (for a query, the levels sent to the runner), for that.
 - A new audience starts with the default audience's levels.
 - Audience: `{ id, name, teamIds, dbRole }`. `name` is 1 to 60 characters, unique on the source. `dbRole` is the database role for the audience under `enforcement: "database"`, or null (its default is `otterflo_<name as a slug>`). The default audience's is the source's `defaultDbRole` (`otterflo_default`). At most 20 audiences.
 
@@ -80,7 +81,7 @@ The output keeps Postgres' column names. When a column is masked in one branch o
 
 `GET /v1/sources/:id/setup-script` generates SQL for the database's owner to run:
 
-- a login role for the source (`otterflo_reader` unless the source's `user` names another): `LOGIN NOINHERIT`, no superuser, create or replication rights, and `default_transaction_read_only = on`;
+- a login role for the source (`otterflo_reader` unless the source's `user` names another): `LOGIN NOINHERIT`, no superuser, create or replication rights, and `default_transaction_read_only = on`. The script grants it no write rights; a login that has some from elsewhere is allowed with a warning ("Connection test");
 - a role and a schema for each audience and for the default audience, named by `dbRole`. The schema holds one view per table of the source's first schema, `WITH (security_barrier)`, with visible columns as they are, masked columns through the same masks in SQL, and hidden columns left out. The audience's role gets `USAGE` on its schema and `SELECT` on its views, and nothing else;
 - the login role as a member of each audience role `WITH INHERIT FALSE, SET TRUE` (Postgres 16 and later), so it reads nothing until the runner sets a role;
 - a comment on each schema with the rules' fingerprint, so the connection test can tell when the views are out of date.
@@ -100,11 +101,13 @@ The runner then works as the asker's audience: `SET LOCAL ROLE <dbRole>` and `SE
 | It can connect and sign in | `unreachable`, with the reason ("The database refused the password for otterflo_reader.") |
 | `transaction_read_only` is `on` inside the runner's `BEGIN READ ONLY` | `refused` |
 | The role isn't a superuser and has no replication right | `refused` |
-| The role can't `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` any table, directly or through its roles (`has_table_privilege`) | `refused`, naming up to 5 tables |
+| The role can't `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` any table, directly or through its roles (`has_table_privilege`) | `warning`: "This login can write. Every query still runs read-only." |
 | The role can't `CREATE` in the database or in a schema, and has no `CREATEDB` or `CREATEROLE` | `warning`, saying which |
-| Under `database`: each audience role exists, the login role may set it, the role can't write, and its schema has views with the current fingerprint | `refused` when a role or schema is missing or can write; `warning` when the views are out of date |
+| Under `database`: each audience role exists, the login role may set it, the role isn't a superuser and can't write, and its schema has views with the current fingerprint | `refused` when a role or schema is missing, the login role can't set it, or it is a superuser; `warning` when it can write ("The role otterflo_support can write. Every query still runs read-only.") or the views are out of date |
 
 - `ready` and `warning` can be queried. `untested`, `refused` and `unreachable` can't (`409`).
+- **A login that can write is allowed** (decided 2026-11-23). Read-only sessions are the guarantee, not the login's grants: every query runs in `BEGIN READ ONLY` on a session with `default_transaction_read_only = on`, passes the column check (one `SELECT`, functions from the allowlist only) and is rolled back. Postgres refuses a write inside a read-only transaction, and a transaction can't turn read-write once it has run a query. The test still warns, so an owner can take the rights away; the web app shows the `REVOKE` to run. A superuser or a role with the replication right stays refused: either can turn the read-only setting off.
+- Each warning and problem is one sentence in `warnings` and `problems`; `message` is the first problem, else the first warning. A login that can write comes first among the warnings.
 - The test also introspects the schemas: tables and views (not `pg_`-prefixed), their columns with type and nullability, primary keys and approximate row counts. The result is kept on the source and drives describe, rules and the setup script.
 - A query on a source whose last test is more than an hour old runs the test again first.
 
@@ -132,7 +135,7 @@ Every query runs in `BEGIN READ ONLY`, through a cursor (`DECLARE … NO SCROLL 
 | `DELETE /v1/sources/:sourceId` | Owners, admins | | `204` |
 | `POST /v1/sources/:sourceId/test` | Owners, admins | | `200` `{ source, check }`. `check`: `{ status, message, problems: string[], warnings: string[], serverVersion, tables }` |
 | `GET /v1/sources/:sourceId/schema` | Who can read its folder | | `200` `{ audience, tables: [{ schema, name, kind, rows, columns: [{ name, type, nullable, primaryKey, access, mask }] }] }`, as the caller's audience sees it: hidden columns, and tables with none left, are left out |
-| `GET /v1/sources/:sourceId/rules` | Owners, admins | | `200` `{ audiences, defaultAudience: { dbRole }, tables: [{ schema, name, kind, columns: [{ name, type, default, audiences: { [audienceId]: level }, mask, suggestion }] }] }`. `default` is the default audience's level; a column with no rule shows `hidden`. `suggestion` is `{ access, mask, defaultAccess, reason }` or null |
+| `GET /v1/sources/:sourceId/rules` | Owners, admins | | `200` `{ audiences, defaultAudience: { dbRole }, tables: [{ schema, name, kind, rows, columns: [{ name, type, default, audiences: { [audienceId]: level }, mask, suggestion }] }] }`. `rows` is the introspection's approximate count. `default` is the default audience's level; a column with no rule shows `hidden`. `suggestion` is `{ access, mask, defaultAccess, reason }` or null |
 | `PUT /v1/sources/:sourceId/audiences` | Owners, admins | `{ audiences: [{ id?, name, teamIds, dbRole? }] }`, most permissive first | `200` Audience[]. Replaces the list: an audience left out is deleted, with its levels; one without `id` is new |
 | `PATCH /v1/sources/:sourceId/rules` | Owners, admins | `{ columns: [{ schema, table, column, default?, audiences?: { [audienceId]: level }, mask? }] }`, at most 2,000 | `200`, the rules as `GET`. Merges: what a column entry leaves out stays |
 | `GET /v1/sources/:sourceId/setup-script` | Owners, admins | | `200` `text/plain`: the SQL of (a) |

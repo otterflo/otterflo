@@ -134,6 +134,8 @@ describe('agent runs (e2e)', () => {
       maxRunMode: 'full_access',
       fastModel: null,
       runBudgetCaps: { member: 500, admin: 5_000, owner: 100_000 },
+      // Posts and the session (contracts/agent-runs.md): off until an owner or admin turns it on.
+      agentPosts: false,
       agents: expect.arrayContaining([
         { id: 'otterflo', name: 'Otterflo', harness: 'otterflo', builtIn: true, enabled: true },
         { id: 'codex', name: 'Codex', harness: 'codex', builtIn: false, enabled: false },

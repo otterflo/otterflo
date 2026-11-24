@@ -13,7 +13,7 @@ import {
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Cancel01Icon, Clock01Icon, HugeiconsIcon, LockKeyIcon, MessageMultiple01Icon } from "@otterflo/ui/lib/icons";
+import { Cancel01Icon, Clock01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
 import { isEditableTarget } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { queryKeys } from "@/lib/api/queries";
@@ -27,21 +27,29 @@ import type { ChatPanelProps } from "@/shell/slots";
 import { agentDisplayName } from "@/lib/agents";
 import { FileIcon } from "@/features/files/file-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
-import { chatCreatorFromError, chatHistory, chatMembersQuery, chatQuery, messagePagesQuery } from "./api";
+import { ChatBudgetNote, noteBudgetRefusal } from "@/features/spend/ask";
+import { budgetNotes } from "@/features/spend/budget-notes";
+import { chatHistory, chatQuery, messagePagesQuery } from "./api";
 import { canAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
+import { LoadEarlier, PersonMessage, QueuedPersonMessage, StartOfHistory } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
-import { HiddenLine } from "./hidden-line";
+import { HiddenAnswer } from "./hidden-line";
+import { NoAccess, NoAccessHeader } from "./no-access";
+import { PeopleDialog } from "./people-dialog";
 import { Composer, type ComposerSubmit } from "./composer";
-import { firstName } from "./format";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
-import { canStopRun, isRunActive, pendingApprovalFor, whoCanStop } from "./run-state";
-import { RunView } from "./run-view";
+import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
+import { ChatRun } from "./session/chat-run";
+import { SessionSplit } from "./session/session-split";
 import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, type SendInput } from "./send";
 import { ShareDialog } from "./share-dialog";
+import { SharedChatContext } from "./shared-chat";
 import { chatRunId, chatTimeline, titleFromMessage } from "./timeline";
+import { useChatSharing } from "./use-chat-sharing";
 import { useRun, useRunsStore } from "./use-runs";
+import { ViewOnlyBar } from "./view-only-bar";
 
 /*
  * The chat (W04 to W07): the files workbench's chat column (the `chatPanel` slot) and the Chats
@@ -74,7 +82,13 @@ export function ChatPanel({
   const platform = useKbdPlatform();
   const queue = messageQueue(workspaceId);
 
-  const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId), retry: false });
+  const chat = useQuery({
+    ...chatQuery(chatId ?? ""),
+    enabled: Boolean(chatId),
+    retry: false,
+    // A chat the person can't open asks again now and then, so an approved request opens it (W46).
+    refetchInterval: (query) => (isApiError(query.state.error) && query.state.error.status === 403 ? 15_000 : false),
+  });
   const messages = useInfiniteQuery({ ...messagePagesQuery(chatId ?? ""), enabled: Boolean(chatId) && !chat.isError, retry: false });
   // Shared with the settings screens (the same queries); coding agents come and go as runners
   // report their images, so a minute's staleness is fine.
@@ -105,7 +119,12 @@ export function ChatPanel({
   // Members a chat is shared with see someone else's run but can't stop it (403): Stop is off,
   // and says who can stop it, the chat's creator among them.
   const stoppable = canStopRun(run, { viewerId: me.user.id, chatAccess: chat.data?.access, role: workspace.role });
-  const chatMembers = useQuery({ ...chatMembersQuery(chatId ?? ""), enabled: Boolean(chatId) && !stoppable, retry: false });
+  // Who's in the chat, who made it, renaming (./use-chat-sharing.ts).
+  const chatSharing = useChatSharing({ chatId, chat: chat.data, workspaceId, viewerId: me.user.id });
+  const chatMembers = chatSharing.members;
+  const [people, setPeople] = useState(false);
+  // A queued message taken back to edit (W31) goes back into the composer.
+  const [restore, setRestore] = useState<{ key: number; text: string } | null>(null);
   const myApproval = pendingApprovalFor(run, me.user.id);
   const [denyingId, setDenyingId] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -148,6 +167,8 @@ export function ChatPanel({
     }
     try {
       const result = await postChatMessage(sendContext, chatId, input);
+      // A run started: a budget that refused one before lets runs start again.
+      if (chatId) budgetNotes(workspaceId).clear(chatId);
       if (!chatId) {
         setLastAgent(agent.id);
         setChatId(result.chatId);
@@ -159,6 +180,10 @@ export function ChatPanel({
         void queryClient.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
         return;
       }
+      // A monthly budget refused its run: offer to ask to go over it (features/spend, W44).
+      // A monthly budget refused its run: the note above the composer says so and offers to ask
+      // to go over (features/spend, W44); it stays until they ask, dismiss it, or the budget allows runs.
+      if (chatId && noteBudgetRefusal(error, { workspaceId, input: { chat: { chatId, ...input } } })) throw error;
       toast.error("Couldn't send the message", { description: errorText(error) });
       throw error;
     }
@@ -211,39 +236,63 @@ export function ChatPanel({
   const missing = chatId && chat.isError;
   const content = (
     <>
-      <ChatHeader
-        workspaceId={workspaceId}
-        chatId={missing ? null : chatId}
-        title={missing ? "Chat" : title}
-        where={where}
-        canShare={Boolean(chatId) && !missing && (chat.data?.access ?? "owner") === "owner"}
-        onShare={() => setSharing(true)}
-        onNewChat={() => setChatId(null)}
-        onOpenChat={(id) => setChatId(id)}
-      />
+      {missing ? (
+        <NoAccessHeader notFound={isApiError(chat.error, "not_found")} />
+      ) : (
+        <ChatHeader
+          workspaceId={workspaceId}
+          chatId={chatId}
+          title={title}
+          storedTitle={chat.data?.title ?? null}
+          where={where}
+          canShare={Boolean(chatId) && (chat.data?.access ?? "owner") === "owner"}
+          onShare={() => setSharing(true)}
+          sharedBy={chatSharing.sharedBy}
+          onPeople={(chat.data?.access ?? "owner") === "owner" ? () => setSharing(true) : () => setPeople(true)}
+          rename={chatSharing.rename}
+          onNewChat={() => setChatId(null)}
+          onOpenChat={(id) => setChatId(id)}
+        />
+      )}
 
       {missing ? (
-        <NoChat error={chat.error} onNewChat={() => setChatId(null)} />
+        <NoAccess chatId={chatId} error={chat.error} onNewChat={() => setChatId(null)} />
       ) : (
         <>
           <MessageScroller chatId={chatId} version={`${history.length}:${run.lastSeq}:${queued ? 1 : 0}`}>
             <div className={cn("flex flex-col gap-5 px-6 pt-7 pb-6", column)}>
               {chatId && messages.isLoading ? <p className="text-xs text-muted-foreground">Loading the chat</p> : null}
+              {messages.hasNextPage ? (
+                <LoadEarlier loading={messages.isFetchingNextPage} onLoad={() => void messages.fetchNextPage()} />
+              ) : chatSharing.shared && chatSharing.creator && chat.data && history.length > 0 ? (
+                <StartOfHistory creatorName={chatSharing.creator.name} at={chat.data.createdAt} viewerIsCreator={chatSharing.creator.userId === me.user.id} />
+              ) : null}
               {messages.isError ? (
                 <p className="text-xs text-destructive">Couldn't load this chat. {errorText(messages.error)}</p>
               ) : null}
               {chatTimeline(history).map((item) => {
-                if (item.kind === "user") return <UserMessage key={item.key} message={item.message} onOpen={openFile} />;
+                if (item.kind === "user") {
+                  // W28: in a shared chat each person's message shows who sent it.
+                  return chatSharing.shared ? (
+                    <PersonMessage key={item.key} message={item.message} onOpen={openFile} />
+                  ) : (
+                    <UserMessage key={item.key} message={item.message} onOpen={openFile} />
+                  );
+                }
                 if (item.kind === "agent") {
                   return (
                     <article key={item.key} className="flex flex-col gap-2.5">
                       <span className="text-sm font-semibold">{item.message.author.agent?.name ?? "Agent"}</span>
-                      {item.message.hidden ? <HiddenLine sources={item.message.sources} /> : <ChatMarkdown text={item.message.content} />}
+                      {item.message.hidden ? (
+                        <HiddenAnswer sources={item.message.sources} dataSources={item.message.dataSources} />
+                      ) : (
+                        <ChatMarkdown text={item.message.content} />
+                      )}
                     </article>
                   );
                 }
                 return (
-                  <RunView
+                  <ChatRun
                     key={item.key}
                     runId={item.runId}
                     replies={item.replies}
@@ -257,7 +306,20 @@ export function ChatPanel({
                   />
                 );
               })}
-              {queued ? (
+              {queued && chatSharing.shared ? (
+                <QueuedPersonMessage
+                  name={me.user.name}
+                  content={queued.input.content}
+                  error={queued.error}
+                  agentName={agentName}
+                  onEdit={() => {
+                    queue.remove(queued.chatId);
+                    setRestore({ key: Date.now(), text: queued.input.content });
+                  }}
+                  onCancel={() => queue.remove(queued.chatId)}
+                  onRetry={() => void flushQueued(sendContext, queued.chatId)}
+                />
+              ) : queued ? (
                 <QueuedMessage
                   content={queued.input.content}
                   error={queued.error}
@@ -271,32 +333,50 @@ export function ChatPanel({
 
           <div className="shrink-0 pb-4">
             <div className={cn("px-6", column)}>
-              <Composer
-                draftKey={chatId ?? "new"}
-                activeFile={activeFile}
-                agents={agents}
-                agent={agent}
-                onAgentChange={(agentId) => {
-                  setPicked({ chatId, agentId });
-                  if (!chatId) setLastAgent(agentId);
-                }}
-                models={models}
-                model={model}
-                onModelChange={(key) => agent && setModelMemory((previous) => ({ ...previous, [agent.id]: key }))}
-                running={running}
-                stopping={run.stopping}
-                onStop={stop}
-                stopDisabledReason={stoppable ? null : whoCanStop(run.run?.startedBy.name, chatMembers.data?.creator.name)}
-                onSend={send}
-                disabled={readOnly}
-                disabledReason="You can read this chat, not reply"
-                placeholder={history.length ? "Reply, or type @ to add a file" : "Ask an agent, or type @ to add a file"}
-              />
+              {readOnly ? null : <ChatBudgetNote workspaceId={workspaceId} chatId={chatId} />}
+              {readOnly && chatId ? (
+                // W32: someone the chat is shared with to view reads; asking for reply goes to its creator.
+                <ViewOnlyBar chatId={chatId} creatorName={chatSharing.creator?.name ?? null} />
+              ) : (
+                <Composer
+                  draftKey={chatId ?? "new"}
+                  activeFile={activeFile}
+                  agents={agents}
+                  agent={agent}
+                  onAgentChange={(agentId) => {
+                    setPicked({ chatId, agentId });
+                    if (!chatId) setLastAgent(agentId);
+                  }}
+                  models={models}
+                  model={model}
+                  onModelChange={(key) => agent && setModelMemory((previous) => ({ ...previous, [agent.id]: key }))}
+                  running={running}
+                  stopping={run.stopping}
+                  onStop={stop}
+                  stopDisabledReason={stoppable ? null : whoCanStop(run.run?.startedBy.name, chatMembers.data?.creator.name)}
+                  stopBlockedBy={stoppable ? null : stopBlock(run.run?.startedBy, chatMembers.data?.creator)}
+                  restore={restore}
+                  onSend={send}
+                  disabled={readOnly}
+                  disabledReason="You can read this chat, not reply"
+                  placeholder={history.length ? "Reply, or type @ to add a file" : "Ask an agent, or type @ to add a file"}
+                />
+              )}
             </div>
           </div>
         </>
       )}
 
+      {chatId && !missing ? (
+        <PeopleDialog
+          open={people}
+          onOpenChange={setPeople}
+          chatId={chatId}
+          chatTitle={title || "Chat"}
+          workspaceId={workspaceId}
+          viewerId={me.user.id}
+        />
+      ) : null}
       {chatId && !missing ? (
         <ShareDialog
           open={sharing}
@@ -314,13 +394,19 @@ export function ChatPanel({
   // Stop (⌘.) binds to the workbench's page scope, so it works from the editor too. The column
   // still takes focus on click, so the approval keys above hear keys after a click in the chat.
   const className = "flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none";
+  // A run's session opens beside the chat (session/session-split.tsx).
+  const split = (
+    <SessionSplit chatId={missing ? null : chatId} latestRunId={latest} workspaceId={workspaceId} viewerId={me.user.id} openPath={openPath}>
+      <SharedChatContext.Provider value={chatSharing.context}>{content}</SharedChatContext.Provider>
+    </SessionSplit>
+  );
   return wide ? (
     <ShortcutScope page render={<section aria-label="Chat" />} onKeyDown={onKeyDown} className={className}>
-      {content}
+      {split}
     </ShortcutScope>
   ) : (
     <section aria-label="Chat" tabIndex={-1} onKeyDown={onKeyDown} className={className}>
-      {content}
+      {split}
     </section>
   );
 }
@@ -458,34 +544,6 @@ function QueuedMessage({
           <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
         </Button>
       </div>
-    </div>
-  );
-}
-
-/** A chat that isn't here (404) or isn't shared with the person (403, naming whom to ask). */
-function NoChat({ error, onNewChat }: { error: unknown; onNewChat: () => void }) {
-  const creator = chatCreatorFromError(error);
-  const notFound = isApiError(error, "not_found");
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 pb-16 text-center">
-      <span className="flex size-8 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
-        <HugeiconsIcon icon={creator ? LockKeyIcon : MessageMultiple01Icon} strokeWidth={1.5} aria-hidden className="size-4.5" />
-      </span>
-      <div className="flex flex-col items-center gap-1">
-        <h2 className="text-md font-semibold">
-          {creator ? `${creator.name || "Its creator"} hasn't shared this chat with you` : notFound ? "This chat isn't here" : "Couldn't open this chat"}
-        </h2>
-        <p className="max-w-80 text-xs text-muted-foreground">
-          {creator
-            ? `Ask ${firstName(creator.name) || "them"} to share it.`
-            : notFound
-              ? "It was deleted, or it belongs to someone else."
-              : errorText(error)}
-        </p>
-      </div>
-      <Button variant="outline" onClick={onNewChat}>
-        New chat
-      </Button>
     </div>
   );
 }

@@ -1,0 +1,218 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@otterflo/ui/components/alert-dialog";
+import { Button } from "@otterflo/ui/components/button";
+import { FieldError } from "@otterflo/ui/components/field";
+import { Input } from "@otterflo/ui/components/input";
+import { toast } from "@otterflo/ui/components/sonner";
+import { AiMagicIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { teamsQuery } from "@/lib/api/queries";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { InlineTextField } from "@/features/settings/settings-page";
+import { useDeleteSource, useTestSource, useUpdateSource, type Source, type SourceCheck } from "./api";
+import { checkRows, checksSummary, connectionInput, formatConnection, parseConnectionString } from "./connect";
+import { ConnectionField, FolderPicker } from "./connection-form";
+import { CheckList } from "./source-bits";
+import { queryErrorText, savedCheck } from "./errors";
+
+/**
+ * Access (W38's third tab), for owners and admins: where the database is and how it connects,
+ * its checks, the team folder it is mounted in, and removing it. A settings column, 896 wide.
+ */
+export function AccessTab({ source }: { source: Source }) {
+  const { workspace } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const teams = useQuery(teamsQuery(workspace.id));
+  const update = useUpdateSource(workspace.id);
+  const test = useTestSource(workspace.id);
+  const remove = useDeleteSource(workspace.id);
+  const saved = source.connection ? formatConnection(source.connection) : "";
+  const [text, setText] = useState(saved);
+  const [schemas, setSchemas] = useState(source.schemas.join(", "));
+  const [problem, setProblem] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [lastCheck, setLastCheck] = useState<SourceCheck | null>(null);
+  const sortedTeams = useMemo(() => [...(teams.data ?? [])].sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral)), [teams.data]);
+
+  const schemaList = schemas
+    .split(",")
+    .map((schema) => schema.trim())
+    .filter(Boolean);
+  const changed = text !== saved || schemaList.join(",") !== source.schemas.join(",");
+  const check = lastCheck && lastCheck.status !== "untested" && source.status !== "untested" ? lastCheck : savedCheck(source);
+  const rows = checkRows(check, { user: source.connection?.user ?? "the login", schemas: source.schemas, enforcement: source.enforcement, running: test.isPending });
+
+  async function saveConnection() {
+    const parsed = parseConnectionString(text);
+    if ("problem" in parsed) {
+      setProblem(parsed.problem);
+      return;
+    }
+    if (schemaList.length === 0 || schemaList.length > 10) {
+      setProblem("List one to ten schemas, separated by commas.");
+      return;
+    }
+    setProblem(null);
+    try {
+      const next = await update.mutateAsync({ sourceId: source.id, connection: connectionInput(parsed), schemas: schemaList });
+      setText(next.connection ? formatConnection(next.connection) : text);
+      setLastCheck(null);
+      toast.success("Saved. Check the connection before anyone queries it.");
+    } catch (error) {
+      setProblem(queryErrorText(error));
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-6 pb-16">
+      <div className="flex w-full max-w-[896px] min-w-0 flex-col gap-8">
+        <Section title="Connection" aside="Changing it stops queries until the next check passes">
+          <ConnectionField id="access-connection" value={text} onChange={setText} invalid={Boolean(problem)} />
+          <div className="flex items-center gap-2">
+            <label htmlFor="access-schemas" className="w-25 shrink-0 text-xs text-muted-foreground">
+              Schemas
+            </label>
+            <div className="w-65 shrink-0">
+              <Input id="access-schemas" value={schemas} spellCheck={false} onChange={(event) => setSchemas(event.target.value)} placeholder="public" />
+            </div>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+              {source.enforcement === "database" ? "One schema under database roles: the views are made from it." : "In search order."}
+            </span>
+            <Button variant="outline" size="sm" disabled={!changed} loading={update.isPending} shortcut="mod+s" onClick={() => void saveConnection()}>
+              Save
+            </Button>
+          </div>
+          {problem ? <FieldError>{problem}</FieldError> : null}
+        </Section>
+
+        <Section
+          title="Checks"
+          aside={checksSummary(rows)}
+          action={
+            <Button
+              variant="ghost"
+              size="sm"
+              shortcut="mod+r"
+              loading={test.isPending}
+              onClick={() =>
+                test.mutate(source.id, {
+                  onSuccess: ({ check: result }) => setLastCheck(result),
+                  onError: (error) => toast.error(queryErrorText(error)),
+                })
+              }
+            >
+              Check again
+            </Button>
+          }
+        >
+          <CheckList rows={rows} />
+        </Section>
+
+        <Section title="Team folder" aside="Who can read the folder can query it, as their audience">
+          <FolderPicker
+            label="Team folder"
+            teams={sortedTeams}
+            value={source.teamId}
+            onChange={(teamId) =>
+              update.mutate(
+                { sourceId: source.id, teamId },
+                {
+                  onSuccess: (next) => toast.success(`Moved to ${next.folder.name}`),
+                  onError: (error) => toast.error(queryErrorText(error)),
+                },
+              )
+            }
+          />
+        </Section>
+
+        <Section title="Name in the tree">
+          <div className="w-[300px]">
+            <InlineTextField
+              id="access-name"
+              label="Name in the tree"
+              value={source.name}
+              maxLength={80}
+              validate={(next) => (next ? null : "Name it, as it shows in the tree.")}
+              onSave={(next) => update.mutateAsync({ sourceId: source.id, name: next })}
+            />
+          </div>
+        </Section>
+
+        <Section title="Agents">
+          <p className="flex items-start gap-2 text-xs text-muted-foreground">
+            <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-agent-tint text-agent">
+              <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.75} className="size-3" />
+            </span>
+            <span>
+              Agents query as the person they work for, with the same masks. They ask before each query, since rows go to the agent's model provider.{" "}
+              <Link to="/settings/agent-rules" className="text-link outline-none hover:underline focus-visible:underline">
+                Agent rules
+              </Link>{" "}
+              can set Query data sources to Allowed.
+            </span>
+          </p>
+        </Section>
+
+        <Section title="Remove">
+          <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-2.5">
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              Removes {source.name} from {source.folder.name}, with its audiences and rules. The database itself is not touched.
+            </p>
+            <Button variant="destructive" size="sm" onClick={() => setConfirming(true)}>
+              Remove database
+            </Button>
+          </div>
+        </Section>
+      </div>
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {source.name}?</AlertDialogTitle>
+            <AlertDialogDescription>People and agents stop seeing it at once. Its audiences and column rules are deleted.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              loading={remove.isPending}
+              onClick={() =>
+                remove.mutate(source.id, {
+                  onSuccess: () => {
+                    setConfirming(false);
+                    toast.success(`Removed ${source.name}`);
+                    void navigate({ to: "/connections" });
+                  },
+                  onError: (error) => toast.error(queryErrorText(error)),
+                })
+              }
+            >
+              Remove
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function Section({ title, aside, action, children }: { title: string; aside?: ReactNode; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-h-6 items-center gap-2 pl-1">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {aside ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{aside}</span> : <span className="flex-1" />}
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}

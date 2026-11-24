@@ -142,6 +142,15 @@ export interface Message {
   hidden?: boolean;
   /** The folders a hidden message drew on, by name. */
   sources?: string[];
+  /** The data sources a hidden message drew on, queried as an audience more open than the reader's. */
+  dataSources?: string[];
+  /**
+   * How an agent's message came to be (contracts/agent-runs.md, "Posts and the session"): `post`,
+   * `final_answer` (its run posted nothing), or `legacy` (saved the old way). Null for people's.
+   */
+  source?: "post" | "final_answer" | "legacy" | null;
+  /** For a post or final answer: the model of the run that wrote it. */
+  model?: { provider: string; id: string } | null;
 }
 
 export interface PostMessageInput {

@@ -1,6 +1,7 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import {
   ArrowLeft01Icon,
+  ChartColumnIcon,
   ConnectIcon,
   CpuIcon,
   FilterHorizontalIcon,
@@ -10,6 +11,7 @@ import {
   SecurityCheckIcon,
   UserCircleIcon,
   UserMultipleIcon,
+  Wallet01Icon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -43,6 +45,14 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
       { to: "/settings/connections", label: "Connections", icon: ConnectIcon },
       { to: "/settings/models", label: "Models", icon: CpuIcon },
       { to: "/settings/agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
+    ],
+  },
+  // W42 and W43 (features/spend).
+  {
+    label: "Spend",
+    items: [
+      { to: "/settings/usage", label: "Usage", icon: ChartColumnIcon },
+      { to: "/settings/budgets", label: "Budgets", icon: Wallet01Icon },
     ],
   },
 ];

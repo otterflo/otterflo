@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -13,7 +13,7 @@ import {
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
-import { BudgetDto, BudgetsDto, MonthQueryDto, SetBudgetDto } from '../dto/spend.dto.js';
+import { BudgetDto, BudgetsDto, MonthQueryDto, RaiseBudgetDto, SetBudgetDto } from '../dto/spend.dto.js';
 import { BudgetsService } from '../services/budgets.service.js';
 
 @ApiTags('Spend')
@@ -41,6 +41,19 @@ export class BudgetsController {
   @ApiForbiddenResponse({ type: ErrorResponse })
   set(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: SetBudgetDto): Promise<BudgetDto> {
     return this.budgets.set(actor, id, body);
+  }
+
+  @Post(':budgetId/raise')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Raise a budget for this month',
+    description: "Owners and admins. Adds amountCents to the budget's limit for this month only (UTC); next month it is back to its limit.",
+  })
+  @ApiOkResponse({ type: BudgetDto })
+  @ApiForbiddenResponse({ type: ErrorResponse })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  raise(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('budgetId') budgetId: string, @Body() body: RaiseBudgetDto): Promise<BudgetDto> {
+    return this.budgets.raise(actor, id, { budgetId, amountCents: body.amountCents });
   }
 
   @Delete(':budgetId')

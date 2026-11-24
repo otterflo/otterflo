@@ -68,8 +68,11 @@ export class BudgetDto {
   @ApiProperty({ example: 'Marketing', description: "How messages name it: the workspace's, team's or person's name." })
   name: string;
 
-  @ApiProperty({ example: 10_000 })
+  @ApiProperty({ example: 10_000, description: 'The monthly limit as set.' })
   limitCents: number;
+
+  @ApiProperty({ example: 0, description: "Raise the budget's additions for `month`: the month's limit is limitCents plus this." })
+  raisedCents: number;
 
   @ApiProperty({ example: '2026-11' })
   month: string;
@@ -80,7 +83,7 @@ export class BudgetDto {
   @ApiProperty({ example: 200, description: 'Borrowed by runs going now, and not spent yet.' })
   heldCents: number;
 
-  @ApiProperty({ example: 81, description: 'spentCents over limitCents, rounded down.' })
+  @ApiProperty({ example: 81, description: "spentCents over the month's limit (limitCents plus raisedCents), rounded down." })
   percent: number;
 
   @ApiProperty({ type: String, format: 'date-time' })
@@ -370,6 +373,15 @@ export class InboxBudgetNoticeDto {
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'When the caller marked it done.' })
   doneAt: Date | null;
+}
+
+/** `POST /v1/workspaces/:id/budgets/:budgetId/raise`: Raise the budget for this month. */
+export class RaiseBudgetDto {
+  @ApiProperty({ example: 10_000, minimum: 1, maximum: MAX_BUDGET_CENTS, description: "US cents added to this month's limit." })
+  @IsInt()
+  @Min(1)
+  @Max(MAX_BUDGET_CENTS)
+  amountCents: number;
 }
 
 /** `POST /internal/runs/:runId/spend/borrow`, from the runner. */

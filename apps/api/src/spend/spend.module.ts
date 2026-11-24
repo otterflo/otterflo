@@ -26,6 +26,6 @@ import { UsageService } from './services/usage.service.js';
   imports: [TypeOrmModule.forFeature([SpendBudget, SpendTotal, RunSpend, BudgetNotice, BudgetNoticeDone, ModelPrice, User]), WorkspacesModule],
   controllers: [BudgetsController, UsageController, ModelPricesController],
   providers: [LedgerService, BudgetsService, UsageService, BudgetNoticesService, ModelPricesService],
-  exports: [LedgerService, BudgetNoticesService, ModelPricesService],
+  exports: [LedgerService, BudgetNoticesService, ModelPricesService, BudgetsService],
 })
 export class SpendModule {}

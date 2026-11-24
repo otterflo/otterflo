@@ -1,8 +1,24 @@
 # The conversation and the agent's session
 
-**Status: proposal, not decided.** Written 2026-11-23.
+**Status: decided (2026-11-23).** Written and approved 2026-11-23. The contracts are `contracts/agent-runs.md` ("Posts and the session"), `contracts/chat-sharing.md`, `contracts/product-api.md` and `contracts/builtin-agent.md`.
 
 **Recommendation:** build it behind a workspace flag. Agents talk to people with a `post_message` tool; a run that never posts has its final answer posted for it; everything else is the session, opened on purpose and filtered per reader.
+
+**The founder's answers:**
+
+- **Build it behind a workspace flag.** Owners and admins turn it on in settings (agent settings' `agentPosts`, off by default). It applies to runs started after it is on, so one chat can hold both kinds of run.
+- **The session opens in the right panel beside the chat**, so a long session never pushes the conversation down. On narrow screens it opens full screen.
+
+**The open questions, as built** (what this document recommends, or else the more private and simpler choice; each can be changed):
+
+1. Fallback: yes. A run's final answer becomes its post only when it posted nothing, and only when it finished (not failed or stopped).
+2. Who opens a session in a shared chat: every reader of the chat, with the steps they may see (the hidden-parts rules of `contracts/chat-sharing.md`), as the table below says.
+3. Approval cards in the conversation show only to the person they are for; everyone else sees "Waiting on Priya's approval". The session lists every card as its reader may see it.
+4. Audience-scoped runs: not built. Shared chats start runs with the person's whole access, as today.
+5. Posts appear whole, with a live status line while the run works. They don't stream.
+6. API keys: no. `post_message` is for run tokens only.
+7. Tasks: a task run's posts are ordinary comments on its task, by "<agent> for <person>".
+8. Off by default for every workspace, new ones included.
 
 ## The idea
 

@@ -9,6 +9,8 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { firstName } from "./format";
+import { PlaceChip } from "./hidden-line";
+import { hiddenStepsLead, stepRows } from "./hidden-text";
 import type { RunState, StepView } from "./run-state";
 
 /*
@@ -55,10 +57,48 @@ export function deniedReason(summary: string | null): string | null {
   return reason || null;
 }
 
-export function ToolSteps({ steps, run, viewerId }: { steps: readonly StepView[]; run: RunState; viewerId: string }) {
+/** Who a step waits for, when an approval holds it: "Waiting for you", "Waiting for Priya". */
+function waitingLine(run: RunState, step: StepView, viewerId: string): string | null {
+  const approvalId = run.stepApproval[step.stepId];
+  const approval = approvalId ? run.approvals[approvalId] : undefined;
+  if (step.status !== "running" || approval?.status !== "pending") return null;
+  return approval.requestedFor.userId === viewerId ? "Waiting for you" : `Waiting for ${firstName(approval.requestedFor.name)}`;
+}
+
+export function ToolSteps({
+  steps,
+  run,
+  viewerId,
+  accessNote,
+}: {
+  steps: readonly StepView[];
+  run: RunState;
+  viewerId: string;
+  /** In a shared chat, on the first step of a run: "with Priya's access". */
+  accessNote?: string | null;
+}) {
+  const rows = stepRows(steps, (step) => waitingLine(run, step, viewerId) !== null);
+  const firstShown = rows.find((row) => row.type === "step")?.key;
   return (
     <ol aria-label="Steps" className="flex flex-col rounded-lg border border-border py-1">
-      {steps.map((step) => {
+      {rows.map((row) => {
+        if (row.type === "hidden") {
+          // Hidden steps say where they worked, never what they did (W28).
+          const first = row.steps[0]!;
+          const waiting = row.waiting ? waitingLine(run, first, viewerId) : null;
+          return (
+            <li key={row.key} className="flex h-7 shrink-0 items-center gap-2.5 px-2.5">
+              <StepIcon step={{ ...first, hidden: undefined }} waiting={Boolean(waiting)} />
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+                <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                <span className="shrink-0 text-muted-foreground">{hiddenStepsLead(row.steps.length)}</span>
+                <PlaceChip place={row.place} className="min-w-0" />
+              </span>
+              {waiting ? <span className="shrink-0 truncate text-xs font-medium text-warning">{waiting}</span> : null}
+            </li>
+          );
+        }
+        const step = row.step;
         const approvalId = run.stepApproval[step.stepId];
         const approval = approvalId ? run.approvals[approvalId] : undefined;
         const waiting = step.status === "running" && approval?.status === "pending";
@@ -80,17 +120,8 @@ export function ToolSteps({ steps, run, viewerId }: { steps: readonly StepView[]
           // The run's own line says who stopped it.
           meta = null;
         }
+        if (!meta && accessNote && row.key === firstShown) meta = accessNote;
 
-        if (step.hidden !== undefined) {
-          return (
-            <li key={step.stepId} className="flex h-7 shrink-0 items-center gap-2.5 px-2.5">
-              <StepIcon step={step} waiting={false} />
-              <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-                Hidden{step.hidden ? `: used ${step.hidden}` : ""}
-              </span>
-            </li>
-          );
-        }
         return (
           <li key={step.stepId} className="flex h-7 shrink-0 items-center gap-2.5 px-2.5">
             <StepIcon step={step} waiting={waiting} />

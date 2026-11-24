@@ -44,6 +44,8 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
 @Index('idx_runs_queued_created_at', { synchronize: false })
 @Index('idx_runs_stopped_updated_at', { synchronize: false })
 @Index('idx_runs_ended_hook_next_at', { synchronize: false })
+// An automation's runs, for its daily limit, "still running" and the loop guard (created by a migration).
+@Index('idx_runs_automation_id_created_at', { synchronize: false })
 @Check(`"kind" IN (${list(RUN_KINDS)})`)
 @Check(`"status" IN (${list(RUN_STATUSES)})`)
 @Check(`"mode" IN (${list(RUN_MODES)})`)
@@ -152,6 +154,27 @@ export class Run {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
+
+  /**
+   * The automation that started the run, and its firing (contracts/automations.md). No foreign
+   * keys: a run keeps them after the automation is deleted, so its changes still fire nothing.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  automationId: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  firingId: string | null;
+
+  /**
+   * Created while the workspace's `agentPosts` was on: the agent talks to people with
+   * post_message, and its events are its session (contracts/agent-runs.md, "Posts and the session").
+   */
+  @Column({ type: 'boolean', default: false })
+  posts: boolean;
+
+  /** How many times the run posted with post_message: at most 20. */
+  @Column({ type: 'integer', default: 0 })
+  postCount: number;
 
   @Column({ type: 'uuid' })
   workspaceId: string;

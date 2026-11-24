@@ -168,17 +168,21 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     const script = (await priya.agent.get(`/v1/sources/${sourceId}/setup-script`).expect(200)).text;
     const committed = readFileSync(new URL('../../../.docker/demo-db/20-otterflo-setup.sql', import.meta.url), 'utf8');
     expect(script.split('\n').slice(2)).toEqual(committed.split('\n').slice(2));
-    // A role that can write is refused.
+    // A login that can write is allowed, with a warning: every query still runs read-only.
     const writer = await priya.agent
       .post(`/v1/workspaces/${ws}/sources`)
       .send({ name: 'Writer', kind: 'postgres', teamId: tested.source.teamId, connection: { ...demo.connection, user: 'demo_writer', password: 'local-only-demo-writer' } })
       .expect(201);
-    const refused = (await priya.agent.post(`/v1/sources/${writer.body.id}/test`).expect(200)).body as Json;
-    expect(refused.check.status).toBe('refused');
-    expect(refused.check.message).toBe('demo_writer can change 1 table (public.accounts). Connect with a role that can only read.');
-    expect((await priya.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'SELECT id FROM accounts' }).expect(409)).body.error.message).toContain(
-      "Writer can't be queried",
-    );
+    const writes = (await priya.agent.post(`/v1/sources/${writer.body.id}/test`).expect(200)).body as Json;
+    expect(writes.check).toMatchObject({ status: 'warning', message: 'This login can write. Every query still runs read-only.', problems: [] });
+    await priya.agent
+      .patch(`/v1/sources/${writer.body.id}/rules`)
+      .send({ columns: [{ schema: 'public', table: 'accounts', column: 'id', default: 'visible' }] })
+      .expect(200);
+    const read = (await priya.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'SELECT id FROM accounts ORDER BY id LIMIT 1' }).expect(200)).body as Json;
+    expect(read.rows).toEqual([[1]]);
+    const write = (await priya.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'DELETE FROM accounts' }).expect(400)).body.error as Json;
+    expect(write.details).toEqual({ reason: 'check' });
   });
 
   it('shows two people in different teams the same query, visible to one and masked to the other', async () => {
@@ -276,7 +280,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     const listed = text(await client.callTool({ name: 'list_sources', arguments: {} }));
     expect(listed.sources).toEqual([
       { id: sourceId, name: demo.name, kind: 'postgres', folder: demo.folder, status: 'ready', tables: 6, audience: 'Finance' },
-      expect.objectContaining({ name: 'Writer', status: 'refused' }),
+      expect.objectContaining({ name: 'Writer', status: 'warning' }),
     ]);
     const described = text(await client.callTool({ name: 'describe_source', arguments: { source: demo.name, table: 'contacts' } }));
     expect(described.table.columns.map((column: Json) => column.name)).not.toContain('phone');

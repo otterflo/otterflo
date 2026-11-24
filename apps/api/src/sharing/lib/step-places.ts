@@ -115,6 +115,13 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
   next_task: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: [] },
 };
 
+/**
+ * post_message (contracts/agent-runs.md, "Posts and the session"), which the MCP server lists only
+ * for runs with posts, so it isn't in OTTERFLO_TOOL_LOCATIONS: it writes only to the run's own
+ * chat or task, and reads the files it attaches. A unit test keeps its arguments in step.
+ */
+export const POST_TOOL_LOCATIONS = { tool: 'post_message', paths: 'attachments', other: ['text'] } as const;
+
 /** Where a step works: every folder its person can open, or the places its input names. */
 export type StepPlaces =
   | { everywhere: true }
@@ -142,6 +149,7 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 export function stepPlaces(tool: { name: string; server: string }, input: unknown): StepPlaces {
   if (tool.server === SANDBOX_SERVER) return sandboxPlaces(tool.name, input);
   if (tool.server !== OTTERFLO_SERVER) return EVERYWHERE;
+  if (tool.name === POST_TOOL_LOCATIONS.tool) return postPlaces(input);
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
   if (!locations) return EVERYWHERE;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return EVERYWHERE;
@@ -157,6 +165,22 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   }
   if (rule.kind === 'team') return { everywhere: false, paths: [], teams: [value], taskIds: [] };
   return { everywhere: false, paths: [], teams: [], taskIds: [value] };
+}
+
+/**
+ * Where a post works: the folders of the files it attaches, each a workspace path in a team
+ * folder; none when it attaches nothing (it writes only to its own chat or task). Anything this
+ * can't read counts as every folder.
+ */
+function postPlaces(input: unknown): StepPlaces {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return EVERYWHERE;
+  const args = input as Record<string, unknown>;
+  if (args.inputTruncated === true) return EVERYWHERE;
+  if (!(POST_TOOL_LOCATIONS.paths in args)) return { everywhere: false, paths: [], teams: [], taskIds: [] };
+  const paths = stringsOf(args[POST_TOOL_LOCATIONS.paths]);
+  if (!paths) return EVERYWHERE;
+  for (const path of paths) if (!teamFolderOf(path)) return EVERYWHERE;
+  return { everywhere: false, paths: [...new Set(paths.map((path) => path.trim()))], teams: [], taskIds: [] };
 }
 
 /** Strings of an argument: a string, or a list of them. Anything else is none. */

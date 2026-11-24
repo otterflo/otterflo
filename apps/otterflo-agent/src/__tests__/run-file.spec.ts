@@ -15,7 +15,8 @@ describe('the run file', () => {
   it('keeps what the agent uses, with defaults for what it may leave out', () => {
     expect(parseRunFile(base)).toEqual({
       version: 1,
-      run: { id: 'run-1', kind: 'task', taskId: 'MKT-12', agent: { name: 'Otterflo' } },
+      // A run file that doesn't say posts is a run without them.
+      run: { id: 'run-1', kind: 'task', taskId: 'MKT-12', agent: { name: 'Otterflo' }, posts: false },
       // Only user and assistant messages.
       history: [{ role: 'user', content: 'Hi', name: 'Priya Shah' }],
       person: { name: 'Priya Shah' },

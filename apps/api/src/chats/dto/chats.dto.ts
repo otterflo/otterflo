@@ -186,6 +186,14 @@ class MessageAuthorDto {
   name: string;
 }
 
+class MessageModelDto {
+  @ApiProperty({ example: 'anthropic' })
+  provider: string;
+
+  @ApiProperty({ example: 'claude-opus-5-5' })
+  id: string;
+}
+
 /** An attachment as the reader sees it: `{ nodeId }`, or `{ hidden: true, name }` when they can't open its folder. */
 export class MessageAttachmentDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'Left out when the attachment is hidden from the caller.' })
@@ -218,12 +226,22 @@ export class MessageDto {
 
   @ApiPropertyOptional({
     enum: [true],
-    description: "An agent's message whose run used a folder the caller can't open: `content` is empty, and `sources` names the folders.",
+    description:
+      "An agent's message whose run used a folder the caller can't open, or looked at a data source as an audience the caller may not see as: " +
+      '`content` is empty, `sources` names the folders and `dataSources` the data sources (both present; either may be empty).',
   })
   hidden?: true;
 
   @ApiPropertyOptional({ type: String, isArray: true, example: ['Finance'], description: 'For a hidden message: the folders it came from.' })
   sources?: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    isArray: true,
+    example: ['Larkspur'],
+    description: 'For a hidden message: the data sources it came from ("a deleted data source" for one that is gone).',
+  })
+  dataSources?: string[];
 
   @ApiProperty({ type: MessageAttachmentDto, isArray: true })
   attachments: MessageAttachmentDto[];
@@ -238,6 +256,19 @@ export class MessageDto {
     description: "The run this message started (a person's message) or came from (an agent's). Follow it with GET /v1/runs/{runId}/events.",
   })
   runId: string | null;
+
+  @ApiProperty({
+    type: String,
+    enum: ['post', 'final_answer', 'legacy'],
+    nullable: true,
+    description:
+      "How an agent's message came to be: `post` (posted with post_message), `final_answer` (its run posted nothing, so its last words " +
+      'were posted for it) or `legacy` (saved as the run went, the old way). Null for a person\'s message. contracts/agent-runs.md, "Posts and the session".',
+  })
+  source: 'post' | 'final_answer' | 'legacy' | null;
+
+  @ApiProperty({ type: MessageModelDto, nullable: true, description: 'For a post or final answer: the model of the run that wrote it.' })
+  model: MessageModelDto | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
@@ -324,12 +355,30 @@ class ShareCheckFolderDto {
   items: number;
 }
 
+class ShareCheckDataSourceDto {
+  @ApiProperty({ format: 'uuid' })
+  sourceId: string;
+
+  @ApiProperty({ example: 'Larkspur', description: 'Its name, or "a deleted data source".' })
+  name: string;
+
+  @ApiProperty({ example: 2, description: 'How many of the chat\'s steps and agent messages looked at it as an audience they may not see as, and will be hidden.' })
+  items: number;
+}
+
 class ShareCheckPersonDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
   @ApiProperty({ type: ShareCheckFolderDto, isArray: true, description: 'Folders the chat used that they can\'t open. Empty: they will see everything.' })
   hidden: ShareCheckFolderDto[];
+
+  @ApiProperty({
+    type: ShareCheckDataSourceDto,
+    isArray: true,
+    description: 'Data sources the chat\'s agents looked at as an audience they may not see as. Empty, with `hidden` empty: they will see everything.',
+  })
+  dataSources: ShareCheckDataSourceDto[];
 }
 
 export class ShareCheckResultDto {

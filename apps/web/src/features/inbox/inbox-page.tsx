@@ -5,7 +5,17 @@ import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
 import { Kbd, ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
-import { ArrowRight01Icon, CheckmarkCircle02Icon, Clock01Icon, HugeiconsIcon, Tick02Icon, UnavailableIcon } from "@otterflo/ui/lib/icons";
+import {
+  ArrowRight01Icon,
+  CheckmarkCircle02Icon,
+  Clock01Icon,
+  HugeiconsIcon,
+  Message01Icon,
+  Tick02Icon,
+  TickDouble02Icon,
+  UnavailableIcon,
+  Undo02Icon,
+} from "@otterflo/ui/lib/icons";
 import { isEditableTarget, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
@@ -17,7 +27,9 @@ import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
-import { reviewOutcome, type InboxReview } from "./api";
+import { SpendInboxRows, useSpendInbox } from "@/features/spend/inbox-rows";
+import { AccessListItem, isAccessItem, type AccessItem } from "./access-rows";
+import { reviewOutcomeParts, type InboxReview } from "./api";
 import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 
@@ -37,6 +49,10 @@ export function InboxPage() {
   const filter: InboxFilter = search.show ?? "all";
   const inbox = useInboxItems({ handled: filter === "done" ? "all" : "today", live: true, details: true });
   const platform = useKbdPlatform();
+  // Budgets and requests to go over them (features/spend): shown with everything, not by agent.
+  const spend = useSpendInbox({ handled: filter === "done" ? "all" : "today", live: true });
+  const spendNeedsYou = filter === "all" && !search.from ? spend.needsYou : [];
+  const spendHandled = (filter === "all" || filter === "done") && !search.from ? spend.handled.filter((item) => filter === "done" || isToday(item.at)) : [];
 
   const needsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from));
   const handled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));
@@ -64,8 +80,13 @@ export function InboxPage() {
     }
   };
 
-  // A task's review opens the task (W18); a chat run's, or an approval, opens where it ran.
+  // A task's review opens the task (W18); a chat run's, or an approval, opens where it ran; a
+  // request for access, its chat.
   const open = (item: InboxItem) => {
+    if (isAccessItem(item)) {
+      void navigate({ to: "/chats/$chatId", params: { chatId: item.entry.chat.id } });
+      return;
+    }
     const from = item.kind === "review" ? item.review : item.approval.run;
     if (from?.taskId) void navigate({ to: "/tasks/$taskId", params: { taskId: from.taskId } });
     else if (from?.chatId) void navigate({ to: "/chats/$chatId", params: { chatId: from.chatId } });
@@ -136,15 +157,31 @@ export function InboxPage() {
                 </span>
               }
               title="Needs you"
-              count={inbox.loaded ? needsYou.length : null}
+              count={inbox.loaded ? needsYou.length + spendNeedsYou.length : null}
             />
+            {inbox.loaded ? <SpendInboxRows items={spendNeedsYou} openNotices={spend.openNotices} /> : null}
             {!inbox.loaded ? (
               <p className="px-4 py-3 text-xs text-muted-foreground">{inbox.error ? "Can't load the Inbox." : "Loading"}</p>
             ) : needsYou.length === 0 ? (
-              <p className="px-4 py-3 text-xs text-muted-foreground">Nothing needs you right now.</p>
+              spendNeedsYou.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing needs you right now.</p> : null
             ) : (
               needsYou.map((item) =>
-                item.kind === "approval" && selected?.key === item.key ? (
+                isAccessItem(item) ? (
+                  <AccessListItem
+                    key={item.key}
+                    item={item}
+                    selected={selected?.key === item.key}
+                    handled={false}
+                    viewerId={me.user.id}
+                    workspaceId={workspace.id}
+                    onSelect={() => setSelectedKey(item.key)}
+                    onOpen={() => open(item)}
+                    onAnswered={() => {
+                      const index = needsYou.findIndex((candidate) => candidate.key === item.key);
+                      setSelectedKey(needsYou[index + 1]?.key ?? needsYou[index - 1]?.key ?? null);
+                    }}
+                  />
+                ) : item.kind === "approval" && selected?.key === item.key ? (
                   <ExpandedApproval
                     key={item.key}
                     item={item}
@@ -163,25 +200,40 @@ export function InboxPage() {
             )}
           </>
         ) : null}
-        {showHandled && (handled.length > 0 || filter === "done") ? (
+        {showHandled && (handled.length > 0 || spendHandled.length > 0 || filter === "done") ? (
           <>
             <SectionHeader
               icon={<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />}
               title={filter === "done" ? "Done" : "Handled today"}
-              count={handled.length}
+              count={handled.length + spendHandled.length}
             />
-            {handled.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing handled yet.</p> : null}
-            {handled.map((item) => (
-              <CollapsedRow
-                key={item.key}
-                item={item}
-                selected={selected?.key === item.key}
-                onSelect={() => setSelectedKey(item.key)}
-                onOpen={() => open(item)}
-                viewerId={me.user.id}
-                handled
-              />
-            ))}
+            {handled.length === 0 && spendHandled.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing handled yet.</p> : null}
+            <SpendInboxRows items={spendHandled} handled />
+            {handled.map((item) =>
+              isAccessItem(item) ? (
+                <AccessListItem
+                  key={item.key}
+                  item={item}
+                  selected={selected?.key === item.key}
+                  handled
+                  viewerId={me.user.id}
+                  workspaceId={workspace.id}
+                  onSelect={() => setSelectedKey(item.key)}
+                  onOpen={() => open(item)}
+                  onAnswered={() => undefined}
+                />
+              ) : (
+                <CollapsedRow
+                  key={item.key}
+                  item={item}
+                  selected={selected?.key === item.key}
+                  onSelect={() => setSelectedKey(item.key)}
+                  onOpen={() => open(item)}
+                  viewerId={me.user.id}
+                  handled
+                />
+              ),
+            )}
           </>
         ) : null}
       </div>
@@ -261,7 +313,7 @@ function CollapsedRow({
   viewerId,
   handled = false,
 }: {
-  item: InboxItem;
+  item: Exclude<InboxItem, AccessItem>;
   selected: boolean;
   onSelect: () => void;
   onOpen: () => void;
@@ -278,7 +330,7 @@ function CollapsedRow({
       onClick={onSelect}
       onDoubleClick={onOpen}
       className={cn(
-        "flex h-13.5 shrink-0 cursor-default items-center gap-3 border-b border-border px-4 outline-none",
+        "relative flex h-13.5 shrink-0 cursor-default items-center gap-3 border-b border-border px-4 outline-none",
         selected ? "bg-muted" : "hover:bg-muted/60",
       )}
     >
@@ -286,6 +338,10 @@ function CollapsedRow({
       <div className="flex min-w-0 flex-1 flex-col gap-0.75">
         {item.kind === "review" ? (
           <span className="flex min-w-0 items-center gap-2 text-sm">
+            {/* W30: a chat run's review carries the chat's mark beside the chat's title. */}
+            {item.review.kind === "chat" ? (
+              <HugeiconsIcon icon={Message01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
+            ) : null}
             {item.context?.id ? <span className="shrink-0 text-muted-foreground">{item.context.id}</span> : null}
             <button type="button" onClick={onOpen} className={cn("truncate text-left font-semibold outline-none hover:underline focus-visible:underline", handled && "font-medium text-muted-foreground")}>
               {title}
@@ -298,10 +354,7 @@ function CollapsedRow({
       </div>
       <span className="flex w-35 shrink-0 items-center gap-1.25">
         {handled && item.kind === "review" ? (
-          <>
-            <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-success" />
-            <span className="truncate text-xs text-foreground">{reviewOutcome(item.review)}</span>
-          </>
+          <ReviewOutcome review={item.review} />
         ) : handled && item.kind === "approval" ? (
           <>
             <HugeiconsIcon
@@ -319,7 +372,35 @@ function CollapsedRow({
         )}
       </span>
       <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{handled ? (isToday(item.at) ? clockTime(item.at) : timeAgo(item.at)) : timeAgo(item.at)}</span>
+      {selected && item.kind === "review" && !handled ? (
+        // W30: the selected review says where ↵ goes. The page's ↵ opens it; this is the same, by pointer.
+        <Button variant="outline" onClick={onOpen} className="absolute top-3.25 right-4 pr-1.5">
+          {item.review.kind === "chat" ? "Open chat" : "Open task"}
+          <Kbd aria-hidden variant="quiet" size="sm">
+            ↵
+          </Kbd>
+        </Button>
+      ) : null}
     </div>
+  );
+}
+
+/** How a handled review ended (W30): each part with its mark, ✓ kept, ↩ rewound, ✓✓ done. */
+function ReviewOutcome({ review }: { review: InboxReview }) {
+  return (
+    <>
+      {reviewOutcomeParts(review).map((part) => (
+        <span key={part.text} className="flex min-w-0 items-center gap-1.25 pr-1.25 last:pr-0">
+          <HugeiconsIcon
+            icon={part.mark === "kept" ? Tick02Icon : part.mark === "rewound" ? Undo02Icon : TickDouble02Icon}
+            strokeWidth={2}
+            aria-hidden
+            className={cn("size-3.5 shrink-0", part.mark === "kept" ? "text-success" : "text-muted-foreground")}
+          />
+          <span className="truncate text-xs text-foreground">{part.text}</span>
+        </span>
+      ))}
+    </>
   );
 }
 

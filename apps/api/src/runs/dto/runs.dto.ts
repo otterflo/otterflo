@@ -133,6 +133,19 @@ export class RunDto {
   })
   contentHidden: boolean;
 
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'The automation that started the run (contracts/automations.md), or null.' })
+  automationId: string | null;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The automation's firing that started the run, or null." })
+  firingId: string | null;
+
+  @ApiProperty({
+    description:
+      "Created while the workspace's agentPosts was on: the agent talks to people with post_message, and its events are its session " +
+      '(contracts/agent-runs.md, "Posts and the session").',
+  })
+  posts: boolean;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 

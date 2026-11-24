@@ -113,6 +113,10 @@ export interface AgentSettings {
   fastModel?: ModelRef | null;
   defaultBudget: RunBudget;
   maxRunMode: RunMode;
+  /** Agents talk in posts, for runs started while it is on (contracts/agent-runs.md, "Posts and the session"). */
+  agentPosts?: boolean;
+  /** The largest `maxCostCents` a run may start with, by role, in cents (contracts/spend.md). */
+  runBudgetCaps?: Record<"member" | "admin" | "owner", number>;
 }
 
 export type AgentSettingsInput = Partial<{
@@ -121,6 +125,9 @@ export type AgentSettingsInput = Partial<{
   fastModel: ModelRef | null;
   defaultBudget: RunBudget | null;
   maxRunMode: RunMode | null;
+  agentPosts: boolean | null;
+  /** Owners only. `null` for a role (or for all) goes back to its default. */
+  runBudgetCaps: Partial<Record<"member" | "admin" | "owner", number | null>> | null;
 }>;
 
 export type ToolRuleValue = "allowed" | "ask" | "off";

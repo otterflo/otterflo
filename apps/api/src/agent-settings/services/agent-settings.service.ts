@@ -27,6 +27,8 @@ export interface ResolvedAgentSettings {
   disabledAgents: string[];
   /** The largest `maxCostCents` a run may start with, by its person's role (contracts/spend.md). */
   runBudgetCaps: RunBudgetCaps;
+  /** Runs created now talk in posts (contracts/agent-runs.md, "Posts and the session"). */
+  agentPosts: boolean;
 }
 
 /**
@@ -77,6 +79,8 @@ export class AgentSettingsService {
     }
     if (input.maxRunMode !== undefined) current.maxRunMode = input.maxRunMode;
     if (input.runBudgetCaps !== undefined) current.runBudgetCaps = mergeCaps(current.runBudgetCaps ?? null, input.runBudgetCaps);
+    // Null goes back to the default, off.
+    if (input.agentPosts !== undefined) current.agentPosts = input.agentPosts === true;
     await this.settings.save(current);
     // The highest run mode caps every run's rules.
     this.ruleChanges.changed(workspaceId);
@@ -95,6 +99,7 @@ export class AgentSettingsService {
       fastModel: row?.fastModel ?? null,
       disabledAgents: row?.disabledAgents ?? [],
       runBudgetCaps: resolveCaps(row?.runBudgetCaps, defaultBudget.maxCostCents),
+      agentPosts: row?.agentPosts === true,
     };
   }
 

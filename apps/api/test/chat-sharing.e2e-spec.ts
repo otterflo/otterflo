@@ -138,8 +138,8 @@ describe('chat sharing (e2e)', () => {
     const check = await priya.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId, lena.userId, sam.userId] }).expect(200);
     expect(check.body).toEqual({
       people: [
-        { userId: sam.userId, hidden: [{ rootId: finance.rootId, name: 'Finance', items: 1 }] },
-        { userId: lena.userId, hidden: [] },
+        { userId: sam.userId, hidden: [{ rootId: finance.rootId, name: 'Finance', items: 1 }], dataSources: [] },
+        { userId: lena.userId, hidden: [], dataSources: [] },
       ],
     });
     await priya.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [olga.userId] }).expect(400);
@@ -257,7 +257,7 @@ describe('chat sharing (e2e)', () => {
     expect(samEvents[1]!.data).toEqual({ seq: samEvents[1]!.id, stepId: 'p1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read plan.md' });
     expect(samEvents[4]!.data).toEqual({ seq: samEvents[4]!.id, stepId: 'p2', hidden: true, source: 'Finance' });
     expect(samEvents[5]!.data).toEqual({ seq: samEvents[5]!.id, stepId: 'p2', status: 'ok', hidden: true, source: 'Finance' });
-    expect(samEvents[6]!.data).toEqual({ seq: samEvents[6]!.id, messageId: forSam[2]!.id, hidden: true, sources: ['Finance'] });
+    expect(samEvents[6]!.data).toEqual({ seq: samEvents[6]!.id, messageId: forSam[2]!.id, hidden: true, sources: ['Finance'], dataSources: [] });
     expect(samEvents[7]!.data).toMatchObject({ summary: null, changedFiles: ['/General/plan.md'], hidden: true, sources: ['Finance'] });
     for (const reader of [sam, lena, priya]) {
       const text = JSON.stringify(await events(reader, first));
@@ -270,7 +270,7 @@ describe('chat sharing (e2e)', () => {
     // Reading from the middle remembers what came before: the hidden step and what followed it.
     expect((await events(sam, first, samEvents[4]!.id)).map((e) => e.data)).toEqual([
       { seq: samEvents[5]!.id, stepId: 'p2', status: 'ok', hidden: true, source: 'Finance' },
-      { seq: samEvents[6]!.id, messageId: forSam[2]!.id, hidden: true, sources: ['Finance'] },
+      { seq: samEvents[6]!.id, messageId: forSam[2]!.id, hidden: true, sources: ['Finance'], dataSources: [] },
       expect.objectContaining({ summary: null, hidden: true }),
     ]);
 

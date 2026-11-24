@@ -22,7 +22,7 @@ import type {
 } from '../dto/sources.dto.js';
 import { Source } from '../entities/source.entity.js';
 import { deriveSourcePasswordKek, openSourcePassword, sealSourcePassword } from '../lib/password-crypto.js';
-import { audienceFor, columnAccess, tableRulesFor, withNewAudience, withoutAudience } from '../lib/rules.js';
+import { audienceFor, columnAccess, type TableRules, tableRulesFor, withNewAudience, withoutAudience } from '../lib/rules.js';
 import { rulesFingerprint, type SetupInput, setupScript } from '../lib/setup-script.js';
 import {
   type Audience,
@@ -338,6 +338,7 @@ export class SourcesService {
         schema: table.schema,
         name: table.name,
         kind: table.kind,
+        rows: table.rows,
         columns: table.columns.map((column) => {
           const rule = source.rules[table.schema]?.[table.name]?.[column.name];
           return {
@@ -448,8 +449,18 @@ export class SourcesService {
     return this.run(source, this.audienceOf(source, viewer), input.sql, input.maxRows ?? DEFAULT_MAX_ROWS);
   }
 
-  /** Runs a query as an audience (null: the default audience), through a runner. */
-  async run(source: Source, audience: Audience | null, sql: string, maxRows: number): Promise<QueryResultDto> {
+  /**
+   * Runs a query as an audience (null: the default audience), through a runner. `beforeSend` gets
+   * the very column levels the runner is sent, and the query waits for it: a run's call records
+   * them first (contracts/chat-sharing.md, "Hidden parts").
+   */
+  async run(
+    source: Source,
+    audience: Audience | null,
+    sql: string,
+    maxRows: number,
+    beforeSend?: (tables: TableRules[]) => Promise<void>,
+  ): Promise<QueryResultDto> {
     if (source.status === 'ready' || source.status === 'warning') {
       if (!source.checkedAt || Date.now() - source.checkedAt.getTime() > RETEST_AFTER_MS) await this.runTest(source);
     }
@@ -462,6 +473,8 @@ export class SourcesService {
     }
     const dbRole = source.enforcement === 'database' ? (audience ? (audience.dbRole ?? dbRoleFor(audience.name)) : source.defaultDbRole) : null;
     const shown = audience ? { id: audience.id, name: audience.name } : DEFAULT_AUDIENCE;
+    const tables = tableRulesFor(source.catalog, source.rules, audience?.id ?? null);
+    if (beforeSend) await beforeSend(tables);
     const reply = await this.runner.request<Omit<QueryResultDto, 'audience'>>(
       {
         op: 'query',
@@ -470,7 +483,7 @@ export class SourcesService {
           sql,
           maxRows,
           audience: { ...shown, dbRole },
-          tables: tableRulesFor(source.catalog, source.rules, audience?.id ?? null),
+          tables,
         },
       },
       QUERY_WAIT_MS,

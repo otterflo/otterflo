@@ -28,6 +28,8 @@ export interface FakeMcp {
   nextHeld(): Promise<HeldCall>;
   /** Answer every write_file at once, without holding it. */
   autoAnswer: Answer | null;
+  /** Offer post_message, as the API's MCP server does for a run with posts. */
+  posting: boolean;
   /** Authorization headers it saw. */
   authorizations: string[];
   close(): Promise<void>;
@@ -41,7 +43,7 @@ export async function startFakeMcp(host = '127.0.0.1'): Promise<FakeMcp> {
   const authorizations: string[] = [];
   const held: HeldCall[] = [];
   const waiting: Array<(call: HeldCall) => void> = [];
-  const fake = { autoAnswer: null as Answer | null };
+  const fake = { autoAnswer: null as Answer | null, posting: false };
 
   const hold = (path: string, signal: AbortSignal): Promise<Answer> =>
     new Promise((resolve) => {
@@ -89,6 +91,21 @@ export async function startFakeMcp(host = '127.0.0.1'): Promise<FakeMcp> {
         return json({ entries: [{ path: '/Marketing/launch-notes.md' }, { path: '/Marketing/plan.md' }] });
       },
     );
+    if (fake.posting) {
+      server.registerTool(
+        'post_message',
+        {
+          title: 'Post a message',
+          description: 'Posts to the people you work for.',
+          inputSchema: { text: z.string(), attachments: z.array(z.string()).optional() },
+          annotations: { readOnlyHint: false },
+        },
+        async (args) => {
+          calls.push({ tool: 'post_message', args });
+          return json({ posted: true, count: calls.filter((call) => call.tool === 'post_message').length, left: 19 });
+        },
+      );
+    }
     void request;
     return server;
   };
@@ -128,6 +145,12 @@ export async function startFakeMcp(host = '127.0.0.1'): Promise<FakeMcp> {
     },
     set autoAnswer(value) {
       fake.autoAnswer = value;
+    },
+    get posting() {
+      return fake.posting;
+    },
+    set posting(value) {
+      fake.posting = value;
     },
     nextHeld: () => {
       const call = held.shift();

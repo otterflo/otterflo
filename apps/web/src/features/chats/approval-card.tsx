@@ -10,21 +10,25 @@ import {
   CheckmarkSquare02Icon,
   Clock01Icon,
   HugeiconsIcon,
+  LockKeyIcon,
   MinusSignCircleIcon,
+  SecurityLockIcon,
+  Shield01Icon,
   Tick02Icon,
   UnavailableIcon,
   ViewIcon,
 } from "@otterflo/ui/lib/icons";
-import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { FileIcon } from "@/features/files/file-icon";
 import { ApprovalInput } from "./approval-input";
 import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, toolName } from "./approval-text";
-import { baseName, firstName, timeLeft } from "./format";
-import { HiddenLine } from "./hidden-line";
-import { APPROVAL_SHORTCUTS } from "./keys";
+import { baseName, clockTime, firstName, timeLeft } from "./format";
+import { PlaceList, PlaceMark } from "./hidden-line";
+import { hiddenPlaces } from "./hidden-text";
+import { APPROVAL_SHORTCUTS, STOP_SHORTCUT } from "./keys";
 import type { Approval, ApprovalDecision, PersonRef } from "./run-types";
 import { useNow } from "./use-now";
 
@@ -219,9 +223,9 @@ function DenyForm({
 }
 
 /**
- * A card hidden from the very person it waits for (their access changed while the run went on):
- * they can't see what it asks, so there's no Allow, but Deny (⌘⌫) and the run's Stop still work.
- * The minimal look until the hidden states have their board.
+ * A card hidden from the very person it waits for (W28): their access changed while the run went
+ * on, so they can't see what it asks. There's no Allow (it shows off, locked), but Deny (⌘⌫) and
+ * the run's Stop (⌘.) still work.
  */
 export function HiddenApprovalCard({
   approval,
@@ -230,6 +234,8 @@ export function HiddenApprovalCard({
   denying,
   onDenyingChange,
   onDecide,
+  onStop,
+  stopping = false,
 }: {
   approval: Approval;
   agentName: string;
@@ -237,20 +243,136 @@ export function HiddenApprovalCard({
   denying: boolean;
   onDenyingChange: (denying: boolean) => void;
   onDecide: (decision: ApprovalDecision, message?: string) => void;
+  /** Stops the run, when the card shows Stop (the run's own Stop sits in the composer too). */
+  onStop?: () => void;
+  stopping?: boolean;
 }) {
+  const platform = useKbdPlatform();
+  const places = hiddenPlaces(approval.sources, approval.dataSources);
+  const first = places[0] ?? null;
+  const folders = places.filter((place) => place.kind === "folder").map((place) => place.name);
+  const dataSources = places.filter((place) => place.kind === "dataSource").map((place) => place.name);
+  const lost = folders.length
+    ? { lead: `You can't open ${folders.join(" and ")}`, tail: "any more" }
+    : dataSources.length
+      ? { lead: `You see less of ${dataSources.join(" and ")}`, tail: "than the agent read" }
+      : { lead: "You can't open what it used", tail: "any more" };
   return (
-    <ShortcutScope data-approval-card={approval.id} aria-label="An approval you can't see" className="flex flex-col gap-2">
-      <HiddenLine sources={approval.sources} />
+    <ShortcutScope
+      data-approval-card={approval.id}
+      aria-label={`${agentName} is waiting for you`}
+      className="flex flex-col rounded-xl border border-border bg-background"
+    >
+      <div className="flex flex-col gap-3 p-3.5">
+        <div className="flex items-start gap-3">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-border bg-muted">
+            <HugeiconsIcon icon={SecurityLockIcon} strokeWidth={1.75} aria-hidden className="size-4 text-foreground" />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-sm font-semibold text-foreground">{agentName} is waiting for you</span>
+            <span className="text-xs text-muted-foreground">You can't see what it's asking, so you can't allow it.</span>
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-2.5 pl-10">
+          <span className="flex shrink-0 items-center gap-0.75" aria-hidden>
+            <Avatar size="xs">
+              <AvatarFallback>{initials(approval.requestedFor.name)}</AvatarFallback>
+            </Avatar>
+            <span className="h-px w-1.5 bg-border-focus" />
+            <span className="flex size-4.5 items-center justify-center rounded-full bg-warning/12">
+              <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2.25} className="size-[11px] text-warning" />
+            </span>
+            <span className="h-px w-1.5 bg-border-focus" />
+            {first ? <PlaceMark place={first} size={20} /> : null}
+          </span>
+          <span className="truncate text-sm font-medium text-foreground">{lost.lead}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{lost.tail}</span>
+        </div>
+      </div>
       {denying ? (
-        <DenyForm agentName={agentName} deciding={deciding} onCancel={() => onDenyingChange(false)} onDeny={(message) => onDecide("deny", message)} />
+        <DenyForm
+          agentName={agentName}
+          deciding={deciding}
+          onCancel={() => onDenyingChange(false)}
+          onDeny={(message) => onDecide("deny", message)}
+          className="px-3.5 pb-3.5"
+        />
       ) : (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 px-3.5 pb-3.5">
           <Button variant="ghost" shortcut={APPROVAL_SHORTCUTS.deny} disabled={deciding !== undefined} onClick={() => onDenyingChange(true)}>
             Deny
+          </Button>
+          <span className="flex-1" />
+          {onStop ? (
+            // ⌘. belongs to the chat's own Stop (in the composer), so the chip here is only a hint.
+            <Button variant="outline" loading={stopping} onClick={onStop} className="pr-1.5 pl-2.25">
+              <span aria-hidden className="size-[9px] shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
+              Stop
+              <Kbd aria-hidden variant="quiet" size="sm">
+                {formatShortcut(STOP_SHORTCUT, platform)}
+              </Kbd>
+            </Button>
+          ) : null}
+          <Button variant="secondary" disabled aria-label="Allow once: you can't see what it asks">
+            <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} data-icon="inline-start" className="size-3" />
+            Allow once
           </Button>
         </div>
       )}
     </ShortcutScope>
+  );
+}
+
+/**
+ * A card hidden from the reader, waiting for someone else or answered (W28, W31): "Asked Priya
+ * before a step in [Customer data]", then whom it waits for or how it ended. Never what it asked.
+ */
+export function HiddenApprovalRow({
+  approval,
+  by,
+  viewerId,
+  expired = false,
+}: {
+  approval: Approval;
+  by: PersonRef | null | undefined;
+  viewerId: string;
+  expired?: boolean;
+}) {
+  const now = useNow(30_000, approval.status === "pending");
+  const places = hiddenPlaces(approval.sources, approval.dataSources);
+  const status = expired && approval.status === "pending" ? "expired" : approval.status;
+  const asked = approval.requestedFor.userId === viewerId ? "you" : firstName(approval.requestedFor.name);
+  const waitedMs = approval.createdAt ? now - Date.parse(approval.createdAt) : Number.NaN;
+  const waited = Number.isFinite(waitedMs) && waitedMs >= 60_000 ? `${Math.floor(waitedMs / 60_000)} min` : null;
+  const icon = status === "allowed" ? Tick02Icon : status === "denied" ? UnavailableIcon : status === "expired" ? Clock01Icon : MinusSignCircleIcon;
+  return (
+    <div className="flex min-h-10 items-center gap-2.5 rounded-lg border border-border py-1.5 pr-3 pl-2.5">
+      <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+        <span className="shrink-0 text-muted-foreground">Asked {asked} before a step in</span>
+        {places.length ? <PlaceList places={places} /> : <span className="text-muted-foreground">a folder you can't open</span>}
+      </span>
+      {status === "pending" ? (
+        <span className="flex shrink-0 items-center gap-1.5 text-xs">
+          <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-warning" />
+          <span className="font-medium text-warning">Waiting for {asked}</span>
+          {waited ? <span className="text-muted-foreground">{waited}</span> : null}
+        </span>
+      ) : (
+        <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 text-xs">
+          <HugeiconsIcon
+            icon={icon}
+            strokeWidth={2}
+            aria-hidden
+            className={cn("size-3.5 shrink-0", status === "allowed" ? "text-success" : "text-muted-foreground")}
+          />
+          <span className="truncate text-foreground" title={approval.message ?? undefined}>
+            {approvalOutcome({ ...approval, status }, by, viewerId).replace(/ allowed once$/, " allowed it once")}
+          </span>
+          {approval.decidedAt ? <span className="shrink-0 text-muted-foreground">{clockTime(approval.decidedAt)}</span> : null}
+        </span>
+      )}
+    </div>
   );
 }
 

@@ -1,11 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { CommandHighlight } from "@otterflo/ui/components/command";
-import { Kbd } from "@otterflo/ui/components/kbd";
+import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
+import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon } from "@otterflo/ui/lib/icons";
+import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { AgentEntry } from "@/lib/agents";
+import { initials } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
 import { rankByMatch } from "@/shell/commands";
@@ -16,6 +20,7 @@ import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
 import type { ModelChoice } from "./picker";
+import type { StopBlock } from "./run-state";
 
 /*
  * The composer (W04, W05; board 05): files ride along as chips (the file in view, and any added
@@ -44,11 +49,13 @@ export function Composer({
   stopping,
   onStop,
   stopDisabledReason,
+  stopBlockedBy,
   onSend,
   placeholder,
   disabled,
   disabledReason,
   draftKey,
+  restore,
 }: {
   activeFile: ChatPanelFile | null;
   agents: readonly AgentEntry[];
@@ -66,6 +73,8 @@ export function Composer({
    * can stop it. The final look waits for its board.
    */
   stopDisabledReason?: string | null;
+  /** Who can stop it instead, for the popover on the disabled Stop (W31). */
+  stopBlockedBy?: StopBlock | null;
   /** Resolves once the message is taken (sent or queued); rejects to give the text back. */
   onSend: (message: ComposerSubmit) => Promise<void>;
   placeholder: string;
@@ -74,6 +83,8 @@ export function Composer({
   disabledReason?: string;
   /** A new key (another chat) starts an empty composer. */
   draftKey: string;
+  /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
+  restore?: { key: number; text: string } | null;
 }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -95,6 +106,19 @@ export function Composer({
     setPicked([]);
     setDismissed(null);
   }
+
+  // A queued message taken back to edit fills the field once, and the field takes focus.
+  const [restoredKey, setRestoredKey] = useState<number | null>(null);
+  if (restore && restore.key !== restoredKey) {
+    setRestoredKey(restore.key);
+    setText(restore.text);
+  }
+  useEffect(() => {
+    if (restoredKey === null) return;
+    const element = textarea.current;
+    element?.focus();
+    element?.setSelectionRange(element.value.length, element.value.length);
+  }, [restoredKey]);
 
   const riding = activeFile && activeFile.nodeId !== dismissed ? activeFile : null;
   const attachments = useMemo(() => {
@@ -297,7 +321,9 @@ export function Composer({
           onModelChange={onModelChange}
           disabled={disabled}
         />
-        {running ? <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} reasonId={stopReasonId} /> : null}
+        {running ? (
+          <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
+        ) : null}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -333,19 +359,67 @@ export function StopButton({
   stopping,
   onStop,
   disabledReason,
+  blockedBy,
   reasonId,
 }: {
   stopping: boolean;
   onStop: () => void;
   disabledReason?: string | null;
+  /** Who can stop it instead: the popover W31 shows on hover. */
+  blockedBy?: StopBlock | null;
   reasonId: string;
 }) {
+  const platform = useKbdPlatform();
   const square = <span aria-hidden className="size-2.5 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />;
   if (!disabledReason) {
     return (
       <Button aria-label="Stop the agent" shortcut={STOP_SHORTCUT} loading={stopping} onClick={onStop} className="pl-2.25">
         {square}
       </Button>
+    );
+  }
+  if (blockedBy) {
+    // W31: Stop shows off, and hovering it (or focusing it) says who can stop the run. A disabled
+    // button takes no pointer, so the hover goes to a plain wrapper; screen readers get the reason
+    // as the button's description.
+    return (
+      <>
+        <Popover>
+          <PopoverTrigger openOnHover delay={150} nativeButton={false} render={<span className="inline-flex" />}>
+            <Button aria-label="Stop the agent" disabled focusableWhenDisabled aria-describedby={reasonId} variant="secondary" className="pr-1.5 pl-2.25">
+              <span aria-hidden className="size-2.5 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
+              <Kbd aria-hidden variant="quiet" size="sm">
+                {formatShortcut(STOP_SHORTCUT, platform)}
+              </Kbd>
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="end" className="w-68 gap-2.5 p-3">
+            <span className="text-sm font-semibold text-foreground">You can't stop {blockedBy.owner}'s run</span>
+            <div className="flex flex-col gap-1.5">
+              {blockedBy.people.map((person) => (
+                <span key={person.name} className="flex items-center gap-2 text-xs">
+                  <Avatar size="2xs" className="size-4.5" aria-hidden>
+                    <AvatarFallback className="text-[8px] leading-2.5">{initials(person.name)}</AvatarFallback>
+                  </Avatar>
+                  <span className="text-foreground">{person.name}</span>
+                  <span className="text-muted-foreground">{person.does}</span>
+                </span>
+              ))}
+              <span className="flex items-center gap-2 text-xs">
+                <span className="flex size-4.5 shrink-0 items-center justify-center">
+                  <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+                </span>
+                <span className="text-foreground">Owners and admins</span>
+              </span>
+            </div>
+            <span className="h-px shrink-0 bg-border" />
+            <span className="text-xs text-muted-foreground">Your message sends when the run ends.</span>
+          </PopoverContent>
+        </Popover>
+        <span id={reasonId} className="sr-only">
+          {disabledReason}
+        </span>
+      </>
     );
   }
   // A disabled button takes no pointer, so the hover goes to a plain wrapper; keyboard and screen

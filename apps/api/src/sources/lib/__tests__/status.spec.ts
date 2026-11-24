@@ -34,13 +34,19 @@ describe('a source status from its connection test', () => {
     expect(statusFrom(readOnly, database).status).toBe('ready');
   });
 
-  it('refuses a role that can write, is a superuser, or whose transactions are not read-only', () => {
-    const writer = statusFrom({ ...readOnly, writable: { count: 5, tables: ['public.a', 'public.b', 'public.c', 'public.d', 'public.e'] } }, checker);
-    expect(writer.status).toBe('refused');
-    expect(writer.message).toBe('otterflo_reader can change 5 tables (public.a, public.b, public.c and 2 more). Connect with a role that can only read.');
+  it('refuses a superuser, a replication role, or transactions that are not read-only', () => {
     expect(statusFrom({ ...readOnly, superuser: true }, checker).status).toBe('refused');
     expect(statusFrom({ ...readOnly, replication: true }, checker).status).toBe('refused');
     expect(statusFrom({ ...readOnly, transactionReadOnly: false }, checker).status).toBe('refused');
+  });
+
+  it('warns about a login that can write, since every query still runs read-only', () => {
+    const writer = statusFrom({ ...readOnly, writable: { count: 5, tables: ['public.a', 'public.b', 'public.c', 'public.d', 'public.e'] } }, checker);
+    expect(writer).toMatchObject({ status: 'warning', message: 'This login can write. Every query still runs read-only.', problems: [] });
+    // It comes before the create warnings, and a superuser that can write is still refused.
+    const creator = statusFrom({ ...readOnly, writable: { count: 1, tables: ['public.a'] }, createRole: true }, checker);
+    expect(creator.warnings).toEqual(['This login can write. Every query still runs read-only.', 'otterflo_reader can create roles.']);
+    expect(statusFrom({ ...readOnly, writable: { count: 1, tables: ['public.a'] }, superuser: true }, checker).status).toBe('refused');
   });
 
   it('warns about a role that can create', () => {
@@ -53,7 +59,8 @@ describe('a source status from its connection test', () => {
     const role = readOnly.roles[0]!;
     expect(statusFrom({ ...readOnly, roles: [] }, database).problems).toEqual(["The role otterflo_default doesn't exist. Run the setup script."]);
     expect(statusFrom({ ...readOnly, roles: [{ ...role, canSet: false }] }, database).status).toBe('refused');
-    expect(statusFrom({ ...readOnly, roles: [{ ...role, writable: { count: 1, tables: ['public.accounts'] } }] }, database).status).toBe('refused');
+    const writes = statusFrom({ ...readOnly, roles: [{ ...role, writable: { count: 1, tables: ['public.accounts'] } }] }, database);
+    expect(writes).toMatchObject({ status: 'warning', message: 'The role otterflo_default can write. Every query still runs read-only.' });
     expect(statusFrom({ ...readOnly, roles: [{ ...role, schema: { exists: true, views: 0, comment: null } }] }, database).status).toBe('refused');
     const stale = statusFrom({ ...readOnly, roles: [{ ...role, schema: { ...role.schema, comment: 'otterflo:old' } }] }, database);
     expect(stale.status).toBe('warning');

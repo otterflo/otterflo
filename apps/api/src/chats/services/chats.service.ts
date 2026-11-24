@@ -7,10 +7,12 @@ import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../.
 import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
-import { attachmentFor, folderNames, hiddenRoots, messageRoots, type Reader, readerFor, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, readerFor, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse, usesOfKeys } from '../../sharing/lib/source-uses.js';
 import { AccessRequestsService } from '../../sharing/services/access-requests.service.js';
 import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
+import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
@@ -59,6 +61,9 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   attachments: (message.attachments ?? []).map(({ nodeId }) => ({ nodeId })),
   author: { userId: message.authorUserId, agent: message.authorAgent, name: message.authorName },
   runId: message.runId ?? null,
+  // Posts and the session (contracts/agent-runs.md): an agent's message saved the old way is `legacy`.
+  source: message.role === 'assistant' ? (message.source ?? 'legacy') : null,
+  model: message.model ? { provider: message.model.provider, id: message.model.id } : null,
   createdAt: message.createdAt,
 });
 
@@ -88,6 +93,7 @@ export class ChatsService {
     private readonly storageAccess: StorageAccessService,
     private readonly storage: StoragePublicClient,
     private readonly searchIndex: SearchIndexService,
+    private readonly sourceUses: SourceUsesService,
   ) {}
 
   /** The caller's chats in a workspace, theirs and those shared with them, most recently active first. */
@@ -273,6 +279,8 @@ export class ChatsService {
     await this.requireMembers(chat.workspaceId, people);
     const teams = await this.shareRoots.teams(chat.workspaceId);
     const used = await this.usedRoots(chat, teams);
+    const sources = await this.sourceUses.sources(chat.workspaceId);
+    const looks = sources.length ? await this.usedSources(chat, sources) : [];
     return {
       people: await Promise.all(
         people.map(async (userId) => {
@@ -281,7 +289,8 @@ export class ChatsService {
             .filter(([rootId]) => !reader.canOpen(rootId))
             .map(([rootId, items]) => ({ rootId, name: reader.nameOf(rootId), items }))
             .sort((a, b) => a.name.localeCompare(b.name) || a.rootId.localeCompare(b.rootId));
-          return { userId, hidden };
+          const dataSources = hiddenSourceCounts(looks, await this.sourceUses.reader(chat.workspaceId, userId, sources));
+          return { userId, hidden, dataSources };
         }),
       ),
     };
@@ -402,7 +411,60 @@ export class ChatsService {
     const teams = await this.shareRoots.teams(workspaceId);
     const reader = await this.shareRoots.reader(workspaceId, userId, teams);
     const legacy = await this.legacyRoots(workspaceId, messages, teams);
-    return messages.map((message) => shownMessage(message, reader, userId, legacy));
+    const sources = await this.sourceUses.sources(workspaceId);
+    const sourceReader = await this.sourceUses.reader(workspaceId, userId, sources);
+    const legacySources = await this.legacySources(workspaceId, messages, sources);
+    return messages.map((message) => shownMessage(message, reader, userId, legacy, sourceReader, legacySources));
+  }
+
+  /**
+   * Agents' messages saved before data sources were recorded on them have none on record: they
+   * count as looking at every source the person they were written for can query now, as their
+   * audience now.
+   */
+  private async legacySources(workspaceId: string, messages: ChatMessage[], sources: readonly SourceFacts[]): Promise<Map<string, SourceUse[]>> {
+    const people = [
+      ...new Set(messages.filter((m) => m.role === 'assistant' && m.sourceUses === null && m.authorUserId).map((m) => m.authorUserId!)),
+    ];
+    const uses = await Promise.all(people.map((person) => this.sourceUses.personUses(workspaceId, person, sources)));
+    return new Map(people.map((person, index) => [person, uses[index]!]));
+  }
+
+  /**
+   * The data source uses of the chat's steps and agents' messages, one list per part: a step's
+   * own with what its run's calls ran as on the same sources, a message's as recorded (or, from
+   * before they were, every source its person can query now).
+   */
+  private async usedSources(chat: Chat, sources: readonly SourceFacts[]): Promise<SourceUse[][]> {
+    const [steps, messages] = (await Promise.all([
+      this.dataSource.query(
+        `SELECT rr."run_id", rr."sources" FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id"
+         WHERE r."chat_id" = $1 AND rr."kind" = 'step' AND cardinality(rr."sources") > 0`,
+        [chat.id],
+      ),
+      this.dataSource.query(
+        `SELECT "source_uses", "author_user_id" FROM "chat_messages"
+         WHERE "chat_id" = $1 AND "role" = 'assistant' AND ("source_uses" IS NULL OR cardinality("source_uses") > 0)`,
+        [chat.id],
+      ),
+    ])) as [Array<{ run_id: string; sources: string[] }>, Array<{ source_uses: string[] | null; author_user_id: string | null }>];
+    const calls = await this.sourceUses.callsOfRuns([...new Set(steps.map((row) => row.run_id))]);
+    const parts: SourceUse[][] = steps.map((row) => {
+      const own = usesOfKeys(row.sources);
+      const looked = new Set(own.map((use) => use.sourceId));
+      return [...own, ...(calls.get(row.run_id) ?? []).filter((use) => looked.has(use.sourceId))];
+    });
+    const legacy = new Map<string, Promise<SourceUse[]>>();
+    for (const row of messages) {
+      if (row.source_uses) {
+        parts.push(usesOfKeys(row.source_uses));
+      } else if (row.author_user_id) {
+        const person = row.author_user_id;
+        if (!legacy.has(person)) legacy.set(person, this.sourceUses.personUses(chat.workspaceId, person, sources));
+        parts.push(await legacy.get(person)!);
+      }
+    }
+    return parts;
   }
 
   /**
@@ -452,13 +514,41 @@ export class ChatsService {
   }
 }
 
-/** One message as a reader sees it. `legacy`: what the people of agents' messages from before sharing can open. */
-function shownMessage(message: ChatMessage, reader: Reader, readerId: string, legacy: ReadonlyMap<string, string[]>): MessageDto {
+/**
+ * For each data source, how many of these parts look at it as an audience the reader may not see
+ * as: share-check's `dataSources`, by name.
+ */
+function hiddenSourceCounts(parts: readonly SourceUse[][], reader: SourceReader): Array<{ sourceId: string; name: string; items: number }> {
+  const counts = new Map<string, number>();
+  for (const part of parts) {
+    for (const sourceId of new Set(hiddenUses(part, reader).map((use) => use.sourceId))) counts.set(sourceId, (counts.get(sourceId) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([sourceId, items]) => ({ sourceId, name: reader.nameOf(sourceId), items }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.sourceId.localeCompare(b.sourceId));
+}
+
+/**
+ * One message as a reader sees it. `legacy`: what the people of agents' messages from before
+ * sharing can open; `legacySources`: the sources they can query, for messages from before those
+ * were recorded.
+ */
+function shownMessage(
+  message: ChatMessage,
+  reader: Reader,
+  readerId: string,
+  legacy: ReadonlyMap<string, string[]>,
+  sources: SourceReader,
+  legacySources: ReadonlyMap<string, SourceUse[]>,
+): MessageDto {
   const dto = toMessageDto(message);
   if (message.role === 'assistant') {
     const roots = messageRoots(message.sourceRoots, (message.authorUserId && legacy.get(message.authorUserId)) || []);
-    const hidden = hiddenRoots(roots, reader);
-    return hidden.length ? { ...dto, content: '', hidden: true, sources: folderNames(hidden, reader) } : dto;
+    const uses = messageUses(message.sourceUses, (message.authorUserId && legacySources.get(message.authorUserId)) || []);
+    const hidden = hiddenBy(roots, uses, reader, sources);
+    if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden };
+    // A post's attachments follow the attachment rule too (their folders are among its roots already).
+    return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };
   }
   return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, message.authorUserId === readerId)) };
 }

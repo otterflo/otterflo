@@ -23,6 +23,7 @@ import {
   projectKeyOfTask,
   tooLargeMessage,
 } from '../lib/task-paths.js';
+import { TaskChangeHooks } from './task-change-hooks.js';
 import { TaskStorageService, type TaskStorage } from './task-storage.js';
 
 /** A storage change event (contracts/change-events.md), as the index reads it. */
@@ -251,6 +252,7 @@ export class TaskIndexService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly storage: TaskStorageService,
     private readonly teams: TeamsService,
+    private readonly changeHooks: TaskChangeHooks,
   ) {}
 
   // --- writes --------------------------------------------------------------------------------
@@ -258,11 +260,22 @@ export class TaskIndexService {
   /**
    * Stores a parsed task file. Ignored when the row already holds a newer version. A new ID is
    * bound to the team folder of the team whose key it has (else the file's own), and the file
-   * becomes its owner when it is there and the ID has none.
+   * becomes its owner when it is there and the ID has none. Unless `notify` is false (a
+   * reindex), a row that is new, or a newer version whose status changed, is reported to the
+   * task change listeners (TaskChangeHooks).
    */
-  async writeTask(file: FileRef & { version: number }, parsed: ParsedTaskFile, seq: number | null = null): Promise<void> {
+  async writeTask(
+    file: FileRef & { version: number },
+    parsed: ParsedTaskFile,
+    seq: number | null = null,
+    options: { notify?: boolean } = {},
+  ): Promise<void> {
     const id = parsed.id ? parseTaskId(parsed.id) : null;
-    await this.dataSource.query(
+    const notify = options.notify !== false && this.changeHooks.listening;
+    const before: Array<{ version: number; status: string | null }> = notify
+      ? await this.dataSource.query(`SELECT version, status FROM task_index WHERE node_id = $1`, [file.nodeId])
+      : [];
+    const stored: unknown = await this.dataSource.query(
       `WITH bound AS (
          INSERT INTO task_ids (workspace_id, task_id, root_id, node_id)
          SELECT $2::uuid, $8::text, b.root_id, CASE WHEN b.root_id = $3::uuid THEN $1::uuid END
@@ -288,7 +301,8 @@ export class TaskIndexService {
          id_claimed_at = CASE WHEN task_index.task_id IS NOT DISTINCT FROM EXCLUDED.task_id
            THEN COALESCE(task_index.id_claimed_at, EXCLUDED.id_claimed_at) ELSE EXCLUDED.id_claimed_at END,
          event_seq = GREATEST(task_index.event_seq, EXCLUDED.event_seq)
-       WHERE task_index.version <= EXCLUDED.version`,
+       WHERE task_index.version <= EXCLUDED.version
+       RETURNING version`,
       [
         file.nodeId,
         file.workspaceId,
@@ -319,6 +333,28 @@ export class TaskIndexService {
     );
     // A file numbered past the counter (written without the API) moves the counter on.
     if (id) await this.teams.noteTaskNumber(file.rootId, id.key, id.number);
+    if (notify && Array.isArray(stored) && stored.length) {
+      // The row was stored (not an older version): new to the index, or a newer version whose status changed.
+      const prev = before[0];
+      const status = clean(parsed.status);
+      const created = !prev;
+      if (created || (prev.version < file.version && prev.status !== status)) {
+        this.changeHooks.changed({
+          workspaceId: file.workspaceId,
+          nodeId: file.nodeId,
+          rootId: file.rootId,
+          path: file.path,
+          taskId: id?.id ?? null,
+          title: safeText(parsed.title),
+          from: prev?.status ?? null,
+          to: status,
+          created,
+          version: file.version,
+          by: (created ? file.createdBy : null) ?? file.updatedBy ?? null,
+          at: new Date(file.updatedAt).toISOString(),
+        });
+      }
+    }
   }
 
   /** Stores a parsed project.md and returns the project's id. */
@@ -467,7 +503,11 @@ export class TaskIndexService {
       }
       if (!(error instanceof FileTooLargeError)) throw error;
       const unread = { ...file, version: file.version ?? 1 };
-      if (task) await this.writeTask(unread, { ...parseTaskFile('', basename(file.path)), error: tooLargeMessage('This task file') }, seq);
+      if (task) {
+        await this.writeTask(unread, { ...parseTaskFile('', basename(file.path)), error: tooLargeMessage('This task file') }, seq, {
+          notify: !options.force,
+        });
+      }
       else await this.writeProject(unread, { ...binaryProject(), error: tooLargeMessage('project.md') }, seq);
       return;
     }
@@ -478,6 +518,8 @@ export class TaskIndexService {
         { ...file, version, createdAt: created?.at ?? file.createdAt, createdBy: created?.by ?? file.createdBy },
         parsed,
         seq,
+        // A reindex rebuilds rows: it reports no changes.
+        { notify: !options.force },
       );
     } else {
       const parsed = text === null ? binaryProject() : parseProjectFile(text);

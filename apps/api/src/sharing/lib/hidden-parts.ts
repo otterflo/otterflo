@@ -4,7 +4,19 @@
 import type { MessageAttachment } from '../../chats/entities/chat-message.entity.js';
 import type { RunDto } from '../../runs/dto/runs.dto.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
-import { teamFolderOf } from './step-places.js';
+import {
+  distinctUses,
+  hiddenUses,
+  isSourceTool,
+  recordedUses,
+  SEES_NO_SOURCES,
+  type SourceReader,
+  type SourceUse,
+  sourceNames,
+  stepUses,
+  usesOfKeys,
+} from './source-uses.js';
+import { OTTERFLO_SERVER, teamFolderOf } from './step-places.js';
 
 /** A team and its folder (share root). */
 export interface TeamRoot {
@@ -88,25 +100,48 @@ export function messageRoots(sourceRoots: readonly string[] | null, personRoots:
   return sourceRoots ?? personRoots;
 }
 
+/**
+ * The data sources an agent's message depends on: what its run had used before it (`<sourceId>:<audienceId>`
+ * keys). A message stored before this was recorded has none on record, so it counts as every
+ * source its person (`personUses`) can query now, as their audience now.
+ */
+export function messageUses(keys: readonly string[] | null, personUses: readonly SourceUse[]): SourceUse[] {
+  return keys ? usesOfKeys(keys) : [...personUses];
+}
+
+/** What hides a part from a reader: folder names (`sources`) and data source names (`dataSources`). */
+export interface HiddenBy {
+  sources: string[];
+  dataSources: string[];
+}
+
+/** What hides a part that depends on these roots and source uses, or null when the reader sees it. */
+export function hiddenBy(roots: Iterable<string>, uses: Iterable<SourceUse>, reader: Reader, sources: SourceReader): HiddenBy | null {
+  const folders = hiddenRoots(roots, reader);
+  const looks = hiddenUses(uses, sources);
+  if (!folders.length && !looks.length) return null;
+  return { sources: folderNames(folders, reader), dataSources: sourceNames(looks, sources) };
+}
+
 /** The roots an event recorded (`roots`); an event stored before sharing has none: every folder its person can open. */
 function recordedRoots(data: Record<string, unknown>, personRoots: readonly string[]): string[] {
   return Array.isArray(data.roots) ? data.roots.filter((root): root is string => typeof root === 'string') : [...personRoots];
 }
 
-/** The event's data without `roots`, which is the API's own and never goes to clients. */
+/** The event's data without `roots` and `sourceUses`, which are the API's own and never go to clients. */
 export function withoutRoots(data: Record<string, unknown>): Record<string, unknown> {
-  if (!('roots' in data)) return data;
-  const { roots: _roots, ...rest } = data;
+  if (!('roots' in data) && !('sourceUses' in data) && !('sourceUsesAll' in data)) return data;
+  const { roots: _roots, sourceUses: _uses, sourceUsesAll: _all, ...rest } = data;
   return rest;
 }
 
 /**
- * A run as a reader of its chat sees it. Once the run used a folder they can't open, its summary
- * and error are hidden (the agent's words may carry what it read); changed files they can't open
- * are left out.
+ * A run as a reader of its chat sees it. Once the run used a folder they can't open, or looked at
+ * a data source as an audience they may not see as (`sourcesHidden`), its summary and error are
+ * hidden (the agent's words may carry what it read); changed files they can't open are left out.
  */
-export function runFor(run: RunDto, used: Iterable<string>, reader: Reader): RunDto {
-  const hidden = hiddenRoots(used, reader).length > 0;
+export function runFor(run: RunDto, used: Iterable<string>, reader: Reader, sourcesHidden = false): RunDto {
+  const hidden = sourcesHidden || hiddenRoots(used, reader).length > 0;
   return {
     ...run,
     summary: hidden ? null : run.summary,
@@ -118,28 +153,65 @@ export function runFor(run: RunDto, used: Iterable<string>, reader: Reader): Run
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
 
+/** What a run's events view knows of data sources (source-uses.ts), as they are now. */
+export interface SourceContext {
+  reader: SourceReader;
+  /** Every source the run's person can query now, as their audience now: for steps stored before uses were recorded. */
+  personUses: readonly SourceUse[];
+  /** What the run's calls to the source tools actually ran as. */
+  calls: readonly SourceUse[];
+}
+
+/** No data sources known: a part that used one stays hidden (fail closed). */
+export const NO_SOURCES: SourceContext = { reader: SEES_NO_SOURCES, personUses: [], calls: [] };
+
+/** A step or approval card's look at data sources, as its event recorded it. */
+interface SourcePart {
+  tool: { name: string; server: string } | null;
+  recorded: SourceUse[] | null;
+  all: boolean;
+}
+
+const toolOf = (value: unknown): { name: string; server: string } | null => {
+  if (!value || typeof value !== 'object') return null;
+  const { name, server } = value as Record<string, unknown>;
+  return typeof name === 'string' && typeof server === 'string' ? { name, server } : null;
+};
+
 /**
  * A chat run's events as one reader sees them, fed in order (contracts/chat-sharing.md, "Hidden
- * parts"). It remembers the folders the run used so far:
- * - a step that used a folder the reader can't open arrives as `{ stepId, hidden, source }`;
- * - once the run used such a folder, the agent's text (`message.*`), its approval cards and the
- *   run's summary and error arrive hidden, with the folders' names in `sources`;
+ * parts"). It remembers the folders and data sources the run used so far:
+ * - a step that used a folder the reader can't open arrives as `{ stepId, hidden, source }`, and
+ *   one that looked at a data source as an audience the reader may not see as, as
+ *   `{ stepId, hidden, dataSource }`;
+ * - once the run used either, the agent's text (`message.*`), its approval cards and the run's
+ *   summary and error arrive hidden, with the folders' names in `sources` and the data sources'
+ *   in `dataSources`;
  * - changed files the reader can't open are left out.
- * `roots` (recorded by the API) never reaches a client.
+ * `roots` and `sourceUses` (recorded by the API) never reach a client.
  */
 export class RunEventsView {
   private readonly used: string[] = [];
   private readonly steps = new Map<string, string[]>();
+  /** The source parts seen so far, by step id (`s:`) or approval id (`a:`). */
+  private readonly sourceParts = new Map<string, SourcePart>();
+  /** `usedSources()` until a part or the context changes. */
+  private sourceUsesSoFar: SourceUse[] | null = null;
 
   constructor(
     private reader: Reader,
     /** What the run's person can open now, for events stored before chats could be shared. */
     private readonly personRoots: readonly string[],
+    private sourceContext: SourceContext = NO_SOURCES,
   ) {}
 
-  /** The reader's access as it is now. What the run used is kept. */
-  setReader(reader: Reader): void {
+  /** The reader's access as it is now, and the data sources' rules and the run's calls. What the run used is kept. */
+  setReader(reader: Reader, sources?: SourceContext): void {
     this.reader = reader;
+    if (sources) {
+      this.sourceContext = sources;
+      this.sourceUsesSoFar = null;
+    }
   }
 
   /** Every share root the run used in the events seen so far. */
@@ -147,14 +219,55 @@ export class RunEventsView {
     return this.used;
   }
 
+  /** Every data source use of the events seen so far, with the run's calls. */
+  usedSources(): SourceUse[] {
+    this.sourceUsesSoFar ??= distinctUses([...this.sourceParts.values()].flatMap((part) => this.usesOf(part)));
+    return this.sourceUsesSoFar;
+  }
+
+  /** Whether the run looked at a data source as an audience the reader may not see as. */
+  sourcesHidden(): boolean {
+    return hiddenUses(this.usedSources(), this.sourceContext.reader).length > 0;
+  }
+
   private use(roots: readonly string[]): void {
     for (const root of roots) if (!this.used.includes(root)) this.used.push(root);
   }
 
-  /** Hidden parts so far: the names of the folders the reader can't open, or null when there are none. */
-  private sources(): string[] | null {
-    const hidden = hiddenRoots(this.used, this.reader);
-    return hidden.length ? folderNames(hidden, this.reader) : null;
+  private usesOf(part: SourcePart): SourceUse[] {
+    return stepUses({ ...part, calls: this.sourceContext.calls, personNow: this.sourceContext.personUses });
+  }
+
+  /** Records a step's or card's look at data sources; a step started again keeps what it recorded before. */
+  private noteSources(key: string, tool: SourcePart['tool'], data: Record<string, unknown>): SourceUse[] {
+    const before = this.sourceParts.get(key);
+    const recorded = recordedUses(data.sourceUses);
+    // Only source tools look at data sources (and anything that recorded a look).
+    if (!before && recorded === null && !(tool && isSourceTool(tool))) return [];
+    const part: SourcePart = {
+      tool: before?.tool ?? tool,
+      recorded: before?.recorded || recorded ? distinctUses([...(before?.recorded ?? []), ...(recorded ?? [])]) : null,
+      all: (before?.all ?? false) || data.sourceUsesAll === true,
+    };
+    this.sourceParts.set(key, part);
+    this.sourceUsesSoFar = null;
+    return this.usesOf(part);
+  }
+
+  /** Hidden parts so far: the names of the folders and data sources the reader may not see, or null when there are none. */
+  private sources(): HiddenBy | null {
+    return hiddenBy(this.used, this.usedSources(), this.reader, this.sourceContext.reader);
+  }
+
+  /** A step's hidden marker: the first folder it used that the reader can't open, else the first data source. */
+  private hiddenStep(stepId: string, status?: unknown): Record<string, unknown> | null {
+    const folders = hiddenRoots(this.steps.get(stepId) ?? [], this.reader);
+    const extra = status === undefined ? {} : { status };
+    if (folders.length) return { stepId, ...extra, hidden: true, source: this.reader.nameOf(folders[0]!) };
+    const part = this.sourceParts.get(`s:${stepId}`);
+    const looks = part ? hiddenUses(this.usesOf(part), this.sourceContext.reader) : [];
+    if (looks.length) return { stepId, ...extra, hidden: true, dataSource: this.sourceContext.reader.nameOf(looks[0]!.sourceId) };
+    return null;
   }
 
   view(event: StoredRunEvent): StoredRunEvent {
@@ -166,36 +279,47 @@ export class RunEventsView {
         const roots = [...new Set([...(this.steps.get(stepId) ?? []), ...recordedRoots(data, this.personRoots)])];
         this.use(roots);
         this.steps.set(stepId, roots);
-        const hidden = hiddenRoots(roots, this.reader);
-        if (hidden.length) return { ...event, data: { stepId, hidden: true, source: this.reader.nameOf(hidden[0]!) } };
-        return { ...event, data: withoutRoots(data) };
+        this.noteSources(`s:${stepId}`, toolOf(data.tool), data);
+        const hidden = this.hiddenStep(stepId);
+        return { ...event, data: hidden ?? withoutRoots(data) };
       }
       case 'step.finished': {
         const stepId = typeof data.stepId === 'string' ? data.stepId : '';
-        const hidden = hiddenRoots(this.steps.get(stepId) ?? [], this.reader);
-        if (hidden.length) return { ...event, data: { stepId, status: data.status, hidden: true, source: this.reader.nameOf(hidden[0]!) } };
-        return event;
+        const hidden = this.hiddenStep(stepId, data.status);
+        return hidden ? { ...event, data: hidden } : event;
       }
       case 'approval.requested': {
         this.use(recordedRoots(data, this.personRoots));
-        const sources = this.sources();
         const approval = (data.approval && typeof data.approval === 'object' ? data.approval : {}) as Record<string, unknown>;
+        const id = typeof approval.id === 'string' ? approval.id : '';
+        // A card for a source tool from before uses were recorded counts as every source its person can query.
+        this.noteSources(`a:${id}`, typeof approval.tool === 'string' ? { name: approval.tool, server: OTTERFLO_SERVER } : null, data);
+        const sources = this.sources();
         if (!sources) return { ...event, data: withoutRoots(data) };
         // What the card asks (its tool, title, details and input) stays hidden; whom it waits for and its state don't.
         const { tool: _tool, title: _title, details: _details, input: _input, ...shown } = approval;
-        return { ...event, data: { approval: { ...shown, hidden: true, sources } } };
+        return { ...event, data: { approval: { ...shown, hidden: true, ...sources } } };
       }
       case 'message.delta': {
         const sources = this.sources();
-        return sources ? { ...event, data: { hidden: true, sources } } : event;
+        return sources ? { ...event, data: { hidden: true, ...sources } } : event;
       }
       case 'message.completed': {
         const sources = this.sources();
-        return sources ? { ...event, data: { messageId: data.messageId ?? null, hidden: true, sources } } : event;
+        return sources ? { ...event, data: { messageId: data.messageId ?? null, hidden: true, ...sources } } : event;
+      }
+      case 'post.created': {
+        // An agent's post (contracts/agent-runs.md, "Posts and the session"): hidden as its message
+        // is, by what the run used before it (the roots recorded when it was saved, its attachments'
+        // among them, and the data sources seen so far); its attachments follow the attachment rule.
+        const hidden = hiddenBy([...recordedRoots(data, this.personRoots), ...this.used], this.usedSources(), this.reader, this.sourceContext.reader);
+        if (hidden) return { ...event, data: { messageId: data.messageId ?? null, source: data.source, hidden: true, ...hidden } };
+        const attachments = (Array.isArray(data.attachments) ? data.attachments : []) as MessageAttachment[];
+        return { ...event, data: { ...withoutRoots(data), attachments: attachments.map((attachment) => attachmentFor(attachment, this.reader, false)) } };
       }
       case 'run.started': {
         const run = data.run && typeof data.run === 'object' ? (data.run as RunDto) : null;
-        return run ? { ...event, data: { ...data, run: runFor(run, this.used, this.reader) } } : event;
+        return run ? { ...event, data: { ...data, run: runFor(run, this.used, this.reader, this.sourcesHidden()) } } : event;
       }
       case 'run.finished':
       case 'run.failed': {
@@ -207,7 +331,8 @@ export class RunEventsView {
           if ('summary' in data) shown.summary = null;
           if ('error' in data) shown.error = null;
           shown.hidden = true;
-          shown.sources = sources;
+          shown.sources = sources.sources;
+          shown.dataSources = sources.dataSources;
         }
         return { ...event, data: shown };
       }

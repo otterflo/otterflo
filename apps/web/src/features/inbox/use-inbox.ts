@@ -8,6 +8,7 @@ import { chatKeys, chatsApi, chatsListQuery } from "@/features/chats/api";
 import { parseApprovals, type Approval, type ApprovalStatus } from "@/features/chats/run-types";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { taskKeys } from "@/features/tasks/queries";
+import { accessInboxApi, type InboxAccessEntry } from "./access";
 import { inboxApi, startOfToday, type InboxReview, type ReviewStatus } from "./api";
 
 /*
@@ -48,6 +49,16 @@ export type InboxItem =
       review: InboxReview;
       /** The task it put in review (`MKT-9` and its title), or the chat it ran in. */
       context: { id: string | null; title: string | null } | null;
+    }
+  /** Someone asks for access to a chat (W46), or the person's own request was denied. No agent. */
+  | {
+      kind: "access_request" | "access_denied";
+      key: string;
+      at: string;
+      agentId: null;
+      agentName: null;
+      agent: null;
+      entry: InboxAccessEntry;
     };
 
 const taskPath = (workspaceId: string, taskId: string) =>
@@ -62,6 +73,10 @@ export function inboxKeys(workspaceId: string) {
   return {
     reviews: [...tasks, "inbox", "reviews"] as const,
     reviewList: (status: ReviewStatus, since: string | null) => [...tasks, "inbox", "reviews", status, since ?? "all"] as const,
+    /** Requests for access to chats (./access.ts). */
+    access: ["workspaces", workspaceId, "inbox", "access-requests"] as const,
+    accessList: (status: "open" | "handled", since: string | null) =>
+      ["workspaces", workspaceId, "inbox", "access-requests", status, since ?? "all"] as const,
     task: (taskId: string) => [...tasks, "inbox", "task", taskId] as const,
   };
 }
@@ -90,6 +105,18 @@ export function inboxReviewsQuery(workspaceId: string, status: ReviewStatus, sin
   });
 }
 
+/** The person's requests for access to chats: open (Needs you), or handled at or after `since`. */
+export function inboxAccessQuery(workspaceId: string, status: "open" | "handled", since: string | null = null) {
+  return queryOptions({
+    queryKey: inboxKeys(workspaceId).accessList(status, since),
+    queryFn: () => accessInboxApi.list(workspaceId, { status, ...(since ? { since } : {}) }),
+  });
+}
+
+/** When an access item entered the Inbox (asked, or denied) or left it (handled). */
+const accessAt = (entry: InboxAccessEntry) =>
+  entry.handledAt ?? (entry.kind === "access_denied" ? (entry.request.answeredAt ?? entry.request.createdAt) : entry.request.createdAt);
+
 /** When a handled approval was handled: answered, or ended. */
 const approvalAt = (approval: Approval) => (approval.status === "pending" ? approval.createdAt : (approval.decidedAt ?? approval.createdAt));
 /** When a review entered the Inbox (its run ended) or left it (handled). */
@@ -115,6 +142,14 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
   });
   const reviewed = useQuery({
     ...inboxReviewsQuery(ws, "handled", since),
+    enabled: handled !== null,
+    refetchInterval: options.live ? 30_000 : false,
+    retry: false,
+  });
+  // Requests for access to chats (W46): servers without them answer 404, and the Inbox goes on without.
+  const openAccess = useQuery({ ...inboxAccessQuery(ws, "open"), refetchInterval: options.live ? 15_000 : 60_000, retry: false });
+  const handledAccess = useQuery({
+    ...inboxAccessQuery(ws, "handled", since),
     enabled: handled !== null,
     refetchInterval: options.live ? 30_000 : false,
     retry: false,
@@ -172,16 +207,27 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
     review,
     context: where(review.taskId, review.chatId),
   });
+  const accessItem = (entry: InboxAccessEntry): InboxItem => ({
+    kind: entry.kind,
+    key: `${entry.kind}:${entry.request.id}`,
+    at: accessAt(entry),
+    agentId: null,
+    agentName: null,
+    agent: null,
+    entry,
+  });
   const newestFirst = (a: InboxItem, b: InboxItem) => b.at.localeCompare(a.at);
 
   const needsYou: InboxItem[] = [
     ...(pending.data ?? []).filter((approval) => approval.status === "pending").map(approvalItem),
     ...(openReviews.data ?? []).map(reviewItem),
+    ...(openAccess.data ?? []).filter((entry) => !entry.handledAt).map(accessItem),
   ].sort(newestFirst);
 
   const handledItems: InboxItem[] = [
     ...(answered.data ?? []).filter((approval) => HANDLED_APPROVALS.includes(approval.status)).map(approvalItem),
     ...(reviewed.data ?? []).filter((review) => review.handledAt).map(reviewItem),
+    ...(handledAccess.data ?? []).filter((entry) => entry.handledAt).map(accessItem),
   ].sort(newestFirst);
 
   return {
@@ -196,9 +242,11 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
     refetch: () => {
       void pending.refetch();
       void openReviews.refetch();
+      void openAccess.refetch();
       if (handled !== null) {
         void answered.refetch();
         void reviewed.refetch();
+        void handledAccess.refetch();
       }
     },
   };

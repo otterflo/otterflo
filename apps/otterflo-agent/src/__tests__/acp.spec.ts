@@ -25,6 +25,7 @@ afterEach(async () => {
   }
   mcp.calls.length = 0;
   mcp.autoAnswer = null;
+  mcp.posting = false;
   model.calls.length = 0;
   model.clear();
 });
@@ -113,6 +114,36 @@ describe('the built-in agent over ACP', () => {
     expect(new Set(mcp.authorizations)).toEqual(new Set([`Bearer ${MCP_TOKEN}`]));
     // Chat Completions providers cache on their own: the call carries no cache breakpoints.
     expect(JSON.stringify(call.body)).not.toContain('cache_control');
+  });
+
+  it('in a run with posts, tells the model people see only its posts, and posts through the MCP server', async () => {
+    mcp.posting = true;
+    const client = start(runFile({ run: { id: 'run-2', kind: 'chat', chatId: 'chat-1', taskId: null, posts: true, agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' } } }));
+    const sessionId = await session(client);
+    model.queue(
+      { text: 'Working notes: the plan looks long.', tools: [{ name: 'post_message', args: { text: 'I tidied the launch notes.', attachments: ['/Marketing/launch-notes.md'] } }] },
+      { text: 'Posted.' },
+    );
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const system = (model.calls[0]!.body.messages as Array<{ role: string; content: string }>)[0]!.content;
+    expect(system).toContain('People see only what you post with post_message in the chat.');
+    expect(system).not.toContain('Answer in the chat.');
+    expect((model.calls[0]!.body.tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name)).toContain('post_message');
+    // The post went to the MCP server; it is a step like any other, with its own title.
+    expect(mcp.calls).toEqual([{ tool: 'post_message', args: { text: 'I tidied the launch notes.', attachments: ['/Marketing/launch-notes.md'] } }]);
+    expect(client.toolUpdates()[0]).toMatchObject({ sessionUpdate: 'tool_call', title: 'Post a message', _meta: { otterflo: { tool: 'post_message', server: 'otterflo' } } });
+    // Its own text still streams as ACP text: the API keeps it in the session.
+    expect(client.messages()).toEqual(['Working notes: the plan looks long.', 'Posted.']);
+  });
+
+  it('without posts, says nothing of posting', async () => {
+    const client = start();
+    const sessionId = await session(client);
+    model.queue({ text: 'Done.' });
+    await prompt(client, sessionId);
+    const system = (model.calls[0]!.body.messages as Array<{ role: string; content: string }>)[0]!.content;
+    expect(system).toContain('Answer in the chat.');
+    expect(system).not.toContain('post_message');
   });
 
   it('reports each tool call with its kind, title, redacted input and MCP name, then its result and the paths it changed', async () => {

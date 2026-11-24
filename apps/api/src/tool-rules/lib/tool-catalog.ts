@@ -16,9 +16,11 @@ export const TOOL_GROUPS = [
   { id: 'restore', title: 'Restore old versions' },
   { id: 'tasks', title: 'Create and update tasks' },
   { id: 'data', title: 'Query data sources' },
+  { id: 'automations', title: 'Automations' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
   { id: 'web', title: 'Fetch web pages' },
+  { id: 'post', title: 'Post to people' },
 ] as const;
 
 export type ToolGroupId = (typeof TOOL_GROUPS)[number]['id'];
@@ -86,7 +88,30 @@ export const SOURCE_TOOLS: readonly ToolInfo[] = [
   { tool: 'query_source', title: 'Query a data source', source: 'otterflo', readOnly: true, group: 'data' },
 ];
 
-export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SOURCE_TOOLS, ...SANDBOX_TOOLS];
+/**
+ * The automations tools (src/automations/lib/automation-tools.ts, contracts/automations.md), served
+ * by the same MCP server. Listing only reads; making and changing an automation asks by default.
+ */
+export const AUTOMATION_TOOLS: readonly ToolInfo[] = [
+  { tool: 'list_automations', title: 'List automations', source: 'otterflo', readOnly: true, group: 'automations' },
+  { tool: 'create_automation', title: 'Create an automation', source: 'otterflo', readOnly: false, group: 'automations' },
+  { tool: 'update_automation', title: 'Update an automation', source: 'otterflo', readOnly: false, group: 'automations' },
+];
+
+/**
+ * post_message (src/chats/lib/post-tools.ts, contracts/agent-runs.md, "Posts and the session"), for
+ * runs with posts. It writes, but only where the run already works, so it runs by default
+ * (ALLOW_BY_DEFAULT).
+ */
+export const POST_TOOLS: readonly ToolInfo[] = [{ tool: 'post_message', title: 'Post a message', source: 'otterflo', readOnly: false, group: 'post' }];
+
+export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SOURCE_TOOLS, ...AUTOMATION_TOOLS, ...SANDBOX_TOOLS, ...POST_TOOLS];
+
+/**
+ * Tools that change something but run when no rule is set: post_message writes only to the run's
+ * own chat or task. A workspace or a person can set it to Ask or Off.
+ */
+export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set(['post_message']);
 
 /**
  * Tools that only read but ask when no rule is set: a query sends rows of the workspace's data to
@@ -111,6 +136,7 @@ export function rulesTaken(tool: string): ToolRuleValue[] {
 export function defaultRule(tool: string, readOnly: boolean): ToolRuleValue {
   if (NO_ASK_TOOLS.has(tool)) return 'off';
   if (ASK_BY_DEFAULT.has(tool)) return 'ask';
+  if (ALLOW_BY_DEFAULT.has(tool)) return 'allowed';
   return readOnly ? 'allowed' : 'ask';
 }
 

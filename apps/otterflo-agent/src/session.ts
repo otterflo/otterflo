@@ -4,7 +4,7 @@ import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import { noopLogger } from '@mastra/core/logger';
 import { describeModelError } from './model.js';
-import { instructionsFor, messagesFor } from './prompt.js';
+import { instructionsFor, messagesFor, POST_TOOL } from './prompt.js';
 import { redactInput } from './redact.js';
 import type { RunFile } from './run-file.js';
 import { safeText } from './text.js';
@@ -58,7 +58,7 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
   const agent = new Agent({
     id: 'otterflo',
     name: file.run.agent.name,
-    instructions: instructionsFor(file),
+    instructions: instructionsFor(file, { canPost: tools.info.has(POST_TOOL) }),
     model: options.model,
   });
   // A failed model call is reported once, as the prompt's error: Mastra's own log of it would land

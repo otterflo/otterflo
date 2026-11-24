@@ -9,6 +9,7 @@ import {
   type RunEvent,
   type RunStatus,
   type RunUsage,
+  type HiddenKind,
   type StepStatus,
 } from "./run-types";
 
@@ -27,8 +28,10 @@ export interface StepView {
   status: "running" | StepStatus | "interrupted";
   /** "Saved version 3", "12 cells", the error, or "Denied: …". */
   summary: string | null;
-  /** In a shared chat: the folder this step used, which the reader can't open. */
+  /** In a shared chat: the folder (or data source) this step used, which the reader can't see. */
   hidden?: string;
+  /** What `hidden` names: a folder, or a data source queried as a more open audience. */
+  hiddenKind?: HiddenKind;
 }
 
 export type RunBlock =
@@ -40,6 +43,8 @@ export type RunBlock =
       messageId: string | null;
       /** In a shared chat: the folders this text drew on, which the reader can't open. */
       hidden?: string[];
+      /** And the data sources it drew on, queried as an audience more open than the reader's. */
+      hiddenDataSources?: string[];
     }
   | { kind: "steps"; key: string; steps: StepView[] }
   | { kind: "approval"; key: string; approvalId: string };
@@ -70,6 +75,8 @@ export interface RunState {
    * error don't reach them (`run.finished` / `run.failed` with `hidden`). Null otherwise.
    */
   endHidden: string[] | null;
+  /** The data sources that keep the summary and error from this reader, when `endHidden` is set. */
+  endHiddenDataSources: string[] | null;
   /** The run's last event (`run.finished` or `run.failed`) was applied. */
   ended: boolean;
   /** Set by the store: how its event stream is doing. */
@@ -99,6 +106,7 @@ export function emptyRunState(runId: string): RunState {
     conflicts: [],
     stoppedBy: null,
     endHidden: null,
+    endHiddenDataSources: null,
     ended: false,
     stream: "idle",
     hidden: false,
@@ -141,6 +149,9 @@ export function withRun(state: RunState, run: Run): RunState {
 function union(a: readonly string[], b: readonly string[]): string[] {
   return [...new Set([...a, ...b])];
 }
+
+/** `hiddenDataSources` on a hidden text block, when there are any. */
+const withDataSources = (dataSources: string[]) => (dataSources.length ? { hiddenDataSources: dataSources } : {});
 
 function textBlocksSinceLastCompleted(blocks: RunBlock[]): number[] {
   const indexes: number[] = [];
@@ -224,14 +235,27 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       const last = state.blocks[state.blocks.length - 1];
       const open = last?.kind === "text" && !last.completed ? last : null;
       if (event.hidden) {
+        const dataSources = event.hiddenDataSources ?? [];
         if (open?.hidden) {
           const blocks = state.blocks.slice();
-          blocks[blocks.length - 1] = { ...open, hidden: union(open.hidden, event.hidden) };
+          blocks[blocks.length - 1] = {
+            ...open,
+            hidden: union(open.hidden, event.hidden),
+            ...withDataSources(union(open.hiddenDataSources ?? [], dataSources)),
+          };
           next.blocks = blocks;
         } else {
           next.blocks = [
             ...state.blocks,
-            { kind: "text", key: `text-${event.seq}`, text: "", completed: false, messageId: null, hidden: event.hidden },
+            {
+              kind: "text",
+              key: `text-${event.seq}`,
+              text: "",
+              completed: false,
+              messageId: null,
+              hidden: event.hidden,
+              ...withDataSources(dataSources),
+            },
           ];
         }
         return next;
@@ -255,7 +279,19 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
           (all, index) => union(all, (state.blocks[index] as Extract<RunBlock, { kind: "text" }>).hidden ?? []),
           event.hidden,
         );
-        blocks.push({ kind: "text", key: `text-${event.seq}`, text: "", completed: true, messageId: event.messageId, hidden: sources });
+        const dataSources = open.reduce<string[]>(
+          (all, index) => union(all, (state.blocks[index] as Extract<RunBlock, { kind: "text" }>).hiddenDataSources ?? []),
+          event.hiddenDataSources ?? [],
+        );
+        blocks.push({
+          kind: "text",
+          key: `text-${event.seq}`,
+          text: "",
+          completed: true,
+          messageId: event.messageId,
+          hidden: sources,
+          ...withDataSources(dataSources),
+        });
         next.blocks = blocks;
         return next;
       }
@@ -291,7 +327,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         title: event.title,
         status: "running",
         summary: null,
-        ...(event.hidden !== undefined ? { hidden: event.hidden } : {}),
+        ...(event.hidden !== undefined ? { hidden: event.hidden, hiddenKind: event.hiddenKind ?? "folder" } : {}),
       };
       const last = state.blocks[state.blocks.length - 1];
       if (last?.kind === "steps") {
@@ -363,6 +399,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       next.changedFiles = event.changedFiles;
       next.conflicts = event.conflicts;
       next.endHidden = event.hidden ?? null;
+      next.endHiddenDataSources = event.hidden ? (event.hiddenDataSources ?? []) : null;
       next.approvals = cancelPending(state.approvals);
       next.blocks = interruptSteps(state.blocks);
       next.ended = true;
@@ -376,6 +413,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       next.status = state.status === "stopped" || state.stopping ? "stopped" : "failed";
       // Hidden from this reader: no error or summary, not even one known from before.
       next.endHidden = event.hidden ?? null;
+      next.endHiddenDataSources = event.hidden ? (event.hiddenDataSources ?? []) : null;
       next.error = event.hidden ? null : event.error;
       next.summary = event.hidden ? null : (event.summary ?? state.summary);
       next.usage = event.usage ?? state.usage;
@@ -441,6 +479,32 @@ export function whoCanStop(personName: string | null | undefined, creatorName: s
   return `Only ${names.join(", ")} or an admin can stop it`;
 }
 
+/**
+ * Who can stop a run a member can't (W31's popover): the person it works for and the chat's
+ * creator, as one row when they are the same person. Owners and admins always can, on a row of
+ * their own.
+ */
+export interface StopBlock {
+  /** Whose run it is: "Priya". */
+  owner: string;
+  people: Array<{ name: string; does: string }>;
+}
+
+export function stopBlock(
+  person: { userId: string; name: string } | null | undefined,
+  creator: { userId: string; name: string } | null | undefined,
+): StopBlock {
+  const personName = person?.name.trim() ? firstName(person.name) : null;
+  const creatorName = creator?.name.trim() ? firstName(creator.name) : null;
+  if (person && creator && person.userId === creator.userId) {
+    return { owner: personName ?? "its person", people: [{ name: personName ?? "Its person", does: "runs it, made this chat" }] };
+  }
+  const people: StopBlock["people"] = [];
+  if (personName) people.push({ name: personName, does: "runs it" });
+  if (creatorName) people.push({ name: creatorName, does: "made this chat" });
+  return { owner: personName ?? "this", people };
+}
+
 /** The approvals still waiting for an answer, in the order they were asked. */
 export function pendingApprovals(state: RunState): Approval[] {
   const pending: Approval[] = [];
@@ -477,6 +541,10 @@ export interface RunEndParts {
   usage: string;
   /** In a shared chat: the folders that keep the summary and error from this reader. */
   hidden: readonly string[] | null;
+  /** And the data sources (null unless `hidden` is set). */
+  hiddenDataSources: readonly string[] | null;
+  /** How long the run took, when both ends are known. */
+  durationMs: number | null;
 }
 
 export function runEndParts(state: RunState): RunEndParts | null {
@@ -499,5 +567,7 @@ export function runEndParts(state: RunState): RunEndParts | null {
     changedFiles: state.changedFiles,
     usage: state.ended ? usageLine(state.usage, duration) : "",
     hidden,
+    hiddenDataSources: hidden ? (state.endHiddenDataSources ?? []) : null,
+    durationMs: duration,
   };
 }

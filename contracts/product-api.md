@@ -238,7 +238,7 @@ A message can start an agent run, and the agent's replies are saved as messages.
 | `POST /v1/chats/:chatId/messages` | `{ "content", "attachments"?: [{ "nodeId" }], "agent"?: { "id", "model"? } }` | `201` Message, from the chat's creator or a member with `reply` (`403` for `view`). Starts a run that acts for the sender when an agent answers in the chat (`contracts/agent-runs.md`); `409` while one is still going; `503` `unavailable` when the run could not be queued (the message is kept, the run fails). Each attachment must be a file or folder the sender can open (`400`); `503` `storage_unavailable` while the storage service is down |
 
 - Chat: `{ id, workspaceId, title: string | null, createdBy, agentId: string | null, createdAt, updatedAt, activeRun, access, memberCount }`. `title` is null until set; the UI shows "New chat". `agentId` is the agent that answers here: the last one a message named, or null for the workspace's default agent. `activeRun` is `{ id, status }` of the chat's run that is still going (`queued`, `running` or `waiting_approval`), or null: for the "working" dot. `access` is the caller's: `owner` (they created it), `reply` or `view`. `memberCount` is how many people it is shared with, not counting its creator. A person's own runs, chat and task runs alike, are in `GET /v1/workspaces/:id/runs?startedBy=me` (`contracts/agent-runs.md`).
-- Message: `{ id, chatId, role: "user" | "assistant" | "tool", content, attachments: [{ nodeId }], author: { userId, agent: { id, name } | null, name }, runId: string | null, createdAt }`. `runId` is the run a person's message started, or the run an agent's message came from. For a reader who can't open a folder it came from, an agent's message has `content: ""`, `hidden: true` and `sources` (the folders' names), and an attachment is `{ hidden: true, name }` (`contracts/chat-sharing.md`, "Hidden parts").
+- Message: `{ id, chatId, role: "user" | "assistant" | "tool", content, attachments: [{ nodeId }], author: { userId, agent: { id, name } | null, name }, runId: string | null, source, model, createdAt }`. `runId` is the run a person's message started, or the run an agent's message came from. `source` says how an agent's message came to be: `post` (the agent posted it with `post_message`), `final_answer` (a run that posted nothing; its last words were posted for it) or `legacy` (a run without `posts` saved its text as it went); null for a person's message. `model` is `{ provider, id }`, the model of the run that posted it, or null (people's and legacy messages). See `contracts/agent-runs.md`, "Posts and the session". For a reader who can't open a folder it came from, or may not see a data source as its run did, an agent's message has `content: ""`, `hidden: true`, `sources` (the folders' names) and `dataSources` (the data sources' names), and an attachment is `{ hidden: true, name }` (`contracts/chat-sharing.md`, "Hidden parts").
 - Paging: the web app shows a chat's newest 200 messages; "Load earlier" asks for `?before=<oldest id>` until `X-Has-More` is `false` (or a page comes back shorter than `limit`). Before 2026-11-23 a request without `before` or `limit` returned every message.
 
 ## Search
@@ -277,6 +277,9 @@ Each kind of item comes from its own list, and the web app puts them together:
 | `access_denied` | A request of the caller's for access to a chat was denied | Marked done | `GET /v1/workspaces/:id/inbox/access-requests` |
 | `budget_warning` | A monthly budget reached 80% of its limit. Owners and admins (`contracts/spend.md`, "At 80% and 100%") | Marked done | `GET /v1/workspaces/:id/inbox/budgets` |
 | `budget_spent` | A monthly budget reached 100%, or refused a run or a slice. Owners and admins | Marked done | `GET /v1/workspaces/:id/inbox/budgets` |
+| `spend_request` | Someone asks to go over a monthly budget that refused their run. Owners and admins, never the asker (`contracts/spend.md`, "Asking to go over") | It is allowed, raised, denied or expires | `GET /v1/workspaces/:id/inbox/spend-requests` |
+| `spend_outcome` | A request of the caller's to go over a budget was allowed, raised, denied or expired | Marked done | `GET /v1/workspaces/:id/inbox/spend-requests` |
+| `automation_paused` | Otterflo paused an automation (`failures`, `lost_access`, `taken_over`): for its owner. One whose owner left (`owner_left`): for the owners and admins (`contracts/automations.md`, "Pausing") | Marked done | `GET /v1/workspaces/:id/inbox/automations` |
 
 | Method and path | Body | Returns |
 |---|---|---|
@@ -287,6 +290,10 @@ Each kind of item comes from its own list, and the web app puts them together:
 | `GET /v1/workspaces/:id/inbox/budgets?status=&since=&limit=` | | `200` InboxBudgetNotice[], for owners and admins (members get `[]`), newest first. `status`: `open` (Needs you), `handled`, or `all` (the default). `since`: only items created (handled ones: marked done) at or after it. `limit` 1–200, default 100 |
 | `POST /v1/workspaces/:id/inbox/budgets/done` | `{ "noticeIds"?: string[] }` or `{ "all": true }` | `200` `{ noticeIds }`: the items this marked done, for the caller. `400` with neither |
 | `POST /v1/workspaces/:id/inbox/access-requests/done` | `{ "requestIds"?: string[] }` or `{ "all": true }` | `200` `{ requestIds }`: the `access_denied` items this marked done. Requests that aren't the caller's, weren't denied, or are done already are left out. `400` with neither |
+| `GET /v1/workspaces/:id/inbox/spend-requests?status=&since=&limit=` | | `200` SpendRequest[] (`contracts/spend.md`, "Asking to go over"), newest first: with `role: "approver"`, others' requests the caller can answer (open) or answered (handled); with `role: "asker"`, the caller's own, open until marked done (pending ones included, which wait on others). `status`: `open`, `handled`, or `all` (the default). `limit` 1–200, default 100 |
+| `POST /v1/workspaces/:id/inbox/spend-requests/done` | `{ "requestIds"?: string[] }` or `{ "all": true }` | `200` `{ requestIds }`: the caller's answered or expired requests this marked done. `400` with neither |
+| `GET /v1/workspaces/:id/inbox/automations?status=&since=&limit=` | | `200` InboxAutomationNotice[], the caller's `automation_paused` items, newest first. `status`: `open`, `handled`, or `all` (the default). `since`: only items created (handled ones: marked done) at or after it. `limit` 1–200, default 100. The shape is in `contracts/automations.md`, "Endpoints" |
+| `POST /v1/workspaces/:id/inbox/automations/done` | `{ "noticeIds"?: string[] }` or `{ "all": true }` | `200` `{ noticeIds }`: the items this marked done, for the caller. `400` with neither |
 
 - A review is one of the caller's runs that ended having changed files, or a task run that finished (it put its task in review). They come from the caller's newest 500 such runs.
 - InboxReview: `{ runId, kind, taskId, chatId, agent: { id, name }, status, finishedAt, files, kept, rewound, lines: { added, removed } | null, doneAt, reviewedAt, handledAt }`.
@@ -302,6 +309,10 @@ Each kind of item comes from its own list, and the web app puts them together:
   - `access_denied`: the caller's requests that were denied. Needs you until marked done (`POST …/inbox/access-requests/done`); `handledAt` is when.
   - `chat.title` is shown to the chat's creator only. Owners and admins answering for a creator who left, and requesters, get null: they can't read the chat.
   - Who answers is worked out each time the list is read, so a request waiting on a creator who leaves the workspace moves to the owners and admins at once.
+
+## Automations
+
+Runs that start by themselves, on a schedule, a change in a folder or a task, or a webhook, acting for their owner: `GET`, `POST /v1/workspaces/:id/automations`; `GET`, `PATCH`, `DELETE /v1/automations/:automationId` and its `pause`, `resume`, `run`, `take-over`, `webhook-secret` and `firings`; and the public `POST /v1/hooks/:hookId`, signed with the automation's secret. All in `contracts/automations.md`.
 
 ## Spend
 
@@ -364,7 +375,9 @@ Tools. Paths are workspace paths; the first segment is the team folder, as in `/
 | `restore_version` | `{ path, version }` | Rewinds the file (adds a new version) |
 | `search` | `{ query, kind?, team?, limit?, cursor? }` | Files, tasks and chats by their words, best first, with snippets (`contracts/search.md`) |
 | `grep_files` | `{ pattern, path?, ignoreCase?, maxMatches? }` | Lines matching a regular expression in the text files under a folder, from the storage service (`contracts/search.md`) |
+| `post_message` | `{ text, attachments?: [path] }` | Only for a run token whose run has `posts`. Posts to the people in the run's own chat (a task run: a comment on its own task). At most 20 a run. `contracts/agent-runs.md`, "Posts and the session" |
 | `list_sources`, `describe_source`, `query_source` | See `contracts/data-sources.md` | The data sources the run's person can query, their tables and columns as that person's audience sees them, and read-only query results with masking applied. `query_source` asks by default |
+| `list_automations`, `create_automation`, `update_automation` | See `contracts/automations.md`, "MCP tools" | The automations the person can see; a new one that acts for the run's person (or the key's owner); changes, pause and resume. Making and changing ask by default, and a run an automation started can't do either. No webhook secret is ever returned |
 
 To connect Claude Code:
 

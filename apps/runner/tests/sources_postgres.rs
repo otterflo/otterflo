@@ -137,25 +137,34 @@ async fn the_connection_test_sees_a_read_only_role_and_its_audience_roles() {
 }
 
 #[tokio::test]
-async fn the_connection_test_finds_a_role_that_can_write() {
+async fn a_login_that_can_write_is_reported_and_still_reads_read_only() {
     if !enabled() {
         return;
     }
     let pg = Postgres::new(true);
-    let check = pg
-        .test(
-            &source(
-                "demo-writer",
-                "demo_writer",
-                "local-only-demo-writer",
-                "checker",
-            ),
-            &[],
-        )
-        .await
-        .unwrap();
+    let writer = source(
+        "demo-writer",
+        "demo_writer",
+        "local-only-demo-writer",
+        "checker",
+    );
+    let check = pg.test(&writer, &[]).await.unwrap();
     assert_eq!(check["writable"]["count"], 1, "{check}");
     assert_eq!(check["writable"]["tables"], json!(["public.accounts"]));
+    // The API warns about it (contracts/data-sources.md): its sessions are read-only all the same.
+    assert_eq!(check["transactionReadOnly"], true, "{check}");
+    let read = query(
+        &pg,
+        &writer,
+        &finance("SELECT id, plan FROM accounts ORDER BY id LIMIT 1", None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rows(&read), vec![vec![json!(1), json!("growth")]]);
+    let error = query(&pg, &writer, &finance("DELETE FROM accounts", None))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Rejected, "{error:?}");
     // A wrong password says so, without what the database said.
     let error = pg
         .test(

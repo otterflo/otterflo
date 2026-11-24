@@ -1,5 +1,6 @@
 import type { Approval } from "./run-types";
 import { baseName } from "./format";
+import { hiddenNames } from "./hidden-text";
 
 /*
  * What an approval card shows about the call it holds: the request itself in a mono box (a
@@ -96,10 +97,13 @@ export function approvalPlace(approval: Pick<Approval, "tool" | "input">): strin
 
 /**
  * What a list names an approval by: its question, or for a card hidden from the reader the folders
- * it used (the minimal wording until the hidden states have their board).
+ * and data sources it used.
  */
-export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources">): string {
-  if (approval.hidden) return `Hidden${approval.sources?.length ? `: used ${approval.sources.join(", ")}` : ""}`;
+export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources" | "dataSources">): string {
+  if (approval.hidden) {
+    const names = hiddenNames(approval.sources, approval.dataSources);
+    return `Hidden${names ? `: used ${names}` : ""}`;
+  }
   return approvalQuestion(approval.title);
 }
 

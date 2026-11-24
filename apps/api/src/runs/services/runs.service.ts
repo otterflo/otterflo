@@ -20,7 +20,7 @@ import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.j
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { hiddenRoots, messageRoots, RunEventsView, runFor } from '../../sharing/lib/hidden-parts.js';
+import { canOpenPath, hiddenBy, hiddenRoots, messageRoots, messageUses, type Reader, RunEventsView, runFor, type SourceContext } from '../../sharing/lib/hidden-parts.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { monthOf } from '../../spend/lib/budget-math.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
@@ -30,8 +30,11 @@ import { SLICE_CENTS } from '../../spend/lib/spend-types.js';
 import { LedgerService, type RunCharge } from '../../spend/services/ledger.service.js';
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
+import type { SourceUse } from '../../sharing/lib/source-uses.js';
+import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
 import { RunEvent } from '../entities/run-event.entity.js';
+import { instructionWithPosting, runSummaryLine } from '../lib/posts.js';
 import { Run } from '../entities/run.entity.js';
 import type { StoredRunEvent } from '../lib/run-events.js';
 import { REPLAY_PAGE } from '../lib/run-events.stream.js';
@@ -103,12 +106,34 @@ export interface StartRunInput {
   mode?: RunMode | null;
   /** Where a coding agent runs: its sandbox kind (default `docker`). The built-in agent takes none. */
   where?: SandboxKind | null;
+  /** The automation and firing that start the run (contracts/automations.md), if any. */
+  automation?: { automationId: string; firingId: string } | null;
+  /**
+   * The team a task run will charge before its task exists: an automation checks a run can start
+   * (prepare, saving nothing) before it makes the task. Ignored once `taskId` is given.
+   */
+  chargeTeamId?: string | null;
 }
 
 /** A run that was checked and filled in with the workspace's defaults, ready to save, with who it charges. */
 export type PreparedRun = Pick<
   Run,
-  'workspaceId' | 'kind' | 'chatId' | 'messageId' | 'taskId' | 'agent' | 'model' | 'budget' | 'mode' | 'sandbox' | 'instruction' | 'startedBy' | 'status'
+  | 'workspaceId'
+  | 'kind'
+  | 'chatId'
+  | 'messageId'
+  | 'taskId'
+  | 'agent'
+  | 'model'
+  | 'budget'
+  | 'mode'
+  | 'sandbox'
+  | 'instruction'
+  | 'startedBy'
+  | 'status'
+  | 'automationId'
+  | 'firingId'
+  | 'posts'
 > & { charge: RunCharge };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
@@ -194,6 +219,7 @@ export class RunsService {
     private readonly chatReaders: ChatReadersService,
     private readonly ledger: LedgerService,
     private readonly modelPrices: ModelPricesService,
+    private readonly sourceUses: SourceUsesService,
   ) {
     this.sandboxMcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/internal/mcp`;
     this.storageUrl = env.STORAGE_INTERNAL_URL;
@@ -273,6 +299,10 @@ export class RunsService {
       instruction,
       startedBy: input.startedBy.userId,
       status: 'queued',
+      automationId: input.automation?.automationId ?? null,
+      firingId: input.automation?.firingId ?? null,
+      // Posts and the session (contracts/agent-runs.md): runs created while the workspace has it on.
+      posts: settings.agentPosts,
       charge,
     };
   }
@@ -286,6 +316,8 @@ export class RunsService {
     if (input.kind === 'task' && input.taskId) {
       const folder = await this.tasks.folderOf(input.workspaceId, input.taskId);
       teamId = folder ? await this.ledger.teamOfRoot(input.workspaceId, folder.rootId) : null;
+    } else if (input.kind === 'task' && input.chargeTeamId) {
+      teamId = input.chargeTeamId;
     }
     return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()) };
   }
@@ -317,7 +349,7 @@ export class RunsService {
     const dto = toRunDto(run, await this.personName(run, actor), { contentHidden });
     if (!sharedChat) return dto;
     const view = await this.readerView(run, actor.userId, run.lastSeq);
-    return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId));
+    return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId), view.sourcesHidden());
   }
 
   /**
@@ -331,7 +363,7 @@ export class RunsService {
     return async (event) => {
       if (Date.now() - readAt > READER_REFRESH_MS) {
         readAt = Date.now();
-        view.setReader(await this.shareRoots.reader(run.workspaceId, userId));
+        view.setReader(await this.shareRoots.reader(run.workspaceId, userId), await this.sourceContext(run, userId));
       }
       return view.view(event);
     };
@@ -340,9 +372,10 @@ export class RunsService {
   /** A reader's view of a chat run, having seen the run's steps and approval cards up to `uptoSeq`. */
   private async readerView(run: Run, userId: string, uptoSeq: number): Promise<RunEventsView> {
     const teams = await this.shareRoots.teams(run.workspaceId);
-    const [reader, personRoots, rows] = await Promise.all([
+    const [reader, personRoots, sources, rows] = await Promise.all([
       this.shareRoots.reader(run.workspaceId, userId, teams),
       this.shareRoots.rootsOf(run.workspaceId, run.startedBy, teams),
+      this.sourceContext(run, userId),
       uptoSeq > 0
         ? this.events.find({
             where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['step.started', 'approval.requested']) },
@@ -350,9 +383,20 @@ export class RunsService {
           })
         : Promise.resolve([]),
     ]);
-    const view = new RunEventsView(reader, personRoots);
+    const view = new RunEventsView(reader, personRoots, sources);
     for (const row of rows) view.view({ runId: row.runId, seq: row.seq, type: row.type, data: row.data });
     return view;
+  }
+
+  /** What a reader's view of a chat run needs of data sources: the rules now, its person's sources now, and its calls. */
+  private async sourceContext(run: Run, userId: string): Promise<SourceContext> {
+    const sources = await this.sourceUses.sources(run.workspaceId);
+    const [reader, personUses, calls] = await Promise.all([
+      this.sourceUses.reader(run.workspaceId, userId, sources),
+      this.sourceUses.personUses(run.workspaceId, run.startedBy, sources),
+      this.sourceUses.calls(run.id),
+    ]);
+    return { reader, personUses, calls };
   }
 
   /**
@@ -547,7 +591,8 @@ export class RunsService {
     });
     return {
       run: toRunDto(run, personName),
-      instruction,
+      // A coding agent's run with posts is told to post (contracts/agent-runs.md, "Posts and the session").
+      instruction: instructionWithPosting(run, instruction),
       history,
       model: { ...model, prices },
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so).
@@ -661,6 +706,35 @@ export class RunsService {
    * person reads it. An agent's message hidden from them (its run used a folder they can't open)
    * is left out, so the agent can't repeat what they may not see (contracts/chat-sharing.md).
    */
+  /**
+   * The summaries of the chat's earlier runs with posts that ended before `before`, newest first,
+   * as `history` entries: what each said it did and the files it changed. Only those the run's
+   * person may read: a run that used a folder they can't open, or looked at a data source, is
+   * left out (its summary may carry what it read), and changed files they can't open are too.
+   */
+  private async runSummaries(run: Run, before: Date, reader: Reader): Promise<RunSummaryEntry[]> {
+    const rows: Array<{ agent: { name?: string }; summary: string | null; changed_files: string[] | null; finished_at: Date; roots: string[]; looked: boolean }> =
+      await this.dataSource.query(
+        `SELECT r."agent", r."summary", r."changed_files", r."finished_at",
+           COALESCE((SELECT array_agg(DISTINCT u."root") FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = r."id"), '{}') AS "roots",
+           (EXISTS (SELECT 1 FROM "run_roots" rr WHERE rr."run_id" = r."id" AND cardinality(rr."sources") > 0)
+             OR EXISTS (SELECT 1 FROM "run_source_calls" c WHERE c."run_id" = r."id")) AS "looked"
+         FROM "runs" r
+         WHERE r."chat_id" = $1 AND r."posts" AND r."finished_at" IS NOT NULL AND r."finished_at" < $2 AND r."id" <> $3
+         ORDER BY r."finished_at" DESC LIMIT $4`,
+        [run.chatId, before, run.id, HISTORY_MESSAGES],
+      );
+    const entries: RunSummaryEntry[] = [];
+    for (const row of rows) {
+      if (row.looked || hiddenRoots(row.roots ?? [], reader).length) continue;
+      const name = row.agent?.name || 'The agent';
+      const changed = (row.changed_files ?? []).filter((path) => canOpenPath(path, reader));
+      const content = runSummaryLine(name, row.summary, changed);
+      if (content) entries.push({ at: new Date(row.finished_at), entry: { role: 'assistant', content, name } });
+    }
+    return entries;
+  }
+
   private async historyFor(run: Run): Promise<HistoryMessage[]> {
     const start = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
     const before = start?.createdAt ?? run.createdAt;
@@ -671,6 +745,15 @@ export class RunsService {
     });
     const teams = await this.shareRoots.teams(run.workspaceId);
     const reader = await this.shareRoots.reader(run.workspaceId, run.startedBy, teams);
+    const sources = await this.sourceUses.sources(run.workspaceId);
+    const sourceReader = await this.sourceUses.reader(run.workspaceId, run.startedBy, sources);
+    // Agents' messages from before data sources were recorded count as every source of the person they were for.
+    const legacySources = new Map<string, Promise<SourceUse[]>>();
+    const personSources = (userId: string | null): Promise<SourceUse[]> => {
+      if (!userId) return Promise.resolve([]);
+      if (!legacySources.has(userId)) legacySources.set(userId, this.sourceUses.personUses(run.workspaceId, userId, sources));
+      return legacySources.get(userId)!;
+    };
     // Agents' messages from before chats could be shared count as using every folder of the person they were for.
     const legacy = new Map<string, Promise<string[]>>();
     const personRoots = (userId: string | null) => {
@@ -678,13 +761,17 @@ export class RunsService {
       if (!legacy.has(userId)) legacy.set(userId, this.shareRoots.rootsOf(run.workspaceId, userId, teams));
       return legacy.get(userId)!;
     };
+    // Earlier runs with posts give their summaries, after their posts (contracts/agent-runs.md).
+    const summaries = await this.runSummaries(run, before, reader);
     const history: HistoryMessage[] = [];
     let chars = 0;
     for (const row of rows) {
+      while (summaries.length && summaries[0]!.at > row.createdAt) history.push(summaries.shift()!.entry);
       if (row.id === run.messageId) continue;
       if (row.role === 'assistant') {
         const roots = messageRoots(row.sourceRoots, row.sourceRoots ? [] : await personRoots(row.authorUserId));
-        if (hiddenRoots(roots, reader).length) continue;
+        const uses = messageUses(row.sourceUses, row.sourceUses ? [] : await personSources(row.authorUserId));
+        if (hiddenBy(roots, uses, reader, sourceReader)) continue;
       }
       const content = row.content.length > MESSAGE_CHARS ? `${row.content.slice(0, MESSAGE_CHARS)}…` : row.content;
       chars += content.length;
@@ -697,6 +784,12 @@ export class RunsService {
     }
     return history.reverse();
   }
+}
+
+/** Placed by `RunsService.runSummaries` below. */
+interface RunSummaryEntry {
+  at: Date;
+  entry: HistoryMessage;
 }
 
 function clamp(value: number, min: number, max: number): number {
