@@ -55,8 +55,11 @@ import {
   type RunMode,
   type RunModel,
   type RunStatus,
-  type SandboxKind,
+  type RunWhere,
+  runnerIdOf,
 } from '../lib/run-types.js';
+import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
+import { RunnersService } from '../../runners/services/runners.service.js';
 import type { RunDto } from '../dto/runs.dto.js';
 
 /** Plain names for run modes, for messages. */
@@ -104,8 +107,11 @@ export interface StartRunInput {
   taskId?: string | null;
   /** Default: Ask before changes. */
   mode?: RunMode | null;
-  /** Where a coding agent runs: its sandbox kind (default `docker`). The built-in agent takes none. */
-  where?: SandboxKind | null;
+  /**
+   * Where the agent runs: a sandbox kind (default `docker`; the built-in agent takes none), or a
+   * remote runner, `runner:<id>`, which every agent may take (contracts/remote-runners.md).
+   */
+  where?: RunWhere | null;
   /** The automation and firing that start the run (contracts/automations.md), if any. */
   automation?: { automationId: string; firingId: string } | null;
   /**
@@ -134,6 +140,7 @@ export type PreparedRun = Pick<
   | 'automationId'
   | 'firingId'
   | 'posts'
+  | 'runnerId'
 > & { charge: RunCharge };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
@@ -196,6 +203,9 @@ export class RunsService {
   private readonly sandboxMcpUrl: string;
   private readonly storageUrl: string;
   private readonly approvalTimeoutSeconds: number;
+  /** What a remote runner's run reaches: the API's and storage's public addresses (contracts/remote-runners.md). */
+  private readonly remoteMcpUrl: string;
+  private readonly remoteStorageUrl: string;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -220,9 +230,13 @@ export class RunsService {
     private readonly ledger: LedgerService,
     private readonly modelPrices: ModelPricesService,
     private readonly sourceUses: SourceUsesService,
+    private readonly runnerTargets: RunnerTargetsService,
+    private readonly runners: RunnersService,
   ) {
     this.sandboxMcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/internal/mcp`;
     this.storageUrl = env.STORAGE_INTERNAL_URL;
+    this.remoteMcpUrl = `${env.API_PUBLIC_URL}/v1/runner/mcp`;
+    this.remoteStorageUrl = env.STORAGE_PUBLIC_URL;
     this.approvalTimeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
   }
 
@@ -254,11 +268,16 @@ export class RunsService {
   async prepare(input: StartRunInput): Promise<PreparedRun> {
     const settings = await this.settings.resolved(input.workspaceId);
     const agentId = input.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
-    const agent = await this.availability.find(agentId);
+    // A run sent to a remote runner: that runner must be able to run it (contracts/remote-runners.md).
+    const runnerId = runnerIdOf(input.where);
+    const runner = runnerId ? await this.runnerTargets.runner(input.workspaceId, runnerId) : null;
+    const agent = runner ? await this.runnerTargets.requireAgent(runner, agentId) : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
-    if (agent.builtIn && input.where) throw invalid(`${agent.name} always runs on the server's own runner, so it takes no where.`);
+    if (agent.builtIn && input.where && !runner) {
+      throw invalid(`${agent.name} runs on the server's own runner, or on a remote runner (runner:<id>), so it takes no other where.`);
+    }
     const mode = input.mode ?? DEFAULT_RUN_MODE;
     if (modeRank(mode) > modeRank(settings.maxRunMode)) {
       throw forbidden(
@@ -280,6 +299,8 @@ export class RunsService {
       maxMinutes: clamp(input.budget?.maxMinutes ?? settings.defaultBudget.maxMinutes, 1, BUDGET_LIMITS.maxMinutes),
     };
     const model = input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    // A remote runner calls models with its own keys only: never the workspace's, never the deployment's.
+    if (runner) await this.runnerTargets.requireModel(runner, input.workspaceId, model, !!agent.personalSignIn);
     const charge = await this.chargeFor(input, !agent.personalSignIn);
     // A price for every model the run may call, and money left in each budget that charges it.
     const fast = fastModelFor(model, settings.fastModel);
@@ -296,6 +317,7 @@ export class RunsService {
       budget,
       mode,
       sandbox: sandboxFor(agent, input.where),
+      runnerId: runner?.id ?? null,
       instruction,
       startedBy: input.startedBy.userId,
       status: 'queued',
@@ -330,10 +352,14 @@ export class RunsService {
     return run;
   }
 
-  /** Puts a created run on `otterflo:runs`. If Redis is down, the run fails at once and this throws. */
+  /**
+   * Puts a created run on `otterflo:runs`, or, for a run sent to a remote runner, tells that runner
+   * (it never goes on the server runners' queue). If Redis is down, the run fails at once and this throws.
+   */
   async enqueue(run: Run): Promise<void> {
     try {
-      await this.streams.enqueue(run.id);
+      if (run.runnerId) await this.runners.inbox(run.runnerId, { type: 'run', runId: run.id });
+      else await this.streams.enqueue(run.id);
     } catch (error) {
       this.logger.error(`Could not queue run ${run.id}: ${String(error)}`);
       await this.runs.update(
@@ -551,9 +577,17 @@ export class RunsService {
     return !run || run.finishedAt !== null;
   }
 
-  /** What the runner needs to run a run. It holds a decrypted model key: never log it. */
-  async context(runId: string): Promise<RunContext> {
+  /**
+   * What the runner needs to run a run. It holds a decrypted model key: never log it. `remote`: for
+   * the remote runner the run was sent to, with no model key, provider or base URL, and the public
+   * addresses of the MCP relay and storage (contracts/remote-runners.md). A server runner never gets
+   * a remote runner's run, nor a remote runner another run.
+   */
+  async context(runId: string, options: { remote?: boolean } = {}): Promise<RunContext> {
+    const remote = options.remote === true;
     if (!isUuid(runId)) throw notFound('Run not found.');
+    const assigned = await this.runs.findOne({ where: { id: runId }, select: { id: true, runnerId: true } });
+    if (!assigned || !!assigned.runnerId !== remote) throw notFound('Run not found.');
     // The runner that reads a queued run starts it: from now on a stop goes to the runner. A run
     // stopped before this reads as stopped, and the runner leaves it.
     await this.runs.update({ id: runId, status: 'queued', claimedAt: IsNull() }, { claimedAt: () => 'now()' });
@@ -572,7 +606,8 @@ export class RunsService {
     const [instruction, history, model, rules, folder, fastModel, prices, spend] = await Promise.all([
       this.instructionFor(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
-      this.providers.credentialsFor(run.workspaceId, run.model),
+      // A remote runner gets no key: the saved one isn't even opened for it.
+      remote ? Promise.resolve(remoteModel(run.model)) : this.providers.credentialsFor(run.workspaceId, run.model),
       this.rulesFor(run),
       run.kind === 'task' && run.taskId ? this.tasks.folderOf(run.workspaceId, run.taskId) : Promise.resolve(null),
       this.settings.fastModel(run.workspaceId, run.model),
@@ -595,15 +630,16 @@ export class RunsService {
       instruction: instructionWithPosting(run, instruction),
       history,
       model: { ...model, prices },
-      // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so).
-      mcp: { url: this.sandboxMcpUrl, token, expiresAt },
+      // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
+      // a remote runner's sandbox reaches the public relay path through its runner.
+      mcp: { url: remote ? this.remoteMcpUrl : this.sandboxMcpUrl, token, expiresAt },
       rules,
       budget: run.budget,
       spend: spend?.money ? { borrow: true, sliceCents: SLICE_CENTS } : null,
       person: { userId: user.id, name: personName },
       workspace: { id: workspace.id, name: workspace.name },
       folder: folder?.path ?? null,
-      storageUrl: this.storageUrl,
+      storageUrl: remote ? this.remoteStorageUrl : this.storageUrl,
       fastModel,
       approvalTimeoutSeconds: this.approvalTimeoutSeconds,
     };
@@ -637,7 +673,7 @@ export class RunsService {
     const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
     if (!folder) throw notFound(`${run.taskId}'s file was not found, so the run has no folder to work in.`);
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
-    const access = await this.storageAccess.issue(actor, run.workspaceId, { id: run.agent.id, name: run.agent.name }, { onlyRoots: [folder.rootId] });
+    const access = await this.storageAccess.issue(actor, run.workspaceId, { id: run.agent.id, name: run.agent.name }, { onlyRoots: [folder.rootId], runId: run.id });
     if (!Object.keys(access.roots).length) throw forbidden(`${displayName(actor)} can no longer reach ${folder.path}.`);
     return { token: access.token, expiresAt: access.expiresAt };
   }
@@ -790,6 +826,11 @@ export class RunsService {
 interface RunSummaryEntry {
   at: Date;
   entry: HistoryMessage;
+}
+
+/** A remote runner's model: no key, no provider of the workspace's, no address (contracts/remote-runners.md, "Models"). */
+function remoteModel(model: RunModel): ModelCredentials {
+  return { provider: model.provider, id: model.id, apiKey: null, baseUrl: null, providerId: null, keyUnreadable: false };
 }
 
 function clamp(value: number, min: number, max: number): number {

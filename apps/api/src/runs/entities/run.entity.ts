@@ -14,6 +14,7 @@ import { User } from '../../users/entities/user.entity.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import { Runner } from '../../runners/entities/runner.entity.js';
 import {
   type PersonRef,
   RUN_KINDS,
@@ -46,6 +47,8 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
 @Index('idx_runs_ended_hook_next_at', { synchronize: false })
 // An automation's runs, for its daily limit, "still running" and the loop guard (created by a migration).
 @Index('idx_runs_automation_id_created_at', { synchronize: false })
+// A remote runner's runs, for its work poll and the runners' sweeps (created by a migration).
+@Index('idx_runs_runner_id_status', { synchronize: false })
 @Check(`"kind" IN (${list(RUN_KINDS)})`)
 @Check(`"status" IN (${list(RUN_STATUSES)})`)
 @Check(`"mode" IN (${list(RUN_MODES)})`)
@@ -80,9 +83,19 @@ export class Run {
   @Column({ type: 'jsonb', default: () => `'{"costCents": 0, "inputTokens": 0, "outputTokens": 0}'` })
   usage: RunUsage;
 
-  /** Where a coding agent runs. Null for the built-in agent, which always runs on the server's own runner. */
+  /** Where a coding agent runs. Null for the built-in agent on the server's own runner. */
   @Column({ type: 'jsonb', nullable: true })
   sandbox: RunSandbox | null;
+
+  /**
+   * The remote runner the run was sent to (`where: "runner:<id>"`, contracts/remote-runners.md), or
+   * null for the deployment's runners. Its runs never go on `otterflo:runs`.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  runnerId: string | null;
+  @ManyToOne(() => Runner, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'runner_id' })
+  runner?: Relation<Runner>;
 
   /** What to do, in plain words: the chat message, or the task as the tasks backend wrote it. */
   @Column({ type: 'text' })

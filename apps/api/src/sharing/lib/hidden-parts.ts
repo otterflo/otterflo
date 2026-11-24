@@ -128,10 +128,18 @@ function recordedRoots(data: Record<string, unknown>, personRoots: readonly stri
   return Array.isArray(data.roots) ? data.roots.filter((root): root is string => typeof root === 'string') : [...personRoots];
 }
 
-/** The event's data without `roots` and `sourceUses`, which are the API's own and never go to clients. */
+/**
+ * The event's data without `roots`, `sourceUses`, and a source tool step's `answerKey` and
+ * `answerUse`, which are the API's own and never go to clients.
+ */
 export function withoutRoots(data: Record<string, unknown>): Record<string, unknown> {
-  if (!('roots' in data) && !('sourceUses' in data) && !('sourceUsesAll' in data)) return data;
-  const { roots: _roots, sourceUses: _uses, sourceUsesAll: _all, ...rest } = data;
+  // `unplaced` (a step whose place couldn't be told) is the API's own too.
+  if ('unplaced' in data) {
+    const { unplaced: _unplaced, ...rest } = data;
+    return withoutRoots(rest);
+  }
+  if (!('roots' in data) && !('sourceUses' in data) && !('sourceUsesAll' in data) && !('answerKey' in data) && !('answerUse' in data)) return data;
+  const { roots: _roots, sourceUses: _uses, sourceUsesAll: _all, answerKey: _key, answerUse: _answerUse, ...rest } = data;
   return rest;
 }
 
@@ -183,7 +191,9 @@ const toolOf = (value: unknown): { name: string; server: string } | null => {
  * parts"). It remembers the folders and data sources the run used so far:
  * - a step that used a folder the reader can't open arrives as `{ stepId, hidden, source }`, and
  *   one that looked at a data source as an audience the reader may not see as, as
- *   `{ stepId, hidden, dataSource }`;
+ *   `{ stepId, hidden, dataSource }`; a step whose place couldn't be told (`unplaced`, so it
+ *   counts as every folder) as `{ stepId, hidden, unplaced }`, naming no folder it may never
+ *   have touched;
  * - once the run used either, the agent's text (`message.*`), its approval cards and the run's
  *   summary and error arrive hidden, with the folders' names in `sources` and the data sources'
  *   in `dataSources`;
@@ -193,6 +203,8 @@ const toolOf = (value: unknown): { name: string; server: string } | null => {
 export class RunEventsView {
   private readonly used: string[] = [];
   private readonly steps = new Map<string, string[]>();
+  /** Steps whose place couldn't be told: hidden without naming a folder or a data source. */
+  private readonly unplaced = new Set<string>();
   /** The source parts seen so far, by step id (`s:`) or approval id (`a:`). */
   private readonly sourceParts = new Map<string, SourcePart>();
   /** `usedSources()` until a part or the context changes. */
@@ -259,15 +271,20 @@ export class RunEventsView {
     return hiddenBy(this.used, this.usedSources(), this.reader, this.sourceContext.reader);
   }
 
-  /** A step's hidden marker: the first folder it used that the reader can't open, else the first data source. */
+  /**
+   * A step's hidden marker: the first folder it used that the reader can't open, else the first
+   * data source. A step whose place couldn't be told used every folder only to fail closed, so its
+   * marker says `unplaced` and names none.
+   */
   private hiddenStep(stepId: string, status?: unknown): Record<string, unknown> | null {
     const folders = hiddenRoots(this.steps.get(stepId) ?? [], this.reader);
     const extra = status === undefined ? {} : { status };
-    if (folders.length) return { stepId, ...extra, hidden: true, source: this.reader.nameOf(folders[0]!) };
-    const part = this.sourceParts.get(`s:${stepId}`);
+    const part = folders.length ? undefined : this.sourceParts.get(`s:${stepId}`);
     const looks = part ? hiddenUses(this.usesOf(part), this.sourceContext.reader) : [];
-    if (looks.length) return { stepId, ...extra, hidden: true, dataSource: this.sourceContext.reader.nameOf(looks[0]!.sourceId) };
-    return null;
+    if (!folders.length && !looks.length) return null;
+    if (this.unplaced.has(stepId)) return { stepId, ...extra, hidden: true, unplaced: true };
+    if (folders.length) return { stepId, ...extra, hidden: true, source: this.reader.nameOf(folders[0]!) };
+    return { stepId, ...extra, hidden: true, dataSource: this.sourceContext.reader.nameOf(looks[0]!.sourceId) };
   }
 
   view(event: StoredRunEvent): StoredRunEvent {
@@ -279,6 +296,8 @@ export class RunEventsView {
         const roots = [...new Set([...(this.steps.get(stepId) ?? []), ...recordedRoots(data, this.personRoots)])];
         this.use(roots);
         this.steps.set(stepId, roots);
+        // A step started again keeps it: its roots still hold every folder.
+        if (data.unplaced === true) this.unplaced.add(stepId);
         this.noteSources(`s:${stepId}`, toolOf(data.tool), data);
         const hidden = this.hiddenStep(stepId);
         return { ...event, data: hidden ?? withoutRoots(data) };
@@ -286,7 +305,22 @@ export class RunEventsView {
       case 'step.finished': {
         const stepId = typeof data.stepId === 'string' ? data.stepId : '';
         const hidden = this.hiddenStep(stepId, data.status);
-        return hidden ? { ...event, data: hidden } : event;
+        if (hidden) return { ...event, data: hidden };
+        // A source tool's answer (its rows or columns) also needs the reader to see what its call
+        // ran as; without that on record, the step is hidden (fail closed). Its SQL is the agent's
+        // own words, and can select what the agent read before as a literal, so like the agent's
+        // messages it shows only while nothing the run used so far is hidden from the reader.
+        if ('answer' in data) {
+          const [use] = recordedUses([data.answerUse]) ?? [];
+          const earlier = this.sources();
+          if (!use || !this.sourceContext.reader.canSee(use) || earlier) {
+            const place = earlier?.sources.length
+              ? { source: earlier.sources[0] }
+              : { dataSource: earlier?.dataSources[0] ?? this.sourceContext.reader.nameOf(use?.sourceId ?? '') };
+            return { ...event, data: { stepId, status: data.status, hidden: true, ...place } };
+          }
+        }
+        return { ...event, data: withoutRoots(data) };
       }
       case 'approval.requested': {
         this.use(recordedRoots(data, this.personRoots));

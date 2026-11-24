@@ -7,8 +7,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { CheckmarkCircle02Icon, FileValidationIcon, HugeiconsIcon, InboxIcon, SecurityCheckIcon, TickDouble02Icon } from "@otterflo/ui/lib/icons";
 import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { useSpendInboxCount } from "@/features/spend/inbox-rows";
 import { markAllReviewsDone } from "./mark-done";
+import { useRegisteredInboxCount } from "./row-registry";
 import type { InboxFilter, InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 
@@ -21,8 +21,8 @@ export function InboxSidePanel() {
   const { workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
   const inbox = useInboxItems({ handled: "today" });
-  // Budgets and requests to go over them (features/spend) count under All.
-  const spend = useSpendInboxCount();
+  // Rows other features register (./row-registry.ts) count under All.
+  const registered = useRegisteredInboxCount();
   const filter: InboxFilter = search.show ?? "all";
   const [marking, setMarking] = useState(false);
   const markAll = () => {
@@ -83,7 +83,7 @@ export function InboxSidePanel() {
       </SidebarHeader>
       <SidebarContent className="px-2 pb-2">
         <SidebarMenu aria-label="Show">
-          {row("all", "All", InboxIcon, inbox.loaded ? inbox.needsYou.length + spend : null)}
+          {row("all", "All", InboxIcon, inbox.loaded ? inbox.needsYou.length + registered : null)}
           {row("approvals", "Approvals", SecurityCheckIcon, inbox.loaded ? approvals : null)}
           {inbox.reviewsAvailable ? row("review", "To review", FileValidationIcon, reviews) : null}
           {inbox.historyAvailable ? row("done", "Done", CheckmarkCircle02Icon, null) : null}

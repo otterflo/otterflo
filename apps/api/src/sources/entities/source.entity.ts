@@ -1,4 +1,5 @@
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation, UpdateDateColumn } from 'typeorm';
+import { Runner } from '../../runners/entities/runner.entity.js';
 import { Team } from '../../teams/entities/team.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
@@ -54,9 +55,19 @@ export class Source {
   @Column({ type: 'text' })
   name: string;
 
-  /** Host, port, database, user and SSL mode. The password is in `passwordSealed`. */
-  @Column({ type: 'jsonb' })
-  connection: SourceConnection;
+  /**
+   * Host, port, database, user and SSL mode. The password is in `passwordSealed`. Null for a source
+   * a remote runner serves: its settings live only in that runner's own config.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  connection: SourceConnection | null;
+
+  /** The remote runner that serves it (contracts/remote-runners.md, "Sources on a runner"), or null. */
+  @Column({ type: 'uuid', nullable: true })
+  runnerId: string | null;
+  @ManyToOne(() => Runner, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'runner_id' })
+  runner?: Relation<Runner>;
 
   /** `v1.<iv>.<tag>.<ciphertext>`, sealed with the row's id as additional data. Null: no password. */
   @Column({ type: 'text', nullable: true })

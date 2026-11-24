@@ -56,6 +56,9 @@ class RunUsageDto {
 class RunSandboxDto {
   @ApiProperty({ enum: SANDBOX_KINDS })
   kind: SandboxKind;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'With `kind: "runner"`: the remote runner the run was sent to (`where: "runner:<id>"`).' })
+  runnerId?: string;
 }
 
 export class PersonRefDto {

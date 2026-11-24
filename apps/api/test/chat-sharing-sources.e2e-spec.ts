@@ -347,8 +347,10 @@ describe('data sources in shared chats (e2e)', () => {
     // Kai opens every folder and is the default audience everywhere: the Ledger step is his to see,
     // the two that could have read Larkspur as Support are not.
     expect((await stepOf(kai, runId, 'ledger')).title).toBe('Query Larkspur');
-    expect(await stepOf(kai, runId, 'nowhere')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
-    expect(await stepOf(kai, runId, 'bare')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
+    // Neither can be placed, so neither names a source (or a folder) it may never have touched.
+    for (const stepId of ['nowhere', 'bare']) {
+      expect(await stepOf(kai, runId, stepId)).toEqual({ seq: expect.any(Number), stepId, hidden: true, unplaced: true });
+    }
     expect((await messagesOf(kai, runId))[0]).toMatchObject({ hidden: true, sources: [], dataSources: ['Larkspur'] });
     // Priya reads her own run in full.
     expect((await messagesOf(priya, runId))[0]!.content).toBe('Invoices total 40.');

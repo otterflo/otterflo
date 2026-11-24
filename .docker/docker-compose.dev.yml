@@ -268,6 +268,60 @@ services:
       mcp-gateway:
         condition: service_started
 
+  # A remote runner (contracts/remote-runners.md), as on a customer's own machine: the same runner in
+  # remote mode, dialling out to the API through nginx (api.otterflo.localhost:4300, the host's
+  # published port) with a runner token. It never takes a connection, gets no AGENTS_SERVICE_TOKEN
+  # and no Redis, and is the only container on its sandboxes' networks (MCP goes through its model
+  # proxy). Its model calls go to OPENAI_COMPATIBLE_URL, an address nothing listens on unless you set
+  # REMOTE_RUNNER_MODEL_URL, so no run costs money. Not part of `make up`: docs/development.md,
+  # "A remote runner", has the token and the commands.
+  remote-runner:
+    profiles: [remote-runner]
+    image: otterflo-rust-dev:local
+    working_dir: /repo
+    command:
+      - sh
+      - -c
+      - |
+        cargo watch -w apps/runner -w sandbox/versions.ts -x "run -p otterflo-runner -- remote" &
+        watcher=$$!
+        stop() {
+          pkill -TERM -f "otterflo-runner remote"
+          i=0
+          while pgrep -f "otterflo-runner remote" >/dev/null && [ $$i -lt 25 ]; do sleep 1; i=$$((i + 1)); done
+          kill $$watcher 2>/dev/null
+        }
+        trap stop TERM INT
+        wait $$watcher
+    init: true
+    stop_grace_period: 30s
+    environment:
+      RUST_LOG: info,otterflo_runner=debug
+      OTTERFLO_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
+      OTTERFLO_RUNNER_TOKEN: ${OTTERFLO_RUNNER_TOKEN:-}
+      # runs.json (its record of runs, with their leases) and sources.json (its sources' settings).
+      RUNNER_DATA_DIR: /var/lib/otterflo-runner
+      DOCKER_HOST: unix:///var/run/docker.sock
+      SANDBOX_NETWORK: per-run
+      # Apart from the dev runner's 10.213.0.0/16, so the two never ask Docker for the same subnet.
+      SANDBOX_SUBNETS: 10.214.0.0/16
+      SANDBOX_EGRESS: "false"
+      MODEL_PROXY_HOST: 0.0.0.0
+      MODEL_PROXY_PORT: "4310"
+      MODEL_PROXY_URL: http://models.otterflo.internal:4310
+      OPENAI_COMPATIBLE_URL: ${REMOTE_RUNNER_MODEL_URL:-http://127.0.0.1:9/v1}
+      ALLOW_PRIVATE_SOURCES: "true"
+    # The public names, as a customer's machine reaches them: the host's nginx.
+    extra_hosts:
+      - api.otterflo.localhost:host-gateway
+      - storage.otterflo.localhost:host-gateway
+    volumes:
+      - ..:/repo
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/repo/target
+      - /var/run/docker.sock:/var/run/docker.sock
+      - remote-runner-data:/var/lib/otterflo-runner
+
   # The demo data source: Larkspur Analytics, an invented company's Postgres (docs/development.md,
   # "Demo database"). Seeded from .docker/demo-db each time it starts, since its disk is a tmpfs,
   # with the roles and masked views of masking layer (a). No ports: the runner reaches it as
@@ -325,3 +379,4 @@ volumes:
   api-dist:
   cargo-registry:
   cargo-target:
+  remote-runner-data:

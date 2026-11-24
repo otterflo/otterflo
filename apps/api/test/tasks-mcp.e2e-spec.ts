@@ -91,7 +91,7 @@ describe('MCP task tools (e2e)', () => {
     });
     // The storage service recorded the agent for the person.
     const file = () => [...t.storage.nodes.values()].find((n) => n.workspaceId === workspaceId && n.name === 'MKT-1 Draft launch emails.md')!;
-    expect(file().versions[0]!.createdBy).toEqual({ userId: ownerId, name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' } });
+    expect(file().versions[0]!.createdBy).toEqual({ userId: ownerId, name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null });
 
     json(await call('create_task', { team: 'MKT', title: 'Plan the webinar', priority: 'high' }));
     const listed = json(await call('list_tasks', { team: 'mkt' }));

@@ -5,7 +5,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Who made a change: a person, and the agent acting for them if any.
+/// Who made a change: a person, the agent acting for them if any, and the agent run whose
+/// storage token made it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Author {
@@ -13,6 +14,11 @@ pub struct Author {
     pub name: String,
     #[serde(default)]
     pub agent: Option<Agent>,
+    /// The run, from the access token's `run` claim and from nowhere else: the product API sets
+    /// it when it mints a run's token. `None` for everything else, and for changes recorded
+    /// before runs were.
+    #[serde(default)]
+    pub run_id: Option<Uuid>,
 }
 
 impl Author {
@@ -23,6 +29,7 @@ impl Author {
             user_id: "system".into(),
             name: "Otterflo".into(),
             agent: None,
+            run_id: None,
         }
     }
 }
@@ -264,6 +271,7 @@ mod tests {
                     id: "claude-code".into(),
                     name: "Claude Code".into(),
                 }),
+                run_id: Some(Uuid::from_u128(7)),
             },
             at,
         };
@@ -273,6 +281,16 @@ mod tests {
         assert_eq!(json["event"]["nodeKind"], "file");
         assert_eq!(json["event"]["parentId"], serde_json::Value::Null);
         assert_eq!(json["event"]["by"]["agent"]["id"], "claude-code");
+        assert_eq!(
+            json["event"]["by"]["runId"],
+            "00000000-0000-0000-0000-000000000007"
+        );
+        // Present and null when no run made the change.
+        let mut no_run = event.clone();
+        no_run.by.run_id = None;
+        let no_run = serde_json::to_value(&no_run).unwrap();
+        assert_eq!(no_run["by"]["runId"], serde_json::Value::Null);
+        assert!(no_run["by"].as_object().unwrap().contains_key("runId"));
         assert_eq!(json["event"]["at"], "2026-11-21T12:00:00.123Z");
         assert_eq!(json["event"]["size"], 2048);
         assert_eq!(json["event"]["mediaType"], "text/markdown");
@@ -283,10 +301,14 @@ mod tests {
             serde_json::json!({"type": "ping"})
         );
 
-        // Events from instances that predate `fromRootId` still read.
+        // Events from instances that predate `fromRootId` and `by.runId` still read.
         let mut older = serde_json::to_value(&event).unwrap();
         older.as_object_mut().unwrap().remove("fromRootId");
+        older["by"].as_object_mut().unwrap().remove("runId");
         let read: Event = serde_json::from_value(older).unwrap();
-        assert_eq!((read.seq, read.from_root_id), (1042, None));
+        assert_eq!(
+            (read.seq, read.from_root_id, read.by.run_id),
+            (1042, None, None)
+        );
     }
 }

@@ -165,6 +165,44 @@ async fn backlog_then_live_events_in_visible_roots() {
 }
 
 #[tokio::test]
+async fn events_say_which_run_made_them() {
+    let app = TestApp::new().await;
+    let marketing = app.root("Marketing").await; // 1
+    let run = Uuid::new_v4();
+    let mut spec = app.spec();
+    spec.agent = Some(otterflo_storage::model::Agent {
+        id: "opencode".into(),
+        name: "OpenCode".into(),
+    });
+    spec.run_id = Some(run);
+    let run_token = app.signer.mint(&spec).unwrap();
+    app.folder(&run_token, marketing, "Before").await; // 2
+    let addr = serve(app.router.clone()).await;
+
+    // Replayed from the journal.
+    let mut socket = connect(addr, "since=0", &app.token()).await;
+    let root = next_event(&mut socket).await;
+    assert_eq!(root["by"]["runId"], Value::Null);
+    let before = next_event(&mut socket).await;
+    assert_eq!(before["seq"], 2);
+    assert_eq!(before["by"]["runId"], run.to_string());
+    assert_eq!(before["by"]["agent"]["id"], "opencode");
+
+    // Live, from the announcement.
+    app.folder(&run_token, marketing, "Live").await; // 3
+    app.folder(&app.agent_token(), marketing, "Mine").await; // 4
+    let live = next_event(&mut socket).await;
+    assert_eq!(
+        (live["seq"].clone(), live["by"]["runId"].clone()),
+        (3.into(), run.to_string().into())
+    );
+    let mine = next_event(&mut socket).await;
+    assert_eq!(mine["seq"], 4);
+    assert_eq!(mine["by"]["runId"], Value::Null);
+    assert_eq!(mine["by"]["agent"]["id"], "claude-code");
+}
+
+#[tokio::test]
 async fn moves_between_roots_reach_viewers_of_either_root() {
     let app = TestApp::new().await;
     let token = app.token();

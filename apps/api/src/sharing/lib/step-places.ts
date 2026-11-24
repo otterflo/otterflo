@@ -3,8 +3,9 @@
 // open one gets the step hidden, and the agent's later messages with it. Framework-free.
 //
 // It fails closed: a tool this file doesn't know, a server other than Otterflo's or the sandbox's,
-// a step without `input`, an input cut short, or one without the location its tool needs, counts
-// as every folder the run's person can open. Partial input never narrows the roots.
+// a step without `input`, an input cut short, or a location it can't read, counts as every folder
+// the run's person can open, and is `unplaced`: its hidden marker names no folder, since it may
+// have touched none of them. Partial input never narrows the roots.
 
 /** The MCP server's name for the built-in tools in step events (`tool.server`). */
 export const OTTERFLO_SERVER = 'otterflo';
@@ -122,12 +123,20 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
  */
 export const POST_TOOL_LOCATIONS = { tool: 'post_message', paths: 'attachments', other: ['text'] } as const;
 
-/** Where a step works: every folder its person can open, or the places its input names. */
+/**
+ * Where a step works: every folder its person can open, or the places its input names. Every
+ * folder is either where the step works (a search, a listing of "/", a call that names no place
+ * and so works from the top), or `unplaced`: where it works couldn't be told, so it counts as
+ * every folder without having been in any of them.
+ */
 export type StepPlaces =
-  | { everywhere: true }
+  | { everywhere: true; unplaced: boolean }
   | { everywhere: false; paths: string[]; teams: string[]; taskIds: string[] };
 
-export const EVERYWHERE: StepPlaces = { everywhere: true };
+/** It works across every folder. */
+export const EVERYWHERE: StepPlaces = { everywhere: true, unplaced: false };
+/** Where it works couldn't be told: every folder, fail closed, and no folder named for it. */
+export const UNPLACED: StepPlaces = { everywhere: true, unplaced: true };
 
 /**
  * The team folder a workspace path starts with ("/Finance/q4.md" → "Finance"), or null for "/"
@@ -142,26 +151,35 @@ export function teamFolderOf(path: string): string | null {
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
+/** A path that is the top of the workspace ("/"), where a listing or a search covers every folder. */
+const isTop = (path: string): boolean => path.split('/').every((segment) => segment.trim() === '');
+
 /**
  * Where a tool call works. `input` is what the runner sent on `step.started` (its string
- * arguments) or an approval card's input; anything this can't read counts as every folder.
+ * arguments) or an approval card's input; anything this can't read counts as every folder,
+ * `unplaced`.
  */
 export function stepPlaces(tool: { name: string; server: string }, input: unknown): StepPlaces {
   if (tool.server === SANDBOX_SERVER) return sandboxPlaces(tool.name, input);
-  if (tool.server !== OTTERFLO_SERVER) return EVERYWHERE;
+  if (tool.server !== OTTERFLO_SERVER) return UNPLACED;
   if (tool.name === POST_TOOL_LOCATIONS.tool) return postPlaces(input);
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
-  if (!locations) return EVERYWHERE;
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return EVERYWHERE;
+  if (!locations) return UNPLACED;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;
   const args = input as Record<string, unknown>;
   // An approval card's input that was cut may have lost what says where the call works.
-  if (args.inputTruncated === true) return EVERYWHERE;
+  if (args.inputTruncated === true) return UNPLACED;
   const { rule } = locations;
   if (rule.kind === 'everywhere') return EVERYWHERE;
-  const value = text(args[rule.arg]);
-  if (!value) return EVERYWHERE;
+  const given = args[rule.arg];
+  // No place named: the tool works from the top, across every folder.
+  if (given === undefined || given === null || (typeof given === 'string' && !given.trim())) return EVERYWHERE;
+  const value = text(given);
+  if (!value) return UNPLACED;
   if (rule.kind === 'path') {
-    return teamFolderOf(value) ? { everywhere: false, paths: [value], teams: [], taskIds: [] } : EVERYWHERE;
+    if (teamFolderOf(value)) return { everywhere: false, paths: [value], teams: [], taskIds: [] };
+    // "/" is every folder; a path with "." or ".." could end up anywhere.
+    return isTop(value) ? EVERYWHERE : UNPLACED;
   }
   if (rule.kind === 'team') return { everywhere: false, paths: [], teams: [value], taskIds: [] };
   return { everywhere: false, paths: [], teams: [], taskIds: [value] };
@@ -173,13 +191,13 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
  * can't read counts as every folder.
  */
 function postPlaces(input: unknown): StepPlaces {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return EVERYWHERE;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;
   const args = input as Record<string, unknown>;
-  if (args.inputTruncated === true) return EVERYWHERE;
+  if (args.inputTruncated === true) return UNPLACED;
   if (!(POST_TOOL_LOCATIONS.paths in args)) return { everywhere: false, paths: [], teams: [], taskIds: [] };
   const paths = stringsOf(args[POST_TOOL_LOCATIONS.paths]);
-  if (!paths) return EVERYWHERE;
-  for (const path of paths) if (!teamFolderOf(path)) return EVERYWHERE;
+  if (!paths) return UNPLACED;
+  for (const path of paths) if (!teamFolderOf(path)) return UNPLACED;
   return { everywhere: false, paths: [...new Set(paths.map((path) => path.trim()))], teams: [], taskIds: [] };
 }
 
@@ -199,21 +217,21 @@ const stringsOf = (value: unknown): string[] | null => {
  * tool: a shell command can read any folder through the MCP server, whatever it names.
  */
 function sandboxPlaces(name: string, input: unknown): StepPlaces {
-  if (!SANDBOX_FILE_TOOLS.has(name.toLowerCase())) return EVERYWHERE;
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return EVERYWHERE;
+  if (!SANDBOX_FILE_TOOLS.has(name.toLowerCase())) return UNPLACED;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;
   const args = input as Record<string, unknown>;
-  if (args.inputTruncated === true) return EVERYWHERE;
+  if (args.inputTruncated === true) return UNPLACED;
   const paths: string[] = [];
   for (const key of SANDBOX_PATH_ARGS) {
     if (!(key in args)) continue;
     const values = stringsOf(args[key]);
     // A place given in a shape this can't read (an object, a number) might be anywhere.
-    if (!values) return EVERYWHERE;
+    if (!values) return UNPLACED;
     paths.push(...values);
   }
-  if (!paths.length) return EVERYWHERE;
+  if (!paths.length) return UNPLACED;
   for (const path of paths) {
-    if (!path.trim().startsWith('/') || !teamFolderOf(path)) return EVERYWHERE;
+    if (!path.trim().startsWith('/') || !teamFolderOf(path)) return UNPLACED;
   }
   return { everywhere: false, paths: [...new Set(paths.map((path) => path.trim()))], teams: [], taskIds: [] };
 }

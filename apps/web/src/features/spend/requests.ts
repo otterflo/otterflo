@@ -45,6 +45,8 @@ export interface SpendRequest {
     maxCostCents: number;
     maxMinutes: number;
     stoppedRunId: string | null;
+    /** The message a chat request sends once allowed: the asker's only (null for approvers and task runs). */
+    content: string | null;
   };
   /** What Allow this run lets the run go over by: its person's single-run cap. */
   allowCents: number;
@@ -137,6 +139,7 @@ export function parseSpendRequest(value: unknown): SpendRequest | null {
       maxCostCents: num(run.maxCostCents),
       maxMinutes: num(run.maxMinutes),
       stoppedRunId: str(run.stoppedRunId),
+      content: str(run.content),
     },
     allowCents: num(data.allowCents),
     spenders: (Array.isArray(data.spenders) ? data.spenders : [])
@@ -288,6 +291,57 @@ export function outcomeTitle(request: SpendRequest): string {
 export function runLabel(run: SpendRequest["run"]): string {
   if (run.kind === "task") return [run.taskId, run.title].filter(Boolean).join(" ");
   return run.title ?? (run.chatId ? "New chat" : "A chat run");
+}
+
+/** A refused chat message its person asked to go over a budget for, as the chat shows it above the composer. */
+export interface ChatAsk {
+  requestId: string;
+  content: string;
+  /** `waiting` for an answer; `not_sent` once denied, expired, or raised without the run starting. */
+  state: "waiting" | "not_sent";
+  /** Why it wasn't sent: "Dana didn't let it go over Marketing's budget". */
+  reason: string | null;
+}
+
+/**
+ * The person's asks in one chat, oldest first, from their open requests (the Inbox's list): what
+ * waits for an answer, and what wasn't sent, until they take it back or mark it done. One that
+ * was sent is in the chat itself, and one that carries on a stopped run shows under that run.
+ */
+export function chatAsks(requests: readonly SpendRequest[], chatId: string | null | undefined): ChatAsk[] {
+  if (!chatId) return [];
+  return requests
+    .filter((request) => request.role === "asker" && request.run.kind === "chat" && request.run.chatId === chatId && !request.run.stoppedRunId && !request.doneAt)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .flatMap((request): ChatAsk[] => {
+      const content = request.run.content;
+      if (!content) return [];
+      if (request.status === "pending") return [{ requestId: request.id, content, state: "waiting", reason: null }];
+      if (request.startedRunId) return [];
+      const by = request.decidedBy?.name.split(/\s+/)[0] ?? "An owner";
+      const reason =
+        request.status === "denied"
+          ? `${by} didn't let it go over ${askerPossessive(request.budget)} budget`
+          : request.status === "expired"
+            ? "Nobody answered within 7 days"
+            : `${by} raised the budget, but it couldn't start${request.startError ? `: ${request.startError}` : ""}`;
+      return [{ requestId: request.id, content, state: "not_sent", reason }];
+    });
+}
+
+/**
+ * Whether the request that came back carries the message just asked about. Asking again in a chat
+ * while an earlier request waits answers that one, with its own message. A server that doesn't
+ * say (`content` null) is taken at its word.
+ */
+export function carriesMessage(request: Pick<SpendRequest, "run">, content: string): boolean {
+  return request.run.content === null || request.run.content.trim() === content.trim();
+}
+
+/** The open list with a request that just came back in it, for the screens that show it at once. */
+export function withRequest(list: readonly SpendRequest[] | undefined, request: SpendRequest): SpendRequest[] | undefined {
+  if (!list) return list;
+  return list.some((item) => item.id === request.id) ? list.map((item) => (item.id === request.id ? request : item)) : [request, ...list];
 }
 
 /**

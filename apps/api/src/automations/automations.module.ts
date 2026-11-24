@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { RunnersModule } from '../runners/runners.module.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
 import { ChatMessage } from '../chats/entities/chat-message.entity.js';
@@ -40,6 +41,8 @@ import { AutomationsService } from './services/automations.service.js';
     WorkspacesModule,
     AgentSettingsModule,
     RunsModule,
+    // Runs on a remote runner: checked when an automation names one (contracts/remote-runners.md).
+    RunnersModule,
     TasksModule,
     SearchIndexModule,
   ],

@@ -1,0 +1,207 @@
+# Remote runners
+
+**Status: built (2026-11-24), backend and runner.** No web screens yet: they are designed in Paper first. Owners and admins manage runners through the API. The architecture is in `docs/architecture.md`, "Runners".
+
+A remote runner is the same Rust program as the deployment's runners (`apps/runner`), started in remote mode (`otterflo-runner remote`) on a customer's own server or Mac. It dials out to the API over HTTPS with a token for one workspace, runs the runs sent to it in sandboxes on that machine, and serves the workspace's data sources whose credentials live only there. It never accepts a connection.
+
+The rule above everything else: **a remote runner is not trusted.** It only ever sees the runs sent to it and the data for them, and every call it makes for a run carries a credential for that run alone.
+
+## Tokens
+
+| Token | Prefix | What it opens | Stored |
+|---|---|---|---|
+| Runner token | `ofrn_` | The runner's channel: heartbeats, the work poll, claims, source replies. Nothing of any run | SHA-256 only, with its first 12 characters (`tokenStart`) to tell tokens apart |
+| Run lease | `ofrl_` | One run's calls: its context, events, storage tokens, approval expiry, slices, and (with the run's MCP token) the MCP relay | SHA-256 only. Minted once, when the runner claims the run |
+| Run token (MCP) | `ofr_` | The MCP server, as today (`contracts/agent-runs.md`, "Runner protocol") | Not stored (HMAC-signed) |
+
+- Each is `<prefix>` plus 43 characters of base64url (32 random bytes). They are shown once: a runner token in the answer that creates it, a lease in the claim's answer.
+- A runner token is scoped to one workspace. It stops working when the runner is revoked.
+- A lease works until its run's last event is stored (a stopped run's runner still ends it with the lease) and while its runner isn't revoked, for that run's paths only. Another run's id with it answers `404`; after the last event its calls answer `409`.
+- None of them is a workspace API key: the REST API (`/v1/…` outside `/v1/runner`) refuses them as it refuses any unknown bearer token (`401`).
+
+## Managing runners
+
+Owners and admins; members get `403`.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /v1/workspaces/:id/runners` | | `200` Runner[], by name. Revoked runners are left out |
+| `POST /v1/workspaces/:id/runners` | `{ name }` | `201` Runner plus `token`: the runner token, shown this once. `409` for a name in use; `400` past 50 runners |
+| `PATCH /v1/runners/:runnerId` | `{ name }` | `200` Runner |
+| `DELETE /v1/runners/:runnerId` | | `204`. Revokes it: see "Revoking" |
+
+Runner:
+
+| Field | Notes |
+|---|---|
+| `id`, `workspaceId` | |
+| `name` | 1 to 60 characters, unique among the workspace's runners regardless of case |
+| `tokenStart` | `ofrn_` and the next 7 characters |
+| `status` | `online` (a heartbeat or a poll in the last 60 seconds) or `offline` |
+| `lastSeenAt` | Or null before it first connected |
+| `version` | The runner's version, from its heartbeat, or null |
+| `serves` | From its last heartbeat: `{ agents: string[], models: string[], sandbox: boolean, sources: [{ id, name }] }`. `agents` are harness ids whose image is on the machine (`otterflo` for the built-in agent); `models` are the model providers it has keys or an address for; `sources` are the workspace's sources it serves that it has settings for |
+| `activeRuns` | Its runs that are queued, running or waiting for an approval |
+| `createdBy` | `{ userId, name }` or null |
+| `createdAt` | |
+
+## The channel
+
+Every call here sends `Authorization: Bearer ofrn_…` and is answered `401` once the token is revoked or unknown. All of it is under `/v1/runner`, on the API's public host: a remote runner never reaches `/internal`.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `POST /v1/runner/heartbeat` | `{ version, agents, models, sandbox, sources, runs }` | `200` `{ runner: { id, name, workspaceId }, heartbeatSeconds: 15 }`. `runs` lists the run ids it holds now (working on them, or on its record) |
+| `GET /v1/runner/work?wait=&after=&runs=` | | `200` `{ cursor, items }`, as soon as there is work, or after `wait` seconds (0 to 30, default 25) with none |
+| `POST /v1/runner/runs/:runId/claim` | | `200` `{ runId, lease }`. `404` for a run that isn't this runner's; `409` once it was claimed, stopped or ended |
+| `POST /v1/runner/source-requests/:requestId/reply` | the reply (below) | `204`. `404` for a request this runner wasn't sent or that expired |
+
+- **Heartbeats** every 15 seconds. A heartbeat or a poll makes the runner `online` for 60 seconds.
+- **The work poll** answers items, oldest first:
+  - `{ type: "run", runId }`: a queued run sent to this runner that no runner claimed. Every poll lists them all again until they are claimed, so `runs=0` leaves them out (a runner at its concurrency asks with it).
+  - `{ type: "source", request }`: a data source request ("Sources on a runner").
+  - `{ type: "control", control }`: `{ runId, type: "stop" | "resume" | "hold" | "release", approvalId?, decision?, message?, by? }`, as on `otterflo:run-control` (`contracts/agent-runs.md`, "Runner protocol"), for this runner's runs only.
+
+  `cursor` goes back as `after` on the next poll. Without `after`, a poll starts from now. Source requests and control messages wait for the runner for a day at most; a source request past its `expiresAt` is dropped by the runner.
+- **Claims** happen once. A claim sets the run's `claimedAt` (from then on a stop goes to the runner, as for server runners) and mints its lease. A lease that never reached the runner leaves the run claimed but not held: the next heartbeat, 30 seconds on, ends it ("Lost runs").
+
+## A run on a remote runner
+
+The run's calls are the server runners' internal calls (`contracts/agent-runs.md`, "Runner protocol") at public paths, with `Authorization: Bearer ofrl_…`:
+
+| Remote runner | Server runner |
+|---|---|
+| `GET /v1/runner/runs/:runId/context` | `GET /internal/runs/:runId/context` |
+| `POST /v1/runner/runs/:runId/events` `{ events: [{ seq, type, data }] }` (at most 100, in order) → `202` `{ accepted, duplicates, lastSeq }` | `XADD otterflo:run-events` |
+| `POST /v1/runner/runs/:runId/storage-token` | `POST /internal/runs/:runId/storage-token` |
+| `POST /v1/runner/runs/:runId/approvals/:approvalId/expire` | the same under `/internal/runs` |
+| `POST /v1/runner/runs/:runId/spend/borrow` | the same under `/internal/runs` |
+| Control items in the work poll | `otterflo:run-control` |
+| `POST` and `DELETE /v1/runner/mcp`, with the run's MCP token and `Otterflo-Run-Lease: ofrl_…` | `/internal/mcp` through the sandbox gateway |
+
+The answers are the same, with these differences:
+
+- **The context has no model key.** `model.apiKey`, `model.baseUrl` and `model.providerId` are null and `model.keyUnreadable` false, whatever the workspace saved: the runner calls models with its own keys ("Models"). `mcp.url` is `<API_PUBLIC_URL>/v1/runner/mcp`, `storageUrl` is `STORAGE_PUBLIC_URL`.
+- **Event numbers.** The runner numbers each run's events, 1, 2, 3…, as `seq`, going up within a batch, and sends an event again with the same number when it didn't get an answer. The API stores each number once, in one step with its check (a Redis script over the run's numbers and its stream):
+  - the same number with the same event (type and data) is taken and ignored: `duplicates` counts it;
+  - the same number with another event, or a new number at or below the run's last, refuses the whole batch: `409` with `reason: "seq"`, `seq` and `lastSeq`, and nothing of it is stored. A runner that restarted counts from 1 again, so it goes on after `lastSeq`;
+  - an event without a whole `seq` above the one before it is `400`.
+  Server runners need no numbers: they retry only a run's last event, and the API stores nothing after a run's last event, so nothing is stored twice.
+- **Events.** A remote runner sends `run.started`, `message.delta`, `message.completed`, `step.started`, `step.finished`, `approval.requested`, `run.finished` and `run.failed`; any other type is `400`, and the batch is refused whole. The API, not the runner, writes `approval.resolved`, `run.stopped` and `post.created`. Before the events join the run's stream:
+  - `step.started` loses `input`, so each step counts as using every folder the run's person can open (`contracts/chat-sharing.md`, "Hidden parts"): a runner can't narrow what a shared chat hides.
+  - `approval.requested` is the runner's own card (`source: "worker"`): it can't stand in for a card the MCP server holds.
+  - `run.finished` and `run.failed` keep only the `changedFiles` and `conflicts` inside a task run's folder, and none for a chat run.
+  - The rest is cleaned as every runner's events are (`apps/api/src/runs/lib/run-event-data.ts`). `usage` is recorded as reported: it settles the run's slices as a server runner's does.
+  - Once the run's last event is stored, `409`.
+- **The MCP relay.** Sandboxes on a remote runner reach the runner's model proxy and nothing else: the proxy also answers `/mcp` and relays it to `/v1/runner/mcp` with the run's lease. The API takes a run token there only with a lease for the same run, from the runner the run was sent to (`403` otherwise), and refuses API keys there (`403`). Run tokens still get `403` on the public `/mcp`.
+
+## Rate limits
+
+Each runner may make, in a minute (fixed windows, counted in Redis): 30 heartbeats, 120 work polls, 60 claims, 600 source replies, and 3,000 calls with its runs' leases (context, events, storage tokens, approval expiry and slices, all its runs together). Past one, `429` `rate_limited` until the next minute; the runner backs off and tries again (it counts `429` like an API that is down). The MCP relay's calls count against the run token's own limit (600 a minute, `contracts/agent-runs.md`). While Redis can't count, calls go through uncounted.
+
+## Where a run goes
+
+A run names a runner with `where: "runner:<runnerId>"`. Its `sandbox` is then `{ kind: "runner", runnerId }`.
+
+| Start | Field |
+|---|---|
+| `POST /v1/tasks/:taskId/runs` | `where`: `docker`, `runner`, `desktop`, `hosted` as before, or `runner:<id>` |
+| `POST /v1/chats/:chatId/messages` | `agent.where`: `runner:<id>`, for that message's run. The chat keeps the agent, not where |
+| `POST` and `PATCH /v1/workspaces/:id/automations` | `agent.where`: `runner:<id>`, kept with the automation's agent and used by each firing |
+
+The built-in agent may run on a named runner too (its image on that machine); it still takes no other `where`.
+
+Checked at start, before anything is saved (`400` with the message):
+
+1. The runner is in the run's workspace and not revoked: "There is no runner <id> in this workspace."
+2. It has connected at least once: "The runner <name> hasn't connected yet, so Otterflo doesn't know what it can run. Start it with its token first."
+3. Its last heartbeat lists the agent's harness: "<agent> can't run on the runner <name>: its image isn't on that machine." The agent must also be verified in the registry, as on server runners; Otterflo's own runners need not have it.
+4. Its last heartbeat lists the run's model provider (unless the agent uses the person's own sign-in, `personalSignIn`):
+   - when the workspace has no model provider for the model, the model is one of the deployment's included models: "<model> is one of this deployment's included models, which run only on its own runners. Pick a model the runner <name> has a key for (<providers>)."
+   - otherwise: "The runner <name> has no <Provider> key. Add it to the runner's settings, or pick a model it has a key for (<providers>)."
+
+An offline runner still takes runs: they wait for it ("Offline"). A default runner for a workspace or a team comes later, as does a picker in the web app.
+
+## Models
+
+- The API never sends a model key to a remote runner: not the workspace's, never the deployment's. The runner calls models with keys or local endpoints set on its machine (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MISTRAL_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_COMPATIBLE_URL` with `OPENAI_COMPATIBLE_API_KEY`), and reports which providers it has as `models`. A coding agent's own sign-in on that machine (`personalSignIn`) needs none.
+- Its model proxy works as on any runner: no key enters a sandbox, calls are counted, priced with its table and the context's `model.prices`, and held to `maxCostCents`.
+- **Budgets still apply.** The proxy borrows the run's money in slices over HTTPS (`/v1/runner/runs/:runId/spend/borrow`) when the context's `spend` says so, and the run's last event settles it with the usage the runner reports. A remote runner calls models on its owner's keys, so what it reports is recorded as reported.
+
+## Offline
+
+| When | What happens |
+|---|---|
+| No heartbeat or poll for 60 seconds | The runner shows `offline` |
+| A queued run for it waited 10 minutes unclaimed | `run.failed`: "The runner <name> is offline." when it is offline then; "The runner <name> didn't pick up this run within 10 minutes." when it is online (busy) |
+| A run it claimed, while it has been offline 10 minutes | `run.failed`: "The runner <name> is offline." |
+| A source request for it while it is offline | `503`: "The runner <name> is offline, so <source> can't be read." |
+
+The API checks every 15 seconds; one instance at a time does it (a Redis lock).
+
+## Restarts
+
+- The runner keeps a record of the runs it holds in its data folder (`runs.json`, readable by its user only): the same record server runners keep in Redis, plus each run's lease, so it can end them after a restart.
+- After a restart it ends each recorded run with `run.failed`, "The runner restarted while <agent> was working on this run. Start the run again.", and removes the sandboxes it left behind. Picking a run back up in its sandbox isn't possible yet: an ACP agent's connection ends with the process that held it. A run whose sandbox could be reattached would carry on instead, and no harness can today.
+- **Lost runs.** A heartbeat that doesn't list a run the runner claimed more than 30 seconds earlier ends it the same way ("The runner <name> restarted or lost this run. Start the run again."), so a runner whose record was lost, or whose claim answer never arrived, leaves nothing hanging.
+
+## Revoking
+
+`DELETE /v1/runners/:runnerId`:
+
+- its token stops working at once, and a poll waiting on it answers `401`;
+- its open runs end: queued and running alike get `run.failed`, "The runner <name> was removed, so this run ended.", their leases stop working, and so do their MCP tokens (the run ended);
+- sources it served stay, `unreachable` until an owner or admin gives them another runner (`PATCH /v1/sources/:id { runnerId }`) or a connection.
+
+## Sources on a runner
+
+A data source can be served by a runner instead of the deployment (`contracts/data-sources.md`):
+
+- `POST /v1/workspaces/:id/sources` with `runnerId` and no `connection`; `PATCH /v1/sources/:id` with `runnerId` (a runner, or `null` together with a `connection`). The API then stores no connection: the source shows `connection: null` and `runner: { id, name, status }`. Changing it sets the source back to `untested`.
+- The runner keeps each source's settings in its sources file, by source id: `{ "sources": { "<id>": { "host", "port", "database", "user", "password" | "passwordEnv", "sslMode" } } }`. `passwordEnv` names an environment variable that holds the password. The file is read for every request, so edits apply at once.
+- The API sends the source's test, introspect and query requests to that runner only, as `source` items in its work poll, and waits for its reply as it waits for server runners' (25 seconds for a query, 30 for a test). The request is today's without `connection`; the runner fills it in from its file and refuses a source it has no settings for (`unreachable`: "This runner has no settings for the source <id>. Add it to its sources file.").
+- **The login role.** The API doesn't know the login the runner uses: the setup script (`GET /v1/sources/:id/setup-script`) names `otterflo_reader`. Use that login in the runner's sources file, or edit the script's role names before running it.
+- The asker's levels still come from the API, and both masking layers run in the runner as today: the column check (b) and, under `enforcement: "database"`, the audience's role and views (a).
+- In Redis the request and the reply stay sealed with the key derived from `AGENTS_SERVICE_TOKEN`, as for server runners: the API instance that answers the poll opens the request, and the one that takes the reply seals it. Between the API and the runner they travel over HTTPS with the runner token.
+- Server runners never get a runner's sources' requests, and a remote runner never gets another source's.
+
+## The runner in remote mode
+
+`otterflo-runner remote` (`apps/runner/README.md`, "Remote mode"). It needs no Redis, no `AGENTS_SERVICE_TOKEN` and no MCP gateway:
+
+| Variable | Meaning |
+|---|---|
+| `OTTERFLO_API_URL` | The API's public address, such as `https://api.otterflo.example` |
+| `OTTERFLO_RUNNER_TOKEN` | Its runner token (`ofrn_…`) |
+| `RUNNER_DATA_DIR` | Where it keeps `runs.json` and, unless `RUNNER_SOURCES_FILE` says otherwise, `sources.json`. Default `~/.otterflo-runner` |
+| Model keys | As in "Models" |
+| Sandboxes | `DOCKER_HOST`, `SANDBOX_NETWORK=per-run` (this runner is the only container attached to each sandbox's network), `SANDBOX_SUBNETS`, `SANDBOX_EGRESS`, `MODEL_PROXY_*`, `RUNNER_CONCURRENCY`, as for server runners |
+
+## Guards
+
+| Guard | Where |
+|---|---|
+| Runner tokens and leases are stored as SHA-256 only and compared by hash | `apps/api/src/runners` |
+| A runner token works for its own workspace's channel only, and not once revoked | `RunnerAuthGuard` |
+| A server runner never gets a remote runner's run (not on `otterflo:runs`; `/internal/runs/:runId/context` answers `404`), nor a remote runner a server runner's | `RunsService.enqueue`, `RunsService.context` |
+| Events are stored once by their number; a clash is refused whole | `RemoteRunEventsService` |
+| Each runner's calls are capped per minute (`429`) | `RunnersService.limit`, `RunLeaseGuard` |
+| Runner calls are `@Public()`: no session or API key works on them, and their tokens work nowhere else | the guards, `apiKeyFromHeaders` |
+| A lease works for its own run only, until the run's last event is stored, and not once its runner is revoked | `RunLeaseGuard` |
+| Claims: only runs sent to this runner, queued and unclaimed, once | `RunnersService.claim` |
+| The work poll lists only this runner's runs, control messages and source requests | `RunnerChannelService` |
+| The context sends no model key, provider id or base URL to a remote runner | `RunsService.context(…, { remote: true })` |
+| Events: the runner's own types only; no step `input`; cards are the runner's own; changed files inside the run's folder | `apps/api/src/runs/lib/remote-events.ts` |
+| The MCP relay path takes a run token only with its own run's lease; the public `/mcp` still refuses run tokens | `McpController` |
+| Source replies only for requests sent to this runner, and only once | `RunnerChannelService.reply` |
+| Starts to a runner: in the workspace, not revoked, connected, has the agent and the model provider | `RunnerTargetsService` |
+| Server runners' queue sweep leaves runner runs to the runners' sweep | `RunEventsConsumer.sweepQueued` |
+
+## Later
+
+- A default runner for a workspace or a team, and choosing one in the web app (Paper first).
+- Runner tokens for one person (the desktop app on a Mac).
+- Server runners on the same HTTP calls, so no runner needs a token that opens every run.
+- Reattaching to a sandbox after a restart, which needs an agent connection that outlives the runner's process.
+- Both connections in one process (a runner that serves its deployment and a cloud workspace).
+- A workspace setting that requires runners for sources, so no source's credentials are ever held by the deployment.

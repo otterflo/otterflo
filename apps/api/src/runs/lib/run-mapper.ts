@@ -54,6 +54,7 @@ export function rowToRun(row: Record<string, unknown>): Run {
     budget: row.budget,
     usage: row.usage,
     sandbox: row.sandbox ?? null,
+    runnerId: row.runner_id ?? null,
     instruction: row.instruction,
     summary: row.summary ?? null,
     error: row.error ?? null,

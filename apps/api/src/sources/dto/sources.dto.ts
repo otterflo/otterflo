@@ -95,10 +95,19 @@ export class CreateSourceDto {
   @IsUUID()
   teamId: string;
 
-  @ApiProperty({ type: ConnectionInputDto })
+  @ApiPropertyOptional({ type: ConnectionInputDto, description: 'Required unless runnerId is given; never with it.' })
+  @IsOptional()
   @ValidateNested()
   @Type(() => ConnectionInputDto)
-  connection: ConnectionInputDto;
+  connection?: ConnectionInputDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: "A remote runner that serves it (contracts/remote-runners.md): its connection lives only in that runner's sources file, never here.",
+  })
+  @IsOptional()
+  @IsUUID()
+  runnerId?: string;
 
   @ApiPropertyOptional({ type: String, isArray: true, example: ['public'], description: 'In search order. Default ["public"].' })
   @IsOptional()
@@ -166,6 +175,17 @@ export class UpdateSourceDto {
   @ValidateNested()
   @Type(() => UpdateConnectionDto)
   connection?: UpdateConnectionDto;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: 'A remote runner that serves it from now on (its connection here is dropped), or null with a whole connection to go back to one.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  runnerId?: string | null;
 
   @ApiPropertyOptional({ type: String, isArray: true })
   @IsOptional()
@@ -303,6 +323,12 @@ export class SourceConnectionDto {
   @ApiProperty() hasPassword: boolean;
 }
 
+export class SourceRunnerRefDto {
+  @ApiProperty({ format: 'uuid' }) id: string;
+  @ApiProperty() name: string;
+  @ApiProperty({ enum: ['online', 'offline'] }) status: 'online' | 'offline';
+}
+
 export class SourceDto {
   @ApiProperty({ format: 'uuid' }) id: string;
   @ApiProperty({ format: 'uuid' }) workspaceId: string;
@@ -310,7 +336,9 @@ export class SourceDto {
   @ApiProperty() name: string;
   @ApiProperty({ format: 'uuid' }) teamId: string;
   @ApiProperty({ type: SourceFolderDto }) folder: SourceFolderDto;
-  @ApiPropertyOptional({ type: SourceConnectionDto, description: 'Owners and admins only.' }) connection?: SourceConnectionDto;
+  @ApiPropertyOptional({ type: SourceConnectionDto, nullable: true, description: 'Owners and admins only. Null when a remote runner serves it.' })
+  connection?: SourceConnectionDto | null;
+  @ApiProperty({ type: SourceRunnerRefDto, nullable: true, description: 'The remote runner that serves it, or null.' }) runner: SourceRunnerRefDto | null;
   @ApiProperty({ type: String, isArray: true }) schemas: string[];
   @ApiProperty({ enum: ENFORCEMENTS }) enforcement: Enforcement;
   @ApiProperty({ enum: SOURCE_STATUSES }) status: SourceStatus;

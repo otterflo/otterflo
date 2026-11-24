@@ -1,8 +1,11 @@
 //! `otterflo-runner` carries out every agent run in server mode, and serves data sources beside
 //! them. `otterflo-runner sources` serves data sources alone (`--until-stdin-closes`: until its
-//! standard input closes, for a parent process). README.md has the setup.
+//! standard input closes, for a parent process). `otterflo-runner remote` is a remote runner: on
+//! a customer's machine, dialling out to the API with a runner token (contracts/remote-runners.md).
+//! README.md has the setup.
 
 use otterflo_runner::config::Config;
+use otterflo_runner::remote::RemoteRunner;
 use otterflo_runner::runner::Runner;
 use otterflo_runner::sources::{SourceWorker, SourcesConfig, serve_alone};
 use tracing_subscriber::EnvFilter;
@@ -28,6 +31,10 @@ fn main() -> anyhow::Result<()> {
         let until_stdin_closes = args.iter().any(|arg| arg == "--until-stdin-closes");
         return runtime.block_on(serve_alone(config, until_stdin_closes));
     }
+    if args.first().map(String::as_str) == Some("remote") {
+        let config = Config::remote_from_env().map_err(anyhow::Error::msg)?;
+        return runtime.block_on(remote(config));
+    }
     let config = Config::from_env().map_err(anyhow::Error::msg)?;
     let sources = SourcesConfig::from_runner(&config);
     runtime.block_on(async move {
@@ -41,6 +48,25 @@ fn main() -> anyhow::Result<()> {
         runner.stop().await;
         Ok(())
     })
+}
+
+/// A remote runner until SIGINT or SIGTERM, or until the API refuses its token.
+async fn remote(config: Config) -> anyhow::Result<()> {
+    let runner = tokio::select! {
+        runner = RemoteRunner::connect(config) => runner?,
+        _ = shutdown_signal() => return Ok(()),
+    };
+    runner.start().await?;
+    let refused = tokio::select! {
+        _ = shutdown_signal() => None,
+        reason = runner.revoked() => Some(reason),
+    };
+    tracing::info!("Stopping the remote runner");
+    runner.stop().await;
+    match refused {
+        Some(reason) => Err(anyhow::Error::msg(reason)),
+        None => Ok(()),
+    }
 }
 
 async fn shutdown_signal() {

@@ -41,6 +41,7 @@ import {
   type StreamEntry,
 } from '../lib/run-events.js';
 import { cleanPost, finalAnswerText, type SessionEvent } from '../lib/posts.js';
+import { answerKey } from '../lib/source-answers.js';
 import { RunEventsHub } from './run-events.hub.js';
 import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 import { rowToRun, toRunDto } from '../lib/run-mapper.js';
@@ -334,7 +335,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       }
     }
     await this.redis!.xack(RUN_EVENTS_STREAM, RUN_EVENTS_GROUP, streamId);
-    if (stored.event) await this.hub.publish(stored.event).catch((error: unknown) => this.logger.warn(`Run events: ${describe(error)}`));
+    if (stored.event) await this.hub.publish(liveEvent(stored.event)).catch((error: unknown) => this.logger.warn(`Run events: ${describe(error)}`));
     if (stored.ended) this.queueHook(stored.ended);
   }
 
@@ -478,11 +479,19 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         if (!isChatRun(run)) return { data: { ...step } };
         // Where the step works, from the runner's `input` (never stored): its chat's hidden parts.
         const used = await this.useFor(run, step.tool, data.input);
-        return { data: { ...step, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, used) };
+        // A source tool's step keeps the key of its call (`answerKey`), to take the call's answer when it finishes.
+        const key = isSourceTool(step.tool) ? answerKey(step.tool.name, data.input) : null;
+        return {
+          data: { ...step, ...storedUse(used), ...(key ? { answerKey: key } : {}) },
+          after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, used),
+        };
       }
       case 'step.finished': {
         const step = cleanStepFinished(data);
-        return step ? { data: { ...step } } : null;
+        if (!step) return null;
+        // A chat run's source tool step that worked takes what its call returned, for the chat.
+        const answer = isChatRun(run) && step.status === 'ok' ? await this.takeAnswer(client, run.id, step.stepId) : null;
+        return { data: { ...step, ...(answer ?? {}) } };
       }
       case 'approval.requested': {
         const approval = cleanApproval(data.approval);
@@ -553,6 +562,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       }
       case 'run.finished': {
         await this.cancelApprovals(client, run.id);
+        await this.dropAnswers(client, run);
         // A run someone stopped stays stopped, even when the agent finished as the stop came.
         const status: RunStatus = run.status === 'stopped' || data.status === 'stopped' ? 'stopped' : 'finished';
         const summary = cleanSummary(data.summary);
@@ -569,6 +579,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       }
       case 'run.failed': {
         await this.cancelApprovals(client, run.id);
+        await this.dropAnswers(client, run);
         const error = cleanError(data.error);
         // A run someone stopped stays stopped; the error is kept.
         const changes: Record<string, ColumnValue> = { ...(run.status === 'stopped' ? {} : { status: 'failed' }), error, finished_at: NOW };
@@ -595,8 +606,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       if (isTransientError(error)) throw error;
       this.logger.warn(`Run ${run.id}: could not tell where ${tool.name} works, so it counts as every folder: ${describe(error)}`);
       const roots = await this.shareRoots.rootsOf(run.workspaceId, run.startedBy);
-      if (!isSourceTool(tool)) return { roots, sources: null };
-      return { roots, sources: { uses: await this.sourceUses.recordedPersonUses(run.workspaceId, run.startedBy), all: true } };
+      if (!isSourceTool(tool)) return { roots, sources: null, unplaced: true };
+      return { roots, sources: { uses: await this.sourceUses.recordedPersonUses(run.workspaceId, run.startedBy), all: true }, unplaced: true };
     }
   }
 
@@ -668,6 +679,48 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     );
     const text = finalAnswerText(rows);
     if (text) await this.savePost(client, run, person, text, 'final_answer', []);
+  }
+
+  /**
+   * What a source tool's call returned, for the step that made it (contracts/agent-runs.md,
+   * "Events"): the oldest answer of the run the MCP server kept with the step's key, from a source
+   * the step was recorded on (any, when its source couldn't be told), taken so no other step gets
+   * it. `answerUse` is the audience and levels the call ran with, checked again for each reader.
+   */
+  private async takeAnswer(client: pg.Client, runId: string, stepId: string): Promise<Record<string, unknown> | null> {
+    const started = await client.query<{ data: Record<string, unknown> }>(
+      `SELECT "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'step.started' AND "data"->>'stepId' = $2 AND "data" ? 'answerKey'
+       ORDER BY "seq" DESC LIMIT 1`,
+      [runId, stepId],
+    );
+    const data = started.rows[0]?.data;
+    const tool = data?.tool && typeof data.tool === 'object' ? (data.tool as { name?: unknown; server?: unknown }) : null;
+    if (!data || typeof data.answerKey !== 'string' || !tool || typeof tool.name !== 'string' || typeof tool.server !== 'string') return null;
+    if (!isSourceTool({ name: tool.name, server: tool.server })) return null;
+    const all = data.sourceUsesAll === true;
+    const sources = Array.isArray(data.sourceUses)
+      ? data.sourceUses.map((use) => (use as { sourceId?: unknown } | null)?.sourceId).filter((id): id is string => isUuid(id))
+      : [];
+    if (!all && !sources.length) return null;
+    const taken = await client.query<{ source_id: string; audience_key: string; levels_id: string; answer: Record<string, unknown> }>(
+      `DELETE FROM "run_source_answers" WHERE "id" = (
+         SELECT "id" FROM "run_source_answers"
+         WHERE "run_id" = $1 AND "tool" = $2 AND "call_key" = $3 AND ($4::boolean OR "source_id" = ANY($5::uuid[]))
+         ORDER BY "created_at", "id" LIMIT 1)
+       RETURNING "source_id", "audience_key", "levels_id", "answer"`,
+      [runId, tool.name, data.answerKey, all, sources],
+    );
+    const row = taken.rows[0];
+    if (!row) return null;
+    return {
+      answer: row.answer,
+      answerUse: { sourceId: row.source_id, audienceId: row.audience_key === 'default' ? null : row.audience_key, levelsId: row.levels_id },
+    };
+  }
+
+  /** A chat run's answers no step took go when it ends: only what a step returned is kept. */
+  private async dropAnswers(client: pg.Client, run: Run): Promise<void> {
+    if (isChatRun(run)) await client.query(`DELETE FROM "run_source_answers" WHERE "run_id" = $1`, [run.id]);
   }
 
   private async cancelApprovals(client: pg.Client, runId: string): Promise<void> {
@@ -813,10 +866,13 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     }
   }
 
-  /** Fails runs no runner picked up in time, so they don't wait forever. */
+  /**
+   * Fails runs no runner picked up in time, so they don't wait forever. Runs sent to a remote runner
+   * are the runners' sweep's, which names the runner (src/runners/services/runner-sweeps.service.ts).
+   */
   private async sweepQueued(client: pg.Client): Promise<void> {
     const { rows } = await client.query<{ id: string }>(
-      `SELECT "id" FROM "runs" WHERE "status" = 'queued' AND "finished_at" IS NULL
+      `SELECT "id" FROM "runs" WHERE "status" = 'queued' AND "finished_at" IS NULL AND "runner_id" IS NULL
        AND "created_at" < now() - make_interval(mins => $1) LIMIT 100`,
       [QUEUE_TIMEOUT_MINUTES],
     );
@@ -862,13 +918,25 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
 }
 
 /**
+ * An event as it goes to the other API instances. An answer (a source tool's rows or columns)
+ * stays out of Redis: the event goes without it, marked `reload`, and each stream reads it from
+ * the table instead.
+ */
+function liveEvent(event: StoredRunEvent): StoredRunEvent {
+  if (!('answer' in event.data)) return event;
+  const { answer: _answer, answerUse: _use, ...data } = event.data;
+  return { ...event, data, reload: true };
+}
+
+/**
  * What a chat run's step or card stores of where it worked, for hidden parts: `roots`, and for a
- * source tool `sourceUses` (with `sourceUsesAll` when its source couldn't be told). The API's own:
- * never sent to clients.
+ * source tool `sourceUses` (with `sourceUsesAll` when its source couldn't be told), with
+ * `unplaced` when where it worked couldn't be told. The API's own: never sent to clients.
  */
 function storedUse(used: StepUse): Record<string, unknown> {
-  if (!used.sources) return { roots: used.roots };
+  const unplaced = used.unplaced ? { unplaced: true } : {};
+  if (!used.sources) return { roots: used.roots, ...unplaced };
   // The levels themselves are in `source_level_sets`; the event keeps their id.
   const sourceUses = used.sources.uses.map(({ sourceId, audienceId, levelsId }) => ({ sourceId, audienceId, levelsId }));
-  return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}) };
+  return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}), ...unplaced };
 }

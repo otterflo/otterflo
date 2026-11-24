@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
@@ -31,6 +30,7 @@ import { teamsQuery } from "@/lib/api/queries";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { clockTime, isToday, timeAgo } from "@/features/chats/format";
+import { defineInboxRows, type InboxNavigate, type InboxRowProps } from "@/features/inbox/rows";
 import { PersonAvatar } from "@/features/settings/settings-page";
 import { budgetsQuery, spendKeys } from "./api";
 import { budgetNoticesApi, budgetNoticesQuery, noticesCoveredBy, spendInboxItems, type BudgetNotice, type SpendInboxItem } from "./inbox-data";
@@ -57,8 +57,9 @@ import { budgetLevel, fraction } from "./usage";
 /*
  * Spend's rows in the Inbox (W44 · over budget · inbox item): a request to go over a budget with
  * Deny (⌘⌫), Raise by… (R, then 1–3) and Allow this run (⌘↵); a budget that reached 80% or 100%
- * with Raise by… and Done; and the asker's outcome, until they mark it done. The Inbox page puts
- * these at the top of Needs you, and under Handled.
+ * with Raise by… and Done; and the asker's outcome, with Done (⌘↵) once selected, until they mark
+ * it done. They are a row kind of the Inbox (features/inbox/rows.ts): it lists them with its own
+ * rows by time, and its selection and keys move through all of them.
  */
 
 /** "Today" as the API's `since`: local midnight. */
@@ -88,32 +89,32 @@ export function useSpendInbox(options: { handled?: "today" | "all" | null; live?
   };
 }
 
-/** How many of spend's items need the person: for the Inbox's badge and its Needs you count. */
-export function useSpendInboxCount(): number {
-  return useSpendInbox().needsYou.length;
+/** One of spend's rows in the Inbox. The selected request or budget item opens, with its keys. */
+function SpendInboxRow({ item, selected, handled, onSelect, onOpen, onAnswered }: InboxRowProps<SpendInboxItem>) {
+  if (selected && !handled && item.kind === "spend_request") return <RequestCard rowKey={item.key} request={item.request} onAnswered={onAnswered} />;
+  if (selected && !handled && item.kind === "budget_notice") return <NoticeCard rowKey={item.key} notice={item.notice} onAnswered={onAnswered} />;
+  return <SpendRow item={item} handled={handled} selected={selected} onSelect={onSelect} onOpen={onOpen} onAnswered={onAnswered} />;
 }
 
-/** Spend's rows in one of the Inbox's lists. The first one that waits for an answer opens. */
-export function SpendInboxRows({ items, openNotices = [], handled = false }: { items: readonly SpendInboxItem[]; openNotices?: readonly BudgetNotice[]; handled?: boolean }) {
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const actionable = (item: SpendInboxItem) => !handled && (item.kind === "spend_request" || item.kind === "budget_notice");
-  const selected = items.find((item) => item.key === selectedKey) ?? (handled ? null : items.find(actionable)) ?? null;
-  return (
-    <>
-      {items.map((item) =>
-        selected?.key === item.key && actionable(item) ? (
-          item.kind === "spend_request" ? (
-            <RequestCard key={item.key} request={item.request} openNotices={openNotices} />
-          ) : item.kind === "budget_notice" ? (
-            <NoticeCard key={item.key} notice={item.notice} />
-          ) : null
-        ) : (
-          <SpendRow key={item.key} item={item} handled={handled} selected={selected?.key === item.key} onSelect={() => setSelectedKey(item.key)} />
-        ),
-      )}
-    </>
-  );
+/** Where ↵ leads from a spend row: the run's task or chat, or the budgets for a budget's item. */
+function openSpendItem(item: SpendInboxItem, navigate: InboxNavigate) {
+  if (item.kind === "budget_notice") {
+    void navigate({ to: "/settings/budgets" });
+    return;
+  }
+  const { run } = item.request;
+  if (run.taskId) void navigate({ to: "/tasks/$taskId", params: { taskId: run.taskId } });
+  // An approver gets no chat id for someone else's chat: it stays where it is.
+  else if (run.chatId) void navigate({ to: "/chats/$chatId", params: { chatId: run.chatId } });
 }
+
+/** Spend's row kind in the Inbox (features/inbox/row-registry.ts). */
+export const spendInboxRows = defineInboxRows<SpendInboxItem>({
+  id: "spend",
+  useRows: useSpendInbox,
+  Row: SpendInboxRow,
+  open: openSpendItem,
+});
 
 // Marks -------------------------------------------------------------------------------------
 
@@ -161,10 +162,9 @@ function noticeTitle(notice: BudgetNotice): string {
     : `${name} is at 80% of ${notice.budget.scope === "person" ? "their" : "its"} ${monthLabel(notice.month)} budget`;
 }
 
-function SpendRow({ item, handled, selected, onSelect }: { item: SpendInboxItem; handled: boolean; selected: boolean; onSelect: () => void }) {
+function SpendRow({ item, handled, selected, onSelect, onOpen, onAnswered }: InboxRowProps<SpendInboxItem>) {
   const { workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const done = useMutation({
     mutationFn: (requestId: string) => spendRequestsApi.markDone(workspace.id, { requestIds: [requestId] }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: spendRequestKeys.all(workspace.id) }),
@@ -203,11 +203,7 @@ function SpendRow({ item, handled, selected, onSelect }: { item: SpendInboxItem;
           {request.startError ? ` · it couldn't start: ${request.startError}` : request.startedRunId ? " · it started" : ""}
         </span>
       );
-      const where = request.run.taskId
-        ? () => void navigate({ to: "/tasks/$taskId", params: { taskId: request.run.taskId! } })
-        : request.run.chatId
-          ? () => void navigate({ to: "/chats/$chatId", params: { chatId: request.run.chatId! } })
-          : null;
+      const where = Boolean(request.run.taskId || request.run.chatId);
       outcome = handled ? (
         <Outcome icon={CheckmarkCircle02Icon} text="Marked done" />
       ) : (
@@ -221,11 +217,12 @@ function SpendRow({ item, handled, selected, onSelect }: { item: SpendInboxItem;
       actions = handled ? null : (
         <span className="flex shrink-0 items-center gap-1">
           {where ? (
-            <Button size="sm" variant="ghost" onClick={where}>
+            <Button size="sm" variant="ghost" onClick={onOpen}>
               Open
             </Button>
           ) : null}
-          <Button size="sm" variant="outline" loading={done.isPending} onClick={() => done.mutate(request.id)}>
+          {/* Marking it done is what the selected outcome waits for (⌘↵), as a denied access request's Mark done. */}
+          <Button size="sm" variant="outline" shortcut={selected ? "mod+enter" : undefined} loading={done.isPending} onClick={() => done.mutate(request.id, { onSuccess: onAnswered })}>
             Done
           </Button>
         </span>
@@ -239,6 +236,7 @@ function SpendRow({ item, handled, selected, onSelect }: { item: SpendInboxItem;
       aria-selected={selected}
       tabIndex={-1}
       onClick={onSelect}
+      onDoubleClick={onOpen}
       className={cn("flex h-13.5 shrink-0 cursor-default items-center gap-3 border-b border-border px-4 outline-none", selected ? "bg-muted" : "hover:bg-muted/60")}
     >
       {mark}
@@ -374,6 +372,7 @@ function useFocusOnOpen() {
 }
 
 function CardShell({
+  rowKey,
   mark,
   title,
   at,
@@ -381,6 +380,8 @@ function CardShell({
   children,
   shellRef,
 }: {
+  /** The row's key in the Inbox, which scrolls the selected row into view by it. */
+  rowKey: string;
   mark: ReactNode;
   title: string;
   at: string;
@@ -392,6 +393,7 @@ function CardShell({
     <ShortcutScope
       ref={shellRef}
       role="listitem"
+      data-inbox-key={rowKey}
       aria-selected
       className="flex shrink-0 items-start gap-3 border-b border-border bg-muted px-4 pt-3 pb-3.5"
     >
@@ -421,8 +423,11 @@ function useSpendRefresh() {
 }
 
 /** An approver's open request (W44 · inbox item). */
-function RequestCard({ request, openNotices }: { request: SpendRequest; openNotices: readonly BudgetNotice[] }) {
+function RequestCard({ rowKey, request, onAnswered }: { rowKey: string; request: SpendRequest; onAnswered: () => void }) {
   const { workspace } = useActiveWorkspace();
+  // The budget items its answer covers: the list the Inbox loaded already.
+  const notices = useQuery({ ...budgetNoticesQuery(workspace.id, "open"), retry: false });
+  const openNotices = notices.data ?? [];
   const refresh = useSpendRefresh();
   const ref = useFocusOnOpen();
   const [custom, setCustom] = useState(false);
@@ -437,6 +442,7 @@ function RequestCard({ request, openNotices }: { request: SpendRequest; openNoti
       else if (answered?.startError) toast.warning(`Raised ${possessive(request.budget)} budget`, { description: `The run couldn't start: ${answered.startError}` });
       else if (decision.decision === "raise") toast.success(`Raised ${possessive(request.budget)} budget by ${formatCents(decision.amountCents, { whole: true })} for ${monthLabel(request.budget.month)}`, { description: `${first}'s run is starting.` });
       else toast.success(`Allowed ${first}'s run`, { description: `It may go up to ${formatCents(request.allowCents, { whole: true })} over ${possessive(request.budget)} budget.` });
+      onAnswered();
     },
     onError: (error) => toast.error("Couldn't answer", { description: error instanceof Error ? error.message : undefined }),
     onSettled: refresh,
@@ -446,6 +452,7 @@ function RequestCard({ request, openNotices }: { request: SpendRequest; openNoti
 
   return (
     <CardShell
+      rowKey={rowKey}
       shellRef={ref}
       mark={<BudgetMark budget={request.budget} spent />}
       title={requestTitle(request)}
@@ -493,7 +500,7 @@ function RequestCard({ request, openNotices }: { request: SpendRequest; openNoti
 }
 
 /** A budget's 80% or 100% item for owners and admins, with Raise by… and Done. */
-function NoticeCard({ notice }: { notice: BudgetNotice }) {
+function NoticeCard({ rowKey, notice, onAnswered }: { rowKey: string; notice: BudgetNotice; onAnswered: () => void }) {
   const { workspace } = useActiveWorkspace();
   const refresh = useSpendRefresh();
   const ref = useFocusOnOpen();
@@ -503,6 +510,7 @@ function NoticeCard({ notice }: { notice: BudgetNotice }) {
   const limitCents = now ? now.limitCents + now.raisedCents : notice.limitCents;
   const markDone = useMutation({
     mutationFn: () => budgetNoticesApi.markDone(workspace.id, [notice.id]),
+    onSuccess: onAnswered,
     onSettled: refresh,
   });
   const raise = useMutation({
@@ -511,13 +519,17 @@ function NoticeCard({ notice }: { notice: BudgetNotice }) {
       await budgetNoticesApi.markDone(workspace.id, [notice.id]).catch(() => undefined);
       return amountCents;
     },
-    onSuccess: (amountCents) => toast.success(`Raised ${possessive(notice.budget)} budget by ${formatCents(amountCents, { whole: true })} for ${monthLabel(now?.month ?? notice.month)}`),
+    onSuccess: (amountCents) => {
+      toast.success(`Raised ${possessive(notice.budget)} budget by ${formatCents(amountCents, { whole: true })} for ${monthLabel(now?.month ?? notice.month)}`);
+      onAnswered();
+    },
     onError: (error) => toast.error("Couldn't raise it", { description: error instanceof Error ? error.message : undefined }),
     onSettled: refresh,
   });
   const busy = raise.isPending || markDone.isPending;
   return (
     <CardShell
+      rowKey={rowKey}
       shellRef={ref}
       mark={<BudgetMark budget={notice.budget} spent={notice.kind === "budget_spent"} />}
       title={noticeTitle(notice)}

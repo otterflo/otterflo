@@ -33,6 +33,99 @@ pub struct DevKeys {
     pub openai: Option<String>,
 }
 
+/// A remote runner's own model keys and local endpoint, from its machine's environment
+/// (contracts/remote-runners.md, "Models"). The API never sends a remote runner a key, so these
+/// serve every one of its runs. No Debug: they are secrets.
+#[derive(Clone, Default)]
+pub struct LocalKeys {
+    pub anthropic: Option<String>,
+    pub openai: Option<String>,
+    pub mistral: Option<String>,
+    pub google: Option<String>,
+    /// An OpenAI-compatible endpoint on the runner's network, such as a local model server.
+    pub compatible_url: Option<String>,
+    pub compatible_key: Option<String>,
+}
+
+impl LocalKeys {
+    /// The model providers this runner can call, as its heartbeat reports them.
+    pub fn providers(&self) -> Vec<String> {
+        [
+            ("anthropic", self.anthropic.is_some()),
+            ("openai", self.openai.is_some()),
+            ("mistral", self.mistral.is_some()),
+            ("google", self.google.is_some()),
+            ("openai-compatible", self.compatible_url.is_some()),
+        ]
+        .into_iter()
+        .filter(|(_, has)| *has)
+        .map(|(provider, _)| provider.to_string())
+        .collect()
+    }
+}
+
+/// Where a remote runner's proxy sends a run's model calls: the provider, with this runner's own
+/// key or local endpoint. The context's key, address and provider id are ignored (the API sends
+/// none to a remote runner). A message for the person when this runner has no way.
+pub fn remote_route(
+    model: &crate::protocol::ContextModel,
+    keys: &LocalKeys,
+    anthropic_url: &str,
+    fast: Option<&ModelRef>,
+) -> Result<ProxyRoute, String> {
+    let name = label(&model.provider);
+    let need = |key: &Option<String>, env: &str| {
+        key.clone().filter(|k| !k.is_empty()).ok_or_else(|| {
+            format!("This runner has no {name} key. Set {env} on the runner's machine.")
+        })
+    };
+    let (api, base_url, api_key) = match model.provider.as_str() {
+        "anthropic" => (
+            ProxyApi::Anthropic,
+            anthropic_url.to_string(),
+            Some(need(&keys.anthropic, "ANTHROPIC_API_KEY")?),
+        ),
+        "openai" => (
+            ProxyApi::OpenAi,
+            "https://api.openai.com/v1".to_string(),
+            Some(need(&keys.openai, "OPENAI_API_KEY")?),
+        ),
+        "mistral" => (
+            ProxyApi::OpenAi,
+            "https://api.mistral.ai/v1".to_string(),
+            Some(need(&keys.mistral, "MISTRAL_API_KEY")?),
+        ),
+        "google" => (
+            ProxyApi::OpenAi,
+            GOOGLE_OPENAI_URL.to_string(),
+            Some(need(&keys.google, "GOOGLE_API_KEY")?),
+        ),
+        "openai-compatible" => {
+            let Some(base) = keys.compatible_url.clone().filter(|u| !u.trim().is_empty()) else {
+                return Err("This runner has no OpenAI-compatible endpoint. Set OPENAI_COMPATIBLE_URL on the runner's machine.".into());
+            };
+            (ProxyApi::OpenAi, base, keys.compatible_key.clone())
+        }
+        _ => {
+            return Err(format!(
+                "Otterflo can't call {name} models on this runner yet. Pick an Anthropic, OpenAI, Google, Mistral or OpenAI-compatible model."
+            ));
+        }
+    };
+    let fast_model = fast
+        .filter(|f| f.provider == model.provider && f.id != model.id)
+        .map(|f| f.id.clone());
+    Ok(ProxyRoute {
+        api,
+        provider: model.provider.clone(),
+        base_url,
+        api_key,
+        model: model.id.clone(),
+        fast_model,
+        prices: model.prices.clone(),
+    })
+}
+
 fn label(provider: &str) -> &str {
     match provider {
         "anthropic" => "Anthropic",
@@ -377,6 +470,9 @@ pub struct Coding {
     /// The harnesses this runner can run now, by id.
     pub harnesses: Mutex<HashMap<String, Arc<dyn Harness>>>,
     pub keys: DevKeys,
+    /// A remote runner's own keys: when set, they route every run's model calls, and the
+    /// development keys are never used (`remote_route`). None on server runners.
+    pub local_keys: Option<LocalKeys>,
     pub anthropic_url: String,
     /// The Otterflo MCP endpoint as sandboxes reach it. Default: the context's.
     pub mcp_url: Option<String>,
@@ -489,7 +585,15 @@ impl Coding {
         if self.allow_private {
             return None;
         }
-        private_endpoint_problem(ctx.model.base_url.as_deref()?).await
+        // A remote runner calls its own endpoint; the context's address is never used there.
+        let base = match &self.local_keys {
+            Some(local) if ctx.model.provider == "openai-compatible" => {
+                local.compatible_url.clone()
+            }
+            Some(_) => None,
+            None => ctx.model.base_url.clone(),
+        };
+        private_endpoint_problem(base.as_deref()?).await
     }
 
     async fn run_harness(&self, harness: Arc<dyn Harness>, segment: &Arc<Segment>) -> Ended {
@@ -501,12 +605,21 @@ impl Coding {
                 label(&ctx.model.provider)
             ));
         }
-        let route = match proxy_route(
-            &ctx.model,
-            &self.keys,
-            &self.anthropic_url,
-            ctx.fast_model.as_ref(),
-        ) {
+        let route = match &self.local_keys {
+            Some(local) => remote_route(
+                &ctx.model,
+                local,
+                &self.anthropic_url,
+                ctx.fast_model.as_ref(),
+            ),
+            None => proxy_route(
+                &ctx.model,
+                &self.keys,
+                &self.anthropic_url,
+                ctx.fast_model.as_ref(),
+            ),
+        };
+        let route = match route {
             Ok(route) => route,
             Err(message) => return Ended::Failed(message),
         };
@@ -773,6 +886,66 @@ mod tests {
     }
 
     #[test]
+    fn routes_a_remote_runners_calls_with_its_own_keys_only() {
+        let keys = LocalKeys {
+            anthropic: Some("sk-local-anthropic".into()),
+            compatible_url: Some("http://127.0.0.1:11434/v1".into()),
+            ..LocalKeys::default()
+        };
+        let route = |model: Value| {
+            remote_route(
+                &serde_json::from_value(model).unwrap(),
+                &keys,
+                "https://api.anthropic.com",
+                None,
+            )
+        };
+        // Its own key, whatever the context says (the API sends none to a remote runner).
+        let anthropic = route(json!({ "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-should-not-be-here", "baseUrl": "https://elsewhere.example", "providerId": "p1" })).unwrap();
+        assert_eq!(
+            (anthropic.base_url.as_str(), anthropic.api_key.as_deref()),
+            ("https://api.anthropic.com", Some("sk-local-anthropic"))
+        );
+        // Its local endpoint for OpenAI-compatible models.
+        let local = route(json!({ "provider": "openai-compatible", "id": "llama3.3:70b", "baseUrl": "https://elsewhere.example/v1" })).unwrap();
+        assert_eq!(
+            (local.base_url.as_str(), local.api_key),
+            ("http://127.0.0.1:11434/v1", None)
+        );
+        // A provider it has no key for says which setting to add.
+        assert_eq!(
+            route(json!({ "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-ws" }))
+                .unwrap_err(),
+            "This runner has no OpenAI key. Set OPENAI_API_KEY on the runner's machine."
+        );
+        assert_eq!(
+            route(json!({ "provider": "mistral", "id": "mistral-large" })).unwrap_err(),
+            "This runner has no Mistral key. Set MISTRAL_API_KEY on the runner's machine."
+        );
+        let none = LocalKeys::default();
+        assert_eq!(
+            remote_route(
+                &serde_json::from_value(json!({ "provider": "openai-compatible", "id": "m", "baseUrl": "http://llm:8000/v1" })).unwrap(),
+                &none,
+                "https://api.anthropic.com",
+                None
+            )
+            .unwrap_err(),
+            "This runner has no OpenAI-compatible endpoint. Set OPENAI_COMPATIBLE_URL on the runner's machine."
+        );
+        assert!(none.providers().is_empty());
+        assert_eq!(
+            LocalKeys {
+                google: Some("g".into()),
+                mistral: Some("m".into()),
+                ..LocalKeys::default()
+            }
+            .providers(),
+            vec!["mistral".to_string(), "google".to_string()]
+        );
+    }
+
+    #[test]
     fn routes_model_calls_to_the_provider_with_the_workspace_key_or_the_development_key() {
         let keys = DevKeys {
             anthropic: Some("sk-dev-anthropic".into()),
@@ -984,6 +1157,7 @@ mod tests {
             agent: "OpenCode".into(),
             harness: "opencode".into(),
             started_at: 0,
+            lease: None,
         };
         store.open(&record).await.unwrap();
         let writer = crate::events::tests::Flaky::default();
@@ -1286,6 +1460,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 port: 0,
                 public_url: None,
                 allow_private: true,
+                relay: None,
             })
             .await
             .unwrap(),
@@ -1303,6 +1478,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 harness.clone() as Arc<dyn Harness>,
             )])),
             keys: DevKeys::default(),
+            local_keys: None,
             anthropic_url: "https://api.anthropic.com".into(),
             mcp_url: Some("http://mcp.otterflo.internal/mcp".into()),
             storage_url: None,

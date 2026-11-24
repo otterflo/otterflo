@@ -27,7 +27,7 @@ import type { ChatPanelProps } from "@/shell/slots";
 import { agentDisplayName } from "@/lib/agents";
 import { FileIcon } from "@/features/files/file-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
-import { ChatBudgetNote, noteBudgetRefusal } from "@/features/spend/ask";
+import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
 import { budgetNotes } from "@/features/spend/budget-notes";
 import { chatHistory, chatQuery, messagePagesQuery } from "./api";
 import { canAllow } from "./approval-text";
@@ -132,6 +132,9 @@ export function ChatPanel({
   const [people, setPeople] = useState(false);
   // A queued message taken back to edit (W31) goes back into the composer.
   const [restore, setRestore] = useState<{ key: number; text: string } | null>(null);
+  // A refused message asked about (W44) leaves the composer and waits above it until it is sent.
+  const [release, setRelease] = useState<{ key: number; content: string } | null>(null);
+  const asks = useChatAsks(workspaceId, chatId);
   const myApproval = pendingApprovalFor(run, me.user.id);
   const [denyingId, setDenyingId] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -187,9 +190,9 @@ export function ChatPanel({
         void queryClient.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
         return;
       }
-      // A monthly budget refused its run: offer to ask to go over it (features/spend, W44).
       // A monthly budget refused its run: the note above the composer says so and offers to ask
-      // to go over (features/spend, W44); it stays until they ask, dismiss it, or the budget allows runs.
+      // to go over (features/spend, W44); it stays until they ask, dismiss it, or the budget allows
+      // runs. The text goes back into the composer; once asked, it leaves it (`release`).
       if (chatId && noteBudgetRefusal(error, { workspaceId, input: { chat: { chatId, ...input } } })) throw error;
       toast.error("Couldn't send the message", { description: errorText(error) });
       throw error;
@@ -266,7 +269,7 @@ export function ChatPanel({
         <NoAccess chatId={chatId} error={refusal.error} onNewChat={() => setChatId(null)} />
       ) : (
         <>
-          <MessageScroller chatId={chatId} version={`${history.length}:${run.lastSeq}:${queued ? 1 : 0}`}>
+          <MessageScroller chatId={chatId} version={`${history.length}:${run.lastSeq}:${queued ? 1 : 0}:${asks.length}`}>
             <div className={cn("flex flex-col gap-5 px-6 pt-7 pb-6", column)}>
               {chatId && messages.isLoading ? <p className="text-xs text-muted-foreground">Loading the chat</p> : null}
               {messages.hasNextPage ? (
@@ -335,12 +338,20 @@ export function ChatPanel({
                   onRetry={() => void flushQueued(sendContext, queued.chatId)}
                 />
               ) : null}
+              {!readOnly ? <ChatAskedMessages workspaceId={workspaceId} asks={asks} onEdit={(text) => setRestore({ key: Date.now(), text })} /> : null}
             </div>
           </MessageScroller>
 
           <div className="shrink-0 pb-4">
             <div className={cn("px-6", column)}>
-              {readOnly ? null : <ChatBudgetNote workspaceId={workspaceId} chatId={chatId} />}
+              {readOnly ? null : (
+                <ChatBudgetNote
+                  workspaceId={workspaceId}
+                  chatId={chatId}
+                  waiting={asks.some((ask) => ask.state === "waiting")}
+                  onAsked={(content) => setRelease({ key: Date.now(), content })}
+                />
+              )}
               {readOnly && chatId ? (
                 // W32: someone the chat is shared with to view reads; asking for reply goes to its creator.
                 <ViewOnlyBar chatId={chatId} creatorName={chatSharing.creator?.name ?? null} />
@@ -363,6 +374,7 @@ export function ChatPanel({
                   stopDisabledReason={stoppable ? null : whoCanStop(run.run?.startedBy.name, chatMembers.data?.creator.name)}
                   stopBlockedBy={stoppable ? null : stopBlock(run.run?.startedBy, chatMembers.data?.creator)}
                   restore={restore}
+                  release={release}
                   onSend={send}
                   disabled={readOnly}
                   disabledReason="You can read this chat, not reply"

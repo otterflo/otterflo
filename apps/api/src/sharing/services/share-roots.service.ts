@@ -16,6 +16,17 @@ export interface StepUse {
   roots: string[];
   /** Set for `query_source` and `describe_source` only. */
   sources: { uses: SourceUse[]; all: boolean } | null;
+  /**
+   * Where it works couldn't be told (lib/step-places.ts, `UNPLACED`): `roots` are every folder its
+   * person can open, fail closed, and its hidden marker names none of them.
+   */
+  unplaced?: true;
+}
+
+/** The share roots a step uses, and whether they are every folder because where it works couldn't be told. */
+export interface StepRoots {
+  roots: string[];
+  unplaced: boolean;
 }
 
 /**
@@ -80,30 +91,35 @@ export class ShareRootsService {
    * tools: `rootsForStep`.
    */
   async useOfStep(run: { workspaceId: string; startedBy: string }, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
-    if (!isSourceTool(tool)) return { roots: await this.rootsForStep(run, tool, input), sources: null };
+    if (!isSourceTool(tool)) {
+      const { roots, unplaced } = await this.rootsForStep(run, tool, input);
+      return { roots, sources: null, ...(unplaced ? { unplaced: true as const } : {}) };
+    }
     const teams = await this.teams(run.workspaceId);
     const found = await this.sourceUses.forStep(run, input, new Map(teams.map((team) => [team.id, team.rootId])));
-    const roots = found.rootId ? [found.rootId] : await this.rootsOf(run.workspaceId, run.startedBy, teams);
-    return { roots, sources: { uses: found.uses, all: found.all } };
+    if (found.rootId) return { roots: [found.rootId], sources: { uses: found.uses, all: found.all } };
+    // The source couldn't be told: every folder and every source, and no folder named for it.
+    return { roots: await this.rootsOf(run.workspaceId, run.startedBy, teams), sources: { uses: found.uses, all: found.all }, unplaced: true };
   }
 
   /**
    * The share roots a chat run's step (or approval card) uses: the places its tool and input
    * name (lib/step-places.ts). It fails closed: whatever can't be pinned to a team folder (no
    * input, an unknown tool, a path, team or task that matches none) counts as every folder the
-   * run's person can open now.
+   * run's person can open now, `unplaced`. A step that works across folders (a search) is every
+   * folder too, but placed.
    */
-  async rootsForStep(run: { workspaceId: string; startedBy: string }, tool: { name: string; server: string }, input: unknown): Promise<string[]> {
+  async rootsForStep(run: { workspaceId: string; startedBy: string }, tool: { name: string; server: string }, input: unknown): Promise<StepRoots> {
     const places = stepPlaces(tool, input);
     const teams = await this.teams(run.workspaceId);
-    const everywhere = () => this.rootsOf(run.workspaceId, run.startedBy, teams);
-    if (places.everywhere) return everywhere();
+    const everywhere = async (unplaced: boolean): Promise<StepRoots> => ({ roots: await this.rootsOf(run.workspaceId, run.startedBy, teams), unplaced });
+    if (places.everywhere) return everywhere(places.unplaced);
     const roots = new Set<string>();
     // Every team that could be the one meant: if two could, both count.
     for (const path of places.paths) {
       const folder = teamFolderOf(path);
       const matches = folder ? teams.filter((team) => folderKey(team.name) === folderKey(folder)) : [];
-      if (!matches.length) return everywhere();
+      if (!matches.length) return everywhere(true);
       for (const team of matches) roots.add(team.rootId);
     }
     for (const given of places.teams) {
@@ -111,14 +127,14 @@ export class ShareRootsService {
       const matches = teams.filter(
         (team) => team.id === wanted || folderKey(team.name) === folderKey(wanted) || team.key.toLowerCase() === wanted.toLowerCase(),
       );
-      if (!matches.length) return everywhere();
+      if (!matches.length) return everywhere(true);
       for (const team of matches) roots.add(team.rootId);
     }
     for (const taskId of places.taskIds) {
       const folder = await this.tasks.folderOf(run.workspaceId, taskId);
-      if (!folder) return everywhere();
+      if (!folder) return everywhere(true);
       roots.add(folder.rootId);
     }
-    return [...roots];
+    return { roots: [...roots], unplaced: false };
   }
 }

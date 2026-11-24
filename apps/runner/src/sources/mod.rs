@@ -316,29 +316,40 @@ impl SourceWorker {
         request: &Request,
         left: Duration,
     ) -> Result<serde_json::Value, ReplyError> {
-        if request.source.kind != "postgres" {
-            return Err(ReplyError::new(
-                ErrorCode::Internal,
-                format!(
-                    "This runner can't read {} sources yet.",
-                    request.source.kind
-                ),
-            ));
-        }
-        match request.op {
-            Op::Test => self.postgres.test(&request.source, &request.roles).await,
-            Op::Introspect => self.postgres.introspect(&request.source).await,
-            Op::Query => {
-                let Some(query) = &request.query else {
-                    return Err(ReplyError::new(
-                        ErrorCode::Internal,
-                        "The request has no query.",
-                    ));
-                };
-                self.postgres
-                    .query(&request.source, query, left.min(QUERY_TIMEOUT))
-                    .await
-            }
+        serve_request(&self.postgres, request, left).await
+    }
+}
+
+/// Runs one source request: the connection test, introspection, or a query through the
+/// read-only and masking checks. Server runners (requests from Redis) and remote runners
+/// (requests from their channel, with connections from their own file) share it.
+pub async fn serve_request(
+    postgres: &Postgres,
+    request: &Request,
+    left: Duration,
+) -> Result<serde_json::Value, ReplyError> {
+    if request.source.kind != "postgres" {
+        return Err(ReplyError::new(
+            ErrorCode::Internal,
+            format!(
+                "This runner can't read {} sources yet.",
+                request.source.kind
+            ),
+        ));
+    }
+    match request.op {
+        Op::Test => postgres.test(&request.source, &request.roles).await,
+        Op::Introspect => postgres.introspect(&request.source).await,
+        Op::Query => {
+            let Some(query) = &request.query else {
+                return Err(ReplyError::new(
+                    ErrorCode::Internal,
+                    "The request has no query.",
+                ));
+            };
+            postgres
+                .query(&request.source, query, left.min(QUERY_TIMEOUT))
+                .await
         }
     }
 }

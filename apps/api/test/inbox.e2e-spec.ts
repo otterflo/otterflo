@@ -175,4 +175,42 @@ describe('the Inbox reviews (e2e)', () => {
     expect(await reviews('?status=open')).toEqual([]);
     expect((await review(solo.runId))!.doneAt).toBeNull();
   });
+
+  it('counts only the versions a run saved, when another run of the same person and agent overlaps it', async () => {
+    // Two chat runs with the built-in agent for Priya, going at once, both saving shared.md.
+    const start = async () => {
+      const chatId = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
+      const runId = (await priya.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Write it', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+      const { mcp } = await contextOf(runId);
+      await emit(runId, 'run.started', {});
+      await waitForStatus(runId, 'running');
+      const client = new Client({ name: 'otterflo-agent', version: '0.0.1' });
+      clients.push(client);
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
+      const write = async (content: string, baseVersion?: number) => {
+        const result = (await client.callTool({ name: 'write_file', arguments: { path: '/General/shared.md', content, baseVersion } })) as { isError?: boolean };
+        expect(result.isError).toBeFalsy();
+      };
+      return { runId, write };
+    };
+    const first = await start();
+    const second = await start();
+    await first.write('one\n');
+    await second.write('one\ntwo\nthree\n', 1);
+    // Each version names the run whose token saved it.
+    const versions = t.storage.nodes.get(await nodeAt('/General/shared.md'))!.versions;
+    expect(versions.map((version) => version.createdBy.runId)).toEqual([first.runId, second.runId]);
+
+    for (const { runId } of [first, second]) {
+      await emit(runId, 'run.finished', { status: 'finished', summary: 'Saved.', usage: ZERO, changedFiles: ['/General/shared.md'] });
+      await waitForStatus(runId, 'finished');
+    }
+    const changes = async (runId: string) => {
+      await counted(runId);
+      return (await t.db.query(`SELECT file_changes FROM runs WHERE id = $1`, [runId])).rows[0].file_changes as Json;
+    };
+    // Same person, same agent, same minutes: only the run id tells them apart.
+    expect((await changes(first.runId)).files).toEqual([expect.objectContaining({ path: '/General/shared.md', version: 1, baseVersion: 0, added: 1, removed: 0 })]);
+    expect((await changes(second.runId)).files).toEqual([expect.objectContaining({ path: '/General/shared.md', version: 2, baseVersion: 1, added: 2, removed: 0 })]);
+  });
 });

@@ -1,5 +1,6 @@
 import { firstName, usageLine } from "./format";
 import type { RunStreamStatus } from "./run-stream";
+import type { StepAnswer } from "@/features/sources/step-answer";
 import {
   isActiveRunStatus,
   type Approval,
@@ -32,6 +33,8 @@ export interface StepView {
   hidden?: string;
   /** What `hidden` names: a folder, or a data source queried as a more open audience. */
   hiddenKind?: HiddenKind;
+  /** A chat's `query_source` or `describe_source` step: what it returned (W40), as the reader may see it. */
+  answer?: StepAnswer;
 }
 
 export type RunBlock =
@@ -344,7 +347,23 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     case "step.finished": {
       const at = findStep(state.blocks, event.stepId);
       if (!at) return next;
-      next.blocks = updateStep(state.blocks, at, { status: event.status, summary: event.summary || null });
+      if (event.hidden !== undefined) {
+        // Hidden from this reader (after all, when its start wasn't): no title, summary or answer.
+        // A step hidden from its start keeps the place it named then, when this names none.
+        const current = (state.blocks[at.block] as Extract<RunBlock, { kind: "steps" }>).steps[at.step]!;
+        const keep = !event.hidden && current.hidden !== undefined;
+        next.blocks = updateStep(state.blocks, at, {
+          status: event.status,
+          summary: null,
+          title: "",
+          tool: { name: "", server: "" },
+          hidden: keep ? current.hidden : event.hidden,
+          hiddenKind: keep ? (current.hiddenKind ?? "folder") : (event.hiddenKind ?? "folder"),
+          answer: undefined,
+        });
+        return next;
+      }
+      next.blocks = updateStep(state.blocks, at, { status: event.status, summary: event.summary || null, ...(event.answer ? { answer: event.answer } : {}) });
       return next;
     }
 

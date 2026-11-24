@@ -120,6 +120,31 @@ describe('a chat run’s events as a reader sees them', () => {
     expect(view.view(event('message.delta', { text: 'x' })).data).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
   });
 
+  it("hides a step whose place couldn't be told without naming a folder, and keeps it hidden", () => {
+    // A read of a folder no team has: it counts as every folder Priya opens (fail closed), but used none of them.
+    const read = { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md', roots: [GENERAL, FINANCE], unplaced: true };
+    const view = new RunEventsView(member, [GENERAL, FINANCE]);
+    const shown = (e: StoredRunEvent) => view.view(e).data;
+    expect(shown(event('step.started', read))).toEqual({ stepId: 's1', hidden: true, unplaced: true });
+    expect(shown(event('step.finished', { stepId: 's1', status: 'error', summary: 'No such folder' }))).toEqual({ stepId: 's1', status: 'error', hidden: true, unplaced: true });
+    expect(JSON.stringify(view.view(event('step.started', read)))).not.toContain('Finance');
+    // What follows is hidden as after any step that counts as every folder.
+    expect(shown(event('message.delta', { text: 'x' }))).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+
+    // A reader who opens every folder sees the step as it is, without `unplaced` or `roots`.
+    const open = new RunEventsView(owner, [GENERAL, FINANCE]);
+    expect(open.view(event('step.started', read)).data).toEqual({ stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md' });
+    expect(withoutRoots({ approval: { id: 'a1' }, roots: [GENERAL], unplaced: true })).toEqual({ approval: { id: 'a1' } });
+
+    // A step that works across folders (a search) still names one.
+    const search = new RunEventsView(member, [GENERAL, FINANCE]);
+    expect(search.view(event('step.started', { stepId: 's2', tool: { name: 'search_files', server: 'otterflo' }, title: 'Search', roots: [GENERAL, FINANCE] })).data).toEqual({
+      stepId: 's2',
+      hidden: true,
+      source: 'Finance',
+    });
+  });
+
   it('applies a change of access at once, to every part after it', () => {
     const view = new RunEventsView(member, []);
     view.view(event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] }));

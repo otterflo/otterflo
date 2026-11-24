@@ -271,3 +271,50 @@ describe("a chat run's events with data sources", () => {
     });
   });
 });
+
+describe("a source tool step's answer (its rows or columns)", () => {
+  const answer = { tool: 'query_source', source: { id: SOURCE, name: 'Larkspur' }, sql: 'SELECT id, email FROM contacts', rows: [['1', 'a•••@quillfeather.example']] };
+  const finished = (extra: Record<string, unknown>) => event('step.finished', { stepId: 'q1', status: 'ok', summary: 'Done', ...extra });
+
+  it('reaches a reader who may see the step, without the API’s own fields', () => {
+    for (const team of ['finance', 'success']) {
+      const view = new RunEventsView(folders, [GENERAL, DATA], context(team, [finance]));
+      expect(view.view(query('q1', { sourceUses: [stored(finance)], answerKey: 'k' })).data).toEqual({
+        stepId: 'q1',
+        tool: { name: 'query_source', server: 'otterflo' },
+        title: 'Query Larkspur',
+      });
+      expect(view.view(finished({ answer, answerUse: stored(finance) })).data).toEqual({ stepId: 'q1', status: 'ok', summary: 'Done', answer });
+    }
+  });
+
+  it('never reaches a stricter reader: the hidden marker, without rows or column names', () => {
+    const view = new RunEventsView(folders, [GENERAL, DATA], context(null, [finance]));
+    view.view(query('q1', { sourceUses: [stored(finance)], answerKey: 'k' }));
+    const shown = view.view(finished({ answer, answerUse: stored(finance) })).data;
+    expect(shown).toEqual({ stepId: 'q1', status: 'ok', hidden: true, dataSource: 'Larkspur' });
+    expect(JSON.stringify(shown)).not.toContain('email');
+  });
+
+  it('fails closed when the answer’s own call is one the reader may not see, or has none on record', () => {
+    // The step was recorded as Finance and the reader is Finance, but the answer came from a call as Support.
+    const view = new RunEventsView(folders, [GENERAL, DATA], context('finance'));
+    expect(view.view(query('q1', { sourceUses: [stored(finance)] })).data).toMatchObject({ title: 'Query Larkspur' });
+    expect(view.view(finished({ answer, answerUse: stored(support) })).data).toEqual({ stepId: 'q1', status: 'ok', hidden: true, dataSource: 'Larkspur' });
+    expect(view.view(finished({ answer })).data).toMatchObject({ hidden: true });
+    expect(view.view(finished({ answer, answerUse: { sourceId: SOURCE, audienceId: FINANCE } })).data).toMatchObject({ hidden: true });
+  });
+
+  it('stays hidden, as the agent’s own words do, once the run used a folder the reader can’t open', () => {
+    // The agent read Finance's files, then queried: its SQL could select what it read there as a literal.
+    const FIN = '00000000-0000-4000-8000-0000000000a3';
+    const member = readerFor([...teams, { id: 'finance', name: 'Finance', key: 'FIN', rootId: FIN }], { all: false, roots: new Set([GENERAL, DATA]) });
+    const view = new RunEventsView(member, [GENERAL, DATA, FIN], context('finance', [finance]));
+    expect(view.view(event('step.started', { stepId: 'r1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FIN] })).data).toMatchObject({
+      hidden: true,
+      source: 'Finance',
+    });
+    expect(view.view(query('q1', { sourceUses: [stored(finance)] })).data).toMatchObject({ title: 'Query Larkspur' });
+    expect(view.view(finished({ answer, answerUse: stored(finance) })).data).toEqual({ stepId: 'q1', status: 'ok', hidden: true, source: 'Finance' });
+  });
+});

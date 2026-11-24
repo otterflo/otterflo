@@ -11,6 +11,8 @@ import type { Env } from '../../config/lib/env.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { BUILT_IN_AGENT_ID, turnedOffMessage } from '../../runs/lib/agents-catalog.js';
+import { runnerIdOf } from '../../runs/lib/run-types.js';
+import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
 import { DEFAULT_RUN_MODE, type RunMode } from '../../runs/lib/run-types.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
@@ -93,6 +95,7 @@ export class AutomationsService {
     private readonly notices: AutomationNoticesService,
     private readonly searchIndex: SearchIndexService,
     @InjectEnv() env: Env,
+    private readonly runnerTargets: RunnerTargetsService,
   ) {
     this.kek = deriveWebhookSecretKek(env.BETTER_AUTH_SECRET);
     this.publicUrl = env.API_PUBLIC_URL;
@@ -213,7 +216,7 @@ export class AutomationsService {
     const folder = await this.folderFor(workspaceId, input.folder.teamId, input.folder.projectId ?? null, teams);
     if (!this.folders.canRead(reach, folder.teamId)) throw forbidden(`You can't open ${folder.path}, so you can't make automations in it.`);
     const settings = await this.settings.resolved(workspaceId);
-    const agent = await this.agentFor(input.agent, settings, null);
+    const agent = await this.agentFor(workspaceId, input.agent, settings, null);
     const mode = this.modeFor(input.mode ?? DEFAULT_RUN_MODE, settings);
     const budget = this.budgetFor(input.budget, reach, settings, { maxCostCents: null, maxMinutes: null });
     const action = this.actionFor(input.action, null);
@@ -277,7 +280,7 @@ export class AutomationsService {
       patch.teamId = folder.teamId;
       patch.projectId = folder.projectId;
     }
-    if (input.agent) patch.agent = await this.agentFor(input.agent, settings, current.agent);
+    if (input.agent) patch.agent = await this.agentFor(workspaceId, input.agent, settings, current.agent);
     if (input.mode !== undefined) patch.mode = this.modeFor(input.mode, settings);
     if (input.budget !== undefined) patch.budget = this.budgetFor(input.budget, view.reach, settings, current.budget);
     if (input.instruction !== undefined) patch.instruction = input.instruction;
@@ -423,9 +426,18 @@ export class AutomationsService {
    * The agent, checked: one this server can start, on in the workspace, not an assistant over
    * MCP. Saved with its model (the one given, the one it had, or the workspace's default now).
    */
-  private async agentFor(input: AutomationAgentInputDto | undefined, settings: ResolvedAgentSettings, current: AutomationAgent | null): Promise<AutomationAgent> {
+  private async agentFor(
+    workspaceId: string,
+    input: AutomationAgentInputDto | undefined,
+    settings: ResolvedAgentSettings,
+    current: AutomationAgent | null,
+  ): Promise<AutomationAgent> {
     const id = input?.id ?? current?.id ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
-    const agent = await this.availability.find(id);
+    // Runs on a remote runner need the agent there, not on this server (contracts/remote-runners.md).
+    const where = input?.where !== undefined ? input.where : (current?.where ?? null);
+    const runnerId = runnerIdOf(where);
+    const runner = runnerId ? await this.runnerTargets.runner(workspaceId, runnerId) : null;
+    const agent = runner ? await this.runnerTargets.requireAgent(runner, id) : await this.availability.find(id);
     if (!agent) throw invalid(`There is no agent "${id}".`);
     if (agent.kind === 'mcp') throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Pick an agent that runs here.`);
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
@@ -435,7 +447,8 @@ export class AutomationsService {
       : current && current.id === agent.id
         ? current.model
         : settings.defaultModel;
-    return { id: agent.id, name: agent.name, model: { provider: model.provider, id: model.id } };
+    if (runner) await this.runnerTargets.requireModel(runner, workspaceId, model, !!agent.personalSignIn);
+    return { id: agent.id, name: agent.name, model: { provider: model.provider, id: model.id }, ...(runner ? { where: `runner:${runner.id}` as const } : {}) };
   }
 
   private modeFor(mode: RunMode, settings: ResolvedAgentSettings): RunMode {
@@ -552,7 +565,7 @@ export class AutomationsService {
           path: project?.path ?? (team ? `/${team.name}` : ''),
         },
         owner: { userId: row.ownerId, name: names.get(row.ownerId) ?? 'Former member' },
-        agent: { id: row.agent.id, name: row.agent.name, model: { provider: row.agent.model.provider, id: row.agent.model.id } },
+        agent: { id: row.agent.id, name: row.agent.name, model: { provider: row.agent.model.provider, id: row.agent.model.id }, where: row.agent.where ?? null },
         mode: row.mode,
         budget: { maxCostCents: row.budget?.maxCostCents ?? null, maxMinutes: row.budget?.maxMinutes ?? null },
         instruction: row.instruction,

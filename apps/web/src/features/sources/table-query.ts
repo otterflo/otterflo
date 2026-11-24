@@ -67,13 +67,16 @@ export function isNumeric(type: string | null | undefined): boolean {
   return NUMERIC.has(type.toLowerCase()) || /^numeric\(/.test(type.toLowerCase());
 }
 
-/** The chip over an answer: which columns came back masked for this person. */
-export function maskedSummary(columns: readonly QueryColumn[]): { masked: boolean; label: string } {
+/**
+ * The chip over an answer: which columns came back masked for this person. `forWho` names whom
+ * they were masked for when that isn't the reader (an agent's query in a shared chat: "for Fern").
+ */
+export function maskedSummary(columns: readonly QueryColumn[], forWho = "you"): { masked: boolean; label: string } {
   const masked = columns.filter((column) => column.masked);
-  if (masked.length === 0) return { masked: false, label: "Nothing masked for you" };
-  if (masked.length === 1) return { masked: true, label: `${masked[0]!.name ?? "1 column"} masked for you` };
-  if (masked.length <= 3) return { masked: true, label: `${masked.map((column) => column.name).join(", ")} masked for you` };
-  return { masked: true, label: `${masked.length} columns masked for you` };
+  if (masked.length === 0) return { masked: false, label: `Nothing masked for ${forWho}` };
+  if (masked.length === 1) return { masked: true, label: `${masked[0]!.name ?? "1 column"} masked for ${forWho}` };
+  if (masked.length <= 3) return { masked: true, label: `${masked.map((column) => column.name).join(", ")} masked for ${forWho}` };
+  return { masked: true, label: `${masked.length} columns masked for ${forWho}` };
 }
 
 /** "4 rows · 38 ms", or "100 rows, more not shown · 38 ms". */

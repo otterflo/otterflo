@@ -1,8 +1,8 @@
 import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
 import { InboxIcon } from "@otterflo/ui/lib/icons";
 import { useRunsActivitySync } from "@/features/chats/use-runs";
-import { useSpendInboxCount } from "@/features/spend/inbox-rows";
 import { defineActivity } from "@/shell/activity";
+import { useRegisteredInboxCount } from "./row-registry";
 import { validateInboxSearch } from "./search";
 import { InboxSidePanel } from "./side-panel";
 import { useInboxItems } from "./use-inbox";
@@ -15,9 +15,9 @@ import { useInboxItems } from "./use-inbox";
 function useInboxBadge(): number | null {
   useRunsActivitySync();
   const inbox = useInboxItems();
-  // Budgets and requests to go over them (features/spend).
-  const spend = useSpendInboxCount();
-  return inbox.loaded ? inbox.needsYou.length + spend : null;
+  // Rows other features register (./row-registry.ts): budgets and requests to go over them.
+  const registered = useRegisteredInboxCount();
+  return inbox.loaded ? inbox.needsYou.length + registered : null;
 }
 
 export const inboxActivity = defineActivity({

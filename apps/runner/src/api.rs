@@ -17,9 +17,10 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    /// Worth trying again: the API was down or answered 5xx.
+    /// Worth trying again: the API was down, answered 5xx, or asked to slow down (429, a remote
+    /// runner's rate limit).
     pub fn transient(&self) -> bool {
-        self.status == 0 || self.status >= 500
+        self.status == 0 || self.status == 429 || self.status >= 500
     }
 }
 
@@ -104,9 +105,17 @@ pub trait Api: Send + Sync {
 pub struct ApiClient {
     base_url: String,
     token: String,
+    /// Where a run's routes are: `/internal/runs` for a server runner (the agents service
+    /// token), `/v1/runner/runs` for a remote runner (the run's lease).
+    prefix: String,
     http: reqwest::Client,
     delays: Vec<Duration>,
 }
+
+/// A server runner's routes, with the agents service token.
+pub const INTERNAL_RUNS: &str = "/internal/runs";
+/// A remote runner's routes for one run, with that run's lease (contracts/remote-runners.md).
+pub const REMOTE_RUNS: &str = "/v1/runner/runs";
 
 impl ApiClient {
     pub fn new(base_url: &str, token: &str) -> anyhow::Result<ApiClient> {
@@ -116,9 +125,22 @@ impl ApiClient {
         Ok(ApiClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             token: token.to_string(),
+            prefix: INTERNAL_RUNS.to_string(),
             http,
             delays: RETRY_DELAYS.to_vec(),
         })
+    }
+
+    /// A remote runner's client for one run: its routes under `/v1/runner/runs`, with the run's
+    /// lease as the bearer token. It opens that run and no other.
+    pub fn for_run(base_url: &str, lease: &str) -> anyhow::Result<ApiClient> {
+        let mut client = ApiClient::new(base_url, lease)?;
+        client.prefix = REMOTE_RUNS.to_string();
+        Ok(client)
+    }
+
+    fn path(&self, run_id: &str, rest: &str) -> String {
+        format!("{}/{}{rest}", self.prefix, urlencode(run_id))
     }
 
     /// For tests: shorter waits between tries.
@@ -235,11 +257,7 @@ impl ApiClient {
     }
 }
 
-fn path(run_id: &str, rest: &str) -> String {
-    format!("/internal/runs/{}{rest}", urlencode(run_id))
-}
-
-fn urlencode(value: &str) -> String {
+pub fn urlencode(value: &str) -> String {
     value
         .chars()
         .map(|c| {
@@ -257,7 +275,7 @@ impl Api for ApiClient {
     /// A run's context. It holds a model key: never log it.
     async fn context(&self, run_id: &str) -> Result<RunContext, ApiError> {
         let body = self
-            .retrying(reqwest::Method::GET, &path(run_id, "/context"))
+            .retrying(reqwest::Method::GET, &self.path(run_id, "/context"))
             .await?;
         RunContext::parse(&body).map_err(|error| ApiError {
             status: 502,
@@ -268,7 +286,7 @@ impl Api for ApiClient {
     /// A storage token for a task run's agent, for the share root of its folder. Tokens live 10 minutes.
     async fn storage_token(&self, run_id: &str) -> Result<StorageToken, ApiError> {
         let body = self
-            .retrying(reqwest::Method::POST, &path(run_id, "/storage-token"))
+            .retrying(reqwest::Method::POST, &self.path(run_id, "/storage-token"))
             .await?;
         serde_json::from_slice(&body).map_err(|_| ApiError {
             status: 502,
@@ -285,7 +303,7 @@ impl Api for ApiClient {
         let body = self
             .call(
                 reqwest::Method::POST,
-                &path(
+                &self.path(
                     run_id,
                     &format!("/approvals/{}/expire", urlencode(approval_id)),
                 ),
@@ -306,7 +324,10 @@ impl Api for ApiClient {
         want_cents: f64,
     ) -> Result<SpendGrant, BorrowError> {
         let body = serde_json::json!({ "spentCents": spent_cents, "minCents": min_cents, "wantCents": want_cents });
-        match self.post_json(&path(run_id, "/spend/borrow"), &body).await {
+        match self
+            .post_json(&self.path(run_id, "/spend/borrow"), &body)
+            .await
+        {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
                 BorrowError::Failed(ApiError {
                     status: 502,

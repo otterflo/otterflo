@@ -7,7 +7,7 @@ import { answerLabel, cellText, isNumeric, maskedSummary } from "./table-query";
 /*
  * A query and its answer (W40): the SQL, what came back masked for the person, and the rows.
  * Masked columns carry the tint and the masked mark in their header, and their values read grey.
- * The chat's query_source step can show the same view once runs carry the tool's result.
+ * A chat's query_source step shows the same view (step-answer-view.tsx).
  */
 
 /** The SQL as it ran, in a grey plate. */
@@ -19,9 +19,9 @@ export function SqlBlock({ sql, className }: { sql: string; className?: string }
   );
 }
 
-/** Read-only, what is masked for the person, and the time it took. */
-export function AnswerChips({ result, extra }: { result: QueryResult; extra?: ReactNode }) {
-  const summary = maskedSummary(result.columns);
+/** Read-only, what is masked for the person (`forWho`, "you" by default), and the time it took. */
+export function AnswerChips({ result, extra, forWho }: { result: QueryResult; extra?: ReactNode; forWho?: string }) {
+  const summary = maskedSummary(result.columns, forWho);
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <ReadOnlyChip />
@@ -40,7 +40,7 @@ export function AnswerChips({ result, extra }: { result: QueryResult; extra?: Re
 }
 
 /** The rows of an answer, in a framed table that scrolls sideways when it has to. */
-export function AnswerTable({ result, className }: { result: QueryResult; className?: string }) {
+export function AnswerTable({ result, className, forWho }: { result: QueryResult; className?: string; forWho?: string }) {
   if (result.columns.length === 0) return null;
   return (
     <div className={cn("overflow-x-auto rounded-md border border-border", className)}>
@@ -59,7 +59,7 @@ export function AnswerTable({ result, className }: { result: QueryResult; classN
               >
                 <span className="inline-flex items-center gap-1.5">
                   {column.name ?? "?column?"}
-                  {column.masked ? <MaskedIcon className="size-3" label="Masked for you" /> : null}
+                  {column.masked ? <MaskedIcon className="size-3" label={`Masked for ${forWho ?? "you"}`} /> : null}
                 </span>
               </th>
             ))}

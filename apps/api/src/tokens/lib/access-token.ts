@@ -28,6 +28,8 @@ export interface AccessTokenClaims {
   ws: string;
   name: string;
   act?: { type: 'agent'; id: string; name: string };
+  /** The agent run the token is for: set only with `act`, when the API mints a run's token. */
+  run?: string;
   roots: RootGrants;
   iat: number;
   exp: number;
@@ -49,6 +51,8 @@ export function accessTokenClaims(input: {
   workspaceId: string;
   roots: RootGrants;
   agent?: ActingAgent | null;
+  /** The run the agent works in. Ignored without `agent`: a run's changes are its agent's. */
+  runId?: string | null;
   jti: string;
   now?: number;
 }): AccessTokenClaims {
@@ -60,6 +64,7 @@ export function accessTokenClaims(input: {
     ws: input.workspaceId,
     name: input.name,
     ...(input.agent ? { act: { type: 'agent' as const, id: input.agent.id, name: input.agent.name } } : {}),
+    ...(input.agent && input.runId ? { run: input.runId } : {}),
     roots: input.roots,
     iat,
     exp: iat + TOKEN_TTL_SECONDS,

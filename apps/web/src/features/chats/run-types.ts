@@ -2,6 +2,7 @@
  * Agent runs, their events and approvals, as the product API serves them (contracts/agent-runs.md).
  * Times are ISO 8601 strings.
  */
+import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
 
 export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
 export type RunKind = "chat" | "task";
@@ -138,7 +139,18 @@ export type RunEvent =
       /** What `hidden` names: a folder (`source`) or a data source (`dataSource`). */
       hiddenKind?: HiddenKind;
     }
-  | { type: "step.finished"; seq: number; stepId: string; status: StepStatus; summary: string }
+  | {
+      type: "step.finished";
+      seq: number;
+      stepId: string;
+      status: StepStatus;
+      summary: string;
+      /** A chat's `query_source` or `describe_source` step: what it returned, masked for the run's person. */
+      answer?: StepAnswer;
+      /** The step is hidden from this reader after all: the folder or data source, by name, as on `step.started`. */
+      hidden?: string;
+      hiddenKind?: HiddenKind;
+    }
   | { type: "approval.requested"; seq: number; approval: Approval }
   | {
       type: "approval.resolved";
@@ -176,8 +188,11 @@ export type RunEvent =
     }
   | { type: "run.stopped"; seq: number; by: PersonRef | null };
 
-/** Why a part of a shared chat is hidden: a folder the reader can't open, or a data source. */
-export type HiddenKind = "folder" | "dataSource";
+/**
+ * Why a part of a shared chat is hidden: a folder the reader can't open, or a data source. A step
+ * whose place Otterflo couldn't tell (`unplaced`) counts as every folder, fail closed, and names none.
+ */
+export type HiddenKind = "folder" | "dataSource" | "unplaced";
 
 export type RunEventType = RunEvent["type"];
 
@@ -287,7 +302,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
         // A folder hides it (`source`), or else a data source (`dataSource`); an unnamed one is a folder.
         const folder = str(data.source);
         const dataSource = str(data.dataSource);
-        const hiddenKind: HiddenKind = !folder && dataSource ? "dataSource" : "folder";
+        const hiddenKind: HiddenKind = data.unplaced === true ? "unplaced" : !folder && dataSource ? "dataSource" : "folder";
         return { type, seq, stepId, tool: { name: "", server: "" }, title: "", hidden: (hiddenKind === "folder" ? folder : dataSource) ?? "", hiddenKind };
       }
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as Data) : {};
@@ -299,11 +314,24 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       const stepId = str(data.stepId);
       const status = str(data.status);
       if (!stepId) return null;
-      if (status !== "ok" && status !== "error" && status !== "denied") {
-        // A redacted step may finish without saying how; it simply stops running.
-        return data.hidden === true ? { type, seq, stepId, status: "ok", summary: "" } : null;
+      if (data.hidden === true) {
+        // A redacted step may finish without saying how; it simply stops running. It never has an answer.
+        const folder = str(data.source);
+        const dataSource = str(data.dataSource);
+        const hiddenKind: HiddenKind = data.unplaced === true ? "unplaced" : !folder && dataSource ? "dataSource" : "folder";
+        return {
+          type,
+          seq,
+          stepId,
+          status: status === "error" || status === "denied" ? status : "ok",
+          summary: "",
+          hidden: (hiddenKind === "folder" ? folder : dataSource) ?? "",
+          hiddenKind,
+        };
       }
-      return { type, seq, stepId, status, summary: data.hidden === true ? "" : (str(data.summary) ?? "") };
+      if (status !== "ok" && status !== "error" && status !== "denied") return null;
+      const answer = parseStepAnswer(data.answer);
+      return { type, seq, stepId, status, summary: str(data.summary) ?? "", ...(answer ? { answer } : {}) };
     }
     case "approval.requested": {
       const parsed = parseApproval(data.approval);

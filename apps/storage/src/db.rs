@@ -1128,8 +1128,8 @@ pub async fn record_change(
 ) -> sqlx::Result<()> {
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO storage.changes (workspace_id, seq, node_id, root_id, from_root_id, parent_id, kind, node_kind, \
-             name, path, version, size, media_type, author, at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
+             name, path, version, size, media_type, author, run_id, at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id",
     )
     .bind(event.workspace_id)
     .bind(event.seq)
@@ -1145,6 +1145,7 @@ pub async fn record_change(
     .bind(event.size)
     .bind(event.media_type.as_deref())
     .bind(Json(&event.by))
+    .bind(event.by.run_id)
     .bind(event.at)
     .fetch_one(&mut *conn)
     .await?;
@@ -1195,6 +1196,8 @@ struct ChangeRow {
     size: Option<i64>,
     media_type: Option<String>,
     author: Json<Author>,
+    /// The run whose token made the change; null before runs were recorded.
+    run_id: Option<Uuid>,
     at: DateTime<Utc>,
 }
 
@@ -1214,14 +1217,18 @@ impl ChangeRow {
             version: self.version,
             size: self.size,
             media_type: self.media_type,
-            by: self.author.0,
+            // The column is the journal's record of the run, whatever the author's JSON says.
+            by: Author {
+                run_id: self.run_id,
+                ..self.author.0
+            },
             at: self.at,
         }
     }
 }
 
 const CHANGE_COLUMNS: &str = "seq, workspace_id, node_id, root_id, from_root_id, parent_id, kind, node_kind, name, path, version, size, \
-     media_type, author, at";
+     media_type, author, run_id, at";
 
 /// Events after `seq`, oldest first.
 pub async fn changes_after(

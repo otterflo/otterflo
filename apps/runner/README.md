@@ -9,7 +9,7 @@ It holds one or both kinds of connection:
 
 For each run it starts a sandbox, starts the agent inside it (the built-in agent too, as its own image speaking ACP), serves the model proxy, relays approvals and streams events back.
 
-Status: server mode runs every run: the built-in agent (its own image, `apps/otterflo-agent`) and the coding agents (OpenCode and Claude Code), all over ACP. Codex is wired but not offered, and remote mode is planned. See "Runners" in [docs/architecture.md](../../docs/architecture.md).
+Status: server mode runs every run: the built-in agent (its own image, `apps/otterflo-agent`) and the coding agents (OpenCode and Claude Code), all over ACP. Codex is wired but not offered. Remote mode (`otterflo-runner remote`) runs the runs sent to one runner of one workspace, and serves that workspace's data sources whose settings live on its machine ("Remote mode", below, and [contracts/remote-runners.md](../../contracts/remote-runners.md)). See "Runners" in [docs/architecture.md](../../docs/architecture.md).
 
 ## Running it
 
@@ -44,7 +44,44 @@ On start the runner ends the runs it still has on record with a clear `run.faile
 
 ## Data sources
 
-The runner also serves the workspace's data sources ([contracts/data-sources.md](../../contracts/data-sources.md)): Postgres today. The API sends each request (list, describe, a read-only query) over Redis, sealed with a key derived from `AGENTS_SERVICE_TOKEN`, and the runner answers the same way, so it opens no port and a runner on a customer's network can serve them later by dialling out. Queries never run inside a sandbox. Each one passes a read-only SQL check and a masking check against the source's schema, runs in a read-only transaction with a statement timeout and row and size caps, and comes back with masking applied again and errors stripped of values. `otterflo-runner sources` serves data sources alone, without runs.
+The runner also serves the workspace's data sources ([contracts/data-sources.md](../../contracts/data-sources.md)): Postgres today. The API sends each request (list, describe, a read-only query) over Redis, sealed with a key derived from `AGENTS_SERVICE_TOKEN`, and the runner answers the same way, so it opens no port. A remote runner serves the sources whose settings are on its machine the same way, through its channel ("Remote mode"). Queries never run inside a sandbox. Each one passes a read-only SQL check and a masking check against the source's schema, runs in a read-only transaction with a statement timeout and row and size caps, and comes back with masking applied again and errors stripped of values. `otterflo-runner sources` serves data sources alone, without runs.
+
+## Remote mode
+
+`otterflo-runner remote` is a remote runner: the same program, on a customer's own server or Mac, for one workspace. It dials out to the API's public address over HTTPS with a runner token (`ofrn_…`, made by an owner or admin with `POST /v1/workspaces/:id/runners`) and never accepts a connection. It needs no Redis, no `AGENTS_SERVICE_TOKEN` and no MCP gateway.
+
+```sh
+OTTERFLO_API_URL=https://api.otterflo.example \
+OTTERFLO_RUNNER_TOKEN=ofrn_… \
+MODEL_PROXY_HOST=0.0.0.0 MODEL_PROXY_URL=http://host.docker.internal:4310 \
+ANTHROPIC_API_KEY=… \
+cargo run -p otterflo-runner -- remote
+```
+
+- **The channel.** It says hello with its first heartbeat (the API answers with its id and name; its sandboxes are labelled `remote-<id>`), then sends one every 15 seconds and long-polls `GET /v1/runner/work` for runs, source requests and control messages (stops, approval answers, holds). At its `RUNNER_CONCURRENCY` it polls with `runs=0`.
+- **A run.** It claims the run (`POST …/claim`), which gives it the run's lease (`ofrl_…`). Every call for the run, its context, events, storage tokens, approval expiry and slices, carries that lease and nothing else: the same calls server runners make under `/internal/runs`, under `/v1/runner/runs`. The run then goes exactly as on a server runner (`Coding::run`). Each event carries its number in the run (`seq`), kept when it is sent again, so the API stores it once; after a restart the API's `409` (`reason: "seq"`, `lastSeq`) tells it where to go on. A `429` (the API's per-runner limits) is waited out like an API that is down.
+- **What it never receives:** `AGENTS_SERVICE_TOKEN`, model keys (the context has none), other runs, other workspaces, and source passwords (it has its own).
+- **Models.** Its own keys and endpoint: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MISTRAL_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_COMPATIBLE_URL` (with `OPENAI_COMPATIBLE_API_KEY`), never development fallbacks. Its heartbeat reports which providers it has; the API refuses a run whose model it can't call. Budgets still apply: the proxy borrows slices with the run's lease.
+- **MCP.** Its sandboxes reach its model proxy and nothing else, so the proxy also answers `/mcp`: a call with a run's MCP token (`ofr_…`) goes on to `/v1/runner/mcp` with that run's lease. `SANDBOX_NETWORK=per-run` attaches only this runner's container to each sandbox's network.
+- **Its record.** `runs.json` in `RUNNER_DATA_DIR` (default `~/.otterflo-runner`, folder `0700`, file `0600`): the runs it holds, with their leases. After a restart it ends each with `run.failed`, "The runner restarted while <agent> was working on this run. Start the run again.", and removes the sandboxes it left behind; one it can't end yet stays on record and is tried again every 30 seconds. Picking a run back up in its sandbox isn't possible: an ACP agent's connection is the stdio of a process in the sandbox, which ends with the runner that held it.
+- **A revoked token.** The API answers `401`: the runner stops its runs (the API ended them already) and exits, saying the token was revoked or isn't valid.
+- **Data sources.** A source served by this runner has no connection at the API. Its settings live in the sources file (`RUNNER_SOURCES_FILE`, default `<data dir>/sources.json`), by source id, read for every request:
+
+  ```json
+  { "sources": { "<source id>": { "host": "db.internal", "port": 5432, "database": "app", "user": "otterflo_reader", "passwordEnv": "APP_DB_PASSWORD", "sslMode": "require" } } }
+  ```
+
+  `password` may stand in for `passwordEnv`. The API's requests come through the work poll without a connection; the runner fills it in from the file (the file always wins), runs the same read-only and masking checks as server runners, and posts the reply. A source it has no settings for is answered `unreachable`, naming the file.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `OTTERFLO_API_URL` | yes | The API's public address |
+| `OTTERFLO_RUNNER_TOKEN` | yes | Its runner token, `ofrn_…` |
+| `RUNNER_DATA_DIR` | no (`~/.otterflo-runner`) | Where `runs.json` and, by default, `sources.json` are |
+| `RUNNER_SOURCES_FILE` | no | Its data sources' settings |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MISTRAL_API_KEY`, `GOOGLE_API_KEY` | no | Its model keys |
+| `OPENAI_COMPATIBLE_URL`, `OPENAI_COMPATIBLE_API_KEY` | no | A local model server, such as Ollama at `http://localhost:11434/v1` |
+| `MODEL_PROXY_URL` and the sandbox variables below | as for server mode | `SANDBOX_MCP_GATEWAY` and `SANDBOX_MCP_URL` aren't used: MCP goes through the proxy |
 
 ## Environment
 
@@ -116,3 +153,4 @@ make up
 - `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions.
 - `sources/`: data sources. `postgres.rs` the connector, `checker.rs` the read-only and masking check, `mask.rs` the masks, `errors.rs` value-free errors, `protocol.rs` the sealed requests over Redis.
 - `api.rs`, `protocol.rs`, `events.rs`, `text.rs`, `rules.rs`, `titles.rs`, `config.rs`: the API client, the wire formats, event text and the run's tool rules.
+- `remote/`: remote mode. `mod.rs` the work poll, claims, heartbeats and restarts; `client.rs` the channel and each run's lease; `store.rs` the record file; `relay.rs` the MCP relay; `sources.rs` the sources file.

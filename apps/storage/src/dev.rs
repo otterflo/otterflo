@@ -132,6 +132,8 @@ pub struct TokenSpec {
     pub user_id: String,
     pub name: String,
     pub agent: Option<Agent>,
+    /// The agent run the token is for (the `run` claim); kept only with `agent`.
+    pub run_id: Option<Uuid>,
     /// Share root id (or `"*"`) → actions.
     pub roots: BTreeMap<String, Vec<String>>,
     pub ttl_secs: u64,
@@ -148,6 +150,7 @@ impl TokenSpec {
             user_id: "u_dev".into(),
             name: "Dev User".into(),
             agent: None,
+            run_id: None,
             roots: [("*".to_string(), all_actions())].into(),
             ttl_secs: 600,
             issued_at: None,
@@ -172,6 +175,9 @@ impl TokenSpec {
         if let Some(agent) = &self.agent {
             claims["act"] =
                 serde_json::json!({ "type": "agent", "id": agent.id, "name": agent.name });
+        }
+        if let Some(run_id) = self.run_id {
+            claims["run"] = serde_json::json!(run_id);
         }
         claims
     }
@@ -203,6 +209,7 @@ DEVELOPMENT ONLY (debug builds):
         --root <root id or *>[=actions] repeatable; actions are list,read,write (default all).
                                         Without --root the token gets every root (*)
         --agent <id>[=<name>]           act as an agent for the user
+        --run <run id>                  the agent run the token is for (needs --agent)
         --ttl <seconds>                 default 600
 ";
 
@@ -271,6 +278,9 @@ fn parse_token_args(args: &[String]) -> anyhow::Result<TokenSpec> {
             "--sub" => spec.user_id = value()?,
             "--name" => spec.name = value()?,
             "--ttl" => spec.ttl_secs = value()?.parse().context("--ttl must be seconds")?,
+            "--run" => {
+                spec.run_id = Some(value()?.parse::<Uuid>().context("--run must be a uuid")?)
+            }
             "--agent" => {
                 let value = value()?;
                 let (id, name) = value
@@ -383,6 +393,8 @@ mod tests {
             &format!("{root}=list,read"),
             "--agent",
             "codex=Codex",
+            "--run",
+            &root.to_string(),
             "--ttl",
             "60",
         ]
@@ -393,8 +405,18 @@ mod tests {
         assert_eq!(spec.workspace_id, ws);
         assert_eq!(spec.roots[&root.to_string()], ["list", "read"]);
         assert_eq!(spec.agent.unwrap().name, "Codex");
+        assert_eq!(spec.run_id, Some(root));
         assert_eq!(spec.ttl_secs, 60);
         assert!(parse_token_args(&["--sub".to_string()]).is_err());
+        assert!(
+            parse_token_args(&[
+                "--ws".to_string(),
+                ws.to_string(),
+                "--run".to_string(),
+                "run-1".to_string()
+            ])
+            .is_err()
+        );
         assert!(parse_token_args(&[]).is_err());
     }
 }

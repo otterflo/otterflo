@@ -12,7 +12,7 @@ use crate::AppState;
 use crate::auth::Service;
 use crate::db;
 use crate::error::{ApiError, ApiResult};
-use crate::model::{Author, Node};
+use crate::model::{Agent, Author, Node};
 use crate::ops::{self, Caller, Roots};
 
 #[derive(Deserialize)]
@@ -61,12 +61,35 @@ pub async fn roots(
     Ok(Json(json!({ "roots": roots })))
 }
 
+/// Who the product API says changed a share root: a person, and an agent if any. Never a run:
+/// a change's run comes from an access token's `run` claim only, so a `runId` sent here is
+/// ignored.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct By {
+    user_id: String,
+    name: String,
+    #[serde(default)]
+    agent: Option<Agent>,
+}
+
+impl From<By> for Author {
+    fn from(by: By) -> Self {
+        Self {
+            user_id: by.user_id,
+            name: by.name,
+            agent: by.agent,
+            run_id: None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateRoot {
     root_id: Option<Uuid>,
     name: String,
-    by: Option<Author>,
+    by: Option<By>,
 }
 
 /// Creates a share root (a team folder): `201`, or `200` with the existing root when `rootId`
@@ -77,7 +100,7 @@ pub async fn create_root(
     ApiPath(workspace_id): ApiPath<Uuid>,
     ApiJson(body): ApiJson<CreateRoot>,
 ) -> ApiResult<(StatusCode, Json<Node>)> {
-    let by = body.by.unwrap_or_else(Author::system);
+    let by = body.by.map(Author::from).unwrap_or_else(Author::system);
     let (written, created) =
         ops::create_root(&state, workspace_id, body.root_id, &body.name, &by).await?;
     let status = if created {
@@ -92,7 +115,7 @@ pub async fn create_root(
 pub struct RenameRoot {
     name: String,
     /// Not in the contract yet: who renamed it. Defaults to the system author.
-    by: Option<Author>,
+    by: Option<By>,
 }
 
 pub async fn rename_root(
@@ -101,7 +124,7 @@ pub async fn rename_root(
     ApiPath((workspace_id, root_id)): ApiPath<(Uuid, Uuid)>,
     ApiJson(body): ApiJson<RenameRoot>,
 ) -> ApiResult<Json<Node>> {
-    let by = body.by.unwrap_or_else(Author::system);
+    let by = body.by.map(Author::from).unwrap_or_else(Author::system);
     let caller = Caller::service(workspace_id, &by);
     let written = ops::rename(
         &state,

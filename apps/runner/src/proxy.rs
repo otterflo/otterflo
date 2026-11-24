@@ -201,6 +201,19 @@ struct Inner {
     base: String,
     allow_private: bool,
     client: reqwest::Client,
+    relay: Option<Arc<dyn McpRelay>>,
+}
+
+/// The path a remote runner's sandboxes reach the Otterflo MCP server on, through this proxy.
+pub const MCP_RELAY_PATH: &str = "/mcp";
+
+/// A remote runner's MCP relay (contracts/remote-runners.md, "The MCP relay"): sandboxes on a
+/// remote runner reach this proxy and nothing else, so it also answers `/mcp` and relays the
+/// call to the API with the run's lease. Server runners have none: their sandboxes reach the
+/// MCP gateway.
+#[async_trait]
+pub trait McpRelay: Send + Sync {
+    async fn relay(&self, request: Request) -> Response;
 }
 
 pub struct ModelProxy {
@@ -217,6 +230,8 @@ pub struct ProxyOptions {
     pub public_url: Option<String>,
     /// ALLOW_PRIVATE_MODEL_ENDPOINTS: when false, calls to private addresses are refused when connecting.
     pub allow_private: bool,
+    /// A remote runner's MCP relay, answered on [`MCP_RELAY_PATH`]. None on server runners.
+    pub relay: Option<Arc<dyn McpRelay>>,
 }
 
 /// A token and where to send calls with it.
@@ -248,6 +263,7 @@ impl ModelProxy {
             base,
             allow_private: options.allow_private,
             client: client.build()?,
+            relay: options.relay,
         });
         let shutdown = CancellationToken::new();
         let app = axum::Router::new()
@@ -894,6 +910,11 @@ async fn borrow(entry: &Arc<Entry>, short_cents: f64, from_cents: f64) {
 
 async fn handle(State(inner): State<Arc<Inner>>, request: Request) -> Response {
     let (method, path) = (request.method().clone(), request.uri().path().to_string());
+    if let Some(relay) = &inner.relay
+        && path == MCP_RELAY_PATH
+    {
+        return relay.relay(request).await;
+    }
     match forward(&inner, request).await {
         Ok(response) => response,
         Err(error) => {
@@ -1445,6 +1466,7 @@ mod tests {
             port: 0,
             public_url: Some("http://models.otterflo.internal:4310".into()),
             allow_private: true,
+            relay: None,
         })
         .await
         .unwrap();
@@ -2090,6 +2112,7 @@ mod tests {
             port: 0,
             public_url: None,
             allow_private: false,
+            relay: None,
         })
         .await
         .unwrap();

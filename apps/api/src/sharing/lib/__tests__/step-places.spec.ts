@@ -3,7 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
-import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, stepPlaces, teamFolderOf } from '../step-places.js';
+import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 
 /** The built-in agent's tools, as the API's MCP server lists them, with their input schemas. */
 async function serverTools() {
@@ -44,30 +44,38 @@ describe('which arguments of the built-in tools say where they work', () => {
     expect(stepPlaces(otterflo('update_task'), { id: 'DEV-31', comment: 'Done' })).toMatchObject({ taskIds: ['DEV-31'] });
   });
 
-  it('fails closed: anything it cannot pin to a place is every folder', () => {
-    // Tools that work across folders.
+  it('counts a call that works across folders as every folder', () => {
+    // Searches, a listing of "/", and calls that name no place, which work from the top.
     expect(stepPlaces(otterflo('search_files'), { query: 'budget' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('search'), { query: 'budget', team: 'Finance' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('grep_files'), { pattern: 'budget' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('grep_files'), { pattern: 'budget', path: '/' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('list_files'), {})).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('list_files'), { path: '/' })).toBe(EVERYWHERE);
+    expect(stepPlaces(otterflo('list_files'), { path: '  ' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('list_tasks'), { project: 'Spring launch' })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('next_task'), {})).toBe(EVERYWHERE);
-    // Input that lacks the location its tool needs, or none at all (an older event, a coding agent).
     expect(stepPlaces(otterflo('read_file'), {})).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo('read_file'), { path: 3 })).toBe(EVERYWHERE);
     expect(stepPlaces(otterflo('get_task'), { title: 'x' })).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo('read_file'), undefined)).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo('read_file'), ['/General/a.md'])).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo('read_file'), { path: '/../Finance/q4.md' })).toBe(EVERYWHERE);
+    expect(EVERYWHERE).toEqual({ everywhere: true, unplaced: false });
+  });
+
+  it('fails closed: a call it cannot place is every folder, and unplaced', () => {
+    // Input it can't read, or none at all (an older event, a coding agent).
+    expect(stepPlaces(otterflo('read_file'), { path: 3 })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('read_file'), undefined)).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('read_file'), ['/General/a.md'])).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('read_file'), { path: '/../Finance/q4.md' })).toBe(UNPLACED);
     // An approval card's input that was cut.
-    expect(stepPlaces(otterflo('write_file'), { path: '/General/a.md', inputTruncated: true })).toBe(EVERYWHERE);
+    expect(stepPlaces(otterflo('write_file'), { path: '/General/a.md', inputTruncated: true })).toBe(UNPLACED);
     // Tools it doesn't know, and other servers' tools (a coding agent's shell, a connection).
-    expect(stepPlaces(otterflo('move_file'), { from: '/General/a.md', to: '/Finance/a.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo('constructor'), { path: '/General/a.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces({ name: 'read_file', server: 'github' }, { path: '/General/a.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces({ name: 'read', server: 'agent' }, { path: '/General/a.md' })).toBe(EVERYWHERE);
+    expect(stepPlaces(otterflo('move_file'), { from: '/General/a.md', to: '/Finance/a.md' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('constructor'), { path: '/General/a.md' })).toBe(UNPLACED);
+    expect(stepPlaces({ name: 'read_file', server: 'github' }, { path: '/General/a.md' })).toBe(UNPLACED);
+    expect(stepPlaces({ name: 'read', server: 'agent' }, { path: '/General/a.md' })).toBe(UNPLACED);
+    // A post whose attachments it can't read.
+    expect(stepPlaces(otterflo('post_message'), { text: 'Done', attachments: [3] })).toBe(UNPLACED);
+    expect(UNPLACED).toEqual({ everywhere: true, unplaced: true });
   });
 
   it('finds the team folder a path starts with, and none for a path with . or ..', () => {
@@ -101,33 +109,33 @@ describe("where a coding agent's own tools work", () => {
     expect(stepPlaces(sandbox('Glob'), { pattern: '*.md', path: '/General/notes' })).toEqual(places('/General/notes'));
   });
 
-  it('counts a file tool as every folder when a path is missing, or any path is not in a team folder', () => {
+  it('counts a file tool as every folder, unplaced, when a path is missing, or any path is not in a team folder', () => {
     // No path: a search from the working folder, or a patch that lists no locations.
-    expect(stepPlaces(sandbox('glob'), { pattern: '**/*.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('patch'), { patchText: '*** Update File: emails/a.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('read'), {})).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('read'), undefined)).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('read'), { file_path: '/General/a.md', inputTruncated: true })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('glob'), { pattern: '**/*.md' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('patch'), { patchText: '*** Update File: emails/a.md' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('read'), {})).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('read'), undefined)).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('read'), { file_path: '/General/a.md', inputTruncated: true })).toBe(UNPLACED);
     // A path that isn't a workspace path: relative, at "/", with "..", or left in the sandbox.
-    expect(stepPlaces(sandbox('read'), { file_path: 'emails/a.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('read'), { file_path: '/' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('read'), { file_path: '/General/../Finance/q4.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('edit'), { file_path: '' })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('read'), { file_path: 'emails/a.md' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('read'), { file_path: '/' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('read'), { file_path: '/General/../Finance/q4.md' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('edit'), { file_path: '' })).toBe(UNPLACED);
     // One unreadable path makes the whole step every folder, never a narrower one.
-    expect(stepPlaces(sandbox('read'), { file_path: '/General/a.md', locations: ['../x.md'] })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('edit'), { file_path: '/General/a.md', destination: 'b.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('edit'), { path: '/General/a.md', paths: { first: '/General/b.md' } })).toBe(EVERYWHERE);
+    expect(stepPlaces(sandbox('read'), { file_path: '/General/a.md', locations: ['../x.md'] })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('edit'), { file_path: '/General/a.md', destination: 'b.md' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('edit'), { path: '/General/a.md', paths: { first: '/General/b.md' } })).toBe(UNPLACED);
     // A second place counts too.
     expect(stepPlaces(sandbox('edit'), { path: '/General/a.md', destination: '/Finance/a.md' })).toEqual(places('/General/a.md', '/Finance/a.md'));
   });
 
-  it('counts the shell, the web, skills and unknown tools as every folder, whatever paths they name', () => {
-    expect(stepPlaces(sandbox('shell'), { command: 'cat /General/plan.md', cwd: '/General', locations: ['/General/plan.md'] })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('bash'), { command: 'ls', path: '/General' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('webfetch'), { url: 'https://example.com/General/a.md' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('websearch'), { query: 'q4' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('skill'), { name: 'pdf', path: '/General/a.pdf' })).toBe(EVERYWHERE);
-    expect(stepPlaces(sandbox('todowrite'), { path: '/General/a.md' })).toBe(EVERYWHERE);
+  it('counts the shell, the web, skills and unknown tools as every folder, unplaced, whatever paths they name', () => {
+    expect(stepPlaces(sandbox('shell'), { command: 'cat /General/plan.md', cwd: '/General', locations: ['/General/plan.md'] })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('bash'), { command: 'ls', path: '/General' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('webfetch'), { url: 'https://example.com/General/a.md' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('websearch'), { query: 'q4' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('skill'), { name: 'pdf', path: '/General/a.pdf' })).toBe(UNPLACED);
+    expect(stepPlaces(sandbox('todowrite'), { path: '/General/a.md' })).toBe(UNPLACED);
   });
 
   it("judges a coding agent's calls to Otterflo's tools by the Otterflo table", () => {

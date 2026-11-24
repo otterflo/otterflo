@@ -137,6 +137,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         userId: owner.userId,
         name: 'Priya Shah',
         agent: null,
+        runId: null,
       });
 
       expect((await owner.agent.get(`/v1/workspaces/${workspaceId}/projects`).expect(200)).body).toEqual([res.body]);

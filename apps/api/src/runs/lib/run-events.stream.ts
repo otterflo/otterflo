@@ -81,7 +81,8 @@ export async function streamRunEvents(options: RunEventStreamOptions): Promise<v
       while (queue.length && !closed) {
         const event = queue.shift()!;
         if (event.seq <= lastSeq) continue;
-        if (event.seq > lastSeq + 1) await catchUp();
+        // A gap, or an event that came without part of it (`reload`): the table has it whole.
+        if (event.seq > lastSeq + 1 || event.reload) await catchUp();
         await send(event);
       }
     } catch {

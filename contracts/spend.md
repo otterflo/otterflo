@@ -100,7 +100,7 @@ SpendRequest:
   "budgets": [{ "id", "scope", "name", "teamId", "userId" }],
   "month": "2026-11",
   "askedBy": { "userId", "name" },
-  "run": { "kind": "task" | "chat", "taskId", "chatId", "title", "folder", "agent": { "id", "name" }, "model": { "provider", "id" }, "maxCostCents", "maxMinutes", "stoppedRunId" },
+  "run": { "kind": "task" | "chat", "taskId", "chatId", "title", "folder", "agent": { "id", "name" }, "model": { "provider", "id" }, "maxCostCents", "maxMinutes", "stoppedRunId", "content" },
   "allowCents", "spenders": [{ "userId", "name", "spentCents" }],
   "createdAt", "expiresAt", "decidedBy": { "userId", "name" } | null, "decidedAt",
   "raisedCents", "startedRunId", "startError", "doneAt"
@@ -110,6 +110,7 @@ SpendRequest:
 - `budget` is the budget the refusal named, as it stands this month (raises included in `limitCents`); `month` is when it refused the run. `budgets` lists every monthly budget that was spent and charged the run when its person asked, `budget` first: the ones Allow this run lets it go past (a deleted one leaves the list).
 - `role`: `asker` when the caller asked, `approver` when they may answer (an owner or admin, not the asker).
 - `run` is what starts once allowed. `title` is the task's title, or the chat's for its asker; for someone else's chat run, an approver gets `chatId` and `title` null, as owners and admins can't read others' chats ("Who can see runs", `contracts/agent-runs.md`). `stoppedRunId` is the run a budget stopped, when this carries it on.
+- `content` is the message a chat request sends once allowed, which its run answers: what the person wrote (`Carry on where you stopped.` for a run a budget stopped). The asker's only: null for approvers, and for task runs. A refused message isn't in the chat until it is sent, so the web app takes it out of the composer once asked and shows it waiting above the composer: the person never sends it twice, and gets it back to edit when it isn't sent (denied, expired, or raised with `startError`). Asking again in the same chat while a request waits answers that request, with its own `content`: a new message isn't added to it.
 - `allowCents` is what Allow this run lets the run go over by: its person's single-run cap now, or what was allowed once it was. `spenders`, for approvers only, are who spent the budget this month, most first, up to 3.
 - `raisedCents` is what Raise the budget added; `startedRunId` the run it started; `startError` why the run didn't start after a raise.
 - **Expiry.** A request waits 7 days (`expiresAt`), then reads `expired`: it leaves the approvers' Inbox, and its asker sees the outcome.

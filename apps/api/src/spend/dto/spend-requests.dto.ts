@@ -210,6 +210,15 @@ class RequestRunDto {
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'The run a budget stopped, when this carries it on.' })
   stoppedRunId: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'Now draft the speaker notes.',
+    description:
+      "The message a chat request sends once it is allowed, which the new run answers (`Carry on where you stopped.` for a stopped run): its asker's own words, for the asker only. Null for task runs and for approvers.",
+  })
+  content: string | null;
 }
 
 class RefusedByDto {

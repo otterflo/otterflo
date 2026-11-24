@@ -13,7 +13,11 @@ interface Author {
   userId: string;
   name: string;
   agent: { id: string; name: string } | null;
+  /** From the access token's `run` claim only (contracts/access-token.md). */
+  runId: string | null;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Version {
   nodeId: string;
@@ -209,12 +213,18 @@ export class MockStorage {
       throw new HttpError(401, 'unauthorized', `Invalid access token: ${(error as Error).message}`);
     }
     const act = claims.act as { type?: string; id?: string; name?: string } | undefined;
+    // Like the storage service: a `run` that isn't a UUID refuses the token; without an agent it is ignored.
+    if (claims.run !== undefined && !(typeof claims.run === 'string' && UUID.test(claims.run))) {
+      throw new HttpError(401, 'unauthorized', 'Invalid access token: unexpected claims');
+    }
+    const agent = act?.type === 'agent' && act.id && act.name ? { id: act.id, name: act.name } : null;
     const access: Access = {
       workspaceId: String(claims.ws),
       author: {
         userId: String(claims.sub),
         name: String(claims.name),
-        agent: act?.type === 'agent' && act.id && act.name ? { id: act.id, name: act.name } : null,
+        agent,
+        runId: agent && typeof claims.run === 'string' ? claims.run : null,
       },
       roots: (claims.roots ?? {}) as Record<string, Action[]>,
     };
@@ -266,8 +276,17 @@ export class MockStorage {
     if (this.roots(workspaceId).some((r) => r.name.toLowerCase() === name.toLowerCase())) {
       throw new HttpError(409, 'name_taken', 'A root with that name exists');
     }
-    const by = (body.by as Author | undefined) ?? { userId: 'system', name: 'Otterflo', agent: null };
-    const root = this.add({ id: rootId, workspaceId, parentId: null, rootId, kind: 'folder', name, by: { ...by, agent: by.agent ?? null } });
+    const by = (body.by as Partial<Author> | undefined) ?? { userId: 'system', name: 'Otterflo', agent: null };
+    // Who the API says acted, but never a run: that comes from a token's `run` claim only.
+    const root = this.add({
+      id: rootId,
+      workspaceId,
+      parentId: null,
+      rootId,
+      kind: 'folder',
+      name,
+      by: { userId: String(by.userId), name: String(by.name), agent: by.agent ?? null, runId: null },
+    });
     await this.emit(root, 'create', root.updatedBy);
     return [201, this.view(root)];
   }

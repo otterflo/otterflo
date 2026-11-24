@@ -313,6 +313,7 @@ export class AutomationFiringService implements OnModuleInit {
           instruction: content,
           agent: automation.agent.id,
           model: automation.agent.model,
+          where: automation.agent.where ?? null,
           budget: options.budget,
           mode: options.mode,
           chatId: chatId!,
@@ -352,6 +353,7 @@ export class AutomationFiringService implements OnModuleInit {
       instruction: automation.instruction,
       agent: automation.agent.id,
       model: automation.agent.model,
+      where: automation.agent.where ?? null,
       budget: options.budget,
       mode: options.mode,
       chargeTeamId: folder.teamId,
@@ -366,7 +368,7 @@ export class AutomationFiringService implements OnModuleInit {
     const run = await this.taskRuns.start(
       owner,
       task.id!,
-      { agent: automation.agent.id, model: automation.agent.model, budget: options.budget, mode: options.mode },
+      { agent: automation.agent.id, model: automation.agent.model, budget: options.budget, mode: options.mode, ...(automation.agent.where ? { where: automation.agent.where } : {}) },
       automation.workspaceId,
       {
         automation: options.origin,

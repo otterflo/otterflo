@@ -6,7 +6,7 @@ import { ToolError } from '../../../mcp/lib/paths.js';
 import type { ToolGate } from '../../../mcp/lib/tool-gate.js';
 import { POST_CAP_MESSAGE } from '../../../runs/lib/posts.js';
 import { readerFor, RunEventsView } from '../../../sharing/lib/hidden-parts.js';
-import { EVERYWHERE, POST_TOOL_LOCATIONS, stepPlaces } from '../../../sharing/lib/step-places.js';
+import { POST_TOOL_LOCATIONS, stepPlaces, UNPLACED } from '../../../sharing/lib/step-places.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { defaultRule, ruleForTool, TOOL_CATALOG, toolsByGroup } from '../../../tool-rules/lib/tool-catalog.js';
 import type { PostToolset } from '../post-tools.js';
@@ -92,14 +92,14 @@ describe('post_message on the MCP server', () => {
       teams: [],
       taskIds: [],
     });
-    // Fails closed: anything it can't pin to a team folder.
-    expect(stepPlaces(otterflo, undefined)).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo, { text: 'x', inputTruncated: true })).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo, { text: 'x', attachments: ['/'] })).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo, { text: 'x', attachments: ['/General/../Finance/q4.md'] })).toBe(EVERYWHERE);
-    expect(stepPlaces(otterflo, { text: 'x', attachments: [3] })).toBe(EVERYWHERE);
+    // Fails closed: anything it can't pin to a team folder is every folder, unplaced.
+    expect(stepPlaces(otterflo, undefined)).toBe(UNPLACED);
+    expect(stepPlaces(otterflo, { text: 'x', inputTruncated: true })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo, { text: 'x', attachments: ['/'] })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo, { text: 'x', attachments: ['/General/../Finance/q4.md'] })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo, { text: 'x', attachments: [3] })).toBe(UNPLACED);
     // Another server's post_message is not ours.
-    expect(stepPlaces({ name: 'post_message', server: 'slack' }, { text: 'x' })).toBe(EVERYWHERE);
+    expect(stepPlaces({ name: 'post_message', server: 'slack' }, { text: 'x' })).toBe(UNPLACED);
   });
 });
 

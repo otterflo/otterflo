@@ -196,6 +196,37 @@ The values above are for local development only. Production secrets never go in 
 - **Add it to a workspace:** `OTTERFLO_API_KEY=ofk_… node .docker/demo-db/add-demo-source.mjs`, with an owner's or admin's API key. It makes the team folders Customer data, Customer success and Finance when the workspace has none by those names, adds the source in Customer data with its audiences and rules, and tests it. Put people in those teams to see one query visible, masked or refused. `OTTERFLO_API_URL` defaults to `http://api.otterflo.localhost:4300`.
 - **Tests.** The runner's connector tests read it, opt-in: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -T -e OTTERFLO_SOURCES_PG=1 storage cargo test -p otterflo-runner --test sources_postgres`. The API's `test/sources.e2e-spec.ts` reads it through a source worker it starts in the `runner` container (`otterflo-runner sources --until-stdin-closes`, on the suites' Redis database), and is skipped, saying why, without `demo-db` or the runner.
 
+## A remote runner
+
+The compose profile `remote-runner` runs the runner in remote mode (`contracts/remote-runners.md`), as a customer would on their own machine: it dials out to `http://api.otterflo.localhost:4300` through the host's nginx with a runner token, gets no `AGENTS_SERVICE_TOKEN` and no Redis, and is the only container on its sandboxes' networks. Its model calls go to `OPENAI_COMPATIBLE_URL`, which defaults to an address nothing listens on (`REMOTE_RUNNER_MODEL_URL` sets another), so its runs never cost money. Its data folder is the volume `remote-runner-data`.
+
+1. A runner token, with an owner's or admin's API key (`ofk_…`) for workspace `$WS`:
+
+   ```
+   curl -sS -X POST http://api.otterflo.localhost:4300/v1/workspaces/$WS/runners -H "authorization: Bearer $OTTERFLO_API_KEY" -H 'content-type: application/json' -d '{"name":"Dev box"}'
+   ```
+
+   The answer's `token` (`ofrn_…`) is shown this once.
+2. Start it with the token, and check that it is online:
+
+   ```
+   OTTERFLO_RUNNER_TOKEN=ofrn_… docker compose -p otterflo -f .docker/docker-compose.dev.yml --profile remote-runner up -d remote-runner
+   curl -sS http://api.otterflo.localhost:4300/v1/workspaces/$WS/runners -H "authorization: Bearer $OTTERFLO_API_KEY"
+   ```
+
+3. A task run on it: `POST /v1/tasks/<task id>/runs?workspaceId=$WS` with `{"agent":"otterflo","model":{"provider":"openai-compatible","id":"local-model"},"where":"runner:<runner id>"}`. It needs the built-in agent's image (`make sandbox-image-otterflo-agent`); against the default model address it ends with `run.failed`.
+4. demo-db through it: add a source with `"runnerId":"<runner id>"` and no `connection`, then give the runner its settings, which never reach the API:
+
+   ```
+   echo '{"sources":{"<source id>":{"host":"demo-db","port":5432,"database":"larkspur","user":"otterflo_reader","password":"local-only-demo-reader","sslMode":"disable"}}}' \
+     | docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -T remote-runner sh -c 'cat > /var/lib/otterflo-runner/sources.json'
+   ```
+
+   Test and query the source as usual; set its audiences and rules as "Demo database" says.
+5. Stop it when done: `docker compose -p otterflo -f .docker/docker-compose.dev.yml --profile remote-runner stop remote-runner`. Revoking the runner (`DELETE /v1/runners/<runner id>`) ends its runs and makes it exit.
+
+`apps/api/test/remote-runners.e2e-spec.ts` plays the runner over HTTP, and its last block starts `otterflo-runner remote` in the `runner` container against demo-db (skipped, saying why, without them).
+
 ## Webhooks
 
 Automations can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (`contracts/automations.md`, "Webhook"). It is the one public route that takes requests from outside any session, so each layer lets it through on purpose:

@@ -207,6 +207,8 @@ export class ChatsService {
             instruction: input.content,
             agent: agentId,
             model: input.agent?.model ?? null,
+            // A remote runner for this message's run only (contracts/remote-runners.md).
+            where: input.agent?.where ?? null,
             chatId: chat.id,
             messageId: saved.id,
           },

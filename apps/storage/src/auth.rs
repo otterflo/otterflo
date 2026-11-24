@@ -182,6 +182,10 @@ struct Claims {
     name: String,
     #[serde(default)]
     act: Option<Actor>,
+    /// The agent run the token was minted for. Only the product API sets it; a value that isn't
+    /// a UUID makes the token invalid.
+    #[serde(default)]
+    run: Option<Uuid>,
     #[serde(default)]
     roots: HashMap<String, Vec<String>>,
     exp: u64,
@@ -448,12 +452,16 @@ impl TokenVerifier {
                 id: act.id,
                 name: act.name,
             });
+        // A run's changes are its agent's: `run` without an agent in `act` is ignored. This claim
+        // is the only place a change's run comes from (`contracts/access-token.md`).
+        let run_id = claims.run.filter(|_| agent.is_some());
         Ok(Access {
             workspace_id: claims.ws,
             author: Author {
                 user_id: claims.sub,
                 name: claims.name,
                 agent,
+                run_id,
             },
             grants: Grants::from_claim(&claims.roots),
             expires_at: claims.exp,
@@ -686,6 +694,53 @@ mod tests {
         assert!(all.can(Uuid::new_v4(), Action::List));
         assert!(!all.can(Uuid::new_v4(), Action::Read));
         assert_eq!(all.roots_with(Action::List), RootFilter::All);
+    }
+
+    #[tokio::test]
+    async fn run_claim() {
+        use crate::dev::{DevSigner, TokenSpec};
+
+        let signer = DevSigner::generate().unwrap();
+        let verifier =
+            TokenVerifier::fixed(&signer.jwks_json(), "otterflo-api", "otterflo-storage").unwrap();
+        let mut spec = TokenSpec::new(Uuid::new_v4());
+        spec.agent = Some(Agent {
+            id: "opencode".into(),
+            name: "OpenCode".into(),
+        });
+        let run = Uuid::new_v4();
+
+        // A run's token: its changes carry the run.
+        spec.run_id = Some(run);
+        let access = verifier.verify(&signer.mint(&spec).unwrap()).await.unwrap();
+        assert_eq!(access.author.run_id, Some(run));
+        assert_eq!(access.author.agent.unwrap().id, "opencode");
+
+        // A token from before the claim, or an agent outside a run: still valid, no run.
+        spec.run_id = None;
+        let access = verifier.verify(&signer.mint(&spec).unwrap()).await.unwrap();
+        assert_eq!(access.author.run_id, None);
+        assert!(access.grants.can(Uuid::new_v4(), Action::Write));
+
+        // A run without an agent in `act` is ignored: a run's changes are its agent's.
+        let mut person = TokenSpec::new(spec.workspace_id);
+        person.run_id = Some(run);
+        let access = verifier
+            .verify(&signer.mint(&person).unwrap())
+            .await
+            .unwrap();
+        assert_eq!((access.author.agent, access.author.run_id), (None, None));
+
+        // A run that isn't a UUID: the token is refused, never recorded as some other run.
+        let mut claims = spec.claims();
+        claims["run"] = serde_json::json!("run-1");
+        assert_eq!(
+            verifier
+                .verify(&signer.sign(&claims).unwrap())
+                .await
+                .unwrap_err(),
+            TokenError::Invalid("unexpected claims".into())
+        );
     }
 
     #[test]

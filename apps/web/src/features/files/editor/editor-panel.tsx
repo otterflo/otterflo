@@ -36,6 +36,8 @@ import type { ConflictError, StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
+import { isTableTab } from "@/features/sources/table-tab";
+import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
 import { FileIcon, TeamFolderSquare } from "../file-icon";
 import { fileKind, isSheetKind, isTextKind, MAX_EDITABLE_BYTES, type FileKind } from "../file-kinds";
@@ -121,6 +123,10 @@ export function EditorPanel({
         }
       >
         {files.tabs.tabs.map((id) => {
+          // A database table opened from the tree (W39).
+          if (isTableTab(id)) {
+            return <TableFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
+          }
           const tab = getNode(state, id);
           if (!tab) return null;
           const signal = agents.nodes.has(id) ? (
@@ -148,7 +154,9 @@ export function EditorPanel({
 
       <ShortcutScope className="flex min-h-0 flex-1">
         <div className="relative flex min-w-0 flex-1 flex-col">
-          {node && session ? (
+          {activeId && isTableTab(activeId) ? (
+            <TableTabView key={activeId} id={activeId} />
+          ) : node && session ? (
             <FileEditor key={node.id} node={node} storage={session.storage} workspaceId={workspace.id} files={files} />
           ) : (
             <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">

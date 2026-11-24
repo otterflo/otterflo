@@ -50,6 +50,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
+import { isTableTab } from "@/features/sources/table-tab";
 import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
@@ -106,7 +107,8 @@ export function FilesSidePanel() {
 
   // Files that were deleted or moved out of reach leave their tabs and selection.
   useEffect(() => {
-    if (state.loaded) store.prune((id) => state.nodes.has(id));
+    // A database table's tab (W39) isn't a node: it stays, and says so itself if its table is gone.
+    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id));
   }, [state, store]);
 
   const busyFolders = useMemo(() => {

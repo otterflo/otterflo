@@ -1,5 +1,9 @@
+import { useState, type ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import {
+  ArrowDown01Icon,
+  ArrowUp01Icon,
   Cancel01Icon,
   Clock01Icon,
   HugeiconsIcon,
@@ -8,6 +12,8 @@ import {
   UnavailableIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { answerMeta, maskedFor, type StepAnswer } from "@/features/sources/step-answer";
+import { StepAnswerView } from "@/features/sources/step-answer-view";
 import { firstName } from "./format";
 import { PlaceChip } from "./hidden-line";
 import { hiddenStepsLead, stepRows } from "./hidden-text";
@@ -17,7 +23,8 @@ import type { RunState, StepView } from "./run-state";
  * Tool steps (W04 to W06, board 05 "Tool step states"): one quiet list per stretch of work, 28px
  * rows inside a 1px frame. A plain title, then what came of it at the right: a green check when
  * it worked, the orange spinner while it runs, a yellow clock while it waits for someone, a red
- * cross when it failed, a grey ⊘ when someone said no.
+ * cross when it failed, a grey ⊘ when someone said no. A database step (W40) opens on what it
+ * returned: the SQL and the rows, masked as the run's person got them.
  */
 
 function StepIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
@@ -91,7 +98,7 @@ export function ToolSteps({
               <StepIcon step={{ ...first, hidden: undefined }} waiting={Boolean(waiting)} />
               <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
                 <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                <span className="shrink-0 text-muted-foreground">{hiddenStepsLead(row.steps.length)}</span>
+                <span className="shrink-0 text-muted-foreground">{hiddenStepsLead(row.steps.length, row.place)}</span>
                 <PlaceChip place={row.place} className="min-w-0" />
               </span>
               {waiting ? <span className="shrink-0 truncate text-xs font-medium text-warning">{waiting}</span> : null}
@@ -120,10 +127,11 @@ export function ToolSteps({
           // The run's own line says who stopped it.
           meta = null;
         }
+        if (step.answer && step.status === "ok") meta = answerMeta(step.answer);
         if (!meta && accessNote && row.key === firstShown) meta = accessNote;
 
-        return (
-          <li key={step.stepId} className="flex h-7 shrink-0 items-center gap-2.5 px-2.5">
+        const content = (
+          <>
             <StepIcon step={step} waiting={waiting} />
             <span
               className={cn(
@@ -140,9 +148,40 @@ export function ToolSteps({
                 {meta}
               </span>
             ) : null}
+          </>
+        );
+        if (step.answer) {
+          return <AnswerStep key={step.stepId} answer={step.answer} row={content} forWho={maskedFor(run.run?.startedBy, viewerId)} />;
+        }
+        return (
+          <li key={step.stepId} className="flex h-7 shrink-0 items-center gap-2.5 px-2.5">
+            {content}
           </li>
         );
       })}
     </ol>
+  );
+}
+
+/** A step with a database answer: its row, a toggle, and the answer under it. A query starts open. */
+function AnswerStep({ answer, row, forWho }: { answer: StepAnswer; row: ReactNode; forWho: string }) {
+  const [open, setOpen] = useState(answer.tool === "query_source");
+  return (
+    <li className="flex flex-col">
+      <div className="flex h-7 shrink-0 items-center gap-2.5 pr-1 pl-2.5">
+        {row}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="-ml-1 size-5 shrink-0 text-muted-foreground"
+          aria-expanded={open}
+          aria-label={open ? "Hide what it returned" : "Show what it returned"}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <HugeiconsIcon icon={open ? ArrowUp01Icon : ArrowDown01Icon} strokeWidth={1.75} className="size-3.5" />
+        </Button>
+      </div>
+      {open ? <StepAnswerView answer={answer} forWho={forWho} className="pt-0.5 pr-2.5 pb-2 pl-9" /> : null}
+    </li>
   );
 }

@@ -316,3 +316,74 @@ export function seenByAudience(table: RulesTable, draft: RulesDraft, audiences: 
 export function maskedCount(table: RulesTable): number {
   return table.columns.filter((column) => Object.values(column.audiences).includes("masked")).length;
 }
+
+// A sample row (W38, side) ------------------------------------------------------------------
+
+/** An invented value for a column, by its mask, then its name and type: what the sample row starts from. */
+export function sampleValue(column: Pick<RulesColumn, "name" | "type" | "mask">): string {
+  const name = column.name.toLowerCase();
+  const type = column.type.toLowerCase();
+  if (column.mask === "email" || /e-?mail/.test(name)) return "lena@morrowco.com";
+  if (column.mask === "phone" || /phone|mobile|fax/.test(name)) return "+1 415 555 0142";
+  if (column.mask === "card" || /card|(^|_)pan($|_)/.test(name)) return "4242 4242 4242 4242";
+  if (/company|account|org|customer/.test(name)) return "Morrow & Co";
+  if (/first.?name|given/.test(name)) return "Lena";
+  if (/last.?name|surname|family/.test(name)) return "Morrow";
+  if (column.mask === "name" || /name|contact/.test(name)) return "Lena Morrow";
+  if (/iban/.test(name)) return "GB82 WEST 1234 5698 7654 32";
+  if (/ssn|tax|national|passport/.test(name)) return "123-45-6789";
+  if (/address|street/.test(name)) return "18 Harbor Way";
+  if (/city/.test(name)) return "Portland";
+  if (/zip|postal/.test(name)) return "97205";
+  if (/birth|dob/.test(name)) return "1988-04-12";
+  if (/(^|_)ip($|_)|ip_?address/.test(name)) return "203.0.113.24";
+  if (/token|secret|password|hash|salt|api.?key/.test(name)) return "sk_4f9a2c71e0";
+  if (/title|role|job/.test(name)) return "Founder";
+  if (/timestamp|time/.test(type)) return "2026-11-20 17:56";
+  if (type === "date") return "2026-11-20";
+  if (/bool/.test(type)) return "true";
+  if (/int|serial/.test(type) || name === "id" || name.endsWith("_id")) return "3104";
+  if (/numeric|decimal|float|double|real|money/.test(type)) return "27.50";
+  return "Sample";
+}
+
+/** One value of the sample row as an audience gets it: as it is, or masked. */
+export interface SamplePart {
+  column: string;
+  text: string;
+  masked: boolean;
+}
+
+/** The most columns the sample row shows. */
+const SAMPLE_COLUMNS = 3;
+
+/**
+ * One invented row as each audience gets it, from the masks and the levels as they stand with
+ * unsaved changes (W38): the columns the named audiences see differently (else the first ones
+ * anyone sees), each visible, masked with its mask, or left out. No query: the values are made up.
+ */
+export function sampleRows(
+  table: RulesTable,
+  draft: RulesDraft,
+  audiences: readonly Audience[],
+): Array<{ audienceId: string | null; parts: SamplePart[] }> {
+  const rows = seenByAudience(table, draft, audiences);
+  const columns = table.columns.map((column) => withDraft(column, draft[columnKey({ schema: table.schema, table: table.name, column: column.name })]));
+  const indexes = columns.map((_, index) => index);
+  const seen = indexes.filter((index) => rows.some((row) => row.levels[index] !== "hidden"));
+  // Picked by how the named audiences differ, when there are two or more; Everyone else sees least anyway.
+  const named = rows.filter((row) => row.audienceId !== null);
+  const compared = named.length >= 2 ? named : rows;
+  const differ = seen.filter((index) => compared.some((row) => row.levels[index] !== compared[0]!.levels[index]));
+  const shown = (differ.length ? differ : seen).slice(0, SAMPLE_COLUMNS);
+  return rows.map((row) => ({
+    audienceId: row.audienceId,
+    parts: shown.flatMap((index) => {
+      const column = columns[index]!;
+      const level = row.levels[index];
+      if (level === "hidden") return [];
+      const value = sampleValue(column);
+      return [{ column: column.name, text: level === "masked" ? applyMask(column.mask, value) : value, masked: level === "masked" }];
+    }),
+  }));
+}

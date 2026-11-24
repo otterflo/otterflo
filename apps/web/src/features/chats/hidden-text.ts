@@ -44,8 +44,12 @@ export function hiddenReason(places: readonly HiddenPlace[]): { lead: string; ta
   return { lead: "It used a folder you can't open", tail: "" };
 }
 
-/** "A step in", "2 steps in". */
-export function hiddenStepsLead(count: number): string {
+/**
+ * "A step in", "2 steps in", before the place's chip. Steps Otterflo couldn't place have no place
+ * to name (they count as every folder only to fail closed): "A step Otterflo couldn't place".
+ */
+export function hiddenStepsLead(count: number, place?: Pick<HiddenPlace, "kind">): string {
+  if (place?.kind === "unplaced") return count === 1 ? "A step Otterflo couldn't place" : `${count} steps Otterflo couldn't place`;
   return count === 1 ? "A step in" : `${count} steps in`;
 }
 
@@ -56,8 +60,9 @@ export type StepRow =
 
 /**
  * A list of steps as rows: visible steps one by one, and runs of hidden steps that used the same
- * place and are in the same state folded into "2 steps in Customer data". A hidden step that
- * waits for an approval (`waitingFor` says which) stays a row of its own.
+ * place and are in the same state folded into "2 steps in Customer data" (or "2 steps Otterflo
+ * couldn't place"). A hidden step that waits for an approval (`waitingFor` says which) stays a row
+ * of its own.
  */
 export function stepRows(steps: readonly StepView[], waitingFor: (step: StepView) => boolean = () => false): StepRow[] {
   const rows: StepRow[] = [];

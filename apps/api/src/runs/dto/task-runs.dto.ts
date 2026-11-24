@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { AGENT_ID_PATTERN } from '../lib/agents-catalog.js';
-import { BUDGET_LIMITS, RUN_MODES, SANDBOX_KINDS, type RunMode, type SandboxKind } from '../lib/run-types.js';
+import { BUDGET_LIMITS, RUN_MODES, RUN_WHERE_PATTERN, SANDBOX_KINDS, type RunMode, type RunWhere } from '../lib/run-types.js';
 
 export class RunBudgetInputDto {
   @ApiPropertyOptional({ example: 200, minimum: 1, maximum: BUDGET_LIMITS.maxCostCents, description: 'Spend limit in US cents.' })
@@ -43,14 +43,15 @@ export class StartTaskRunDto {
   model?: ModelRefDto;
 
   @ApiPropertyOptional({
-    enum: SANDBOX_KINDS,
+    type: String,
+    example: 'runner:3f8e1c2a-0000-4000-8000-000000000001',
     description:
-      "Where a coding agent runs: Docker (self-host), the customer's runner, the person's desktop app or a hosted sandbox. " +
-      'Default docker. The built-in agent takes none: it always runs on the server\'s own runner.',
+      `Where the agent runs: ${SANDBOX_KINDS.join(', ')}, or a remote runner as \`runner:<runnerId>\` (contracts/remote-runners.md). ` +
+      "Default docker. The built-in agent takes only a named runner: otherwise it runs on the server's own runner.",
   })
   @IsOptional()
-  @IsIn(SANDBOX_KINDS)
-  where?: SandboxKind;
+  @Matches(RUN_WHERE_PATTERN, { message: 'where must be docker, runner, desktop, hosted or runner:<runnerId>' })
+  where?: RunWhere;
 
   @ApiPropertyOptional({ type: RunBudgetInputDto, description: "Merged over the workspace's default budget." })
   @IsOptional()

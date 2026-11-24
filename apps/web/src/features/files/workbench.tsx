@@ -5,12 +5,13 @@ import { ChatStopKey } from "@/features/chats/chat-stop-key";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useStoredState } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
+import { isTableTab } from "@/features/sources/table-tab";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import type { ChatPanelFile } from "@/shell/slots";
 import { useShellSlot } from "@/shell/slots";
 import { SplitView } from "@/shell/split-view";
 import { EditorPanel } from "./editor/editor-panel";
-import { useFilesState } from "./files-store";
+import { filesStore, useFilesState } from "./files-store";
 import { FirstRun } from "./first-run";
 import { useFileActions } from "./use-file-actions";
 import { useTeamsByRoot } from "./use-teams";
@@ -61,10 +62,13 @@ export function FilesWorkbench() {
     if (!linkHandled.current) {
       linkHandled.current = true;
       if (search.file && state.nodes.get(search.file)?.kind === "file") actions.open(search.file);
+      else if (isTableTab(search.file)) filesStore(workspace.id).openFile(search.file!);
       return;
     }
     if (search.file && search.file !== files.tabs.active && state.nodes.get(search.file)?.kind === "file") {
       actions.open(search.file);
+    } else if (search.file && search.file !== files.tabs.active && isTableTab(search.file)) {
+      filesStore(workspace.id).openFile(search.file);
     }
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, search.file]);

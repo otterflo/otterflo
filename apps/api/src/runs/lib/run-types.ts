@@ -18,6 +18,28 @@ export const SANDBOX_KINDS = ['docker', 'runner', 'desktop', 'hosted'] as const;
 export type SandboxKind = (typeof SANDBOX_KINDS)[number];
 
 /**
+ * Where a run goes: a sandbox kind as before, or a named remote runner, `runner:<runnerId>`
+ * (contracts/remote-runners.md, "Where a run goes").
+ */
+export type RunWhere = SandboxKind | `runner:${string}`;
+export const RUN_WHERE_PATTERN = /^(docker|runner|desktop|hosted|runner:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const NAMED_RUNNER = /^runner:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+/** A `where` that names a remote runner, and nothing else (chat messages and automations take only these). */
+export const REMOTE_RUNNER_WHERE = NAMED_RUNNER;
+
+/** The remote runner a `where` names, or null. */
+export function runnerIdOf(where: string | null | undefined): string | null {
+  const match = where ? NAMED_RUNNER.exec(where) : null;
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+/** A run's `where` again, from its sandbox: what a carried-on run starts with. */
+export function whereOf(sandbox: RunSandbox | null | undefined): RunWhere | null {
+  if (!sandbox) return null;
+  return sandbox.kind === 'runner' && sandbox.runnerId ? `runner:${sandbox.runnerId}` : sandbox.kind;
+}
+
+/**
  * How much a run may do without asking, on top of the workspace's tool rules: Ask before
  * changes (the default), Accept edits or Full access. The sandbox's approval presets
  * (apps/runner/src/rules.rs) use the same names with dashes.
@@ -57,6 +79,8 @@ export interface RunUsage {
 
 export interface RunSandbox {
   kind: SandboxKind;
+  /** With `kind: "runner"`: the remote runner the run was sent to (contracts/remote-runners.md). */
+  runnerId?: string;
 }
 
 /** One file a run changed, as counted once the run ended (`Run.fileChanges`). */

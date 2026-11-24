@@ -38,6 +38,11 @@ pub struct RunRecord {
     pub agent: String,
     pub harness: String,
     pub started_at: i64,
+    /// A remote runner's lease for the run (contracts/remote-runners.md), kept in its own
+    /// record file so it can end the run after a restart. Server runners never set it, so it
+    /// never reaches Redis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<String>,
 }
 
 #[async_trait]
@@ -374,6 +379,7 @@ mod tests {
             agent: "OpenCode".into(),
             harness: "opencode".into(),
             started_at,
+            lease: None,
         }
     }
 

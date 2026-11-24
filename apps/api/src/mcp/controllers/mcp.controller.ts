@@ -31,6 +31,8 @@ import { McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { type McpSession, McpSessionsService, SESSION_TTL_SECONDS } from '../services/mcp-sessions.service.js';
 import { RunCallCache } from '../services/run-call-cache.service.js';
 import { RunScopeService } from '../services/run-scope.service.js';
+import { bearerToken, RUN_LEASE_HEADER, RUN_LEASE_PREFIX } from '../../runners/lib/runner-tokens.js';
+import { RunnersService } from '../../runners/services/runners.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 
@@ -56,11 +58,22 @@ const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0', error
  */
 export const PUBLIC_MCP_PATH = 'mcp';
 export const INTERNAL_MCP_PATH = 'internal/mcp';
+/**
+ * The relay path for remote runners' sandboxes (contracts/remote-runners.md): public, but a run token
+ * works there only with its own run's lease, from the runner the run was sent to.
+ */
+export const RUNNER_MCP_PATH = 'v1/runner/mcp';
 
 /** Whether a request came in on the internal path, as the router matched it (any letter case). */
 function onInternalPath(req: Request): boolean {
   const path = String((req.route as { path?: unknown } | undefined)?.path ?? req.path ?? '');
   return path.replace(/^\/+/, '').toLowerCase().startsWith('internal/');
+}
+
+/** Whether a request came in on the remote runners' relay path, as the router matched it. */
+function onRunnerPath(req: Request): boolean {
+  const path = String((req.route as { path?: unknown } | undefined)?.path ?? req.path ?? '');
+  return path.replace(/^\/+/, '').toLowerCase().startsWith(RUNNER_MCP_PATH);
 }
 
 function isInitialize(body: unknown): body is { method: 'initialize'; params?: { clientInfo?: unknown } } {
@@ -93,7 +106,7 @@ function clientInfoOf(body: { params?: { clientInfo?: unknown } }): McpClientInf
  */
 @ApiExcludeController()
 @Public()
-@Controller([PUBLIC_MCP_PATH, INTERNAL_MCP_PATH])
+@Controller([PUBLIC_MCP_PATH, INTERNAL_MCP_PATH, RUNNER_MCP_PATH])
 export class McpController {
   constructor(
     private readonly apiKeys: ApiKeyAuthService,
@@ -111,12 +124,13 @@ export class McpController {
     private readonly sourceTools: SourceToolsService,
     private readonly automationTools: AutomationToolsService,
     private readonly posts: ChatPostsService,
+    private readonly runners: RunnersService,
   ) {}
 
   @Post()
   async post(@Req() req: Request, @Res() res: Response): Promise<void> {
     const actor = await this.authenticate(res, req);
-    refuseSandboxOnPublicPath(req, actor);
+    await this.checkPath(req, actor);
     const key = actor.apiKey!;
     const body: unknown = req.body;
     const ttl = sessionTtl(actor);
@@ -183,6 +197,23 @@ export class McpController {
     await transport.handleRequest(req, res, body);
   }
 
+  /**
+   * Run tokens work on the internal path (the sandbox gateway), and on the remote runners' relay
+   * path with their own run's lease (`Otterflo-Run-Lease`) only. API keys don't belong on the relay.
+   */
+  private async checkPath(req: Request, actor: Actor): Promise<void> {
+    if (!onRunnerPath(req)) {
+      refuseSandboxOnPublicPath(req, actor);
+      return;
+    }
+    if (!actor.run) throw forbidden('This path is for remote runners relaying their runs. Send API keys to /mcp.');
+    const lease = bearerToken(`Bearer ${req.header(RUN_LEASE_HEADER) ?? ''}`, RUN_LEASE_PREFIX);
+    const opened = lease ? await this.runners.authenticateLease(lease, actor.run.id).catch(() => null) : null;
+    if (!opened || opened.ended) {
+      throw forbidden("A run token works here only with its own run's lease, from the runner the run was sent to: Otterflo-Run-Lease: ofrl_….");
+    }
+  }
+
   /** post_message for a run with posts: its chat, or a comment on its task, with what the run reaches. */
   private postsFor(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: () => Promise<Run>): PostToolset {
     return {
@@ -219,7 +250,7 @@ export class McpController {
   @Delete()
   async remove(@Req() req: Request, @Res() res: Response): Promise<void> {
     const actor = await this.authenticate(res, req);
-    refuseSandboxOnPublicPath(req, actor);
+    await this.checkPath(req, actor);
     const sessionId = req.header(SESSION_HEADER);
     const session = sessionId ? await this.sessions.get(sessionId, actor.apiKey!.id, sessionTtl(actor)) : null;
     if (!session) {

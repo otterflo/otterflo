@@ -1,7 +1,27 @@
 //! The runner's configuration, from the environment. README.md lists the variables.
 
-use crate::coding::DevKeys;
+use crate::coding::{DevKeys, LocalKeys};
 use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// A remote runner's own settings (`otterflo-runner remote`, contracts/remote-runners.md). No
+/// Debug: it holds the runner token and the runner's model keys.
+#[derive(Clone)]
+pub struct RemoteSettings {
+    /// The API's public address: the runner reaches it over HTTPS, never `/internal`.
+    pub api_url: String,
+    /// The runner token, `ofrn_…`.
+    pub token: String,
+    /// Where it keeps `runs.json` (and `sources.json` by default).
+    pub data_dir: PathBuf,
+    /// The data sources' connection settings, by source id.
+    pub sources_file: PathBuf,
+    /// Its own model keys and local endpoint.
+    pub keys: LocalKeys,
+}
+
+/// The prefix of a runner token.
+pub const RUNNER_TOKEN_PREFIX: &str = "ofrn_";
 
 /// No Debug: it holds the service token and the development keys.
 #[derive(Clone)]
@@ -40,6 +60,9 @@ pub struct Config {
     pub proxy_url: String,
     /// Where the proxy sends Anthropic calls. Tests point it at a scripted model.
     pub anthropic_url: String,
+    /// Set in remote mode: the runner dials out to the API with its runner token. Then
+    /// `service_token` and `redis_url` are empty and never read.
+    pub remote: Option<RemoteSettings>,
 }
 
 impl std::fmt::Debug for DevKeys {
@@ -78,8 +101,24 @@ fn http_url(value: &str) -> Option<String> {
 }
 
 impl Config {
-    /// Reads the configuration. Empty values count as unset. One error lists every problem.
+    /// Reads a server runner's configuration. Empty values count as unset. One error lists every
+    /// problem.
     pub fn from_vars(vars: &HashMap<String, String>) -> Result<Config, String> {
+        Config::parse(vars, false)
+    }
+
+    /// Reads a remote runner's configuration (`otterflo-runner remote`). It needs no Redis and no
+    /// agents service token, and never reads AGENTS_SERVICE_TOKEN: a remote runner is not
+    /// trusted with it.
+    pub fn remote_from_vars(vars: &HashMap<String, String>) -> Result<Config, String> {
+        Config::parse(vars, true)
+    }
+
+    pub fn remote_from_env() -> Result<Config, String> {
+        Config::remote_from_vars(&std::env::vars().collect())
+    }
+
+    fn parse(vars: &HashMap<String, String>, remote: bool) -> Result<Config, String> {
         let var = |name: &str| {
             vars.get(name)
                 .map(|v| v.trim().to_string())
@@ -109,20 +148,29 @@ impl Config {
                 }
             },
         };
-        let api_url = url(
-            "API_INTERNAL_URL",
-            Some("http://localhost:4302"),
-            &mut problems,
-        )
-        .unwrap_or_default();
-        let service_token = var("AGENTS_SERVICE_TOKEN").unwrap_or_default();
-        if service_token.len() < 16 {
-            problems.push("AGENTS_SERVICE_TOKEN: must be at least 16 characters".into());
-        }
-        let redis_url = var("REDIS_URL").unwrap_or_default();
-        if redis_url.is_empty() {
-            problems.push("REDIS_URL: is not set".into());
-        }
+        let (api_url, service_token, redis_url) = if remote {
+            let api_url = url("OTTERFLO_API_URL", None, &mut problems);
+            if api_url.is_none() && var("OTTERFLO_API_URL").is_none() {
+                problems.push("OTTERFLO_API_URL: set it to the API's public address, such as https://api.otterflo.example".into());
+            }
+            (api_url.unwrap_or_default(), String::new(), String::new())
+        } else {
+            let api_url = url(
+                "API_INTERNAL_URL",
+                Some("http://localhost:4302"),
+                &mut problems,
+            )
+            .unwrap_or_default();
+            let service_token = var("AGENTS_SERVICE_TOKEN").unwrap_or_default();
+            if service_token.len() < 16 {
+                problems.push("AGENTS_SERVICE_TOKEN: must be at least 16 characters".into());
+            }
+            let redis_url = var("REDIS_URL").unwrap_or_default();
+            if redis_url.is_empty() {
+                problems.push("REDIS_URL: is not set".into());
+            }
+            (api_url, service_token, redis_url)
+        };
         let concurrency = match var("RUNNER_CONCURRENCY").map(|v| v.parse::<usize>()) {
             None => 4,
             Some(Ok(n)) if (1..=100).contains(&n) => n,
@@ -152,12 +200,18 @@ impl Config {
         if !container_name(&egress_network) {
             problems.push("SANDBOX_EGRESS_NETWORK: must be a Docker network name".into());
         }
-        let mcp_url = url("SANDBOX_MCP_URL", None, &mut problems);
         let proxy_url = url("MODEL_PROXY_URL", None, &mut problems);
         if proxy_url.is_none() && var("MODEL_PROXY_URL").is_none() {
             problems.push("MODEL_PROXY_URL: set it to the model proxy as sandboxes reach it, such as http://models.otterflo.internal:4310".into());
         }
-        if per_run {
+        // A remote runner's sandboxes reach the MCP server through its own model proxy, which
+        // relays /mcp to the API with the run's lease: there is no gateway.
+        let mcp_url = if remote {
+            proxy_url.as_ref().map(|proxy| format!("{proxy}/mcp"))
+        } else {
+            url("SANDBOX_MCP_URL", None, &mut problems)
+        };
+        if per_run && !remote {
             if mcp_gateway.is_none() {
                 problems.push("SANDBOX_MCP_GATEWAY: name the MCP gateway's container, with SANDBOX_NETWORK=per-run".into());
             }
@@ -179,6 +233,54 @@ impl Config {
             &mut problems,
         )
         .unwrap_or_default();
+        let remote = if remote {
+            let token = var("OTTERFLO_RUNNER_TOKEN").unwrap_or_default();
+            if token.is_empty() {
+                problems.push("OTTERFLO_RUNNER_TOKEN: set it to the runner's token (ofrn_…), from POST /v1/workspaces/:id/runners".into());
+            } else if !token.starts_with(RUNNER_TOKEN_PREFIX)
+                || token.len() < 20
+                || token
+                    .chars()
+                    .any(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            {
+                problems.push(
+                    "OTTERFLO_RUNNER_TOKEN: must be a runner token, ofrn_ and 43 more characters"
+                        .into(),
+                );
+            }
+            let data_dir = match var("RUNNER_DATA_DIR") {
+                Some(dir) => Some(PathBuf::from(dir)),
+                None => match var("HOME") {
+                    Some(home) => Some(PathBuf::from(home).join(".otterflo-runner")),
+                    None => {
+                        problems.push(
+                            "RUNNER_DATA_DIR: set it (HOME is not set, so there is no default)"
+                                .into(),
+                        );
+                        None
+                    }
+                },
+            };
+            let compatible_url = url("OPENAI_COMPATIBLE_URL", None, &mut problems);
+            data_dir.map(|data_dir| RemoteSettings {
+                api_url: api_url.clone(),
+                token,
+                sources_file: var("RUNNER_SOURCES_FILE")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| data_dir.join("sources.json")),
+                data_dir,
+                keys: LocalKeys {
+                    anthropic: var("ANTHROPIC_API_KEY"),
+                    openai: var("OPENAI_API_KEY"),
+                    mistral: var("MISTRAL_API_KEY"),
+                    google: var("GOOGLE_API_KEY"),
+                    compatible_url,
+                    compatible_key: var("OPENAI_COMPATIBLE_API_KEY"),
+                },
+            })
+        } else {
+            None
+        };
         let config = Config {
             api_url,
             service_token,
@@ -187,9 +289,14 @@ impl Config {
             concurrency,
             allow_private: flag("ALLOW_PRIVATE_MODEL_ENDPOINTS", true, &mut problems),
             allow_private_sources: flag("ALLOW_PRIVATE_SOURCES", true, &mut problems),
-            keys: DevKeys {
-                anthropic: var("ANTHROPIC_API_KEY"),
-                openai: var("OPENAI_API_KEY"),
+            // A remote runner's keys are its own (`remote.keys`), never development fallbacks.
+            keys: if remote.is_some() {
+                DevKeys::default()
+            } else {
+                DevKeys {
+                    anthropic: var("ANTHROPIC_API_KEY"),
+                    openai: var("OPENAI_API_KEY"),
+                }
             },
             docker_host: var("DOCKER_HOST"),
             per_run,
@@ -213,6 +320,7 @@ impl Config {
             proxy_port,
             proxy_url: proxy_url.unwrap_or_default(),
             anthropic_url,
+            remote,
         };
         if config.per_run && crate::docker::SubnetPool::parse(&config.subnets).is_err() {
             problems.push(format!(
@@ -341,5 +449,95 @@ mod tests {
         with.insert("RUNNER_CONCURRENCY".into(), "0".into());
         let error = Config::from_vars(&with).err().unwrap();
         assert!(error.contains("RUNNER_CONCURRENCY"));
+    }
+
+    const REMOTE: [(&str, &str); 4] = [
+        ("OTTERFLO_API_URL", "https://api.otterflo.example/"),
+        (
+            "OTTERFLO_RUNNER_TOKEN",
+            "ofrn_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde",
+        ),
+        ("MODEL_PROXY_URL", "http://models.otterflo.internal:4310"),
+        ("RUNNER_DATA_DIR", "/var/lib/otterflo-runner"),
+    ];
+
+    #[test]
+    fn reads_a_remote_runner_without_the_service_token_or_redis() {
+        let mut with = vars(&REMOTE);
+        // Set on the machine by mistake: never read in remote mode.
+        with.insert(
+            "AGENTS_SERVICE_TOKEN".into(),
+            "local-only-agents-service-token".into(),
+        );
+        with.insert("SANDBOX_NETWORK".into(), "per-run".into());
+        with.insert("ANTHROPIC_API_KEY".into(), "sk-local-anthropic".into());
+        with.insert(
+            "OPENAI_COMPATIBLE_URL".into(),
+            "http://127.0.0.1:11434/v1/".into(),
+        );
+        let config = Config::remote_from_vars(&with).unwrap();
+        assert_eq!(
+            (config.service_token.as_str(), config.redis_url.as_str()),
+            ("", "")
+        );
+        assert_eq!(config.api_url, "https://api.otterflo.example");
+        // No gateway: sandboxes reach MCP through this runner's proxy.
+        assert!(config.per_run && config.mcp_gateway.is_none());
+        assert_eq!(
+            config.mcp_url.as_deref(),
+            Some("http://models.otterflo.internal:4310/mcp")
+        );
+        // Its keys are its own, never the server's development fallback.
+        assert!(config.keys.anthropic.is_none());
+        let remote = config.remote.unwrap();
+        assert_eq!(
+            remote.sources_file,
+            PathBuf::from("/var/lib/otterflo-runner/sources.json")
+        );
+        assert_eq!(
+            remote.keys.providers(),
+            vec!["anthropic".to_string(), "openai-compatible".to_string()]
+        );
+        assert_eq!(
+            remote.keys.compatible_url.as_deref(),
+            Some("http://127.0.0.1:11434/v1")
+        );
+        // A server runner still needs both.
+        assert!(Config::from_vars(&vars(&REMOTE)).is_err());
+    }
+
+    #[test]
+    fn says_what_a_remote_runner_is_missing() {
+        let error = Config::remote_from_vars(&vars(&[(
+            "MODEL_PROXY_URL",
+            "http://models.otterflo.internal:4310",
+        )]))
+        .err()
+        .unwrap();
+        assert!(
+            error.contains("OTTERFLO_API_URL") && error.contains("OTTERFLO_RUNNER_TOKEN"),
+            "{error}"
+        );
+        assert!(!error.contains("AGENTS_SERVICE_TOKEN") && !error.contains("REDIS_URL"));
+        for token in [
+            "ofk_a-workspace-api-key-not-a-runner-token",
+            "ofr_a-run-token-not-a-runner-token-at-all",
+            "ofrn_short",
+            "ofrn_has spaces in it and more and more",
+        ] {
+            let mut with = vars(&REMOTE);
+            with.insert("OTTERFLO_RUNNER_TOKEN".into(), token.into());
+            let error = Config::remote_from_vars(&with).err().unwrap();
+            assert!(error.contains("must be a runner token"), "{token}: {error}");
+        }
+        let mut with = vars(&REMOTE);
+        with.insert("OTTERFLO_API_URL".into(), "ftp://api".into());
+        with.insert("OPENAI_COMPATIBLE_URL".into(), "not a url".into());
+        let error = Config::remote_from_vars(&with).err().unwrap();
+        assert!(
+            error.contains("OTTERFLO_API_URL: must be an http(s) URL")
+                && error.contains("OPENAI_COMPATIBLE_URL"),
+            "{error}"
+        );
     }
 }

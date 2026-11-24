@@ -99,7 +99,7 @@ describe('asking to go over a budget (e2e)', () => {
       role: 'asker',
       budget: { id: team.id, scope: 'team', name: 'Marketing', teamId: marketing.id, limitCents: 100, raisedCents: 0, spentCents: 300 },
       askedBy: { userId: marcus.userId, name: 'Marcus Lee' },
-      run: { kind: 'task', taskId, title: 'Finish the pricing FAQ', agent: { id: 'otterflo', name: 'Otterflo' }, maxCostCents: 500, maxMinutes: 30, stoppedRunId: null },
+      run: { kind: 'task', taskId, title: 'Finish the pricing FAQ', agent: { id: 'otterflo', name: 'Otterflo' }, maxCostCents: 500, maxMinutes: 30, stoppedRunId: null, content: null },
       allowCents: 500,
       spenders: [],
       decidedBy: null,
@@ -245,9 +245,20 @@ describe('asking to go over a budget (e2e)', () => {
     const refused = await marcus.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } }).expect(403);
     expect(refused.body.error).toMatchObject({ code: 'budget_spent', budget: { id: person.id, scope: 'person' }, requestable: true });
     const request = (await ask(marcus, { chat: { chatId, content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } } }).expect(201)).body as Json;
-    expect(request.run).toMatchObject({ kind: 'chat', chatId, title: 'Webinar run of show', taskId: null });
-    // The approver sees that a chat run asks, not the chat.
-    expect((await dana.agent.get(`/v1/workspaces/${ws}/spend/requests/${request.id}`).expect(200)).body.run).toMatchObject({ kind: 'chat', chatId: null, title: null });
+    // The asker sees the message it will send, so the chat can show it waiting instead of in the composer.
+    expect(request.run).toMatchObject({ kind: 'chat', chatId, title: 'Webinar run of show', taskId: null, content: 'Now draft the speaker notes.' });
+    const mine = (await inbox(marcus, 'open')).find((item) => item.id === request.id);
+    expect(mine).toMatchObject({ role: 'asker', status: 'pending', run: { chatId, content: 'Now draft the speaker notes.' } });
+    // Asking again in the chat while it waits answers the same request, with the message it holds.
+    const again = (await ask(marcus, { chat: { chatId, content: 'Something else.', agent: { id: 'otterflo' } } }).expect(200)).body as Json;
+    expect(again).toMatchObject({ id: request.id, run: { content: 'Now draft the speaker notes.' } });
+    // The approver sees that a chat run asks, not the chat, nor what it says.
+    expect((await dana.agent.get(`/v1/workspaces/${ws}/spend/requests/${request.id}`).expect(200)).body.run).toMatchObject({
+      kind: 'chat',
+      chatId: null,
+      title: null,
+      content: null,
+    });
 
     const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
     const messages = (await marcus.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];

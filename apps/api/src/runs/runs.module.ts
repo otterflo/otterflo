@@ -20,7 +20,10 @@ import { RunEventsHub } from './services/run-events.hub.js';
 import { RunHooks } from './services/run-hooks.js';
 import { RunStreamsService } from './services/run-streams.service.js';
 import { RunsInternalController } from './controllers/runs-internal.controller.js';
+import { RunsRemoteController } from './controllers/runs-remote.controller.js';
+import { RunnersModule } from '../runners/runners.module.js';
 import { RunsController } from './controllers/runs.controller.js';
+import { RemoteRunEventsService } from './services/remote-run-events.service.js';
 import { RunSpendService } from './services/run-spend.service.js';
 import { RunsService } from './services/runs.service.js';
 import { TaskRunsController } from './controllers/task-runs.controller.js';
@@ -47,9 +50,11 @@ import { WorkspaceRunsController } from './controllers/workspace-runs.controller
     SharingModule,
     // Budgets, role caps' checks, slices and settling a run's spend (contracts/spend.md).
     SpendModule,
+    // Remote runners: runs sent to one, its guards, and the checks at start (contracts/remote-runners.md).
+    RunnersModule,
   ],
-  controllers: [RunsController, RunsInternalController, TaskRunsController, WorkspaceRunsController],
-  providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService, RunChangesService, RunSpendService],
+  controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceRunsController],
+  providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService, RunChangesService, RunSpendService, RemoteRunEventsService],
   // TaskRunsService: automations start task runs (contracts/automations.md).
   exports: [RunsService, RunStreamsService, TaskRunsService],
 })

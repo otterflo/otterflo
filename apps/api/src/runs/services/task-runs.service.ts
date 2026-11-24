@@ -9,6 +9,7 @@ import { type TaskFolder, TasksService } from '../../tasks/services/tasks.servic
 import { Run } from '../entities/run.entity.js';
 import type { RunEndedEvent } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
+import { runnerIdOf } from '../lib/run-types.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from './runs.service.js';
 import type { StartTaskRunDto } from '../dto/task-runs.dto.js';
@@ -82,7 +83,8 @@ export class TaskRunsService implements OnModuleInit {
     if (agent.kind === 'mcp') {
       throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Assign the task to ${agent.name} instead: it picks the task up with next_task.`);
     }
-    if (!agent.available) {
+    // A run sent to a remote runner needs the agent there, not on this server's runners: prepare checks it.
+    if (!agent.available && !runnerIdOf(input.where)) {
       throw invalid(
         `${agent.name} can't run tasks on this server yet. Pick another agent, or assign the task to ${agent.name} so it picks the task up over MCP.`,
       );

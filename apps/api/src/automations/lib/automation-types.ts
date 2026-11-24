@@ -102,6 +102,8 @@ export interface AutomationAgent {
   id: string;
   name: string;
   model: RunModel;
+  /** A remote runner its runs go to, `runner:<id>` (contracts/remote-runners.md); absent: the deployment's runners. */
+  where?: `runner:${string}` | null;
 }
 
 /** The budget as set: null fields take the workspace's default. */

@@ -42,8 +42,15 @@ export class StorageAccessService {
    * A token for `actor` in a workspace. `agent` is the agent acting for the person (MCP);
    * requests made with an API key are otherwise attributed to the key. `onlyRoots` narrows the
    * token to those share roots, of the ones the person can reach (an agent run's folder).
+   * `runId` is the agent run the token is for, so the storage service records it on every change
+   * made with it (contracts/access-token.md, `run`); a run token's actor gives its run without it.
    */
-  async issue(actor: Actor, workspaceId: string, agent?: ActingAgent, options: { onlyRoots?: string[] } = {}): Promise<StorageAccess> {
+  async issue(
+    actor: Actor,
+    workspaceId: string,
+    agent?: ActingAgent,
+    options: { onlyRoots?: string[]; runId?: string } = {},
+  ): Promise<StorageAccess> {
     const { role } = await this.access.membership(actor, workspaceId);
     const rootIds = role === 'member' ? await this.teams.memberRootIds(workspaceId, actor.userId) : [];
     const roots = options.onlyRoots ? narrowGrants(rootGrants(role, rootIds), options.onlyRoots) : rootGrants(role, rootIds);
@@ -53,6 +60,7 @@ export class StorageAccessService {
       workspaceId,
       roots,
       agent: agent ?? actorAgent(actor),
+      runId: options.runId ?? actor.run?.id ?? null,
     });
     return { token, expiresAt, storageUrl: this.storageUrl, roots };
   }

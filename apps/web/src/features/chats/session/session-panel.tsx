@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
@@ -7,6 +8,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import {
   Alert02Icon,
   AlertCircleIcon,
+  ArrowDown01Icon,
+  ArrowUp01Icon,
   Cancel01Icon,
   Clock01Icon,
   ComputerTerminal01Icon,
@@ -29,6 +32,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { workspaceAgentsQuery } from "@/features/settings/api";
+import { answerMeta, maskedFor } from "@/features/sources/step-answer";
+import { StepAnswerView } from "@/features/sources/step-answer-view";
 import { baseName, firstName } from "../format";
 import { hiddenNames } from "../hidden-text";
 import { isRunActive, type RunState, type StepView } from "../run-state";
@@ -234,7 +239,12 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
           return (
             <ol key={block.key} aria-label="Steps" className="flex flex-col rounded-md border border-border bg-sidebar py-1">
               {block.steps.map((step) => (
-                <StepRow key={step.stepId} step={step} waiting={Boolean(run.stepApproval[step.stepId] && run.approvals[run.stepApproval[step.stepId]!]?.status === "pending")} />
+                <StepRow
+                  key={step.stepId}
+                  step={step}
+                  waiting={Boolean(run.stepApproval[step.stepId] && run.approvals[run.stepApproval[step.stepId]!]?.status === "pending")}
+                  forWho={maskedFor(run.run?.startedBy, viewerId)}
+                />
               ))}
             </ol>
           );
@@ -280,8 +290,12 @@ function StatusIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
   }
 }
 
-/** One step: what came of it, what it did, its title, and its summary at the right (W47's rows). */
-function StepRow({ step, waiting }: { step: StepView; waiting: boolean }) {
+/**
+ * One step: what came of it, what it did, its title, and its summary at the right (W47's rows). A
+ * database step opens on what it returned (W40's answer, narrower).
+ */
+function StepRow({ step, waiting, forWho }: { step: StepView; waiting: boolean; forWho: string }) {
+  const [open, setOpen] = useState(false);
   if (step.hidden !== undefined) {
     return (
       <li className="flex h-[26px] items-center gap-2 px-2.5">
@@ -291,9 +305,10 @@ function StepRow({ step, waiting }: { step: StepView; waiting: boolean }) {
     );
   }
   const kind = stepKind(step);
-  const summary = waiting ? "Waiting for an answer" : step.status === "interrupted" ? "Stopped" : step.summary;
-  return (
-    <li className="flex min-h-[26px] items-center gap-2 px-2.5 py-1">
+  const answer = step.status === "ok" ? step.answer : undefined;
+  const summary = waiting ? "Waiting for an answer" : step.status === "interrupted" ? "Stopped" : answer ? answerMeta(answer) : step.summary;
+  const row = (
+    <>
       <StatusIcon step={step} waiting={waiting} />
       <HugeiconsIcon icon={KIND_ICONS[kind]} strokeWidth={2} aria-hidden className={cn("size-3.25 shrink-0", kind === "edit" ? "text-agent" : "text-muted-foreground")} />
       <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={step.title}>
@@ -310,6 +325,25 @@ function StepRow({ step, waiting }: { step: StepView; waiting: boolean }) {
           {summary}
         </span>
       ) : null}
+    </>
+  );
+  if (!answer) return <li className="flex min-h-[26px] items-center gap-2 px-2.5 py-1">{row}</li>;
+  return (
+    <li className="flex flex-col">
+      <div className="flex min-h-[26px] items-center gap-2 py-1 pr-1 pl-2.5">
+        {row}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="-ml-1 size-5 shrink-0 text-muted-foreground"
+          aria-expanded={open}
+          aria-label={open ? "Hide what it returned" : "Show what it returned"}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <HugeiconsIcon icon={open ? ArrowUp01Icon : ArrowDown01Icon} strokeWidth={1.75} className="size-3.5" />
+        </Button>
+      </div>
+      {open ? <StepAnswerView answer={answer} forWho={forWho} compact className="pr-2.5 pb-2 pl-[30px]" /> : null}
     </li>
   );
 }

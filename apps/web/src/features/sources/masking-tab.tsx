@@ -66,6 +66,7 @@ import {
   MASK_LABELS,
   moveAudience,
   rebase,
+  sampleRows,
   seenByAudience,
   setLevel,
   setMask,
@@ -586,9 +587,13 @@ function MaskMenu({ column, changed, onPick }: { column: RulesColumn; changed: b
   );
 }
 
-/** A tiny map of the table (W38, side): a cell per column for each audience. */
+/**
+ * A tiny map of the table (W38, side): a cell per column for each audience. Under it, one made-up
+ * row as each audience gets it, from the masks, with unsaved changes applied.
+ */
 function WhatEachTeamSees({ table, draft, audiences, teams }: { table: RulesTable; draft: RulesDraft; audiences: readonly Audience[]; teams: readonly Team[] }) {
   const rows = seenByAudience(table, draft, audiences);
+  const samples = sampleRows(table, draft, audiences);
   const masked = table.columns.map((_, index) => rows.some((row) => row.levels[index] === "masked"));
   return (
     <section aria-label="What each team sees" className="flex flex-col gap-3 rounded-xl border border-border p-3.5">
@@ -639,9 +644,37 @@ function WhatEachTeamSees({ table, draft, audiences, teams }: { table: RulesTabl
           );
         })}
       </div>
-      <p className="border-t border-border pt-2.5 text-xs text-muted-foreground">
-        A person gets the first audience with one of their teams. Masks keep the first letter, an email's domain, a phone's last two digits or a card's last four.
-      </p>
+      <div className="flex flex-col border-t border-border pt-2.5">
+        <p
+          className="pb-1.5 text-xs text-muted-foreground"
+          title="Made-up values, masked as each audience's rules say. A person gets the first audience with one of their teams."
+        >
+          A sample row, as each team gets it
+        </p>
+        {samples.map((sample) => {
+          const audience = audiences.find((item) => item.id === sample.audienceId) ?? null;
+          return (
+            <div key={sample.audienceId ?? "default"} className="flex h-6 min-w-0 shrink-0 items-center gap-2">
+              <AudienceSquares audience={audience} teams={teams} size={12} />
+              <span className="sr-only">{audience?.name ?? "Everyone else"}:</span>
+              <span className="min-w-0 truncate text-xs text-foreground">
+                {sample.parts.length === 0 ? (
+                  <span className="text-muted-foreground">Nothing of these columns</span>
+                ) : (
+                  sample.parts.map((part, index) => (
+                    <span key={part.column}>
+                      {index > 0 ? " · " : null}
+                      <span className={part.masked ? "text-tint-foreground" : undefined} title={part.masked ? `${part.column}: masked` : part.column}>
+                        {part.text}
+                      </span>
+                    </span>
+                  ))
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

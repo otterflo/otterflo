@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Cancel01Icon, Clock01Icon, HugeiconsIcon, Tick02Icon, UnavailableIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { budgetsQuery } from "./api";
 import { budgetAllowsRuns, budgetNotes, budgetNoteText } from "./budget-notes";
@@ -12,15 +13,20 @@ import { BudgetGauge } from "./spend-bits";
 import {
   askerPossessive,
   budgetRefusal,
+  carriesMessage,
+  chatAsks,
   refusalDetail,
   refusalTitle,
   runSpendQuery,
   scopeLabel,
+  spendInboxQuery,
   spendRequestKeys,
   spendRequestsApi,
   stoppedByBudget,
+  withRequest,
   type AskInput,
   type BudgetRefusal,
+  type ChatAsk,
   type SpendRequest,
 } from "./requests";
 
@@ -28,7 +34,8 @@ import {
  * Asking to go over a budget, where a run is refused (W44): the refusal in the task's start
  * popover with Ask to go over, the same offer when a chat message's run is refused, and Ask to
  * carry on under a run a budget stopped. Owners and admins answer in their Inbox
- * (./inbox-rows.tsx).
+ * (./inbox-rows.tsx). A chat message asked about leaves the composer and waits above it until it
+ * is sent (contracts/spend.md, `content`), so it is never sent twice and never lost.
  */
 
 const WAITING = "Owners and admins see it in their Inbox. It starts as soon as one of them allows it.";
@@ -39,6 +46,9 @@ export function useAskToGoOver() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: AskInput) => spendRequestsApi.ask(workspace.id, input),
+    // What shows the person's open requests (a chat's waiting message) shows this one at once.
+    onSuccess: (request) =>
+      queryClient.setQueryData<SpendRequest[]>(spendInboxQuery(workspace.id, "open").queryKey, (list) => withRequest(list, request)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: spendRequestKeys.all(workspace.id) }),
   });
 }
@@ -119,10 +129,27 @@ export function noteBudgetRefusal(error: unknown, context: { workspaceId: string
 /**
  * Above a chat's composer after a budget refused its run (W44): the budget is spent until it
  * resets, the person can still write, and a new run needs an OK. Ask to go over sends the refused
- * start through the same flow as everywhere (`useAskToGoOver`). The note goes once they ask, once
- * they dismiss it, or once the budget lets runs start again (checked every 30 seconds).
+ * start through the same flow as everywhere (`useAskToGoOver`); once asked, the message leaves the
+ * composer (`onAsked`) and waits above it (`ChatAskedMessages`). While an earlier message of theirs
+ * waits in this chat (`waiting`), asking again would only answer that one, so the note says so
+ * instead. The note goes once they ask, once they dismiss it, or once the budget lets runs start
+ * again (checked every 30 seconds).
  */
-export function ChatBudgetNote({ workspaceId, chatId, className }: { workspaceId: string; chatId: string | null; className?: string }) {
+export function ChatBudgetNote({
+  workspaceId,
+  chatId,
+  waiting = false,
+  onAsked,
+  className,
+}: {
+  workspaceId: string;
+  chatId: string | null;
+  /** An earlier message of theirs waits for an answer in this chat. */
+  waiting?: boolean;
+  /** The request carries this message now: the composer lets go of it. */
+  onAsked?: (content: string) => void;
+  className?: string;
+}) {
   const notes = budgetNotes(workspaceId);
   useSyncExternalStore(notes.subscribe, notes.getVersion, notes.getVersion);
   const note = notes.get(chatId);
@@ -133,31 +160,130 @@ export function ChatBudgetNote({ workspaceId, chatId, className }: { workspaceId
     if (chatId && allows) notes.clear(chatId);
   }, [allows, chatId, notes]);
   if (!note || !chatId || allows) return null;
+  const content = "chat" in note.input ? note.input.chat.content : null;
   return (
     <div role="status" className={cn("flex min-h-6 items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground", className)}>
       <BudgetGauge percent={100} level="spent" className="size-[13px]" />
-      <span className="min-w-0 flex-1">{budgetNoteText(note)}</span>
-      <Button
-        variant="ghost"
-        size="sm"
-        loading={ask.isPending}
-        onClick={() =>
-          ask.mutate(note.input, {
-            onSuccess: () => {
-              toast.success("Asked to go over the budget", { description: WAITING });
-              notes.clear(chatId);
-            },
-            onError: (error) => toast.error("Couldn't ask", { description: error instanceof Error ? error.message : undefined }),
-          })
-        }
-        className="shrink-0"
-      >
-        Ask to go over
-      </Button>
+      <span className="min-w-0 flex-1">
+        {budgetNoteText(note)}
+        {waiting ? " Your earlier message waits for an OK; send this one once it's answered." : ""}
+      </span>
+      {waiting ? null : (
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={ask.isPending}
+          onClick={() =>
+            ask.mutate(note.input, {
+              onSuccess: (request) => {
+                notes.clear(chatId);
+                if (content === null || carriesMessage(request, content)) {
+                  toast.success("Asked to go over the budget", { description: "Your message waits above. It sends as soon as an owner or admin allows it." });
+                  if (content !== null) onAsked?.(content);
+                } else {
+                  // An earlier request in this chat answered instead: this message stays in the composer.
+                  toast("Your earlier message still waits for an OK", { description: "This one stays in the composer. Send it once that one is answered." });
+                }
+              },
+              onError: (error) => toast.error("Couldn't ask", { description: error instanceof Error ? error.message : undefined }),
+            })
+          }
+          className="shrink-0"
+        >
+          Ask to go over
+        </Button>
+      )}
       <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={() => notes.clear(chatId)} className="shrink-0">
         <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
       </Button>
     </div>
+  );
+}
+
+/**
+ * The person's asked messages in a chat (`chatAsks`), from their open requests: refreshed often
+ * while one waits. When one stops waiting, the chat's messages are read again, so a message sent
+ * once it was allowed shows in the chat as the waiting one goes.
+ */
+export function useChatAsks(workspaceId: string, chatId: string | null): ChatAsk[] {
+  const queryClient = useQueryClient();
+  const requests = useQuery({
+    ...spendInboxQuery(workspaceId, "open"),
+    enabled: Boolean(chatId),
+    refetchInterval: (query) => (chatAsks(query.state.data ?? [], chatId).some((ask) => ask.state === "waiting") ? 15_000 : false),
+    retry: false,
+  });
+  const asks = useMemo(() => chatAsks(requests.data ?? [], chatId), [requests.data, chatId]);
+  const waiting = asks
+    .filter((ask) => ask.state === "waiting")
+    .map((ask) => ask.requestId)
+    .join(",");
+  const before = useRef<{ chatId: string | null; waiting: string }>({ chatId, waiting });
+  useEffect(() => {
+    const previous = before.current;
+    before.current = { chatId, waiting };
+    if (!chatId || previous.chatId !== chatId) return;
+    const now = new Set(waiting.split(","));
+    if (previous.waiting.split(",").some((id) => id && !now.has(id))) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
+    }
+  }, [chatId, waiting, queryClient, workspaceId]);
+  return asks;
+}
+
+/**
+ * A message asked about, waiting above the composer (W44): sent as soon as an owner or admin
+ * allows it, so it isn't in the chat yet and can't be sent twice. One that wasn't sent says why,
+ * with Edit (back into the composer) and Dismiss; both mark the request's outcome done.
+ */
+export function ChatAskedMessages({ workspaceId, asks, onEdit }: { workspaceId: string; asks: readonly ChatAsk[]; onEdit: (text: string) => void }) {
+  const queryClient = useQueryClient();
+  const done = useMutation({
+    mutationFn: (requestId: string) => spendRequestsApi.markDone(workspaceId, { requestIds: [requestId] }),
+    onError: (error) => toast.error("Couldn't mark it done", { description: error instanceof Error ? error.message : undefined }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: spendRequestKeys.all(workspaceId) }),
+  });
+  return (
+    <>
+      {asks.map((ask) => (
+        <div key={ask.requestId} className="flex flex-col items-end gap-1.5">
+          <div className="max-w-[440px] rounded-xl border border-dashed border-border-focus/60 bg-muted/50 px-3 py-2 text-sm leading-[18px] break-words whitespace-pre-wrap text-muted-foreground">
+            {ask.content}
+          </div>
+          <div className="flex min-w-0 items-center gap-1.5 text-xs">
+            {ask.state === "waiting" ? (
+              <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+                <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+                <span className="truncate">Sends once an owner or admin allows it</span>
+              </span>
+            ) : (
+              <>
+                <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+                  <HugeiconsIcon icon={UnavailableIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+                  <span className="truncate">Not sent: {ask.reason}</span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={done.isPending}
+                  onClick={() => {
+                    onEdit(ask.content);
+                    done.mutate(ask.requestId);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button size="icon-sm" variant="ghost" aria-label="Dismiss" disabled={done.isPending} onClick={() => done.mutate(ask.requestId)}>
+                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+    </>
   );
 }
 

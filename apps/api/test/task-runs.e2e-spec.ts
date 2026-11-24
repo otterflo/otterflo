@@ -153,7 +153,8 @@ describe('agents working on tasks (e2e)', () => {
       running,
     });
     // The storage service recorded the change as the agent for the person.
-    expect(nodeAt(started.path)!.versions.at(-1)!.createdBy).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: OTTERFLO });
+    // Written by the API as the run starts, not with the run's token: no run id.
+    expect(nodeAt(started.path)!.versions.at(-1)!.createdBy).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: OTTERFLO, runId: null });
     expect(nodeAt(started.path)!.versions.at(-1)!.content.toString('utf8')).toContain(`started_by: user:${priya.userId}\n`);
 
     // The board shows the run on its task only, and so does a teammate's.
@@ -207,7 +208,7 @@ describe('agents working on tasks (e2e)', () => {
     expect(await refused({ agent: 'claude-code' })).toBe(
       "Claude Code can't run tasks on this server yet. Pick another agent, or assign the task to Claude Code so it picks the task up over MCP.",
     );
-    expect(await refused({ agent: 'otterflo', where: 'desktop' })).toBe("Otterflo always runs on the server's own runner, so it takes no where.");
+    expect(await refused({ agent: 'otterflo', where: 'desktop' })).toBe("Otterflo runs on the server's own runner, or on a remote runner (runner:<id>), so it takes no other where.");
     await start(priya, 'MKT-3', { agent: 'Bad Id!' }).expect(400);
     await start(priya, 'MKT-3', {}).expect(400);
     await start(priya, 'MKT-3', { agent: 'otterflo', mode: 'yolo' }).expect(400);

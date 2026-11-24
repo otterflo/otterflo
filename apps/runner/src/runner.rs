@@ -54,8 +54,15 @@ pub struct RunnerApprovals {
 }
 
 impl RunnerApprovals {
+    pub fn new(api: Arc<dyn Api>) -> RunnerApprovals {
+        RunnerApprovals {
+            waiters: Mutex::new(HashMap::new()),
+            api,
+        }
+    }
+
     /// Passes an answer to the run waiting for it here. False: no run here waits for it.
-    fn answer(&self, approval_id: &str, answer: Answer) -> bool {
+    pub fn answer(&self, approval_id: &str, answer: Answer) -> bool {
         match self.waiters.lock().unwrap().remove(approval_id) {
             Some(waiter) => waiter.send(answer).is_ok(),
             None => false,
@@ -118,7 +125,139 @@ fn fields(entry: &StreamId) -> Vec<(String, String)> {
         .collect()
 }
 
-fn default_images() -> HashMap<String, String> {
+/// Applies a stop, a hold or an answer to a run of this process: `local` is the run's segment
+/// when it works here. False: nothing here took it. Server and remote runners share it.
+pub fn apply_control(
+    control: &Control,
+    local: Option<Arc<Segment>>,
+    approvals: &RunnerApprovals,
+) -> bool {
+    match (control, local) {
+        (Control::Stop { .. }, Some(segment)) => {
+            segment.abort(StopReason::Stop);
+            true
+        }
+        (Control::Hold { approval_id, .. }, Some(segment)) => {
+            segment.held(approval_id, true);
+            true
+        }
+        (Control::Release { approval_id, .. }, Some(segment)) => {
+            segment.held(approval_id, false);
+            true
+        }
+        (
+            Control::Resume {
+                approval_id,
+                decision,
+                message,
+                ..
+            },
+            _,
+        ) => approvals.answer(
+            approval_id,
+            Answer {
+                decision: *decision,
+                message: message.clone(),
+            },
+        ),
+        _ => false,
+    }
+}
+
+/// The Docker provider for this runner's sandboxes, or None when Docker can't be used. With a
+/// network per sandbox, a server runner attaches the MCP gateway and itself to each network; a
+/// remote runner attaches only itself, since its model proxy also relays MCP.
+pub fn docker_provider(config: &Config) -> Option<Arc<DockerProvider>> {
+    let address = docker_address(config.docker_host.as_deref());
+    match BollardEngine::connect(&address) {
+        Ok(engine) => {
+            let proxy = (
+                config.runner_container.clone(),
+                Config::host_of(&config.proxy_url).unwrap_or_default(),
+            );
+            let attach = if config.remote.is_some() {
+                vec![proxy]
+            } else {
+                vec![
+                    (
+                        config.mcp_gateway.clone().unwrap_or_default(),
+                        config
+                            .mcp_url
+                            .as_deref()
+                            .and_then(Config::host_of)
+                            .unwrap_or_default(),
+                    ),
+                    proxy,
+                ]
+            };
+            let run_networks = config.per_run.then(|| RunNetworks {
+                attach,
+                subnets: config.subnets.clone(),
+            });
+            let options = ProviderOptions {
+                egress_network: config.egress_network.clone(),
+                run_networks,
+                extra_hosts: config.extra_hosts.clone(),
+                ..Default::default()
+            };
+            Some(Arc::new(DockerProvider::new(Arc::new(engine), options)))
+        }
+        Err(error) => {
+            tracing::warn!(
+                "Coding agents: can't use Docker at {address} ({error}). They stay off."
+            );
+            None
+        }
+    }
+}
+
+/// Checks the sandbox images and turns agents on or off in `coding`. `docker_up` keeps whether
+/// Docker answered last time, so a change is logged once.
+pub async fn refresh_harnesses(
+    provider: &Arc<DockerProvider>,
+    images: &HashMap<String, String>,
+    coding: &Coding,
+    docker_up: &AtomicBool,
+) {
+    let up = provider.engine.ping().await;
+    if up != docker_up.swap(up, Ordering::SeqCst) && !up {
+        tracing::warn!(
+            "Coding agents: Docker is not reachable at {}. They stay off until it is.",
+            provider.engine.address()
+        );
+    }
+    for id in SANDBOXED {
+        let image = images.get(id).cloned().unwrap_or_default();
+        let present = up && provider.has_image(&image).await.unwrap_or(false);
+        let has = coding.harnesses.lock().unwrap().contains_key(id);
+        if present && !has {
+            let agent = match id {
+                "opencode" => agents::opencode(),
+                BUILT_IN_HARNESS => agents::otterflo_agent(),
+                _ => agents::claude_code(),
+            };
+            let harness: Arc<dyn Harness> = Arc::new(AcpHarness {
+                agent: agents::AcpAgent {
+                    image: image.clone(),
+                    ..agent
+                },
+                provider: provider.clone(),
+                stop_timeout: Duration::from_secs(15),
+            });
+            coding
+                .harnesses
+                .lock()
+                .unwrap()
+                .insert(id.to_string(), harness);
+            tracing::info!("Coding agents: {id} is available ({image})");
+        } else if !present && has {
+            coding.harnesses.lock().unwrap().remove(id);
+            tracing::info!("Coding agents: {id} is off: its image {image} is not on this machine");
+        }
+    }
+}
+
+pub fn default_images() -> HashMap<String, String> {
     HashMap::from([
         ("opencode".to_string(), agents::opencode().image),
         ("claude-code".to_string(), agents::claude_code().image),
@@ -137,41 +276,7 @@ impl Runner {
         let writer: Arc<dyn EventWriter> = Arc::new(RedisEventWriter::new(redis.clone()));
         let store: Arc<dyn RunStore> = Arc::new(RedisStore::new(redis.clone()));
 
-        let address = docker_address(config.docker_host.as_deref());
-        let provider = match BollardEngine::connect(&address) {
-            Ok(engine) => {
-                let run_networks = config.per_run.then(|| RunNetworks {
-                    attach: vec![
-                        (
-                            config.mcp_gateway.clone().unwrap_or_default(),
-                            config
-                                .mcp_url
-                                .as_deref()
-                                .and_then(Config::host_of)
-                                .unwrap_or_default(),
-                        ),
-                        (
-                            config.runner_container.clone(),
-                            Config::host_of(&config.proxy_url).unwrap_or_default(),
-                        ),
-                    ],
-                    subnets: config.subnets.clone(),
-                });
-                let options = ProviderOptions {
-                    egress_network: config.egress_network.clone(),
-                    run_networks,
-                    extra_hosts: config.extra_hosts.clone(),
-                    ..Default::default()
-                };
-                Some(Arc::new(DockerProvider::new(Arc::new(engine), options)))
-            }
-            Err(error) => {
-                tracing::warn!(
-                    "Coding agents: can't use Docker at {address} ({error}). They stay off."
-                );
-                None
-            }
-        };
+        let provider = docker_provider(&config);
 
         let proxy = Arc::new(
             ModelProxy::start(ProxyOptions {
@@ -179,6 +284,7 @@ impl Runner {
                 port: config.proxy_port,
                 public_url: Some(config.proxy_url.clone()),
                 allow_private: config.allow_private,
+                relay: None,
             })
             .await?,
         );
@@ -188,6 +294,7 @@ impl Runner {
             proxy,
             harnesses: Mutex::new(HashMap::new()),
             keys: config.keys.clone(),
+            local_keys: None,
             anthropic_url: config.anthropic_url.clone(),
             mcp_url: config.mcp_url.clone(),
             storage_url: None,
@@ -203,10 +310,7 @@ impl Runner {
             undelivered: Mutex::default(),
         });
         let images = parse_images(config.images.as_deref(), &default_images());
-        let approvals = Arc::new(RunnerApprovals {
-            waiters: Mutex::new(HashMap::new()),
-            api: api.clone(),
-        });
+        let approvals = Arc::new(RunnerApprovals::new(api.clone()));
         Ok(Arc::new(Runner {
             config,
             coding,
@@ -603,6 +707,7 @@ impl Runner {
             agent: ctx.run.agent.name.clone(),
             harness: ctx.run.agent.harness.clone(),
             started_at: now_ms(),
+            lease: None,
         };
         if let Err(error) = self.store.open(&record).await {
             tracing::warn!("Run {run_id}: could not record it: {error}");
@@ -635,36 +740,7 @@ impl Runner {
     /// so when the run isn't here it tells the other runners.
     async fn apply(&self, control: Control, from_stream: bool) {
         let local = self.active.lock().unwrap().get(control.run_id()).cloned();
-        let handled = match (&control, local) {
-            (Control::Stop { .. }, Some(segment)) => {
-                segment.abort(StopReason::Stop);
-                true
-            }
-            (Control::Hold { approval_id, .. }, Some(segment)) => {
-                segment.held(approval_id, true);
-                true
-            }
-            (Control::Release { approval_id, .. }, Some(segment)) => {
-                segment.held(approval_id, false);
-                true
-            }
-            (
-                Control::Resume {
-                    approval_id,
-                    decision,
-                    message,
-                    ..
-                },
-                _,
-            ) => self.approvals.answer(
-                approval_id,
-                Answer {
-                    decision: *decision,
-                    message: message.clone(),
-                },
-            ),
-            _ => false,
-        };
+        let handled = apply_control(&control, local, &self.approvals);
         if !handled && from_stream {
             let mut redis = self.redis.clone();
             let message = serde_json::to_string(&control).unwrap_or_default();
@@ -719,44 +795,7 @@ impl Runner {
         let Some(provider) = &self.provider else {
             return;
         };
-        let up = provider.engine.ping().await;
-        if up != self.docker_up.swap(up, Ordering::SeqCst) && !up {
-            tracing::warn!(
-                "Coding agents: Docker is not reachable at {}. They stay off until it is.",
-                provider.engine.address()
-            );
-        }
-        for id in SANDBOXED {
-            let image = self.images.get(id).cloned().unwrap_or_default();
-            let present = up && provider.has_image(&image).await.unwrap_or(false);
-            let has = self.coding.harnesses.lock().unwrap().contains_key(id);
-            if present && !has {
-                let agent = match id {
-                    "opencode" => agents::opencode(),
-                    BUILT_IN_HARNESS => agents::otterflo_agent(),
-                    _ => agents::claude_code(),
-                };
-                let harness: Arc<dyn Harness> = Arc::new(AcpHarness {
-                    agent: agents::AcpAgent {
-                        image: image.clone(),
-                        ..agent
-                    },
-                    provider: provider.clone(),
-                    stop_timeout: Duration::from_secs(15),
-                });
-                self.coding
-                    .harnesses
-                    .lock()
-                    .unwrap()
-                    .insert(id.to_string(), harness);
-                tracing::info!("Coding agents: {id} is available ({image})");
-            } else if !present && has {
-                self.coding.harnesses.lock().unwrap().remove(id);
-                tracing::info!(
-                    "Coding agents: {id} is off: its image {image} is not on this machine"
-                );
-            }
-        }
+        refresh_harnesses(provider, &self.images, &self.coding, &self.docker_up).await;
     }
 
     /// Tells the API what this runner can run, for the next 90 seconds, and drops lapsed reports.

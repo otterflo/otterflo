@@ -20,6 +20,7 @@ import {
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { Trim } from '../../common/dto/common.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
+import { REMOTE_RUNNER_WHERE } from '../../runs/lib/run-types.js';
 import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
 import { MESSAGE_ROLES, type MessageRole } from '../entities/chat-message.entity.js';
 
@@ -69,6 +70,15 @@ export class MessageAgentDto {
   @ValidateNested()
   @Type(() => ModelRefDto)
   model?: ModelRefDto;
+
+  @ApiPropertyOptional({
+    type: String,
+    example: 'runner:3f8e1c2a-0000-4000-8000-000000000001',
+    description: "A remote runner for this message's run (contracts/remote-runners.md). The chat keeps the agent, not where.",
+  })
+  @IsOptional()
+  @Matches(REMOTE_RUNNER_WHERE, { message: 'agent.where must be runner:<runnerId>' })
+  where?: `runner:${string}`;
 }
 
 export class CreateMessageDto {

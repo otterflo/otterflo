@@ -23,6 +23,7 @@ import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { Trim } from '../../common/dto/common.dto.js';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
+import { REMOTE_RUNNER_WHERE } from '../../runs/lib/run-types.js';
 import { BUDGET_LIMITS, RUN_MODES, RUN_STATUSES, type RunMode } from '../../runs/lib/run-types.js';
 import { TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import {
@@ -70,6 +71,17 @@ export class AutomationAgentInputDto {
   @ValidateNested()
   @Type(() => ModelRefDto)
   model?: ModelRefDto;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: 'runner:3f8e1c2a-0000-4000-8000-000000000001',
+    description: "A remote runner its runs go to (contracts/remote-runners.md); null: the deployment's runners. Left out: as it was.",
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @Matches(REMOTE_RUNNER_WHERE, { message: 'agent.where must be runner:<runnerId>' })
+  where?: `runner:${string}` | null;
 }
 
 export class AutomationBudgetInputDto {
@@ -399,6 +411,9 @@ export class AutomationAgentDto {
 
   @ApiProperty({ type: AutomationModelDto })
   model: AutomationModelDto;
+
+  @ApiProperty({ type: String, nullable: true, description: 'A remote runner its runs go to, `runner:<id>`, or null.' })
+  where: string | null;
 }
 
 export class AutomationBudgetDto {

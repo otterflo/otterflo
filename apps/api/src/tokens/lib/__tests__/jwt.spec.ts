@@ -62,6 +62,23 @@ describe('root grants', () => {
   });
 });
 
+describe('the run claim', () => {
+  const base = { userId: 'u', name: 'n', workspaceId: 'w', roots: {}, jti: 'j' };
+  const runId = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
+
+  it("names a run's token's run, beside its agent", () => {
+    const claims = accessTokenClaims({ ...base, agent: { id: 'opencode', name: 'OpenCode' }, runId });
+    expect(claims.run).toBe(runId);
+    expect(claims.act).toEqual({ type: 'agent', id: 'opencode', name: 'OpenCode' });
+  });
+
+  it('is left out without a run, and without an agent: a run acts through its agent', () => {
+    expect(accessTokenClaims({ ...base, agent: { id: 'opencode', name: 'OpenCode' } })).not.toHaveProperty('run');
+    expect(accessTokenClaims({ ...base, agent: { id: 'opencode', name: 'OpenCode' }, runId: null })).not.toHaveProperty('run');
+    expect(accessTokenClaims({ ...base, runId })).not.toHaveProperty('run');
+  });
+});
+
 describe('signing key encryption', () => {
   it('round-trips, and fails with another secret or key id', () => {
     const kek = deriveKeyEncryptionKey('a-secret-that-is-at-least-32-characters');

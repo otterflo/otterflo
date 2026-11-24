@@ -386,7 +386,8 @@ describe('automations (e2e)', () => {
       const client = await connect((await contextOf(runId)).mcp.token);
       const wrote = await callTool(client, 'write_file', { path: '/Marketing/reports/by-the-agent.csv', content: 'x,y\n' });
       expect(wrote.isError, wrote.content[0]?.text).toBeFalsy();
-      expect(nodeAt('/Marketing/reports/by-the-agent.csv')!.versions.at(-1)!.createdBy).toMatchObject({ userId: priya.userId, agent: { id: 'otterflo' } });
+      // The change names its run (by.runId, from the storage token's `run` claim): the guard asks no more.
+      expect(nodeAt('/Marketing/reports/by-the-agent.csv')!.versions.at(-1)!.createdBy).toMatchObject({ userId: priya.userId, agent: { id: 'otterflo' }, runId });
       // A person's change after it: once it is in a window, the agent's has been read too.
       await writeFile(marcus, '/Marketing/reports', 'sentinel.csv');
       const window = await eventually(async () => {
@@ -398,6 +399,46 @@ describe('automations (e2e)', () => {
       await tick(new Date(Date.now() + 61_000));
       expect((await firings(reports.id))[0]).toMatchObject({ status: 'skipped', reason: 'still_running', total: 1 });
       await end(runId);
+    });
+
+    it("hears another run of the same person and agent while an automation's run goes, and falls back for changes without a run id", async () => {
+      const fired = (await priya.agent.post(`/v1/automations/${reports.id}/run`).expect(202)).body as Json;
+      expect(fired.status).toBe('started');
+      const automationRun = fired.run.id as string;
+      // A run Priya started herself, with the automation's agent, at the same time.
+      const task = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Check the reports' }).expect(201)).body as Json;
+      const byHand = (await priya.agent.post(`/v1/tasks/${task.id}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', mode: 'full_access' }).expect(201)).body as Json;
+      expect(byHand.agent.id).toBe((await run(automationRun)).agent.id);
+      const client = await connect((await contextOf(byHand.id)).mcp.token);
+      const wrote = await callTool(client, 'write_file', { path: '/Marketing/reports/by-hand.csv', content: 'x,y\n' });
+      expect(wrote.isError, wrote.content[0]?.text).toBeFalsy();
+      expect(nodeAt('/Marketing/reports/by-hand.csv')!.versions.at(-1)!.createdBy).toMatchObject({ userId: priya.userId, agent: { id: 'otterflo' }, runId: byHand.id });
+      // Its run id says a person started it: it fires, though an automation's run of Priya's with that agent goes.
+      await eventually(async () => ((await pending(reports.id))?.changes.some((c: Json) => c.path.endsWith('by-hand.csv')) ? true : undefined));
+
+      // A change with Priya's agent and no run id (an older journal entry, or a token minted before runs
+      // were recorded) gets the old rule, which fails closed while that automation run goes.
+      const { AutomationEventsService } = await import('../src/automations/services/automation-events.service.js');
+      const events = t.app.get(AutomationEventsService);
+      const older = {
+        seq: 1,
+        workspaceId: ws,
+        nodeId: nodeAt('/Marketing/reports/by-hand.csv')!.id,
+        rootId: marketing.rootId,
+        kind: 'update',
+        nodeKind: 'file',
+        path: '/Marketing/reports/older-token.csv',
+        version: 2,
+        by: { userId: priya.userId, name: 'Priya Shah', agent: { id: 'otterflo', name: 'Otterflo' } },
+        at: new Date().toISOString(),
+      };
+      await events.streamChanged(older);
+      // The same change naming the person's run is heard.
+      await events.streamChanged({ ...older, path: '/Marketing/reports/named-run.csv', version: 3, by: { ...older.by, runId: byHand.id } });
+      expect((await pending(reports.id))!.changes.map((c: Json) => c.path)).toEqual(['/Marketing/reports/by-hand.csv', '/Marketing/reports/named-run.csv']);
+      await t.db.query(`DELETE FROM automation_pending WHERE automation_id = $1`, [reports.id]);
+      await end(automationRun);
+      await end(byHand.id);
     });
 
     it("hears task changes from the task index, with a status filter, and never the automation's own task", async () => {

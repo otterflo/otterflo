@@ -438,7 +438,8 @@ describe('agent runs (e2e)', () => {
       content: Array<{ text: string }>;
     };
     expect(result.isError).toBeFalsy();
-    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: owner.userId, name: 'Priya Shah', agent: { id: 'otterflo', name: 'Otterflo' } });
+    // The run's token names its run, so the storage service records it on the change.
+    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: owner.userId, name: 'Priya Shah', agent: { id: 'otterflo', name: 'Otterflo' }, runId });
     await client.close();
     await owner.agent.delete(`/v1/workspaces/${workspaceId}/tool-rules/write_file?personal=true`).expect(204);
 

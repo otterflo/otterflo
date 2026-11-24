@@ -17,15 +17,15 @@ import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 const MAX_FILES = 200;
 /** A version larger than this is never read; its lines aren't counted. */
 const MAX_COMPARE_BYTES = 1024 * 1024;
-/** How far a save may fall outside the run's start and end and still count as the run's. */
+/** For a version without a run id: how far it may fall outside the run's start and end and still count as the run's. */
 const SLACK_MS = 60_000;
 
 /**
  * Counts what a run changed in each file once it ends (`Run.fileChanges`): the run's versions of
- * each changed path (saved by its agent for its person while it ran), and the lines added and
- * removed from the version before the run's first save to its last. The Inbox's review rows show
- * them ("Kept 2 of 3 files", "+12 −3"). Runs as a run-ended listener: at least once, so it does
- * nothing for a run already counted, and throws only while the storage service is down.
+ * each changed path (savedByRun), and the lines added and removed from the version before the
+ * run's first save to its last. The Inbox's review rows show them ("Kept 2 of 3 files", "+12 −3").
+ * Runs as a run-ended listener: at least once, so it does nothing for a run already counted, and
+ * throws only while the storage service is down.
  */
 @Injectable()
 export class RunChangesService implements OnModuleInit {
@@ -95,7 +95,7 @@ export class RunChangesService implements OnModuleInit {
     const node = await session.resolve(path).catch(notFoundAsNull);
     if (!node || node.kind !== 'file') return null;
     const versions = (await session.versions(node.id).catch(notFoundAsNull)) ?? [];
-    const ours = versions.filter((version) => this.savedByRun(run, version)).sort((a, b) => a.version - b.version);
+    const ours = versions.filter((version) => savedByRun(run, version)).sort((a, b) => a.version - b.version);
     if (!ours.length) return null;
     const version = ours.at(-1)!.version;
     const baseVersion = ours[0]!.version - 1;
@@ -105,16 +105,6 @@ export class RunChangesService implements OnModuleInit {
     ]);
     const lines = before !== null && after !== null ? lineChanges(before, after) : null;
     return { path, nodeId: node.id, version, baseVersion, added: lines?.added ?? null, removed: lines?.removed ?? null };
-  }
-
-  /** A version the run's agent saved for its person while the run went. */
-  private savedByRun(run: Run, version: StorageVersion): boolean {
-    const by = version.createdBy;
-    if (by?.userId !== run.startedBy || by.agent?.id !== run.agent.id) return false;
-    const at = new Date(version.createdAt).getTime();
-    const from = (run.startedAt ?? run.createdAt).getTime() - SLACK_MS;
-    const to = (run.finishedAt ?? new Date()).getTime() + SLACK_MS;
-    return at >= from && at <= to;
   }
 
   /** A version's text, or null when it isn't text or is too large to compare. */
@@ -128,6 +118,22 @@ export class RunChangesService implements OnModuleInit {
       throw error;
     }
   }
+}
+
+/**
+ * Whether the run saved a version. A version saved with a run's storage token names its run
+ * (`createdBy.runId`, from the token's `run` claim), and is this run's exactly when it names this
+ * run. One without a run id (saved before runs were recorded, or with a token minted before) is
+ * the run's when its agent saved it for its person while the run went, give or take a minute.
+ */
+export function savedByRun(run: Pick<Run, 'id' | 'startedBy' | 'agent' | 'createdAt' | 'startedAt' | 'finishedAt'>, version: StorageVersion): boolean {
+  const by = version.createdBy;
+  if (by?.runId) return by.runId === run.id;
+  if (by?.userId !== run.startedBy || by.agent?.id !== run.agent.id) return false;
+  const at = new Date(version.createdAt).getTime();
+  const from = (run.startedAt ?? run.createdAt).getTime() - SLACK_MS;
+  const to = (run.finishedAt ?? new Date()).getTime() + SLACK_MS;
+  return at >= from && at <= to;
 }
 
 /** A node or version that is gone (or that the person can no longer see) reads as null. */

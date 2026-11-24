@@ -697,6 +697,14 @@ components:
               properties:
                 id: { type: string }
                 name: { type: string }
+        runId:
+          type: [string, "null"]
+          format: uuid
+          description: >-
+            The agent run whose storage token made the change (the token's `run` claim,
+            contracts/access-token.md); null otherwise, and on records from before runs were
+            recorded. Taken from the token only: a `runId` in a request (the internal routes'
+            `by` included) is ignored.
 
     Node:
       type: object

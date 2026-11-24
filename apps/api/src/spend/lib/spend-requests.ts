@@ -2,7 +2,7 @@
 // rules of spend requests and grants, without the database. Framework-free with relative imports
 // only, so entity files can use it.
 
-import type { RunBudget, RunMode, RunModel, SandboxKind } from '../../runs/lib/run-types.js';
+import type { RunBudget, RunMode, RunModel, RunWhere } from '../../runs/lib/run-types.js';
 import type { BudgetState } from './spend-types.js';
 
 /**
@@ -48,7 +48,7 @@ export interface TaskStart {
   model: RunModel;
   budget: RunBudget;
   mode: RunMode;
-  where: SandboxKind | null;
+  where: RunWhere | null;
 }
 
 export interface ChatStart {

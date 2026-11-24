@@ -14,6 +14,7 @@ A JWT signed with Ed25519: header `{ "alg": "EdDSA", "typ": "JWT", "kid": "<key 
 | `ws` | string (uuid) | The workspace. A token is valid for one workspace only |
 | `name` | string | The person's display name, recorded on versions and events |
 | `act` | object, optional | Set when an agent acts for `sub`: `{ "type": "agent", "id": "claude-code", "name": "Claude Code" }` |
+| `run` | string (uuid), optional | Set only in a token the API mints for an agent run, always with `act`: the run's id. The storage service records it on every change made with the token (`by.runId` in change events, `runId` in `Author`). See "Agent runs" |
 | `roots` | object | Share root id → allowed actions, for example `{ "6f1c…": ["list", "read", "write"] }`. The key `"*"` means every root in the workspace |
 | `fork` | string, optional | Reserved for agent sandboxes (forks). Not used yet |
 | `iat`, `exp` | number | Seconds since the epoch. Tokens live 10 minutes |
@@ -49,9 +50,20 @@ The `/internal/v1/*` routes take `Authorization: Bearer <service token>`: a shar
 
 ## Agents
 
-An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya".
+An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya", and the run too when the token has `run`.
 
 A task run's agent gets the root of its task's team folder only, as the task is now, from the runner (`POST /internal/runs/:runId/storage-token`) and from the MCP server alike. When the person can no longer reach that root, it gets no token.
+
+### Agent runs
+
+Every storage token the API mints for an agent run carries the run's id in `run`: the runner's (`POST /internal/runs/:runId/storage-token`) and those the MCP server gets for a call made with the run's token (files, search, tasks, posts). So each change says exactly which run made it, and the API never has to guess from the person, the agent and the time.
+
+- **Only the API sets it, only when it mints a run's token.** A person's token, an API key's and an agent's outside a run (an assistant over MCP with a workspace key) have none.
+- **The storage service takes a change's run from the token alone.** A run id in a request body, header or query string is ignored: `POST /v1/nodes` with `{ "runId": … }`, `?runId=`, or a `by.runId` sent to the internal routes all record no run (or the token's run).
+- **`run` needs `act`.** On a token without an agent in `act`, the storage service ignores `run`: a run's changes are its agent's.
+- **A `run` that isn't a UUID makes the token invalid** (`401`), never a change recorded under some other run.
+- **Tokens without `run` stay valid.** A token minted before the claim existed (they live 10 minutes) works as before, and its changes have `runId: null`. Consumers that need a change's run fall back to their old rule for those (`contracts/automations.md`, "Loop guard"; `contracts/product-api.md`, "Inbox").
+- The claim grants nothing: what a token may do is still `roots`.
 
 ## Move tickets
 

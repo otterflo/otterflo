@@ -24,19 +24,31 @@ import { browseSql, cellText, findTable, isNumeric, PAGE_SIZE, pageLabel, rowsLa
 /**
  * Tables (W39): a table's rows as the person's audience gets them, a page at a time. Masked
  * columns carry the tint; columns hidden for them never come back. "Write SQL" runs a query of
- * their own, read-only, through the same check.
+ * their own, read-only, through the same check. Opened as a tab in Files, the table's bar shows
+ * where it is (`crumbs`) instead of its name, also above a notice.
  */
 export function TablesTab({
   source,
   tableId: wanted,
   manage,
   onManage,
+  crumbs,
 }: {
   source: Source;
   tableId: string | undefined;
   manage: boolean;
   onManage: (tab: SourceTab) => void;
+  crumbs?: ReactNode;
 }) {
+  const barred = (node: ReactNode) =>
+    crumbs ? (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-4">{crumbs}</div>
+        {node}
+      </div>
+    ) : (
+      node
+    );
   const queryable = isQueryable(source.status);
   const schema = useQuery({ ...schemaQuery(source.id), enabled: queryable });
   const rules = useQuery({ ...rulesQuery(source.id), enabled: manage && source.tables > 0 });
@@ -44,7 +56,7 @@ export function TablesTab({
   const ruled = rules.data ? findTable(rules.data.tables, wanted ?? (table ? tableId(table) : undefined)) : undefined;
 
   if (!queryable) {
-    return (
+    return barred(
       <Notice
         title={source.status === "untested" ? "Test the connection first" : "This database can't be queried"}
         body={
@@ -55,22 +67,22 @@ export function TablesTab({
             : (source.statusMessage ?? "Its last connection test failed.")
         }
         action={manage ? <Button size="sm" variant="outline" onClick={() => onManage("access")}>Open Access</Button> : null}
-      />
+      />,
     );
   }
-  if (schema.isPending) return <GridSkeleton />;
-  if (schema.isError) return <Notice title="Can't read the tables" body={queryErrorText(schema.error)} action={<Button size="sm" variant="outline" onClick={() => void schema.refetch()}>Try again</Button>} />;
+  if (schema.isPending) return barred(<GridSkeleton />);
+  if (schema.isError) return barred(<Notice title="Can't read the tables" body={queryErrorText(schema.error)} action={<Button size="sm" variant="outline" onClick={() => void schema.refetch()}>Try again</Button>} />);
   if (!table) {
     if (wanted && ruled) {
-      return (
+      return barred(
         <Notice
           title={`${ruled.name} is hidden for you`}
           body={`Your view (${schema.data.audience.name}) has no columns of it. Owners and admins set what each audience sees under Masking.`}
           action={<Button size="sm" variant="outline" onClick={() => onManage("masking")}>Open Masking</Button>}
-        />
+        />,
       );
     }
-    return (
+    return barred(
       <Notice
         title={schema.data.tables.length === 0 ? "No tables you can read" : "This table isn't here"}
         body={
@@ -81,7 +93,7 @@ export function TablesTab({
             : "Pick a table on the left."
         }
         action={manage && schema.data.tables.length === 0 ? <Button size="sm" variant="outline" onClick={() => onManage("masking")}>Open Masking</Button> : null}
-      />
+      />,
     );
   }
 
@@ -92,10 +104,22 @@ export function TablesTab({
           .filter((column) => !table.columns.some((seen) => seen.name === column.name))
           .map((column) => column.name)
       : [];
-  return <TableBrowser key={`${source.id}:${tableId(table)}`} source={source} table={table} audience={schema.data.audience.name} hidden={hidden} />;
+  return <TableBrowser key={`${source.id}:${tableId(table)}`} source={source} table={table} audience={schema.data.audience.name} hidden={hidden} crumbs={crumbs} />;
 }
 
-function TableBrowser({ source, table, audience, hidden }: { source: Source; table: SchemaTable; audience: string; hidden: string[] }) {
+function TableBrowser({
+  source,
+  table,
+  audience,
+  hidden,
+  crumbs,
+}: {
+  source: Source;
+  table: SchemaTable;
+  audience: string;
+  hidden: string[];
+  crumbs?: ReactNode;
+}) {
   const [page, setPage] = useState(0);
   const [sqlOpen, setSqlOpen] = useState(false);
   const sql = browseSql(table, { page, schemas: source.schemas, enforcement: source.enforcement });
@@ -106,12 +130,17 @@ function TableBrowser({ source, table, audience, hidden }: { source: Source; tab
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
-        <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
-        <span className="text-sm font-medium">{table.name}</span>
-        <span className="text-xs text-muted-foreground">
+        {crumbs ?? (
+          <>
+            <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
+            <span className="text-sm font-medium">{table.name}</span>
+          </>
+        )}
+        {crumbs ? <span className="flex-1" /> : null}
+        <span className="shrink-0 text-xs text-muted-foreground">
           {[rowsLabel(table.rows), `${table.columns.length} ${table.columns.length === 1 ? "column" : "columns"} for you`].filter(Boolean).join(" · ")}
         </span>
-        <span className="flex-1" />
+        {crumbs ? null : <span className="flex-1" />}
         <Button variant={sqlOpen ? "secondary" : "ghost"} size="sm" aria-pressed={sqlOpen} onClick={() => setSqlOpen((open) => !open)}>
           <HugeiconsIcon icon={CodeIcon} strokeWidth={1.75} data-icon="inline-start" />
           Write SQL

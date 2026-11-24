@@ -1,24 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { filesStore, useFilesState } from "@/features/files/files-store";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { sourcesQuery } from "./api";
 import { SourceRows } from "./side-panel";
+import { parseTableTab, tableTabId } from "./table-tab";
 
 /**
  * The databases mounted in a team folder, at the top of the folder in the Files explorer (W39):
- * each opens into its tables, and a table opens on the database's Tables tab, as the person's
- * audience sees it. Read-only, so they never take part in moves, renames or drops.
+ * each opens into its tables, and a table opens as a tab in Files, as the person's audience sees
+ * it. Read-only, so they never take part in moves, renames or drops.
  */
 export function TeamSourceRows({ rootId, depth }: { rootId: string; depth: number }) {
   const { workspace } = useActiveWorkspace();
   const sources = useQuery(sourcesQuery(workspace.id));
-  const navigate = useNavigate();
-  const params = useParams({ strict: false }) as { sourceId?: string };
-  const search = useSearch({ strict: false }) as { table?: string };
+  const files = useFilesState(workspace.id);
   const [expanded, setExpanded] = useStoredState<string[]>(`otterflo.${workspace.id}.files.sources-open`, [], isStringArray);
   const here = (sources.data ?? []).filter((source) => source.folder.rootId === rootId);
   if (here.length === 0) return null;
+  const open = parseTableTab(files.tabs.active);
   return (
     <>
       {here.map((source) => (
@@ -29,12 +29,12 @@ export function TeamSourceRows({ rootId, depth }: { rootId: string; depth: numbe
           manage={false}
           expanded={expanded.includes(source.id)}
           selected={false}
-          selectedTable={params.sourceId === source.id ? (search.table ?? null) : null}
+          selectedTable={open?.sourceId === source.id ? open.tableId : null}
           focusable={false}
           onToggle={() =>
             setExpanded((previous) => (previous.includes(source.id) ? previous.filter((id) => id !== source.id) : [...previous, source.id]))
           }
-          onOpenTable={(table) => void navigate({ to: "/connections/$sourceId", params: { sourceId: source.id }, search: { table } })}
+          onOpenTable={(table) => filesStore(workspace.id).openFile(tableTabId(source.id, table))}
         />
       ))}
     </>

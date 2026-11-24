@@ -6,7 +6,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ChatsService } from '../../chats/services/chats.service.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
-import type { RunBudget, RunMode, RunModel, SandboxKind } from '../../runs/lib/run-types.js';
+import { type RunBudget, type RunMode, type RunModel, type RunSandbox, type RunWhere, whereOf } from '../../runs/lib/run-types.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
@@ -70,7 +70,7 @@ interface BudgetNow {
 
 /** What a request's run asks to do, before it is checked. */
 type Draft =
-  | { kind: 'task'; taskId: string; agent: string; model: RunModel | null; budget: Partial<RunBudget> | null; mode: RunMode | null; where: SandboxKind | null }
+  | { kind: 'task'; taskId: string; agent: string; model: RunModel | null; budget: Partial<RunBudget> | null; mode: RunMode | null; where: RunWhere | null }
   | { kind: 'chat'; chatId: string; content: string; attachments: Array<{ nodeId: string }>; agent: string | null; model: RunModel | null };
 
 const REQUEST_COLUMNS = `r."id", r."workspace_id", r."asked_by", COALESCE(NULLIF(au."name", ''), au."email") AS "asker_name", r."budget_id", r."budget_ids",
@@ -183,7 +183,7 @@ export class SpendRequestsService {
       model: RunModel;
       budget: RunBudget;
       mode: RunMode;
-      sandbox: { kind: SandboxKind } | null;
+      sandbox: RunSandbox | null;
       refused: { budget?: BudgetRef } | null;
     }> = await this.dataSource.query(
       `SELECT r."id", r."kind", r."status", r."started_by", r."task_id", r."chat_id", r."agent", r."model", r."budget", r."mode", r."sandbox", s."refused"
@@ -197,7 +197,7 @@ export class SpendRequestsService {
       if (!run.task_id) throw invalid('This run has no task to carry on.');
       return {
         stoppedRunId: run.id,
-        draft: { kind: 'task', taskId: run.task_id, agent: run.agent.id, model: run.model, budget: run.budget, mode: run.mode, where: run.sandbox?.kind ?? null },
+        draft: { kind: 'task', taskId: run.task_id, agent: run.agent.id, model: run.model, budget: run.budget, mode: run.mode, where: whereOf(run.sandbox) },
       };
     }
     if (!run.chat_id) throw invalid('This run has no chat to carry on.');
@@ -565,6 +565,8 @@ export class SpendRequestsService {
           maxCostCents: start.budget.maxCostCents,
           maxMinutes: start.budget.maxMinutes,
           stoppedRunId: row.stopped_run_id,
+          // The message it sends once allowed: the asker's own, like the chat it goes to.
+          content: start.kind === 'chat' && asker ? start.content : null,
         },
         allowCents: row.allowed_cents ?? caps.get(row.asked_by) ?? 0,
         spenders: asker ? [] : (spenders.get(row.budget_id) ?? []),

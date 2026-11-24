@@ -85,6 +85,11 @@ export interface StoredRunEvent {
   seq: number;
   type: string;
   data: Record<string, unknown>;
+  /**
+   * On the live channel only: part of the event was left out (a source tool's answer), so a
+   * stream reads it from the table. Never sent to clients.
+   */
+  reload?: boolean;
 }
 
 /** One server-sent event: `id` and `event`, and the data with its `seq`. */

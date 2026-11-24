@@ -5,11 +5,16 @@ export interface AgentAuthor {
   name: string;
 }
 
-/** Who made a change. `agent` is set when an agent acted for the person. */
+/**
+ * Who made a change. `agent` is set when an agent acted for the person; `runId` when the agent
+ * acted in a run, with a storage token minted for it (contracts/change-events.md). Changes
+ * recorded before runs were have none.
+ */
 export interface Author {
   userId: string;
   name: string;
   agent?: AgentAuthor | null;
+  runId?: string | null;
 }
 
 export interface StorageNode {

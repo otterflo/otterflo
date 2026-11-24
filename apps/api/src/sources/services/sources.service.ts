@@ -34,6 +34,9 @@ import {
   type SourceCheck,
 } from '../lib/source-types.js';
 import { statusFrom } from '../lib/status.js';
+import type { Runner } from '../../runners/entities/runner.entity.js';
+import { isOnline } from '../../runners/lib/runner-types.js';
+import { RunnersService } from '../../runners/services/runners.service.js';
 import { suggest } from '../lib/suggestions.js';
 import { type RunnerError, SourceRunnerService, type SourceSpec } from './source-runner.service.js';
 
@@ -85,6 +88,7 @@ export class SourcesService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly access: WorkspaceAccessService,
     private readonly runner: SourceRunnerService,
+    private readonly runners: RunnersService,
     @InjectEnv() env: Env,
   ) {
     this.kek = deriveSourcePasswordKek(env.BETTER_AUTH_SECRET);
@@ -116,7 +120,7 @@ export class SourcesService {
   private async load(actor: Actor, sourceId: string): Promise<{ source: Source; viewer: Viewer }> {
     const missing = notFound('Source not found.');
     if (!isUuid(sourceId)) throw missing;
-    const source = await this.sources.findOne({ where: { id: sourceId }, relations: { creator: true } });
+    const source = await this.sources.findOne({ where: { id: sourceId }, relations: { creator: true, runner: true } });
     if (!source) throw missing;
     const viewer = await this.viewer(actor, source.workspaceId).catch(() => {
       throw missing;
@@ -147,7 +151,7 @@ export class SourcesService {
     if (teamId !== undefined && !isUuid(teamId)) throw invalid('teamId must be a team id.');
     const rows = await this.sources.find({
       where: { workspaceId, ...(teamId ? { teamId } : {}) },
-      relations: { creator: true },
+      relations: { creator: true, runner: true },
       order: { name: 'ASC' },
     });
     return rows.filter((row) => canRead(viewer, row.teamId)).map((row) => this.toDto(row, viewer));
@@ -158,16 +162,29 @@ export class SourcesService {
     const viewer = await this.viewer(actor, workspaceId);
     if (!viewer.teams.has(input.teamId)) throw invalid('That team folder is not in this workspace.');
     await this.assertNameFree(workspaceId, input.name);
+    // A source a remote runner serves keeps its connection on that runner only (contracts/remote-runners.md).
+    const runner = await this.servingRunner(workspaceId, input.runnerId, !!input.connection);
+    if (!runner && !input.connection) throw invalid('A source needs a connection, or a runnerId: the runner that has its settings.');
     const id = randomUUID();
-    const { password, ...connection } = input.connection;
+    const password = input.connection?.password ?? null;
     const row = this.sources.create({
       id,
       workspaceId,
       teamId: input.teamId,
       kind: input.kind,
       name: input.name,
-      connection: { host: connection.host, port: connection.port ?? 5432, database: connection.database, user: connection.user, sslMode: connection.sslMode ?? 'prefer' },
-      passwordSealed: password ? sealSourcePassword(password, this.kek, id) : null,
+      runnerId: runner?.id ?? null,
+      connection:
+        runner || !input.connection
+          ? null
+          : {
+              host: input.connection.host,
+              port: input.connection.port ?? 5432,
+              database: input.connection.database,
+              user: input.connection.user,
+              sslMode: input.connection.sslMode ?? 'prefer',
+            },
+      passwordSealed: !runner && password ? sealSourcePassword(password, this.kek, id) : null,
       schemas: [...new Set(input.schemas ?? ['public'])],
       enforcement: 'checker',
       defaultDbRole: 'otterflo_default',
@@ -181,6 +198,7 @@ export class SourcesService {
     });
     const saved = await this.sources.save(row);
     saved.creator = { id: actor.userId, name: actor.name, email: actor.email } as Source['creator'];
+    saved.runner = runner ?? undefined;
     return this.toDto(saved, viewer);
   }
 
@@ -200,7 +218,31 @@ export class SourcesService {
       if (!viewer.teams.has(input.teamId)) throw invalid('That team folder is not in this workspace.');
       source.teamId = input.teamId;
     }
-    if (input.connection) {
+    if (input.runnerId !== undefined && input.runnerId !== source.runnerId) {
+      if (input.runnerId === null) {
+        // Back to a connection of the deployment's: it comes whole, in the same change.
+        const given = input.connection;
+        if (!given?.host || !given.database || !given.user) {
+          throw invalid('Give the source a connection (host, database and user) when it no longer has a runner.');
+        }
+        source.connection = { host: given.host, port: given.port ?? 5432, database: given.database, user: given.user, sslMode: given.sslMode ?? 'prefer' };
+        source.passwordSealed = null;
+        source.runnerId = null;
+        source.runner = undefined;
+      } else {
+        if (input.connection) throw invalid('A source a runner serves has no connection here: its settings live on that runner.');
+        const runner = await this.servingRunner(source.workspaceId, input.runnerId, false);
+        // The runner has the settings now: nothing of the connection stays here.
+        source.connection = null;
+        source.passwordSealed = null;
+        source.runnerId = runner!.id;
+        source.runner = runner!;
+      }
+      retest = true;
+    } else if (input.connection && source.runnerId) {
+      throw invalid('A source a runner serves has no connection here: its settings live on that runner.');
+    }
+    if (input.connection && source.connection) {
       const { password, ...rest } = input.connection;
       const next = { ...source.connection, ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)) };
       if (JSON.stringify(next) !== JSON.stringify(source.connection)) retest = true;
@@ -252,12 +294,12 @@ export class SourcesService {
   private async runTest(source: Source): Promise<SourceCheck> {
     const spec = this.spec(source);
     const roles = source.enforcement === 'database' ? this.dbRoles(source) : [];
-    const tested = await this.runner.request<RunnerCheck>({ op: 'test', source: spec, roles }, TEST_WAIT_MS, source.name);
+    const tested = await this.runner.request<RunnerCheck>({ op: 'test', source: spec, roles }, TEST_WAIT_MS, source.name, source.runnerId);
     let check: SourceCheck;
     if (!tested.ok) {
       check = this.unreachable(source, tested.error);
     } else {
-      const introspected = await this.runner.request<SourceCatalog>({ op: 'introspect', source: spec }, TEST_WAIT_MS, source.name);
+      const introspected = await this.runner.request<SourceCatalog>({ op: 'introspect', source: spec }, TEST_WAIT_MS, source.name, source.runnerId);
       if (!introspected.ok) {
         check = this.unreachable(source, introspected.error);
       } else {
@@ -427,7 +469,8 @@ export class SourcesService {
   private setupInput(source: Source): SetupInput {
     return {
       sourceName: source.name,
-      loginRole: source.connection.user,
+      // A runner's source keeps its login on the runner: the script uses the usual one.
+      loginRole: source.connection?.user ?? 'otterflo_reader',
       schema: source.schemas[0] ?? 'public',
       catalog: source.catalog,
       rules: source.rules,
@@ -488,6 +531,7 @@ export class SourcesService {
       },
       QUERY_WAIT_MS,
       source.name,
+      source.runnerId,
     );
     if (!reply.ok) throw queryError(reply.error);
     const { columns, rows, rowCount, truncated, elapsedMs } = reply.result;
@@ -498,6 +542,10 @@ export class SourcesService {
 
   /** The source as the runner needs it, with its password. It goes to the runner sealed only. */
   private spec(source: Source): SourceSpec {
+    // A remote runner has the source's settings itself: the request carries none.
+    if (source.runnerId || !source.connection) {
+      return { id: source.id, workspaceId: source.workspaceId, kind: source.kind, schemas: source.schemas, enforcement: source.enforcement };
+    }
     let password: string | null = null;
     if (source.passwordSealed) {
       try {
@@ -518,6 +566,15 @@ export class SourcesService {
     };
   }
 
+  /** The runner a source names: the workspace's, not revoked. Null when none is named. */
+  private async servingRunner(workspaceId: string, runnerId: string | null | undefined, withConnection: boolean): Promise<Runner | null> {
+    if (!runnerId) return null;
+    if (withConnection) throw invalid('A source a runner serves has no connection here: leave connection out, and put its settings in the runner\'s sources file.');
+    const runner = await this.runners.inWorkspace(workspaceId, runnerId);
+    if (!runner) throw invalid(`There is no runner ${runnerId} in this workspace.`);
+    return runner;
+  }
+
   private async assertNameFree(workspaceId: string, name: string, exceptId?: string): Promise<void> {
     const rows: Array<{ id: string }> = await this.dataSource.query(
       `SELECT id FROM sources WHERE workspace_id = $1 AND lower(name) = lower($2) AND ($3::uuid IS NULL OR id <> $3::uuid)`,
@@ -536,7 +593,10 @@ export class SourcesService {
       name: source.name,
       teamId: source.teamId,
       folder: { teamId: source.teamId, name: team?.name ?? '', rootId: team?.rootId ?? '' },
-      ...(viewer.role === 'member' ? {} : { connection: { ...source.connection, hasPassword: source.passwordSealed !== null } }),
+      ...(viewer.role === 'member' ? {} : { connection: source.connection ? { ...source.connection, hasPassword: source.passwordSealed !== null } : null }),
+      runner: source.runnerId
+        ? { id: source.runnerId, name: source.runner?.name ?? '', status: source.runner && isOnline(source.runner.lastSeenAt) ? 'online' : 'offline' }
+        : null,
       schemas: source.schemas,
       enforcement: source.enforcement,
       status: source.status,

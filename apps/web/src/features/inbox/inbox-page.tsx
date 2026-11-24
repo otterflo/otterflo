@@ -27,19 +27,28 @@ import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
-import { SpendInboxRows, useSpendInbox } from "@/features/spend/inbox-rows";
 import { AccessListItem, isAccessItem, type AccessItem } from "./access-rows";
 import { reviewOutcomeParts, type InboxReview } from "./api";
+import { useRegisteredRows, type RegisteredRow } from "./row-registry";
+import { inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter } from "./rows";
 import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 
 /*
  * The Inbox (W24): what agents need from the person, newest first. "Needs you" holds pending
- * approvals and tasks they started that wait in review; the selected row opens up, and its keys
- * answer it (⌘↵ Allow once, ⌥⌘↵ Always allow, ⌘⌫ Deny); J and K (or ↑ ↓) move. "Handled today"
- * lists what they answered. Filters and agents sit in the side panel (./side-panel.tsx). This
- * module loads when the page is first opened (./activity.tsx).
+ * approvals, tasks they started that wait in review, requests for access, and the rows other
+ * features register (./rows.ts: budgets and requests to go over them), all in one list by time;
+ * the selected row opens up, and its keys answer it (⌘↵ Allow once, ⌥⌘↵ Always allow, ⌘⌫ Deny)
+ * or mark it done; J and K (or ↓ ↑) move through every kind, and ↵ opens where a row leads.
+ * "Handled today" lists what they answered. Filters and agents sit in the side panel
+ * (./side-panel.tsx). This module loads when the page is first opened (./activity.tsx).
  */
+
+/** A row of the Inbox's list: one of its own items, or a row another feature registered. */
+type Listed = { key: string; at: string } & ({ own: InboxItem; registered?: undefined } | { own?: undefined; registered: RegisteredRow });
+
+const ownRow = (item: InboxItem): Listed => ({ key: item.key, at: item.at, own: item });
+const registeredRow = (row: RegisteredRow): Listed => ({ key: row.key, at: row.at, registered: row });
 
 export function InboxPage() {
   const search = useSearch({ strict: false }) as InboxSearch;
@@ -49,20 +58,28 @@ export function InboxPage() {
   const filter: InboxFilter = search.show ?? "all";
   const inbox = useInboxItems({ handled: filter === "done" ? "all" : "today", live: true, details: true });
   const platform = useKbdPlatform();
-  // Budgets and requests to go over them (features/spend): shown with everything, not by agent.
-  const spend = useSpendInbox({ handled: filter === "done" ? "all" : "today", live: true });
-  const spendNeedsYou = filter === "all" && !search.from ? spend.needsYou : [];
-  const spendHandled = (filter === "all" || filter === "done") && !search.from ? spend.handled.filter((item) => filter === "done" || isToday(item.at)) : [];
+  // Rows other features register (./row-registry.ts): they come from no agent, so they show
+  // under All and Done, never under a filter of agents' items or an agent.
+  const registered = useRegisteredRows({ handled: filter === "done" ? "all" : "today", live: true });
+  const registeredNeedsYou = filter === "all" && !search.from ? registered.needsYou : [];
+  const registeredHandled =
+    (filter === "all" || filter === "done") && !search.from ? registered.handled.filter((row) => filter === "done" || isToday(row.at)) : [];
 
-  const needsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from));
-  const handled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));
+  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from));
+  const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));
   const showHandled = inbox.historyAvailable && (filter === "all" || filter === "done");
+  // One list by time, whatever kind each row is.
+  const needsYou = useMemo(
+    () => mergeNewestFirst(ownNeedsYou.map(ownRow), registeredNeedsYou.map(registeredRow)),
+    [ownNeedsYou, registeredNeedsYou],
+  );
+  const handled = useMemo(() => mergeNewestFirst(ownHandled.map(ownRow), registeredHandled.map(registeredRow)), [ownHandled, registeredHandled]);
   const rows = useMemo(() => [...needsYou, ...(showHandled ? handled : [])], [needsYou, handled, showHandled]);
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [denying, setDenying] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<Record<string, ApprovalDecision>>({});
-  const selected = rows.find((item) => item.key === selectedKey) ?? needsYou[0] ?? null;
+  const selected = rows.find((row) => row.key === selectedKey) ?? needsYou[0] ?? null;
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,18 +88,27 @@ export function InboxPage() {
   }, [selected]);
 
   const move = (delta: number) => {
-    if (rows.length === 0) return;
-    const index = selected ? rows.findIndex((item) => item.key === selected.key) : -1;
-    const next = rows[Math.min(rows.length - 1, Math.max(0, index + delta))];
+    const next = moveSelection(rows, selected?.key ?? null, delta);
     if (next) {
-      setSelectedKey(next.key);
+      setSelectedKey(next);
       setDenying(null);
     }
   };
 
+  /** A row left Needs you: the next waiting one takes the selection. */
+  const answered = (key: string) => {
+    setSelectedKey(selectionAfter(needsYou, key));
+    setDenying(null);
+  };
+
   // A task's review opens the task (W18); a chat run's, or an approval, opens where it ran; a
-  // request for access, its chat.
-  const open = (item: InboxItem) => {
+  // request for access, its chat; another feature's row, where its kind says.
+  const open = (row: Listed) => {
+    if (row.registered) {
+      row.registered.kind.open?.(row.registered.item, navigate);
+      return;
+    }
+    const item = row.own;
     if (isAccessItem(item)) {
       void navigate({ to: "/chats/$chatId", params: { chatId: item.entry.chat.id } });
       return;
@@ -97,10 +123,7 @@ export function InboxPage() {
     try {
       await chatsApi.decideApproval(approval.id, decision, message);
       // The next waiting item takes the selection.
-      const index = rows.findIndex((item) => item.key === `approval:${approval.id}`);
-      const next = rows.slice(index + 1).find((item) => needsYou.includes(item)) ?? needsYou.filter((item) => item.key !== `approval:${approval.id}`)[0];
-      setSelectedKey(next?.key ?? null);
-      setDenying(null);
+      answered(`approval:${approval.id}`);
     } catch (error) {
       toast.error("Couldn't answer", { description: error instanceof Error ? error.message : undefined });
     } finally {
@@ -116,14 +139,11 @@ export function InboxPage() {
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || isEditableTarget(event.target)) return;
-    const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    if (plain && (event.key === "j" || event.key === "ArrowDown")) {
+    const action = inboxKeyAction(event);
+    if (action === "next" || action === "previous") {
       event.preventDefault();
-      move(1);
-    } else if (plain && (event.key === "k" || event.key === "ArrowUp")) {
-      event.preventDefault();
-      move(-1);
-    } else if (plain && event.key === "Enter" && selected && (event.target as HTMLElement).tagName !== "BUTTON") {
+      move(action === "next" ? 1 : -1);
+    } else if (action === "open" && selected && (event.target as HTMLElement).tagName !== "BUTTON") {
       event.preventDefault();
       open(selected);
     }
@@ -141,6 +161,58 @@ export function InboxPage() {
     return () => document.removeEventListener("keydown", listener);
   });
 
+  /** One row, of whatever kind, as the list draws it: the selected waiting one opens up. */
+  const renderRow = (row: Listed, isHandled: boolean) => {
+    const isSelected = selected?.key === row.key;
+    const select = () => setSelectedKey(row.key);
+    if (row.registered) {
+      const { Row } = row.registered.kind;
+      return (
+        <Row
+          key={row.key}
+          item={row.registered.item}
+          selected={isSelected}
+          handled={isHandled}
+          onSelect={select}
+          onOpen={() => open(row)}
+          onAnswered={() => answered(row.key)}
+        />
+      );
+    }
+    const item = row.own;
+    if (isAccessItem(item)) {
+      return (
+        <AccessListItem
+          key={item.key}
+          item={item}
+          selected={isSelected}
+          handled={isHandled}
+          viewerId={me.user.id}
+          workspaceId={workspace.id}
+          onSelect={select}
+          onOpen={() => open(row)}
+          onAnswered={isHandled ? () => undefined : () => answered(row.key)}
+        />
+      );
+    }
+    if (!isHandled && item.kind === "approval" && isSelected) {
+      return (
+        <ExpandedApproval
+          key={item.key}
+          item={item}
+          viewerId={me.user.id}
+          deciding={deciding[item.approval.id]}
+          denying={denying === item.approval.id}
+          onDenyingChange={(value) => setDenying(value ? item.approval.id : null)}
+          onDecide={(decision, message) => void decide(item.approval, decision, message)}
+          onOpen={() => open(row)}
+          platform={platform}
+        />
+      );
+    }
+    return <CollapsedRow key={item.key} item={item} selected={isSelected} onSelect={select} onOpen={() => open(row)} viewerId={me.user.id} handled={isHandled} />;
+  };
+
   return (
     <ShortcutScope page onKeyDown={onKeyDown} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
@@ -157,83 +229,26 @@ export function InboxPage() {
                 </span>
               }
               title="Needs you"
-              count={inbox.loaded ? needsYou.length + spendNeedsYou.length : null}
+              count={inbox.loaded ? needsYou.length : null}
             />
-            {inbox.loaded ? <SpendInboxRows items={spendNeedsYou} openNotices={spend.openNotices} /> : null}
             {!inbox.loaded ? (
               <p className="px-4 py-3 text-xs text-muted-foreground">{inbox.error ? "Can't load the Inbox." : "Loading"}</p>
             ) : needsYou.length === 0 ? (
-              spendNeedsYou.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing needs you right now.</p> : null
+              <p className="px-4 py-3 text-xs text-muted-foreground">Nothing needs you right now.</p>
             ) : (
-              needsYou.map((item) =>
-                isAccessItem(item) ? (
-                  <AccessListItem
-                    key={item.key}
-                    item={item}
-                    selected={selected?.key === item.key}
-                    handled={false}
-                    viewerId={me.user.id}
-                    workspaceId={workspace.id}
-                    onSelect={() => setSelectedKey(item.key)}
-                    onOpen={() => open(item)}
-                    onAnswered={() => {
-                      const index = needsYou.findIndex((candidate) => candidate.key === item.key);
-                      setSelectedKey(needsYou[index + 1]?.key ?? needsYou[index - 1]?.key ?? null);
-                    }}
-                  />
-                ) : item.kind === "approval" && selected?.key === item.key ? (
-                  <ExpandedApproval
-                    key={item.key}
-                    item={item}
-                    viewerId={me.user.id}
-                    deciding={deciding[item.approval.id]}
-                    denying={denying === item.approval.id}
-                    onDenyingChange={(value) => setDenying(value ? item.approval.id : null)}
-                    onDecide={(decision, message) => void decide(item.approval, decision, message)}
-                    onOpen={() => open(item)}
-                    platform={platform}
-                  />
-                ) : (
-                  <CollapsedRow key={item.key} item={item} selected={selected?.key === item.key} onSelect={() => setSelectedKey(item.key)} onOpen={() => open(item)} viewerId={me.user.id} />
-                ),
-              )
+              needsYou.map((row) => renderRow(row, false))
             )}
           </>
         ) : null}
-        {showHandled && (handled.length > 0 || spendHandled.length > 0 || filter === "done") ? (
+        {showHandled && (handled.length > 0 || filter === "done") ? (
           <>
             <SectionHeader
               icon={<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />}
               title={filter === "done" ? "Done" : "Handled today"}
-              count={handled.length + spendHandled.length}
+              count={handled.length}
             />
-            {handled.length === 0 && spendHandled.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing handled yet.</p> : null}
-            <SpendInboxRows items={spendHandled} handled />
-            {handled.map((item) =>
-              isAccessItem(item) ? (
-                <AccessListItem
-                  key={item.key}
-                  item={item}
-                  selected={selected?.key === item.key}
-                  handled
-                  viewerId={me.user.id}
-                  workspaceId={workspace.id}
-                  onSelect={() => setSelectedKey(item.key)}
-                  onOpen={() => open(item)}
-                  onAnswered={() => undefined}
-                />
-              ) : (
-                <CollapsedRow
-                  key={item.key}
-                  item={item}
-                  selected={selected?.key === item.key}
-                  onSelect={() => setSelectedKey(item.key)}
-                  onOpen={() => open(item)}
-                  viewerId={me.user.id}
-                  handled
-                />
-              ),
-            )}
+            {handled.length === 0 ? <p className="px-4 py-3 text-xs text-muted-foreground">Nothing handled yet.</p> : null}
+            {handled.map((row) => renderRow(row, true))}
           </>
         ) : null}
       </div>

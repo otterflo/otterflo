@@ -16,6 +16,7 @@ import { McpModule } from './mcp/mcp.module.js';
 import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
+import { RunnersModule } from './runners/runners.module.js';
 import { RunsModule } from './runs/runs.module.js';
 import { SearchModule } from './search/search.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
@@ -74,6 +75,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     SpendRequestsModule,
     // Data sources: read-only databases with column rules per audience (contracts/data-sources.md).
     SourcesModule,
+    // Remote runners on customers' own machines, dialling out with a token (contracts/remote-runners.md).
+    RunnersModule,
     // Automations: runs that start on a schedule, a change or a webhook (contracts/automations.md).
     AutomationsModule,
     HealthModule,

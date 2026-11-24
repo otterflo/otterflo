@@ -146,9 +146,12 @@ export class AutomationEventsService implements OnModuleInit {
 
   /**
    * Loop guard: whether an automation made this change, itself (its task) or through a run it
-   * started. Changes carry no run id, so a run's are its person's with its agent, from a minute
-   * before it was made until a minute after its run-ended listeners finished. Fails closed: when
-   * another run of that person and agent overlaps, its changes don't fire automations either.
+   * started. A change made with a run's storage token names its run (`by.runId`, from the
+   * token's `run` claim): it is an automation's exactly when that run is. A change with an agent
+   * and no run id (from before runs were recorded, or made with a token minted before) falls back
+   * to the old rule: its person's with its agent, from a minute before a run was made until a
+   * minute after its run-ended listeners finished. That fallback fails closed: when another run of
+   * that person and agent overlaps, its changes don't fire automations either.
    */
   private async madeByAutomation(change: AutomationChange): Promise<boolean> {
     const agent = change.by?.agent;
@@ -156,6 +159,15 @@ export class AutomationEventsService implements OnModuleInit {
     if (agent.id === AUTOMATION_AGENT_ID) return true;
     // Runs act for people: an author that isn't a person (Otterflo itself) is no run's.
     if (!isUuid(change.by?.userId)) return false;
+    const runId = change.by?.runId;
+    if (isUuid(runId)) {
+      const runs: Array<{ automated: boolean }> = await this.dataSource.query(
+        `SELECT "automation_id" IS NOT NULL AS "automated" FROM "runs" WHERE "id" = $1 AND "workspace_id" = $2`,
+        [runId, change.workspaceId],
+      );
+      if (runs[0]) return runs[0].automated;
+      // A run this workspace has no record of: decide as for a change without a run id.
+    }
     const rows: unknown[] = await this.dataSource.query(
       `SELECT 1 FROM "runs"
        WHERE "workspace_id" = $1 AND "automation_id" IS NOT NULL AND "started_by" = $2 AND "agent"->>'id' = $3
@@ -195,15 +207,16 @@ export function hears(trigger: EventTrigger, change: AutomationChange, folder: s
   return matchesFolder(change.path, folder, trigger.path);
 }
 
-function authorOf(value: unknown): Author | null {
+export function authorOf(value: unknown): Author | null {
   if (!value || typeof value !== 'object') return null;
-  const by = value as { userId?: unknown; name?: unknown; agent?: unknown };
+  const by = value as { userId?: unknown; name?: unknown; agent?: unknown; runId?: unknown };
   if (typeof by.userId !== 'string') return null;
   const agent = by.agent && typeof by.agent === 'object' ? (by.agent as { id?: unknown; name?: unknown }) : null;
   return {
     userId: by.userId,
     name: typeof by.name === 'string' ? by.name : '',
     agent: agent && typeof agent.id === 'string' ? { id: agent.id, name: typeof agent.name === 'string' ? agent.name : agent.id } : null,
+    runId: isUuid(by.runId) ? by.runId : null,
   };
 }
 

@@ -84,9 +84,10 @@ function consumerWith(deliveries = 1) {
     })),
     rootsOf: vi.fn(async () => [] as string[]),
   };
+  const hub = { publish: vi.fn(async (_event: unknown) => undefined) };
   const consumer = new RunEventsConsumer(
     {} as never,
-    { publish: vi.fn(async () => undefined) } as never,
+    hub as never,
     new RunHooks(),
     {} as never,
     dataSource as never,
@@ -101,7 +102,7 @@ function consumerWith(deliveries = 1) {
   (consumer as unknown as { redis: unknown }).redis = redis;
   const handle = (client: never, entry: [string, string[]]) =>
     (consumer as unknown as { handle(client: never, entry: [string, string[]]): Promise<void> }).handle(client, entry);
-  return { consumer, redis, handle, dataSource, shareRoots };
+  return { consumer, redis, handle, dataSource, shareRoots, hub };
 }
 
 const entry = (streamId: string, type: string, data: unknown): [string, string[]] => [
@@ -245,8 +246,45 @@ describe('run events of a chat run', () => {
       title: 'Query Larkspur',
       roots: [root],
       sourceUses: [{ sourceId: use.sourceId, audienceId: null, levelsId: use.levelsId }],
+      // The key of its call, to take the call's answer when it finishes; never the input itself.
+      answerKey: expect.stringMatching(/^[0-9a-f]{32}$/),
     });
+    expect(JSON.stringify(stored[0]!.data)).not.toContain('SELECT');
     expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [`${use.sourceId}:default:${use.levelsId}`]]]);
+  });
+
+  it("takes the call's answer into a source tool step's step.finished, and keeps it out of Redis", async () => {
+    const { client, stored } = chatClient();
+    const { handle, shareRoots, hub } = consumerWith();
+    const sourceId = '5e6f7a8b-1111-4222-8333-944455556666';
+    const use = { sourceId, audienceId: null, levelsId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', levels: {} };
+    shareRoots.useOfStep.mockResolvedValueOnce({ roots: [root], sources: { uses: [use], all: false } });
+    await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'query_source', server: 'otterflo' }, title: 'Query', input: { source: 'Larkspur', sql: 'SELECT id FROM accounts' } }));
+    const answer = { tool: 'query_source', rows: [[1]] };
+    const taken: unknown[][] = [];
+    const query = (client as unknown as { query: ReturnType<typeof vi.fn> }).query;
+    const original = query.getMockImplementation() as (sql: string, params: unknown[]) => Promise<unknown>;
+    query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes(`"type" = 'step.started'`)) return { rows: [{ data: stored[0]!.data }], rowCount: 1 };
+      if (sql.startsWith('DELETE FROM "run_source_answers" WHERE "id"')) {
+        taken.push(params);
+        return { rows: [{ source_id: sourceId, audience_key: 'default', levels_id: use.levelsId, answer }], rowCount: 1 };
+      }
+      return original(sql, params);
+    });
+    await handle(client, entry('1-2', 'step.finished', { stepId: 's1', status: 'ok', summary: 'Done' }));
+    // The oldest answer with the step's key, from the source the step was recorded on.
+    expect(taken).toEqual([[runId, 'query_source', stored[0]!.data.answerKey, false, [sourceId]]]);
+    expect(stored[1]).toEqual({
+      type: 'step.finished',
+      data: { stepId: 's1', status: 'ok', summary: 'Done', answer, answerUse: { sourceId, audienceId: null, levelsId: use.levelsId } },
+    });
+    // Other API instances hear of it without the answer, and read it from the table.
+    expect(hub.publish).toHaveBeenLastCalledWith({ runId, seq: 2, type: 'step.finished', data: { stepId: 's1', status: 'ok', summary: 'Done' }, reload: true });
+    // A step that failed takes nothing.
+    taken.length = 0;
+    await handle(client, entry('1-3', 'step.finished', { stepId: 's2', status: 'error', summary: 'Timed out' }));
+    expect(taken).toEqual([]);
   });
 
   it('counts a step as every folder its person can open when where it works cannot be told', async () => {
@@ -257,6 +295,8 @@ describe('run events of a chat run', () => {
     await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read', input: { path: '/x' } }));
     expect(shareRoots.rootsOf).toHaveBeenCalledWith(userId, userId);
     expect(stored[0]!.data.roots).toEqual([root]);
+    // Its hidden marker names no folder (contracts/chat-sharing.md, "Hidden parts").
+    expect(stored[0]!.data.unplaced).toBe(true);
     expect(roots).toEqual([[runId, 1, 'step', 's1', [root], []]]);
   });
 

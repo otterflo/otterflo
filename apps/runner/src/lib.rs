@@ -15,6 +15,7 @@ pub mod prices;
 pub mod protocol;
 pub mod proxy;
 pub mod records;
+pub mod remote;
 pub mod rules;
 pub mod runner;
 pub mod sandbox;

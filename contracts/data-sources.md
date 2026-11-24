@@ -1,6 +1,6 @@
 # Data sources
 
-**Status: v1 built (2026-11-23), read-only, PostgreSQL only.** The web app's screens are in `apps/web/src/features/sources` (Paper boards W37 to W40): Connect Postgres under Settings › Connections, and the Connections activity with each database's Tables, Masking and Access. The architecture is in `docs/architecture.md`, "Databases and warehouses".
+**Status: v1 built (2026-11-23), read-only, PostgreSQL only.** The web app's screens are in `apps/web/src/features/sources` (Paper boards W37 to W40): Connect Postgres under Settings › Connections, and the Connections activity with each database's Tables, Masking and Access. Since 2026-11-24 a table opens as a tab in Files (W39), Masking shows a made-up sample row as each audience gets it (W38), and a chat's query and describe steps show their answers (W40). The architecture is in `docs/architecture.md`, "Databases and warehouses".
 
 A workspace connects a database it already has. An owner or admin decides, for each column and each audience, whether people see it as it is (**visible**), see it masked (**masked**), or don't see it at all (**hidden**). People, and the agents working for them, then query the database, and each sees only what their audience may.
 
@@ -15,7 +15,8 @@ The rule above everything else: **a masked or hidden value never leaves the runn
 | `kind` | `postgres`. Other kinds come later |
 | `name` | 1 to 80 characters, unique in the workspace regardless of case |
 | `teamId`, `folder` | The team folder the source is mounted in: `{ teamId, name, rootId }`. See "Placement" |
-| `connection` | `{ host, port, database, user, sslMode, hasPassword }`. Owners and admins only. `sslMode` is `disable`, `prefer` (the default) or `require`. The password is write-only |
+| `connection` | `{ host, port, database, user, sslMode, hasPassword }`. Owners and admins only. `sslMode` is `disable`, `prefer` (the default) or `require`. The password is write-only. Null when a remote runner serves the source: its settings live on that runner only ("Remote runners") |
+| `runner` | `{ id, name, status }` of the remote runner that serves it (`status` `online` or `offline`), or null for the deployment's runners |
 | `schemas` | The schemas it reads, in search order. Default `["public"]`. At most 10 |
 | `enforcement` | `checker` (the default) or `database`: see "Masking" |
 | `status` | `untested`, `ready`, `warning`, `refused` or `unreachable` ("Connection test") |
@@ -129,9 +130,9 @@ Every query runs in `BEGIN READ ONLY`, through a cursor (`DECLARE … NO SCROLL 
 | Method and path | Who | Body | Returns |
 |---|---|---|---|
 | `GET /v1/workspaces/:id/sources?teamId=` | Members | | `200` Source[]: the sources whose folder the caller can read, by name. `teamId` keeps one folder's |
-| `POST /v1/workspaces/:id/sources` | Owners, admins | `{ name, kind: "postgres", teamId, connection: { host, port?, database, user, password?, sslMode? }, schemas? }` | `201` Source, `untested` |
+| `POST /v1/workspaces/:id/sources` | Owners, admins | `{ name, kind: "postgres", teamId, connection: { host, port?, database, user, password?, sslMode? }, schemas? }`, or `runnerId` in place of `connection` | `201` Source, `untested`. `400` for both or neither |
 | `GET /v1/sources/:sourceId` | Who can read its folder | | `200` Source |
-| `PATCH /v1/sources/:sourceId` | Owners, admins | `{ name?, teamId?, connection?, schemas?, enforcement?, defaultDbRole? }`. In `connection`, a missing `password` keeps the saved one; `null` removes it | `200` Source |
+| `PATCH /v1/sources/:sourceId` | Owners, admins | `{ name?, teamId?, connection?, runnerId?, schemas?, enforcement?, defaultDbRole? }`. In `connection`, a missing `password` keeps the saved one; `null` removes it. `runnerId`: a runner serves it from now on, and its connection and password here are dropped; `null` together with a whole `connection` goes back to the deployment's runners. Either sets `status` back to `untested` | `200` Source |
 | `DELETE /v1/sources/:sourceId` | Owners, admins | | `204` |
 | `POST /v1/sources/:sourceId/test` | Owners, admins | | `200` `{ source, check }`. `check`: `{ status, message, problems: string[], warnings: string[], serverVersion, tables }` |
 | `GET /v1/sources/:sourceId/schema` | Who can read its folder | | `200` `{ audience, tables: [{ schema, name, kind, rows, columns: [{ name, type, nullable, primaryKey, access, mask }] }] }`, as the caller's audience sees it: hidden columns, and tables with none left, are left out |
@@ -157,6 +158,7 @@ Every query runs in `BEGIN READ ONLY`, through a cursor (`DECLARE … NO SCROLL 
 - All three are read-only (`readOnlyHint`). `query_source` still asks by default: it sends rows of the workspace's data to the agent's model provider. A workspace or a person can set it to Allowed. The tool keys are in the tool rules (`GET /v1/workspaces/:id/tool-rules`), in a group of their own: `data`, "Query data sources".
 - For a run, the asker is the run's person. A **task run** reaches the sources mounted in its task's team folder only, as its file tools do; a chat run reaches the sources its person can query.
 - Problems the agent can fix come back as tool errors with the same messages as REST.
+- **In a chat** (2026-11-24): what a chat run's `describe_source` and `query_source` return, already masked for its person, is kept and shown with the run's step, capped at 200 rows and 256 KB, to the readers who may see it (`contracts/agent-runs.md`, "Database answers"; `contracts/chat-sharing.md`, "Data sources"). Task runs and API keys keep nothing.
 
 ## API to runner
 
@@ -178,7 +180,12 @@ Connectors live in the runner, and source queries never run in a sandbox: agents
 - Nothing new listens in the runner: sandbox networks reach the runner's container, where only the model proxy listens.
 - `ALLOW_PRIVATE_SOURCES` (runner; default `true`): with `false`, the runner refuses a host that is, or resolves to, a private, loopback or link-local address, checked as it connects. Set it to `false` on a server many workspaces share, so a source can't point at the deployment's own databases.
 
-**Remote runners (later).** A runner on a customer's network holds that workspace's source credentials itself and dials out: it long-polls the API for requests (`GET /v1/runners/:id/source-requests?wait=25`, with its runner token) and posts replies (`POST …/source-requests/:requestId/reply`). The bodies are the same request and reply, sealed with the runner's own key, without `connection`.
+**Remote runners (built 2026-11-24, `contracts/remote-runners.md`, "Sources on a runner").** A source with a `runnerId` is served by that runner only, which holds its settings in its own sources file; the API stores none of them.
+
+- The request goes to that runner's channel instead of `otterflo:source-requests`: a `source` item in its work poll (`GET /v1/runner/work`, with its runner token), the same request without `connection`. The runner fills the connection in from its file, runs the same checks (b), and (a) under `enforcement: "database"`, and posts the same reply to `POST /v1/runner/source-requests/:requestId/reply`, once. The asker's levels still come from the API.
+- In Redis the request and the reply stay sealed with the key above. The API instance that answers the poll opens the request to send it over HTTPS, and the one that takes the reply seals it onto `otterflo:source-replies:<id>`, where the asking instance waits as for server runners.
+- While the runner is offline (no heartbeat or poll for 60 seconds), a request answers `503` at once: "The runner <name> is offline, so <source> can't be read." A runner that doesn't answer in time: "The runner <name> didn't answer for <source>. Try again shortly." A revoked runner's sources are `unreachable` until they get another runner or a connection.
+- The setup script names the login role `otterflo_reader`: the source's `user` is on the runner, not here.
 
 ## Errors
 
@@ -190,7 +197,7 @@ Connectors live in the runner, and source queries never run in a sandbox: agents
 | `403 forbidden` | Managing a source as a member; querying one in a folder the caller can't read |
 | `404 not_found` | A source that doesn't exist, or that the caller can't see at all |
 | `409 conflict` | Querying a source that is `untested`, `refused` or `unreachable`: "Test the connection of <source> first." |
-| `503 unavailable` | No runner answered in time ("No runner answered for <source>. Try again shortly."), the database can't be reached, or `AGENTS_SERVICE_TOKEN` isn't set |
+| `503 unavailable` | No runner answered in time ("No runner answered for <source>. Try again shortly."), the database can't be reached, `AGENTS_SERVICE_TOKEN` isn't set, or the remote runner that serves the source is offline |
 
 ## Placement
 
@@ -203,5 +210,4 @@ The tree's mount entries in the storage service are out of scope for v1: the API
 - Writes. v1 is read-only. Proposed changes, approved by a person and applied by the runner, come later.
 - MySQL, SQL Server, Supabase and the warehouses (`docs/architecture.md`).
 - Hidden rows (row-level security).
-- Remote runners ("API to runner").
 - An audit log of queries and rule changes.

@@ -56,6 +56,7 @@ export function Composer({
   disabledReason,
   draftKey,
   restore,
+  release,
 }: {
   activeFile: ChatPanelFile | null;
   agents: readonly AgentEntry[];
@@ -85,6 +86,11 @@ export function Composer({
   draftKey: string;
   /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
   restore?: { key: number; text: string } | null;
+  /**
+   * A message that went another way (asked to go over a budget, W44): the field lets go of it and
+   * the files picked for it, if it still holds that message. A new `key` does it again.
+   */
+  release?: { key: number; content: string } | null;
 }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -112,6 +118,15 @@ export function Composer({
   if (restore && restore.key !== restoredKey) {
     setRestoredKey(restore.key);
     setText(restore.text);
+  }
+  // A message asked about waits above the composer now: sending it from here would send it twice.
+  const [releasedKey, setReleasedKey] = useState<number | null>(null);
+  if (release && release.key !== releasedKey) {
+    setReleasedKey(release.key);
+    if (text.trim() === release.content.trim()) {
+      setText("");
+      setPicked([]);
+    }
   }
   useEffect(() => {
     if (restoredKey === null) return;

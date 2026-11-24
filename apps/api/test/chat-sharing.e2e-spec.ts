@@ -347,14 +347,33 @@ describe('chat sharing (e2e)', () => {
       ['run.finished', true],
     ]);
     expect(seen[3]!.data.text).toBe('General has a plan. ');
-    expect(seen[4]!.data).toMatchObject({ stepId: 'l2', hidden: true, source: 'Finance' });
+    // Where it worked couldn't be told: hidden, without naming a folder it may never have touched.
+    expect(seen[4]!.data).toEqual({ seq: seen[4]!.id, stepId: 'l2', hidden: true, unplaced: true });
+    expect(seen[5]!.data).toEqual({ seq: seen[5]!.id, stepId: 'l2', status: 'ok', hidden: true, unplaced: true });
     expect(JSON.stringify(seen)).not.toContain('secret');
-    // A search works across folders, so it counts as every one.
+    // A search works across folders, so it counts as every one, and names one.
     const search = await ask(priya, chat.id, 'Search');
     await emit(search, 'run.started', {});
     await emit(search, 'step.started', { stepId: 's1', tool: { name: 'search_files', server: 'otterflo' }, title: 'Search for "q"', input: { query: 'q' } });
     await finish(search);
     expect((await events(sam, search))[1]!.data).toMatchObject({ hidden: true, source: 'Finance' });
+    // A read of a folder no team has failed: it stays hidden (every folder, fail closed), and names none.
+    const missing = await ask(priya, chat.id, 'Read the archive');
+    await emit(missing, 'run.started', {});
+    await emit(missing, 'step.started', { stepId: 'm1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md', input: { path: '/Archive/old.md' } });
+    await emit(missing, 'step.finished', { stepId: 'm1', status: 'error', summary: 'No such file' });
+    await finish(missing);
+    const forSam = (await events(sam, missing)).filter((e) => e.event.startsWith('step.'));
+    expect(forSam.map((e) => e.data)).toEqual([
+      { seq: forSam[0]!.id, stepId: 'm1', hidden: true, unplaced: true },
+      { seq: forSam[1]!.id, stepId: 'm1', status: 'error', hidden: true, unplaced: true },
+    ]);
+    expect(JSON.stringify(forSam)).not.toContain('Finance');
+    // Priya opens every folder it counts as: she sees the step as it is, without the API's own fields.
+    const forPriya = (await events(priya, missing)).find((e) => e.event === 'step.started')!;
+    expect(forPriya.data).toEqual({ seq: forPriya.id, stepId: 'm1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md' });
+    const recorded = (await t.db.query(`SELECT roots FROM run_roots WHERE run_id = $1`, [missing])).rows[0];
+    expect([...recorded.roots].sort()).toEqual([general.rootId, finance.rootId].sort());
   });
 
   it("reads where a coding agent's steps work from their input, and counts the shell as every folder", async () => {
@@ -377,8 +396,9 @@ describe('chat sharing (e2e)', () => {
     const seen = new Map((await events(sam, runId)).filter((e) => e.event === 'step.started').map((e) => [e.data.stepId, e.data]));
     expect(seen.get('read')).toMatchObject({ title: 'read', tool: { name: 'read', server: 'sandbox' } });
     expect(seen.get('edit')).toMatchObject({ hidden: true, source: 'Finance' });
-    expect(seen.get('local')).toMatchObject({ hidden: true, source: 'Finance' });
-    expect(seen.get('shell')).toMatchObject({ hidden: true, source: 'Finance' });
+    // A path it can't read, and the shell: every folder, so hidden, and naming none.
+    expect(seen.get('local')).toEqual({ seq: expect.any(Number), stepId: 'local', hidden: true, unplaced: true });
+    expect(seen.get('shell')).toEqual({ seq: expect.any(Number), stepId: 'shell', hidden: true, unplaced: true });
     expect(seen.get('mcp')).toMatchObject({ title: 'mcp' });
     const roots = (await t.db.query(`SELECT ref, roots FROM run_roots WHERE run_id = $1 ORDER BY seq`, [runId])).rows;
     expect(roots.find((row) => row.ref === 'read').roots).toEqual([general.rootId]);

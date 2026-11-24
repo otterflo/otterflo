@@ -58,8 +58,12 @@ export function PlaceMark({ place, size = 12 }: { place: HiddenPlace; size?: 12 
   return <TeamSquare color={team.color} icon={teamIconFor(team)} size={size} />;
 }
 
-/** A place in running text: its mark and its name. `boxed` sets it on a small chip (on a grey ground). */
+/**
+ * A place in running text: its mark and its name. `boxed` sets it on a small chip (on a grey
+ * ground). A step Otterflo couldn't place has none to show: its lead says so (hiddenStepsLead).
+ */
 export function PlaceChip({ place, boxed = false, className }: { place: HiddenPlace; boxed?: boolean; className?: string }) {
+  if (place.kind === "unplaced") return null;
   return (
     <span
       className={cn(

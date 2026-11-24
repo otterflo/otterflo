@@ -94,7 +94,7 @@ One Rust program, the runner (`apps/runner`), carries out every agent run. It re
 A runner holds **connections**, of one kind or both:
 
 - **Server:** the runner sits inside an Otterflo deployment (our cloud, or a self-hosted install) and takes runs for every workspace from the deployment's job queue. It is trusted.
-- **Remote:** the runner dials out to the API with a token for one workspace. It runs on a customer's own machine or network, or as the desktop app on a person's Mac (a token for one person). It is not trusted: it only ever sees runs sent to it, and gets tokens scoped to each run.
+- **Remote:** the runner dials out to the API with a token for one workspace. It runs on a customer's own machine or network, or as the desktop app on a person's Mac (a token for one person). It is not trusted: it only ever sees runs sent to it, and gets tokens scoped to each run. Built for one workspace (2026-11-24): `contracts/remote-runners.md`; the desktop app's token for one person comes later.
 
 One runner can hold both at once, for example a machine that runs a self-hosted install's jobs and is also the runner for a cloud workspace.
 
@@ -168,6 +168,6 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 
 1. Storage service: tree, uploads, versions, Rewind, live feed. Product API: accounts, workspaces, team folders, tokens, chats, MCP. Web workbench.
 2. Agent chat: agents that answer in chats and work on files, with approvals, Keep and Rewind.
-3. Runner (Rust): agent runs in server mode first (done: it runs every run). Then remote mode on a customer's machine, with read-only, masked databases mounted in the tree: PostgreSQL, MySQL, SQL Server and Supabase first, then more databases and warehouses.
+3. Runner (Rust): agent runs in server mode first (done: it runs every run). Then remote mode on a customer's machine (done: runs and PostgreSQL sources, `contracts/remote-runners.md`), with read-only, masked databases mounted in the tree: PostgreSQL, MySQL, SQL Server and Supabase first, then more databases and warehouses.
 4. Desktop app and sync engine, Mac first.
 5. More mounted tools and connections.
