@@ -80,8 +80,16 @@ export function PlaceList({ places, boxed = false }: { places: readonly HiddenPl
     <>
       {places.map((place, index) => (
         <Fragment key={`${place.kind}:${place.name}`}>
-          {index > 0 ? <span className="shrink-0 text-muted-foreground">{index === places.length - 1 ? "and" : ","}</span> : null}
-          <PlaceChip place={place} boxed={boxed} />
+          {index > 0 && index === places.length - 1 ? <span className="shrink-0 text-muted-foreground">and</span> : null}
+          {index < places.length - 2 ? (
+            // The comma hugs its place: on its own, the row's gap would set it apart on both sides.
+            <span className="inline-flex shrink-0 items-center">
+              <PlaceChip place={place} boxed={boxed} />
+              <span className="text-muted-foreground">,</span>
+            </span>
+          ) : (
+            <PlaceChip place={place} boxed={boxed} />
+          )}
         </Fragment>
       ))}
     </>

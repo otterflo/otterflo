@@ -35,7 +35,7 @@ import { isRunActive, type RunState, type StepView } from "../run-state";
 import type { Approval } from "../run-types";
 import { useNow } from "../use-now";
 import { useRun } from "../use-runs";
-import { runCostLine, runSteps, sessionLog, stepKind, type StepKind } from "./posts";
+import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepKind } from "./posts";
 
 /*
  * A run's session (W47, "Session, steps open"), in the panel at the right of the chat: how the
@@ -345,6 +345,7 @@ function ApprovalRow({ approval, by, viewerId }: { approval: Approval; by: { use
 function SessionEnd({ run, viewerId, openPath }: { run: RunState; viewerId: string; openPath: (path: string) => void }) {
   if (!run.ended && run.status !== "stopped" && run.status !== "failed") return null;
   const hidden = run.endHidden;
+  const summary = sessionSummary(run);
   return (
     <div className="flex flex-col gap-2 px-1">
       {run.status === "failed" ? (
@@ -356,7 +357,7 @@ function SessionEnd({ run, viewerId, openPath }: { run: RunState; viewerId: stri
       {run.status === "stopped" && run.stoppedBy ? (
         <p className="text-xs text-muted-foreground">Stopped by {run.stoppedBy.userId === viewerId ? "you" : firstName(run.stoppedBy.name)}</p>
       ) : null}
-      {hidden ? <HiddenNote sources={hidden} /> : run.summary ? <p className="text-xs leading-4 whitespace-pre-wrap text-foreground">{run.summary}</p> : null}
+      {hidden ? <HiddenNote sources={hidden} /> : summary ? <p className="text-xs leading-4 whitespace-pre-wrap text-foreground">{summary}</p> : null}
       {run.changedFiles.length ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>

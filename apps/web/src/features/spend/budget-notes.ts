@@ -1,6 +1,6 @@
 import type { Budget } from "./api";
 import { currentMonth, resetsOn } from "./money";
-import { possessive, type AskInput, type BudgetRefusal } from "./requests";
+import { askerPossessive, type AskInput, type BudgetRefusal } from "./requests";
 
 /*
  * The note a chat keeps above its composer after a monthly budget refused a message's run (W44 ·
@@ -74,7 +74,7 @@ export function budgetAllowsRuns(note: BudgetNote, budgets: readonly Budget[] | 
 
 /** "Marketing's budget is spent until Dec 1. You can still write here; a new agent run needs an owner or admin's OK." */
 export function budgetNoteText(note: BudgetNote): string {
-  const owner = possessive(note.refusal.budget);
+  const owner = askerPossessive(note.refusal.budget);
   const until = resetsOn(note.refusal.month);
   return `${owner.charAt(0).toUpperCase()}${owner.slice(1)} budget is spent${until ? ` until ${until}` : ""}. You can still write here; a new agent run needs an owner or admin's OK.`;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "@/lib/api/types";
 import { applyRunEvents, emptyRunState, type RunState } from "../../run-state";
 import type { Approval, Run, RunEvent } from "../../run-types";
-import { endLine, isPostsRun, postMayHaveLanded, runCostLine, runSteps, sessionLog, statusLine, stepCounts, stepKind } from "../posts";
+import { endLine, isPostsRun, postMayHaveLanded, runCostLine, runSteps, sessionLog, sessionSummary, statusLine, stepCounts, stepKind } from "../posts";
 
 const priya = { userId: "u_priya", name: "Priya Shah" };
 const sam = { userId: "u_sam", name: "Sam Okafor" };
@@ -175,5 +175,25 @@ describe("posts and the session", () => {
     expect(sessionLog(current, "Otterflo")).toBe(
       ["Otterflo for Priya Shah · claude-opus-5-5 · running", "> Reading the plan first.", "- [ok] Read plan.md — Version 3", "- hidden step (used Finance)", "Summary: Tidied it."].join("\n"),
     );
+  });
+
+  it("shows the summary under the steps unless it repeats the agent's last note, or is hidden", () => {
+    const notes = (...texts: string[]): RunEvent[] =>
+      texts.flatMap((text, index) => [
+        { type: "message.delta", seq: 2 + index * 3, text },
+        { type: "message.completed", seq: 3 + index * 3, messageId: null, text },
+        step(4 + index * 3, `s${index}`, "read_file", `Read ${index}.md`),
+      ]);
+    const finished = (seq: number, summary: string): RunEvent => ({ type: "run.finished", seq, status: "finished", summary, usage: null, changedFiles: [], conflicts: [] });
+
+    // The agent's final message is its summary: once is enough.
+    expect(sessionSummary(state([...notes("Let me look.", "All done. I read the notes."), finished(20, "All done. I read the notes.")]))).toBeNull();
+    expect(sessionSummary(state([...notes("All done.  "), finished(20, " All done.")]))).toBeNull();
+    // A summary of its own, or one with no note at all, shows.
+    expect(sessionSummary(state([...notes("Let me look."), finished(20, "Read 1 file.")]))).toBe("Read 1 file.");
+    expect(sessionSummary(state([finished(2, "Stopped: the budget is spent.")]))).toBe("Stopped: the budget is spent.");
+    // Hidden from this reader, or none.
+    expect(sessionSummary({ ...state([...notes("Let me look."), finished(20, "Done.")]), endHidden: ["Finance"] })).toBeNull();
+    expect(sessionSummary(state([]))).toBeNull();
   });
 });

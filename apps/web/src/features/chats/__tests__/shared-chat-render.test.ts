@@ -46,6 +46,17 @@ describe("hidden parts as a reader sees them (W28)", () => {
     expect(source).toContain("with more access than yours");
   });
 
+  it("lists places as 'A, B and C', each comma against its place, not set apart by the row's gap", () => {
+    const text = (markup: string) => markup.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+    const three = html(createElement(HiddenAnswer, { sources: ["Customer data", "Customer success", "Sales"] }));
+    expect(text(three)).toContain("|Customer data|,|Customer success|and|Sales|");
+    // The comma shares a wrapper with its place, so no gap comes between them.
+    expect(three).toMatch(/Customer data<\/span><\/span><span class="text-muted-foreground">,<\/span><\/span>/);
+    const two = html(createElement(HiddenAnswer, { sources: ["Customer data", "Finance"] }));
+    expect(text(two)).toContain("|Customer data|and|Finance|");
+    expect(two).not.toContain(">,<");
+  });
+
   it("folds hidden steps into one line per place, says whose access, and who a hidden step waits for", () => {
     const run: RunState = {
       ...emptyRunState("run-1"),

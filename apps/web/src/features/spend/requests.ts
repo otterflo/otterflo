@@ -206,15 +206,23 @@ export function possessive(budget: Pick<BudgetRef, "name" | "scope">): string {
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The refusal's heading: "Marketing's November budget is spent". */
-export function refusalTitle(refusal: Pick<BudgetRefusal, "budget" | "month">): string {
-  return `${capitalize(possessive(refusal.budget))} ${monthLabel(refusal.month)} budget is spent`;
+/**
+ * possessive() for the person a refusal is shown to. A refusal reaches the run's own person, and a
+ * person budget only charges that person's runs, so a person budget is always theirs: "your".
+ */
+export function askerPossessive(budget: Pick<BudgetRef, "name" | "scope">): string {
+  return budget.scope === "person" ? "your" : possessive(budget);
 }
 
-/** Who a refused run belongs with: "New runs in Marketing", "New runs for Marcus", "New runs". */
+/** The refusal's heading: "Marketing's November budget is spent", "Your November budget is spent". */
+export function refusalTitle(refusal: Pick<BudgetRefusal, "budget" | "month">): string {
+  return `${capitalize(askerPossessive(refusal.budget))} ${monthLabel(refusal.month)} budget is spent`;
+}
+
+/** Who a refused run belongs with: "New runs in Marketing", "Your new runs", "New runs". */
 function newRuns(budget: BudgetRef): string {
   if (budget.scope === "team") return `New runs in ${budget.name}`;
-  if (budget.scope === "person") return `New runs for ${budget.name.split(/\s+/)[0]}`;
+  if (budget.scope === "person") return "Your new runs";
   return "New runs";
 }
 

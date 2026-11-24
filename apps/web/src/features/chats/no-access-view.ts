@@ -23,6 +23,31 @@ export type NoAccessView =
       line: string;
     };
 
+/** The chat query's state, as far as the screen for a chat they can't open needs it. */
+export interface ChatQueryState {
+  isError: boolean;
+  isSuccess: boolean;
+  isFetching: boolean;
+  error: unknown;
+}
+
+/**
+ * The refusal the chat panel shows, or null. A query with no data goes back to pending, its error
+ * cleared, each time it asks again (the 15-second check while a request waits), so while that
+ * check runs the last refusal for the same chat stays: the screen, the form being filled in and
+ * the request just sent don't flash away and start over.
+ */
+export function shownRefusal(
+  query: ChatQueryState,
+  chatId: string | null | undefined,
+  last: { chatId: string; error: unknown } | null,
+): { error: unknown } | null {
+  if (!chatId) return null;
+  if (query.isError) return { error: query.error };
+  if (!query.isSuccess && query.isFetching && last?.chatId === chatId) return { error: last.error };
+  return null;
+}
+
 /**
  * `local`: what this screen knows since the 403 came (a request it sent, or null once withdrawn);
  * it wins over the 403's own `request`, which is only as new as the last read.

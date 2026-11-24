@@ -36,6 +36,7 @@ import { LoadEarlier, PersonMessage, QueuedPersonMessage, StartOfHistory } from 
 import { ChatMarkdown } from "./chat-markdown";
 import { HiddenAnswer } from "./hidden-line";
 import { NoAccess, NoAccessHeader } from "./no-access";
+import { shownRefusal } from "./no-access-view";
 import { PeopleDialog } from "./people-dialog";
 import { Composer, type ComposerSubmit } from "./composer";
 import { approvalKeyDecision } from "./keys";
@@ -89,7 +90,13 @@ export function ChatPanel({
     // A chat the person can't open asks again now and then, so an approved request opens it (W46).
     refetchInterval: (query) => (isApiError(query.state.error) && query.state.error.status === 403 ? 15_000 : false),
   });
-  const messages = useInfiniteQuery({ ...messagePagesQuery(chatId ?? ""), enabled: Boolean(chatId) && !chat.isError, retry: false });
+  // The last refusal, kept on screen while the chat is asked for again (./no-access-view.ts).
+  const [lastRefusal, setLastRefusal] = useState<{ chatId: string; error: unknown } | null>(null);
+  if (chatId && chat.isError && (lastRefusal?.chatId !== chatId || lastRefusal.error !== chat.error)) {
+    setLastRefusal({ chatId, error: chat.error });
+  }
+  const refusal = shownRefusal(chat, chatId, lastRefusal);
+  const messages = useInfiniteQuery({ ...messagePagesQuery(chatId ?? ""), enabled: Boolean(chatId) && !refusal, retry: false });
   // Shared with the settings screens (the same queries); coding agents come and go as runners
   // report their images, so a minute's staleness is fine.
   const settings = useQuery({ ...agentSettingsQuery(workspaceId), staleTime: 60_000 });
@@ -233,11 +240,11 @@ export function ChatPanel({
   const column = wide ? "mx-auto w-full max-w-[760px]" : "";
   const readOnly = chat.data?.access === "view";
 
-  const missing = chatId && chat.isError;
+  const missing = refusal !== null;
   const content = (
     <>
-      {missing ? (
-        <NoAccessHeader notFound={isApiError(chat.error, "not_found")} />
+      {refusal ? (
+        <NoAccessHeader notFound={isApiError(refusal.error, "not_found")} />
       ) : (
         <ChatHeader
           workspaceId={workspaceId}
@@ -255,8 +262,8 @@ export function ChatPanel({
         />
       )}
 
-      {missing ? (
-        <NoAccess chatId={chatId} error={chat.error} onNewChat={() => setChatId(null)} />
+      {refusal && chatId ? (
+        <NoAccess chatId={chatId} error={refusal.error} onNewChat={() => setChatId(null)} />
       ) : (
         <>
           <MessageScroller chatId={chatId} version={`${history.length}:${run.lastSeq}:${queued ? 1 : 0}`}>

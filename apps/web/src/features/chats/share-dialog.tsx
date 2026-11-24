@@ -309,10 +309,10 @@ function ShareForm({
                       )}
                     >
                       <PersonAvatar name={person.name} image={person.image} size="xs" />
-                      <span className="truncate">
+                      <span className="max-w-[55%] shrink-0 truncate">
                         <CommandHighlight text={person.name} ranges={ranges} />
                       </span>
-                      <span className="ml-auto truncate pl-3 text-xs text-muted-foreground">{person.email}</span>
+                      <span className="ml-auto min-w-0 truncate pl-3 text-xs text-muted-foreground">{person.email}</span>
                     </div>
                   ))}
                 </div>

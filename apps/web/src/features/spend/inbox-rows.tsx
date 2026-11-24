@@ -193,7 +193,7 @@ function SpendRow({ item, handled, selected, onSelect }: { item: SpendInboxItem;
           <Outcome icon={Tick02Icon} text={request.status === "raised" ? `Raised ${formatCents(request.raisedCents ?? 0, { whole: true })}` : "Allowed"} success />
         )
       ) : (
-        <Chip tone="agent">Over budget</Chip>
+        <Chip tone="destructive">Over budget</Chip>
       );
     } else {
       title = outcomeTitle(request);

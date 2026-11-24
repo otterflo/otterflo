@@ -119,7 +119,7 @@ export function SourcePage() {
         </div>
         {manage ? (
           <Tabs value={tab} onValueChange={(value) => setTab(value as SourceTab)}>
-            <TabsList variant="line" className="gap-[18px] border-b-0">
+            <TabsList variant="line" className="gap-[18px] border-b-0 group-data-horizontal/tabs:border-b-0">
               {(Object.keys(TAB_LABELS) as SourceTab[]).map((key) => (
                 <TabsTrigger key={key} value={key} className="px-0">
                   {TAB_LABELS[key]}

@@ -10,6 +10,7 @@ import { budgetsQuery } from "./api";
 import { budgetAllowsRuns, budgetNotes, budgetNoteText } from "./budget-notes";
 import { BudgetGauge } from "./spend-bits";
 import {
+  askerPossessive,
   budgetRefusal,
   refusalDetail,
   refusalTitle,
@@ -219,7 +220,7 @@ function CarryOn({ runId, className }: { runId: string; className?: string }) {
               ? `${answered.decidedBy?.name.split(/\s+/)[0] ?? "An owner"} didn't let it go over.`
               : answered?.status === "expired"
                 ? "Nobody answered within 7 days."
-                : `An owner or admin can let it carry on past ${spend.refusedBy.name}'s budget.`}
+                : `An owner or admin can let it carry on past ${askerPossessive(spend.refusedBy)} budget.`}
           </span>
         </>
       )}

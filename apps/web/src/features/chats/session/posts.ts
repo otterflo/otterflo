@@ -202,6 +202,22 @@ export function postMayHaveLanded(before: RunState, after: RunState): boolean {
   );
 }
 
+/**
+ * The summary the session shows under the steps, or null: not when it is hidden from the reader,
+ * and not when it only repeats the agent's last note above it, as an agent's summary is often its
+ * final message (the chat's own run view leaves it out then too).
+ */
+export function sessionSummary(state: Pick<RunState, "blocks" | "summary" | "endHidden">): string | null {
+  const summary = state.summary?.trim();
+  if (state.endHidden || !summary) return null;
+  for (let index = state.blocks.length - 1; index >= 0; index--) {
+    const block = state.blocks[index]!;
+    if (block.kind !== "text" || block.hidden || !block.text.trim()) continue;
+    return block.text.trim() === summary ? null : state.summary;
+  }
+  return state.summary;
+}
+
 /** The session as plain text, for "Copy log": steps, notes, approvals and how it ended. */
 export function sessionLog(state: RunState, agentName: string): string {
   const lines: string[] = [];

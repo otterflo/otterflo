@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/http/errors";
 import { accessDetailsFromError, accessRequestsApi, cleanNote, openRequestFromConflict, parseAccessRequest, type AccessRequest } from "../access-requests";
-import { noAccessView, viewOnlyBar } from "../no-access-view";
+import { noAccessView, shownRefusal, viewOnlyBar, type ChatQueryState } from "../no-access-view";
 
 /*
  * Asking for access (W35, W46; contracts/chat-sharing.md, "Requesting access"): what the 403 says,
@@ -85,6 +85,23 @@ describe("the 403 for a chat the person can't open", () => {
     });
     // An API key, or nobody else to answer: no button.
     expect(noAccessView(forbidden({ ...base, canRequestAccess: false }), null)).toMatchObject({ kind: "cannot_ask", line: "Ask Priya to share it with you." });
+  });
+
+  it("keeps the refusal on screen while the 15-second check asks again", () => {
+    const refused = forbidden(base);
+    const last = { chatId: "chat-1", error: refused };
+    const query = (state: Partial<ChatQueryState>): ChatQueryState => ({ isError: false, isSuccess: false, isFetching: false, error: null, ...state });
+
+    expect(shownRefusal(query({ isError: true, error: refused }), "chat-1", null)).toEqual({ error: refused });
+    // Asking again puts a query with no data back to pending with no error: the screen stays.
+    expect(shownRefusal(query({ isFetching: true }), "chat-1", last)).toEqual({ error: refused });
+    // Approved: the chat opens.
+    expect(shownRefusal(query({ isSuccess: true, isFetching: true }), "chat-1", last)).toBeNull();
+    // Another chat loading, or no chat: nothing refused yet.
+    expect(shownRefusal(query({ isFetching: true }), "chat-2", last)).toBeNull();
+    expect(shownRefusal(query({ isError: true, error: refused }), null, last)).toBeNull();
+    // Loaded the first time, with no refusal known: nothing to show either.
+    expect(shownRefusal(query({ isFetching: true }), "chat-1", null)).toBeNull();
   });
 });
 
