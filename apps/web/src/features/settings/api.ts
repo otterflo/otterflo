@@ -82,8 +82,11 @@ export interface ModelProvider {
   /** It serves the workspace's default model. */
   isDefault: boolean;
   hasKey: boolean;
-  createdAt: string;
+  /** Null for the included row. */
+  createdAt: string | null;
   addedBy?: PersonRef | null;
+  /** The deployment's included models (contracts/agent-runs.md): one read-only row, never removed. */
+  included?: boolean;
 }
 
 export interface AddProviderInput {

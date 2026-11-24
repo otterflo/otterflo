@@ -88,6 +88,12 @@ export class ModelProviderDto {
   })
   addedBy: ModelProviderAdderDto | null;
 
-  @ApiProperty({ type: String, format: 'date-time' })
-  createdAt: Date;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Null for the Included row.' })
+  createdAt: Date | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Only on the read-only Included row (id "included"): the deployment\'s included models, for a workspace without a provider of its own (contracts/agent-runs.md, "Model resolution and included models").',
+  })
+  included?: true;
 }

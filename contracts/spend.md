@@ -41,6 +41,23 @@ A workspace never gets a surprise model bill. Every run has its own limit (`budg
   - `spentCents` is what runs spent in `month`, as far as the runners have reported (hundredths of a cent). `heldCents` is what runs going now have borrowed and not spent yet. `percent` is `spentCents` over the month's limit, rounded down.
 - ModelPrice: `{ id, provider, model, inputUsdPerMTok, outputUsdPerMTok, cachedInputUsdPerMTok, updatedAt, updatedBy }`. `cachedInputUsdPerMTok` is null when the model has no cache price; cached input then costs the input price.
 
+## Included AI
+
+A deployment can include models for workspaces that have none of their own (`contracts/agent-runs.md`, "Model resolution and included models"). They cost the deployment money, so their runs are capped twice, on top of everything above:
+
+| Cap | Set by | Counts |
+|---|---|---|
+| Monthly included allowance | `INCLUDED_MONTHLY_CENTS` (default 500, $5), per workspace | Every run on included models in the workspace, by the month it started (UTC) |
+| Daily cap | `INCLUDED_DAILY_CENTS` (default 10,000, $100), for the whole deployment | Every run on included models in every workspace, by the day it started (UTC) |
+
+- Runs on included models are charged through this ledger like any run: their person's, team's and workspace's monthly budgets still apply, the Usage page counts them, and each cap is one more limit their slices must fit in ("Slices").
+- **At start**, a run whose workspace's allowance is used up (spent plus held) answers `403` with code `included_spent`: "This month's included AI is used up. Add your own key in Settings." When the deployment's daily cap is: "Today's included AI is used up. Add your own key in Settings, or try again tomorrow." `details`: `{ limit: "month" | "day", limitCents, spentCents, heldCents }`. It isn't requestable: no one in the workspace can raise it. Adding a model provider of their own ends it.
+- **A slice** that doesn't fit is refused the same way (`403` `included_spent`, with `summary`: "This month's included AI is used up."), and the run stops as for a spent budget.
+- **Always priced.** An included model without a price never starts (`contracts/agent-runs.md`). When an included run ends and its runner sent no cost (`usage.costCents` null), the API costs it from its tokens at the operator's price (else, for a model the runner's own table prices, everything it borrowed), charges that to the caps and budgets, and writes it into the run's `usage.costCents`, so it never counts as unpriced.
+- `GET /v1/workspaces/:id/usage` adds, while included models are configured, `included: { allowanceCents, spentCents, heldCents }` for the month.
+- **What else bounds abuse:** only verified addresses run included models (email codes and Google prove the inbox; a password account is verified by its emailed link); a company lookup makes one workspace; lookups are rate-limited; the allowance is per workspace and the daily cap holds across all of them. A person who makes several workspaces gets an allowance in each, so the daily cap is the deployment's hard limit.
+- Stored in `included_spend` (per workspace and month) and `included_spend_daily` (per day), held and spent as `spend_totals`; `run_spend.included` and `included_day` mark a run on included models.
+
 ## Role caps for one run
 
 Owners set the largest `maxCostCents` a run may start with, for each role. It is `runBudgetCaps` in the agent settings (`contracts/agent-runs.md`): `{ member, admin, owner }`, in cents.

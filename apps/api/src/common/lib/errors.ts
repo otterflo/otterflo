@@ -18,6 +18,9 @@ export type ErrorCode =
   | 'budget_spent'
   | 'run_budget_over_cap'
   | 'model_unpriced'
+  | 'email_unverified'
+  | 'no_model'
+  | 'included_spent'
   | 'internal';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
@@ -56,6 +59,13 @@ export const rateLimited = (message = 'Too many requests. Slow down and try agai
 
 export const storageUnavailable = (message = 'The storage service is unavailable. Try again shortly.') =>
   new AppError('storage_unavailable', message, 503);
+
+/** 403: the caller's email address isn't verified yet (contracts/onboarding.md). */
+export const emailUnverified = (message = 'Verify your email address first: enter the code we sent you.') =>
+  new AppError('email_unverified', message, 403);
+
+/** 409: the workspace has no model the built-in agent can use (contracts/onboarding.md). */
+export const noModel = (message = 'This workspace has no model yet. Add one in Settings · Models.') => new AppError('no_model', message, 409);
 
 /** 503: something the API needs (such as the agent queue) is down for a moment. Try again. */
 export const unavailable = (message: string) => new AppError('unavailable', message, 503);

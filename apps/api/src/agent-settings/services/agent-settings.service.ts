@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { IncludedModels } from '../../model-providers/lib/included-models.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
@@ -35,6 +36,11 @@ export interface ResolvedAgentSettings {
  * The model for a run's small, quick calls: the workspace's fast model when it is on the run's
  * provider (the run's key serves both), else the provider's small model, else the run's model.
  */
+/** An included run's fast model: the deployment's INCLUDED_FAST_MODEL, else the run's model. */
+export function includedFastModel(included: IncludedModels, run: RunModel): RunModel {
+  return { provider: run.provider, id: included.fastModel ?? run.id };
+}
+
 export function fastModelFor(run: RunModel, chosen: RunModel | null): RunModel {
   if (chosen && chosen.provider === run.provider) return { provider: chosen.provider, id: chosen.id };
   const small = SMALL_MODELS[run.provider as ModelProviderKind];
@@ -117,6 +123,8 @@ export class AgentSettingsService {
 
   /** The model a run's small, quick calls use (see `fastModelFor`). */
   async fastModel(workspaceId: string, run: RunModel): Promise<RunModel> {
+    // A run on the deployment's included models: their fast model, else the run's (contracts/agent-runs.md).
+    if (await this.providers.servesIncluded(workspaceId, run)) return includedFastModel(this.providers.included!, run);
     const row = await this.settings.findOne({ where: { workspaceId }, select: { workspaceId: true, fastModel: true } });
     return fastModelFor(run, row?.fastModel ?? null);
   }

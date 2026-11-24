@@ -76,6 +76,24 @@ export const envSchema = z
      * an agent end to end before the registry marks it verified. Ignored when NODE_ENV is production.
      */
     DEV_VERIFIED_AGENTS: list,
+    /**
+     * Included models (contracts/agent-runs.md, "Model resolution and included models"): models the
+     * deployment includes for workspaces without a provider of their own. Off unless the provider is
+     * set. The key lives here only: never in the database, never returned, never sent to a remote runner.
+     */
+    INCLUDED_MODELS_PROVIDER: z.enum(['anthropic', 'openai', 'google', 'mistral', 'openai-compatible']).optional(),
+    INCLUDED_MODELS_API_KEY: z.string().optional(),
+    INCLUDED_MODELS_BASE_URL: httpUrl.optional(),
+    /** Comma-separated; the first is a new workspace's default model. */
+    INCLUDED_MODELS: list,
+    INCLUDED_FAST_MODEL: z.string().optional(),
+    /** For included models the runner's price table doesn't have, US dollars per million tokens. */
+    INCLUDED_PRICE_INPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
+    INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: z.coerce.number().min(0).max(1000).optional(),
+    /** Each workspace's included allowance a calendar month, in cents (contracts/spend.md, "Included AI"). */
+    INCLUDED_MONTHLY_CENTS: z.coerce.number().int().min(0).max(100_000_000).default(500),
+    /** The whole deployment's included spend a day (UTC), in cents. */
+    INCLUDED_DAILY_CENTS: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000),
     /** smtp://host:port. Unset: emails are written to the log instead. */
     SMTP_URL: z.string().optional(),
     MAIL_FROM: z.string().min(3).default('Otterflo <hello@otterflo.localhost>'),
@@ -85,6 +103,22 @@ export const envSchema = z
   .refine((env) => !!env.GOOGLE_CLIENT_ID === !!env.GOOGLE_CLIENT_SECRET, {
     message: 'Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither',
     path: ['GOOGLE_CLIENT_SECRET'],
+  })
+  .refine((env) => !env.INCLUDED_MODELS_PROVIDER || env.INCLUDED_MODELS.length > 0, {
+    message: 'list the included models (INCLUDED_MODELS) for INCLUDED_MODELS_PROVIDER',
+    path: ['INCLUDED_MODELS'],
+  })
+  .refine((env) => env.INCLUDED_MODELS_PROVIDER !== 'openai-compatible' || !!env.INCLUDED_MODELS_BASE_URL, {
+    message: 'openai-compatible included models need INCLUDED_MODELS_BASE_URL',
+    path: ['INCLUDED_MODELS_BASE_URL'],
+  })
+  .refine((env) => !env.INCLUDED_MODELS_PROVIDER || env.INCLUDED_MODELS_PROVIDER === 'openai-compatible' || !!env.INCLUDED_MODELS_API_KEY, {
+    message: 'included models need INCLUDED_MODELS_API_KEY',
+    path: ['INCLUDED_MODELS_API_KEY'],
+  })
+  .refine((env) => !env.INCLUDED_MODELS_BASE_URL || env.INCLUDED_MODELS_PROVIDER === 'openai' || env.INCLUDED_MODELS_PROVIDER === 'openai-compatible', {
+    message: 'INCLUDED_MODELS_BASE_URL is for openai and openai-compatible included models',
+    path: ['INCLUDED_MODELS_BASE_URL'],
   });
 
 export type Env = z.infer<typeof envSchema>;

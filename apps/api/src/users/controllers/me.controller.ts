@@ -1,10 +1,12 @@
-import { Controller, Get, Req } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { DevicesDto } from '../dto/devices.dto.js';
+import { AccountSettingsDto, UpdateAccountSettingsDto } from '../dto/settings.dto.js';
+import { AccountSettingsService } from '../services/account-settings.service.js';
 import { MeDto } from '../dto/me.dto.js';
 import { DevicesService } from '../services/devices.service.js';
 import { UsersService } from '../services/users.service.js';
@@ -17,7 +19,24 @@ export class MeController {
   constructor(
     private readonly users: UsersService,
     private readonly devices: DevicesService,
+    private readonly settings: AccountSettingsService,
   ) {}
+
+  @Get('settings')
+  @ApiOperation({ summary: 'The signed-in person’s account settings', description: 'Signed-in people only.' })
+  @ApiOkResponse({ type: AccountSettingsDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'Called with an API key.' })
+  getSettings(@CurrentActor() actor: Actor): Promise<AccountSettingsDto> {
+    return this.settings.get(actor);
+  }
+
+  @Patch('settings')
+  @ApiOperation({ summary: 'Change account settings', description: '`suggestToColleagues`: "Suggest me to colleagues on my domain".' })
+  @ApiOkResponse({ type: AccountSettingsDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'Called with an API key.' })
+  updateSettings(@CurrentActor() actor: Actor, @Body() body: UpdateAccountSettingsDto): Promise<AccountSettingsDto> {
+    return this.settings.update(actor, body);
+  }
 
   @Get()
   @ApiOperation({ summary: 'The signed-in person, their workspaces and the active one' })

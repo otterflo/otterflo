@@ -13,6 +13,7 @@ import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { McpModule } from './mcp/mcp.module.js';
+import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -79,6 +80,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     RunnersModule,
     // Automations: runs that start on a schedule, a change or a webhook (contracts/automations.md).
     AutomationsModule,
+    // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
+    OnboardingModule,
     HealthModule,
   ],
 })

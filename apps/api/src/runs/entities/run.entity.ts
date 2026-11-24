@@ -37,6 +37,13 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
  * One agent working for one person, on a chat message or a task (contracts/agent-runs.md).
  * The runner drives it; the API records it from the runner's events.
  */
+/** A folder a run may change, and the share root it is in. */
+export interface RunWriteScope {
+  rootId: string;
+  /** A workspace path: `/General/Company`. */
+  path: string;
+}
+
 @Entity({ name: 'runs' })
 @Index(['workspaceId', 'createdAt'])
 @Index(['chatId', 'createdAt'])
@@ -96,6 +103,14 @@ export class Run {
   @ManyToOne(() => Runner, { onDelete: 'SET NULL' })
   @JoinColumn({ name: 'runner_id' })
   runner?: Relation<Runner>;
+
+  /**
+   * The one folder the run may change, or null for no such limit: onboarding's company knowledge
+   * run (contracts/onboarding.md). Its storage token writes `rootId` only, and the MCP server keeps
+   * its writes under `path` and its task, automation and web tools Off.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  writeScope: RunWriteScope | null;
 
   /** What to do, in plain words: the chat message, or the task as the tasks backend wrote it. */
   @Column({ type: 'text' })

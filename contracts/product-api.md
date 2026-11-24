@@ -23,6 +23,7 @@ Better Auth, mounted at `/api/auth`. The web app uses the Better Auth React clie
 Browsers may call only the Better Auth routes the web app uses. Every other route answers `404`, naming the product API route to use where there is one: workspaces, members, teams, invitations and API keys go through the product API. The routes:
 
 - Signing up, in and out: `/sign-up/email`, `/sign-in/email`, `/sign-in/social`, `/callback/:id`, `/sign-out`, `/error`.
+- Email codes (`contracts/onboarding.md`, "Sign up"): `/email-otp/send-verification-otp` (only `type: "sign-in"`; any other type answers `400`) and `/sign-in/email-otp`, which makes a verified account for a new address.
 - Links in emails: `/verify-email`, `/request-password-reset`, `/reset-password`, `/reset-password/:token`.
 - The session and the account settings: `/get-session`, `/revoke-other-sessions`, `/update-user`, `/change-password`, `/list-accounts`, `/link-social`, `/unlink-account`. `/list-sessions` answers `404` ("Your devices are listed by GET /v1/me/devices."): it would hand every session's token to the page.
 
@@ -31,7 +32,7 @@ The fields people set themselves are checked before Better Auth sees them, on `/
 - `name`: trimmed, then 1 to 100 characters.
 - `image`: `null` for none, or an `http` or `https` URL of at most 2048 characters.
 - `email` (sign-up): at most 254 characters.
-- Only each route's own fields: `name` and `image` on `/update-user`; `name`, `email`, `password`, `image`, `callbackURL` and `rememberMe` on `/sign-up/email`. Anything else (`emailVerified`, say) answers `400`.
+- Only each route's own fields: `name` and `image` on `/update-user`; `name`, `email`, `password`, `image`, `callbackURL` and `rememberMe` on `/sign-up/email`; `email`, `otp` and `name` on `/sign-in/email-otp`. Anything else (`emailVerified`, say) answers `400`.
 - A name and picture from Google are made to fit instead: the name cut to 100 characters, a picture that isn't an http(s) URL dropped.
 - The active workspace and the invitation page: `/organization/set-active`, `/organization/get-invitation`, `/organization/accept-invitation`, `/organization/reject-invitation`.
 
@@ -49,6 +50,7 @@ Each row of the Account page, and what the web app calls for it. Better Auth's r
 | Password | `GET /api/auth/list-accounts`: a `credential` account means they have one | `POST /api/auth/change-password` `{ currentPassword, newPassword, revokeOtherSessions? }` (`400` `INVALID_PASSWORD` for a wrong current one). Without a password (Google only): `POST /api/auth/request-password-reset` `{ email, redirectTo }`, whose emailed link sets one and signs them out everywhere |
 | Google | `GET /v1/auth/providers` (`google`: the server offers it) and `GET /api/auth/list-accounts` (a `google` account: connected) | Connect: `POST /api/auth/link-social` `{ provider: "google", callbackURL }`. Disconnect: `POST /api/auth/unlink-account` `{ accountId }`, the `google` account's `id`. It needs a session from the last 24 hours (`403` `SESSION_NOT_FRESH`: sign in again), and refuses the last way to sign in (`400` `FAILED_TO_UNLINK_LAST_ACCOUNT`) |
 | Devices | `GET /v1/me/devices` | Sign out the others: `POST /api/auth/revoke-other-sessions` |
+| Suggest me to colleagues on my domain | `GET /v1/me/settings` (`suggestToColleagues`, `true` by default) | `PATCH /v1/me/settings` `{ suggestToColleagues }`. Off, onboarding never suggests them to colleagues (`contracts/onboarding.md`, "People"). Signed-in people only: an API key gets `403` |
 
 Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it returned every session's token and needed a session from the last 24 hours. The Devices row uses `GET /v1/me/devices`.
 
@@ -59,12 +61,12 @@ Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it re
 ```json
 {
   "user": { "id": "u_…", "name": "Priya Shah", "email": "priya@example.com", "image": null },
-  "workspaces": [{ "id": "0b9c…", "name": "Northwind", "slug": "northwind", "role": "owner", "plan": null }],
+  "workspaces": [{ "id": "0b9c…", "name": "Northwind", "slug": "northwind", "role": "owner", "plan": null, "logo": "http://api.otterflo.localhost:4300/v1/workspaces/0b9c…/avatar?v=1795500000000", "color": "#1F7A4D" }],
   "activeWorkspaceId": "0b9c…"
 }
 ```
 
-`plan` is as on Workspace (below).
+`plan`, `logo` and `color` are as on Workspace (below).
 
 ### Devices
 
@@ -99,7 +101,11 @@ A workspace is a Better Auth organization. Creating one through this endpoint al
 | `PATCH /v1/workspaces/:id/members/:userId` | `{ "role": "owner" \| "admin" \| "member" }` (owner, admin) | Member |
 | `DELETE /v1/workspaces/:id/members/:userId` | (owner, admin; anyone for themselves) | `204` |
 
-Workspace: `{ id, name, slug, role, plan, createdAt }`. Roles: `owner`, `admin`, `member`. `plan` is `string | null`. It is `null` until billing exists; nothing stores it yet.
+Workspace: `{ id, name, slug, role, plan, logo, color, createdAt }`. Roles: `owner`, `admin`, `member`. `plan` is `string | null`. It is `null` until billing exists; nothing stores it yet.
+
+- `logo`: the workspace's avatar, set in onboarding (`contracts/onboarding.md`, "Company"): the absolute URL of `GET /v1/workspaces/:id/avatar`, which serves it to members from the storage service, with a version (`?v=…`) that changes with the logo. Null when it has none: show the name's initial.
+- `color`: its brand colour, `#RRGGBB`, set in onboarding. Null when unset.
+- Onboarding (the company lookup, the workspace it sets up, teams, people, domain join and the first result) is in `contracts/onboarding.md`.
 
 ### Members
 

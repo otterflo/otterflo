@@ -197,7 +197,8 @@ api POST "/v1/workspaces/$WS/model-providers" '{"provider":"openai-compatible","
 [ "$STATUS" = 201 ] && [ "$(get 'd["hasKey"]')" = True ] && ! grep -q smoke-not-a-real-key "$work/body" || fail "add a model provider"
 PROVIDER=$(get 'd["id"]'); ok "add a model provider (its key is never returned)"
 api GET "/v1/workspaces/$WS/model-providers"
-[ "$STATUS" = 200 ] && [ "$(get 'len(d)')" = 1 ] && ! grep -q smoke-not-a-real-key "$work/body" || fail "list model providers"; ok "list model providers"
+# The read-only Included row (the deployment's included models) isn't one of the workspace's.
+[ "$STATUS" = 200 ] && [ "$(get 'len([p for p in d if not p.get("included")])')" = 1 ] && ! grep -q smoke-not-a-real-key "$work/body" || fail "list model providers"; ok "list model providers"
 
 api GET "/v1/workspaces/$WS/approvals?status=pending"
 [ "$STATUS" = 200 ] && [ "$(get 'len(d)')" = 0 ] || fail "approvals list"; ok "approvals list is empty"

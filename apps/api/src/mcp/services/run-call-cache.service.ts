@@ -79,9 +79,11 @@ export class RunCallCache {
   /** A storage token for the run's person and agent, kept to `onlyRoots` when given (a task run's team folder). */
   storageFor(run: Run, actor: Actor, agent: ActingAgent, onlyRoots?: string[]): Promise<StorageAccess> {
     const key = `${run.id}:${(onlyRoots ?? ['*']).join(',')}`;
+    // A run kept to one folder writes its share root only (contracts/onboarding.md).
+    const writeRoots = run.writeScope ? [run.writeScope.rootId] : undefined;
     return (
       this.storage.get(key) ??
-      this.storage.set(key, this.storageAccess.issue(actor, run.workspaceId, agent, onlyRoots ? { onlyRoots } : {}))
+      this.storage.set(key, this.storageAccess.issue(actor, run.workspaceId, agent, { ...(onlyRoots ? { onlyRoots } : {}), ...(writeRoots ? { writeRoots } : {}) }))
     );
   }
 }

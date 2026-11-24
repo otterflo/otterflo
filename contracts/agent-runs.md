@@ -107,11 +107,27 @@ A chat's `query_source` and `describe_source` steps show what the call returned 
 - MCP clients the registry knows act as that agent, so a task assigned to `agent:<id>` reaches it through `next_task`: by the agent's id, or by a `clientInfo.name` its product sends (`mcpClientNames`, such as `openai-mcp` for ChatGPT or `codex-mcp-client` for Codex; Grok Build's `grok-shell-<server>` by prefix, `mcpClientNamePrefixes`). Names compare without case or punctuation. Products whose name couldn't be found (Gemini, Grok, Cue, Claude Duet, NanoClaw, Muse Code) keep the name they send; names shared by many products (`mcp`, `google-adk`, `mcporter`) aren't mapped.
 - The registry gives each name's source; a name marked unverified there comes only from third-party logs of real requests, not from the product's own docs or code.
 
+## Model resolution and included models
+
+Which model a run uses, and whose key pays for it:
+
+1. The model the run asks for (`agent.model`, `model`), else the workspace's default model: the agent settings' `defaultModel`, else the first model of its oldest model provider, else, for a workspace with no provider of its own, the first **included model**, else `anthropic/claude-sonnet-5-5`.
+2. The key: the workspace's provider that serves the model. A workspace with **no model provider of its own** runs the deployment's included models with the deployment's key. Once it adds a provider, its own models and default win, and included models serve it no more.
+3. Without either, the runner's development key serves it (development only, `docs/development.md`).
+
+**Included models** (2026-11-24) are set by the deployment's operator only, in the API's environment (`INCLUDED_MODELS_*`, `docs/development.md`). They are off unless configured, so a self-hosted install behaves as before.
+
+- The key is read from the environment. It is never stored in the database, never returned, and never logged; it reaches only a server runner, in the run's context, as a workspace's key does. A remote runner never gets it: a run on an included model sent to a remote runner answers `400` ("…one of this deployment's included models, which run only on its own runners…").
+- Only people whose email address is verified run included models: anyone else gets `403` `email_unverified`.
+- `GET /v1/workspaces/:id/model-providers` lists them as one read-only row: `{ id: "included", provider, label: "Included", baseUrl: null, models, isDefault, hasKey: true, addedBy: null, createdAt: null, included: true }`. `isDefault` is true while the workspace has no provider of its own. It can't be deleted (`404`). The agents list's `models` and the agent settings' `defaultModel` include them the same way.
+- Their fast model is `INCLUDED_FAST_MODEL`, else the run's model. Their prices come from the runner's table, else `INCLUDED_PRICE_INPUT_USD_PER_MTOK` and `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` (`0` is a price), carried in the context's `model.prices`, which the runner's model proxy prices every call with. **Every included run is priced:** an included model with neither price doesn't start, whatever starts it (a chat message, a task run, an automation's firing, onboarding), with `400` `model_unpriced` ("…one of this deployment's included models but has no price…"); onboarding then counts the workspace as having no model.
+- They cost the workspace its monthly included allowance and count toward the deployment's daily cap, on top of every monthly budget (`contracts/spend.md`, "Included AI").
+
 ## Fast model
 
 Some agents make small, quick calls next to their main ones (Claude Code's "small fast model": titles, summaries, quick checks). They go to the run's fast model:
 
-1. the agent settings' `fastModel`, when it is on the run's provider (the run's key and endpoint serve both);
+1. the agent settings' `fastModel`, when it is on the run's provider (the run's key and endpoint serve both); for a run on included models, `INCLUDED_FAST_MODEL` ("Model resolution and included models");
 2. else the provider's small model: `claude-haiku-5-5` for Anthropic, `gpt-6-luna` for OpenAI, `gemini-3.8-flash` for Google, `mistral-small-2603` for Mistral;
 3. else the run's model.
 

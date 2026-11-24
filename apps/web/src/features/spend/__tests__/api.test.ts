@@ -65,6 +65,11 @@ describe("usage from the API", () => {
     expect(usage.topRuns[0]).toMatchObject({ kind: "chat", chatId: null, contentHidden: true, status: "stopped" });
   });
 
+  it("keeps the included allowance only while the deployment includes models", () => {
+    expect(parseUsage({ included: { allowanceCents: 500, spentCents: 120, heldCents: 30 } }).included).toEqual({ allowanceCents: 500, spentCents: 120, heldCents: 30 });
+    expect(parseUsage({}).included).toBeNull();
+  });
+
   it("reads a member's own usage, and nothing as nothing", () => {
     expect(parseUsage({ scope: "own" }).scope).toBe("own");
     expect(parseUsage(null)).toMatchObject({ scope: "workspace", topRuns: [], totals: { runs: 0, costCents: 0 } });

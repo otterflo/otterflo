@@ -9,6 +9,8 @@ import type { Auth } from '../../auth/lib/auth.options.js';
 import { AUTH } from '../../auth/lib/auth.tokens.js';
 import { withWorkspaceProvisioning } from '../../auth/lib/provisioning.js';
 import { conflict, forbidden } from '../../common/lib/errors.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
 import { GENERAL_TEAM_NAME } from '../../teams/lib/team-colors.js';
 import { Member } from '../../members/entities/member.entity.js';
@@ -27,7 +29,35 @@ export class WorkspacesService {
     @InjectRepository(Member) private readonly members: Repository<Member>,
     private readonly access: WorkspaceAccessService,
     private readonly storage: StorageInternalClient,
+    @InjectEnv() private readonly env: Env,
   ) {}
+
+  /**
+   * Each workspace's avatar URL and brand colour, set in onboarding (`workspace_branding`,
+   * contracts/onboarding.md). The URL is the API's own avatar route, with a version so a new logo
+   * isn't cached as the old one.
+   */
+  private async brands(workspaceIds: string[]): Promise<Map<string, { logo: string | null; color: string | null }>> {
+    const found = new Map<string, { logo: string | null; color: string | null }>();
+    if (!workspaceIds.length) return found;
+    const rows: Array<{ workspace_id: string; has_logo: boolean; color: string | null; version: string }> = await this.workspaces.query(
+      `SELECT "workspace_id", "avatar_node_id" IS NOT NULL AS "has_logo", "colors"->>0 AS "color",
+              floor(extract(epoch FROM "updated_at") * 1000)::bigint::text AS "version"
+       FROM "workspace_branding" WHERE "workspace_id" = ANY($1::uuid[])`,
+      [workspaceIds],
+    );
+    for (const row of rows) {
+      found.set(row.workspace_id, {
+        logo: row.has_logo ? `${this.env.API_PUBLIC_URL}/v1/workspaces/${row.workspace_id}/avatar?v=${row.version}` : null,
+        color: row.color && /^#[0-9A-Fa-f]{6}$/.test(row.color) ? row.color.toUpperCase() : null,
+      });
+    }
+    return found;
+  }
+
+  private async brandOf(workspaceId: string): Promise<{ logo: string | null; color: string | null }> {
+    return (await this.brands([workspaceId])).get(workspaceId) ?? { logo: null, color: null };
+  }
 
   /**
    * Creates a workspace: its storage workspace and General folder first, then the Better Auth
@@ -59,7 +89,7 @@ export class WorkspacesService {
           this.auth.api.createOrganization({ headers, body: { name, slug }, returnHeaders: true }),
         ),
       );
-      return { id: created.id, name: created.name, slug: created.slug, role: 'owner', plan: null, createdAt: created.createdAt };
+      return { id: created.id, name: created.name, slug: created.slug, role: 'owner', plan: null, logo: null, color: null, createdAt: created.createdAt };
     } catch (error) {
       // The storage workspace stays behind, empty; creating it again is harmless.
       this.logger.warn(`Workspace ${workspaceId} was created in storage but not here: ${String(error)}`);
@@ -69,7 +99,7 @@ export class WorkspacesService {
 
   async get(actor: Actor, workspaceId: string): Promise<WorkspaceDto> {
     const { workspace, role } = await this.access.membership(actor, workspaceId);
-    return { id: workspace.id, name: workspace.name, slug: workspace.slug, role, plan: null, createdAt: workspace.createdAt };
+    return { id: workspace.id, name: workspace.name, slug: workspace.slug, role, plan: null, ...(await this.brandOf(workspace.id)), createdAt: workspace.createdAt };
   }
 
   /** Renames a workspace or changes its slug (owners and admins). */
@@ -93,7 +123,7 @@ export class WorkspacesService {
       }
     }
     const updated = { ...workspace, ...changes };
-    return { id: updated.id, name: updated.name, slug: updated.slug, role, plan: null, createdAt: updated.createdAt };
+    return { id: updated.id, name: updated.name, slug: updated.slug, role, plan: null, ...(await this.brandOf(updated.id)), createdAt: updated.createdAt };
   }
 
   /** The caller's workspaces (only the key's workspace for an API key), oldest membership first. */
@@ -103,16 +133,17 @@ export class WorkspacesService {
       relations: { workspace: true },
       order: { createdAt: 'ASC' },
     });
-    return rows
-      .filter((row) => row.workspace)
-      .map((row) => ({
-        id: row.workspace!.id,
-        name: row.workspace!.name,
-        slug: row.workspace!.slug,
-        role: primaryRole(row.role),
-        // No billing yet.
-        plan: null,
-      }));
+    const present = rows.filter((row) => row.workspace);
+    const brands = await this.brands(present.map((row) => row.workspace!.id));
+    return present.map((row) => ({
+      id: row.workspace!.id,
+      name: row.workspace!.name,
+      slug: row.workspace!.slug,
+      role: primaryRole(row.role),
+      // No billing yet.
+      plan: null,
+      ...(brands.get(row.workspace!.id) ?? { logo: null, color: null }),
+    }));
   }
 
   private async availableSlug(name: string): Promise<string> {

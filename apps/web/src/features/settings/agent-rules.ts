@@ -104,6 +104,7 @@ export function modelOptions(providers: readonly ModelProvider[], current: reado
 
 /** The grey line under a provider's name: its own label when it differs, and who added it. */
 export function providerLine(provider: ModelProvider): string | null {
+  if (provider.included) return provider.models.length ? provider.models.join(", ") : "Comes with Otterflo";
   if (isCompatible(provider.provider)) return provider.baseUrl;
   const parts: string[] = [];
   if (provider.label && provider.label !== PROVIDER_NAMES[provider.provider]) parts.push(provider.label);
@@ -113,6 +114,7 @@ export function providerLine(provider: ModelProvider): string | null {
 
 /** What's saved for a provider: "Key saved", or for an endpoint "3 models · no key". */
 export function providerKeyState(provider: ModelProvider): { locked: boolean; text: string } {
+  if (provider.included) return { locked: true, text: "No key needed" };
   if (!isCompatible(provider.provider)) return { locked: provider.hasKey, text: provider.hasKey ? "Key saved" : "No key" };
   const count = provider.models.length === 1 ? "1 model" : `${provider.models.length} models`;
   return { locked: false, text: `${count} · ${provider.hasKey ? "key saved" : "no key"}` };

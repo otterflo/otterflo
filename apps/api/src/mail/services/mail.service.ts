@@ -97,6 +97,23 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     });
   }
 
+  /** The code that signs someone up or in (contracts/onboarding.md, "Sign up"). Never logged elsewhere. */
+  sendSignInCode(to: string, { code, minutes }: { code: string; minutes: number }) {
+    const lines = [`Your Otterflo code is ${code}.`, `Type it where you signed up. It works for ${minutes} minutes.`, "If you didn't ask for it, you can ignore this email."];
+    return this.sendQuietly({
+      to,
+      subject: `${code} is your Otterflo code`,
+      text: [...lines, '', 'Otterflo'].join('\n'),
+      html: [
+        '<div style="font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5; color: #1d1d1f">',
+        `<p>Your Otterflo code is</p><p style="font-size: 28px; font-weight: 600; letter-spacing: 0.2em">${escapeHtml(code)}</p>`,
+        ...lines.slice(1).map((line) => `<p>${escapeHtml(line)}</p>`),
+        '<p style="color: #6e6e73">Otterflo</p>',
+        '</div>',
+      ].join('\n'),
+    });
+  }
+
   onApplicationShutdown(): void {
     this.transporter?.close();
   }

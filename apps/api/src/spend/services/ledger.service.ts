@@ -3,6 +3,9 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
+import { type IncludedModels, includedModelsFrom, includedPriced } from '../../model-providers/lib/included-models.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import { bindingBudget, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, startRefusal, subjectsOf } from '../lib/budget-math.js';
@@ -23,6 +26,8 @@ export interface RunCharge {
   money: boolean;
   /** The month it counts in (its first day, UTC). */
   month: string;
+  /** On the deployment's included models: it also counts against the included caps (contracts/spend.md, "Included AI"). */
+  included?: boolean;
 }
 
 export interface BorrowInput {
@@ -46,6 +51,9 @@ export interface RunOutcome {
   usageKnown: boolean;
   /** `usage.costCents`: null for a model without a price. */
   costCents: number | null;
+  /** `usage.inputTokens` and `outputTokens`, to cost an included run the runner sent no cost for. */
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 /**
@@ -86,7 +94,25 @@ interface RunSpendRow {
   held_cents: string;
   spent_cents: string;
   settled_at: Date | null;
+  included: boolean;
+  /** As text, like `month`. */
+  included_day: string | null;
 }
+
+/** The two included caps' implicit budgets (contracts/spend.md, "Included AI"). Never in `spend_budgets`. */
+const INCLUDED_MONTH = 'included:month';
+const INCLUDED_DAY = 'included:day';
+const isIncludedCap = (budgetId: string) => budgetId === INCLUDED_MONTH || budgetId === INCLUDED_DAY;
+
+const INCLUDED_MESSAGES = {
+  month: { message: "This month's included AI is used up. Add your own key in Settings.", summary: "This month's included AI is used up." },
+  day: { message: "Today's included AI is used up. Add your own key in Settings, or try again tomorrow.", summary: "Today's included AI is used up." },
+} as const;
+
+/** The day a run counts in for the daily cap, UTC: `YYYY-MM-DD`. */
+export const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
+
+const RUN_COLUMNS = `"run_id", "workspace_id", "month"::text AS "month", "user_id", "team_id", "money", "limit_cents", "borrowed_cents", "held_cents", "spent_cents", "settled_at", "included", "included_day"::text AS "included_day"`;
 
 interface BudgetRow {
   id: string;
@@ -123,12 +149,17 @@ export class LedgerService {
   private readonly allowance = new AsyncLocalStorage<Allowance>();
   /** Set while `probeStart` checks a start: a budget's refusal is recorded here, not thrown. */
   private readonly probe = new AsyncLocalStorage<{ refusal: StartRefusal | null }>();
+  /** The deployment's included models and their caps, or null when it includes none. */
+  private readonly included: IncludedModels | null;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly notices: BudgetNoticesService,
     private readonly prices: ModelPricesService,
-  ) {}
+    @InjectEnv() env: Env,
+  ) {
+    this.included = includedModelsFrom(env);
+  }
 
   /** The team whose folder is a share root, or null (a root no team owns). */
   async teamOfRoot(workspaceId: string, rootId: string): Promise<string | null> {
@@ -180,10 +211,12 @@ export class LedgerService {
    */
   async checkStart(workspaceId: string, charge: RunCharge, models: RunModel[]): Promise<void> {
     if (!charge.money) return;
+    if (charge.included) await this.checkIncluded(workspaceId, charge, models);
     const budgets = await this.budgetsFor(workspaceId, charge.month, charge);
     if (!budgets.length) return;
     for (const model of models) {
-      const custom = await this.prices.forProvider(workspaceId, model.provider);
+      const own = await this.prices.forProvider(workspaceId, model.provider);
+      const custom = charge.included && this.included ? [...own, ...this.included.prices] : own;
       if (!hasPrice(model.provider, model.id, custom)) {
         throw spendError(
           'model_unpriced',
@@ -255,17 +288,98 @@ export class LedgerService {
     return new Map(rows.map((row) => [row.budget_id, num(row.extra)]));
   }
 
+  /**
+   * A run on included models (contracts/spend.md, "Included AI"): its models need a price, and the
+   * workspace's monthly allowance and the deployment's daily cap must have money left. Not
+   * requestable: nobody in the workspace can raise either.
+   */
+  private async checkIncluded(workspaceId: string, charge: RunCharge, models: RunModel[]): Promise<void> {
+    const included = this.included;
+    if (!included) return;
+    for (const model of models) {
+      if (!includedPriced(included, model)) {
+        throw spendError(
+          'model_unpriced',
+          `${model.id} is one of this deployment's included models but has no price, so Otterflo can't keep it inside the included allowance. ` +
+            'The operator sets INCLUDED_PRICE_INPUT_USD_PER_MTOK and INCLUDED_PRICE_OUTPUT_USD_PER_MTOK.',
+          400,
+          { provider: model.provider, model: model.id },
+        );
+      }
+    }
+    const state = await this.includedState(this.dataSource.manager, workspaceId, charge.month, dayOf(new Date()));
+    for (const limit of ['month', 'day'] as const) {
+      const { spent, held } = state[limit];
+      const limitCents = limit === 'month' ? included.monthlyCents : included.dailyCents;
+      if (spent + held >= limitCents) {
+        throw spendError('included_spent', INCLUDED_MESSAGES[limit].message, 403, { limit, limitCents, spentCents: spent, heldCents: held });
+      }
+    }
+  }
+
+  /** The included caps' spend: the workspace's month and the deployment's day. Locked when `manager` locked them. */
+  private async includedState(manager: EntityManager, workspaceId: string, month: string, day: string) {
+    const [monthRows, dayRows]: [Array<{ spent_cents: string; held_cents: string }>, Array<{ spent_cents: string; held_cents: string }>] = await Promise.all([
+      manager.query(`SELECT "spent_cents", "held_cents" FROM "included_spend" WHERE "workspace_id" = $1 AND "month" = $2`, [workspaceId, month]),
+      manager.query(`SELECT "spent_cents", "held_cents" FROM "included_spend_daily" WHERE "day" = $1`, [day]),
+    ]);
+    return {
+      month: { spent: num(monthRows[0]?.spent_cents), held: num(monthRows[0]?.held_cents) },
+      day: { spent: num(dayRows[0]?.spent_cents), held: num(dayRows[0]?.held_cents) },
+    };
+  }
+
+  /** Locks the included caps' rows (made if missing): the month's, then the day's, after the budgets' totals. */
+  private async lockIncluded(tx: EntityManager, workspaceId: string, month: string, day: string) {
+    await tx.query(`INSERT INTO "included_spend" ("workspace_id", "month") VALUES ($1, $2) ON CONFLICT DO NOTHING`, [workspaceId, month]);
+    await tx.query(`SELECT 1 FROM "included_spend" WHERE "workspace_id" = $1 AND "month" = $2 FOR UPDATE`, [workspaceId, month]);
+    await tx.query(`INSERT INTO "included_spend_daily" ("day") VALUES ($1) ON CONFLICT DO NOTHING`, [day]);
+    await tx.query(`SELECT 1 FROM "included_spend_daily" WHERE "day" = $1 FOR UPDATE`, [day]);
+    return this.includedState(tx, workspaceId, month, day);
+  }
+
+  private async addToIncluded(tx: EntityManager, workspaceId: string, month: string, day: string, spent: number, held: number): Promise<void> {
+    if (!spent && !held) return;
+    await tx.query(
+      `UPDATE "included_spend" SET "spent_cents" = "spent_cents" + $3, "held_cents" = GREATEST("held_cents" + $4, 0), "updated_at" = now() WHERE "workspace_id" = $1 AND "month" = $2`,
+      [workspaceId, month, cents(spent), cents(held)],
+    );
+    await tx.query(
+      `UPDATE "included_spend_daily" SET "spent_cents" = "spent_cents" + $2, "held_cents" = GREATEST("held_cents" + $3, 0), "updated_at" = now() WHERE "day" = $1`,
+      [day, cents(spent), cents(held)],
+    );
+  }
+
+  /**
+   * What an included run cost when its runner sent no cost: its tokens at the operator's price for
+   * its model (what it reported spent still counts if more), else (a model the runner's own table
+   * prices) everything it borrowed.
+   */
+  private async includedCost(tx: EntityManager, runId: string, outcome: RunOutcome, borrowed: number): Promise<number> {
+    const rows: Array<{ model: { provider: string; id: string } | null }> = await tx.query(`SELECT "model" FROM "runs" WHERE "id" = $1`, [runId]);
+    const price = this.included?.prices.find((entry) => entry.model === rows[0]?.model?.id);
+    if (!price) return borrowed;
+    const dollars = ((outcome.inputTokens ?? 0) * price.input + (outcome.outputTokens ?? 0) * price.output) / 1_000_000;
+    return cents(dollars * 100);
+  }
+
+  /** What a workspace's runs spent on included models in a month, for the Usage page. Null when none are included. */
+  async includedUsage(workspaceId: string, month: string): Promise<{ allowanceCents: number; spentCents: number; heldCents: number } | null> {
+    if (!this.included) return null;
+    const rows: Array<{ spent_cents: string; held_cents: string }> = await this.dataSource.query(
+      `SELECT "spent_cents", "held_cents" FROM "included_spend" WHERE "workspace_id" = $1 AND "month" = $2`,
+      [workspaceId, month],
+    );
+    return { allowanceCents: this.included.monthlyCents, spentCents: num(rows[0]?.spent_cents), heldCents: num(rows[0]?.held_cents) };
+  }
+
   /** Records who a new run charges, in the run's transaction. */
   async record(runId: string, workspaceId: string, charge: RunCharge, limitCents: number, manager: EntityManager): Promise<void> {
-    await manager.query(`INSERT INTO "run_spend" ("run_id", "workspace_id", "month", "user_id", "team_id", "money", "limit_cents") VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
-      runId,
-      workspaceId,
-      charge.month,
-      charge.userId,
-      charge.teamId,
-      charge.money,
-      Math.round(limitCents),
-    ]);
+    const included = !!charge.included && charge.money;
+    await manager.query(
+      `INSERT INTO "run_spend" ("run_id", "workspace_id", "month", "user_id", "team_id", "money", "limit_cents", "included", "included_day") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [runId, workspaceId, charge.month, charge.userId, charge.teamId, charge.money, Math.round(limitCents), included, included ? dayOf(new Date()) : null],
+    );
     // A run started by Allow this run takes its grants: once, so only one run goes over.
     const allowance = charge.money ? this.allowanceFor(workspaceId, charge.userId) : null;
     if (allowance && allowance.grantIds.length) {
@@ -299,6 +413,15 @@ export class LedgerService {
       const subjects = subjectsOf({ workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id });
       await this.lockTotals(tx, run.workspace_id, month, subjects);
       const before = await this.budgetsFor(run.workspace_id, month, { userId: run.user_id, teamId: run.team_id }, tx);
+      // A run on included models also fits in the included caps, as two more budgets (contracts/spend.md, "Included AI").
+      const includedDay = run.included_day ?? dayOf(new Date());
+      if (run.included && this.included) {
+        const state = await this.lockIncluded(tx, run.workspace_id, month, includedDay);
+        before.push(
+          { budgetId: INCLUDED_MONTH, scope: 'workspace', subjectId: run.workspace_id, name: 'Included AI', limitCents: this.included.monthlyCents, spentCents: state.month.spent, heldCents: state.month.held },
+          { budgetId: INCLUDED_DAY, scope: 'workspace', subjectId: run.workspace_id, name: 'Included AI', limitCents: this.included.dailyCents, spentCents: state.day.spent, heldCents: state.day.held },
+        );
+      }
 
       // What the run reports spent moves from held to spent.
       const held = num(run.held_cents);
@@ -320,20 +443,40 @@ export class LedgerService {
       const refused = 'refused' in plan ? plan.refused : null;
 
       await this.addToTotals(tx, run.workspace_id, month, subjects, delta, granted - fromHeld);
+      if (run.included && this.included) await this.addToIncluded(tx, run.workspace_id, month, includedDay, delta, granted - fromHeld);
       await tx.query(
         `UPDATE "run_spend" SET "spent_cents" = "spent_cents" + $2, "held_cents" = GREATEST("held_cents" - $3 + $4, 0),
            "borrowed_cents" = "borrowed_cents" + $4, "refused" = COALESCE($5::jsonb, "refused")
          WHERE "run_id" = $1`,
-        [runId, delta, fromHeld, granted, refused && refused !== 'run' ? JSON.stringify({ budget: budgetRef(refused), at: new Date().toISOString() }) : null],
+        [
+          runId,
+          delta,
+          fromHeld,
+          granted,
+          refused && refused !== 'run' && !isIncludedCap(refused.budgetId) ? JSON.stringify({ budget: budgetRef(refused), at: new Date().toISOString() }) : null,
+        ],
       );
       const after = budgets.map((budget) => ({ ...budget, heldCents: cents(budget.heldCents + granted) }));
       return { run, month, delta, granted, refused, after, borrowed: cents(num(run.borrowed_cents) + granted), held: cents(runHeld + granted) };
     });
 
-    const { run, month, refused, after } = outcome;
-    if (outcome.delta > 0 || refused) {
-      const refusedId = refused && refused !== 'run' ? refused.budgetId : undefined;
+    const { run, month, refused } = outcome;
+    // The included caps aren't budgets anyone owns: no Inbox items for them.
+    const after = outcome.after.filter((budget) => !isIncludedCap(budget.budgetId));
+    if (outcome.delta > 0 || (refused && (refused === 'run' || !isIncludedCap(refused.budgetId)))) {
+      const refusedId = refused && refused !== 'run' && !isIncludedCap(refused.budgetId) ? refused.budgetId : undefined;
       await this.notices.reached(run.workspace_id, month, after, refusedId);
+    }
+    if (refused && refused !== 'run' && isIncludedCap(refused.budgetId)) {
+      const limit = refused.budgetId === INCLUDED_MONTH ? 'month' : 'day';
+      const state = outcome.after.find((budget) => budget.budgetId === refused.budgetId) ?? refused;
+      throw spendError('included_spent', INCLUDED_MESSAGES[limit].message, 403, {
+        limit,
+        limitCents: state.limitCents,
+        spentCents: state.spentCents,
+        heldCents: state.heldCents,
+        summary: INCLUDED_MESSAGES[limit].summary,
+      });
     }
     if (refused === 'run') {
       throw spendError('budget_spent', `This run has borrowed all of its own spending limit of ${dollars(run.limit_cents)}.`, 403, {
@@ -365,24 +508,34 @@ export class LedgerService {
   async settle(runId: string, outcome: RunOutcome): Promise<boolean> {
     if (!isUuid(runId)) return false;
     const done = await this.dataSource.transaction(async (tx) => {
-      const rows: RunSpendRow[] = await tx.query(
-        `SELECT "run_id", "workspace_id", "month"::text AS "month", "user_id", "team_id", "money", "limit_cents", "borrowed_cents", "held_cents", "spent_cents", "settled_at" FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`,
-        [runId],
-      );
+      const rows: RunSpendRow[] = await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [runId]);
       const run = rows[0];
       if (!run || run.settled_at) return null;
       const month = run.month;
       const reported = num(run.spent_cents);
-      const final = !run.money ? 0 : outcome.usageKnown ? cents(Math.max(reported, outcome.costCents ?? 0)) : cents(Math.max(reported, num(run.borrowed_cents)));
+      // An included run always has a cost (contracts/spend.md, "Included AI"): without one from the
+      // runner, its tokens at the operator's price, and never less than it borrowed.
+      const includedCost = run.money && run.included && outcome.usageKnown && outcome.costCents === null ? await this.includedCost(tx, runId, outcome, num(run.borrowed_cents)) : null;
+      const cost = outcome.costCents ?? includedCost;
+      const final = !run.money ? 0 : outcome.usageKnown ? cents(Math.max(reported, cost ?? 0)) : cents(Math.max(reported, num(run.borrowed_cents)));
       const delta = cents(final - reported);
       const release = num(run.held_cents);
       const subjects = subjectsOf({ workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id });
       if (run.money && (delta > 0 || release > 0)) {
         await this.lockTotals(tx, run.workspace_id, month, subjects);
         await this.addToTotals(tx, run.workspace_id, month, subjects, delta, -release);
+        if (run.included && this.included) {
+          const day = run.included_day ?? dayOf(new Date());
+          await this.lockIncluded(tx, run.workspace_id, month, day);
+          await this.addToIncluded(tx, run.workspace_id, month, day, delta, -release);
+        }
       }
-      const priced = !run.money || !outcome.usageKnown || outcome.costCents !== null;
+      const priced = !run.money || !outcome.usageKnown || cost !== null;
       await tx.query(`UPDATE "run_spend" SET "spent_cents" = $2, "held_cents" = 0, "priced" = $3, "settled_at" = now() WHERE "run_id" = $1`, [runId, final, priced]);
+      // The run shows the cost it was charged, in whole hundredths as the runner reports them.
+      if (includedCost !== null) {
+        await tx.query(`UPDATE "runs" SET "usage" = jsonb_set("usage", '{costCents}', to_jsonb($2::numeric)) WHERE "id" = $1`, [runId, Math.round(final * 100) / 100]);
+      }
       return { run, month, delta };
     });
     if (!done) return false;
@@ -394,10 +547,7 @@ export class LedgerService {
   }
 
   private async lockRun(tx: EntityManager, runId: string): Promise<RunSpendRow> {
-    const rows: RunSpendRow[] = await tx.query(
-      `SELECT "run_id", "workspace_id", "month"::text AS "month", "user_id", "team_id", "money", "limit_cents", "borrowed_cents", "held_cents", "spent_cents", "settled_at" FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`,
-      [runId],
-    );
+    const rows: RunSpendRow[] = await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [runId]);
     const run = rows[0];
     if (!run) throw notFound('Run not found, or it started before budgets existed.');
     if (run.settled_at) throw conflict('This run has ended, so it borrows no more.');

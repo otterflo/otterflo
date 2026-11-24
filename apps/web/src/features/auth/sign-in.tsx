@@ -8,6 +8,7 @@ import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { AlertCircleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { authProvidersQuery, useGoogleSignIn, useSignIn, useSignUp } from "@/lib/api/queries";
+import { capabilitiesQuery } from "@/features/onboarding/api";
 import { AuthCard, AuthLayout, GoogleMark, OrDivider } from "./auth-layout";
 
 interface AuthSearch {
@@ -37,7 +38,7 @@ function errorsFrom(error: unknown): Errors {
   }
 }
 
-function GoogleButton({ redirect }: { redirect?: string }) {
+export function GoogleButton({ redirect }: { redirect?: string }) {
   const providers = useQuery(authProvidersQuery());
   const google = useGoogleSignIn();
   if (!providers.data?.google) return null;
@@ -71,6 +72,8 @@ function FormAlert({ message }: { message?: string }) {
 /** W01: sign in with email and password, or Google when the API has it on. */
 export function SignInPage() {
   const search = useSearch({ strict: false }) as AuthSearch;
+  // Accounts made with an email code have no password: they sign in with a code (contracts/onboarding.md).
+  const codes = useQuery(capabilitiesQuery());
   const navigate = useNavigate();
   const signIn = useSignIn();
   const [email, setEmail] = useState("");
@@ -98,9 +101,9 @@ export function SignInPage() {
       title="Sign in to Otterflo"
       footer={
         <>
-          New to Otterflo?{" "}
+          {codes.data?.emailCodes ? "New, or no password?" : "New to Otterflo?"}{" "}
           <Link to="/sign-up" search={{ redirect: search.redirect }} className="font-medium text-link hover:underline">
-            Create an account
+            {codes.data?.emailCodes ? "Use an email code" : "Create an account"}
           </Link>
         </>
       }

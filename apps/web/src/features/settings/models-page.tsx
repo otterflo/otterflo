@@ -217,23 +217,29 @@ function ProviderRow({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium">
-            {compatible ? provider.label : PROVIDER_NAMES[provider.provider]}
-            {compatible ? <span className="font-normal text-muted-foreground"> · OpenAI-compatible</span> : null}
+            {provider.included ? "Otterflo's models" : compatible ? provider.label : PROVIDER_NAMES[provider.provider]}
+            {compatible && !provider.included ? <span className="font-normal text-muted-foreground"> · OpenAI-compatible</span> : null}
           </span>
+          {provider.included ? (
+            <Badge variant="secondary" className="rounded-[5px]">
+              Included
+            </Badge>
+          ) : null}
           {provider.isDefault ? (
             <Badge variant="tint" className="rounded-[5px]">
               Default
             </Badge>
           ) : null}
         </div>
-        {line ? <span className={cn("truncate text-xs text-muted-foreground", compatible && "font-mono")}>{line}</span> : null}
+        {line ? <span className={cn("truncate text-xs text-muted-foreground", compatible && !provider.included && "font-mono")}>{line}</span> : null}
       </div>
       <span className="flex w-[150px] shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
         {state.locked ? <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" /> : null}
         {state.text}
       </span>
       <div className="flex w-6 shrink-0 justify-center">
-        {manage ? (
+        {/* The included row is the deployment's: read only, never removed. */}
+        {manage && !provider.included ? (
           <DropdownMenu>
             <DropdownMenuTrigger render={<RowMenuButton label={`More for ${provider.label}`} />} />
             <DropdownMenuContent align="end" className="w-48">

@@ -26,7 +26,7 @@ import { createMcpServer } from '../lib/mcp-server.js';
 import { ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
 import { offResult, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
-import { WorkspaceFiles } from '../lib/workspace-files.js';
+import { ScopedWorkspaceFiles, WorkspaceFiles } from '../lib/workspace-files.js';
 import { McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { type McpSession, McpSessionsService, SESSION_TTL_SECONDS } from '../services/mcp-sessions.service.js';
 import { RunCallCache } from '../services/run-call-cache.service.js';
@@ -309,7 +309,10 @@ export class McpController {
     team: () => Promise<RunTeam | null>,
     run: (() => Promise<Run>) | null,
   ): Promise<WorkspaceFiles> {
-    return new WorkspaceFiles(this.storage.withToken(await this.storageToken(actor, agent, team, run)));
+    const session = this.storage.withToken(await this.storageToken(actor, agent, team, run));
+    // A run kept to one folder (onboarding's company knowledge run) changes files there only.
+    const scope = run ? (await run()).writeScope : null;
+    return scope ? new ScopedWorkspaceFiles(session, scope.path) : new WorkspaceFiles(session);
   }
 
   /** A storage token as the key's owner and this agent (a run's is kept for a few seconds); a task run's reaches its team's folder only. */

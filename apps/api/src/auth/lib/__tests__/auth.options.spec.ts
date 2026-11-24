@@ -20,7 +20,7 @@ const optionsFor = (NODE_ENV: 'development' | 'test' | 'production') =>
       STORAGE_SERVICE_TOKEN: 't',
     }),
     pool: new pg.Pool({ connectionString: 'postgres://user:pass@localhost:1/none', max: 1 }),
-    mailer: { sendVerifyEmail: async () => {}, sendResetPassword: async () => {}, sendInvitation: async () => {} },
+    mailer: { sendVerifyEmail: async () => {}, sendResetPassword: async () => {}, sendInvitation: async () => {}, sendSignInCode: async () => {} },
   });
 
 const options = optionsFor('development');

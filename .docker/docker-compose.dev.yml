@@ -25,6 +25,15 @@ x-node-env: &node-env
   AGENTS_SERVICE_TOKEN: local-only-agents-service-token
   # How services inside the network reach the API, and its MCP server.
   API_INTERNAL_URL: http://api:4302
+  # Included models (docs/development.md, "Included models in development"): the scripted model, so
+  # onboarding can be walked without paid calls. Override with real ones from the environment.
+  INCLUDED_MODELS_PROVIDER: ${INCLUDED_MODELS_PROVIDER:-openai-compatible}
+  INCLUDED_MODELS_API_KEY: ${INCLUDED_MODELS_API_KEY:-}
+  INCLUDED_MODELS_BASE_URL: ${INCLUDED_MODELS_BASE_URL-http://app:9999/v1}
+  INCLUDED_MODELS: ${INCLUDED_MODELS:-scripted-model}
+  INCLUDED_FAST_MODEL: ${INCLUDED_FAST_MODEL:-}
+  INCLUDED_PRICE_INPUT_USD_PER_MTOK: ${INCLUDED_PRICE_INPUT_USD_PER_MTOK:-0}
+  INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: ${INCLUDED_PRICE_OUTPUT_USD_PER_MTOK:-0}
   SMTP_URL: smtp://mailpit:1025
   MAIL_FROM: Otterflo <hello@otterflo.localhost>
   VITE_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}

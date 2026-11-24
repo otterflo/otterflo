@@ -3,7 +3,7 @@
 import { apiKey } from '@better-auth/api-key';
 import { type BetterAuthOptions, betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
-import { organization } from 'better-auth/plugins';
+import { emailOTP, organization } from 'better-auth/plugins';
 import type { Pool } from 'pg';
 import { type Env, trustedOrigins } from '../../config/lib/env.js';
 import { GENERAL_TEAM_COLOR, GENERAL_TEAM_NAME, TEAM_COLORS } from '../../teams/lib/team-colors.js';
@@ -22,6 +22,8 @@ export interface AuthMailer {
     to: string,
     props: { inviterName: string; workspaceName: string; role: string; url: string },
   ): Promise<void>;
+  /** The 6-digit code that signs someone up or in (contracts/onboarding.md, "Sign up"). */
+  sendSignInCode(to: string, props: { code: string; minutes: number }): Promise<void>;
 }
 
 export interface AuthDeps {
@@ -126,6 +128,10 @@ export const BROWSER_ROUTES: ReadonlySet<string> = new Set([
   '/callback/:id',
   '/sign-out',
   '/error',
+  // Email codes (contracts/onboarding.md, "Sign up"): a code to the inbox, then signing in with it,
+  // which makes the account when the address is new. Only `type: "sign-in"` codes are sent.
+  '/email-otp/send-verification-otp',
+  '/sign-in/email-otp',
   // Links in emails: verifying an address and resetting a password.
   '/verify-email',
   '/request-password-reset',
@@ -181,6 +187,10 @@ const guardrails = createAuthMiddleware(async (ctx) => {
     const message = CLOSED_ROUTE_HINTS[ctx.path] ?? 'This route is not available.';
     throw new APIError('NOT_FOUND', { code: 'NOT_FOUND', message });
   }
+  // Codes are for signing in only: verifying an address or resetting a password by code stays closed.
+  if (ctx.path === '/email-otp/send-verification-otp' && (ctx.body as { type?: unknown } | undefined)?.type !== 'sign-in') {
+    throw new APIError('BAD_REQUEST', { code: 'INVALID_FIELD', message: 'Send codes with type "sign-in".' });
+  }
   // The fields people set themselves (user-fields.ts): only the route's own, a trimmed name of
   // 1 to 100 characters, an email and a picture that fit.
   if (USER_FIELD_ROUTES[ctx.path]) {
@@ -192,6 +202,9 @@ const guardrails = createAuthMiddleware(async (ctx) => {
     }
   }
 });
+
+/** How long an email code works, and how many wrong tries spend it. */
+export const SIGN_IN_CODE = { length: 6, expiresInSeconds: 600, attempts: 5 } as const;
 
 /** The roles an invitation may give: exactly one of these, so it can never make an owner. */
 const INVITABLE_ROLES: ReadonlySet<string> = new Set(['admin', 'member']);
@@ -277,6 +290,19 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
     hooks: { before: guardrails },
 
     plugins: [
+      // Email codes (contracts/onboarding.md, "Sign up"). Signing in with a code proves the inbox,
+      // so a new account starts verified and a known one becomes verified. Codes are stored hashed.
+      emailOTP({
+        otpLength: SIGN_IN_CODE.length,
+        expiresIn: SIGN_IN_CODE.expiresInSeconds,
+        allowedAttempts: SIGN_IN_CODE.attempts,
+        storeOTP: 'hashed',
+        sendVerificationOTP: async ({ email, otp, type }) => {
+          if (type !== 'sign-in') return;
+          void mailer.sendSignInCode(email, { code: otp, minutes: SIGN_IN_CODE.expiresInSeconds / 60 });
+        },
+      }),
+
       apiKey({
         defaultPrefix: API_KEY_PREFIX,
         defaultKeyLength: API_KEY_LENGTH,

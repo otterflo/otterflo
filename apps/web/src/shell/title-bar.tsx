@@ -84,7 +84,7 @@ function WorkspaceSwitcher() {
       <DropdownMenuTrigger
         className="flex h-7 min-w-0 items-center gap-2 rounded-md border border-border bg-background pr-1.5 pl-[3px] text-foreground transition-colors outline-none hover:bg-accent focus-visible:border-border-focus aria-expanded:bg-accent"
       >
-        <WorkspaceAvatar name={workspace.name} />
+        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} />
         <span className="truncate text-sm font-semibold">{workspace.name}</span>
         <span className="shrink-0 text-xs text-muted-foreground">{roleLabel(workspace.role)}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -103,7 +103,7 @@ function WorkspaceSwitcher() {
                 });
               }}
             >
-              <WorkspaceAvatar name={item.name} size={16} />
+              <WorkspaceAvatar name={item.name} logo={item.logo} color={item.color} size={16} />
               <span className="min-w-0 flex-1 truncate">{item.name}</span>
               {item.id === workspace.id ? (
                 <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.5} className="text-foreground" />

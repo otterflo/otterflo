@@ -22,6 +22,7 @@ import {
 import type { CreateModelProviderDto, ModelProviderDto } from '../dto/model-providers.dto.js';
 import { privateEndpointProblem } from '../lib/private-endpoints.js';
 import { deriveProviderKeyKek, openProviderKey, sealProviderKey } from '../lib/provider-key-crypto.js';
+import { INCLUDED_PROVIDER_ID, type IncludedModels, includedModelsFrom, isIncludedModel } from '../lib/included-models.js';
 
 /** What the runner needs to call a model. The key stays in the runner's memory. */
 export interface ModelCredentials {
@@ -54,6 +55,8 @@ export class ModelProvidersService {
   private readonly kek: Buffer;
   /** ALLOW_PRIVATE_MODEL_ENDPOINTS: off refuses base URLs on private networks. */
   private readonly allowPrivateEndpoints: boolean;
+  /** The deployment's included models, or null when it includes none. */
+  readonly included: IncludedModels | null;
 
   constructor(
     @InjectRepository(ModelProvider) private readonly providers: Repository<ModelProvider>,
@@ -63,6 +66,7 @@ export class ModelProvidersService {
   ) {
     this.kek = deriveProviderKeyKek(env.BETTER_AUTH_SECRET);
     this.allowPrivateEndpoints = env.ALLOW_PRIVATE_MODEL_ENDPOINTS;
+    this.included = includedModelsFrom(env);
   }
 
   async list(actor: Actor, workspaceId: string): Promise<ModelProviderDto[]> {
@@ -70,7 +74,33 @@ export class ModelProvidersService {
     const rows = await this.rows(workspaceId, { withAdder: true });
     const defaultModel = await this.defaultModel(workspaceId, rows);
     const serving = pickProvider(rows, defaultModel);
-    return rows.map((row) => this.toDto(row, row.id === serving?.id));
+    const own = rows.map((row) => this.toDto(row, row.id === serving?.id));
+    // The deployment's included models: one read-only row, the default while the workspace has none of its own.
+    if (!this.included) return own;
+    return [
+      ...own,
+      {
+        id: INCLUDED_PROVIDER_ID,
+        provider: this.included.provider,
+        label: 'Included',
+        baseUrl: null,
+        models: [...this.included.models],
+        isDefault: !rows.length && isIncludedModel(this.included, defaultModel),
+        hasKey: true,
+        addedBy: null,
+        createdAt: null,
+        included: true,
+      },
+    ];
+  }
+
+  /**
+   * Whether the deployment's included models serve `model` here: the workspace has no model
+   * provider of its own, and the model is one of them (contracts/agent-runs.md).
+   */
+  async servesIncluded(workspaceId: string, model: RunModel, rows?: ModelProvider[]): Promise<boolean> {
+    if (!isIncludedModel(this.included, model)) return false;
+    return !(rows ?? (await this.rows(workspaceId))).length;
   }
 
   async create(actor: Actor, workspaceId: string, input: CreateModelProviderDto): Promise<ModelProviderDto> {
@@ -116,15 +146,18 @@ export class ModelProvidersService {
 
   /**
    * The workspace's default model: the agent settings' default model, else the first model of the
-   * oldest provider added, else the built-in fallback.
+   * oldest provider added, else (with no provider of its own) the first included model, else the
+   * built-in fallback.
    */
   async defaultModel(workspaceId: string, rows?: ModelProvider[]): Promise<RunModel> {
     const settings = await this.settings.findOneBy({ workspaceId });
     if (settings?.defaultModel) return settings.defaultModel;
-    for (const row of rows ?? (await this.rows(workspaceId))) {
+    const list = rows ?? (await this.rows(workspaceId));
+    for (const row of list) {
       const first = modelsOf(row)[0];
       if (first) return { provider: row.provider, id: first };
     }
+    if (!list.length && this.included) return { provider: this.included.provider, id: this.included.models[0]! };
     return { ...FALLBACK_MODEL };
   }
 
@@ -134,6 +167,7 @@ export class ModelProvidersService {
    */
   async models(workspaceId: string): Promise<RunModel[]> {
     const rows = await this.rows(workspaceId);
+    if (!rows.length && this.included) return this.included.models.map((id) => ({ provider: this.included!.provider, id }));
     if (!rows.length) return [await this.defaultModel(workspaceId, rows)];
     const seen = new Set<string>();
     const models: RunModel[] = [];
@@ -154,7 +188,12 @@ export class ModelProvidersService {
    * key can't be decrypted sends no key and `keyUnreadable`, so the runner doesn't fall back.
    */
   async credentialsFor(workspaceId: string, model: RunModel): Promise<ModelCredentials> {
-    const row = pickProvider(await this.rows(workspaceId), model);
+    const rows = await this.rows(workspaceId);
+    // The deployment's included models, with its key from the environment (never stored).
+    if (this.included && (await this.servesIncluded(workspaceId, model, rows))) {
+      return { provider: model.provider, id: model.id, apiKey: this.included.apiKey, baseUrl: this.included.baseUrl, providerId: null, keyUnreadable: false };
+    }
+    const row = pickProvider(rows, model);
     let apiKey: string | null = null;
     let keyUnreadable = false;
     if (row?.apiKeySealed) {

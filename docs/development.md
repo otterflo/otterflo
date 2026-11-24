@@ -65,6 +65,14 @@ Each app reads a `.env` file next to it. Its `.env.example` holds working host v
 | `ALLOW_PRIVATE_MODEL_ENDPOINTS` | unset (`true`) | unset (`true`). See "Private model endpoints" below |
 | `MCP_APPROVAL_TIMEOUT_SECONDS` | unset (`300`) | unset (`300`). How long the MCP server holds an agent's tool call under Ask for the person's answer; at most 540 |
 | `DEV_VERIFIED_AGENTS` | unset | unset. Development only: coding agents to treat as verified, comma-separated (`codex`), so a run can start them before the registry marks them verified. Ignored when `NODE_ENV=production` |
+| `INCLUDED_MODELS_PROVIDER` | `openai-compatible` (the scripted model, below) | unset. Included models (`contracts/agent-runs.md`, "Model resolution and included models"): the provider (`anthropic`, `openai`, `google`, `mistral` or `openai-compatible`) of the models the deployment includes for workspaces without a provider of their own. Unset: none, as on a self-hosted install |
+| `INCLUDED_MODELS_API_KEY` | unset | unset. Their key. Required except for `openai-compatible`. Read from the environment only: never stored, returned, logged or sent to a remote runner |
+| `INCLUDED_MODELS_BASE_URL` | `http://app:9999/v1` | unset. Their address: required for `openai-compatible`, allowed for `openai` |
+| `INCLUDED_MODELS` | `scripted-model` | unset. The models, comma-separated; the first is a new workspace's default model |
+| `INCLUDED_FAST_MODEL` | unset | unset. Their fast model; else the run's model |
+| `INCLUDED_PRICE_INPUT_USD_PER_MTOK`, `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` | `0`, `0` | unset. The price of included models the runner's price table doesn't have, in US dollars per million tokens. One without a price doesn't run |
+| `INCLUDED_MONTHLY_CENTS` | unset (`500`) | unset (`500`). Each workspace's included allowance a month, in cents (`contracts/spend.md`, "Included AI") |
+| `INCLUDED_DAILY_CENTS` | unset (`10000`) | unset (`10000`). The whole deployment's included spend a day, in cents |
 
 ### Storage service (`apps/storage`)
 
@@ -163,6 +171,16 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 | `pnpm --filter @otterflo/otterflo-agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
 
 Each needs the images it runs, and skips without them. Their containers and networks are removed when the run ends.
+
+### Included models in development
+
+The Docker stack includes the scripted model (`sandbox/fixtures/scripted-model.mjs`) as its included model, so onboarding's company knowledge run and first answer can be walked without a model key and without paid calls. Start the scripted model in the `app` container first:
+
+```
+docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 app node /repo/sandbox/fixtures/scripted-model.mjs
+```
+
+It answers every run the same scripted way, at no cost. To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
 
 ### Private model endpoints
 

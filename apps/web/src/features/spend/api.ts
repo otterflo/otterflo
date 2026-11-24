@@ -117,6 +117,8 @@ export interface Usage {
   byAgent: AgentUsage[];
   byModel: ModelUsage[];
   topRuns: UsageRun[];
+  /** While the deployment includes models: the workspace's included allowance this month (contracts/spend.md). */
+  included?: { allowanceCents: number; spentCents: number; heldCents: number } | null;
 }
 
 export interface ModelPrice {
@@ -252,7 +254,15 @@ export function parseUsage(value: unknown): Usage {
         contentHidden: run.contentHidden === true,
       } satisfies UsageRun;
     }),
+    included: parseIncluded(data.included),
   };
+}
+
+/** The included allowance (contracts/spend.md, "Included AI"), or null without included models. */
+function parseIncluded(value: unknown): Usage["included"] {
+  const data = obj(value);
+  if (!data || typeof data.allowanceCents !== "number") return null;
+  return { allowanceCents: num(data.allowanceCents), spentCents: num(data.spentCents), heldCents: num(data.heldCents) };
 }
 
 export function parseModelPrices(value: unknown): ModelPrice[] {

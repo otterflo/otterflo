@@ -16,6 +16,7 @@ import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { Label } from "@otterflo/ui/components/label";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Switch } from "@otterflo/ui/components/switch";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { SquareLock02Icon } from "@otterflo/ui/lib/icons";
 import { api } from "@/lib/api";
@@ -82,7 +83,7 @@ export function AccountPage() {
           <SettingsCard>
             <SettingsRow
               label="Password"
-              description={hasPassword ? undefined : "Not set. You sign in with Google."}
+              description={hasPassword ? undefined : google ? "Not set. You sign in with Google." : "Not set. You sign in with an email code."}
               icon={SquareLock02Icon}
               height={52}
               controlWidth="auto"
@@ -100,6 +101,12 @@ export function AccountPage() {
         )}
       </SettingsSection>
 
+      <SettingsSection title="Colleagues">
+        <SettingsCard>
+          <SuggestRow />
+        </SettingsCard>
+      </SettingsSection>
+
       <SettingsSection title="Appearance">
         <SettingsCard>
           <ThemeRow />
@@ -114,6 +121,50 @@ export function AccountPage() {
 
       <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
     </SettingsPage>
+  );
+}
+
+interface MeSettings {
+  suggestToColleagues: boolean;
+}
+
+const meSettingsKey = ["me", "settings"] as const;
+
+/**
+ * "Suggest me to colleagues on my domain" (`GET`/`PATCH /v1/me/settings`): on, onboarding offers
+ * the person to people setting up a workspace on their verified domain (contracts/onboarding.md, "People").
+ */
+function SuggestRow() {
+  const queryClient = useQueryClient();
+  const settings = useQuery({ queryKey: meSettingsKey, queryFn: () => api.request<MeSettings>("GET", "/v1/me/settings") });
+  const save = useMutation({
+    mutationFn: (suggestToColleagues: boolean) => api.request<MeSettings>("PATCH", "/v1/me/settings", { suggestToColleagues }),
+    onMutate: (suggestToColleagues) => {
+      const previous = queryClient.getQueryData<MeSettings>(meSettingsKey);
+      queryClient.setQueryData<MeSettings>(meSettingsKey, { suggestToColleagues });
+      return { previous };
+    },
+    onError: (error, _value, context) => {
+      if (context?.previous) queryClient.setQueryData(meSettingsKey, context.previous);
+      toast.error("Couldn't save the setting", { description: error instanceof Error ? error.message : undefined });
+    },
+    onSuccess: (saved) => queryClient.setQueryData(meSettingsKey, saved),
+  });
+  return (
+    <SettingsRow
+      label="Suggest me to colleagues on my domain"
+      description="When someone at your company sets up a workspace, they can invite you."
+      labelId="suggest-label"
+      height={52}
+      controlWidth="auto"
+    >
+      <Switch
+        aria-labelledby="suggest-label"
+        checked={settings.data?.suggestToColleagues ?? true}
+        disabled={settings.isPending || settings.isError}
+        onCheckedChange={(checked) => save.mutate(checked)}
+      />
+    </SettingsRow>
   );
 }
 

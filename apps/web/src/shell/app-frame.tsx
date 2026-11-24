@@ -104,6 +104,9 @@ export function ShellLayout() {
         <main className="flex min-w-0 flex-1 flex-col">
           <Outlet />
         </main>
+        {slots.asides?.map((Aside, index) => (
+          <Aside key={index} />
+        ))}
       </div>
       <StatusBar>
         <StatusBarGroup>

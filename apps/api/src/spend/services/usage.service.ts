@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { LedgerService } from './ledger.service.js';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
@@ -47,6 +48,7 @@ export class UsageService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly access: WorkspaceAccessService,
+    private readonly ledger: LedgerService,
   ) {}
 
   /** Owners and admins see the workspace; members only their own runs. */
@@ -65,7 +67,10 @@ export class UsageService {
        WHERE s."workspace_id" = $1 AND s."month" = $2 AND ($3::uuid IS NULL OR s."user_id" = $3::uuid)`,
       [workspaceId, month, own ? actor.userId : null],
     );
-    return summarize(rows, { month: monthKey(month), own, viewer: actor.userId });
+    const usage = summarize(rows, { month: monthKey(month), own, viewer: actor.userId });
+    // While the deployment includes models: the workspace's included allowance and what used it (contracts/spend.md, "Included AI").
+    const included = await this.ledger.includedUsage(workspaceId, month);
+    return included ? { ...usage, included } : usage;
   }
 }
 

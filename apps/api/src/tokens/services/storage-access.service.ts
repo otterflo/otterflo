@@ -24,6 +24,24 @@ export function narrowGrants(grants: RootGrants, onlyRoots: string[]): RootGrant
   return narrowed;
 }
 
+/**
+ * The grants with `write` kept only on `writeRoots` (where they had it): every other root stays
+ * listable and readable. For a run kept to one folder (contracts/onboarding.md).
+ */
+export function limitWrites(grants: RootGrants, writeRoots: string[]): RootGrants {
+  const limited: RootGrants = {};
+  for (const [root, actions] of Object.entries(grants)) {
+    const rest = actions.filter((action) => action !== 'write');
+    if (rest.length) limited[root] = rest;
+  }
+  for (const root of writeRoots) {
+    const had = grants[root] ?? grants['*'];
+    if (!had?.includes('write')) continue;
+    limited[root] = [...new Set([...(limited[root] ?? had.filter((action) => action !== 'write')), 'write' as const])];
+  }
+  return limited;
+}
+
 /** Issues storage access tokens with the roots the caller's role allows. */
 @Injectable()
 export class StorageAccessService {
@@ -49,11 +67,12 @@ export class StorageAccessService {
     actor: Actor,
     workspaceId: string,
     agent?: ActingAgent,
-    options: { onlyRoots?: string[]; runId?: string } = {},
+    options: { onlyRoots?: string[]; runId?: string; writeRoots?: string[] } = {},
   ): Promise<StorageAccess> {
     const { role } = await this.access.membership(actor, workspaceId);
     const rootIds = role === 'member' ? await this.teams.memberRootIds(workspaceId, actor.userId) : [];
-    const roots = options.onlyRoots ? narrowGrants(rootGrants(role, rootIds), options.onlyRoots) : rootGrants(role, rootIds);
+    const granted = options.onlyRoots ? narrowGrants(rootGrants(role, rootIds), options.onlyRoots) : rootGrants(role, rootIds);
+    const roots = options.writeRoots ? limitWrites(granted, options.writeRoots) : granted;
     const { token, expiresAt } = await this.tokens.mint({
       userId: actor.userId,
       name: displayName(actor),

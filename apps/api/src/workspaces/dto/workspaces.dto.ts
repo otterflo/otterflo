@@ -6,6 +6,8 @@ import { SLUG_PATTERN, SLUG_REGEX } from '../lib/slug.js';
 export const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const;
 
 const PLAN_DESCRIPTION = "The workspace's billing plan. Always null until billing exists.";
+const LOGO_DESCRIPTION = "The workspace's avatar, served to members by GET /v1/workspaces/{id}/avatar (contracts/onboarding.md). Null when it has none.";
+const COLOR_DESCRIPTION = "The workspace's brand colour (#RRGGBB), set in onboarding. Null when unset.";
 
 export class CreateWorkspaceDto {
   @ApiProperty({ example: 'Northwind', minLength: 1, maxLength: 64 })
@@ -62,6 +64,12 @@ export class WorkspaceDto {
   @ApiProperty({ type: String, nullable: true, example: null, description: PLAN_DESCRIPTION })
   plan: string | null;
 
+  @ApiProperty({ type: String, nullable: true, example: 'http://api.otterflo.localhost:4300/v1/workspaces/0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41/avatar?v=1795500000000', description: LOGO_DESCRIPTION })
+  logo: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '#1F7A4D', description: COLOR_DESCRIPTION })
+  color: string | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 }
@@ -81,4 +89,10 @@ export class WorkspaceSummaryDto {
 
   @ApiProperty({ type: String, nullable: true, example: null, description: PLAN_DESCRIPTION })
   plan: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'http://api.otterflo.localhost:4300/v1/workspaces/0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41/avatar?v=1795500000000', description: LOGO_DESCRIPTION })
+  logo: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '#1F7A4D', description: COLOR_DESCRIPTION })
+  color: string | null;
 }

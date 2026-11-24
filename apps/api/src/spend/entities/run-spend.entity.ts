@@ -37,6 +37,14 @@ export class RunSpend {
   @Column({ type: 'boolean', default: true })
   money: boolean;
 
+  /** On the deployment's included models: it also counts against the included caps (contracts/spend.md, "Included AI"). */
+  @Column({ type: 'boolean', default: false })
+  included: boolean;
+
+  /** The day (UTC) an included run counts in, for the deployment's daily cap. */
+  @Column({ type: 'date', nullable: true })
+  includedDay: string | null;
+
   /** The run's own limit (`budget.maxCostCents`) when it started. */
   @Column({ type: 'integer' })
   limitCents: number;

@@ -64,6 +64,8 @@ describe('workspaces and teams (e2e)', () => {
       slug: expect.stringMatching(/^northwind-trading/),
       role: 'owner',
       plan: null,
+      logo: null,
+      color: null,
       createdAt: expect.any(String),
     });
     const workspaceId = created.body.id as string;
@@ -75,7 +77,7 @@ describe('workspaces and teams (e2e)', () => {
 
     const me = await agent.get('/v1/me').expect(200);
     expect(me.body.activeWorkspaceId).toBe(workspaceId);
-    expect(me.body.workspaces).toEqual([{ id: workspaceId, name: 'Northwind Trading', slug: created.body.slug, role: 'owner', plan: null }]);
+    expect(me.body.workspaces).toEqual([{ id: workspaceId, name: 'Northwind Trading', slug: created.body.slug, role: 'owner', plan: null, logo: null, color: null }]);
 
     const teams = await agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200);
     expect(teams.body).toEqual([

@@ -31,6 +31,11 @@ export interface ShellSlots {
    * C key. The app frame renders each once, inside the workspace's providers.
    */
   overlays: readonly ComponentType[];
+  /**
+   * Columns a feature shows at the right of the shell's main view while they have something to
+   * say, such as onboarding's first result (W61). Each renders null otherwise.
+   */
+  asides?: readonly ComponentType[];
 }
 
 export const ShellSlotsContext = createContext<ShellSlots | null>(null);

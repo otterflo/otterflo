@@ -136,6 +136,7 @@ function UsageBody({
   return (
     <>
       <TotalCard usage={usage} month={month} budget={workspaceBudget} manager={manager} />
+      {usage.included ? <IncludedCard included={usage.included} month={month} /> : null}
       {nothing ? (
         <EmptyBox icon={Clock01Icon}>{own ? `You ran no agents in ${monthLabel(month)}.` : `No runs in ${monthLabel(month)}.`}</EmptyBox>
       ) : (
@@ -224,6 +225,45 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
         </p>
       ) : null}
       <TotalNotes usage={usage} />
+    </section>
+  );
+}
+
+/**
+ * Included AI this month (contracts/spend.md, "Included AI"): the allowance the deployment gives
+ * the workspace for its included models, used and left. Spent, runs on them stop until next month
+ * or until the workspace adds a model provider of its own.
+ */
+function IncludedCard({ included, month }: { included: NonNullable<Usage["included"]>; month: string }) {
+  const used = included.spentCents + included.heldCents;
+  const leftCents = Math.max(0, included.allowanceCents - used);
+  const level = budgetLevel(included.spentCents, included.allowanceCents, included.heldCents);
+  return (
+    <section aria-label="Included AI" className="flex flex-col gap-2 rounded-xl border border-border px-4 py-3.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="text-sm font-semibold">Included AI</span>
+        <span className="text-xs text-muted-foreground">{monthLabel(month)}</span>
+        <span className="grow" />
+        <span className="text-sm tabular-nums">
+          <span className="font-semibold">{formatCents(used)}</span>
+          <span className="text-muted-foreground"> of {formatCents(included.allowanceCents, { whole: true })} used</span>
+        </span>
+      </div>
+      <BudgetBar fraction={fraction(used, included.allowanceCents)} level={level} label="Included AI allowance" />
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+        <span className={cn("font-medium", level === "spent" ? "text-destructive" : "text-foreground")}>
+          {level === "spent" ? "Used up" : `${formatCents(leftCents)} left`}
+        </span>
+        <span className="text-muted-foreground">· resets {resetsOn(month)} · runs on included models only</span>
+        {level === "spent" ? (
+          <>
+            <span className="grow" />
+            <Link to="/settings/models" className="font-medium text-link outline-none hover:underline focus-visible:underline">
+              Add your own key
+            </Link>
+          </>
+        ) : null}
+      </div>
     </section>
   );
 }

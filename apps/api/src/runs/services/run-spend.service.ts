@@ -23,15 +23,18 @@ export class RunSpendService implements OnModuleInit {
   }
 
   async settle(runId: string): Promise<boolean> {
-    const rows: Array<{ data: { usage?: { costCents?: unknown } } | null }> = await this.dataSource.query(
+    const rows: Array<{ data: { usage?: { costCents?: unknown; inputTokens?: unknown; outputTokens?: unknown } } | null }> = await this.dataSource.query(
       `SELECT "data" FROM "run_events" WHERE "run_id" = $1 AND "type" IN ('run.finished', 'run.failed') ORDER BY "seq" DESC LIMIT 1`,
       [runId],
     );
     const usage = rows[0]?.data?.usage;
     const cost = usage?.costCents;
+    const tokens = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0);
     return this.ledger.settle(runId, {
       usageKnown: !!usage && typeof usage === 'object',
       costCents: typeof cost === 'number' && Number.isFinite(cost) ? cost : null,
+      inputTokens: tokens(usage?.inputTokens),
+      outputTokens: tokens(usage?.outputTokens),
     });
   }
 }

@@ -17,6 +17,10 @@ export interface WorkspaceSummary {
   name: string;
   slug: string;
   role: WorkspaceRole;
+  /** The avatar's absolute URL (`…/avatar?v=…`), set in onboarding; null shows the initial. Older servers leave it out. */
+  logo?: string | null;
+  /** The brand colour, `#RRGGBB`; null when unset. */
+  color?: string | null;
 }
 
 export interface Me {

@@ -2,14 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
-import { AgentSettingsService, fastModelFor } from '../../agent-settings/services/agent-settings.service.js';
+import { AgentSettingsService, fastModelFor, includedFastModel } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
+import { conflict, emailUnverified, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { storageJson } from '../../storage/lib/storage-http.js';
@@ -35,7 +35,7 @@ import { SourceUsesService } from '../../sharing/services/source-uses.service.js
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
 import { RunEvent } from '../entities/run-event.entity.js';
 import { instructionWithPosting, runSummaryLine } from '../lib/posts.js';
-import { Run } from '../entities/run.entity.js';
+import { Run, type RunWriteScope } from '../entities/run.entity.js';
 import type { StoredRunEvent } from '../lib/run-events.js';
 import { REPLAY_PAGE } from '../lib/run-events.stream.js';
 import { type RunEndedListener, RunHooks } from './run-hooks.js';
@@ -81,6 +81,15 @@ export interface RunView {
   sharedChat: boolean;
 }
 
+/** Tools a run kept to one folder (`writeScope`) never gets: they write elsewhere, or reach the web. */
+export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
+  create_task: 'off',
+  update_task: 'off',
+  create_automation: 'off',
+  update_automation: 'off',
+  webfetch: 'off',
+};
+
 /** How often a long event stream reads its reader's access again, so access changes apply. */
 const READER_REFRESH_MS = 15_000;
 
@@ -115,6 +124,11 @@ export interface StartRunInput {
   /** The automation and firing that start the run (contracts/automations.md), if any. */
   automation?: { automationId: string; firingId: string } | null;
   /**
+   * The one folder the run may change (onboarding's company knowledge run): its storage token
+   * writes that share root only, and the MCP server keeps its writes in the folder.
+   */
+  writeScope?: RunWriteScope | null;
+  /**
    * The team a task run will charge before its task exists: an automation checks a run can start
    * (prepare, saving nothing) before it makes the task. Ignored once `taskId` is given.
    */
@@ -141,6 +155,7 @@ export type PreparedRun = Pick<
   | 'firingId'
   | 'posts'
   | 'runnerId'
+  | 'writeScope'
 > & { charge: RunCharge };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
@@ -301,9 +316,14 @@ export class RunsService {
     const model = input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
     // A remote runner calls models with its own keys only: never the workspace's, never the deployment's.
     if (runner) await this.runnerTargets.requireModel(runner, input.workspaceId, model, !!agent.personalSignIn);
-    const charge = await this.chargeFor(input, !agent.personalSignIn);
+    // The deployment's included models (contracts/agent-runs.md): for verified people only, and capped (contracts/spend.md).
+    const included = !agent.personalSignIn && (await this.providers.servesIncluded(input.workspaceId, model));
+    if (included && !(await this.users.exists({ where: { id: input.startedBy.userId, emailVerified: true } }))) {
+      throw emailUnverified("Verify your email address to use this deployment's included AI, or add your own model key in Settings.");
+    }
+    const charge = await this.chargeFor(input, !agent.personalSignIn, included);
     // A price for every model the run may call, and money left in each budget that charges it.
-    const fast = fastModelFor(model, settings.fastModel);
+    const fast = included ? includedFastModel(this.providers.included!, model) : fastModelFor(model, settings.fastModel);
     const models = fast.id === model.id ? [model] : [model, fast];
     await this.ledger.checkStart(input.workspaceId, charge, models);
     return {
@@ -325,6 +345,7 @@ export class RunsService {
       firingId: input.automation?.firingId ?? null,
       // Posts and the session (contracts/agent-runs.md): runs created while the workspace has it on.
       posts: settings.agentPosts,
+      writeScope: input.writeScope ?? null,
       charge,
     };
   }
@@ -333,7 +354,7 @@ export class RunsService {
    * Who a run charges (contracts/spend.md): its person, the team whose folder holds a task run's
    * folder, and the workspace. A chat run has no folder and belongs to no team.
    */
-  private async chargeFor(input: StartRunInput, money: boolean): Promise<RunCharge> {
+  private async chargeFor(input: StartRunInput, money: boolean, included: boolean): Promise<RunCharge> {
     let teamId: string | null = null;
     if (input.kind === 'task' && input.taskId) {
       const folder = await this.tasks.folderOf(input.workspaceId, input.taskId);
@@ -341,7 +362,7 @@ export class RunsService {
     } else if (input.kind === 'task' && input.chargeTeamId) {
       teamId = input.chargeTeamId;
     }
-    return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()) };
+    return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()), included: money && included };
   }
 
   /** Saves a prepared run and who it charges, in `manager`'s transaction when given. Call `enqueue` after it commits. */
@@ -611,7 +632,7 @@ export class RunsService {
       this.rulesFor(run),
       run.kind === 'task' && run.taskId ? this.tasks.folderOf(run.workspaceId, run.taskId) : Promise.resolve(null),
       this.settings.fastModel(run.workspaceId, run.model),
-      this.modelPrices.forProvider(run.workspaceId, run.model.provider),
+      this.pricesFor(run.workspaceId, run.model),
       this.ledger.ofRun(run.id),
     ]);
     // Every run works in a sandbox, the built-in agent's too, and its agent gets one token for the
@@ -650,10 +671,20 @@ export class RunsService {
    * run's mode on top, capped at the workspace's highest mode. The runner's context and the MCP
    * server both use it, so they agree.
    */
-  async rulesFor(run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'>): Promise<Record<string, ToolRuleValue>> {
+  async rulesFor(run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null }): Promise<Record<string, ToolRuleValue>> {
     const [rules, cap] = await Promise.all([this.toolRules.rulesFor(run.workspaceId, run.startedBy), this.settings.maxRunMode(run.workspaceId)]);
     // webfetch is Allowed or Off, never Ask: settled after the mode, which can open it.
-    return settleNoAskTools(rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules));
+    const settled = settleNoAskTools(rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules));
+    // A run kept to one folder can't write anything else or reach the web, whatever its rules say.
+    return run.writeScope ? { ...settled, ...SCOPED_RUN_OFF } : settled;
+  }
+
+  /** The prices a run's context carries: the workspace's, and the deployment's for included models. */
+  private async pricesFor(workspaceId: string, model: RunModel): Promise<CustomPrice[]> {
+    const custom = await this.modelPrices.forProvider(workspaceId, model.provider);
+    const included = this.providers.included;
+    if (!included || !(await this.providers.servesIncluded(workspaceId, model))) return custom;
+    return [...custom, ...included.prices.filter((price) => !custom.some((own) => own.model === price.model))];
   }
 
   /**

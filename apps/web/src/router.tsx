@@ -8,8 +8,9 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { ForgotPasswordPage, ResetPasswordPage } from "@/features/auth/reset-password";
-import { SignInPage, SignUpPage } from "@/features/auth/sign-in";
+import { SignInPage } from "@/features/auth/sign-in";
 import { CreateWorkspacePage } from "@/features/onboarding/create-workspace";
+import { onboardingResume } from "@/features/onboarding/api";
 import { activeWorkspace } from "@/lib/api/queries";
 import { AppFrame, ShellLayout } from "@/shell/app-frame";
 import { activities } from "@/shell/registry";
@@ -59,7 +60,8 @@ const signUpRoute = createRoute({
   path: "/sign-up",
   validateSearch: validateAuthSearch,
   beforeLoad: ({ context, search }) => skipIfSignedIn(context.queryClient, search),
-  component: SignUpPage,
+  // W54 when the API sends email codes (contracts/onboarding.md), else email and password.
+  component: lazyRouteComponent(() => import("@/features/onboarding/sign-up-page"), "SignUpRoute"),
 });
 
 const forgotPasswordRoute = createRoute({
@@ -81,7 +83,7 @@ const resetPasswordRoute = createRoute({
   component: ResetPasswordPage,
 });
 
-// Signed in, naming a workspace (W02) ---------------------------------------------------
+// Signed in, setting up a workspace (W55 to W60, W63; W02 on an API without onboarding) ----
 
 const onboardingRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -89,9 +91,12 @@ const onboardingRoute = createRoute({
   beforeLoad: async ({ context, location }) => {
     const me = await loadMe(context.queryClient);
     if (!me) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
-    if (me.workspaces.length > 0) throw redirect({ to: "/" });
+    if (me.workspaces.length === 0) return;
+    // A workspace whose onboarding isn't finished carries on here after a reload.
+    const resume = await onboardingResume(context.queryClient);
+    if (!resume?.onboarding || resume.onboarding.step === "finished") throw redirect({ to: "/" });
   },
-  component: CreateWorkspacePage,
+  component: lazyRouteComponent(() => import("@/features/onboarding/route"), "OnboardingRoute"),
 });
 
 const newWorkspaceRoute = createRoute({

@@ -26,7 +26,12 @@ export interface TestApp {
 
 export const PASSWORD = 'correct-horse-battery-staple';
 
-export async function startTestApp(): Promise<TestApp> {
+/** Providers to replace, by token, such as onboarding's fetch policy (a local server instead of the internet). */
+export interface TestAppOptions {
+  overrides?: Array<{ provide: unknown; useValue: unknown }>;
+}
+
+export async function startTestApp(options: TestAppOptions = {}): Promise<TestApp> {
   const redis = new Redis(E2E_REDIS_URL);
   const storage = new MockStorage({
     serviceToken: SERVICE_TOKEN,
@@ -61,7 +66,9 @@ export async function startTestApp(): Promise<TestApp> {
   const { configureApp } = await import('../../src/app.setup.js');
   const { ENV } = await import('../../src/config/config.module.js');
 
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  let builder = Test.createTestingModule({ imports: [AppModule] });
+  for (const override of options.overrides ?? []) builder = builder.overrideProvider(override.provide).useValue(override.useValue);
+  const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false, logger: ['error', 'warn'] });
   configureApp(app, app.get(ENV));
   await app.listen(0, '127.0.0.1');

@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   useCallback,
   useEffect,
@@ -28,6 +29,7 @@ import { agentDisplayName } from "@/lib/agents";
 import { FileIcon } from "@/features/files/file-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
 import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
+import { toastIncludedSpent } from "@/features/spend/included";
 import { budgetNotes } from "@/features/spend/budget-notes";
 import { chatHistory, chatQuery, messagePagesQuery } from "./api";
 import { canAllow } from "./approval-text";
@@ -78,6 +80,7 @@ export function ChatPanel({
 }) {
   const { me, workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const store = useRunsStore();
   const tree = useTreeState();
   const platform = useKbdPlatform();
@@ -194,6 +197,8 @@ export function ChatPanel({
       // to go over (features/spend, W44); it stays until they ask, dismiss it, or the budget allows
       // runs. The text goes back into the composer; once asked, it leaves it (`release`).
       if (chatId && noteBudgetRefusal(error, { workspaceId, input: { chat: { chatId, ...input } } })) throw error;
+      // The deployment's included AI is used up: only a model provider of their own helps.
+      if (toastIncludedSpent(error, () => void navigate({ to: "/settings/models" }))) throw error;
       toast.error("Couldn't send the message", { description: errorText(error) });
       throw error;
     }

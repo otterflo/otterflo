@@ -110,6 +110,15 @@ export class MembersService {
         throw lastOwner(self ? 'You are the only owner. Make someone else an owner before you leave.' : undefined);
       }
       await this.deleteMembership(tx, workspaceId, target.userId);
+      // Removed by someone else: they can't come back through domain join until they are invited
+      // again (contracts/onboarding.md, "Domain join"). Leaving on their own blocks nothing.
+      if (!self) {
+        await tx.query(
+          `INSERT INTO "workspace_join_blocks" ("workspace_id", "user_id", "blocked_by") VALUES ($1, $2, $3)
+           ON CONFLICT ("workspace_id", "user_id") DO UPDATE SET "blocked_by" = EXCLUDED."blocked_by", "blocked_at" = now()`,
+          [workspaceId, target.userId, actor.userId],
+        );
+      }
       return target.userId;
     });
 

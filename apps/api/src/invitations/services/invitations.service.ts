@@ -88,6 +88,12 @@ export class InvitationsService {
       }),
     );
     const invitation = await this.invitations.findOneByOrFail({ id: created.id });
+    // An invitation lifts a removal's domain join block for that address (contracts/onboarding.md).
+    await this.invitations.query(
+      `DELETE FROM "workspace_join_blocks" b USING "users" u
+       WHERE b."workspace_id" = $1 AND b."user_id" = u."id" AND lower(u."email") = lower($2)`,
+      [workspaceId, input.email],
+    );
     return toDto(invitation, { id: actor.userId, name: displayName(actor), email: actor.email });
   }
 

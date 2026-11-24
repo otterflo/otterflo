@@ -13,6 +13,8 @@ export const MAX_IMAGE_URL_LENGTH = 2048;
 export const USER_FIELD_ROUTES: Readonly<Record<string, readonly string[]>> = {
   '/sign-up/email': ['name', 'email', 'password', 'image', 'callbackURL', 'rememberMe'],
   '/update-user': ['name', 'image'],
+  // Signing up or in with an email code (contracts/onboarding.md, "Sign up").
+  '/sign-in/email-otp': ['email', 'otp', 'name'],
 };
 
 /** A value someone sent that a field can't take, with what to tell them. */

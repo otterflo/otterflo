@@ -189,7 +189,7 @@ export class WorkspaceFiles {
     return { path: restored.node.path, version: restored.version.version, restoredFrom: input.version };
   }
 
-  private async file(path: string): Promise<StorageNode> {
+  protected async file(path: string): Promise<StorageNode> {
     if (path === '/') throw new ToolError('Give the path of a file, for example /General/notes.md.');
     const node = await this.storage.resolve(path).catch((error) => explain(error, path));
     if (!node) throw new ToolError(`No file at ${path}. Use list_files or search_files to find it.`);
@@ -239,5 +239,33 @@ export class WorkspaceFiles {
         `(saved by ${describeAuthor(current.createdBy)} at ${current.createdAt}). ` +
         `Read it again, then write with baseVersion ${current.version}.`,
     );
+  }
+}
+
+/**
+ * The files of a run kept to one folder (`writeScope`, contracts/onboarding.md): it reads as any
+ * run of its person does, and writes and restores inside `folder` only.
+ */
+export class ScopedWorkspaceFiles extends WorkspaceFiles {
+  constructor(
+    storage: StorageSession,
+    private readonly scopeFolder: string,
+  ) {
+    super(storage);
+  }
+
+  private inside(input: string): void {
+    const path = normalizePath(input);
+    if (!path.startsWith(`${this.scopeFolder}/`)) throw new ToolError(`This run can only change files in ${this.scopeFolder}.`);
+  }
+
+  override async writeFile(input: { path: string; content: string; baseVersion?: number }) {
+    this.inside(input.path);
+    return super.writeFile(input);
+  }
+
+  override async restoreVersion(input: { path: string; version: number }) {
+    this.inside(input.path);
+    return super.restoreVersion(input);
   }
 }

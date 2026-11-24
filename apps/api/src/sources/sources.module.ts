@@ -19,6 +19,7 @@ import { SourcesService } from './services/sources.service.js';
   imports: [TypeOrmModule.forFeature([Source]), WorkspacesModule, SharingModule, RunnersModule],
   controllers: [WorkspaceSourcesController, SourcesController],
   providers: [SourcesService, SourceRunnerService, SourceToolsService],
-  exports: [SourceToolsService],
+  // SourcesService: onboarding connects a database through it (contracts/onboarding.md, "Tools").
+  exports: [SourceToolsService, SourcesService],
 })
 export class SourcesModule {}

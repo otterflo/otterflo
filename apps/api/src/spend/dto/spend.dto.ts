@@ -269,6 +269,12 @@ export class UsageDto {
   @ApiProperty({ example: '2026-11' })
   month: string;
 
+  @ApiPropertyOptional({
+    type: Object,
+    description: 'Only while the deployment includes models: `{ allowanceCents, spentCents, heldCents }`, the workspace\'s included allowance for the month (contracts/spend.md, "Included AI").',
+  })
+  included?: { allowanceCents: number; spentCents: number; heldCents: number };
+
   @ApiProperty({ enum: ['workspace', 'own'], description: '`own`: a member sees only their own runs.' })
   scope: 'workspace' | 'own';
 
