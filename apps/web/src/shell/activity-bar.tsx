@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -6,19 +7,22 @@ import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
  * The activity bar (W04): 44 wide on the sidebar grey, 32px items with 18px muted icons, 4px
- * apart. The open activity is tinted with an indigo icon. Settings sits at the bottom.
- * Clicking the open activity again hides or shows its side panel.
+ * apart. The open activity is tinted with an indigo icon. Clicking the open activity again hides
+ * or shows its side panel. At the bottom, `footer`: help and the workspace square (W75), whose
+ * menu holds Settings, so bottom activities don't get a button of their own.
  */
 export function ActivityBar({
   activities,
   activeId,
   onToggleSidePanel,
+  footer,
 }: {
   activities: readonly ActivityDefinition[];
   activeId: string | null;
   onToggleSidePanel: () => void;
+  footer?: ReactNode;
 }) {
-  const { top, bottom } = activityBarOrder(activities);
+  const { top } = activityBarOrder(activities);
   const item = (activity: ActivityDefinition) => (
     <ActivityBarItem
       key={activity.id}
@@ -33,7 +37,7 @@ export function ActivityBar({
       className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
     >
       <div className="flex flex-col items-center gap-1">{top.map(item)}</div>
-      <div className="flex flex-col items-center gap-1">{bottom.map(item)}</div>
+      <div className="flex flex-col items-center gap-1.5">{footer}</div>
     </nav>
   );
 }

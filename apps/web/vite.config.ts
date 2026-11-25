@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -10,6 +11,9 @@ const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
 // Hosts the dev server answers to: direct (localhost:4301) and through nginx
 // (app.otterflo.localhost:4300, see .docker/nginx/default.conf).
 const allowedHosts = ["app.otterflo.localhost", "localhost"];
+
+/** package.json's version, shown at the bottom of the help menu (src/shell/help-menu.tsx). */
+const version = (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 /**
  * Production builds carry a Content-Security-Policy (src/csp.ts) for the API and storage they
@@ -33,6 +37,7 @@ export default defineConfig(({ mode, command }) => {
 
   return {
     plugins: [react(), tailwindcss(), ...(command === "build" ? [contentSecurityPolicyPlugin(env)] : [])],
+    define: { __OTTERFLO_VERSION__: JSON.stringify(version) },
     resolve: {
       alias: [
         { find: /^@\//, replacement: `${src}/` },

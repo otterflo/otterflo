@@ -29,12 +29,12 @@ export function WorkspaceAvatar({
   name: string;
   logo?: string | null;
   color?: string | null;
-  size?: 16 | 20 | 24;
+  size?: 16 | 20 | 24 | 32;
   className?: string;
 }) {
   // A logo that doesn't load (deleted, or the session ended) falls back to the letter.
   const [failed, setFailed] = useState<string | null>(null);
-  const box = cn(size === 16 && "size-4 rounded-[4px]", size === 20 && "size-5 rounded-[5px]", size === 24 && "size-6 rounded-sm");
+  const box = cn(size === 16 && "size-4 rounded-[4px]", size === 20 && "size-5 rounded-[5px]", size === 24 && "size-6 rounded-sm", size === 32 && "size-8 rounded-md");
   if (logo && failed !== logo) {
     return <img src={logo} alt="" aria-hidden onError={() => setFailed(logo)} className={cn("shrink-0 object-cover", box, className)} />;
   }
@@ -49,6 +49,7 @@ export function WorkspaceAvatar({
         size === 16 && "text-[9px] leading-[10px]",
         size === 20 && "text-[11px] leading-3",
         size === 24 && "text-xs leading-[14px]",
+        size === 32 && "text-sm leading-4",
         brand ? "" : "text-white",
         className,
       )}

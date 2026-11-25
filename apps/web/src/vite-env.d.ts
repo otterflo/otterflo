@@ -12,3 +12,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** package.json's version (vite.config.ts `define`); undefined in unit tests. */
+declare const __OTTERFLO_VERSION__: string | undefined;

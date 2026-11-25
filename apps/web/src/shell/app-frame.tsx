@@ -7,10 +7,12 @@ import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { ActiveWorkspaceContext, useActiveWorkspaceQuery, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
 import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
+import { AccountMenu } from "./account-menu";
 import { activeActivityId } from "./activity";
 import { ActivityBar } from "./activity-bar";
 import { CommandPalette } from "./command-palette";
 import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
+import { HelpMenu } from "./help-menu";
 import { activities, commandSources, slots, statusItems } from "./registry";
 import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
 import { ShellSlotsContext } from "./slots";
@@ -98,7 +100,17 @@ export function ShellLayout() {
   return (
     <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1">
-        <ActivityBar activities={activities} activeId={activeId} onToggleSidePanel={() => setSidePanelOpen((open) => !open)} />
+        <ActivityBar
+          activities={activities}
+          activeId={activeId}
+          onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
+          footer={
+            <>
+              <HelpMenu />
+              <AccountMenu />
+            </>
+          }
+        />
         {SidePanel && sidePanelOpen ? (
           <>
             <aside
