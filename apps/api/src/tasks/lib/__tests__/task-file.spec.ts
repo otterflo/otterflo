@@ -10,7 +10,7 @@ title: Draft launch emails
 status: in_progress        # backlog | todo | in_progress | in_review | done | canceled
 priority: high             # urgent | high | medium | low | none
 assignee: agent:claude-code # or user:<id>
-started_by: user:priya
+started_by: user:alex
 labels: [email, launch]
 due: 2026-12-04
 rank: a0V                  # order within its column
@@ -32,7 +32,7 @@ describe('parseTaskFile', () => {
       priority: 'high',
       assignee: 'agent:claude-code',
       reviewer: null,
-      startedBy: 'user:priya',
+      startedBy: 'user:alex',
       labels: ['email', 'launch'],
       due: '2026-12-04',
       design: null,
@@ -48,12 +48,12 @@ describe('parseTaskFile', () => {
     const loose = parseTaskFile('---\nstatus: In Progress\npriority: URGENT\nlabels: email, launch\n---\nBody', 'MKT-3 Loose.md');
     expect(loose).toMatchObject({ id: 'MKT-3', title: 'Loose', status: 'in_progress', priority: 'urgent', labels: ['email', 'launch'], error: null });
 
-    const bad = parseTaskFile('---\nid: twelve\nstatus: doing!\nassignee: priya\ndue: next week\nrank: "!!"\n---\n', 'Notes.md');
+    const bad = parseTaskFile('---\nid: twelve\nstatus: doing!\nassignee: alex\ndue: next week\nrank: "!!"\n---\n', 'Notes.md');
     expect(bad).toMatchObject({ id: null, title: 'Notes', status: null, assignee: null, due: null, rank: null, recovered: false });
     expect(bad.unreadable).toEqual(['id', 'status', 'assignee', 'due', 'rank']);
     expect(bad.error).toMatch(/The id "twelve" isn't a task ID\. Write it like MKT-12/);
     expect(bad.error).toMatch(/The status "doing!" isn't one Otterflo knows\. Pick Backlog, Todo, In progress, In review, Done or Canceled\./);
-    expect(bad.error).toMatch(/Otterflo can't tell who the assignee "priya" is\. Write user:<id> for a person or agent:<id> for an agent/);
+    expect(bad.error).toMatch(/Otterflo can't tell who the assignee "alex" is\. Write user:<id> for a person or agent:<id> for an agent/);
     expect(bad.error).toMatch(/The due date "next week" isn't a date Otterflo can read\. Write it like 2026-12-04\./);
 
     // Defaults: Todo, no priority.
@@ -222,7 +222,7 @@ describe('slips people make by hand, read forgivingly', () => {
     const files = [
       '',
       'Just notes',
-      '---\nid: twelve\ntitle: [a]\nstatus: doing!\npriority: asap\nassignee: priya\nstarted_by: x\nlabels: { a: 1 }\ndue: soon\nrank: "!!"\n---\n',
+      '---\nid: twelve\ntitle: [a]\nstatus: doing!\npriority: asap\nassignee: alex\nstarted_by: x\nlabels: { a: 1 }\ndue: soon\nrank: "!!"\n---\n',
       '---\nstatus doing\npriority high\nlabels email\n---\n',
       '---\n- a list\n---\n',
     ];
@@ -267,20 +267,20 @@ describe('changing a file that read only with recovery', () => {
 
 describe('the keys reviewer and design (contracts/design.md, "Design requests")', () => {
   it('reads them, and leaves a bad value unread with a plain-words error', () => {
-    const good = parseTaskFile('---\nid: MKT-31\ntitle: Social posts\nreviewer: user:priya\ndesign: Marketing/Spring launch/social-posts.design/\n---\n', 'MKT-31 Social posts.md');
-    expect(good).toMatchObject({ reviewer: 'user:priya', design: '/Marketing/Spring launch/social-posts.design', error: null, unreadable: [] });
+    const good = parseTaskFile('---\nid: MKT-31\ntitle: Social posts\nreviewer: user:alex\ndesign: Marketing/Spring launch/social-posts.design/\n---\n', 'MKT-31 Social posts.md');
+    expect(good).toMatchObject({ reviewer: 'user:alex', design: '/Marketing/Spring launch/social-posts.design', error: null, unreadable: [] });
     const bad = parseTaskFile('---\nid: MKT-31\ntitle: Social posts\nreviewer: agent:claude-code\ndesign: posts.md\n---\n', 'MKT-31 Social posts.md');
     expect(bad).toMatchObject({ title: 'Social posts', status: 'todo', reviewer: null, design: null, unreadable: ['reviewer', 'design'] });
     expect(bad.error).toMatch(/the reviewer "agent:claude-code"/);
     expect(bad.error).toMatch(/"posts\.md" isn't the path of a design/);
-    expect(parseTaskFile('---\nid: MKT-31\nreviewer user:priya\n---\n', 'x.md').unreadable).toEqual(['reviewer']);
+    expect(parseTaskFile('---\nid: MKT-31\nreviewer user:alex\n---\n', 'x.md').unreadable).toEqual(['reviewer']);
   });
 
   it('writes them in place, in their order, and clears them', () => {
     const text = renderTaskFile(
-      { id: 'MKT-31', title: 'Social posts', status: 'todo', priority: 'none', assignee: null, reviewer: 'user:priya', startedBy: null, labels: [], due: null, design: '/Marketing/a.design', rank: 'a0' },
+      { id: 'MKT-31', title: 'Social posts', status: 'todo', priority: 'none', assignee: null, reviewer: 'user:alex', startedBy: null, labels: [], due: null, design: '/Marketing/a.design', rank: 'a0' },
     );
-    expect(text).toBe('---\nid: MKT-31\ntitle: Social posts\nstatus: todo\npriority: none\nreviewer: user:priya\ndesign: /Marketing/a.design\nrank: a0\n---\n');
+    expect(text).toBe('---\nid: MKT-31\ntitle: Social posts\nstatus: todo\npriority: none\nreviewer: user:alex\ndesign: /Marketing/a.design\nrank: a0\n---\n');
     const changed = updateTaskFile(text, { reviewer: 'user:dana', design: null });
     expect(changed).toBe('---\nid: MKT-31\ntitle: Social posts\nstatus: todo\npriority: none\nreviewer: user:dana\nrank: a0\n---\n');
     expect(updateTaskFile('---\nid: MKT-31\ntitle: Social posts\n---\n', { design: '/Marketing/a.design' })).toBe('---\nid: MKT-31\ntitle: Social posts\ndesign: /Marketing/a.design\n---\n');

@@ -3,7 +3,7 @@ import type { RunStreamOptions, RunStreamStatus } from "../run-stream";
 import { parseRunEvent, type Approval, type Run } from "../run-types";
 import { RunsStore, type RunsStoreApi, type RunsStoreChange, type RunStreamLike } from "../runs-store";
 
-const priya = { userId: "u_priya", name: "Priya Shah" };
+const alex = { userId: "u_alex", name: "Alex Morgan" };
 
 function run(partial: Partial<Run> = {}): Run {
   return {
@@ -14,7 +14,7 @@ function run(partial: Partial<Run> = {}): Run {
     taskId: null,
     agent: { id: "claude-code", name: "Claude Code", harness: "claude-code" },
     model: { provider: "anthropic", id: "claude-sonnet-5-5" },
-    startedBy: priya,
+    startedBy: alex,
     status: "running",
     mode: "ask_before_changes",
     budget: { maxCostCents: 500, maxMinutes: 30 },
@@ -39,7 +39,7 @@ const pending: Approval = {
   title: "Run pnpm test",
   details: "Claude Code wants to use Shell.",
   input: { command: "pnpm test" },
-  requestedFor: priya,
+  requestedFor: alex,
   createdAt: "2026-11-22T09:00:05.000Z",
   status: "pending",
   decision: null,
@@ -129,8 +129,8 @@ describe("runs store", () => {
     expect(calls.stopRun).toHaveBeenCalledWith("run-1");
     expect(store.getRun("run-1").stopping).toBe(true);
 
-    streams[0]!.emit("run.stopped", { by: priya });
-    expect(store.getRun("run-1")).toMatchObject({ stopping: false, status: "stopped", stoppedBy: priya });
+    streams[0]!.emit("run.stopped", { by: alex });
+    expect(store.getRun("run-1")).toMatchObject({ stopping: false, status: "stopped", stoppedBy: alex });
     expect(store.getActiveRuns()).toEqual([]);
     streams[0]!.emit("run.finished", { status: "stopped", summary: "Stopped before it finished.", usage: null, changedFiles: [], conflicts: [] });
     expect(store.getRun("run-1").ended).toBe(true);
@@ -171,7 +171,7 @@ describe("runs store", () => {
     expect(store.getRun("run-1").status).toBe("waiting_approval");
     expect(changes).toContainEqual({ type: "approvals", runId: "run-1" });
 
-    const answering = store.decide("run-1", "ap-1", "deny", { message: "Not now", by: priya });
+    const answering = store.decide("run-1", "ap-1", "deny", { message: "Not now", by: alex });
     expect(store.getRun("run-1").deciding).toEqual({ "ap-1": "deny" });
     await answering;
     expect(calls.decideApproval).toHaveBeenCalledWith("ap-1", "deny", "Not now");
@@ -181,7 +181,7 @@ describe("runs store", () => {
 
   it("keeps following a run started here until it ends, then tells the chat", async () => {
     const { store, streams, changes } = setup();
-    store.seed("run-1", { agent: run().agent, startedBy: priya, kind: "chat", chatId: "chat-1", taskId: null, workspaceId: "ws" });
+    store.seed("run-1", { agent: run().agent, startedBy: alex, kind: "chat", chatId: "chat-1", taskId: null, workspaceId: "ws" });
     expect(store.getActiveRuns()).toMatchObject([{ runId: "run-1", status: "queued" }]);
     const unwatch = store.watch("run-1", { follow: true });
     await settle();
@@ -196,13 +196,13 @@ describe("runs store", () => {
   it("merges the workspace's run list, follows the person's own runs and lets ended runs go", async () => {
     const { store, streams } = setup();
     const sams = run({ id: "run-2", startedBy: { userId: "u_sam", name: "Sam Lee" }, contentHidden: true, status: "waiting_approval" });
-    store.setListedRuns([run({ id: "run-1" }), sams], { followFor: "u_priya" });
+    store.setListedRuns([run({ id: "run-1" }), sams], { followFor: "u_alex" });
     await settle();
     expect(store.getActiveRuns().map((item) => [item.runId, item.status])).toEqual([
       ["run-1", "running"],
       ["run-2", "waiting_approval"],
     ]);
-    // Priya's own run is read live; Sam's chat run isn't hers to read.
+    // Alex's own run is read live; Sam's chat run isn't hers to read.
     expect(streams.map((stream) => stream.options.runId)).toEqual(["run-1"]);
     streams[0]!.emit("run.failed", { error: "The runner stopped." });
     expect(store.getActiveRuns().map((item) => item.runId)).toEqual(["run-2"]);

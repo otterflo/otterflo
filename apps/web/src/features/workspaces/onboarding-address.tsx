@@ -6,7 +6,7 @@ import { localSlugProblem, type SlugCheckState } from "./slug-check";
 
 /*
  * Onboarding's workspace address (W91c): picked from the person's email domain
- * (`priya@fernway.co` → `fernway`), or from the company's name on a personal address, and theirs
+ * (`alex@fernway.co` → `fernway`), or from the company's name on a personal address, and theirs
  * to edit. Checked as they type; the API makes one from the name when the pick is taken.
  */
 

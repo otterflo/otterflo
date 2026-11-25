@@ -18,9 +18,9 @@ export function authorDevice(author: Pick<Author, "device">): string | null {
 }
 
 /**
- * Who made a change: the person ("Priya Shah"), the agent and the person it worked for
- * ("Claude Code for Priya"), or, for a change from the desktop app, the agent or the person and
- * the device ("Claude Code on Priya's Mac", "Priya Shah on Priya's Mac").
+ * Who made a change: the person ("Alex Morgan"), the agent and the person it worked for
+ * ("Claude Code for Alex"), or, for a change from the desktop app, the agent or the person and
+ * the device ("Claude Code on Alex's Mac", "Alex Morgan on Alex's Mac").
  */
 export function authorLabel(author: Pick<Author, "name" | "agent" | "device">): string {
   const device = authorDevice(author);

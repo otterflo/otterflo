@@ -33,27 +33,27 @@ async function fewestQueries(work: () => Promise<unknown>, tries = 3): Promise<n
 
 describe("tasks' last run (e2e)", () => {
   let t: TestApp;
-  let priya: Awaited<ReturnType<TestApp['signUp']>>;
+  let alex: Awaited<ReturnType<TestApp['signUp']>>;
   let ws: string;
   let general: { id: string };
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Last runs')).id;
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Last runs')).id;
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
   });
   afterAll(async () => {
     await t?.close();
   });
 
-  const newTask = async (title: string) => (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body.id as string;
-  const list = async () => (await priya.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[];
+  const newTask = async (title: string) => (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body.id as string;
+  const list = async () => (await alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[];
   const lastRunOf = async (taskId: string) => (await list()).find((task) => task.id === taskId)!.lastRun;
   const emit = (runId: string, type: string, data: Json = {}) =>
     t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
-  const statusOf = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body.status as string;
-  const startRun = async (taskId: string) => (await priya.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body as Json;
+  const statusOf = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body.status as string;
+  const startRun = async (taskId: string) => (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body as Json;
 
   it('is null without runs, and follows the newest run: its status and how many files it changed', async () => {
     const taskId = await newTask('Draft the launch email');
@@ -70,13 +70,13 @@ describe("tasks' last run (e2e)", () => {
     await eventually(async () => ((await statusOf(first.id)) === 'finished' ? true : undefined));
     expect(await lastRunOf(taskId)).toEqual({ status: 'finished', changedFiles: 2 });
     // The task itself says the same, and other tasks are untouched.
-    expect((await priya.agent.get(`/v1/tasks/${taskId}?workspaceId=${ws}`).expect(200)).body.lastRun).toEqual({ status: 'finished', changedFiles: 2 });
+    expect((await alex.agent.get(`/v1/tasks/${taskId}?workspaceId=${ws}`).expect(200)).body.lastRun).toEqual({ status: 'finished', changedFiles: 2 });
     expect(await lastRunOf(other)).toBeNull();
 
     // A newer run takes over, whatever the older one did.
     const second = await startRun(taskId);
     expect(await lastRunOf(taskId)).toEqual({ status: 'queued', changedFiles: 0 });
-    await priya.agent.post(`/v1/runs/${second.id}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${second.id}/stop`).expect(202);
     await eventually(async () => ((await lastRunOf(taskId))?.status === 'stopped' ? true : undefined));
   });
 
@@ -85,7 +85,7 @@ describe("tasks' last run (e2e)", () => {
       for (let i = 0; i < count; i++) {
         const taskId = await newTask(`Batch ${randomUUID().slice(0, 6)}`);
         const created = await startRun(taskId);
-        await priya.agent.post(`/v1/runs/${created.id}/stop`).expect(202);
+        await alex.agent.post(`/v1/runs/${created.id}/stop`).expect(202);
       }
       // Stopped runs hand their tasks back in the background: let that finish before counting.
       await eventually(async () => {
@@ -94,9 +94,9 @@ describe("tasks' last run (e2e)", () => {
       });
     };
     await withRuns(3);
-    const few = await fewestQueries(() => priya.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200));
+    const few = await fewestQueries(() => alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200));
     await withRuns(6);
-    const many = await fewestQueries(() => priya.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200));
+    const many = await fewestQueries(() => alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200));
     expect((await list()).filter((task) => task.lastRun).length).toBeGreaterThanOrEqual(9);
     expect(many).toBe(few);
   });

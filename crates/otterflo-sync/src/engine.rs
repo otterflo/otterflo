@@ -38,7 +38,7 @@ pub struct EngineConfig {
     /// Where downloads are written before File Provider takes them. Use the domain's
     /// `NSFileProviderManager.temporaryDirectoryURL()`; `<state_dir>/tmp` when `None`.
     pub temp_dir: Option<String>,
-    /// The Mac's name, such as "Priya's Mac": sent with every token request (the `dev` claim)
+    /// The Mac's name, such as "Alex's Mac": sent with every token request (the `dev` claim)
     /// and used in the names of conflict copies. At most 64 characters are used.
     pub device_name: Option<String>,
     /// The chunk cache's cap; 2 GB when `None`.

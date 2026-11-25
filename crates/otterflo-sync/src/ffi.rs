@@ -275,7 +275,7 @@ pub fn never_synced_list() -> Vec<String> {
         .collect()
 }
 
-/// The name "Keep both" gives a conflict copy: `plan (Priya's Mac).md`.
+/// The name "Keep both" gives a conflict copy: `plan (Alex's Mac).md`.
 #[uniffi::export]
 pub fn conflict_copy_name(name: String, device: String) -> String {
     crate::names::conflict_copy_name(&name, &device, 1)

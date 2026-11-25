@@ -21,7 +21,7 @@ describe('MCP server (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    owner = await t.signUp('Priya Shah');
+    owner = await t.signUp('Alex Morgan');
     ownerId = owner.userId;
     workspaceId = (await t.createWorkspace(owner.agent, 'Agents')).id;
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201);
@@ -94,14 +94,14 @@ describe('MCP server (e2e)', () => {
     ]);
   });
 
-  it('writes, reads, lists, searches, versions and restores files as "Claude Code for Priya Shah"', async () => {
+  it('writes, reads, lists, searches, versions and restores files as "Claude Code for Alex Morgan"', async () => {
     const created = json(await call('write_file', { path: '/General/notes/plan.md', content: '# Plan\n' }));
     expect(created).toEqual({ path: '/General/notes/plan.md', version: 1, size: 7, created: true });
 
     // The storage service saw the agent in the token, and recorded it.
     const access = t.storage.seenAccess.at(-1)!;
     // An assistant over MCP with a workspace key works in no run.
-    expect(access.author).toEqual({ userId: ownerId, name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null, device: null });
+    expect(access.author).toEqual({ userId: ownerId, name: 'Alex Morgan', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null, device: null });
     expect(access.roots).toEqual({ '*': ['list', 'read', 'write'] });
 
     const updated = json(await call('write_file', { path: '/General/notes/plan.md', content: '# Plan\nShip it.\n', baseVersion: 1 }));
@@ -111,10 +111,10 @@ describe('MCP server (e2e)', () => {
 
     const stale = await call('write_file', { path: '/General/notes/plan.md', content: 'old', baseVersion: 1 });
     expect(stale.isError).toBe(true);
-    expect(stale.content[0]!.text).toMatch(/It is now at version 3 .*Claude Code for Priya Shah/);
+    expect(stale.content[0]!.text).toMatch(/It is now at version 3 .*Claude Code for Alex Morgan/);
 
     const read = await call('read_file', { path: '/general/NOTES/plan.md' });
-    expect(json(read)).toMatchObject({ path: '/General/notes/plan.md', version: 3, updatedBy: 'Claude Code for Priya Shah' });
+    expect(json(read)).toMatchObject({ path: '/General/notes/plan.md', version: 3, updatedBy: 'Claude Code for Alex Morgan' });
     expect(read.content[1]!.text).toBe('# Plan\nShip it today.\n');
     expect((await call('read_file', { path: '/General/notes/plan.md', version: 1 })).content[1]!.text).toBe('# Plan\n');
 
@@ -133,7 +133,7 @@ describe('MCP server (e2e)', () => {
     expect(restored).toEqual({ path: '/General/notes/plan.md', version: 4, restoredFrom: 1 });
     const versions = json(await call('list_versions', { path: '/General/notes/plan.md' }));
     expect(versions.versions.map((v: { version: number }) => v.version)).toEqual([4, 3, 2, 1]);
-    expect(versions.versions[0]).toMatchObject({ restoredFrom: 1, by: 'Claude Code for Priya Shah' });
+    expect(versions.versions[0]).toMatchObject({ restoredFrom: 1, by: 'Claude Code for Alex Morgan' });
   });
 
   it('returns tool errors an agent can act on', async () => {

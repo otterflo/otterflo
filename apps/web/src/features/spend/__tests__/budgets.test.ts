@@ -90,12 +90,12 @@ describe("the Saved line", () => {
     expect(
       savedLabel(
         [
-          { updatedAt: "2026-11-20T09:00:00", updatedBy: { userId: "u1", name: "Priya Shah" } },
-          { updatedAt: "2026-11-23T10:42:00", updatedBy: { userId: "u2", name: "Dana Ortiz" } },
+          { updatedAt: "2026-11-20T09:00:00", updatedBy: { userId: "u1", name: "Alex Morgan" } },
+          { updatedAt: "2026-11-23T10:42:00", updatedBy: { userId: "u2", name: "Dana Brooks" } },
         ],
         now,
       ),
-    ).toBe("Saved · Dana Ortiz, 10:42");
+    ).toBe("Saved · Dana Brooks, 10:42");
     expect(savedLabel([{ updatedAt: "2026-11-03T10:00:00", updatedBy: null }], now)).toBe("Saved · Nov 3");
     expect(savedLabel([], now)).toBeNull();
   });
@@ -138,9 +138,9 @@ describe("people without a budget", () => {
   it("leaves out those who have one, by name", () => {
     const members = [
       { userId: "u3", name: "Marcus Lee", email: "marcus@fernway.test" },
-      { userId: "u1", name: "Priya Shah", email: "priya@fernway.test" },
+      { userId: "u1", name: "Alex Morgan", email: "alex@fernway.test" },
       { userId: "u2", name: "", email: "aiko@fernway.test" },
     ];
-    expect(peopleWithoutBudget(members, [person("u1", "Priya Shah")]).map((member) => member.userId)).toEqual(["u2", "u3"]);
+    expect(peopleWithoutBudget(members, [person("u1", "Alex Morgan")]).map((member) => member.userId)).toEqual(["u2", "u3"]);
   });
 });

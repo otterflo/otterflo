@@ -24,7 +24,7 @@ function comment(id: string, overrides: Partial<DesignComment> = {}): DesignComm
     parentId: null,
     anchor: { artboard: "k3f9x2ab", oid: "a1b2c3", x: 10, y: 20 },
     body: `Comment ${id}`,
-    author: { id: "u1", name: "Priya Shah" },
+    author: { id: "u1", name: "Alex Morgan" },
     agent: null,
     mentions: [],
     resolvedAt: null,

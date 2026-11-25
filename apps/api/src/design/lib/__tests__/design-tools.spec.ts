@@ -23,7 +23,7 @@ const context = (): DesignToolContext => ({
   } as unknown as DesignFiles,
   workspaceId: 'w1',
   agent: { id: 'claude-code', name: 'Claude Code' },
-  person: { id: 'u1', name: 'Priya Shah' },
+  person: { id: 'u1', name: 'Alex Morgan' },
   runId: null,
   writeScope: null,
   publish: async (_node, event) => {
@@ -74,7 +74,7 @@ describe('the design tools on the MCP server', () => {
       ['design.activity', 'started', 'design_set_text'],
       ['design.activity', 'failed', 'design_set_text'],
     ]);
-    expect(published[0]).toMatchObject({ designNodeId: 'n1', oids: ['abc123'], agent: { id: 'claude-code', name: 'Claude Code' }, person: { id: 'u1', name: 'Priya Shah' }, runId: null });
+    expect(published[0]).toMatchObject({ designNodeId: 'n1', oids: ['abc123'], agent: { id: 'claude-code', name: 'Claude Code' }, person: { id: 'u1', name: 'Alex Morgan' }, runId: null });
     await client.close();
   });
 });

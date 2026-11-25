@@ -49,10 +49,10 @@ describe('workspaces and teams (e2e)', () => {
   });
 
   it('creates a workspace with its storage workspace and General folder, and makes it active', async () => {
-    const { agent, userId } = await t.signUp('Priya Shah');
+    const { agent, userId } = await t.signUp('Alex Morgan');
     const me0 = await agent.get('/v1/me').expect(200);
     expect(me0.body).toEqual({
-      user: { id: userId, name: 'Priya Shah', email: expect.any(String), image: null },
+      user: { id: userId, name: 'Alex Morgan', email: expect.any(String), image: null },
       workspaces: [],
       activeWorkspaceId: null,
     });
@@ -87,7 +87,7 @@ describe('workspaces and teams (e2e)', () => {
 
     const members = await agent.get(`/v1/workspaces/${workspaceId}/members`).expect(200);
     expect(members.body).toEqual([
-      { userId, name: 'Priya Shah', email: expect.any(String), image: null, role: 'owner', teamIds: [], lastActiveAt: expect.any(String) },
+      { userId, name: 'Alex Morgan', email: expect.any(String), image: null, role: 'owner', teamIds: [], lastActiveAt: expect.any(String) },
     ]);
   });
 
@@ -117,7 +117,7 @@ describe('workspaces and teams (e2e)', () => {
   });
 
   it('manages teams and their folders, owners and admins only', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent);
 
     const created = await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201);
@@ -173,13 +173,13 @@ describe('workspaces and teams (e2e)', () => {
     expect(leaveGeneral.body.error.code).toBe('invalid');
 
     // Only workspace members can join teams.
-    const stranger = await t.signUp('Alex Kim');
+    const stranger = await t.signUp('Jordan Kim');
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams/${team.id}/members`).send({ userId: stranger.userId }).expect(404);
     await stranger.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(404);
   });
 
   it('gives teams an icon from their name, or the one picked', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent);
     const teams = `/v1/workspaces/${workspaceId}/teams`;
     // The sample teams' icons.

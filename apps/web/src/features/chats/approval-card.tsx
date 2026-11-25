@@ -324,7 +324,7 @@ export function HiddenApprovalCard({
 }
 
 /**
- * A card hidden from the reader, waiting for someone else or answered (W28, W31): "Asked Priya
+ * A card hidden from the reader, waiting for someone else or answered (W28, W31): "Asked Alex
  * before a step in [Customer data]", then whom it waits for or how it ended. Never what it asked.
  */
 export function HiddenApprovalRow({

@@ -52,7 +52,7 @@ describe('team keys, projects and tasks (e2e)', () => {
   }
 
   it('derives team keys from names; owners and admins change them', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Keys');
     const create = (name: string, extra: Record<string, unknown> = {}) =>
       owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name, color: 'violet', ...extra });
@@ -100,7 +100,7 @@ describe('team keys, projects and tasks (e2e)', () => {
     let project: { id: string; path: string; nodeId: string };
 
     beforeAll(async () => {
-      owner = await t.signUp('Priya Shah');
+      owner = await t.signUp('Alex Morgan');
       workspaceId = (await t.createWorkspace(owner.agent, 'Northwind')).id;
       marketing = (await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
       general = (await owner.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200)).body[0];
@@ -120,7 +120,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         teamId: marketing.id,
         name: 'Spring launch',
         status: 'planned',
-        lead: { type: 'user', id: owner.userId, name: 'Priya Shah' },
+        lead: { type: 'user', id: owner.userId, name: 'Alex Morgan' },
         targetDate: '2026-12-15',
         path: '/Marketing/Spring launch',
         nodeId: nodeAt(workspaceId, '/Marketing/Spring launch')!.id,
@@ -135,7 +135,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       );
       expect(nodeAt(workspaceId, '/Marketing/Spring launch/project.md')!.versions[0]!.createdBy).toEqual({
         userId: owner.userId,
-        name: 'Priya Shah',
+        name: 'Alex Morgan',
         agent: null,
         runId: null,
         device: null,
@@ -182,8 +182,8 @@ describe('team keys, projects and tasks (e2e)', () => {
         version: 1,
         startedBy: null,
         createdAt: expect.any(String),
-        createdBy: { userId: owner.userId, name: 'Priya Shah', agent: null },
-        updatedBy: { userId: owner.userId, name: 'Priya Shah', agent: null },
+        createdBy: { userId: owner.userId, name: 'Alex Morgan', agent: null },
+        updatedBy: { userId: owner.userId, name: 'Alex Morgan', agent: null },
       });
       expect(textAt(workspaceId, first.body.path)).toBe(
         '---\nid: MKT-1\ntitle: Draft launch emails\nstatus: todo\npriority: high\nlabels: [email, launch]\ndue: 2026-12-04\nrank: a0\n---\n\nThree emails.\n',
@@ -203,7 +203,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: '' }).expect(400);
       await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: 'x', due: '2026-02-30' }).expect(400);
       await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: 'x', status: 'doing' }).expect(400);
-      const stranger = await t.signUp('Alex Kim');
+      const stranger = await t.signUp('Jordan Kim');
       await owner.agent
         .post(`/v1/workspaces/${workspaceId}/tasks`)
         .send({ teamId: marketing.id, title: 'x', assignee: `user:${stranger.userId}` })
@@ -226,7 +226,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         ['MKT-3', 'in_progress'],
       ]);
       expect(board[2]).toMatchObject({ assignee: { type: 'agent', id: 'claude-code', name: 'Claude Code' }, labels: ['design'], projectId: project.id });
-      expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Priya Shah' });
+      expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Alex Morgan' });
       expect(Object.keys(board[0]!).sort()).toEqual(
         [
           'assignee', 'design', 'due', 'error', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'path', 'priority', 'projectId', 'rank',
@@ -285,12 +285,12 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect((await owner.agent.patch('/v1/tasks/MKT-1').send({ priority: 'urgent' }).expect(200)).body.version).toBe(cleared.body.version);
 
       await owner.agent.patch('/v1/tasks/MKT-1').send({ status: 'doing' }).expect(400);
-      await owner.agent.patch('/v1/tasks/MKT-1').send({ assignee: 'priya' }).expect(400);
+      await owner.agent.patch('/v1/tasks/MKT-1').send({ assignee: 'alex' }).expect(400);
       await owner.agent.patch('/v1/tasks/MKT-404').send({ status: 'done' }).expect(404);
 
       // Every version is the person's.
       const versions = nodeAt(workspaceId, retitled.body.path)!.versions;
-      expect(new Set(versions.map((v) => v.createdBy.name))).toEqual(new Set(['Priya Shah']));
+      expect(new Set(versions.map((v) => v.createdBy.name))).toEqual(new Set(['Alex Morgan']));
     });
 
     it('keeps comments in the database and merges them with file versions in the activity', async () => {
@@ -299,7 +299,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         id: expect.any(String),
         taskId: 'MKT-2',
         content: 'Thursday works best.',
-        author: { userId: owner.userId, name: 'Priya Shah', agent: null },
+        author: { userId: owner.userId, name: 'Alex Morgan', agent: null },
         createdAt: expect.any(String),
       });
       await owner.agent.patch('/v1/tasks/MKT-2').send({ status: 'done' }).expect(200);
@@ -307,7 +307,7 @@ describe('team keys, projects and tasks (e2e)', () => {
 
       const activity = (await owner.agent.get('/v1/tasks/MKT-2/activity').expect(200)).body as Array<Record<string, unknown>>;
       expect(activity.map((item) => item.type)).toEqual(['version', 'comment', 'version']);
-      expect(activity[0]).toMatchObject({ version: 1, changes: [], by: { name: 'Priya Shah' } });
+      expect(activity[0]).toMatchObject({ version: 1, changes: [], by: { name: 'Alex Morgan' } });
       expect(activity[1]).toMatchObject({ comment: { content: 'Thursday works best.' } });
       expect(activity[2]).toMatchObject({
         version: 2,
@@ -409,7 +409,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       const key = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Nightly script' }).expect(201)).body.key;
       const bearer = { Authorization: `Bearer ${key}` };
       const updated = await t.browser().patch('/v1/tasks/MKT-51').set(bearer).send({ priority: 'low' }).expect(200);
-      expect(updated.body.updatedBy).toEqual({ userId: owner.userId, name: 'Priya Shah', agent: { id: 'api-key', name: 'Nightly script' } });
+      expect(updated.body.updatedBy).toEqual({ userId: owner.userId, name: 'Alex Morgan', agent: { id: 'api-key', name: 'Nightly script' } });
       const comment = await t.browser().post('/v1/tasks/MKT-51/comments').set(bearer).send({ content: 'Done overnight.' }).expect(201);
       expect(comment.body.author.agent).toEqual({ id: 'api-key', name: 'Nightly script' });
     });
@@ -420,8 +420,8 @@ describe('team keys, projects and tasks (e2e)', () => {
       const claude = { id: 'claude-code', name: 'Claude Code' };
 
       const started = await tasks.setStatusAs({ workspaceId, taskId: 'MKT-51', userId: owner.userId, status: 'in_progress', agent: claude, startedBy: owner.userId });
-      expect(started).toMatchObject({ status: 'in_progress', startedBy: { type: 'user', id: owner.userId, name: 'Priya Shah' } });
-      expect(started.updatedBy).toEqual({ userId: owner.userId, name: 'Priya Shah', agent: claude });
+      expect(started).toMatchObject({ status: 'in_progress', startedBy: { type: 'user', id: owner.userId, name: 'Alex Morgan' } });
+      expect(started.updatedBy).toEqual({ userId: owner.userId, name: 'Alex Morgan', agent: claude });
       expect(textAt(workspaceId, started.path)).toContain(`started_by: user:${owner.userId}\n`);
 
       const review = await tasks.setStatusAs({ workspaceId, taskId: 'MKT-51', userId: owner.userId, status: 'in_review', agent: claude });

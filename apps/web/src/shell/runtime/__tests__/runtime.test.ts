@@ -14,8 +14,8 @@ describe("agent activity", () => {
     const seen: number[] = [];
     store.subscribe(() => seen.push(store.getSnapshot().agents.length));
 
-    store.report({ agent: claude, userName: "Priya Shah", nodeId: "plan" }, 1_000);
-    expect(store.getSnapshot().agents).toEqual([{ agent: claude, userName: "Priya Shah" }]);
+    store.report({ agent: claude, userName: "Alex Morgan", nodeId: "plan" }, 1_000);
+    expect(store.getSnapshot().agents).toEqual([{ agent: claude, userName: "Alex Morgan" }]);
     expect(store.getSnapshot().nodes.has("plan")).toBe(true);
 
     await vi.advanceTimersByTimeAsync(1_100);
@@ -27,11 +27,11 @@ describe("agent activity", () => {
 
   it("lists each agent once, newest first, and keeps the snapshot stable between changes", () => {
     const store = new AgentActivityStore();
-    store.report({ agent: claude, userName: "Priya Shah", nodeId: "a" });
+    store.report({ agent: claude, userName: "Alex Morgan", nodeId: "a" });
     vi.advanceTimersByTime(10);
-    store.report({ agent: claude, userName: "Priya Shah", nodeId: "b" });
+    store.report({ agent: claude, userName: "Alex Morgan", nodeId: "b" });
     vi.advanceTimersByTime(10);
-    store.report({ agent: codex, userName: "Dana Ortiz" });
+    store.report({ agent: codex, userName: "Dana Brooks" });
     const snapshot = store.getSnapshot();
     expect(snapshot.agents.map((item) => item.agent.id)).toEqual(["codex", "claude-code"]);
     expect([...snapshot.nodes].sort()).toEqual(["a", "b"]);

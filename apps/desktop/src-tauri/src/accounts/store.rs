@@ -133,7 +133,7 @@ mod tests {
     fn account(id: &str, workspaces: &[&str]) -> Account {
         Account {
             user_id: id.into(),
-            name: "Priya Shah".into(),
+            name: "Alex Morgan".into(),
             email: format!("{id}@fernway.example"),
             image: None,
             expires_at: None,

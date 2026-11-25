@@ -77,7 +77,7 @@ describe("teams (W57)", () => {
 describe("people (W58)", () => {
   const colleagues = [
     { userId: "u1", name: "Mei Tan", email: "Mei@fernway.example", image: null },
-    { userId: "u2", name: "Dana Ortiz", email: "dana@fernway.example", image: null },
+    { userId: "u2", name: "Dana Brooks", email: "dana@fernway.example", image: null },
   ];
 
   it("invites ticked colleagues into their team, and typed addresses once", () => {

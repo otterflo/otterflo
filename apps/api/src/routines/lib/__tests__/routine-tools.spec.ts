@@ -15,7 +15,7 @@ const toolset: RoutineToolset = {
     return { routine: { name: input.name, triggers: input.triggers } };
   },
   update: async () => {
-    throw forbidden('Only Priya Shah, whose routine this is, can change what it does.');
+    throw forbidden('Only Alex Morgan, whose routine this is, can change what it does.');
   },
 };
 
@@ -64,7 +64,7 @@ describe('the routines tools on the MCP server', () => {
     expect(fromRoutine).toEqual({ isError: true, content: [{ type: 'text', text: "This run was started by a routine, so it can't create or change routines." }] });
     const notOwner = await client.callTool({ name: 'update_routine', arguments: { id: '7f1d1f5e-8f5e-4d7a-9a51-2f0d3c4b5a69', state: 'paused' } });
     expect(notOwner.isError).toBe(true);
-    expect(text(notOwner)).toMatch(/Only Priya Shah/);
+    expect(text(notOwner)).toMatch(/Only Alex Morgan/);
     await client.close();
   });
 

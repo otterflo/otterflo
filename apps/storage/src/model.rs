@@ -19,7 +19,7 @@ pub struct Author {
     /// before runs were.
     #[serde(default)]
     pub run_id: Option<Uuid>,
-    /// The device, such as "Priya's Mac", from the access token's `dev` claim and from nowhere
+    /// The device, such as "Alex's Mac", from the access token's `dev` claim and from nowhere
     /// else: the product API sets it for the desktop app. `None` for everything else, and for
     /// changes recorded before devices were.
     #[serde(default)]
@@ -287,13 +287,13 @@ mod tests {
             media_type: Some("text/markdown".into()),
             by: Author {
                 user_id: "u_1".into(),
-                name: "Priya Shah".into(),
+                name: "Alex Morgan".into(),
                 agent: Some(Agent {
                     id: "claude-code".into(),
                     name: "Claude Code".into(),
                 }),
                 run_id: Some(Uuid::from_u128(7)),
-                device: Some("Priya's Mac".into()),
+                device: Some("Alex's Mac".into()),
             },
             at,
         };
@@ -313,7 +313,7 @@ mod tests {
         let no_run = serde_json::to_value(&no_run).unwrap();
         assert_eq!(no_run["by"]["runId"], serde_json::Value::Null);
         assert!(no_run["by"].as_object().unwrap().contains_key("runId"));
-        assert_eq!(json["event"]["by"]["device"], "Priya's Mac");
+        assert_eq!(json["event"]["by"]["device"], "Alex's Mac");
         // Present and null when no device was named.
         let mut no_device = event.clone();
         no_device.by.device = None;

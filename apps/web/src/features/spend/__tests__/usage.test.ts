@@ -149,7 +149,7 @@ describe("breakdowns", () => {
   });
 
   it("names who a run acted for by first name", () => {
-    expect(forPerson("Priya Shah")).toBe("for Priya");
+    expect(forPerson("Alex Morgan")).toBe("for Alex");
     expect(forPerson("sam@northwind.test")).toBe("for sam@northwind.test");
   });
 });

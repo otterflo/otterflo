@@ -109,17 +109,17 @@ function UserMenu() {
     <div className="h-[230px] w-[248px]">
       <DropdownMenu open modal={false}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="sm" />}>
-          Priya Shah
+          Alex Morgan
           <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" />
         </DropdownMenuTrigger>
         <DropdownMenuContent className="w-[248px]">
           <div className="flex items-center gap-2.5 px-1.5 pt-1.5 pb-2">
             <Avatar>
-              <AvatarFallback>PS</AvatarFallback>
+              <AvatarFallback>AM</AvatarFallback>
             </Avatar>
             <div className="flex flex-col">
-              <span className="text-sm font-medium">Priya Shah</span>
-              <span className="text-xs text-muted-foreground">priya@northwind.co</span>
+              <span className="text-sm font-medium">Alex Morgan</span>
+              <span className="text-xs text-muted-foreground">alex@northwind.co</span>
             </div>
           </div>
           <DropdownMenuSeparator />

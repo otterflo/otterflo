@@ -13,11 +13,11 @@ const firing = (patch: Partial<Firing> = {}): Firing => ({
   reason: null,
   error: null,
   run: { id: "run1", status: "queued" },
-  summary: "Run now by Priya Shah",
+  summary: "Run now by Alex Morgan",
   changes: null,
   total: null,
   payload: null,
-  by: { userId: "u1", name: "Priya Shah" },
+  by: { userId: "u1", name: "Alex Morgan" },
   createdAt: "2026-11-23T09:41:00.000Z",
   ...patch,
 });

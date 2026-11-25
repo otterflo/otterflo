@@ -27,7 +27,7 @@ function setup() {
   return { service, minted };
 }
 
-const person: Actor = { userId: 'u-1', name: 'Priya Shah', email: 'priya@example.com', image: null, apiKey: null, activeWorkspaceId: workspaceId };
+const person: Actor = { userId: 'u-1', name: 'Alex Morgan', email: 'alex@example.com', image: null, apiKey: null, activeWorkspaceId: workspaceId };
 
 describe('storage tokens for runs', () => {
   it("names the run the API mints a run's token for", async () => {
@@ -61,19 +61,19 @@ describe('storage tokens for runs', () => {
 });
 
 describe('agent and device labels (contracts/desktop.md)', () => {
-  const desktop: Actor = { ...person, desktop: { device: "Priya's Mac" } };
+  const desktop: Actor = { ...person, desktop: { device: "Alex's Mac" } };
   const claude = { id: 'claude-code', name: 'Claude Code' };
 
   it('lets a desktop sign-in session label its token with Claude Code and the device', async () => {
-    expect(storageTokenLabels(desktop, { agent: 'claude-code', device: "  Priya's Mac " })).toEqual({ agent: claude, device: "Priya's Mac" });
-    expect(storageTokenLabels(desktop, { device: "Priya's Mac" })).toEqual({ device: "Priya's Mac" });
+    expect(storageTokenLabels(desktop, { agent: 'claude-code', device: "  Alex's Mac " })).toEqual({ agent: claude, device: "Alex's Mac" });
+    expect(storageTokenLabels(desktop, { device: "Alex's Mac" })).toEqual({ device: "Alex's Mac" });
     expect(storageTokenLabels(desktop, { agent: 'claude-code' })).toEqual({ agent: claude });
     expect(storageTokenLabels(desktop, {})).toEqual({});
 
     const { service, minted } = setup();
-    const { agent, device } = storageTokenLabels(desktop, { agent: 'claude-code', device: "Priya's Mac" });
+    const { agent, device } = storageTokenLabels(desktop, { agent: 'claude-code', device: "Alex's Mac" });
     await service.issue(desktop, workspaceId, agent, { device });
-    expect(minted[0]).toMatchObject({ agent: claude, device: "Priya's Mac", runId: null });
+    expect(minted[0]).toMatchObject({ agent: claude, device: "Alex's Mac", runId: null });
   });
 
   it('asks nothing of anyone who sends no labels', () => {
@@ -91,7 +91,7 @@ describe('agent and device labels (contracts/desktop.md)', () => {
     };
     const key: Actor = { ...desktop, apiKey: { id: 'key-1', name: 'Scripts', workspaceId } };
     for (const actor of [person, { ...person, desktop: null }, key, run]) {
-      for (const labels of [{ agent: 'claude-code' }, { device: "Priya's Mac" }]) {
+      for (const labels of [{ agent: 'claude-code' }, { device: "Alex's Mac" }]) {
         expect(() => storageTokenLabels(actor, labels)).toThrow(/only for the Otterflo app/);
       }
     }
@@ -101,7 +101,7 @@ describe('agent and device labels (contracts/desktop.md)', () => {
     for (const agent of ['codex', 'opencode', 'otterflo', 'api-key', '', 'Claude Code']) {
       expect(() => storageTokenLabels(desktop, { agent })).toThrow(/agent must be one of: claude-code/);
     }
-    for (const device of ['', '   ', 'M'.repeat(65), 'Priya\nMac']) {
+    for (const device of ['', '   ', 'M'.repeat(65), 'Alex\nMac']) {
       expect(() => storageTokenLabels(desktop, { device })).toThrow(/device must be 1 to 64 characters/);
     }
   });

@@ -73,7 +73,7 @@ export function capChange(role: CapRole, cents: number, defaultMaxCostCents: num
 const TIME = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-/** "Saved · Dana Ortiz, 10:42" (today) or "Saved · Dana Ortiz, Nov 3": the budget changed last. */
+/** "Saved · Dana Brooks, 10:42" (today) or "Saved · Dana Brooks, Nov 3": the budget changed last. */
 export function savedLabel(budgets: readonly Pick<Budget, "updatedAt" | "updatedBy">[], now: Date = new Date()): string | null {
   let latest: { at: Date; name: string | null } | null = null;
   for (const budget of budgets) {

@@ -23,11 +23,11 @@ const press = (key: string, mods: { metaKey?: boolean; altKey?: boolean } = {}) 
   ...mods,
 });
 
-/** A card hidden from Priya herself, as the API sends it: no tool, title, details or input. */
+/** A card hidden from Alex herself, as the API sends it: no tool, title, details or input. */
 const hidden = parseApproval({
   id: "approval-7",
   runId: "run-1",
-  requestedFor: { userId: "u-priya", name: "Priya Shah" },
+  requestedFor: { userId: "u-alex", name: "Alex Morgan" },
   createdAt: "2026-11-23T09:01:00.000Z",
   status: "pending",
   expiresAt: null,
@@ -80,14 +80,14 @@ describe("a hidden card the person it waits for can't see", () => {
 
 describe("Stop for a member who can't stop someone else's run", () => {
   it("says who can stop it", () => {
-    expect(whoCanStop("Priya Shah", "Sam Lee")).toBe("Only Priya, Sam or an admin can stop it");
-    expect(whoCanStop("Priya Shah", "Priya Shah")).toBe("Only Priya or an admin can stop it");
+    expect(whoCanStop("Alex Morgan", "Sam Lee")).toBe("Only Alex, Sam or an admin can stop it");
+    expect(whoCanStop("Alex Morgan", "Alex Morgan")).toBe("Only Alex or an admin can stop it");
     expect(whoCanStop(null, undefined)).toBe("Only the person it works for, the chat's creator or an admin can stop it");
   });
 
   it("shows Stop off, with the reason as its description, and no ⌘. on it", () => {
     const html = renderToStaticMarkup(
-      createElement(StopButton, { stopping: false, onStop: () => {}, disabledReason: "Only Priya, Sam or an admin can stop it", reasonId: "stop-why" }),
+      createElement(StopButton, { stopping: false, onStop: () => {}, disabledReason: "Only Alex, Sam or an admin can stop it", reasonId: "stop-why" }),
     );
     const stop = /<button[^>]*aria-label="Stop the agent"[^>]*>/.exec(html)?.[0] ?? "";
     expect(stop).toContain('aria-disabled="true"');
@@ -95,7 +95,7 @@ describe("Stop for a member who can't stop someone else's run", () => {
     // The wrapper that takes the hover isn't a tab stop.
     expect(html).toMatch(/^<span[^>]*class="inline-flex"[^>]*>/);
     expect(/^<span[^>]*>/.exec(html)?.[0]).not.toContain("tabindex");
-    expect(html).toContain('<span id="stop-why" class="sr-only">Only Priya, Sam or an admin can stop it</span>');
+    expect(html).toContain('<span id="stop-why" class="sr-only">Only Alex, Sam or an admin can stop it</span>');
     expect(html).not.toContain("aria-keyshortcuts");
 
     const allowed = renderToStaticMarkup(createElement(StopButton, { stopping: false, onStop: () => {}, reasonId: "stop-why" }));

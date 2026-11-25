@@ -76,7 +76,7 @@ function VersionRow({
   onBlur,
   ...props
 }: Omit<React.ComponentProps<"div">, "onSelect"> & {
-  /** "Claude Code for Priya" or "Sam Lee". */
+  /** "Claude Code for Alex" or "Sam Lee". */
   author: string
   /** An agent made it: wand tile instead of an initial. */
   agent?: boolean

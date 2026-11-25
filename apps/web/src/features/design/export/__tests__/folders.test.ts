@@ -4,7 +4,7 @@ import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { htmlForCopy } from "../copy-html";
 import { saveFolderChoices } from "../folders";
 
-const author = { id: "u1", name: "Priya Shah", agent: null } as unknown as StorageNode["updatedBy"];
+const author = { id: "u1", name: "Alex Morgan", agent: null } as unknown as StorageNode["updatedBy"];
 const node = (id: string, parentId: string | null, name: string, kind: "folder" | "file", path: string): StorageNode => ({
   id,
   parentId,

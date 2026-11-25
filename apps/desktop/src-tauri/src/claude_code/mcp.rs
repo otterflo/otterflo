@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn names_servers_after_the_workspace() {
         assert_eq!(server_name("fernway"), "otterflo-fernway");
-        assert_eq!(server_name("Priya's sandbox"), "otterflo-priya-s-sandbox");
+        assert_eq!(server_name("Alex's sandbox"), "otterflo-alex-s-sandbox");
         assert_eq!(server_name(""), "otterflo");
     }
 

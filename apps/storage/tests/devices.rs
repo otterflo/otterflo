@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 
-const MAC: &str = "Priya's Mac";
+const MAC: &str = "Alex's Mac";
 
 /// A token as the product API mints it for the desktop app's Claude Code label: Claude Code for
 /// the person, on `device`.
@@ -152,7 +152,7 @@ async fn every_change_made_on_a_device_carries_it() {
     app.folder(&app.agent_token(), root, "Agent's").await; // 7
 
     // Versions say who saved them and on which device, so the web app can show
-    // "Claude Code on Priya's Mac" with Keep and Rewind.
+    // "Claude Code on Alex's Mac" with Keep and Rewind.
     let versions = app
         .get(&format!("/v1/nodes/{plan_id}/versions"), &app.token())
         .await
@@ -404,7 +404,7 @@ async fn a_bad_device_claim_refuses_the_token() {
     for dev in [
         json!("x".repeat(65)),
         json!(""),
-        json!("Priya's\nMac"),
+        json!("Alex's\nMac"),
         json!(7),
     ] {
         let mut claims = app.spec().claims();

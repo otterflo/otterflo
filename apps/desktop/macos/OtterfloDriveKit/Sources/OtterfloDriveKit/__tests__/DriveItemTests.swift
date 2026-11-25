@@ -76,15 +76,15 @@ final class DriveItemTests: XCTestCase {
         var engine = file("n1")
         engine.metadataVersion = "7"
         engine.modified = modified
-        engine.lastEditor = "Priya Shah"
+        engine.lastEditor = "Alex Morgan"
         let doc = item(engine)
         XCTAssertEqual(doc.itemVersion.contentVersion, Data("3".utf8))
         XCTAssertEqual(doc.itemVersion.metadataVersion, Data("7".utf8))
         XCTAssertEqual(doc.documentSize, 12)
         XCTAssertEqual(doc.contentModificationDate, modified)
         XCTAssertEqual(doc.creationDate, modified, "no creation date: its last change, not 1970")
-        XCTAssertEqual(doc.mostRecentEditorNameComponents?.givenName, "Priya")
-        XCTAssertEqual(doc.mostRecentEditorNameComponents?.familyName, "Shah")
+        XCTAssertEqual(doc.mostRecentEditorNameComponents?.givenName, "Alex")
+        XCTAssertEqual(doc.mostRecentEditorNameComponents?.familyName, "Morgan")
         let folder = item(EngineItem(id: "f", parentId: "team", name: "Tasks", kind: .folder, version: "2", childCount: 4))
         XCTAssertNil(folder.documentSize)
         XCTAssertEqual(folder.childItemCount, 4)

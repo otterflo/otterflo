@@ -1,6 +1,6 @@
 import type { RunUsage } from "./run-types";
 
-/** "Priya Shah" → "Priya". */
+/** "Alex Morgan" → "Alex". */
 export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] || name;
 }

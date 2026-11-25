@@ -63,7 +63,7 @@ export const toCommentDto = (comment: FileComment): CommentDto => ({
   editedAt: comment.editedAt ?? null,
 });
 
-/** "Claude Code for Priya Shah", or "Priya Shah". */
+/** "Claude Code for Alex Morgan", or "Alex Morgan". */
 const authorLabel = (comment: FileComment) => (comment.authorAgent ? `${comment.authorAgent.name} for ${comment.authorName}` : comment.authorName);
 
 /**

@@ -19,7 +19,7 @@ const AVAILABLE = 'otterflo:agents:available';
 
 describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let marcus: Person;
   let dana: Person;
   let ws: string;
@@ -33,14 +33,14 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     const key = (await person.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string;
     return { ...person, key };
   };
-  const agents = async (person: Person = priya) => (await person.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[];
-  const agentEntry = async (id: string, person: Person = priya) => (await agents(person)).find((agent) => agent.id === id)!;
+  const agents = async (person: Person = alex) => (await person.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[];
+  const agentEntry = async (id: string, person: Person = alex) => (await agents(person)).find((agent) => agent.id === id)!;
   const setAgent = (person: Person, id: string, enabled: boolean) => person.agent.patch(`/v1/workspaces/${ws}/agents/${id}`).send({ enabled });
   const newTask = async (title: string, extra: Json = {}) =>
-    (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title, ...extra }).expect(201)).body.id as string;
-  const task = async (taskId: string) => (await priya.agent.get(`/v1/tasks/${taskId}?workspaceId=${ws}`).expect(200)).body;
+    (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title, ...extra }).expect(201)).body.id as string;
+  const task = async (taskId: string) => (await alex.agent.get(`/v1/tasks/${taskId}?workspaceId=${ws}`).expect(200)).body;
   const start = (person: Person, taskId: string, body: Json = { agent: 'otterflo' }) => person.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send(body);
-  const run = async (runId: string, person: Person = priya) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+  const run = async (runId: string, person: Person = alex) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body;
   const waitForRun = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
   const emit = (runId: string, type: string, data: Json = {}) =>
     t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
@@ -66,14 +66,14 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     storageUrl = process.env.STORAGE_INTERNAL_URL!;
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     marcus = await join(await t.signUp('Marcus Lee'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'admin');
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    sales = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
   });
   afterAll(async () => {
     for (const client of clients) await client.close().catch(() => undefined);
@@ -136,7 +136,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     expect(await reason('cursor')).toBe('unverified');
 
     // Models follow the providers the workspace added, by what each agent can use.
-    await priya.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'openai', apiKey: 'sk-test-openai' }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'openai', apiKey: 'sk-test-openai' }).expect(201);
     const withOpenai = await agents();
     expect(withOpenai.find((agent) => agent.id === 'codex')!.models[0]).toEqual({ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: 'openai' });
     expect(withOpenai.find((agent) => agent.id === 'claude-code')!.models).toEqual([]);
@@ -147,13 +147,13 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   it('turns agents on and off for the workspace: owners and admins, not the built-in or the default agent', async () => {
     await report('sandbox:docker|runner-1', 'opencode|runner-1');
     await setAgent(marcus, 'opencode', false).expect(403);
-    expect((await setAgent(priya, 'otterflo', false).expect(400)).body.error.message).toBe("Otterflo is the built-in agent, so it can't be turned off.");
-    await setAgent(priya, 'otterflo', true).expect(200);
-    await setAgent(priya, 'nobody', false).expect(404);
-    await priya.agent.patch(`/v1/workspaces/${ws}/agents/opencode`).send({ enabled: 'no' }).expect(400);
+    expect((await setAgent(alex, 'otterflo', false).expect(400)).body.error.message).toBe("Otterflo is the built-in agent, so it can't be turned off.");
+    await setAgent(alex, 'otterflo', true).expect(200);
+    await setAgent(alex, 'nobody', false).expect(404);
+    await alex.agent.patch(`/v1/workspaces/${ws}/agents/opencode`).send({ enabled: 'no' }).expect(400);
 
     // A run already going carries on when its agent is turned off.
-    const going = (await start(priya, await newTask('Going'), { agent: 'opencode' }).expect(201)).body;
+    const going = (await start(alex, await newTask('Going'), { agent: 'opencode' }).expect(201)).body;
     await emit(going.id, 'run.started', { run: going });
     await waitForRun(going.id, 'running');
 
@@ -161,31 +161,31 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     expect(off).toMatchObject({ id: 'opencode', enabled: false, available: true });
     expect((await agentEntry('opencode', marcus)).enabled).toBe(false);
     const turnedOff = 'OpenCode is turned off for this workspace. An owner or admin can turn it on in the agent settings.';
-    expect((await start(priya, await newTask('Off'), { agent: 'opencode' }).expect(400)).body.error.message).toBe(turnedOff);
-    const chat = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id;
-    expect((await priya.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Hi', agent: { id: 'opencode' } }).expect(400)).body.error.message).toBe(turnedOff);
-    expect((await priya.agent.patch(settingsPath()).send({ defaultAgent: 'opencode' }).expect(400)).body.error.message).toBe(turnedOff);
+    expect((await start(alex, await newTask('Off'), { agent: 'opencode' }).expect(400)).body.error.message).toBe(turnedOff);
+    const chat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id;
+    expect((await alex.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Hi', agent: { id: 'opencode' } }).expect(400)).body.error.message).toBe(turnedOff);
+    expect((await alex.agent.patch(settingsPath()).send({ defaultAgent: 'opencode' }).expect(400)).body.error.message).toBe(turnedOff);
     expect((await run(going.id)).status).toBe('running');
     expect((await internal('GET', `/${going.id}/context`)).status).toBe(200);
     await emit(going.id, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
     await waitForRun(going.id, 'finished');
 
     // The default agent can't be turned off.
-    await setAgent(priya, 'opencode', true).expect(200);
-    await priya.agent.patch(settingsPath()).send({ defaultAgent: 'opencode' }).expect(200);
-    expect((await setAgent(priya, 'opencode', false).expect(409)).body.error.message).toBe('OpenCode is the default agent. Choose another default agent first.');
-    await priya.agent.patch(settingsPath()).send({ defaultAgent: null }).expect(200);
-    expect((await priya.agent.patch(settingsPath()).send({ defaultAgent: 'chatgpt' }).expect(400)).body.error.message).toMatch(/works over MCP/);
+    await setAgent(alex, 'opencode', true).expect(200);
+    await alex.agent.patch(settingsPath()).send({ defaultAgent: 'opencode' }).expect(200);
+    expect((await setAgent(alex, 'opencode', false).expect(409)).body.error.message).toBe('OpenCode is the default agent. Choose another default agent first.');
+    await alex.agent.patch(settingsPath()).send({ defaultAgent: null }).expect(200);
+    expect((await alex.agent.patch(settingsPath()).send({ defaultAgent: 'chatgpt' }).expect(400)).body.error.message).toMatch(/works over MCP/);
 
     // For an assistant over MCP the switch only takes it out of pickers: tasks can still be assigned to it.
-    expect((await setAgent(priya, 'chatgpt', false).expect(200)).body).toMatchObject({ kind: 'mcp', enabled: false });
+    expect((await setAgent(alex, 'chatgpt', false).expect(200)).body).toMatchObject({ kind: 'mcp', enabled: false });
     const assigned = await newTask('For ChatGPT', { assignee: 'agent:chatgpt' });
     expect((await task(assigned)).assignee).toMatchObject({ type: 'agent', id: 'chatgpt', name: 'ChatGPT' });
-    await setAgent(priya, 'chatgpt', true).expect(200);
+    await setAgent(alex, 'chatgpt', true).expect(200);
   });
 
   it("sends the runner each run's fast model and the approval timeout", async () => {
-    const started = async (model?: Json) => (await start(priya, await newTask(`Fast ${randomUUID().slice(0, 6)}`), { agent: 'otterflo', ...(model ? { model } : {}) }).expect(201)).body;
+    const started = async (model?: Json) => (await start(alex, await newTask(`Fast ${randomUUID().slice(0, 6)}`), { agent: 'otterflo', ...(model ? { model } : {}) }).expect(201)).body;
     const first = await started();
     expect(await contextOf(first.id)).toMatchObject({
       model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
@@ -193,17 +193,17 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
       fastModel: { provider: 'anthropic', id: 'claude-haiku-5-5' },
       approvalTimeoutSeconds: 240,
     });
-    expect((await priya.agent.get(settingsPath()).expect(200)).body.fastModel).toBeNull();
+    expect((await alex.agent.get(settingsPath()).expect(200)).body.fastModel).toBeNull();
     await marcus.agent.patch(settingsPath()).send({ fastModel: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(403);
-    const chosen = await priya.agent.patch(settingsPath()).send({ fastModel: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(200);
+    const chosen = await alex.agent.patch(settingsPath()).send({ fastModel: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(200);
     expect(chosen.body.fastModel).toEqual({ provider: 'anthropic', id: 'claude-opus-5-5' });
     expect((await contextOf((await started()).id)).fastModel).toEqual({ provider: 'anthropic', id: 'claude-opus-5-5' });
     // A fast model on another provider than the run's is not used: that provider's small model, else the run's model.
     expect((await contextOf((await started({ provider: 'openai', id: 'gpt-6.2-sol' })).id)).fastModel).toEqual({ provider: 'openai', id: 'gpt-6-luna' });
-    await priya.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'openai-compatible', baseUrl: 'http://127.0.0.1:9/v1', models: ['local-model'] }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'openai-compatible', baseUrl: 'http://127.0.0.1:9/v1', models: ['local-model'] }).expect(201);
     expect((await contextOf((await started({ provider: 'openai-compatible', id: 'local-model' })).id)).fastModel).toEqual({ provider: 'openai-compatible', id: 'local-model' });
-    await priya.agent.patch(settingsPath()).send({ fastModel: { provider: 'nope', id: 'x' } }).expect(400);
-    await priya.agent.patch(settingsPath()).send({ fastModel: null }).expect(200);
+    await alex.agent.patch(settingsPath()).send({ fastModel: { provider: 'nope', id: 'x' } }).expect(400);
+    await alex.agent.patch(settingsPath()).send({ fastModel: null }).expect(200);
     await t.db.query(`DELETE FROM model_providers WHERE workspace_id = $1`, [ws]);
   });
 
@@ -215,9 +215,9 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     expect((await marcus.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me&status=active`).expect(200)).body.map((item: Json) => item.id)).toEqual([mine.id]);
     expect((await marcus.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me&status=finished`).expect(200)).body).toEqual([]);
     await marcus.agent.get(`/v1/workspaces/${ws}/runs?startedBy=marcus`).expect(400);
-    // Priya's own list leaves Marcus's run out; the whole list has it.
-    expect(((await priya.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[]).some((item) => item.id === mine.id)).toBe(false);
-    expect(((await priya.agent.get(`/v1/workspaces/${ws}/runs`).expect(200)).body as Json[]).some((item) => item.id === mine.id)).toBe(true);
+    // Alex's own list leaves Marcus's run out; the whole list has it.
+    expect(((await alex.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[]).some((item) => item.id === mine.id)).toBe(false);
+    expect(((await alex.agent.get(`/v1/workspaces/${ws}/runs`).expect(200)).body as Json[]).some((item) => item.id === mine.id)).toBe(true);
     await marcus.agent.post(`/v1/runs/${mine.id}/stop`).expect(202);
   });
 
@@ -237,14 +237,14 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
 
   it("expires a coding agent's approval nobody answered, unless the person just did", async () => {
     await report('sandbox:docker|runner-1', 'opencode|runner-1');
-    const created = (await start(priya, await newTask('Ask twice'), { agent: 'opencode' }).expect(201)).body;
+    const created = (await start(alex, await newTask('Ask twice'), { agent: 'opencode' }).expect(201)).body;
     await emit(created.id, 'run.started', { run: created });
     await waitForRun(created.id, 'running');
     const ask = async () => {
       const id = randomUUID();
       const expiresAt = new Date(Date.now() + 240_000).toISOString();
       await emit(created.id, 'approval.requested', {
-        approval: { id, runId: created.id, tool: 'shell', title: 'Run npm test', details: 'OpenCode wants to run npm test.', input: { command: 'npm test' }, requestedFor: priya.userId, createdAt: new Date().toISOString(), status: 'pending', expiresAt },
+        approval: { id, runId: created.id, tool: 'shell', title: 'Run npm test', details: 'OpenCode wants to run npm test.', input: { command: 'npm test' }, requestedFor: alex.userId, createdAt: new Date().toISOString(), status: 'pending', expiresAt },
       });
       await waitForRun(created.id, 'waiting_approval');
       return { id, expiresAt };
@@ -252,7 +252,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
 
     const first = await ask();
     // The card says when it expires, like the calls the MCP server holds.
-    const cards = (await priya.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
+    const cards = (await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
     expect(cards.find((card) => card.id === first.id)!.expiresAt).toBe(first.expiresAt);
     expect((await fetch(`${t.url}/internal/runs/${created.id}/approvals/${first.id}/expire`, { method: 'POST' })).status).toBe(401);
     expect((await internal('POST', `/${created.id}/approvals/not-an-id/expire`)).status).toBe(404);
@@ -261,11 +261,11 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     expect(await expired.json()).toEqual({ status: 'expired', decision: null, message: null, expired: 1 });
     await waitForRun(created.id, 'running');
     expect((await t.db.query(`SELECT status FROM approvals WHERE id = $1`, [first.id])).rows[0].status).toBe('expired');
-    expect((await priya.agent.post(`/v1/approvals/${first.id}`).send({ decision: 'allow_once' }).expect(409)).body.error.message).toMatch(/timed out/);
+    expect((await alex.agent.post(`/v1/approvals/${first.id}`).send({ decision: 'allow_once' }).expect(409)).body.error.message).toMatch(/timed out/);
 
     // The person answered just before the runner gave up: their answer counts.
     const second = await ask();
-    await priya.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not now.' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not now.' }).expect(200);
     expect(await (await internal('POST', `/${created.id}/approvals/${second.id}/expire`)).json()).toEqual({ status: 'denied', decision: 'deny', message: 'Not now.', expired: 1 });
     await emit(created.id, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
     await waitForRun(created.id, 'finished');
@@ -274,83 +274,83 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   it('skips tasks an agent run is working on in next_task', async () => {
     const busy = await newTask('Busy', { assignee: 'agent:chatgpt', priority: 'urgent' });
     const free = await newTask('Free', { assignee: 'agent:chatgpt', priority: 'low' });
-    const working = (await start(priya, busy).expect(201)).body;
+    const working = (await start(alex, busy).expect(201)).body;
     // Someone hands the task to ChatGPT while the run works on it.
-    await priya.agent.patch(`/v1/tasks/${busy}?workspaceId=${ws}`).send({ assignee: 'agent:chatgpt' }).expect(200);
+    await alex.agent.patch(`/v1/tasks/${busy}?workspaceId=${ws}`).send({ assignee: 'agent:chatgpt' }).expect(200);
     const client = new Client({ name: 'chatgpt', version: '1' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${priya.key}` } } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${alex.key}` } } }));
     clients.push(client);
     const next = async () => JSON.parse(((await client.callTool({ name: 'next_task', arguments: {} })) as { content: Array<{ text: string }> }).content[0]!.text);
     expect((await next()).task.id).toBe(free);
-    await priya.agent.post(`/v1/runs/${working.id}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${working.id}/stop`).expect(202);
     await waitForRun(working.id, 'stopped');
     expect((await next()).task.id).toBe(busy);
   });
 
   it('keeps Keep and Rewind per person and file, on the server', async () => {
-    const created = await storage(priya, 'POST', `/v1/files?parentId=${marketing.rootId}&name=plan.md`, undefined, '# Plan');
+    const created = await storage(alex, 'POST', `/v1/files?parentId=${marketing.rootId}&name=plan.md`, undefined, '# Plan');
     expect(created.status).toBe(201);
     const nodeId = created.body.node.id as string;
-    expect((await storage(priya, 'PUT', `/v1/nodes/${nodeId}/content?baseVersion=1`, undefined, '# Plan v2')).status).toBe(200);
+    expect((await storage(alex, 'PUT', `/v1/nodes/${nodeId}/content?baseVersion=1`, undefined, '# Plan v2')).status).toBe(200);
     const reviews = `/v1/workspaces/${ws}/file-reviews`;
     const claude = { id: 'claude-code', name: 'Claude Code' };
 
-    const kept = await priya.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'kept', agent: claude }).expect(200);
+    const kept = await alex.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'kept', agent: claude }).expect(200);
     expect(kept.body).toEqual({ nodeId, version: 2, decision: 'kept', agent: claude, rewoundTo: null, decidedAt: expect.any(String) });
     // An older version changes nothing; the same version takes the new decision.
-    expect((await priya.agent.put(`${reviews}/${nodeId}`).send({ version: 1, decision: 'kept' }).expect(200)).body).toMatchObject({ version: 2, agent: claude });
-    const rewound = await priya.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'rewound', agent: claude, rewoundTo: 1 }).expect(200);
+    expect((await alex.agent.put(`${reviews}/${nodeId}`).send({ version: 1, decision: 'kept' }).expect(200)).body).toMatchObject({ version: 2, agent: claude });
+    const rewound = await alex.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'rewound', agent: claude, rewoundTo: 1 }).expect(200);
     expect(rewound.body).toMatchObject({ version: 2, decision: 'rewound', rewoundTo: 1 });
 
-    await priya.agent.put(`${reviews}/${nodeId}`).send({ version: 3, decision: 'kept' }).expect(400);
-    await priya.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'kept', rewoundTo: 1 }).expect(400);
-    await priya.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'maybe' }).expect(400);
-    await priya.agent.put(`${reviews}/${randomUUID()}`).send({ version: 1, decision: 'kept' }).expect(404);
-    await priya.agent.put(`${reviews}/${marketing.rootId}`).send({ version: 1, decision: 'kept' }).expect(400);
+    await alex.agent.put(`${reviews}/${nodeId}`).send({ version: 3, decision: 'kept' }).expect(400);
+    await alex.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'kept', rewoundTo: 1 }).expect(400);
+    await alex.agent.put(`${reviews}/${nodeId}`).send({ version: 2, decision: 'maybe' }).expect(400);
+    await alex.agent.put(`${reviews}/${randomUUID()}`).send({ version: 1, decision: 'kept' }).expect(404);
+    await alex.agent.put(`${reviews}/${marketing.rootId}`).send({ version: 1, decision: 'kept' }).expect(400);
 
     // Reviews are each person's own.
-    expect((await priya.agent.get(reviews).expect(200)).body).toEqual([rewound.body]);
-    expect((await priya.agent.get(`${reviews}?nodeIds=${nodeId},${randomUUID()}`).expect(200)).body).toHaveLength(1);
-    await priya.agent.get(`${reviews}?nodeIds=nope`).expect(400);
+    expect((await alex.agent.get(reviews).expect(200)).body).toEqual([rewound.body]);
+    expect((await alex.agent.get(`${reviews}?nodeIds=${nodeId},${randomUUID()}`).expect(200)).body).toHaveLength(1);
+    await alex.agent.get(`${reviews}?nodeIds=nope`).expect(400);
     expect((await marcus.agent.get(reviews).expect(200)).body).toEqual([]);
     expect((await marcus.agent.put(`${reviews}/${nodeId}`).send({ version: 1, decision: 'kept' }).expect(200)).body).toMatchObject({ version: 1 });
-    expect((await priya.agent.get(reviews).expect(200)).body[0]).toMatchObject({ version: 2, decision: 'rewound' });
+    expect((await alex.agent.get(reviews).expect(200)).body[0]).toMatchObject({ version: 2, decision: 'rewound' });
     // People review only files they can see: Marcus isn't in Sales; Dana, an admin, sees every team folder.
-    const salesFile = await storage(priya, 'POST', `/v1/files?parentId=${sales.rootId}&name=pipeline.md`, undefined, 'Deals');
+    const salesFile = await storage(alex, 'POST', `/v1/files?parentId=${sales.rootId}&name=pipeline.md`, undefined, 'Deals');
     await marcus.agent.put(`${reviews}/${salesFile.body.node.id}`).send({ version: 1, decision: 'kept' }).expect(404);
     await dana.agent.put(`${reviews}/${salesFile.body.node.id}`).send({ version: 1, decision: 'kept' }).expect(200);
   });
 
   it('gives a move ticket for a move between team folders the person can change, and storage takes only that move', async () => {
-    const file = (await storage(priya, 'POST', `/v1/files?parentId=${marketing.rootId}&name=brief.md`, undefined, 'Brief')).body.node;
-    const archive = (await storage(priya, 'POST', '/v1/nodes', { parentId: sales.rootId, name: 'Archive', kind: 'folder' })).body;
-    const other = (await storage(priya, 'POST', `/v1/files?parentId=${marketing.rootId}&name=other.md`, undefined, 'Other')).body.node;
+    const file = (await storage(alex, 'POST', `/v1/files?parentId=${marketing.rootId}&name=brief.md`, undefined, 'Brief')).body.node;
+    const archive = (await storage(alex, 'POST', '/v1/nodes', { parentId: sales.rootId, name: 'Archive', kind: 'folder' })).body;
+    const other = (await storage(alex, 'POST', `/v1/files?parentId=${marketing.rootId}&name=other.md`, undefined, 'Other')).body.node;
     const tickets = `/v1/workspaces/${ws}/move-tickets`;
 
-    const issued = await priya.agent.post(tickets).send({ nodeId: file.id, parentId: archive.id }).expect(201);
+    const issued = await alex.agent.post(tickets).send({ nodeId: file.id, parentId: archive.id }).expect(201);
     const jwks = (await (await fetch(`${t.url}/.well-known/jwks.json`)).json()) as JwkSet;
     const claims = verifyJwt(issued.body.ticket, jwks, { issuer: 'otterflo-api', audience: 'otterflo-storage:move' });
-    expect(claims).toMatchObject({ sub: priya.userId, ws, node: file.id, fromRoot: marketing.rootId, to: archive.id, toRoot: sales.rootId });
+    expect(claims).toMatchObject({ sub: alex.userId, ws, node: file.id, fromRoot: marketing.rootId, to: archive.id, toRoot: sales.rootId });
     expect((claims.exp as number) - (claims.iat as number)).toBe(120);
     expect(Date.parse(issued.body.expiresAt)).toBe((claims.exp as number) * 1000);
     // It is not an access token.
     expect(() => verifyJwt(issued.body.ticket, jwks, { issuer: 'otterflo-api', audience: 'otterflo-storage' })).toThrow(/audience/);
 
     // The storage service needs the ticket, for exactly this move.
-    expect(await storage(priya, 'PATCH', `/v1/nodes/${file.id}`, { parentId: archive.id })).toMatchObject({ status: 403, body: { error: { code: 'cross_root_move' } } });
-    expect(await storage(priya, 'PATCH', `/v1/nodes/${other.id}`, { parentId: archive.id, moveTicket: issued.body.ticket })).toMatchObject({
+    expect(await storage(alex, 'PATCH', `/v1/nodes/${file.id}`, { parentId: archive.id })).toMatchObject({ status: 403, body: { error: { code: 'cross_root_move' } } });
+    expect(await storage(alex, 'PATCH', `/v1/nodes/${other.id}`, { parentId: archive.id, moveTicket: issued.body.ticket })).toMatchObject({
       status: 403,
       body: { error: { code: 'invalid_move_ticket' } },
     });
-    const moved = await storage(priya, 'PATCH', `/v1/nodes/${file.id}`, { parentId: archive.id, moveTicket: issued.body.ticket });
+    const moved = await storage(alex, 'PATCH', `/v1/nodes/${file.id}`, { parentId: archive.id, moveTicket: issued.body.ticket });
     expect(moved).toMatchObject({ status: 200, body: { rootId: sales.rootId, path: '/Sales/Archive/brief.md' } });
 
     // What the API refuses.
-    expect((await priya.agent.post(tickets).send({ nodeId: other.id, parentId: marketing.rootId }).expect(400)).body.error.message).toMatch(/same team folder/);
-    await priya.agent.post(tickets).send({ nodeId: marketing.rootId, parentId: archive.id }).expect(400);
-    await priya.agent.post(tickets).send({ nodeId: other.id, parentId: file.id }).expect(400);
-    await priya.agent.post(tickets).send({ nodeId: randomUUID(), parentId: archive.id }).expect(404);
-    await priya.agent.post(tickets).send({ nodeId: 'nope', parentId: archive.id }).expect(400);
+    expect((await alex.agent.post(tickets).send({ nodeId: other.id, parentId: marketing.rootId }).expect(400)).body.error.message).toMatch(/same team folder/);
+    await alex.agent.post(tickets).send({ nodeId: marketing.rootId, parentId: archive.id }).expect(400);
+    await alex.agent.post(tickets).send({ nodeId: other.id, parentId: file.id }).expect(400);
+    await alex.agent.post(tickets).send({ nodeId: randomUUID(), parentId: archive.id }).expect(404);
+    await alex.agent.post(tickets).send({ nodeId: 'nope', parentId: archive.id }).expect(400);
     // Marcus can't change Sales, so its folder doesn't exist for him.
     await marcus.agent.post(tickets).send({ nodeId: other.id, parentId: archive.id }).expect(404);
   });

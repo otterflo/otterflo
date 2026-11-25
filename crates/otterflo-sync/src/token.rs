@@ -18,7 +18,7 @@ use crate::error::SyncError;
 pub struct TokenRequest {
     /// `"claude-code"` when the change being committed was Claude Code's.
     pub agent: Option<String>,
-    /// The Mac's name, such as "Priya's Mac" (at most 64 characters), from the engine's config.
+    /// The Mac's name, such as "Alex's Mac" (at most 64 characters), from the engine's config.
     pub device: Option<String>,
 }
 
@@ -290,7 +290,7 @@ pub(crate) mod tests {
             exp_in,
             requests: Mutex::new(Vec::new()),
         });
-        let tokens = Tokens::new(creds.clone(), ws.into(), Some("Priya's Mac".into()));
+        let tokens = Tokens::new(creds.clone(), ws.into(), Some("Alex's Mac".into()));
         (creds, tokens)
     }
 
@@ -311,11 +311,11 @@ pub(crate) mod tests {
             vec![
                 TokenRequest {
                     agent: None,
-                    device: Some("Priya's Mac".into())
+                    device: Some("Alex's Mac".into())
                 },
                 TokenRequest {
                     agent: Some("claude-code".into()),
-                    device: Some("Priya's Mac".into())
+                    device: Some("Alex's Mac".into())
                 },
             ]
         );

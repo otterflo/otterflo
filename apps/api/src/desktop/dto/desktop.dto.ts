@@ -13,7 +13,7 @@ export class CreateDesktopGrantDto {
 
   @ApiProperty({
     description: `The device name from the sign-in link, as the person saw it: trimmed, 1 to ${DEVICE_MAX_LENGTH} characters.`,
-    example: 'Priya’s Mac',
+    example: 'Alex’s Mac',
   })
   @IsString()
   // Checked properly (trimmed length, characters) by the service; this only bounds the input.
@@ -45,10 +45,10 @@ export class DesktopUserDto {
   @ApiProperty()
   id: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 
-  @ApiProperty({ example: 'priya@fernway.example' })
+  @ApiProperty({ example: 'alex@fernway.example' })
   email: string;
 }
 

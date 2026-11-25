@@ -8,13 +8,13 @@ describe("a remote runner's channel", () => {
   it('passes control messages on as the runner reads them', () => {
     expect(parseControl({ runId: RUN, type: 'stop' })).toEqual({ runId: RUN, type: 'stop' });
     expect(parseControl({ runId: RUN, type: 'hold', approvalId: CARD })).toEqual({ runId: RUN, type: 'hold', approvalId: CARD });
-    expect(parseControl({ runId: RUN, type: 'resume', approvalId: CARD, decision: 'deny', message: '', by: '{"userId":"u","name":"Priya Shah"}' })).toEqual({
+    expect(parseControl({ runId: RUN, type: 'resume', approvalId: CARD, decision: 'deny', message: '', by: '{"userId":"u","name":"Alex Morgan"}' })).toEqual({
       runId: RUN,
       type: 'resume',
       approvalId: CARD,
       decision: 'deny',
       message: null,
-      by: { userId: 'u', name: 'Priya Shah' },
+      by: { userId: 'u', name: 'Alex Morgan' },
     });
     expect(parseControl({ runId: 'nope', type: 'stop' })).toBeNull();
     expect(parseControl({ runId: RUN, type: 'restart' })).toBeNull();

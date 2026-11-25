@@ -28,7 +28,7 @@ describe('user fields people set themselves', () => {
 
   it('fits a profile from elsewhere instead of refusing it', () => {
     expect(fitProfile({ name: `  ${'n'.repeat(150)}  `, image: 'javascript:alert(1)' })).toEqual({ name: 'n'.repeat(100), image: null });
-    expect(fitProfile({ name: 'Priya', image: 'https://lh3.example.com/p.jpg' })).toEqual({ name: 'Priya', image: 'https://lh3.example.com/p.jpg' });
+    expect(fitProfile({ name: 'Alex', image: 'https://lh3.example.com/p.jpg' })).toEqual({ name: 'Alex', image: 'https://lh3.example.com/p.jpg' });
     expect(fitProfile({ emailVerified: true } as never)).toEqual({});
   });
 });

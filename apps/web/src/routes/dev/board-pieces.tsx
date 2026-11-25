@@ -125,8 +125,8 @@ function History() {
         <span className="text-sm text-muted-foreground">customer tracking.xlsx</span>
       </div>
       <VersionGroupLabel first>Today</VersionGroupLabel>
-      <VersionRow author="Claude Code for Priya" agent detail="12 cells" time="Now" selected />
-      <VersionRow author="Priya" detail="renewal dates" time="2 h ago" onRewind={() => {}} className="bg-accent" />
+      <VersionRow author="Claude Code for Alex" agent detail="12 cells" time="Now" selected />
+      <VersionRow author="Alex" detail="renewal dates" time="2 h ago" onRewind={() => {}} className="bg-accent" />
       <VersionGroupLabel>This week</VersionGroupLabel>
       <VersionRow author="Codex for Dana" agent detail="3 rows" time="Fri" onRewind={() => {}} />
       <VersionRow author="Sam" detail="created the sheet" time="Mon" onRewind={() => {}} />
@@ -190,7 +190,7 @@ function Chips() {
           <StatusBarGroup>
             <StatusItem tone="agent">
               <Spinner className="size-3" />
-              Claude Code for Priya
+              Claude Code for Alex
             </StatusItem>
             <StatusItem>3 here</StatusItem>
           </StatusBarGroup>

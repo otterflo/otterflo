@@ -35,7 +35,7 @@ describe('chat sharing (e2e)', () => {
   let ws: string;
   let storageUrl: string;
   /** Owner: opens every folder. */
-  let priya: Person;
+  let alex: Person;
   /** Member of General only. */
   let sam: Person;
   /** Member of General and Finance. */
@@ -60,12 +60,12 @@ describe('chat sharing (e2e)', () => {
     expect(res.status).toBe(201);
     return ((await res.json()) as Json).node as Json;
   };
-  const newChat = async (title?: string) => (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send(title ? { title } : {}).expect(201)).body as Json;
+  const newChat = async (title?: string) => (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send(title ? { title } : {}).expect(201)).body as Json;
   const share = (chatId: string, people: Array<[Person, 'view' | 'reply']>) =>
-    priya.agent.put(`/v1/chats/${chatId}/members`).send({ people: people.map(([person, access]) => ({ userId: person.userId, access })) });
+    alex.agent.put(`/v1/chats/${chatId}/members`).send({ people: people.map(([person, access]) => ({ userId: person.userId, access })) });
   const messages = async (person: Person, chatId: string, query = '') => (await person.agent.get(`/v1/chats/${chatId}/messages${query}`).expect(200)).body as Json[];
   const emit = (runId: string, type: string, data: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
-  const run = async (runId: string, person: Person = priya) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const run = async (runId: string, person: Person = alex) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
@@ -86,21 +86,21 @@ describe('chat sharing (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     storageUrl = process.env.STORAGE_INTERNAL_URL!;
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
     lena = await join(await t.signUp('Lena Fischer'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'admin');
     const outsider = await t.signUp('Olga Berg');
     await t.createWorkspace(outsider.agent, 'Elsewhere');
     olga = { ...outsider, key: '' };
-    const teams = (await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
+    const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
     general = teams.find((team) => team.isGeneral)!;
-    finance = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
-    planNode = (await storage(priya, `/v1/files?parentId=${general.rootId}&name=plan.md`, '# Plan')).id;
-    q4Node = (await storage(priya, `/v1/files?parentId=${finance.rootId}&name=q4.md`, 'Revenue: 12')).id;
+    finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
+    planNode = (await storage(alex, `/v1/files?parentId=${general.rootId}&name=plan.md`, '# Plan')).id;
+    q4Node = (await storage(alex, `/v1/files?parentId=${finance.rootId}&name=q4.md`, 'Revenue: 12')).id;
   });
   afterAll(async () => {
     await t?.close();
@@ -109,7 +109,7 @@ describe('chat sharing (e2e)', () => {
   it("keeps a chat to its creator until shared, and names the creator to whoever isn't let in", async () => {
     const chat = await newChat('Q4 review');
     expect(chat).toMatchObject({ access: 'owner', memberCount: 0 });
-    await priya.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Have a look', attachments: [{ nodeId: planNode }, { nodeId: q4Node }] }).expect(201);
+    await alex.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Have a look', attachments: [{ nodeId: planNode }, { nodeId: q4Node }] }).expect(201);
 
     // Members of the workspace it isn't shared with: 403 naming the creator, nothing else.
     for (const person of [sam, dana]) {
@@ -117,8 +117,8 @@ describe('chat sharing (e2e)', () => {
       expect(res.body).toEqual({
         error: {
           code: 'forbidden',
-          message: "Priya Shah hasn't shared this chat with you. Ask them to share it.",
-          details: { creator: { userId: priya.userId, name: 'Priya Shah' }, askFrom: 'creator', canRequestAccess: true, request: null },
+          message: "Alex Morgan hasn't shared this chat with you. Ask them to share it.",
+          details: { creator: { userId: alex.userId, name: 'Alex Morgan' }, askFrom: 'creator', canRequestAccess: true, request: null },
         },
       });
       expect(JSON.stringify(res.body)).not.toContain('Q4 review');
@@ -132,37 +132,37 @@ describe('chat sharing (e2e)', () => {
     // People outside the workspace: 404.
     await olga.agent.get(`/v1/chats/${chat.id}`).expect(404);
     await olga.agent.get(`/v1/chats/${chat.id}/members`).expect(404);
-    await priya.agent.get(`/v1/chats/${randomUUID()}`).expect(404);
+    await alex.agent.get(`/v1/chats/${randomUUID()}`).expect(404);
 
     // Share-check: what each person won't see, by folder.
-    const check = await priya.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId, lena.userId, sam.userId] }).expect(200);
+    const check = await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId, lena.userId, sam.userId] }).expect(200);
     expect(check.body).toEqual({
       people: [
         { userId: sam.userId, hidden: [{ rootId: finance.rootId, name: 'Finance', items: 1 }], dataSources: [] },
         { userId: lena.userId, hidden: [], dataSources: [] },
       ],
     });
-    await priya.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [olga.userId] }).expect(400);
-    await priya.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [] }).expect(400);
+    await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [olga.userId] }).expect(400);
+    await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [] }).expect(400);
 
     // Sharing: only with members of the workspace, each once, never the creator.
     expect((await share(chat.id, [[olga, 'view']]).expect(400)).body.error.details).toEqual({ userIds: [olga.userId] });
-    await share(chat.id, [[priya, 'view']]).expect(400);
+    await share(chat.id, [[alex, 'view']]).expect(400);
     await share(chat.id, [[sam, 'view'], [sam, 'reply']]).expect(400);
-    await priya.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: sam.userId, access: 'admin' }] }).expect(400);
+    await alex.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: sam.userId, access: 'admin' }] }).expect(400);
     const shared = await share(chat.id, [[sam, 'view'], [lena, 'reply']]).expect(200);
     // In the order they were added; people added together, by name.
     expect(shared.body).toEqual({
-      creator: { userId: priya.userId, name: 'Priya Shah', image: null },
+      creator: { userId: alex.userId, name: 'Alex Morgan', image: null },
       members: [
-        { userId: lena.userId, name: 'Lena Fischer', image: null, access: 'reply', addedBy: { userId: priya.userId, name: 'Priya Shah' }, addedAt: expect.any(String) },
-        { userId: sam.userId, name: 'Sam Okafor', image: null, access: 'view', addedBy: { userId: priya.userId, name: 'Priya Shah' }, addedAt: expect.any(String) },
+        { userId: lena.userId, name: 'Lena Fischer', image: null, access: 'reply', addedBy: { userId: alex.userId, name: 'Alex Morgan' }, addedAt: expect.any(String) },
+        { userId: sam.userId, name: 'Sam Taylor', image: null, access: 'view', addedBy: { userId: alex.userId, name: 'Alex Morgan' }, addedAt: expect.any(String) },
       ],
     });
     expect((await sam.agent.get(`/v1/chats/${chat.id}/members`).expect(200)).body).toEqual(shared.body);
 
     // Each reader sees the chat with their access; the list has it too.
-    expect((await priya.agent.get(`/v1/chats/${chat.id}`).expect(200)).body).toMatchObject({ access: 'owner', memberCount: 2, title: 'Q4 review' });
+    expect((await alex.agent.get(`/v1/chats/${chat.id}`).expect(200)).body).toMatchObject({ access: 'owner', memberCount: 2, title: 'Q4 review' });
     expect((await sam.agent.get(`/v1/chats/${chat.id}`).expect(200)).body).toMatchObject({ access: 'view', memberCount: 2 });
     expect(((await lena.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).find((item) => item.id === chat.id)).toMatchObject({ access: 'reply', memberCount: 2 });
 
@@ -187,38 +187,38 @@ describe('chat sharing (e2e)', () => {
     await lena.agent.delete(`/v1/chats/${chat.id}/members/${sam.userId}`).expect(403);
     await sam.agent.delete(`/v1/chats/${chat.id}/members/${sam.userId}`).expect(204);
     await sam.agent.get(`/v1/chats/${chat.id}`).expect(403);
-    await priya.agent.delete(`/v1/chats/${chat.id}/members/${lena.userId}`).expect(204);
-    await priya.agent.delete(`/v1/chats/${chat.id}/members/${lena.userId}`).expect(204);
-    await priya.agent.delete(`/v1/chats/${chat.id}/members/${priya.userId}`).expect(400);
-    expect((await priya.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.memberCount).toBe(0);
+    await alex.agent.delete(`/v1/chats/${chat.id}/members/${lena.userId}`).expect(204);
+    await alex.agent.delete(`/v1/chats/${chat.id}/members/${lena.userId}`).expect(204);
+    await alex.agent.delete(`/v1/chats/${chat.id}/members/${alex.userId}`).expect(400);
+    expect((await alex.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.memberCount).toBe(0);
   });
 
   it('renames a chat for its creator only, without moving it in the list', async () => {
     const older = await newChat();
     const chat = await newChat('Draft');
     await share(chat.id, [[lena, 'reply']]).expect(200);
-    await priya.agent.post(`/v1/chats/${older.id}/messages`).send({ content: 'Newer activity' }).expect(201);
-    const order = async () => ((await priya.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).map((item) => item.id);
+    await alex.agent.post(`/v1/chats/${older.id}/messages`).send({ content: 'Newer activity' }).expect(201);
+    const order = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).map((item) => item.id);
     const before = await order();
 
-    const renamed = await priya.agent.patch(`/v1/chats/${chat.id}`).send({ title: '  Launch plan  ' }).expect(200);
+    const renamed = await alex.agent.patch(`/v1/chats/${chat.id}`).send({ title: '  Launch plan  ' }).expect(200);
     expect(renamed.body).toMatchObject({ id: chat.id, title: 'Launch plan', access: 'owner', memberCount: 1, updatedAt: chat.updatedAt });
     expect(await order()).toEqual(before);
     expect((await lena.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.title).toBe('Launch plan');
     expect((await lena.agent.patch(`/v1/chats/${chat.id}`).send({ title: 'Mine' }).expect(403)).body.error.message).toBe("Only the chat's creator can rename it.");
-    expect((await priya.agent.patch(`/v1/chats/${chat.id}`).send({ title: null }).expect(200)).body.title).toBeNull();
-    await priya.agent.patch(`/v1/chats/${chat.id}`).send({}).expect(400);
-    await priya.agent.patch(`/v1/chats/${chat.id}`).send({ title: '' }).expect(400);
-    await priya.agent.patch(`/v1/chats/${chat.id}`).send({ title: 'x'.repeat(201) }).expect(400);
+    expect((await alex.agent.patch(`/v1/chats/${chat.id}`).send({ title: null }).expect(200)).body.title).toBeNull();
+    await alex.agent.patch(`/v1/chats/${chat.id}`).send({}).expect(400);
+    await alex.agent.patch(`/v1/chats/${chat.id}`).send({ title: '' }).expect(400);
+    await alex.agent.patch(`/v1/chats/${chat.id}`).send({ title: 'x'.repeat(201) }).expect(400);
   });
 
   it('runs act for whoever sent the message, and each reader gets the parts they can open', async () => {
     const chat = await newChat('Numbers');
     await share(chat.id, [[sam, 'reply'], [lena, 'view']]).expect(200);
 
-    // Priya's run reads a Finance file. The runner says where each step works (`input`).
-    const first = await ask(priya, chat.id, 'Summarise the Q4 numbers');
-    expect((await run(first)).startedBy).toEqual({ userId: priya.userId, name: 'Priya Shah' });
+    // Alex's run reads a Finance file. The runner says where each step works (`input`).
+    const first = await ask(alex, chat.id, 'Summarise the Q4 numbers');
+    expect((await run(first)).startedBy).toEqual({ userId: alex.userId, name: 'Alex Morgan' });
     await emit(first, 'run.started', {});
     await emit(first, 'step.started', { stepId: 'p1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read plan.md', input: { path: '/General/plan.md' } });
     await emit(first, 'step.finished', { stepId: 'p1', status: 'ok', summary: 'Version 1' });
@@ -236,7 +236,7 @@ describe('chat sharing (e2e)', () => {
       ['assistant', '', true, ['Finance']],
     ]);
     expect((await messages(lena, chat.id)).map((m) => m.content)).toEqual(['Summarise the Q4 numbers', 'The plan is short.', 'Revenue was 12.']);
-    expect((await messages(priya, chat.id)).at(-1)!.content).toBe('Revenue was 12.');
+    expect((await messages(alex, chat.id)).at(-1)!.content).toBe('Revenue was 12.');
 
     // The run: members see it; the summary and the Finance file are hidden from Sam.
     expect(await run(first, sam)).toMatchObject({ contentHidden: false, summary: null, changedFiles: ['/General/plan.md'] });
@@ -259,7 +259,7 @@ describe('chat sharing (e2e)', () => {
     expect(samEvents[5]!.data).toEqual({ seq: samEvents[5]!.id, stepId: 'p2', status: 'ok', hidden: true, source: 'Finance' });
     expect(samEvents[6]!.data).toEqual({ seq: samEvents[6]!.id, messageId: forSam[2]!.id, hidden: true, sources: ['Finance'], dataSources: [] });
     expect(samEvents[7]!.data).toMatchObject({ summary: null, changedFiles: ['/General/plan.md'], hidden: true, sources: ['Finance'] });
-    for (const reader of [sam, lena, priya]) {
+    for (const reader of [sam, lena, alex]) {
       const text = JSON.stringify(await events(reader, first));
       expect(text).not.toContain('"roots"');
       expect(text).not.toContain('"input"');
@@ -275,22 +275,22 @@ describe('chat sharing (e2e)', () => {
     ]);
 
     // Access is worked out at every read: once in Finance, Sam sees it all; out again, hidden again.
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: sam.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: sam.userId }).expect(204);
     expect((await messages(sam, chat.id)).at(-1)!.content).toBe('Revenue was 12.');
-    await priya.agent.delete(`/v1/workspaces/${ws}/teams/${finance.id}/members/${sam.userId}`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${ws}/teams/${finance.id}/members/${sam.userId}`).expect(204);
     expect((await messages(sam, chat.id)).at(-1)!.hidden).toBe(true);
 
     // Sam replies: the run acts for Sam, with Sam's access and approvals.
     const second = await ask(sam, chat.id, 'And the plan?');
-    expect((await run(second, sam)).startedBy).toEqual({ userId: sam.userId, name: 'Sam Okafor' });
+    expect((await run(second, sam)).startedBy).toEqual({ userId: sam.userId, name: 'Sam Taylor' });
     const ctx = await contextOf(second);
-    expect(ctx.person).toEqual({ userId: sam.userId, name: 'Sam Okafor' });
+    expect(ctx.person).toEqual({ userId: sam.userId, name: 'Sam Taylor' });
     // The agent reads the chat as Sam does: the hidden reply isn't in its history.
     expect(ctx.history).toEqual([
-      { role: 'user', content: 'Summarise the Q4 numbers', name: 'Priya Shah' },
+      { role: 'user', content: 'Summarise the Q4 numbers', name: 'Alex Morgan' },
       { role: 'assistant', content: 'The plan is short.', name: 'Otterflo' },
     ]);
-    // Priya's own next run still reads it all.
+    // Alex's own next run still reads it all.
     expect(JSON.stringify(ctx)).not.toContain('Revenue');
 
     await emit(second, 'run.started', {});
@@ -301,18 +301,18 @@ describe('chat sharing (e2e)', () => {
     await waitForStatus(second, 'waiting_approval');
     // The card goes to Sam, the person the run acts for, and to nobody else.
     expect(((await sam.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[]).map((a) => a.id)).toEqual([approvalId]);
-    expect(((await priya.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[]).some((a) => a.id === approvalId)).toBe(false);
-    await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(404);
+    expect(((await alex.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[]).some((a) => a.id === approvalId)).toBe(false);
+    await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(404);
     // Who may stop it: the person it acts for, the chat's creator, owners and admins. Not Lena.
     await lena.agent.post(`/v1/runs/${second}/stop`).expect(403);
     // Admins who don't read the chat see the run exists, not what it says, and can't read its events.
     expect(await run(second, dana)).toMatchObject({ contentHidden: true, summary: null });
     expect((await fetch(`${t.url}/v1/runs/${second}/events`, { headers: { authorization: `Bearer ${dana.key}` } })).status).toBe(403);
-    await priya.agent.post(`/v1/runs/${second}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${second}/stop`).expect(202);
     await waitForStatus(second, 'stopped');
     // The stop cancels Sam's card.
     expect(((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=canceled`).expect(200)).body as Json[]).map((a) => a.id)).toEqual([approvalId]);
-    await emit(second, 'run.finished', { status: 'stopped', summary: 'Stopped by Priya Shah.', usage: ZERO, changedFiles: [] });
+    await emit(second, 'run.finished', { status: 'stopped', summary: 'Stopped by Alex Morgan.', usage: ZERO, changedFiles: [] });
     await eventually(async () => ((await run(second, sam)).finishedAt ? true : undefined));
     await sam.agent.post(`/v1/runs/${first}/stop`).expect(403);
   });
@@ -320,7 +320,7 @@ describe('chat sharing (e2e)', () => {
   it('hides parts of a live run as they happen, and fails closed when a step says nothing of where it works', async () => {
     const chat = await newChat('Live');
     await share(chat.id, [[sam, 'view']]).expect(200);
-    const runId = await ask(priya, chat.id, 'Look around');
+    const runId = await ask(alex, chat.id, 'Look around');
     // Sam follows the run before anything happens.
     const live = fetch(`${t.url}/v1/runs/${runId}/events`, { headers: { authorization: `Bearer ${sam.key}` } }).then(async (res) => parseSse(await res.text()));
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -328,7 +328,7 @@ describe('chat sharing (e2e)', () => {
     await emit(runId, 'step.started', { stepId: 'l1', tool: { name: 'list_files', server: 'otterflo' }, title: 'List General', input: { path: '/General' } });
     await emit(runId, 'step.finished', { stepId: 'l1', status: 'ok', summary: '1 item' });
     await emit(runId, 'message.delta', { text: 'General has a plan. ' });
-    // No input (an older event, or a coding agent's step): it counts as every folder Priya opens.
+    // No input (an older event, or a coding agent's step): it counts as every folder Alex opens.
     await emit(runId, 'step.started', { stepId: 'l2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read something' });
     await emit(runId, 'step.finished', { stepId: 'l2', status: 'ok', summary: 'Version 1' });
     await emit(runId, 'message.delta', { text: 'And a secret.' });
@@ -352,13 +352,13 @@ describe('chat sharing (e2e)', () => {
     expect(seen[5]!.data).toEqual({ seq: seen[5]!.id, stepId: 'l2', status: 'ok', hidden: true, unplaced: true });
     expect(JSON.stringify(seen)).not.toContain('secret');
     // A search works across folders, so it counts as every one, and names one.
-    const search = await ask(priya, chat.id, 'Search');
+    const search = await ask(alex, chat.id, 'Search');
     await emit(search, 'run.started', {});
     await emit(search, 'step.started', { stepId: 's1', tool: { name: 'search_files', server: 'otterflo' }, title: 'Search for "q"', input: { query: 'q' } });
     await finish(search);
     expect((await events(sam, search))[1]!.data).toMatchObject({ hidden: true, source: 'Finance' });
     // A read of a folder no team has failed: it stays hidden (every folder, fail closed), and names none.
-    const missing = await ask(priya, chat.id, 'Read the archive');
+    const missing = await ask(alex, chat.id, 'Read the archive');
     await emit(missing, 'run.started', {});
     await emit(missing, 'step.started', { stepId: 'm1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md', input: { path: '/Archive/old.md' } });
     await emit(missing, 'step.finished', { stepId: 'm1', status: 'error', summary: 'No such file' });
@@ -369,9 +369,9 @@ describe('chat sharing (e2e)', () => {
       { seq: forSam[1]!.id, stepId: 'm1', status: 'error', hidden: true, unplaced: true },
     ]);
     expect(JSON.stringify(forSam)).not.toContain('Finance');
-    // Priya opens every folder it counts as: she sees the step as it is, without the API's own fields.
-    const forPriya = (await events(priya, missing)).find((e) => e.event === 'step.started')!;
-    expect(forPriya.data).toEqual({ seq: forPriya.id, stepId: 'm1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md' });
+    // Alex opens every folder it counts as: she sees the step as it is, without the API's own fields.
+    const forAlex = (await events(alex, missing)).find((e) => e.event === 'step.started')!;
+    expect(forAlex.data).toEqual({ seq: forAlex.id, stepId: 'm1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md' });
     const recorded = (await t.db.query(`SELECT roots FROM run_roots WHERE run_id = $1`, [missing])).rows[0];
     expect([...recorded.roots].sort()).toEqual([general.rootId, finance.rootId].sort());
   });
@@ -379,7 +379,7 @@ describe('chat sharing (e2e)', () => {
   it("reads where a coding agent's steps work from their input, and counts the shell as every folder", async () => {
     const chat = await newChat('Coding');
     await share(chat.id, [[sam, 'view']]).expect(200);
-    const runId = await ask(priya, chat.id, 'Fix the plan');
+    const runId = await ask(alex, chat.id, 'Fix the plan');
     await emit(runId, 'run.started', {});
     const step = (stepId: string, name: string, server: string, input?: Json) =>
       emit(runId, 'step.started', { stepId, tool: { name, server }, title: stepId, ...(input ? { input } : {}) });
@@ -408,28 +408,28 @@ describe('chat sharing (e2e)', () => {
 
   it('carries the deny reason in approval.resolved, live and after a reload, and lists approvals by status', async () => {
     const chat = await newChat('Approvals');
-    const runId = await ask(priya, chat.id, 'Save it');
+    const runId = await ask(alex, chat.id, 'Save it');
     await emit(runId, 'run.started', {});
     const denied = randomUUID();
     await emit(runId, 'approval.requested', { approval: { id: denied, tool: 'write_file', title: 'Save a.md', details: 'Otterflo wants to save /General/a.md.', input: { path: '/General/a.md' } } });
     await waitForStatus(runId, 'waiting_approval');
-    await priya.agent.post(`/v1/approvals/${denied}`).send({ decision: 'deny', message: '  Not that file.  ' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${denied}`).send({ decision: 'deny', message: '  Not that file.  ' }).expect(200);
     await waitForStatus(runId, 'running');
     const allowed = randomUUID();
     await emit(runId, 'approval.requested', { approval: { id: allowed, tool: 'write_file', title: 'Save b.md', details: 'Otterflo wants to save /General/b.md.', input: { path: '/General/b.md' } } });
     await waitForStatus(runId, 'waiting_approval');
-    await priya.agent.post(`/v1/approvals/${allowed}`).send({ decision: 'allow_once' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${allowed}`).send({ decision: 'allow_once' }).expect(200);
     await waitForStatus(runId, 'running');
     await finish(runId);
 
-    const resolved = (await events(priya, runId)).filter((e) => e.event === 'approval.resolved').map((e) => e.data);
+    const resolved = (await events(alex, runId)).filter((e) => e.event === 'approval.resolved').map((e) => e.data);
     expect(resolved).toEqual([
-      { seq: expect.any(Number), approvalId: denied, status: 'denied', decision: 'deny', by: { userId: priya.userId, name: 'Priya Shah' }, message: 'Not that file.' },
-      { seq: expect.any(Number), approvalId: allowed, status: 'allowed', decision: 'allow_once', by: { userId: priya.userId, name: 'Priya Shah' }, message: null },
+      { seq: expect.any(Number), approvalId: denied, status: 'denied', decision: 'deny', by: { userId: alex.userId, name: 'Alex Morgan' }, message: 'Not that file.' },
+      { seq: expect.any(Number), approvalId: allowed, status: 'allowed', decision: 'allow_once', by: { userId: alex.userId, name: 'Alex Morgan' }, message: null },
     ]);
 
     // History by status, newest answered first; `since` and `limit`.
-    const list = async (query: string) => (await priya.agent.get(`/v1/workspaces/${ws}/approvals?${query}`).expect(200)).body as Json[];
+    const list = async (query: string) => (await alex.agent.get(`/v1/workspaces/${ws}/approvals?${query}`).expect(200)).body as Json[];
     const handled = await list('status=allowed,denied,expired');
     expect(handled.slice(0, 2).map((a) => [a.id, a.status, a.message])).toEqual([
       [allowed, 'allowed', null],
@@ -441,9 +441,9 @@ describe('chat sharing (e2e)', () => {
     expect(await list('status=allowed,denied,expired&limit=1')).toHaveLength(1);
     expect((await list('status=all')).length).toBeGreaterThanOrEqual(2);
     expect((await list('')).every((a) => a.status === 'pending')).toBe(true);
-    await priya.agent.get(`/v1/workspaces/${ws}/approvals?status=bogus`).expect(400);
-    await priya.agent.get(`/v1/workspaces/${ws}/approvals?since=yesterday`).expect(400);
-    await priya.agent.get(`/v1/workspaces/${ws}/approvals?limit=0`).expect(400);
+    await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=bogus`).expect(400);
+    await alex.agent.get(`/v1/workspaces/${ws}/approvals?since=yesterday`).expect(400);
+    await alex.agent.get(`/v1/workspaces/${ws}/approvals?limit=0`).expect(400);
   });
 
   it('pages messages: the newest 200 by default, X-Has-More, and hidden parts on every page', async () => {
@@ -452,10 +452,10 @@ describe('chat sharing (e2e)', () => {
     // 205 messages, the third an agent's reply that used Finance.
     await t.db.query(
       `INSERT INTO chat_messages (chat_id, role, content, author_name, author_user_id, source_roots, created_at)
-       SELECT $1, CASE WHEN i = 3 THEN 'assistant' ELSE 'user' END, 'm' || i, 'Priya Shah', $2,
+       SELECT $1, CASE WHEN i = 3 THEN 'assistant' ELSE 'user' END, 'm' || i, 'Alex Morgan', $2,
               CASE WHEN i = 3 THEN ARRAY[$3::uuid] ELSE NULL END, now() - (300 - i) * interval '1 second'
        FROM generate_series(1, 205) AS i`,
-      [chat.id, priya.userId, finance.rootId],
+      [chat.id, alex.userId, finance.rootId],
     );
     const page = await sam.agent.get(`/v1/chats/${chat.id}/messages`).expect(200);
     expect(page.headers['x-has-more']).toBe('true');
@@ -479,9 +479,9 @@ describe('chat sharing (e2e)', () => {
     const person = await join(await t.signUp('Kai Moreno'), 'member');
     const chat = await newChat('Team');
     await share(chat.id, [[person, 'reply'], [lena, 'view']]).expect(200);
-    await priya.agent.delete(`/v1/workspaces/${ws}/members/${person.userId}`).expect(204);
-    expect((await priya.agent.get(`/v1/chats/${chat.id}/members`).expect(200)).body.members.map((m: Json) => m.userId)).toEqual([lena.userId]);
-    expect((await priya.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.memberCount).toBe(1);
+    await alex.agent.delete(`/v1/workspaces/${ws}/members/${person.userId}`).expect(204);
+    expect((await alex.agent.get(`/v1/chats/${chat.id}/members`).expect(200)).body.members.map((m: Json) => m.userId)).toEqual([lena.userId]);
+    expect((await alex.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.memberCount).toBe(1);
     await person.agent.get(`/v1/chats/${chat.id}`).expect(404);
   });
 });

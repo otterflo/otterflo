@@ -356,7 +356,7 @@ mod tests {
                 ("approvalId", RUN),
                 ("decision", "deny"),
                 ("message", " Not now "),
-                ("by", r#"{"userId":"u","name":"Priya Shah"}"#),
+                ("by", r#"{"userId":"u","name":"Alex Morgan"}"#),
             ])),
             Some(Control::Resume {
                 run_id: RUN.into(),
@@ -365,7 +365,7 @@ mod tests {
                 message: Some("Not now".into()),
                 by: Some(PersonRef {
                     user_id: "u".into(),
-                    name: "Priya Shah".into()
+                    name: "Alex Morgan".into()
                 }),
             })
         );
@@ -447,7 +447,7 @@ mod tests {
             "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-secret", "baseUrl": null },
             "mcp": { "url": "http://api:4302/mcp", "token": "ofr_secret", "expiresAt": "2026-11-22T00:00:00Z" },
             "rules": { "shell": "ask", "*": "ask" }, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
-            "person": { "userId": "u", "name": "Priya Shah" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage:4303",
             "fastModel": { "provider": "anthropic", "id": "claude-haiku-5-5" }, "approvalTimeoutSeconds": 300,
         });
@@ -472,7 +472,7 @@ mod tests {
             "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
             "budget": { "maxCostCents": 500, "maxMinutes": 30 },
             "spend": { "borrow": true, "sliceCents": 100 },
-            "person": { "userId": "u", "name": "Priya Shah" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
         });
         let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
         assert_eq!(

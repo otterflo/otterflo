@@ -319,7 +319,7 @@ export class TaskRunningDto {
   @ApiProperty({ example: 'Otterflo' })
   agentName: string;
 
-  @ApiProperty({ example: 'Priya Shah', description: 'The person the run acts for: the board shows "<agentName> for <startedFor>".' })
+  @ApiProperty({ example: 'Alex Morgan', description: 'The person the run acts for: the board shows "<agentName> for <startedFor>".' })
   startedFor: string;
 
   @ApiProperty({ type: String, format: 'date-time', description: 'When the person started the run.' })
@@ -330,7 +330,7 @@ export class AuthorDto {
   @ApiProperty({ example: 'u_8d2…' })
   userId: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 
   @ApiProperty({ type: AgentDto, nullable: true, description: 'Set when an agent acted for the person.' })

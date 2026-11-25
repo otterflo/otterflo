@@ -17,7 +17,7 @@ const TECHNICAL = /yaml|front matter|frontmatter|mapping|scalar/i;
 
 describe('task files that do not read cleanly (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let sam: Person;
   let ws: string;
   let marketing: Json;
@@ -25,12 +25,12 @@ describe('task files that do not read cleanly (e2e)', () => {
 
   const nodeAt = (path: string) => [...t.storage.nodes.values()].find((n) => n.workspaceId === ws && !n.deleted && t.storage.pathOf(n) === path);
   const textAt = (path: string) => nodeAt(path)?.versions.at(-1)?.content.toString('utf8');
-  const tasks = async (person: Person = priya) => (await person.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[];
+  const tasks = async (person: Person = alex) => (await person.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[];
   const listed = async (where: (task: Json) => boolean) => (await tasks()).find(where);
 
-  /** Calls the storage service as Priya, the way her desktop app or editor would. */
+  /** Calls the storage service as Alex, the way her desktop app or editor would. */
   async function storage(method: string, path: string, body?: string | Json) {
-    const token = (await priya.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+    const token = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
     const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, 'content-type': typeof body === 'string' ? 'text/markdown' : 'application/json' },
@@ -58,12 +58,12 @@ describe('task files that do not read cleanly (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Fernway Software')).id;
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    sam = await t.signUp('Sam Okafor');
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Fernway Software')).id;
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    sam = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sam.userId]);
-    const key = (await priya.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Laptop' }).expect(201)).body.key as string;
+    const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Laptop' }).expect(201)).body.key as string;
     client = new Client({ name: 'claude-code', version: '2.1.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
   });
@@ -78,11 +78,11 @@ describe('task files that do not read cleanly (e2e)', () => {
 
   it('keeps the last good status and title of a file that breaks, with an error in plain words', async () => {
     const created = (
-      await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Draft launch emails', status: 'in_progress', description: 'Three emails.' }).expect(201)
+      await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Draft launch emails', status: 'in_progress', description: 'Three emails.' }).expect(201)
     ).body;
     expect(created).toMatchObject({ id: 'MKT-1', path: PATH, version: 1, recovered: false, lastGoodVersion: 1, unreadFields: [] });
     nodeId = created.nodeId;
-    await priya.agent.post('/v1/tasks/MKT-1/comments').send({ content: 'Start with the announcement.' }).expect(201);
+    await alex.agent.post('/v1/tasks/MKT-1/comments').send({ content: 'Start with the announcement.' }).expect(201);
 
     // Someone edits the file by hand and breaks two lines.
     const version = await saveByHand(PATH, '---\nid: MKT-1\ntitle Draft launch emails, second pass\nstatus: doing!\npriority: high\nrank: a0\n---\n\nThree emails.\n');
@@ -102,7 +102,7 @@ describe('task files that do not read cleanly (e2e)', () => {
       unreadFields: ['status', 'title'],
     });
     expect(row!.error).not.toMatch(TECHNICAL);
-    expect((await priya.agent.get('/v1/tasks/MKT-1').expect(200)).body).toMatchObject({
+    expect((await alex.agent.get('/v1/tasks/MKT-1').expect(200)).body).toMatchObject({
       id: 'MKT-1',
       title: 'Draft launch emails',
       status: 'in_progress',
@@ -113,8 +113,8 @@ describe('task files that do not read cleanly (e2e)', () => {
       description: 'Three emails.',
     });
     // It still owns its ID: comments go on it, and its activity has them.
-    await priya.agent.post('/v1/tasks/MKT-1/comments').send({ content: 'The file broke; still here.' }).expect(201);
-    const activity = (await priya.agent.get('/v1/tasks/MKT-1/activity').expect(200)).body as Json[];
+    await alex.agent.post('/v1/tasks/MKT-1/comments').send({ content: 'The file broke; still here.' }).expect(201);
+    const activity = (await alex.agent.get('/v1/tasks/MKT-1/activity').expect(200)).body as Json[];
     expect(activity.filter((item) => item.type === 'comment')).toHaveLength(2);
     // Fields it can't read are no change: they still show from the last good read.
     expect(activity.find((item) => item.version === 2)!.changes).toEqual([{ field: 'priority', from: 'none', to: 'high' }]);
@@ -137,7 +137,7 @@ describe('task files that do not read cleanly (e2e)', () => {
   });
 
   it('repairs a file from its last good read, as the person, in a new version', async () => {
-    const res = await repair(priya, { nodeId, baseVersion: 2 }).expect(200);
+    const res = await repair(alex, { nodeId, baseVersion: 2 }).expect(200);
     expect(res.body).toMatchObject({
       id: 'MKT-1',
       title: 'Draft launch emails',
@@ -149,33 +149,33 @@ describe('task files that do not read cleanly (e2e)', () => {
       lastGoodVersion: 3,
       unreadFields: [],
       description: 'Three emails.',
-      updatedBy: { userId: priya.userId, name: 'Priya Shah', agent: null },
+      updatedBy: { userId: alex.userId, name: 'Alex Morgan', agent: null },
     });
     // What it couldn't read is kept, as a comment; the description is as it was.
     expect(textAt(PATH)).toBe(
       '---\nid: MKT-1\ntitle: Draft launch emails\nstatus: in_progress\npriority: high\nrank: a0\n# title Draft launch emails, second pass\n---\n\nThree emails.\n',
     );
-    expect(nodeAt(PATH)!.versions.at(-1)!.createdBy).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: null, runId: null, device: null });
+    expect(nodeAt(PATH)!.versions.at(-1)!.createdBy).toEqual({ userId: alex.userId, name: 'Alex Morgan', agent: null, runId: null, device: null });
     expect(await listed((task) => task.id === 'MKT-1')).toMatchObject({ error: null, unreadFields: [], lastGoodVersion: 3, recovered: false });
     // Back as they were in the last good read: nothing changed.
-    const activity = (await priya.agent.get('/v1/tasks/MKT-1/activity').expect(200)).body as Json[];
+    const activity = (await alex.agent.get('/v1/tasks/MKT-1/activity').expect(200)).body as Json[];
     expect(activity.find((item) => item.version === 3)!.changes).toEqual([]);
     // A file that reads cleanly is returned as it is.
-    expect((await repair(priya, { nodeId }).expect(200)).body.version).toBe(3);
+    expect((await repair(alex, { nodeId }).expect(200)).body.version).toBe(3);
   });
 
   it("repairs a file that never read cleanly: the team's next ID, its title, status Todo", async () => {
-    const res = await repair(priya, { nodeId: notesId }).expect(200);
+    const res = await repair(alex, { nodeId: notesId }).expect(200);
     expect(res.body).toMatchObject({ id: 'MKT-2', title: "Call Fernway's vendors", status: 'todo', priority: 'none', version: 2, error: null, description: 'Ask about pricing.' });
     expect(textAt('/Marketing/tasks/Notes.md')).toBe("---\nid: MKT-2\ntitle: Call Fernway's vendors\nstatus: todo\npriority: none\n---\n\nAsk about pricing.\n");
     expect(await listed((task) => task.nodeId === notesId)).toMatchObject({ id: 'MKT-2', status: 'todo', error: null, lastGoodVersion: 2 });
     // The counter moved on.
-    expect((await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'After the repair' }).expect(201)).body.id).toBe('MKT-3');
+    expect((await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'After the repair' }).expect(201)).body.id).toBe('MKT-3');
   });
 
   it('refuses a stale baseVersion with 409 and the current task, and checks who may repair what', async () => {
     await saveByHand(PATH, '---\nid: MKT-1\ntitle: Draft launch emails\nstatus: doing!\n---\n\nThree emails.\n');
-    const stale = await repair(priya, { nodeId, baseVersion: 3 }).expect(409);
+    const stale = await repair(alex, { nodeId, baseVersion: 3 }).expect(409);
     expect(stale.body.error).toMatchObject({
       code: 'conflict',
       message: expect.stringMatching(/MKT-1 changed after version 3: it is now at version 4/),
@@ -184,32 +184,32 @@ describe('task files that do not read cleanly (e2e)', () => {
     expect(textAt(PATH)).toContain('status: doing!');
 
     // Not a task file; a file the person can't see; nothing at all.
-    const project = (await priya.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
+    const project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
     const projectFile = nodeAt('/Marketing/Spring launch/project.md')!;
     expect(project.path).toBe('/Marketing/Spring launch');
-    expect((await repair(priya, { nodeId: projectFile.id }).expect(400)).body.error.message).toMatch(/isn't a task file/);
+    expect((await repair(alex, { nodeId: projectFile.id }).expect(400)).body.error.message).toMatch(/isn't a task file/);
     await repair(sam, { nodeId }).expect(404);
-    await repair(priya, { nodeId: '00000000-0000-4000-8000-000000000000' }).expect(404);
-    await repair(priya, { nodeId: 'MKT-1' }).expect(400);
+    await repair(alex, { nodeId: '00000000-0000-4000-8000-000000000000' }).expect(404);
+    await repair(alex, { nodeId: 'MKT-1' }).expect(400);
     expect(textAt(PATH)).toContain('status: doing!');
   });
 
   it('rewrites front matter that read only with recovery cleanly when the API changes the task', async () => {
     await saveByHand(PATH, '---\ntitle: Fix: the launch emails\nid: MKT-1\nstatus: Doing\nowner_notes: keep me\n---\n\nThree emails.\n');
     expect(await listed((task) => task.id === 'MKT-1')).toMatchObject({ title: 'Fix: the launch emails', status: 'in_progress', recovered: true, error: null, unreadFields: [] });
-    const changed = await priya.agent.patch('/v1/tasks/MKT-1').send({ priority: 'low' }).expect(200);
+    const changed = await alex.agent.patch('/v1/tasks/MKT-1').send({ priority: 'low' }).expect(200);
     expect(changed.body).toMatchObject({ title: 'Fix: the launch emails', status: 'in_progress', priority: 'low', recovered: false, error: null });
     expect(textAt(PATH)).toBe('---\nid: MKT-1\ntitle: "Fix: the launch emails"\nstatus: in_progress\npriority: low\nowner_notes: keep me\n---\n\nThree emails.\n');
     // A change that changes nothing makes no version, even for a file that reads only with recovery.
     await saveByHand(PATH, '---\nid: MKT-1\ntitle: Fix: the launch emails\nstatus: in_progress\n---\n\nThree emails.\n');
     const before = nodeAt(PATH)!.versions.length;
-    await priya.agent.patch('/v1/tasks/MKT-1').send({ status: 'in_progress' }).expect(200);
+    await alex.agent.patch('/v1/tasks/MKT-1').send({ status: 'in_progress' }).expect(200);
     expect(nodeAt(PATH)!.versions.length).toBe(before);
   });
 
   it('checks text as the index would read it at a path, saving nothing, for any member', async () => {
     const path = '/Marketing/tasks/MKT-9 Plan the webinar.md';
-    expect((await check(priya, { path, text: '---\nid: MKT-9\ntitle: Plan: the webinar\nstatus: wip\n---\n' }).expect(200)).body).toEqual({
+    expect((await check(alex, { path, text: '---\nid: MKT-9\ntitle: Plan: the webinar\nstatus: wip\n---\n' }).expect(200)).body).toEqual({
       task: true,
       error: null,
       recovered: true,
@@ -217,10 +217,10 @@ describe('task files that do not read cleanly (e2e)', () => {
     });
     const broken = (await check(sam, { path, text: '---\nid: MKT-9\nstatus: whenever\n---\n' }).expect(200)).body;
     expect(broken).toMatchObject({ task: true, recovered: false, fields: { status: null }, error: expect.stringMatching(/The status "whenever"/) });
-    expect((await check(priya, { path: '/Marketing/notes.md', text: 'status: whenever' }).expect(200)).body).toEqual({ task: false, error: null, recovered: null, fields: null });
+    expect((await check(alex, { path: '/Marketing/notes.md', text: 'status: whenever' }).expect(200)).body).toEqual({ task: false, error: null, recovered: null, fields: null });
     expect(nodeAt(path)).toBeUndefined();
-    await check(priya, { path }).expect(400);
-    const stranger = await t.signUp('Lena Ortiz');
+    await check(alex, { path }).expect(400);
+    const stranger = await t.signUp('Lena Brooks');
     expect((await check(stranger, { path, text: '' })).status).toBeGreaterThanOrEqual(403);
   });
 
@@ -247,8 +247,8 @@ describe('task files that do not read cleanly (e2e)', () => {
     const pending = async () => (await t.db.query(`SELECT * FROM routine_pending WHERE routine_id = $1`, [routine.id])).rows[0] as Json | undefined;
 
     beforeAll(async () => {
-      sales = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'orange' }).expect(201)).body;
-      const res = await priya.agent.post(`/v1/workspaces/${ws}/routines`).send({
+      sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'orange' }).expect(201)).body;
+      const res = await alex.agent.post(`/v1/workspaces/${ws}/routines`).send({
         name: 'Status changes',
         folder: { teamId: sales.id },
         instruction: 'Note what moved.',
@@ -259,11 +259,11 @@ describe('task files that do not read cleanly (e2e)', () => {
     });
     // Suites share the database: a routine left with an open window would fire in another suite's scheduler tick.
     afterAll(async () => {
-      if (routine) await priya.agent.delete(`/v1/routines/${routine.id}`).expect(204);
+      if (routine) await alex.agent.delete(`/v1/routines/${routine.id}`).expect(204);
     });
 
     it('sees no status change when a file breaks, reads only with recovery, or is shown from its last good read', async () => {
-      const task = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Call Fernway', status: 'todo' }).expect(201)).body;
+      const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Call Fernway', status: 'todo' }).expect(201)).body;
       const path = task.path as string;
       // A real change: the status reads, though the due date doesn't (so this isn't a last good read).
       await saveByHand(path, '---\nid: SAL-1\ntitle: Call Fernway\nstatus: done\ndue: soon\n---\n');
@@ -282,7 +282,7 @@ describe('task files that do not read cleanly (e2e)', () => {
       expect(await listed((row) => row.nodeId === visit.node.id)).toMatchObject({ status: null, lastGoodVersion: null });
 
       // A real change, after them all.
-      await priya.agent.patch(`/v1/tasks/SAL-1?workspaceId=${ws}`).send({ status: 'in_review' }).expect(200);
+      await alex.agent.patch(`/v1/tasks/SAL-1?workspaceId=${ws}`).send({ status: 'in_review' }).expect(200);
       await eventually(async () => ((await pending())?.changes.some((c: Json) => c.to === 'in_review') ? true : undefined));
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect((await pending())!.changes).toEqual([

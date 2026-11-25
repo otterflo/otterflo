@@ -17,16 +17,16 @@ type ToolResult = { isError?: boolean; content: Array<{ type: string; text: stri
 
 describe('why a held MCP call did not run (e2e)', () => {
   let t: TestApp;
-  let priya: Awaited<ReturnType<TestApp['signUp']>>;
+  let alex: Awaited<ReturnType<TestApp['signUp']>>;
   let ws: string;
   let general: { id: string };
   const clients: Client[] = [];
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Held calls')).id;
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Held calls')).id;
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
   });
   afterAll(async () => {
     await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
@@ -39,10 +39,10 @@ describe('why a held MCP call did not run (e2e)', () => {
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
   /** The built-in agent's task run, started, with an MCP client on its run token. */
   const startedRun = async () => {
-    const taskId = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: `Task ${randomUUID().slice(0, 6)}` }).expect(201)).body.id;
-    const run = (await priya.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+    const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: `Task ${randomUUID().slice(0, 6)}` }).expect(201)).body.id;
+    const run = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
     await emit(run.id, 'run.started', { run });
-    await eventually(async () => ((await priya.agent.get(`/v1/runs/${run.id}`).expect(200)).body.status === 'running' ? true : undefined));
+    await eventually(async () => ((await alex.agent.get(`/v1/runs/${run.id}`).expect(200)).body.status === 'running' ? true : undefined));
     const client = new Client({ name: 'otterflo-agent', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${(await contextOf(run.id)).mcp.token}` } } }));
     clients.push(client);
@@ -52,20 +52,20 @@ describe('why a held MCP call did not run (e2e)', () => {
     client.callTool({ name: 'write_file', arguments: { path: `/General/${name}.md`, content: 'x' } }) as Promise<ToolResult>;
   const heldCard = (runId: string) =>
     eventually(async () =>
-      ((await priya.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((card) => card.runId === runId && card.expiresAt),
+      ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((card) => card.runId === runId && card.expiresAt),
     );
 
   it('says denied when the person says no, with the text the agent reads', async () => {
     const { runId, client } = await startedRun();
     const held = write(client, 'denied');
     const card = await heldCard(runId);
-    await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny', message: 'Not this week.' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny', message: 'Not this week.' }).expect(200);
     expect(await held).toEqual({
       isError: true,
       content: [{ type: 'text', text: "The person you work for said no to write_file: Not this week. Don't try it again; carry on without it." }],
       _meta: { otterflo: { approval: 'denied' } },
     });
-    await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 
   it('says expired when nobody answers in time', async () => {
@@ -81,14 +81,14 @@ describe('why a held MCP call did not run (e2e)', () => {
       ],
       _meta: { otterflo: { approval: 'expired' } },
     });
-    await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 
   it('says canceled when the run ends first', async () => {
     const { runId, client } = await startedRun();
     const held = write(client, 'canceled');
     await heldCard(runId);
-    await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
     expect(await held).toEqual({
       isError: true,
       content: [{ type: 'text', text: 'The run ended before anyone answered, so write_file did not run.' }],
@@ -100,7 +100,7 @@ describe('why a held MCP call did not run (e2e)', () => {
     const { runId, client } = await startedRun();
     const held = write(client, 'allowed');
     const card = await heldCard(runId);
-    await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
     const allowed = await held;
     expect(allowed.isError).toBeFalsy();
     expect(allowed._meta?.otterflo).toBeUndefined();
@@ -108,6 +108,6 @@ describe('why a held MCP call did not run (e2e)', () => {
     const missing = (await client.callTool({ name: 'read_file', arguments: { path: '/General/nothing-here.md' } })) as ToolResult;
     expect(missing.isError).toBe(true);
     expect(missing._meta?.otterflo).toBeUndefined();
-    await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 });

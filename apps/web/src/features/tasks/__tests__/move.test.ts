@@ -33,7 +33,7 @@ function full(base: TaskSummary, extra: Partial<Task> = {}): Task {
     startedBy: null,
     createdAt: null,
     createdBy: null,
-    updatedBy: { userId: "u_dana", name: "Dana Ortiz", agent: null },
+    updatedBy: { userId: "u_dana", name: "Dana Brooks", agent: null },
     ...extra,
   };
 }
@@ -84,9 +84,9 @@ describe("moving a card", () => {
 
   it("names the agent and its person when an agent changed it", () => {
     const current = full(summary("MKT-1", "in_review", "a0"), {
-      updatedBy: { userId: "u_priya", name: "Priya Shah", agent: { id: "claude-code", name: "Claude Code" } },
+      updatedBy: { userId: "u_alex", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } },
     });
-    expect(conflictMessage(current).title).toBe("Claude Code for Priya changed MKT-1 first");
+    expect(conflictMessage(current).title).toBe("Claude Code for Alex changed MKT-1 first");
   });
 
   it("puts the card back when the move fails for another reason", async () => {

@@ -13,7 +13,7 @@
 
 1. Fallback: yes. A run's final answer becomes its post only when it posted nothing, and only when it finished (not failed or stopped).
 2. Who opens a session in a shared chat: every reader of the chat, with the steps they may see (the hidden-parts rules of `contracts/chat-sharing.md`), as the table below says.
-3. Approval cards in the conversation show only to the person they are for; everyone else sees "Waiting on Priya's approval". The session lists every card as its reader may see it.
+3. Approval cards in the conversation show only to the person they are for; everyone else sees "Waiting on Alex's approval". The session lists every card as its reader may see it.
 4. Audience-scoped runs: not built. Shared chats start runs with the person's whole access, as today.
 5. Posts appear whole, with a live status line while the run works. They don't stream.
 6. API keys: no. `post_message` is for run tokens only.
@@ -33,9 +33,9 @@ Background: a growing view among people building agent platforms is that showing
 
 **In a chat:**
 
-- People's messages and agents' posts, nothing else in the main column. A post shows its agent, its model and who it works for ("Claude Code for Priya").
+- People's messages and agents' posts, nothing else in the main column. A post shows its agent, its model and who it works for ("Claude Code for Alex").
 - While a run works, one live line under the last message: "Otterflo is working: reading plan.md · 4 steps". Clicking it opens the session.
-- Approval cards, in the conversation, for the person the run acts for. Everyone else sees "Waiting on Priya's approval".
+- Approval cards, in the conversation, for the person the run acts for. Everyone else sees "Waiting on Alex's approval".
 - Under each post, "Show steps (12)" opens its run's session.
 
 **In a task's activity:**

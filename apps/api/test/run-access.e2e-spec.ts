@@ -26,7 +26,7 @@ const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { prot
 
 describe('what agent runs may do, and who answers their approvals (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let marcus: Person;
   let ws: string;
   let marketing: { id: string; rootId: string };
@@ -38,16 +38,16 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     key: (await person.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string,
   });
   const newTask = async (teamId: string, title: string) =>
-    (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId, title }).expect(201)).body.id as string;
-  const run = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+    (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId, title }).expect(201)).body.id as string;
+  const run = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body;
   const emit = (runId: string, type: string, data: Json = {}) =>
     t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
   const controls = async (runId: string) => (await t.redis.xrange('otterflo:run-control', '-', '+')).map(([, fields]) => toFields(fields)).filter((f) => f.runId === runId);
-  const pending = async () => (await priya.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
+  const pending = async () => (await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
   const approvalRow = async (id: string) => (await t.db.query(`SELECT status, decision FROM approvals WHERE id = $1`, [id])).rows[0];
-  const personalRules = async () => (await priya.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body.personal as Json[];
+  const personalRules = async () => (await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body.personal as Json[];
 
   const connect = async (token: string) => {
     const client = new Client({ name: 'opencode', version: '2.3.2' });
@@ -70,7 +70,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
   /** A Marketing task's run that has started, with its run token. */
   const startedRun = async () => {
     const taskId = await newTask(marketing.id, `Task ${randomUUID().slice(0, 6)}`);
-    const created = (await priya.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+    const created = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
     await emit(created.id, 'run.started', { run: created });
     await eventually(async () => ((await run(created.id)).status === 'running' ? true : undefined));
     return { taskId, runId: created.id as string, token: (await contextOf(created.id)).mcp.token as string };
@@ -85,14 +85,14 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
 
   beforeAll(async () => {
     t = await startTestApp();
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
-    priya = await withKey(owner);
+    alex = await withKey(owner);
     const member = await t.signUp('Marcus Lee');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, member.userId]);
     marcus = await withKey(member);
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    sales = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
   });
   afterAll(async () => {
     for (const client of clients) await client.close().catch(() => undefined);
@@ -100,8 +100,8 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
   });
 
   it("keeps a task run to its task's team: its folder only, and its team's tasks", async () => {
-    // Priya is an owner: her own key reaches every team.
-    const person = await connect(priya.key);
+    // Alex is an owner: her own key reaches every team.
+    const person = await connect(alex.key);
     json(await call(person, 'write_file', { path: '/Sales/pipeline.md', content: 'Q4 numbers' }));
     const salesTask = await newTask(sales.id, 'Close the deal');
     const { taskId, token } = await startedRun();
@@ -159,7 +159,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     const agent = await connect(token);
     const held = call(agent, 'write_file', { path: '/Marketing/held.md', content: 'x' });
     const card = await heldCard('write_file', runId);
-    await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
     expect(await held).toEqual({
       isError: true,
       content: [{ type: 'text', text: 'The run ended before anyone answered, so write_file did not run.' }],
@@ -171,20 +171,20 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
   it('takes answers from the signed-in person only: not with an API key', async () => {
     const { runId } = await startedRun();
     const approvalId = await workerCard(runId);
-    const refused = await t.browser().post(`/v1/approvals/${approvalId}`).set('authorization', `Bearer ${priya.key}`).send({ decision: 'allow_once' }).expect(403);
+    const refused = await t.browser().post(`/v1/approvals/${approvalId}`).set('authorization', `Bearer ${alex.key}`).send({ decision: 'allow_once' }).expect(403);
     expect(refused.body.error).toEqual({ code: 'forbidden', message: 'Approvals are answered by a signed-in person, not an API key.' });
     // Someone else's key learns nothing of it.
     await t.browser().post(`/v1/approvals/${approvalId}`).set('authorization', `Bearer ${marcus.key}`).send({ decision: 'allow_once' }).expect(404);
     expect((await approvalRow(approvalId)).status).toBe('pending');
     expect(await controls(runId)).toEqual([]);
-    await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
     expect((await controls(runId)).map((control) => [control.type, control.approvalId])).toEqual([['resume', approvalId]]);
   });
 
   it('refuses a card past its expiresAt with the expired 409, and leaves it as it was', async () => {
     const { runId } = await startedRun();
     const approvalId = await workerCard(runId, { expiresAt: new Date(Date.now() - 1_000).toISOString() });
-    const late = await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'always_allow' }).expect(409);
+    const late = await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'always_allow' }).expect(409);
     expect(late.body.error.message).toMatch(/^This approval timed out/);
     expect(await approvalRow(approvalId)).toEqual({ status: 'pending', decision: null });
     expect(await controls(runId)).toEqual([]);
@@ -201,7 +201,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
       return appendEvent(...args);
     };
     try {
-      const failed = await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'always_allow' }).expect(503);
+      const failed = await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'always_allow' }).expect(503);
       expect(failed.body.error).toEqual({ code: 'unavailable', message: 'The agent queue is unavailable. Try again in a moment.' });
     } finally {
       streams.appendEvent = appendEvent;
@@ -211,9 +211,9 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     expect(await controls(runId)).toEqual([]);
 
     // Once the queue is back, the same answer goes through, and only then is the rule saved.
-    await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'always_allow' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'always_allow' }).expect(200);
     expect((await personalRules()).map((rule) => rule.tool)).toContain('send_invoice');
-    await priya.agent.delete(`/v1/workspaces/${ws}/tool-rules/send_invoice?personal=true`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/send_invoice?personal=true`).expect(204);
   });
 
   it("keeps a decision the run's events already have, when only the resume fails", async () => {
@@ -227,7 +227,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
       throw new Error('Redis is down');
     };
     try {
-      const failed = await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'deny', message: 'No.' }).expect(503);
+      const failed = await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'deny', message: 'No.' }).expect(503);
       expect(failed.body.error.code).toBe('unavailable');
       expect(failed.body.error.message).toMatch(/^Your answer is saved/);
     } finally {
@@ -239,7 +239,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
       const { rows } = await t.db.query(`SELECT 1 FROM run_events WHERE run_id = $1 AND type = 'approval.resolved'`, [runId]);
       return rows.length ? true : undefined;
     });
-    await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(409);
+    await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(409);
   });
 
   it('keeps up to 64 KiB of a held call\'s input, flags what it cut, and stores any text', async () => {
@@ -251,7 +251,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     expect(bigCard.input).toMatchObject({ path: '/Marketing/big.md', inputTruncated: true });
     expect(Buffer.byteLength(JSON.stringify(bigCard.input))).toBeLessThanOrEqual(64 * 1024);
     expect(String(bigCard.input.content).length).toBeGreaterThan(60_000);
-    await priya.agent.post(`/v1/approvals/${bigCard.id}`).send({ decision: 'deny' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${bigCard.id}`).send({ decision: 'deny' }).expect(200);
     expect((await big).isError).toBe(true);
 
     // NUL and half an emoji used to stop every run's events: Postgres refuses them.
@@ -261,7 +261,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     expect(oddCard.title).toBe('Save xy�.md');
     expect(oddCard.details).toBe('Otterflo wants to save /Marketing/xy�.md.');
     expect(oddCard.input).toEqual({ path: '/Marketing/xy�.md', content });
-    await priya.agent.post(`/v1/approvals/${oddCard.id}`).send({ decision: 'deny' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${oddCard.id}`).send({ decision: 'deny' }).expect(200);
     await odd;
     // The run's events carry on.
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
@@ -270,12 +270,12 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
 
   it('takes Allowed or Off for webfetch, never Ask', async () => {
     const path = `/v1/workspaces/${ws}/tool-rules`;
-    const refused = await priya.agent.put(path).send({ tool: 'webfetch', rule: 'ask' }).expect(400);
+    const refused = await alex.agent.put(path).send({ tool: 'webfetch', rule: 'ask' }).expect(400);
     expect(refused.body.error).toEqual({ code: 'invalid', message: "webfetch can only be Allowed or Off: a sandbox can't ask before each connection." });
     await marcus.agent.put(path).send({ tool: 'webfetch', rule: 'ask', personal: true }).expect(400);
-    await priya.agent.put(path).send({ tool: 'webfetch', rule: 'off' }).expect(200);
+    await alex.agent.put(path).send({ tool: 'webfetch', rule: 'off' }).expect(200);
     await marcus.agent.put(path).send({ tool: 'webfetch', rule: 'allowed', personal: true }).expect(200);
-    await priya.agent.delete(`${path}/webfetch`).expect(204);
+    await alex.agent.delete(`${path}/webfetch`).expect(204);
     await marcus.agent.delete(`${path}/webfetch?personal=true`).expect(204);
   });
 });

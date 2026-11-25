@@ -41,11 +41,11 @@ function runFile(overrides: Record<string, unknown> = {}, modelOverrides: Record
     run: { id: 'run-1', kind: 'chat', chatId: 'chat-1', taskId: null, agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' } },
     instruction: 'Tidy the launch notes.',
     history: [
-      { role: 'user', content: 'Can you look at the launch notes?', name: 'Priya Shah' },
+      { role: 'user', content: 'Can you look at the launch notes?', name: 'Alex Morgan' },
       { role: 'assistant', content: 'Sure.', name: 'Otterflo' },
       { role: 'user', content: 'And keep them short.', name: 'Sam Lee' },
     ],
-    person: { userId: 'u1', name: 'Priya Shah' },
+    person: { userId: 'u1', name: 'Alex Morgan' },
     workspace: { id: 'w1', name: 'Acme' },
     folder: null,
     rules: { '*': 'ask' },
@@ -101,7 +101,7 @@ describe('the built-in agent over ACP', () => {
     expect(call.headers.authorization).toBe(`Bearer ${PROXY_TOKEN}`);
     const messages = call.body.messages as Array<{ role: string; content: string }>;
     expect(messages[0]!.role).toBe('system');
-    expect(messages[0]!.content).toContain('You are Otterflo, the built-in agent of the Otterflo workspace "Acme". You work for Priya Shah.');
+    expect(messages[0]!.content).toContain('You are Otterflo, the built-in agent of the Otterflo workspace "Acme". You work for Alex Morgan.');
     expect(messages.slice(1)).toEqual([
       { role: 'user', content: 'Can you look at the launch notes?' },
       { role: 'assistant', content: 'Sure.' },

@@ -129,13 +129,13 @@ function FileSheet() {
             </DetailRow>
             <DetailRow label="Owner">
               <Avatar size="xs">
-                <AvatarFallback>P</AvatarFallback>
+                <AvatarFallback>A</AvatarFallback>
               </Avatar>
-              Priya Shah
+              Alex Morgan
             </DetailRow>
             <DetailRow label="Last change">
               <AgentTile size="sm" />
-              Claude Code for Priya
+              Claude Code for Alex
             </DetailRow>
             <DetailRow label="Shared with">3 people, 1 channel</DetailRow>
           </SheetBody>

@@ -69,7 +69,7 @@ describe("Inbox notices", () => {
     kind: "routine_paused",
     reason: "failures",
     message: "Paused after 3 failed runs in a row. The last one said: GitHub sign-in expired.",
-    routine: { id: "r1", name: "Morning brief", owner: { userId: "u1", name: "Priya Shah" } },
+    routine: { id: "r1", name: "Morning brief", owner: { userId: "u1", name: "Alex Morgan" } },
     createdAt: "2026-11-23T08:03:00.000Z",
     doneAt: null,
     ...patch,

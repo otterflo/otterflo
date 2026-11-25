@@ -21,7 +21,7 @@ pub struct Config {
     pub web_url: Url,
     /// The product API (dev: `http://api.otterflo.localhost:4300`).
     pub api_url: Url,
-    /// The Mac's name, as people know it: "Priya's MacBook Pro".
+    /// The Mac's name, as people know it: "Alex's MacBook Pro".
     pub device_name: String,
     /// `~/Library/Application Support/com.otterflo.desktop`: accounts (without tokens), drives,
     /// Claude Code connections and the hook's socket.
@@ -70,7 +70,7 @@ impl Config {
         self.web_url.join(path).unwrap_or_else(|_| self.web_url.clone())
     }
 
-    /// `~` for paths shown to people: `/Users/priya/Otterflo/Fernway` → `~/Otterflo/Fernway`.
+    /// `~` for paths shown to people: `/Users/alex/Otterflo/Fernway` → `~/Otterflo/Fernway`.
     pub fn tilde(&self, path: &Path) -> String {
         match path.strip_prefix(&self.home) {
             Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
@@ -154,8 +154,8 @@ mod tests {
 
     #[test]
     fn device_names_fit_the_api() {
-        assert_eq!(clean_device_name("Priya's MacBook Pro"), "Priya's MacBook Pro");
-        assert_eq!(clean_device_name(" Priya\u{202E}'s\nMac "), "Priya's Mac");
+        assert_eq!(clean_device_name("Alex's MacBook Pro"), "Alex's MacBook Pro");
+        assert_eq!(clean_device_name(" Alex\u{202E}'s\nMac "), "Alex's Mac");
         assert_eq!(clean_device_name(""), "this Mac");
         assert_eq!(clean_device_name(&"x".repeat(80)).chars().count(), 64);
     }

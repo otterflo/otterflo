@@ -9,11 +9,11 @@ import { companyFiles, previewModel } from "../preview";
 
 describe("work and personal addresses (W54, W63)", () => {
   it("tells a work address from a personal one", () => {
-    expect(addressKind("priya@fernway.example")).toBe("work");
-    expect(addressKind("priya.shah@gmail.com")).toBe("personal");
-    expect(addressKind("PRIYA@Outlook.com")).toBe("personal");
-    expect(addressKind("priya")).toBe("invalid");
-    expect(emailDomain(" priya@Fernway.Example ")).toBe("fernway.example");
+    expect(addressKind("alex@fernway.example")).toBe("work");
+    expect(addressKind("alex.morgan@gmail.com")).toBe("personal");
+    expect(addressKind("ALEX@Outlook.com")).toBe("personal");
+    expect(addressKind("alex")).toBe("invalid");
+    expect(emailDomain(" alex@Fernway.Example ")).toBe("fernway.example");
   });
 
   it("reads the website a personal address points to", () => {
@@ -33,8 +33,8 @@ describe("work and personal addresses (W54, W63)", () => {
   });
 
   it("only trusts a well-formed pending sign-up", () => {
-    expect(isPendingSignUp({ email: "priya@gmail.com", lookupId: null, plain: true, sentAt: 1 })).toBe(true);
-    expect(isPendingSignUp({ email: "priya@gmail.com", plain: true })).toBe(false);
+    expect(isPendingSignUp({ email: "alex@gmail.com", lookupId: null, plain: true, sentAt: 1 })).toBe(true);
+    expect(isPendingSignUp({ email: "alex@gmail.com", plain: true })).toBe(false);
     expect(isPendingSignUp(null)).toBe(false);
   });
 });
@@ -66,7 +66,7 @@ describe("the plain form (no website, no model)", () => {
   });
 
   it("previews the plain form's workspace without voice.md, which has no site to be written from", () => {
-    const model = previewModel(null, "Priya Shah", "company", { company: { name: "Fernway", accent: "#1F7A4D", logoUrl: null, plain: true } });
+    const model = previewModel(null, "Alex Morgan", "company", { company: { name: "Fernway", accent: "#1F7A4D", logoUrl: null, plain: true } });
     expect(model.company.state).toBe("brand_only");
     expect(model.company.files.map((file) => file.name)).toEqual(["company.md", "brand/"]);
     expect(model.teams).toBeNull();
@@ -89,13 +89,13 @@ describe("the plain form (no website, no model)", () => {
   it("drops a step's draft from the preview once the person leaves the step", () => {
     const state = fixtureState({ step: "people", steps: { company: "done", teams: "skipped", people: "pending", tools: "pending" } });
     const draft = { teams: [{ key: "ops", name: "Operations", color: "indigo" as const, icon: "briefcase" }] };
-    expect(previewModel(state, "Priya Shah", "people", draft).teams).toBeNull();
-    expect(previewModel(state, "Priya Shah", "teams", draft).teams).toHaveLength(1);
+    expect(previewModel(state, "Alex Morgan", "people", draft).teams).toBeNull();
+    expect(previewModel(state, "Alex Morgan", "teams", draft).teams).toHaveLength(1);
   });
 
   it("shows voice.md being written while the knowledge run works", () => {
     expect(companyFiles(fixtureState()).find((file) => file.name === "voice.md")?.state).toBe("writing");
-    expect(previewModel(fixtureState(), "Priya Shah", "company").company.note).toBe("Writing");
+    expect(previewModel(fixtureState(), "Alex Morgan", "company").company.note).toBe("Writing");
   });
 });
 

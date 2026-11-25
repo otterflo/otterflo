@@ -33,7 +33,7 @@ export const LOGO_UPLOAD_BYTES = 1024 * 1024;
 // --- lookups -------------------------------------------------------------------------------
 
 export class StartLookupDto {
-  @ApiPropertyOptional({ example: 'priya@fernway.com', description: 'Required when signed out. Signed in, the session’s address is used.' })
+  @ApiPropertyOptional({ example: 'alex@fernway.com', description: 'Required when signed out. Signed in, the session’s address is used.' })
   @IsOptional()
   @Trim()
   @IsString()

@@ -80,7 +80,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
   let t: TestApp;
   let ws: string;
   /** Owner: manages the source. She made the teams, so she is in them: Support, the first audience. */
-  let priya: Person;
+  let alex: Person;
   /** Customer data and Customer success: the Support audience. */
   let sam: Person;
   /** Customer data and Finance: the Finance audience. */
@@ -98,18 +98,18 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     return { ...person, key };
   };
   const team = async (name: string, color: string, members: Person[]) => {
-    const created = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
-    for (const member of members) await priya.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
+    for (const member of members) await alex.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
     return created;
   };
   const query = (person: Person, sql: string, maxRows?: number) => person.agent.post(`/v1/sources/${sourceId}/query`).send({ sql, ...(maxRows ? { maxRows } : {}) });
 
   beforeAll(async () => {
     t = await startTestApp();
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Larkspur')).id;
-    priya = { ...owner, key: '' };
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
+    alex = { ...owner, key: '' };
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
     fern = await join(await t.signUp('Fern Alder'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'member');
     max = await join(await t.signUp('Max Brandt'), 'member');
@@ -117,7 +117,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     const success = await team('Customer success', 'orange', [sam]);
     const finance = await team('Finance', 'red', [fern]);
 
-    const created = await priya.agent
+    const created = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
       .send({ name: demo.name, kind: 'postgres', teamId: data.id, connection: demo.connection, schemas: demo.schemas })
       .expect(201);
@@ -126,7 +126,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     expect(created.body.connection).toEqual({ ...demo.connection, password: undefined, hasPassword: true });
     expect(JSON.stringify(created.body)).not.toContain(demo.connection.password);
     const audiences = (
-      await priya.agent
+      await alex.agent
         .put(`/v1/sources/${sourceId}/audiences`)
         .send({
           audiences: [
@@ -136,13 +136,13 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
         })
         .expect(200)
     ).body as Json[];
-    await priya.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
+    await alex.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
     // The first test reads the tables; the rules can name their columns after it.
-    const first = (await priya.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
+    const first = (await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
     expect(first.check.tables).toBe(6);
     expect(first.check.status).toBe('warning');
     const idsByName = Object.fromEntries(audiences.map((audience) => [audience.name, audience.id]));
-    await priya.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(idsByName) }).expect(200);
+    await alex.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(idsByName) }).expect(200);
   });
 
   afterAll(async () => {
@@ -155,7 +155,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
   });
 
   it("passes its connection test as a read-only role with each audience's views", async () => {
-    const tested = (await priya.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
+    const tested = (await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
     expect(tested.check).toEqual({
       status: 'ready',
       message: 'Connected as otterflo_reader, read-only.',
@@ -165,23 +165,23 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
       tables: 6,
     });
     // The setup script for these rules is the one demo-db was made with.
-    const script = (await priya.agent.get(`/v1/sources/${sourceId}/setup-script`).expect(200)).text;
+    const script = (await alex.agent.get(`/v1/sources/${sourceId}/setup-script`).expect(200)).text;
     const committed = readFileSync(new URL('../../../.docker/demo-db/20-otterflo-setup.sql', import.meta.url), 'utf8');
     expect(script.split('\n').slice(2)).toEqual(committed.split('\n').slice(2));
     // A login that can write is allowed, with a warning: every query still runs read-only.
-    const writer = await priya.agent
+    const writer = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
       .send({ name: 'Writer', kind: 'postgres', teamId: tested.source.teamId, connection: { ...demo.connection, user: 'demo_writer', password: 'local-only-demo-writer' } })
       .expect(201);
-    const writes = (await priya.agent.post(`/v1/sources/${writer.body.id}/test`).expect(200)).body as Json;
+    const writes = (await alex.agent.post(`/v1/sources/${writer.body.id}/test`).expect(200)).body as Json;
     expect(writes.check).toMatchObject({ status: 'warning', message: 'This login can write. Every query still runs read-only.', problems: [] });
-    await priya.agent
+    await alex.agent
       .patch(`/v1/sources/${writer.body.id}/rules`)
       .send({ columns: [{ schema: 'public', table: 'accounts', column: 'id', default: 'visible' }] })
       .expect(200);
-    const read = (await priya.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'SELECT id FROM accounts ORDER BY id LIMIT 1' }).expect(200)).body as Json;
+    const read = (await alex.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'SELECT id FROM accounts ORDER BY id LIMIT 1' }).expect(200)).body as Json;
     expect(read.rows).toEqual([[1]]);
-    const write = (await priya.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'DELETE FROM accounts' }).expect(400)).body.error as Json;
+    const write = (await alex.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'DELETE FROM accounts' }).expect(400)).body.error as Json;
     expect(write.details).toEqual({ reason: 'check' });
   });
 

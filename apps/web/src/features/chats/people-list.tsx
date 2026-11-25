@@ -23,7 +23,7 @@ import { firstName } from "./format";
 
 export const ACCESS_LABEL: Record<ChatAccess, string> = { reply: "Can reply", view: "Can view" };
 
-/** "Added by you · Nov 21", "Added by Priya · Nov 21", "Added Nov 21" once that person is gone. */
+/** "Added by you · Nov 21", "Added by Alex · Nov 21", "Added Nov 21" once that person is gone. */
 export function addedLine(member: Pick<ChatMember, "addedBy" | "addedAt">, viewerId: string): string {
   const date = new Date(member.addedAt);
   const day = Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });

@@ -16,7 +16,7 @@ function setup(...responses: Response[]) {
 }
 
 const me = {
-  user: { id: "u_priya", name: "Priya Shah", email: "priya@example.com", image: null },
+  user: { id: "u_alex", name: "Alex Morgan", email: "alex@example.com", image: null },
   workspaces: [{ id: "ws1", name: "Acme", slug: "acme", role: "owner" }],
   activeWorkspaceId: "ws1",
 };

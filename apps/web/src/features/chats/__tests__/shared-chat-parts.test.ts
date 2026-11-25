@@ -14,7 +14,7 @@ import { isSharedChat, saveChatTitle } from "../use-chat-sharing";
  * (contracts/chat-sharing.md), who may stop a run, when a chat reads as shared, and renaming.
  */
 
-const priya = { userId: "u-priya", name: "Priya Shah" };
+const alex = { userId: "u-alex", name: "Alex Morgan" };
 const sam = { userId: "u-sam", name: "Sam Lee" };
 
 function events(...items: Array<[string, Record<string, unknown>]>): RunEvent[] {
@@ -58,7 +58,7 @@ describe("hidden parts with data sources (W28)", () => {
       ["message.completed", { messageId: "m-2", hidden: true, sources: [], dataSources: ["Larkspur"] }],
       [
         "approval.requested",
-        { approval: { id: "a-1", runId: "run-1", requestedFor: priya, status: "pending", hidden: true, sources: [], dataSources: ["Larkspur"] } },
+        { approval: { id: "a-1", runId: "run-1", requestedFor: alex, status: "pending", hidden: true, sources: [], dataSources: ["Larkspur"] } },
       ],
       ["run.finished", { status: "finished", summary: null, usage: null, changedFiles: [], conflicts: [], hidden: true, sources: [], dataSources: ["Larkspur"] }],
     );
@@ -85,9 +85,9 @@ describe("hidden parts with data sources (W28)", () => {
   });
 
   it("reads a hidden card's data sources from the approvals list too", () => {
-    const card = parseApproval({ id: "a-2", runId: "run-1", requestedFor: priya, status: "allowed", hidden: true, sources: [], dataSources: ["Larkspur"] });
+    const card = parseApproval({ id: "a-2", runId: "run-1", requestedFor: alex, status: "allowed", hidden: true, sources: [], dataSources: ["Larkspur"] });
     expect(card).toMatchObject({ hidden: true, dataSources: ["Larkspur"], title: "" });
-    expect(parseApproval({ id: "a-3", runId: "run-1", requestedFor: priya, status: "pending", hidden: true, sources: ["Finance"] })).not.toHaveProperty(
+    expect(parseApproval({ id: "a-3", runId: "run-1", requestedFor: alex, status: "pending", hidden: true, sources: ["Finance"] })).not.toHaveProperty(
       "dataSources",
     );
   });
@@ -126,23 +126,23 @@ describe("hidden parts with data sources (W28)", () => {
 });
 
 describe("who may stop someone else's run (W31)", () => {
-  const run = { run: { startedBy: priya } } as Pick<RunState, "run"> as RunState;
+  const run = { run: { startedBy: alex } } as Pick<RunState, "run"> as RunState;
 
   it("lets the person it acts for, the creator, owners and admins stop it; not other members", () => {
     expect(canStopRun(run, { viewerId: sam.userId, chatAccess: "reply", role: "member" })).toBe(false);
     expect(canStopRun(run, { viewerId: sam.userId, chatAccess: "view", role: "member" })).toBe(false);
-    expect(canStopRun(run, { viewerId: priya.userId, chatAccess: "reply", role: "member" })).toBe(true);
+    expect(canStopRun(run, { viewerId: alex.userId, chatAccess: "reply", role: "member" })).toBe(true);
     expect(canStopRun(run, { viewerId: sam.userId, chatAccess: "owner", role: "member" })).toBe(true);
     expect(canStopRun(run, { viewerId: sam.userId, chatAccess: "reply", role: "admin" })).toBe(true);
   });
 
   it("names who can stop it in the popover: one row when the run's person made the chat", () => {
-    expect(stopBlock(priya, priya)).toEqual({ owner: "Priya", people: [{ name: "Priya", does: "runs it, made this chat" }] });
-    expect(stopBlock(sam, priya)).toEqual({
+    expect(stopBlock(alex, alex)).toEqual({ owner: "Alex", people: [{ name: "Alex", does: "runs it, made this chat" }] });
+    expect(stopBlock(sam, alex)).toEqual({
       owner: "Sam",
       people: [
         { name: "Sam", does: "runs it" },
-        { name: "Priya", does: "made this chat" },
+        { name: "Alex", does: "made this chat" },
       ],
     });
     // Before the run or the members load: no names, still a sentence.
@@ -155,7 +155,7 @@ describe("a chat as shared", () => {
     id: "chat-1",
     workspaceId: "ws",
     title: "Accounts likely to churn",
-    createdBy: priya.userId,
+    createdBy: alex.userId,
     createdAt: "2026-11-20T16:04:00.000Z",
     updatedAt: "2026-11-23T09:00:00.000Z",
     ...change,
@@ -187,7 +187,7 @@ describe("renaming a chat (W33, W36)", () => {
       id: "chat-1",
       workspaceId: "ws",
       title: "Accounts likely to churn",
-      createdBy: priya.userId,
+      createdBy: alex.userId,
       access: "owner",
       createdAt: "2026-11-20T16:04:00.000Z",
       updatedAt: "2026-11-23T09:00:00.000Z",

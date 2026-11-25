@@ -8,7 +8,7 @@ import { liveLayers } from "./results";
 /*
  * The canvas's live data marks (W108), drawn over one artboard in its px and kept the same size
  * on screen at every zoom: a badge at the top-right corner of each bound layer, and "Viewing as
- * Sam Okafor · Support" above an artboard with live layers while someone previews as another
+ * Sam Taylor · Support" above an artboard with live layers while someone previews as another
  * person (the bar says so too, so it's left out where it would crowd the artboard's title).
  */
 export function LiveOverlay({ api, artboard }: { api: DesignApi; artboard: string }) {

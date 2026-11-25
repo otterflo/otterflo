@@ -16,7 +16,7 @@ describe('storage access tokens and API keys (e2e)', () => {
   });
 
   it('mints tokens per the contract: every root for owners, General and their teams for members', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent);
     const marketing = (await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     const sales = (await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
@@ -34,7 +34,7 @@ describe('storage access tokens and API keys (e2e)', () => {
       aud: 'otterflo-storage',
       sub: owner.userId,
       ws: workspaceId,
-      name: 'Priya Shah',
+      name: 'Alex Morgan',
       roots: { '*': ['list', 'read', 'write'] },
       iat: expect.any(Number),
       exp: expect.any(Number),
@@ -54,7 +54,7 @@ describe('storage access tokens and API keys (e2e)', () => {
     expect(sales.rootId).toBeDefined();
 
     // Strangers get nothing.
-    const stranger = await t.signUp('Alex Kim');
+    const stranger = await t.signUp('Jordan Kim');
     await stranger.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(404);
   });
 
@@ -75,7 +75,7 @@ describe('storage access tokens and API keys (e2e)', () => {
   });
 
   it('creates, lists and deletes API keys; a key works only in its workspace', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Keyed');
     const { id: otherWorkspaceId } = await t.createWorkspace(owner.agent, 'Elsewhere');
 
@@ -92,7 +92,7 @@ describe('storage access tokens and API keys (e2e)', () => {
         createdAt: expect.any(String),
         lastUsedAt: null,
         lastUsedBy: null,
-        createdBy: { userId: owner.userId, name: 'Priya Shah' },
+        createdBy: { userId: owner.userId, name: 'Alex Morgan' },
       },
     ]);
     expect(JSON.stringify(listed.body)).not.toContain(key);
@@ -119,7 +119,7 @@ describe('storage access tokens and API keys (e2e)', () => {
   });
 
   it("stops a key working once its owner leaves the workspace", async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Leaving');
     const member = await t.signUp('Sam Lee');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);

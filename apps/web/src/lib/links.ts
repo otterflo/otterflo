@@ -158,7 +158,7 @@ export const at = {
   connections: () => page("/connections"),
   connection: (source: NamedRef) => page("/connections/$source", { source: namedParam(source) }),
   settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),
-  /** A remote runner's page in Settings › Runners (W101): `/settings/runners/priyas-mac-4f0e…`. */
+  /** A remote runner's page in Settings › Runners (W101): `/settings/runners/alexs-mac-4f0e…`. */
   runner: (runner: NamedRef) => page("/settings/runners/$runner", { runner: namedParam(runner) }),
   /** Settings › This Mac (D16), in the Otterflo app only. */
   thisMac: () => page("/settings/this-mac"),

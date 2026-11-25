@@ -66,7 +66,7 @@ describe('slices', () => {
 
   it('refuses less than the call needs, naming the budget with the least left', () => {
     const team = budget({ spentCents: 9_990 });
-    const person = budget({ budgetId: 'b-3', scope: 'person', subjectId: 'u-1', name: 'Priya Shah', spentCents: 9_995 });
+    const person = budget({ budgetId: 'b-3', scope: 'person', subjectId: 'u-1', name: 'Alex Morgan', spentCents: 9_995 });
     const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Northwind', limitCents: 1_000_000 });
     expect(planGrant({ budgets: [team, person, workspace], runRemainingCents: 500, minCents: 20, wantCents: 100 })).toEqual({ refused: person });
     expect(planGrant({ budgets: [workspace], runRemainingCents: 10, minCents: 20, wantCents: 100 })).toEqual({ refused: 'run' });
@@ -74,7 +74,7 @@ describe('slices', () => {
 
   it('names the narrowest budget when several have as little left', () => {
     const team = budget({ spentCents: 10_000 });
-    const person = budget({ budgetId: 'b-3', scope: 'person', subjectId: 'u-1', name: 'Priya Shah', spentCents: 10_000 });
+    const person = budget({ budgetId: 'b-3', scope: 'person', subjectId: 'u-1', name: 'Alex Morgan', spentCents: 10_000 });
     const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Northwind', spentCents: 10_000 });
     expect(bindingBudget([workspace, team, person])).toBe(person);
     expect(bindingBudget([workspace, team])).toBe(team);

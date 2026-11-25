@@ -14,7 +14,7 @@ pub struct Installed {
     pub installed: bool,
     /// `2.1.323`, from `claude --version`.
     pub version: Option<String>,
-    /// Where it is: `/Users/priya/.local/bin/claude`.
+    /// Where it is: `/Users/alex/.local/bin/claude`.
     pub path: Option<String>,
 }
 
@@ -137,18 +137,18 @@ mod tests {
 
     #[test]
     fn path_folders_come_before_the_usual_places() {
-        let usual = usual_places(Path::new("/Users/priya"));
+        let usual = usual_places(Path::new("/Users/alex"));
         let exists = |found: &[&str]| {
             let found: Vec<PathBuf> = found.iter().map(PathBuf::from).collect();
             move |path: &Path| found.iter().any(|f| f == path)
         };
         assert_eq!(
-            find_in(Some("/usr/bin:/opt/homebrew/bin"), &usual, exists(&["/opt/homebrew/bin/claude", "/Users/priya/.local/bin/claude"])),
+            find_in(Some("/usr/bin:/opt/homebrew/bin"), &usual, exists(&["/opt/homebrew/bin/claude", "/Users/alex/.local/bin/claude"])),
             Some(PathBuf::from("/opt/homebrew/bin/claude"))
         );
         assert_eq!(
-            find_in(Some("/usr/bin"), &usual, exists(&["/Users/priya/.local/bin/claude"])),
-            Some(PathBuf::from("/Users/priya/.local/bin/claude"))
+            find_in(Some("/usr/bin"), &usual, exists(&["/Users/alex/.local/bin/claude"])),
+            Some(PathBuf::from("/Users/alex/.local/bin/claude"))
         );
         // Relative PATH entries are skipped: they depend on where the app was started.
         assert_eq!(find_in(Some("bin:"), &usual, exists(&["bin/claude"])), None);

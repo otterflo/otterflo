@@ -47,7 +47,7 @@ export function ChatLine({ mark, children, className }: { mark: ReactNode; child
   );
 }
 
-/** "Priya Shah 9:12", with anything else (a chip) between. */
+/** "Alex Morgan 9:12", with anything else (a chip) between. */
 export function LineHeader({ name, at, children }: { name: string; at?: string | null; children?: ReactNode }) {
   return (
     <div className="flex h-5 min-w-0 items-center gap-2">
@@ -58,7 +58,7 @@ export function LineHeader({ name, at, children }: { name: string; at?: string |
   );
 }
 
-/** "[PS] for Priya" or "[SL] for you": whose access a run works with (W28). */
+/** "[AM] for Alex" or "[SL] for you": whose access a run works with (W28). */
 export function ForChip({ name, isViewer }: { name: string; isViewer: boolean }) {
   return (
     <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm border border-border pr-1.5 pl-0.75">

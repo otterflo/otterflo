@@ -5,7 +5,7 @@ import { fileKind, isSheetKind, isTextKind } from "../file-kinds";
 import { groupVersions, versionTime } from "../history";
 
 const sam = { userId: "u_sam", name: "Sam Lee", agent: null };
-const claude = { userId: "u_priya", name: "Priya Shah", agent: { id: "claude-code", name: "Claude Code" } };
+const claude = { userId: "u_alex", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } };
 
 function version(n: number, createdAt: string, createdBy: Version["createdBy"], restoredFrom: number | null = null): Version {
   return { nodeId: "sheet", version: n, size: 1, contentHash: "a".repeat(64), createdAt, createdBy, restoredFrom };
@@ -30,7 +30,7 @@ describe("version history groups", () => {
     );
     expect(sections.map((section) => section.label)).toEqual(["Today", "This week", "Earlier"]);
     expect(sections[0]!.groups.map((group) => [group.author, group.summary, group.versions.length])).toEqual([
-      ["Claude Code for Priya", null, 1],
+      ["Claude Code for Alex", null, 1],
       ["Sam Lee", "3 edits", 3],
     ]);
     expect(sections[0]!.groups[0]!.agent).toBe(true);
@@ -38,24 +38,24 @@ describe("version history groups", () => {
   });
 
   it("labels the desktop app's versions with the device, one row per device", () => {
-    const onMac = { ...claude, device: "Priya's Mac" };
-    const priyaOnMac = { userId: "u_priya", name: "Priya Shah", agent: null, device: "Priya's Mac" };
-    const priya = { userId: "u_priya", name: "Priya Shah", agent: null, device: null };
+    const onMac = { ...claude, device: "Alex's Mac" };
+    const alexOnMac = { userId: "u_alex", name: "Alex Morgan", agent: null, device: "Alex's Mac" };
+    const alex = { userId: "u_alex", name: "Alex Morgan", agent: null, device: null };
     const sections = groupVersions(
       [
         version(5, at(21, 14, 50), onMac),
         version(4, at(21, 14, 45), onMac),
         version(3, at(21, 14, 40), claude),
-        version(2, at(21, 14, 30), priyaOnMac),
-        version(1, at(21, 14, 20), priya),
+        version(2, at(21, 14, 30), alexOnMac),
+        version(1, at(21, 14, 20), alex),
       ],
       now,
     );
     expect(sections[0]!.groups.map((group) => [group.author, group.versions.length, group.agent])).toEqual([
-      ["Claude Code on Priya's Mac", 2, true],
-      ["Claude Code for Priya", 1, true],
-      ["Priya Shah on Priya's Mac", 1, false],
-      ["Priya Shah", 1, false],
+      ["Claude Code on Alex's Mac", 2, true],
+      ["Claude Code for Alex", 1, true],
+      ["Alex Morgan on Alex's Mac", 1, false],
+      ["Alex Morgan", 1, false],
     ]);
   });
 

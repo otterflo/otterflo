@@ -10,27 +10,27 @@ type Json = Record<string, any>;
 
 describe('starting a task the moment it is created (e2e)', () => {
   let t: TestApp;
-  let priya: Awaited<ReturnType<TestApp['signUp']>>;
+  let alex: Awaited<ReturnType<TestApp['signUp']>>;
   let ws: string;
   let general: { id: string };
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Create then start')).id;
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Create then start')).id;
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
   });
   afterAll(async () => {
     await t?.close();
   });
 
   const create = async (title: string) =>
-    (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body as Json;
+    (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body as Json;
   const createAndStart = async (title: string) => {
     const task = await create(title);
-    const started = await priya.agent.post(`/v1/tasks/${task.id}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' });
+    const started = await alex.agent.post(`/v1/tasks/${task.id}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' });
     expect(started.status, `${task.id}: ${JSON.stringify(started.body)}`).toBe(201);
-    await priya.agent.post(`/v1/runs/${started.body.id}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${started.body.id}/stop`).expect(202);
   };
 
   it("keeps the API's row while the consumer indexes the same new file, even when it looked before the row was there", async () => {
@@ -58,7 +58,7 @@ describe('starting a task the moment it is created (e2e)', () => {
     }
     expect(seen).toEqual([true]);
     expect(await hasRow()).toBe(true);
-    await priya.agent.post(`/v1/tasks/${task.id}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201);
+    await alex.agent.post(`/v1/tasks/${task.id}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201);
   });
 
   it('starts a task right after creating it, every time', async () => {

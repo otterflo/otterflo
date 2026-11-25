@@ -56,7 +56,7 @@ Any member of the workspace, with a session or an API key. `404` for anyone else
 
 - **Words** are runs of letters, digits and combining marks. Each word matches the words that start with it, so results come as you type: `lau` finds "launch".
 - Every word must match, in the same part of the same thing (a file's name, folder and text count together; see "Index").
-- Punctuation inside a word ties its pieces in order: `plan.md`, `MKT-12`, `priya@example.com`. So do `"quoted phrases"`: the words next to each other, in that order. A quote left open runs to the end.
+- Punctuation inside a word ties its pieces in order: `plan.md`, `MKT-12`, `alex@example.com`. So do `"quoted phrases"`: the words next to each other, in that order. A quote left open runs to the end.
 - Case doesn't matter. There is no stemming and there are no stop words (the `simple` configuration), so it works the same in every language that puts spaces between words. Text without spaces (Chinese, Japanese) matches from the start of each run.
 - At most 12 words; a word is cut to 64 characters. Everything else (operators, `-`, `*`, `|`) is punctuation.
 

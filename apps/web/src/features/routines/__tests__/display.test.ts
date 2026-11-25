@@ -28,7 +28,7 @@ const base = {
   workspaceId: "ws",
   description: "",
   folder: { teamId: "dev", projectId: null, name: "Development", path: "/Development" },
-  owner: { userId: "u1", name: "Priya Shah" },
+  owner: { userId: "u1", name: "Alex Morgan" },
   agent: { id: "otterflo", name: "Otterflo agent", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
   mode: "ask_before_changes",
   budget: { maxCostCents: null, maxMinutes: null },
@@ -149,7 +149,7 @@ describe("firings", () => {
       ),
     ).toBe("DEV-219 Faster CSV export moved to Done");
     expect(firingLine(firing({ trigger: { id: "e", kind: "event" }, summary: "3 changes in /Development", total: 3, changes: [] }), owner)).toBe("3 changes in /Development");
-    expect(firingLine(firing({ trigger: { id: null, kind: "manual" }, by: { userId: "u1", name: "Priya Shah" } }), owner)).toBe("Run now by Priya Shah");
+    expect(firingLine(firing({ trigger: { id: null, kind: "manual" }, by: { userId: "u1", name: "Alex Morgan" } }), owner)).toBe("Run now by Alex Morgan");
     expect(firingLine(firing({ trigger: { id: "w", kind: "webhook" }, summary: "Webhook, 1.2 KB" }), owner)).toBe("Webhook, 1.2 KB");
     expect(folderRelative("/development/x.md", "/Development")).toBe("x.md");
   });
@@ -200,7 +200,7 @@ describe("paused routines", () => {
       title: "Paused because its owner left",
       chip: "Theo Grant left Fernway",
     });
-    expect(pausedText(routine({ name: "a", pausedReason: "manual", pausedBy: { userId: "u1", name: "Priya Shah" } }), viewer, "Fernway").title).toBe("Paused by you");
+    expect(pausedText(routine({ name: "a", pausedReason: "manual", pausedBy: { userId: "u1", name: "Alex Morgan" } }), viewer, "Fernway").title).toBe("Paused by you");
     expect(pausedText(routine({ name: "a", pausedReason: "lost_access" }), viewer, "Fernway").title).toBe("Paused: you can no longer open /Development");
   });
 

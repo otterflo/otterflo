@@ -64,7 +64,7 @@ describe('search (e2e)', () => {
   let ws: string;
   let storageUrl: string;
   /** Owner: every folder. */
-  let priya: Person;
+  let alex: Person;
   /** Member of General and Marketing. */
   let sam: Person;
   /** Member of General and Finance. */
@@ -88,7 +88,7 @@ describe('search (e2e)', () => {
   const upload = async (parentId: string, name: string, content: string | Buffer, type = 'text/markdown') => {
     const res = await fetch(`${storageUrl}/v1/files?parentId=${parentId}&name=${encodeURIComponent(name)}`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${await tokenOf(priya)}`, 'content-type': type },
+      headers: { authorization: `Bearer ${await tokenOf(alex)}`, 'content-type': type },
       body: content,
     });
     expect(res.status).toBe(201);
@@ -97,7 +97,7 @@ describe('search (e2e)', () => {
   const storageCall = async (method: string, path: string, body?: Json) => {
     const res = await fetch(`${storageUrl}${path}`, {
       method,
-      headers: { authorization: `Bearer ${await tokenOf(priya)}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${await tokenOf(alex)}`, 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
     });
     expect(res.status).toBeLessThan(300);
@@ -109,7 +109,7 @@ describe('search (e2e)', () => {
   const until = <T>(check: () => Promise<T | undefined>) => eventually(check, 15_000);
   const finds = (person: Person, q: string, what: string) => until(async () => (found(await search(person, q)).includes(what) ? true : undefined));
   const emit = (runId: string, type: string, data: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
-  const run = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const run = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
   const started = async (runId: string) => {
@@ -148,32 +148,32 @@ describe('search (e2e)', () => {
     t = await startTestApp();
     addGrep(t.storage);
     storageUrl = process.env.STORAGE_INTERNAL_URL!;
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
     lena = await join(await t.signUp('Lena Fischer'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'admin');
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
-    finance = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+    finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
 
     await upload(general.rootId, 'plan.md', '# Spring plan\nThe launch goes out in May.');
     await upload(finance.rootId, 'q4.md', 'Revenue forecast for Q4.\nThe budget is 12k.');
     await upload(marketing.rootId, 'brief.md', 'Campaign brief: keep the budget small.');
     await upload(general.rootId, 'budget-logo.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]), 'image/png');
 
-    financeTask = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: finance.id, title: 'Close the books', description: 'Reconcile every account.' }).expect(201)).body.id;
-    marketingTask = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Budget review', description: 'Check the forecast.' }).expect(201)).body.id;
-    await priya.agent.post(`/v1/tasks/${financeTask}/comments?workspaceId=${ws}`).send({ content: 'The budget was approved by the board.' }).expect(201);
+    financeTask = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: finance.id, title: 'Close the books', description: 'Reconcile every account.' }).expect(201)).body.id;
+    marketingTask = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Budget review', description: 'Check the forecast.' }).expect(201)).body.id;
+    await alex.agent.post(`/v1/tasks/${financeTask}/comments?workspaceId=${ws}`).send({ content: 'The budget was approved by the board.' }).expect(201);
 
     // A chat shared with Sam, whose agent read a Finance file before it answered: that answer is
     // hidden from Sam, who can't open Finance.
-    reviewChat = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Q4 review' }).expect(201)).body.id;
-    await priya.agent.put(`/v1/chats/${reviewChat}/members`).send({ people: [{ userId: sam.userId, access: 'view' }] }).expect(200);
-    const runId = (await priya.agent.post(`/v1/chats/${reviewChat}/messages`).send({ content: 'What does the budget look like?', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    reviewChat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Q4 review' }).expect(201)).body.id;
+    await alex.agent.put(`/v1/chats/${reviewChat}/members`).send({ people: [{ userId: sam.userId, access: 'view' }] }).expect(200);
+    const runId = (await alex.agent.post(`/v1/chats/${reviewChat}/messages`).send({ content: 'What does the budget look like?', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
     await started(runId);
     await emit(runId, 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', input: { path: '/Finance/q4.md' } });
     await emit(runId, 'step.finished', { stepId: 's1', status: 'done' });
@@ -181,9 +181,9 @@ describe('search (e2e)', () => {
     await finish(runId);
 
     // Everything above is in the index.
-    await finds(priya, 'zephyr', 'chat:Q4 review');
-    await finds(priya, 'approved', `task:/Finance/tasks/${financeTask} Close the books.md`);
-    await finds(priya, 'campaign', 'file:/Marketing/brief.md');
+    await finds(alex, 'zephyr', 'chat:Q4 review');
+    await finds(alex, 'approved', `task:/Finance/tasks/${financeTask} Close the books.md`);
+    await finds(alex, 'campaign', 'file:/Marketing/brief.md');
   });
   afterAll(async () => {
     for (const client of clients) await client.close().catch(() => undefined);
@@ -191,7 +191,7 @@ describe('search (e2e)', () => {
   });
 
   it('finds files, tasks and chats, each person only in what they may open', async () => {
-    expect(found(await search(priya, 'budget'))).toEqual([
+    expect(found(await search(alex, 'budget'))).toEqual([
       'chat:Q4 review',
       'file:/Finance/q4.md',
       'file:/General/budget-logo.png',
@@ -214,10 +214,10 @@ describe('search (e2e)', () => {
 
     // Words match as you type them, in any case, with punctuation tying pieces.
     expect(found(await search(lena, 'BUD'))).toEqual(found(forLena));
-    expect(found(await search(priya, 'q4.md'))).toEqual(['file:/Finance/q4.md']);
-    expect(found(await search(priya, `${financeTask.toLowerCase()}`))).toEqual([`task:/Finance/tasks/${financeTask} Close the books.md`]);
+    expect(found(await search(alex, 'q4.md'))).toEqual(['file:/Finance/q4.md']);
+    expect(found(await search(alex, `${financeTask.toLowerCase()}`))).toEqual([`task:/Finance/tasks/${financeTask} Close the books.md`]);
     // Every word must match.
-    expect(found(await search(priya, 'budget campaign'))).toEqual(['file:/Marketing/brief.md']);
+    expect(found(await search(alex, 'budget campaign'))).toEqual(['file:/Marketing/brief.md']);
 
     // What a result says, and where its hit is.
     const brief = (await search(sam, 'small budget')).results[0] as Json;
@@ -229,10 +229,10 @@ describe('search (e2e)', () => {
     const task = (await search(sam, 'review')).results.find((r: Json) => r.kind === 'task') as Json;
     expect(task).toMatchObject({ taskId: marketingTask, title: 'Budget review', matchedIn: 'title' });
     // The binary file is found by its name only.
-    expect((await search(priya, 'budget logo')).results[0]).toMatchObject({ title: 'budget-logo.png', matchedIn: 'name' });
+    expect((await search(alex, 'budget logo')).results[0]).toMatchObject({ title: 'budget-logo.png', matchedIn: 'name' });
 
     // Kinds and teams.
-    expect(found(await search(priya, 'budget', '&kind=task,chat'))).toEqual([
+    expect(found(await search(alex, 'budget', '&kind=task,chat'))).toEqual([
       'chat:Q4 review',
       `task:/Finance/tasks/${financeTask} Close the books.md`,
       `task:/Marketing/tasks/${marketingTask} Budget review.md`,
@@ -245,11 +245,11 @@ describe('search (e2e)', () => {
     await search(sam, 'budget', '&cursor=bogus', 400);
 
     // Pages: the same results, each once, in order.
-    const all = (await search(priya, 'budget')).results as Json[];
+    const all = (await search(alex, 'budget')).results as Json[];
     const paged: Json[] = [];
     let cursor: string | null = null;
     do {
-      const page: Json = await search(priya, 'budget', `&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const page: Json = await search(alex, 'budget', `&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
       expect(page.results.length).toBeLessThanOrEqual(2);
       paged.push(...page.results);
       cursor = page.nextCursor;
@@ -262,11 +262,11 @@ describe('search (e2e)', () => {
   });
 
   it("never matches a shared chat's hidden parts: no hit, no snippet, no count", async () => {
-    // Priya, who opens Finance, finds the agent's answer.
-    const forPriya = (await search(priya, 'acquisition')).results as Json[];
-    expect(forPriya).toHaveLength(1);
-    expect(forPriya[0]).toMatchObject({ kind: 'chat', chatId: reviewChat, title: 'Q4 review', matchedIn: 'message', messageId: expect.any(String) });
-    expect(JSON.stringify(forPriya[0].snippet)).toContain('Zephyr');
+    // Alex, who opens Finance, finds the agent's answer.
+    const forAlex = (await search(alex, 'acquisition')).results as Json[];
+    expect(forAlex).toHaveLength(1);
+    expect(forAlex[0]).toMatchObject({ kind: 'chat', chatId: reviewChat, title: 'Q4 review', matchedIn: 'message', messageId: expect.any(String) });
+    expect(JSON.stringify(forAlex[0].snippet)).toContain('Zephyr');
 
     // Sam reads the chat but not that answer: it is not a result, and nothing says it was left out.
     const forSam = await search(sam, 'acquisition zephyr');
@@ -285,44 +285,44 @@ describe('search (e2e)', () => {
     expect(Object.keys(forSam).sort()).toEqual(['nextCursor', 'results']);
 
     // Once Lena, who opens Finance, is in the chat, the answer is hers to find; out again, it isn't.
-    await priya.agent.put(`/v1/chats/${reviewChat}/members`).send({ people: [{ userId: lena.userId, access: 'view' }] }).expect(200);
+    await alex.agent.put(`/v1/chats/${reviewChat}/members`).send({ people: [{ userId: lena.userId, access: 'view' }] }).expect(200);
     expect(found(await search(lena, 'acquisition'))).toEqual(['chat:Q4 review']);
-    await priya.agent.delete(`/v1/chats/${reviewChat}/members/${lena.userId}`).expect(204);
+    await alex.agent.delete(`/v1/chats/${reviewChat}/members/${lena.userId}`).expect(204);
     expect(found(await search(lena, 'acquisition'))).toEqual([]);
     // Taking Sam out of Marketing applies at once too.
-    await priya.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${sam.userId}`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${sam.userId}`).expect(204);
     expect(found(await search(sam, 'campaign'))).toEqual([]);
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
   });
 
   it('follows storage: renames, folder renames, moves out of a folder and deletes', async () => {
     const drafts = await storageCall('POST', '/v1/nodes', { parentId: general.rootId, name: 'Drafts', kind: 'folder' });
     const note = await upload(drafts!.id, 'note.md', 'A quokka sighting.');
-    await finds(priya, 'quokka', 'file:/General/Drafts/note.md');
+    await finds(alex, 'quokka', 'file:/General/Drafts/note.md');
 
     await storageCall('PATCH', `/v1/nodes/${note.id}`, { name: 'wildlife.md' });
-    await finds(priya, 'wildlife', 'file:/General/Drafts/wildlife.md');
-    expect(found(await search(priya, 'quokka'))).toEqual(['file:/General/Drafts/wildlife.md']);
+    await finds(alex, 'wildlife', 'file:/General/Drafts/wildlife.md');
+    expect(found(await search(alex, 'quokka'))).toEqual(['file:/General/Drafts/wildlife.md']);
 
     await storageCall('PATCH', `/v1/nodes/${drafts!.id}`, { name: 'Field notes' });
-    await finds(priya, 'quokka', 'file:/General/Field notes/wildlife.md');
+    await finds(alex, 'quokka', 'file:/General/Field notes/wildlife.md');
 
     // A changed file is read again.
     await fetch(`${storageUrl}/v1/nodes/${note.id}/content?baseVersion=1`, {
       method: 'PUT',
-      headers: { authorization: `Bearer ${await tokenOf(priya)}`, 'content-type': 'text/markdown' },
+      headers: { authorization: `Bearer ${await tokenOf(alex)}`, 'content-type': 'text/markdown' },
       body: 'Now a wombat.',
     });
-    await finds(priya, 'wombat', 'file:/General/Field notes/wildlife.md');
-    expect(found(await search(priya, 'quokka'))).toEqual([]);
+    await finds(alex, 'wombat', 'file:/General/Field notes/wildlife.md');
+    expect(found(await search(alex, 'quokka'))).toEqual([]);
 
     await storageCall('DELETE', `/v1/nodes/${drafts!.id}`);
-    await until(async () => (found(await search(priya, 'wombat')).length === 0 ? true : undefined));
+    await until(async () => (found(await search(alex, 'wombat')).length === 0 ? true : undefined));
   });
 
   it('gives agents search and grep_files, as the run reaches', async () => {
     // A Marketing task's run: its team's folder only, and no chats.
-    const taskRun = (await priya.agent.post(`/v1/tasks/${marketingTask}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    const taskRun = (await alex.agent.post(`/v1/tasks/${marketingTask}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
     const agent = await connect(await started(taskRun));
     const tools = (await agent.listTools()).tools.map((tool) => tool.name);
     expect(tools).toEqual(expect.arrayContaining(['search', 'grep_files']));
@@ -358,7 +358,7 @@ describe('search (e2e)', () => {
     await finish(chatRun);
 
     // A person's own MCP client finds what they find, chats included.
-    const client = await connect(priya.key);
+    const client = await connect(alex.key);
     const zephyr = json(await call(client, 'search', { query: 'zephyr' })).results as Json[];
     expect(zephyr).toEqual([expect.objectContaining({ kind: 'chat', title: 'Q4 review', chatId: reviewChat, matchedIn: 'message' })]);
     expect(zephyr[0]!.snippet).toContain('Zephyr');
@@ -370,7 +370,7 @@ describe('search (e2e)', () => {
   it('backfills a workspace, and does it again without changing anything', async () => {
     const backfill = t.app.get(SearchBackfillService);
     // The task run's end moves its task to In review: let that, and every change event, land first.
-    await until(async () => ((await priya.agent.get(`/v1/tasks/${marketingTask}?workspaceId=${ws}`).expect(200)).body.status === 'in_review' ? true : undefined));
+    await until(async () => ((await alex.agent.get(`/v1/tasks/${marketingTask}?workspaceId=${ws}`).expect(200)).body.status === 'in_review' ? true : undefined));
     await quiet();
     const rows = async () =>
       (await t.db.query(`SELECT kind, source_id, part, title, path, body FROM search_documents WHERE workspace_id = $1 ORDER BY kind, source_id, part`, [ws])).rows;
@@ -379,7 +379,7 @@ describe('search (e2e)', () => {
 
     // An index that lost everything is rebuilt as it was.
     await t.db.query(`DELETE FROM search_documents WHERE workspace_id = $1`, [ws]);
-    expect(found(await search(priya, 'budget'))).toEqual([]);
+    expect(found(await search(alex, 'budget'))).toEqual([]);
     const first = await backfill.backfill(ws);
     expect(first).toMatchObject({ failed: 0, chats: expect.any(Number), messages: expect.any(Number), comments: 1 });
     expect(await rows()).toEqual(before);
@@ -402,9 +402,9 @@ describe('search (e2e)', () => {
     };
     await ghost('/Finance/gone.md', '-1 hour');
     const meanwhile = await ghost('/Finance/meanwhile.md', '1 hour');
-    expect(found(await search(priya, 'ghost'))).toEqual(['file:/Finance/gone.md', 'file:/Finance/meanwhile.md']);
+    expect(found(await search(alex, 'ghost'))).toEqual(['file:/Finance/gone.md', 'file:/Finance/meanwhile.md']);
     expect((await backfill.backfill(ws))!.removed).toBe(1);
-    expect(found(await search(priya, 'ghost'))).toEqual(['file:/Finance/meanwhile.md']);
+    expect(found(await search(alex, 'ghost'))).toEqual(['file:/Finance/meanwhile.md']);
     await t.db.query(`DELETE FROM search_documents WHERE node_id = $1`, [meanwhile]);
     expect(await t.db.query(`SELECT index_version, lease_until FROM search_state WHERE workspace_id = $1`, [ws]).then((r) => r.rows[0])).toEqual({
       index_version: 1,
@@ -413,7 +413,7 @@ describe('search (e2e)', () => {
 
     // The reindex endpoint: owners and admins.
     await sam.agent.post(`/v1/workspaces/${ws}/search/reindex`).expect(403);
-    expect((await priya.agent.post(`/v1/workspaces/${ws}/search/reindex`).expect(202)).body).toEqual({ status: 'started' });
+    expect((await alex.agent.post(`/v1/workspaces/${ws}/search/reindex`).expect(202)).body).toEqual({ status: 'started' });
     await until(async () => ((await t.db.query(`SELECT lease_until FROM search_state WHERE workspace_id = $1`, [ws])).rows[0].lease_until === null ? true : undefined));
     expect(await rows()).toEqual(before);
   });

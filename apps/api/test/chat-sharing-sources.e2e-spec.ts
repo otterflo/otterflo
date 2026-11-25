@@ -42,7 +42,7 @@ describe('data sources in shared chats (e2e)', () => {
   let t: TestApp;
   let ws: string;
   /** Owner, in every team she made: Support on Larkspur. */
-  let priya: Person;
+  let alex: Person;
   /** Customer data and Customer success: Support. */
   let sam: Person;
   /** Customer data and Finance: Finance. */
@@ -70,23 +70,23 @@ describe('data sources in shared chats (e2e)', () => {
     return { ...person, key };
   };
   const team = async (name: string, color: string, members: Person[]) => {
-    const created = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
-    for (const member of members) await priya.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
+    for (const member of members) await alex.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
     return created;
   };
-  const addTo = (group: Json, person: Person) => priya.agent.post(`/v1/workspaces/${ws}/teams/${group.id}/members`).send({ userId: person.userId }).expect(204);
-  const takeOff = (group: Json, person: Person) => priya.agent.delete(`/v1/workspaces/${ws}/teams/${group.id}/members/${person.userId}`).expect(204);
+  const addTo = (group: Json, person: Person) => alex.agent.post(`/v1/workspaces/${ws}/teams/${group.id}/members`).send({ userId: person.userId }).expect(204);
+  const takeOff = (group: Json, person: Person) => alex.agent.delete(`/v1/workspaces/${ws}/teams/${group.id}/members/${person.userId}`).expect(204);
   const source = async (name: string, teamId: string, table: string, columns: string[]) => {
-    const created = await priya.agent
+    const created = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
       .send({ name, kind: 'postgres', teamId, connection: { host: 'db.fernway.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
       .expect(201);
     await t.db.query(`UPDATE sources SET catalog = $2 WHERE id = $1`, [created.body.id, JSON.stringify(catalog(table, columns))]);
     return created.body.id as string;
   };
-  const rules = (columns: Json[]) => priya.agent.patch(`/v1/sources/${larkspur}/rules`).send({ columns }).expect(200);
+  const rules = (columns: Json[]) => alex.agent.patch(`/v1/sources/${larkspur}/rules`).send({ columns }).expect(200);
   const emit = (runId: string, type: string, body: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(body));
-  const run = async (runId: string, person: Person = priya) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const run = async (runId: string, person: Person = alex) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
@@ -109,10 +109,10 @@ describe('data sources in shared chats (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Fernway Software')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
     fern = await join(await t.signUp('Fern Alder'), 'member');
     lena = await join(await t.signUp('Lena Fischer'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'member');
@@ -124,7 +124,7 @@ describe('data sources in shared chats (e2e)', () => {
 
     larkspur = await source('Larkspur', data.id, 'contacts', ['id', 'email']);
     const audiences = (
-      await priya.agent
+      await alex.agent
         .put(`/v1/sources/${larkspur}/audiences`)
         .send({ audiences: [{ name: 'Support', teamIds: [success.id] }, { name: 'Finance', teamIds: [finance.id] }] })
         .expect(200)
@@ -136,13 +136,13 @@ describe('data sources in shared chats (e2e)', () => {
       { schema: 'public', table: 'contacts', column: 'email', default: 'hidden', audiences: { [audience.Support!]: 'visible', [audience.Finance!]: 'masked' }, mask: 'email' },
     ]);
     ledger = await source('Ledger', finance.id, 'invoices', ['id', 'amount']);
-    await priya.agent
+    await alex.agent
       .patch(`/v1/sources/${ledger}/rules`)
       .send({ columns: [{ schema: 'public', table: 'invoices', column: 'id', default: 'visible' }, { schema: 'public', table: 'invoices', column: 'amount', default: 'visible' }] })
       .expect(200);
 
-    chatId = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Contacts' }).expect(201)).body.id;
-    await priya.agent
+    chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Contacts' }).expect(201)).body.id;
+    await alex.agent
       .put(`/v1/chats/${chatId}/members`)
       .send({
         people: [
@@ -189,8 +189,8 @@ describe('data sources in shared chats (e2e)', () => {
       { source_id: larkspur, audience_key: audience.Finance, levels: { public: { contacts: { id: 'visible', email: 'masked:email' } } } },
     ]);
 
-    // Fern and Lena (Finance, the same audience), Sam and Priya (Support, more open) see it all.
-    for (const reader of [fern, lena, sam, priya]) {
+    // Fern and Lena (Finance, the same audience), Sam and Alex (Support, more open) see it all.
+    for (const reader of [fern, lena, sam, alex]) {
       expect((await stepOf(reader, fernRun, 'q1')).title).toBe('Query Larkspur');
       expect((await messagesOf(reader, fernRun))[0]!.content).toContain('quillfeather');
       expect((await run(fernRun, reader)).summary).toBe('Two contacts, emails masked.');
@@ -217,7 +217,7 @@ describe('data sources in shared chats (e2e)', () => {
     expect((await messagesOf(max, fernRun))[0]).toMatchObject({ hidden: true, sources: ['Customer data'], dataSources: ['Larkspur'] });
 
     // Share-check counts the step and the message for each data source.
-    const check = await priya.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [dana.userId, lena.userId] }).expect(200);
+    const check = await alex.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [dana.userId, lena.userId] }).expect(200);
     expect(check.body.people).toEqual([
       { userId: dana.userId, hidden: [], dataSources: [{ sourceId: larkspur, name: 'Larkspur', items: 2 }] },
       { userId: lena.userId, hidden: [], dataSources: [] },
@@ -322,17 +322,17 @@ describe('data sources in shared chats (e2e)', () => {
     const before = await callCount();
     const keyed = new Client({ name: 'tests', version: '0.0.1' });
     clients.push(keyed);
-    await keyed.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${priya.key}` } } }));
+    await keyed.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${alex.key}` } } }));
     expect(((await keyed.callTool({ name: 'describe_source', arguments: { source: 'Larkspur' } })) as { isError?: boolean }).isError).toBeFalsy();
     expect(await callCount()).toBe(before);
   });
 
   it("fails closed when a step doesn't say which source it reads", async () => {
-    const runId = await ask(priya, 'Look at our data');
+    const runId = await ask(alex, 'Look at our data');
     await emit(runId, 'run.started', {});
-    // A source by name: pinned to its folder, as Priya's audience (the default on Ledger).
+    // A source by name: pinned to its folder, as Alex's audience (the default on Ledger).
     await emit(runId, 'step.started', query('ledger', { source: 'Ledger', sql: 'SELECT amount FROM invoices' }));
-    // No source it can tell: every folder Priya opens, and every source she can query, as her audience.
+    // No source it can tell: every folder Alex opens, and every source she can query, as her audience.
     await emit(runId, 'step.started', query('nowhere', { source: 'Nowhere', sql: 'SELECT 1' }));
     await emit(runId, 'step.started', query('bare'));
     await emit(runId, 'message.completed', { text: 'Invoices total 40.' });
@@ -352,10 +352,10 @@ describe('data sources in shared chats (e2e)', () => {
       expect(await stepOf(kai, runId, stepId)).toEqual({ seq: expect.any(Number), stepId, hidden: true, unplaced: true });
     }
     expect((await messagesOf(kai, runId))[0]).toMatchObject({ hidden: true, sources: [], dataSources: ['Larkspur'] });
-    // Priya reads her own run in full.
-    expect((await messagesOf(priya, runId))[0]!.content).toBe('Invoices total 40.');
+    // Alex reads her own run in full.
+    expect((await messagesOf(alex, runId))[0]!.content).toBe('Invoices total 40.');
     // A deleted source: what looked at it stays hidden from everyone, its recorded levels gone with it.
-    await priya.agent.delete(`/v1/sources/${ledger}`).expect(204);
+    await alex.agent.delete(`/v1/sources/${ledger}`).expect(204);
     expect(await stepOf(kai, runId, 'ledger')).toMatchObject({ hidden: true, dataSource: 'a deleted data source' });
   });
 });

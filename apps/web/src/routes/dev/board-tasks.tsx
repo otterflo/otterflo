@@ -26,7 +26,7 @@ import {
 } from "@otterflo/ui/lib/tasks";
 import { BoardBody, Caption, Group } from "./gallery-kit";
 
-const PRIYA: TaskAssignee = { type: "user", id: "user-priya", name: "Priya Shah" };
+const ALEX: TaskAssignee = { type: "user", id: "user-alex", name: "Alex Morgan" };
 const MEI: TaskAssignee = { type: "user", id: "user-mei", name: "Mei Chen" };
 const CLAUDE: TaskAssignee = { type: "agent", id: "agent-claude-code", name: "Claude Code" };
 const SPRING = { name: "Spring launch", teamColor: "indigo", teamIcon: Megaphone01Icon };
@@ -86,7 +86,7 @@ function Cards() {
       </div>
       <div className="flex w-[198px] flex-col gap-2.5">
         <Caption>Assigned to a person</Caption>
-        <TaskCard title="Update the launch FAQ" taskId="MKT-16" due="Dec 6" priority="urgent" assignee={PRIYA} />
+        <TaskCard title="Update the launch FAQ" taskId="MKT-16" due="Dec 6" priority="urgent" assignee={ALEX} />
       </div>
       <div className="flex w-[198px] flex-col gap-2.5">
         <Caption>Agent running</Caption>
@@ -96,7 +96,7 @@ function Cards() {
           due="Dec 4"
           status="in_progress"
           assignee={CLAUDE}
-          running={{ agentName: "Claude Code", startedFor: "Priya", elapsed: "4m" }}
+          running={{ agentName: "Claude Code", startedFor: "Alex", elapsed: "4m" }}
         />
       </div>
       <div className="flex w-[198px] flex-col gap-2.5">
@@ -107,7 +107,7 @@ function Cards() {
           due="Dec 3"
           status="in_review"
           assignee={CLAUDE}
-          review={{ reviewer: "Priya", changes: "3 files" }}
+          review={{ reviewer: "Alex", changes: "3 files" }}
         />
       </div>
       <div className="flex w-[198px] flex-col gap-2.5">
@@ -128,9 +128,9 @@ function Columns() {
           due="Dec 4"
           status="in_progress"
           assignee={CLAUDE}
-          running={{ agentName: "Claude Code", startedFor: "Priya", elapsed: "4m" }}
+          running={{ agentName: "Claude Code", startedFor: "Alex", elapsed: "4m" }}
         />
-        <TaskCard title="Book the launch webinar" taskId="MKT-15" due="Dec 2" status="in_progress" assignee={PRIYA} />
+        <TaskCard title="Book the launch webinar" taskId="MKT-15" due="Dec 2" status="in_progress" assignee={ALEX} />
       </BoardColumn>
       <div className="flex w-[216px] flex-col gap-2">
         <BoardColumnHeader standalone status="backlog" count={3} onAdd={() => {}} />
@@ -154,7 +154,7 @@ function ListRows() {
         status="in_progress"
         taskId="MKT-12"
         title="Draft launch emails"
-        running={{ agentName: "Claude Code", startedFor: "Priya" }}
+        running={{ agentName: "Claude Code", startedFor: "Alex" }}
         project={SPRING}
         due="Dec 4"
         assignee={CLAUDE}
@@ -166,7 +166,7 @@ function ListRows() {
         labels={["events"]}
         project={SPRING}
         due="Dec 2"
-        assignee={PRIYA}
+        assignee={ALEX}
         className="bg-accent"
       />
       <TaskListGroupHeader status="todo" count={3} onAdd={() => {}} />
@@ -178,7 +178,7 @@ function ListRows() {
         priority="urgent"
         due="Nov 20"
         overdue
-        assignee={PRIYA}
+        assignee={ALEX}
       />
       <TaskListRow status="todo" taskId="MKT-17" title="Pick the launch day images" />
     </TaskList>
@@ -192,7 +192,7 @@ function Pills() {
         <TaskStatusPill status="in_progress" />
         <TaskPriorityPill priority="high" />
         <TaskAssigneePill assignee={CLAUDE} />
-        <TaskAssigneePill assignee={PRIYA} />
+        <TaskAssigneePill assignee={ALEX} />
         <TaskLabelsPill labels={["email", "launch"]} />
         <TaskDuePill due="Dec 4" />
         <TaskProjectPill name="Spring launch" teamColor="indigo" teamIcon={Megaphone01Icon} />
@@ -226,9 +226,9 @@ function Pills() {
 function Runs() {
   return (
     <RunList className="w-full min-w-[620px]">
-      <RunRow agentName="Claude Code" startedFor="Priya" status="running" activity="Writing the reminder email" meta="4 min" />
-      <RunRow agentName="Claude Code" startedFor="Priya" status="waiting_approval" activity="Asks to send a test email" meta="Paused" />
-      <RunRow agentName="Claude Code" startedFor="Priya" status="finished" activity="Finished · 3 files changed" meta="6 min · $0.74" />
+      <RunRow agentName="Claude Code" startedFor="Alex" status="running" activity="Writing the reminder email" meta="4 min" />
+      <RunRow agentName="Claude Code" startedFor="Alex" status="waiting_approval" activity="Asks to send a test email" meta="Paused" />
+      <RunRow agentName="Claude Code" startedFor="Alex" status="finished" activity="Finished · 3 files changed" meta="6 min · $0.74" />
       <RunRow agentName="Codex" startedFor="Sam" status="stopped" activity="Stopped by Sam · nothing kept" meta="2 min · $0.12" />
       <RunRow agentName="Codex" startedFor="Dana" status="queued" activity="Waiting to start" meta="Queued" />
       <RunRow agentName="Claude Code" startedFor="Mei" status="failed" activity="Couldn't reach the runner" meta="1 min" />
@@ -243,7 +243,7 @@ function Project() {
       team={{ name: "Marketing", color: "indigo", icon: Megaphone01Icon }}
       title="Spring launch"
       description="Ship the spring release: emails, webinar, pricing page and FAQ."
-      lead={{ name: "Priya Shah" }}
+      lead={{ name: "Alex Morgan" }}
       targetDate="Dec 12"
       folder="Marketing / Spring launch"
       progress={{ done: 8, inProgress: 3, total: 14 }}

@@ -88,7 +88,7 @@ async fn downloads_go_through_manifests_and_the_chunk_cache() {
     assert_eq!(item.path, "/Marketing/plan.md");
     assert_eq!(item.server_version, Some(1));
     assert_eq!(item.version.content, "1");
-    assert_eq!(item.updated_by.as_deref(), Some("Priya Shah"));
+    assert_eq!(item.updated_by.as_deref(), Some("Alex Morgan"));
 
     // Inline content.
     let fetched = engine.fetch_contents(plan_id, None, None).await.unwrap();
@@ -978,7 +978,7 @@ async fn claude_codes_edits_ask_for_a_labeled_token() {
         inner: ApiCredentials::new(&account.api, &account.workspace_id, &account.api_key),
         requests: Mutex::new(Vec::new()),
     });
-    let engine = account.engine_with(&dir.join("state"), "Priya's Mac", recording.clone());
+    let engine = account.engine_with(&dir.join("state"), "Alex's Mac", recording.clone());
     let first = write(&dir, "plan.md", b"by hand");
     let plan = engine
         .create_item(
@@ -998,7 +998,7 @@ async fn claude_codes_edits_ask_for_a_labeled_token() {
         assert!(
             requests
                 .iter()
-                .all(|r| r.agent.is_none() && r.device.as_deref() == Some("Priya's Mac"))
+                .all(|r| r.agent.is_none() && r.device.as_deref() == Some("Alex's Mac"))
         );
     }
 
@@ -1012,7 +1012,7 @@ async fn claude_codes_edits_ask_for_a_labeled_token() {
         .unwrap();
     let labeled = TokenRequest {
         agent: Some("claude-code".into()),
-        device: Some("Priya's Mac".into()),
+        device: Some("Alex's Mac".into()),
     };
     assert!(recording.requests.lock().unwrap().contains(&labeled));
     // The mark is used up: the next change is the person's.
@@ -1048,7 +1048,7 @@ async fn authors(storage: &common::Storage, node: &str) -> Vec<(Option<String>, 
 #[tokio::test]
 async fn claude_codes_edits_are_labeled_in_a_real_drive() {
     let account = account_or_skip!("labels-in-a-drive");
-    let Some(desktop) = account.desktop_token("Priya's Mac").await else {
+    let Some(desktop) = account.desktop_token("Alex's Mac").await else {
         eprintln!("note: labels not checked end to end: the API has no desktop sign-in yet");
         return;
     };
@@ -1061,7 +1061,7 @@ async fn claude_codes_edits_are_labeled_in_a_real_drive() {
     // What the File Provider extension does: the UniFFI object, with a desktop session's
     // tokens, and `agent: nil` on every call.
     let drive = DriveEngine::new(
-        account.config(&state_dir, "Priya's Mac"),
+        account.config(&state_dir, "Alex's Mac"),
         Arc::new(ApiCredentials::new(
             &account.api,
             &account.workspace_id,
@@ -1130,7 +1130,7 @@ async fn claude_codes_edits_are_labeled_in_a_real_drive() {
     current = modify("by Claude Code again", "4.md", current).await;
     modify("by hand again", "5.md", current).await;
 
-    let mac = Some("Priya's Mac".to_string());
+    let mac = Some("Alex's Mac".to_string());
     let claude = Some("claude-code".to_string());
     assert_eq!(
         authors(&storage, &made.id).await,

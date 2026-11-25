@@ -40,20 +40,20 @@ describe('invite preview (e2e)', () => {
       role,
     ]);
 
-  /** A workspace (Priya owns it) with a Design team, and an invitation to it from Priya. */
+  /** A workspace (Alex owns it) with a Design team, and an invitation to it from Alex. */
   async function invited(name: string, role = 'member') {
-    const priya = await t.signUp('Priya Shah');
-    const { id: workspaceId, slug } = await t.createWorkspace(priya.agent, name);
-    const design = (await priya.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Design', color: 'magenta' }).expect(201)).body;
-    const ops = (await priya.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Ops', color: 'orange' }).expect(201)).body;
+    const alex = await t.signUp('Alex Morgan');
+    const { id: workspaceId, slug } = await t.createWorkspace(alex.agent, name);
+    const design = (await alex.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Design', color: 'magenta' }).expect(201)).body;
+    const ops = (await alex.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Ops', color: 'orange' }).expect(201)).body;
     const email = fresh('sam');
-    const invitation = (await priya.agent.post(`/v1/workspaces/${workspaceId}/invitations`).send({ email, role, teamIds: [design.id] }).expect(201)).body;
-    return { priya, workspaceId, slug, design, ops, email, invitation };
+    const invitation = (await alex.agent.post(`/v1/workspaces/${workspaceId}/invitations`).send({ email, role, teamIds: [design.id] }).expect(201)).body;
+    return { alex, workspaceId, slug, design, ops, email, invitation };
   }
 
   it('shows anyone with the link the workspace, the inviter, the role and a masked address, and nothing more', async () => {
-    const { priya, workspaceId, slug, email, invitation } = await invited('Northwind Preview', 'admin');
-    await t.db.query(`UPDATE users SET image = 'https://example.com/priya.png' WHERE id = $1`, [priya.userId]);
+    const { alex, workspaceId, slug, email, invitation } = await invited('Northwind Preview', 'admin');
+    await t.db.query(`UPDATE users SET image = 'https://example.com/alex.png' WHERE id = $1`, [alex.userId]);
 
     const res = await preview(invitation.id).expect(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
@@ -63,22 +63,22 @@ describe('invite preview (e2e)', () => {
       expiresAt: invitation.expiresAt,
       role: 'admin',
       workspace: { id: workspaceId, name: 'Northwind Preview', slug },
-      invitedBy: { name: 'Priya Shah', image: 'https://example.com/priya.png' },
+      invitedBy: { name: 'Alex Morgan', image: 'https://example.com/alex.png' },
       emailHint: `s•••@example.com`,
       forYou: false,
       alreadyMember: false,
     });
     expect(JSON.stringify(res.body)).not.toContain(email);
-    expect(JSON.stringify(res.body)).not.toContain(priya.email);
+    expect(JSON.stringify(res.body)).not.toContain(alex.email);
 
     // Someone else, signed in, sees the same.
     const kai = await invitee(fresh('kai'));
     expect((await preview(invitation.id, kai.agent).expect(200)).body).toMatchObject({ forYou: false, alreadyMember: false });
     expect((await preview(invitation.id, kai.agent).expect(200)).body).not.toHaveProperty('teams');
     // A member of the workspace isn't the invitee either, but is already in.
-    expect((await preview(invitation.id, priya.agent).expect(200)).body).toMatchObject({ forYou: false, alreadyMember: true });
+    expect((await preview(invitation.id, alex.agent).expect(200)).body).toMatchObject({ forYou: false, alreadyMember: true });
     // An API key isn't a signed-in person.
-    const key = (await priya.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
+    const key = (await alex.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
     expect((await t.browser().get(`/v1/invitations/${invitation.id}`).set('authorization', `Bearer ${key}`).expect(200)).body).toMatchObject({
       forYou: false,
       alreadyMember: false,
@@ -86,8 +86,8 @@ describe('invite preview (e2e)', () => {
   });
 
   it('shows the invitee, signed in, the teams they join, the people and the agents', async () => {
-    const { priya, workspaceId, design, email, invitation } = await invited('Northwind Teams');
-    const others = await Promise.all(['Alex Kim', 'Lee Park', 'Dana Cruz', 'Rui Costa'].map((name) => t.signUp(name)));
+    const { alex, workspaceId, design, email, invitation } = await invited('Northwind Teams');
+    const others = await Promise.all(['Jordan Kim', 'Lee Park', 'Dana Cruz', 'Rui Costa'].map((name) => t.signUp(name)));
     for (const person of others) await join(workspaceId, person);
     await t.db.query(`UPDATE users SET name = '' WHERE id = $1`, [others[0]!.userId]);
     // A runner can run OpenCode here; Claude Code is verified, but no runner has it.
@@ -105,7 +105,7 @@ describe('invite preview (e2e)', () => {
     // Five people; four of them by how long they have been in, a nameless one by a masked address.
     expect(body.people.count).toBe(5);
     expect(body.people.sample).toEqual([
-      { name: 'Priya Shah', image: null },
+      { name: 'Alex Morgan', image: null },
       { name: `${others[0]!.email[0]}•••@example.com`, image: null },
       { name: 'Lee Park', image: null },
       { name: 'Dana Cruz', image: null },
@@ -120,7 +120,7 @@ describe('invite preview (e2e)', () => {
     });
 
     // An agent the workspace turned off isn't counted; the built-in agent always is.
-    await priya.agent.patch(`/v1/workspaces/${workspaceId}/agents/opencode`).send({ enabled: false }).expect(200);
+    await alex.agent.patch(`/v1/workspaces/${workspaceId}/agents/opencode`).send({ enabled: false }).expect(200);
     expect((await preview(invitation.id, sam.agent).expect(200)).body.agents).toEqual({
       count: 1,
       sample: [{ id: 'otterflo', name: 'Otterflo', logo: null, kind: 'builtin', builtIn: true }],
@@ -140,13 +140,13 @@ describe('invite preview (e2e)', () => {
     await t.db.query(`UPDATE workspace_invitations SET expires_at = now() - interval '1 minute' WHERE id = $1`, [expired.invitation.id]);
     const sam = await invitee(expired.email);
     const seen = await statusOf(expired.invitation.id, sam.agent);
-    expect(seen).toMatchObject({ status: 'expired', forYou: true, invitedBy: { name: 'Priya Shah', image: null } });
+    expect(seen).toMatchObject({ status: 'expired', forYou: true, invitedBy: { name: 'Alex Morgan', image: null } });
     // Only a pending one shows the invitee more.
     for (const field of ['teams', 'people', 'agents']) expect(seen).not.toHaveProperty(field);
 
     const canceled = await invited('Canceled');
-    await canceled.priya.agent.delete(`/v1/workspaces/${canceled.workspaceId}/invitations/${canceled.invitation.id}`).expect(204);
-    expect(await statusOf(canceled.invitation.id)).toMatchObject({ status: 'canceled', invitedBy: { name: 'Priya Shah' } });
+    await canceled.alex.agent.delete(`/v1/workspaces/${canceled.workspaceId}/invitations/${canceled.invitation.id}`).expect(204);
+    expect(await statusOf(canceled.invitation.id)).toMatchObject({ status: 'canceled', invitedBy: { name: 'Alex Morgan' } });
 
     const accepted = await invited('Accepted');
     const lee = await invitee(accepted.email, 'Lee Park');
@@ -157,7 +157,7 @@ describe('invite preview (e2e)', () => {
     const declined = await invited('Declined');
     const dana = await invitee(declined.email, 'Dana Cruz');
     await dana.agent.post('/api/auth/organization/reject-invitation').send({ invitationId: declined.invitation.id }).expect(200);
-    expect(await statusOf(declined.invitation.id)).toMatchObject({ status: 'rejected', invitedBy: { name: 'Priya Shah' } });
+    expect(await statusOf(declined.invitation.id)).toMatchObject({ status: 'rejected', invitedBy: { name: 'Alex Morgan' } });
   });
 
   it('answers 404 for an id no invitation has, and for anything that is not an id', async () => {

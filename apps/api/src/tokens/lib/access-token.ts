@@ -31,7 +31,7 @@ export interface AccessTokenClaims {
   /** The agent run the token is for: set only with `act`, when the API mints a run's token. */
   run?: string;
   /**
-   * The device the changes are made on, such as "Priya's Mac": set only for the desktop app's
+   * The device the changes are made on, such as "Alex's Mac": set only for the desktop app's
    * labeled tokens (contracts/access-token.md, `dev`). At most 64 characters.
    */
   dev?: string;

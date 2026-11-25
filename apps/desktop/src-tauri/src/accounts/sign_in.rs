@@ -98,10 +98,10 @@ mod tests {
             started: std::time::Instant::now(),
         };
         let web = Url::parse("http://app.otterflo.localhost:4300").unwrap();
-        let url = browser_url(&web, &pending, "Priya's Mac");
+        let url = browser_url(&web, &pending, "Alex's Mac");
         assert_eq!(
             url.as_str(),
-            "http://app.otterflo.localhost:4300/desktop/sign-in?challenge=abc&state=xyz&device=Priya%27s+Mac"
+            "http://app.otterflo.localhost:4300/desktop/sign-in?challenge=abc&state=xyz&device=Alex%27s+Mac"
         );
     }
 

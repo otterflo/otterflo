@@ -12,13 +12,13 @@ const chat = (id: string, createdBy: string): Chat => ({
 });
 
 describe("chats under the files", () => {
-  const chats = [chat("a", "priya"), chat("b", "dana"), chat("c", "priya")];
+  const chats = [chat("a", "alex"), chat("b", "dana"), chat("c", "alex")];
 
   it("shows every chat, the person's own, or those that used the open file", () => {
-    expect(filterChats(chats, "all", "priya", undefined).map((item) => item.id)).toEqual(["a", "b", "c"]);
-    expect(filterChats(chats, "mine", "priya", undefined).map((item) => item.id)).toEqual(["a", "c"]);
-    expect(filterChats(chats, "file", "priya", [chats[1]!]).map((item) => item.id)).toEqual(["b"]);
-    expect(filterChats(chats, "file", "priya", undefined)).toEqual([]);
+    expect(filterChats(chats, "all", "alex", undefined).map((item) => item.id)).toEqual(["a", "b", "c"]);
+    expect(filterChats(chats, "mine", "alex", undefined).map((item) => item.id)).toEqual(["a", "c"]);
+    expect(filterChats(chats, "file", "alex", [chats[1]!]).map((item) => item.id)).toEqual(["b"]);
+    expect(filterChats(chats, "file", "alex", undefined)).toEqual([]);
   });
 
   it("keeps the section between its smallest and largest height", () => {

@@ -15,9 +15,9 @@ describe("budgets from the API", () => {
       heldCents: 200,
       percent: 80,
       updatedAt: "2026-11-23T10:42:00.000Z",
-      updatedBy: { userId: "u1", name: "Dana Ortiz" },
+      updatedBy: { userId: "u1", name: "Dana Brooks" },
     });
-    expect(budget).toMatchObject({ raisedCents: 0, spentCents: 48_123.5, percent: 80, team: { id: "t1", name: "Marketing" }, updatedBy: { name: "Dana Ortiz" } });
+    expect(budget).toMatchObject({ raisedCents: 0, spentCents: 48_123.5, percent: 80, team: { id: "t1", name: "Marketing" }, updatedBy: { name: "Dana Brooks" } });
   });
 
   it("works out percent over the month's limit when the API leaves it out", () => {

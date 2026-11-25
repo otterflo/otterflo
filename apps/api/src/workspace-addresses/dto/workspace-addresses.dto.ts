@@ -89,7 +89,7 @@ class JoinRequestPersonDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Sam Okafor' })
+  @ApiProperty({ example: 'Sam Taylor' })
   name: string;
 
   @ApiProperty({ example: 'sam@harbor.example' })
@@ -106,7 +106,7 @@ class JoinRequestAnswererDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 }
 

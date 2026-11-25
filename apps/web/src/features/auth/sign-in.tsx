@@ -97,7 +97,7 @@ export function SignInPage() {
 
 /**
  * W01's card: Google, then email and password. `redirect` is where Google comes back to (a path in
- * the app); `header` goes first in the card (the desktop sign-in's "For Priya's Mac" chip and title).
+ * the app); `header` goes first in the card (the desktop sign-in's "For Alex's Mac" chip and title).
  */
 export function PasswordSignInForm({
   redirect,

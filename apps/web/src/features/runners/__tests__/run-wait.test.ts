@@ -5,7 +5,7 @@ const now = new Date("2026-11-25T12:00:00Z");
 const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
 
 const offline = { name: "Build server", status: "offline" as const, lastSeenAt: minutesAgo(4) };
-const online = { name: "Priya’s Mac", status: "online" as const, lastSeenAt: minutesAgo(0.1) };
+const online = { name: "Alex’s Mac", status: "online" as const, lastSeenAt: minutesAgo(0.1) };
 const never = { name: "Office NUC", status: "offline" as const, lastSeenAt: null };
 
 describe("runnerWait", () => {
@@ -32,9 +32,9 @@ describe("runnerWait", () => {
 
   it("waits for a busy runner that is online", () => {
     const wait = runnerWait({ status: "queued", createdAt: minutesAgo(2), runnerId: "r1" }, online, now);
-    expect(wait?.title).toBe("Waiting for Priya’s Mac");
+    expect(wait?.title).toBe("Waiting for Alex’s Mac");
     expect(wait?.detail).toBe("online · starts when it has room");
-    expect(wait?.deadline).toBe("ends in 8 min if Priya’s Mac doesn't pick it up");
+    expect(wait?.deadline).toBe("ends in 8 min if Alex’s Mac doesn't pick it up");
     expect(wait?.tone).toBe("busy");
   });
 
@@ -85,9 +85,9 @@ describe("runnerEnding", () => {
       runnerName: null,
       canStartAgain: true,
     });
-    expect(runnerEnding("The runner Priya’s Mac restarted or lost this run. Start the run again.")).toEqual({
+    expect(runnerEnding("The runner Alex’s Mac restarted or lost this run. Start the run again.")).toEqual({
       kind: "lost",
-      runnerName: "Priya’s Mac",
+      runnerName: "Alex’s Mac",
       canStartAgain: true,
     });
     expect(runnerEnding("The runner Build server is offline.")).toEqual({ kind: "offline", runnerName: "Build server", canStartAgain: true });
@@ -96,9 +96,9 @@ describe("runnerEnding", () => {
       runnerName: "Build server",
       canStartAgain: true,
     });
-    expect(runnerEnding("The runner Priya’s Mac was removed, so this run ended.")).toEqual({
+    expect(runnerEnding("The runner Alex’s Mac was removed, so this run ended.")).toEqual({
       kind: "removed",
-      runnerName: "Priya’s Mac",
+      runnerName: "Alex’s Mac",
       canStartAgain: false,
     });
   });

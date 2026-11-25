@@ -134,7 +134,7 @@ pub struct TokenSpec {
     pub agent: Option<Agent>,
     /// The agent run the token is for (the `run` claim); kept only with `agent`.
     pub run_id: Option<Uuid>,
-    /// The device the token is for (the `dev` claim), such as "Priya's Mac".
+    /// The device the token is for (the `dev` claim), such as "Alex's Mac".
     pub device: Option<String>,
     /// Share root id (or `"*"`) → actions.
     pub roots: BTreeMap<String, Vec<String>>,
@@ -410,7 +410,7 @@ mod tests {
             "--run",
             &root.to_string(),
             "--device",
-            "Priya's Mac",
+            "Alex's Mac",
             "--ttl",
             "60",
         ]
@@ -422,8 +422,8 @@ mod tests {
         assert_eq!(spec.roots[&root.to_string()], ["list", "read"]);
         assert_eq!(spec.agent.as_ref().unwrap().name, "Codex");
         assert_eq!(spec.run_id, Some(root));
-        assert_eq!(spec.device.as_deref(), Some("Priya's Mac"));
-        assert_eq!(spec.claims()["dev"], "Priya's Mac");
+        assert_eq!(spec.device.as_deref(), Some("Alex's Mac"));
+        assert_eq!(spec.claims()["dev"], "Alex's Mac");
         assert_eq!(spec.ttl_secs, 60);
         assert!(parse_token_args(&["--sub".to_string()]).is_err());
         assert!(

@@ -180,7 +180,7 @@ export function whereInput(where: Where): `runner:${string}` | undefined {
   return runnerIdOf(where) ? (where as `runner:${string}`) : undefined;
 }
 
-/** The place's name for a trigger or a card: "Otterflo cloud", "Priya's Mac", or "a runner" when it isn't listed. */
+/** The place's name for a trigger or a card: "Otterflo cloud", "Alex's Mac", or "a runner" when it isn't listed. */
 export function whereName(where: Where | string | null | undefined, runners: readonly Pick<Runner, "id" | "name">[]): string {
   const id = runnerIdOf(where);
   if (!id) return "Otterflo cloud";

@@ -16,17 +16,17 @@ const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
 describe('the Inbox reviews (e2e)', () => {
   let t: TestApp;
   let ws: string;
-  let priya: Awaited<ReturnType<TestApp['signUp']>>;
+  let alex: Awaited<ReturnType<TestApp['signUp']>>;
   let sam: Awaited<ReturnType<TestApp['signUp']>>;
   let general: Json;
   const clients: Client[] = [];
 
   const emit = (runId: string, type: string, data: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
-  const run = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const run = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
-  const reviews = async (query = '', person = priya) => (await person.agent.get(`/v1/workspaces/${ws}/inbox/reviews${query}`).expect(200)).body as Json[];
+  const reviews = async (query = '', person = alex) => (await person.agent.get(`/v1/workspaces/${ws}/inbox/reviews${query}`).expect(200)).body as Json[];
   const review = async (runId: string, query = '') => (await reviews(query)).find((item) => item.runId === runId);
   /** Waits for the run's changes to be counted (a run-ended listener does it). */
   const counted = (runId: string) => eventually(async () => {
@@ -36,8 +36,8 @@ describe('the Inbox reviews (e2e)', () => {
 
   /** A chat run with the built-in agent that saves files through the MCP server, then ends. */
   const agentSaves = async (writes: Array<{ path: string; content: string; baseVersion?: number }>, changedFiles: string[]) => {
-    const chatId = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
-    const runId = (await priya.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Write the report', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
+    const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Write the report', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
     const { mcp } = await contextOf(runId);
     await emit(runId, 'run.started', {});
     await waitForStatus(runId, 'running');
@@ -56,24 +56,24 @@ describe('the Inbox reviews (e2e)', () => {
     return { runId, chatId };
   };
   const nodeAt = async (path: string) => {
-    const token = (await priya.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+    const token = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
     const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/resolve?path=${encodeURIComponent(path)}`, { headers: { authorization: `Bearer ${token}` } });
     return ((await res.json()) as Json).id as string;
   };
   const keep = (nodeId: string, version: number, decision: 'kept' | 'rewound' = 'kept') =>
-    priya.agent.put(`/v1/workspaces/${ws}/file-reviews/${nodeId}`).send({ version, decision }).expect(200);
+    alex.agent.put(`/v1/workspaces/${ws}/file-reviews/${nodeId}`).send({ version, decision }).expect(200);
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Northwind')).id;
-    sam = await t.signUp('Sam Okafor');
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Northwind')).id;
+    sam = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sam.userId]);
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
     // The agent saves without asking, so no approval card holds its calls.
-    await priya.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'allowed', personal: true }).expect(200);
-    // A file Priya wrote herself, before the run changes it.
-    const token = (await priya.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+    await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'allowed', personal: true }).expect(200);
+    // A file Alex wrote herself, before the run changes it.
+    const token = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
     const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/files?parentId=${general.rootId}&name=notes.md`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}` },
@@ -124,12 +124,12 @@ describe('the Inbox reviews (e2e)', () => {
     expect((await reviews('?status=open')).map((item) => item.runId)).toContain(runId);
     expect((await reviews('?status=handled')).map((item) => item.runId)).not.toContain(runId);
 
-    // Done, per person: only Priya marks her own.
+    // Done, per person: only Alex marks her own.
     expect((await sam.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ runIds: [runId] }).expect(200)).body).toEqual({ runIds: [] });
     await sam.agent.delete(`/v1/workspaces/${ws}/inbox/done/${runId}`).expect(404);
     expect(await reviews('', sam)).toEqual([]);
-    expect((await priya.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ runIds: [runId, runId] }).expect(200)).body).toEqual({ runIds: [runId] });
-    expect((await priya.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ runIds: [runId] }).expect(200)).body).toEqual({ runIds: [] });
+    expect((await alex.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ runIds: [runId, runId] }).expect(200)).body).toEqual({ runIds: [runId] });
+    expect((await alex.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ runIds: [runId] }).expect(200)).body).toEqual({ runIds: [] });
     const done = (await review(runId, '?status=handled'))!;
     expect(done.doneAt).toEqual(expect.any(String));
     expect(done.handledAt).toBe(done.doneAt);
@@ -138,15 +138,15 @@ describe('the Inbox reviews (e2e)', () => {
     expect((await reviews(`?status=handled&since=${new Date(Date.now() - 60_000).toISOString()}`)).map((item) => item.runId)).toContain(runId);
     expect(await reviews(`?status=handled&since=${new Date(Date.now() + 60_000).toISOString()}`)).toEqual([]);
     // Undo puts it back.
-    await priya.agent.delete(`/v1/workspaces/${ws}/inbox/done/${runId}`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${ws}/inbox/done/${runId}`).expect(204);
     expect(await review(runId)).toMatchObject({ doneAt: null, handledAt: null });
 
     // Validation.
-    await priya.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({}).expect(400);
-    await priya.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ runIds: ['nope'] }).expect(400);
-    await priya.agent.get(`/v1/workspaces/${ws}/inbox/reviews?status=bogus`).expect(400);
-    await priya.agent.get(`/v1/workspaces/${ws}/inbox/reviews?limit=201`).expect(400);
-    await priya.agent.delete(`/v1/workspaces/${ws}/inbox/done/nope`).expect(404);
+    await alex.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({}).expect(400);
+    await alex.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ runIds: ['nope'] }).expect(400);
+    await alex.agent.get(`/v1/workspaces/${ws}/inbox/reviews?status=bogus`).expect(400);
+    await alex.agent.get(`/v1/workspaces/${ws}/inbox/reviews?limit=201`).expect(400);
+    await alex.agent.delete(`/v1/workspaces/${ws}/inbox/done/nope`).expect(404);
   });
 
   it('counts a review as handled once every file is kept or rewound, and Mark all done takes the rest', async () => {
@@ -158,9 +158,9 @@ describe('the Inbox reviews (e2e)', () => {
     expect(handled.handledAt).toBe(handled.reviewedAt);
 
     // A task run that put its task in review, with no file changed: a review too.
-    const team = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body as Json;
-    const taskId = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: team.id, title: 'Plan the launch' }).expect(201)).body.id as string;
-    const taskRun = (await priya.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body as Json;
+    const team = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body as Json;
+    const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: team.id, title: 'Plan the launch' }).expect(201)).body.id as string;
+    const taskRun = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body as Json;
     await emit(taskRun.id, 'run.started', {});
     await emit(taskRun.id, 'run.finished', { status: 'finished', summary: 'Planned.', usage: ZERO, changedFiles: [] });
     await waitForStatus(taskRun.id, 'finished');
@@ -170,17 +170,17 @@ describe('the Inbox reviews (e2e)', () => {
     const open = (await reviews('?status=open')).map((item) => item.runId);
     expect(open).toContain(taskRun.id);
     expect(open).not.toContain(solo.runId);
-    const marked = (await priya.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ all: true }).expect(200)).body.runIds as string[];
+    const marked = (await alex.agent.post(`/v1/workspaces/${ws}/inbox/done`).send({ all: true }).expect(200)).body.runIds as string[];
     expect(marked.sort()).toEqual(open.sort());
     expect(await reviews('?status=open')).toEqual([]);
     expect((await review(solo.runId))!.doneAt).toBeNull();
   });
 
   it('counts only the versions a run saved, when another run of the same person and agent overlaps it', async () => {
-    // Two chat runs with the built-in agent for Priya, going at once, both saving shared.md.
+    // Two chat runs with the built-in agent for Alex, going at once, both saving shared.md.
     const start = async () => {
-      const chatId = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
-      const runId = (await priya.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Write it', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+      const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
+      const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Write it', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
       const { mcp } = await contextOf(runId);
       await emit(runId, 'run.started', {});
       await waitForStatus(runId, 'running');

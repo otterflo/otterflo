@@ -36,8 +36,8 @@ function runRow(lastSeq = 0) {
     chat_id: null,
     message_id: null,
     started_by: userId,
-    person_name: 'Priya Shah',
-    person_email: 'priya@example.com',
+    person_name: 'Alex Morgan',
+    person_email: 'alex@example.com',
   };
 }
 
@@ -319,9 +319,9 @@ describe('run events of a chat run', () => {
     const { client, stored } = chatClient();
     const { handle } = consumerWith();
     const approvalId = '1c2d3e4f-1111-4222-8333-944455556666';
-    await handle(client, entry('1-1', 'approval.resolved', { approvalId, decision: 'deny', by: { userId, name: 'Priya Shah' } }));
+    await handle(client, entry('1-1', 'approval.resolved', { approvalId, decision: 'deny', by: { userId, name: 'Alex Morgan' } }));
     expect(stored).toEqual([
-      { type: 'approval.resolved', data: { approvalId, status: 'denied', decision: 'deny', by: { userId, name: 'Priya Shah' }, message: 'Not the Q4 file.' } },
+      { type: 'approval.resolved', data: { approvalId, status: 'denied', decision: 'deny', by: { userId, name: 'Alex Morgan' }, message: 'Not the Q4 file.' } },
     ]);
     await handle(client, entry('1-2', 'approval.resolved', { approvalId, status: 'expired', decision: null, by: null }));
     expect(stored[1]).toEqual({ type: 'approval.resolved', data: { approvalId, status: 'expired', decision: null, by: null, message: null } });
@@ -339,7 +339,7 @@ describe('run-ended hooks', () => {
     hooks.add(() => {
       called.push('b');
     });
-    const event = { runId, workspaceId: userId, kind: 'task' as const, status: 'finished' as const, summary: null, changedFiles: [], startedBy: { userId, name: 'Priya Shah' } };
+    const event = { runId, workspaceId: userId, kind: 'task' as const, status: 'finished' as const, summary: null, changedFiles: [], startedBy: { userId, name: 'Alex Morgan' } };
     await expect(hooks.ended(event)).rejects.toThrow(/1 run-ended listener failed/);
     expect(called).toEqual(['a', 'b']);
   });

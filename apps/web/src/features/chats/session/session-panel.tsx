@@ -188,7 +188,7 @@ export function SessionPanelBody({
   );
 }
 
-/** "for Priya", with their initials (W47's chip). */
+/** "for Alex", with their initials (W47's chip). */
 export function ForChip({ name, mine }: { name: string; mine: boolean }) {
   return (
     <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm border border-border pr-1.5 pl-[3px]">

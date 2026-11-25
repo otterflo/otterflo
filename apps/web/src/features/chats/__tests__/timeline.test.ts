@@ -8,7 +8,7 @@ function message(partial: Partial<Message> & Pick<Message, "id" | "role">): Mess
     chatId: "chat-1",
     content: partial.role === "user" ? "Hello" : "Hi there",
     attachments: [],
-    author: { userId: "u_priya", agent: partial.role === "assistant" ? { id: "otterflo", name: "Otterflo" } : null, name: "Priya Shah" },
+    author: { userId: "u_alex", agent: partial.role === "assistant" ? { id: "otterflo", name: "Otterflo" } : null, name: "Alex Morgan" },
     runId: null,
     createdAt: "2026-11-22T09:00:00.000Z",
     ...partial,
@@ -57,7 +57,7 @@ describe("@ mentions", () => {
     expect(mentionAt("Summarise @plan", 15)).toEqual({ start: 10, end: 15, query: "plan" });
     expect(mentionAt("@", 1)).toEqual({ start: 0, end: 1, query: "" });
     expect(mentionAt("Summarise @plan please", 22)).toBeNull();
-    expect(mentionAt("mail me at priya@northwind.co", 29)).toBeNull();
+    expect(mentionAt("mail me at alex@northwind.co", 29)).toBeNull();
   });
 
   it("takes the mention out once a file is picked", () => {

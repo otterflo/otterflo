@@ -17,7 +17,7 @@ describe('jwt', () => {
     const jwks = { keys: [{ ...key.publicJwk, kid: key.kid, alg: 'EdDSA' as const, use: 'sig' as const }] };
     const claims = accessTokenClaims({
       userId: 'user-1',
-      name: 'Priya Shah',
+      name: 'Alex Morgan',
       workspaceId: '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41',
       roots: { '*': ['list', 'read', 'write'] },
       agent: { id: 'claude-code', name: 'Claude Code' },
@@ -94,13 +94,13 @@ describe('signing key encryption', () => {
 });
 
 describe('access token claims', () => {
-  const base = { userId: 'u-1', name: 'Priya Shah', workspaceId: 'ws-1', roots: rootGrants('owner', []), jti: 'j-1', now: 1_800_000_000 };
+  const base = { userId: 'u-1', name: 'Alex Morgan', workspaceId: 'ws-1', roots: rootGrants('owner', []), jti: 'j-1', now: 1_800_000_000 };
 
   it('puts the device in `dev`, with or without an agent, and only when there is one', () => {
-    expect(accessTokenClaims({ ...base, device: "Priya's Mac" }).dev).toBe("Priya's Mac");
-    expect(accessTokenClaims({ ...base, agent: { id: 'claude-code', name: 'Claude Code' }, device: "Priya's Mac" })).toMatchObject({
+    expect(accessTokenClaims({ ...base, device: "Alex's Mac" }).dev).toBe("Alex's Mac");
+    expect(accessTokenClaims({ ...base, agent: { id: 'claude-code', name: 'Claude Code' }, device: "Alex's Mac" })).toMatchObject({
       act: { type: 'agent', id: 'claude-code', name: 'Claude Code' },
-      dev: "Priya's Mac",
+      dev: "Alex's Mac",
     });
     expect('dev' in accessTokenClaims(base)).toBe(false);
     expect('dev' in accessTokenClaims({ ...base, device: null })).toBe(false);

@@ -215,7 +215,7 @@ function sourceWorker(redis: Redis) {
 describe('onboarding (e2e)', () => {
   let t: TestApp;
   let outbox: Array<{ to: string; subject: string; text: string }>;
-  let priya: { agent: Browser; userId: string; email: string };
+  let alex: { agent: Browser; userId: string; email: string };
   let lookupId: string;
   let ws: string;
   let worker: ReturnType<typeof sourceWorker>;
@@ -262,13 +262,13 @@ describe('onboarding (e2e)', () => {
     return settled(t.browser(), started.body.id);
   };
 
-  const state = async (agent: Browser = priya.agent) => (await agent.get(`/v1/workspaces/${ws}/onboarding`).expect(200)).body as Json;
+  const state = async (agent: Browser = alex.agent) => (await agent.get(`/v1/workspaces/${ws}/onboarding`).expect(200)).body as Json;
   const nodeAt = (workspaceId: string, path: string) => [...t.storage.nodes.values()].find((node) => node.workspaceId === workspaceId && !node.deleted && t.storage.pathOf(node) === path);
   const textAt = (workspaceId: string, path: string) => nodeAt(workspaceId, path)?.versions.at(-1)?.content.toString('utf8');
   const emit = (runId: string, type: string, data: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
-  const runStatus = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body.status as string;
+  const runStatus = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body.status as string;
 
   beforeAll(async () => {
     await sites.start();
@@ -317,7 +317,7 @@ describe('onboarding (e2e)', () => {
 
   describe('sign up with an email code', () => {
     it('sends a code, refuses a wrong one, and signs up a verified account with the right one', async () => {
-      const email = 'priya@fernway.example';
+      const email = 'alex@fernway.example';
       await t.browser().post('/api/auth/email-otp/send-verification-otp').send({ email, type: 'forget-password' }).expect(400);
       await t.browser().post('/api/auth/email-otp/verify-email').send({ email, otp: '000000' }).expect(404);
       const agent = t.browser();
@@ -328,13 +328,13 @@ describe('onboarding (e2e)', () => {
       const wrong = code === '000000' ? '111111' : '000000';
       await agent.post('/api/auth/sign-in/email-otp').send({ email, otp: wrong }).expect(400);
       await agent.post('/api/auth/sign-in/email-otp').send({ email, otp: code, name: '  ' }).expect(400);
-      const res = await agent.post('/api/auth/sign-in/email-otp').send({ email, otp: code, name: 'Priya Shah' }).expect(200);
-      priya = { agent, userId: res.body.user.id, email };
-      const row = (await t.db.query(`SELECT name, email_verified FROM users WHERE id = $1`, [priya.userId])).rows[0];
-      expect(row).toEqual({ name: 'Priya Shah', email_verified: true });
+      const res = await agent.post('/api/auth/sign-in/email-otp').send({ email, otp: code, name: 'Alex Morgan' }).expect(200);
+      alex = { agent, userId: res.body.user.id, email };
+      const row = (await t.db.query(`SELECT name, email_verified FROM users WHERE id = $1`, [alex.userId])).rows[0];
+      expect(row).toEqual({ name: 'Alex Morgan', email_verified: true });
       expect((await agent.get('/v1/me').expect(200)).body.user.email).toBe(email);
       // Codes are kept hashed, never as typed.
-      const stored = (await t.db.query(`SELECT value FROM verifications WHERE identifier LIKE '%priya@fernway.example%'`)).rows;
+      const stored = (await t.db.query(`SELECT value FROM verifications WHERE identifier LIKE '%alex@fernway.example%'`)).rows;
       expect(JSON.stringify(stored)).not.toContain(code);
     });
 
@@ -345,7 +345,7 @@ describe('onboarding (e2e)', () => {
 
   describe('the company lookup', () => {
     it('reads the site before the code is checked, and holds the findings until the address is verified', async () => {
-      const started = await startLookup(t.browser(), { email: 'Priya@Fernway.example' }).expect(202);
+      const started = await startLookup(t.browser(), { email: 'Alex@Fernway.example' }).expect(202);
       expect(started.body).toMatchObject({ status: 'running', domain: 'fernway.example', personal: false, held: true, findings: null });
       expect(started.body.checks.map((check: Json) => check.id)).toEqual(['homepage', 'name', 'logo', 'colors', 'businessType', 'description', 'tools', 'enrichment']);
       lookupId = started.body.id;
@@ -369,8 +369,8 @@ describe('onboarding (e2e)', () => {
       const mei = await signInWithCode('mei@fernway.example', 'Mei Tan');
       expect((await mei.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body).toMatchObject({ held: true, findings: null });
 
-      // Priya, verified: the findings, each with its source.
-      const seen = (await priya.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body as Json;
+      // Alex, verified: the findings, each with its source.
+      const seen = (await alex.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body as Json;
       expect(seen.held).toBe(false);
       const findings = seen.findings as Json;
       expect(findings.name).toEqual({ value: 'Fernway Software', short: 'Fernway', source: { kind: 'page', url: 'http://fernway.example/', signal: 'og:site_name' } });
@@ -416,7 +416,7 @@ describe('onboarding (e2e)', () => {
       expect(JSON.stringify(findings)).not.toContain('spend less time on the phone');
 
       // The logo, sandboxed.
-      const logo = await priya.agent.get(`/v1/onboarding/lookups/${lookupId}/logo`).expect(200);
+      const logo = await alex.agent.get(`/v1/onboarding/lookups/${lookupId}/logo`).expect(200);
       expect(logo.headers['content-type']).toBe('image/png');
       expect(logo.headers['content-security-policy']).toContain('sandbox');
       expect(logo.headers['x-content-type-options']).toBe('nosniff');
@@ -428,7 +428,7 @@ describe('onboarding (e2e)', () => {
     });
 
     it('keeps an unverified account’s lookups held', async () => {
-      const dana = await signUpWithPassword('dana@fernway.example', 'Dana Ortiz');
+      const dana = await signUpWithPassword('dana@fernway.example', 'Dana Brooks');
       const started = await startLookup(dana.agent, {}).expect(202);
       const done = await settled(dana.agent, started.body.id);
       expect(done).toMatchObject({ status: 'done', held: true, findings: null, cached: true });
@@ -446,22 +446,22 @@ describe('onboarding (e2e)', () => {
     });
 
     it('asks for a website for a personal address, and refuses addresses that aren’t public sites', async () => {
-      const personal = await startLookup(t.browser(), { email: 'priya.shah@gmail.com' }).expect(202);
+      const personal = await startLookup(t.browser(), { email: 'alex.morgan@gmail.com' }).expect(202);
       expect(personal.body).toMatchObject({ status: 'needs_website', personal: true, domain: null, website: null });
-      const site = await startLookup(t.browser(), { email: 'priya.shah@gmail.com', website: 'https://www.fernway.example/pricing' }).expect(202);
+      const site = await startLookup(t.browser(), { email: 'alex.morgan@gmail.com', website: 'https://www.fernway.example/pricing' }).expect(202);
       expect(site.body).toMatchObject({ domain: 'fernway.example', personal: true });
       for (const outlook of ['someone@outlook.com', 'someone@yahoo.co.uk', 'someone@proton.me', 'someone@icloud.com']) {
         expect((await startLookup(t.browser(), { email: outlook }).expect(202)).body.status).toBe('needs_website');
       }
       // Signed out, a work address reads its own domain only.
-      await startLookup(t.browser(), { email: 'priya@fernway.example', website: 'other.example' }).expect(400);
+      await startLookup(t.browser(), { email: 'alex@fernway.example', website: 'other.example' }).expect(400);
       await startLookup(t.browser(), {}).expect(400);
       for (const website of ['http://127.0.0.1/', 'localhost', 'http://[::1]/', 'fernway.example:8080', 'ftp://fernway.example', 'intranet.local', 'http://user:pw@fernway.example/', '2130706433']) {
         const refused = await startLookup(t.browser(), { email: 'probe@gmail.com', website }).expect(400);
         expect(refused.body.error.code, website).toBe('invalid');
       }
       // Another site's origin can't start one with someone's session.
-      await priya.agent.post('/v1/onboarding/lookups').set('Origin', 'https://evil.example').send({}).expect(403);
+      await alex.agent.post('/v1/onboarding/lookups').set('Origin', 'https://evil.example').send({}).expect(403);
     });
 
     it('refuses private addresses: directly, through a name, and at every redirect', async () => {
@@ -525,7 +525,7 @@ describe('onboarding (e2e)', () => {
 
   describe('the company', () => {
     it('makes the workspace, writes General/Company as the person, sets the avatar, and waits for a model', async () => {
-      const confirmed = await priya.agent
+      const confirmed = await alex.agent
         .post('/v1/onboarding/company')
         .send({
           lookupId,
@@ -565,24 +565,24 @@ describe('onboarding (e2e)', () => {
       });
       expect(body.company.tools.map((tool: Json) => tool.id)).toEqual(['intercom', 'hubspot', 'stripe']);
 
-      // The workspace is Priya's and active, with its logo and brand colour for the title bar.
-      const me = (await priya.agent.get('/v1/me').expect(200)).body;
+      // The workspace is Alex's and active, with its logo and brand colour for the title bar.
+      const me = (await alex.agent.get('/v1/me').expect(200)).body;
       const logoUrl = expect.stringMatching(new RegExp(`^http://api\\.otterflo\\.test/v1/workspaces/${ws}/avatar\\?v=\\d+$`));
       // No request has named the workspace yet: POST /v1/onboarding/company and GET /v1/me count for none.
       expect(me.workspaces).toEqual([{ id: ws, name: 'Fernway', slug: expect.any(String), role: 'owner', plan: null, logo: logoUrl, color: '#1F7A4D', lastActiveAt: null }]);
       expect(me.activeWorkspaceId).toBe(ws);
-      expect((await priya.agent.get(`/v1/workspaces/${ws}`).expect(200)).body).toMatchObject({ logo: logoUrl, color: '#1F7A4D' });
+      expect((await alex.agent.get(`/v1/workspaces/${ws}`).expect(200)).body).toMatchObject({ logo: logoUrl, color: '#1F7A4D' });
       const served = new URL(me.workspaces[0].logo);
-      expect((await priya.agent.get(`${served.pathname}${served.search}`).expect(200)).headers['content-type']).toBe('image/png');
+      expect((await alex.agent.get(`${served.pathname}${served.search}`).expect(200)).headers['content-type']).toBe('image/png');
 
-      // The files, written as Priya.
+      // The files, written as Alex.
       const companyMd = textAt(ws, '/General/Company/company.md')!;
       expect(companyMd).toContain('# Fernway Software');
       expect(companyMd).toContain('- Intercom (seen on fernway.example, script widget.intercom.io)');
       expect(companyMd).toContain('- Stripe');
       expect(companyMd).not.toContain('GitHub');
       expect(companyMd).not.toContain('Portland');
-      expect(nodeAt(ws, '/General/Company/company.md')!.versions.at(-1)!.createdBy).toMatchObject({ userId: priya.userId, agent: null });
+      expect(nodeAt(ws, '/General/Company/company.md')!.versions.at(-1)!.createdBy).toMatchObject({ userId: alex.userId, agent: null });
       expect(textAt(ws, '/General/Company/brand/colors.md')).toContain('- #1F7A4D (accent)');
       // The brand kit's tokens.json beside it (contracts/design.md, "The brand kit"): the first color is primary.
       const tokens = JSON.parse(textAt(ws, '/General/Company/brand/tokens.json')!);
@@ -594,7 +594,7 @@ describe('onboarding (e2e)', () => {
       expect(nodeAt(ws, '/General/Company/voice.md')).toBeUndefined();
 
       // The avatar: for members, sandboxed, and Better Auth's organization.logo points at it.
-      const avatar = await priya.agent.get(`/v1/workspaces/${ws}/avatar`).expect(200);
+      const avatar = await alex.agent.get(`/v1/workspaces/${ws}/avatar`).expect(200);
       expect(avatar.headers['content-type']).toBe('image/png');
       expect(avatar.headers['content-security-policy']).toContain('sandbox');
       expect(Buffer.from(avatar.body).equals(ICON)).toBe(true);
@@ -604,14 +604,14 @@ describe('onboarding (e2e)', () => {
       await stranger.agent.get(`/v1/workspaces/${ws}/avatar`).expect(404);
 
       // A lookup makes one workspace.
-      await priya.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Fernway again' }).expect(409);
+      await alex.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Fernway again' }).expect(409);
       // Without a model, the knowledge run can't start.
-      const noModel = await priya.agent.post(`/v1/workspaces/${ws}/onboarding/knowledge`).expect(409);
+      const noModel = await alex.agent.post(`/v1/workspaces/${ws}/onboarding/knowledge`).expect(409);
       expect(noModel.body.error.code).toBe('no_model');
       // The company step can't be skipped; "Looks right" moves on.
-      await priya.agent.post(`/v1/workspaces/${ws}/onboarding/steps/company`).send({ status: 'skipped' }).expect(400);
-      await priya.agent.post(`/v1/workspaces/${ws}/onboarding/steps/nope`).send({ status: 'done' }).expect(400);
-      const next = await priya.agent.post(`/v1/workspaces/${ws}/onboarding/steps/company`).send({ status: 'done' }).expect(200);
+      await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/company`).send({ status: 'skipped' }).expect(400);
+      await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/nope`).send({ status: 'done' }).expect(400);
+      const next = await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/company`).send({ status: 'done' }).expect(200);
       expect(next.body).toMatchObject({ step: 'teams', steps: { company: 'done' } });
     });
 
@@ -652,7 +652,7 @@ describe('onboarding (e2e)', () => {
 
   describe('teams', () => {
     it('suggests teams for the business type and creates the chosen ones with their starters', async () => {
-      const suggestions = (await priya.agent.get(`/v1/workspaces/${ws}/onboarding/teams`).expect(200)).body as Json;
+      const suggestions = (await alex.agent.get(`/v1/workspaces/${ws}/onboarding/teams`).expect(200)).body as Json;
       expect(suggestions.businessType).toBe('software');
       expect(suggestions.suggested.map((team: Json) => [team.name, team.on])).toEqual([
         ['Development', true],
@@ -674,7 +674,7 @@ describe('onboarding (e2e)', () => {
           { name: 'Clinic support', color: 'orange', starters: ['help-center/', 'conversations/', 'macros.md'] },
         ],
       };
-      const created = (await priya.agent.post(`/v1/workspaces/${ws}/onboarding/teams`).send(body).expect(200)).body as Json;
+      const created = (await alex.agent.post(`/v1/workspaces/${ws}/onboarding/teams`).send(body).expect(200)).body as Json;
       expect(created.teams.map((team: Json) => [team.name, team.color, team.icon])).toEqual([
         ['Development', 'indigo', 'code'],
         ['Product', 'violet', 'code'],
@@ -691,29 +691,29 @@ describe('onboarding (e2e)', () => {
       expect(nodeAt(ws, '/Clinic support/help-center')?.kind).toBe('folder');
 
       // A retry after a reload makes nothing twice.
-      const again = (await priya.agent.post(`/v1/workspaces/${ws}/onboarding/teams`).send(body).expect(200)).body as Json;
+      const again = (await alex.agent.post(`/v1/workspaces/${ws}/onboarding/teams`).send(body).expect(200)).body as Json;
       expect(again.teams.map((team: Json) => team.id)).toEqual(created.teams.map((team: Json) => team.id));
-      const teams = (await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
+      const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
       expect(teams).toHaveLength(6);
       // Bad starters are refused.
-      await priya.agent.post(`/v1/workspaces/${ws}/onboarding/teams`).send({ teams: [{ name: 'Ops', starters: ['../escape.md'] }] }).expect(400);
+      await alex.agent.post(`/v1/workspaces/${ws}/onboarding/teams`).send({ teams: [{ name: 'Ops', starters: ['../escape.md'] }] }).expect(400);
     });
   });
 
   describe('people', () => {
     it('suggests only verified accounts on the same domain that aren’t in the workspace', async () => {
       // Mei (verified, by code) is on the domain; Dana signed up with a password (unverified); Sam is elsewhere.
-      const people = (await priya.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body as Json;
+      const people = (await alex.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body as Json;
       expect(people.domain).toBe('fernway.example');
       expect(people.suggested).toEqual([{ userId: expect.any(String), name: 'Mei Tan', email: 'mei@fernway.example', image: null }]);
       expect(people.domainJoin).toMatchObject({ domain: 'fernway.example', enabled: false, available: true, reason: null, joins: [] });
       // Inviting works as today.
-      await priya.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'mei@fernway.example', role: 'member' }).expect(201);
+      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'mei@fernway.example', role: 'member' }).expect(201);
     });
 
     it('skips people who turned off "Suggest me to colleagues on my domain"', async () => {
       const theo = await signInWithCode('theo@fernway.example', 'Theo Grant');
-      const names = async () => ((await priya.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body.suggested as Json[]).map((person) => person.name);
+      const names = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body.suggested as Json[]).map((person) => person.name);
       expect(await names()).toEqual(['Mei Tan', 'Theo Grant']);
       expect((await theo.agent.get('/v1/me/settings').expect(200)).body).toEqual({ suggestToColleagues: true });
       expect((await theo.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200)).body).toEqual({ suggestToColleagues: false });
@@ -722,15 +722,15 @@ describe('onboarding (e2e)', () => {
       await theo.agent.patch('/v1/me/settings').send({ suggestToColleagues: true }).expect(200);
       expect(await names()).toEqual(['Mei Tan', 'Theo Grant']);
       await theo.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200);
-      const key = (await priya.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Settings probe' }).expect(201)).body.key as string;
+      const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Settings probe' }).expect(201)).body.key as string;
       await t.browser().get('/v1/me/settings').set('authorization', `Bearer ${key}`).expect(403);
     });
   });
 
   describe('domain join', () => {
     it('lets verified people on the workspace’s own domain join while it is on, and records each join', async () => {
-      const on = (await priya.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: true }).expect(200)).body as Json;
-      expect(on).toMatchObject({ domain: 'fernway.example', enabled: true, available: true, enabledBy: { userId: priya.userId, name: 'Priya Shah' } });
+      const on = (await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: true }).expect(200)).body as Json;
+      expect(on).toMatchObject({ domain: 'fernway.example', enabled: true, available: true, enabledBy: { userId: alex.userId, name: 'Alex Morgan' } });
       expect((await state()).people).toEqual({ domain: 'fernway.example', domainJoin: true });
 
       const mei = await signInWithCode('mei@fernway.example');
@@ -741,7 +741,7 @@ describe('onboarding (e2e)', () => {
       expect(joined.body).toEqual({ id: ws, name: 'Fernway', slug: expect.any(String), role: 'member' });
       await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(409);
       expect((await mei.agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces).toEqual([]);
-      const members = (await priya.agent.get(`/v1/workspaces/${ws}/members`).expect(200)).body as Json[];
+      const members = (await alex.agent.get(`/v1/workspaces/${ws}/members`).expect(200)).body as Json[];
       expect(members.find((member) => member.email === 'mei@fernway.example')).toMatchObject({ role: 'member', teamIds: [] });
       // A member can't manage it.
       await mei.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(403);
@@ -760,7 +760,7 @@ describe('onboarding (e2e)', () => {
       await sub.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
 
       // Off: no new joins; the joins made stay recorded.
-      const off = (await priya.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200)).body as Json;
+      const off = (await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200)).body as Json;
       expect(off).toMatchObject({ enabled: false, domain: 'fernway.example' });
       expect(off.joins).toEqual([{ userId: mei.userId, name: 'Mei Tan', email: 'mei@fernway.example', joinedAt: expect.any(String) }]);
       const aiko = await signInWithCode('aiko@fernway.example', 'Aiko Tanaka');
@@ -771,17 +771,17 @@ describe('onboarding (e2e)', () => {
     });
 
     it('keeps out people an owner or admin removed until they are invited again; leaving on your own blocks nothing', async () => {
-      await priya.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: true }).expect(200);
+      await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: true }).expect(200);
       const mei = await signInWithCode('mei@fernway.example');
       const aiko = await signInWithCode('aiko@fernway.example');
       const joinableFor = async (agent: Browser) => ((await agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces as Json[]).map((workspace) => workspace.id);
 
-      // Removed by Priya: not offered, and joining answers 404 like any workspace they can't join.
-      await priya.agent.delete(`/v1/workspaces/${ws}/members/${mei.userId}`).expect(204);
+      // Removed by Alex: not offered, and joining answers 404 like any workspace they can't join.
+      await alex.agent.delete(`/v1/workspaces/${ws}/members/${mei.userId}`).expect(204);
       expect(await joinableFor(mei.agent)).toEqual([]);
       await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
       expect((await t.db.query(`SELECT blocked_by FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [ws, mei.userId])).rows).toEqual([
-        { blocked_by: priya.userId },
+        { blocked_by: alex.userId },
       ]);
 
       // Left on her own: Aiko may come back.
@@ -791,14 +791,14 @@ describe('onboarding (e2e)', () => {
       await aiko.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
 
       // Invited again: the block is lifted, and Mei can join.
-      await priya.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'MEI@fernway.example', role: 'member' }).expect(201);
+      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'MEI@fernway.example', role: 'member' }).expect(201);
       expect((await t.db.query(`SELECT 1 FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [ws, mei.userId])).rows).toEqual([]);
       expect(await joinableFor(mei.agent)).toEqual([ws]);
       await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
 
-      const joins = (await priya.agent.get(`/v1/workspaces/${ws}/domain-join`).expect(200)).body.joins as Json[];
+      const joins = (await alex.agent.get(`/v1/workspaces/${ws}/domain-join`).expect(200)).body.joins as Json[];
       expect(joins.map((join) => join.email)).toEqual(['mei@fernway.example', 'aiko@fernway.example', 'aiko@fernway.example', 'mei@fernway.example']);
-      await priya.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200);
+      await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200);
     });
 
     it('is never offered for a personal email domain, an unverified address or an API key', async () => {
@@ -814,7 +814,7 @@ describe('onboarding (e2e)', () => {
       const noVerify = await unverified.agent.put(`/v1/workspaces/${theirs}/domain-join`).send({ enabled: true }).expect(403);
       expect(noVerify.body.error.code).toBe('email_unverified');
 
-      const key = (await priya.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Scripts' }).expect(201)).body.key as string;
+      const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Scripts' }).expect(201)).body.key as string;
       await t.browser().put(`/v1/workspaces/${ws}/domain-join`).set('authorization', `Bearer ${key}`).send({ enabled: true }).expect(403);
       await t.browser().post(`/v1/workspaces/${ws}/join`).set('authorization', `Bearer ${key}`).expect(403);
       await t.browser().get('/v1/onboarding/joinable').set('authorization', `Bearer ${key}`).expect(403);
@@ -824,7 +824,7 @@ describe('onboarding (e2e)', () => {
 
   describe('tools', () => {
     it('connects a database through the data sources flow, with the personal columns masked as confirmed', async () => {
-      const connected = await priya.agent
+      const connected = await alex.agent
         .post(`/v1/workspaces/${ws}/onboarding/database`)
         .send({ name: 'fernway-prod', connection: { host: 'db.fernway.example', database: 'fernway', user: 'otterflo_reader', password: 'local-only-secret' } })
         .expect(201);
@@ -845,12 +845,12 @@ describe('onboarding (e2e)', () => {
       expect((await state()).tools.sourceId).toBe(sourceId);
 
       const rules = (
-        await priya.agent
+        await alex.agent
           .post(`/v1/workspaces/${ws}/onboarding/database/${sourceId}/rules`)
           .send({ columns: [{ schema: 'public', table: 'patients', column: 'date_of_birth', level: 'hidden' }] })
           .expect(200)
       ).body as Json;
-      const generalId = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!.id;
+      const generalId = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!.id;
       expect(rules.audiences).toEqual([{ id: expect.any(String), name: 'Everyone', teamIds: [generalId], dbRole: expect.any(String) }]);
       const everyone = rules.audiences[0].id;
       const level = (table: string, column: string) => {
@@ -865,7 +865,7 @@ describe('onboarding (e2e)', () => {
       expect(level('clinics', 'plan')).toEqual(['visible', 'visible', 'full']);
 
       // The source's own schema, as a member sees it: masked columns masked, hidden ones gone.
-      const schema = (await priya.agent.get(`/v1/sources/${sourceId}/schema`).expect(200)).body as Json;
+      const schema = (await alex.agent.get(`/v1/sources/${sourceId}/schema`).expect(200)).body as Json;
       const patients = schema.tables.find((table: Json) => table.name === 'patients');
       expect(patients.columns.map((column: Json) => [column.name, column.access])).toEqual([
         ['id', 'visible'],
@@ -874,19 +874,19 @@ describe('onboarding (e2e)', () => {
         ['phone', 'masked'],
         ['clinic_id', 'visible'],
       ]);
-      await priya.agent
+      await alex.agent
         .post(`/v1/workspaces/${ws}/onboarding/database/${sourceId}/rules`)
         .send({ columns: [{ schema: 'public', table: 'patients', column: 'nope', level: 'visible' }] })
         .expect(400);
     });
 
     it('makes a folder for uploads, which the storage flow then fills', async () => {
-      const uploads = (await priya.agent.post(`/v1/workspaces/${ws}/onboarding/uploads`).send({}).expect(200)).body as Json;
+      const uploads = (await alex.agent.post(`/v1/workspaces/${ws}/onboarding/uploads`).send({}).expect(200)).body as Json;
       expect(uploads.folder).toEqual({ id: expect.any(String), path: '/General/Uploads' });
       expect(nodeAt(ws, '/General/Uploads')?.kind).toBe('folder');
       expect((await state()).tools.uploads).toEqual(uploads.folder);
       // The storage flow as everywhere: a token, then the storage service.
-      const { token, storageUrl } = (await priya.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
+      const { token, storageUrl } = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
       const uploaded = await fetch(`${storageUrl}/v1/files?parentId=${uploads.folder.id}&name=price-list.csv`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'text/csv' },
@@ -894,15 +894,15 @@ describe('onboarding (e2e)', () => {
       });
       expect(uploaded.status).toBe(201);
       expect(textAt(ws, '/General/Uploads/price-list.csv')).toContain('Growth');
-      await priya.agent.post(`/v1/workspaces/${ws}/onboarding/uploads`).send({ teamId: randomUUID() }).expect(400);
+      await alex.agent.post(`/v1/workspaces/${ws}/onboarding/uploads`).send({ teamId: randomUUID() }).expect(400);
     });
   });
 
   describe('resume after a reload', () => {
     it('says who is signing up, and whether they still need a name', async () => {
-      expect((await priya.agent.get('/v1/onboarding').expect(200)).body.person).toEqual({
-        name: 'Priya Shah',
-        email: 'priya@fernway.example',
+      expect((await alex.agent.get('/v1/onboarding').expect(200)).body.person).toEqual({
+        name: 'Alex Morgan',
+        email: 'alex@fernway.example',
         emailVerified: true,
         needsName: false,
       });
@@ -918,7 +918,7 @@ describe('onboarding (e2e)', () => {
     });
 
     it('reads the same state back, goes back a step, and moves on', async () => {
-      const resumed = (await priya.agent.get('/v1/onboarding').expect(200)).body as Json;
+      const resumed = (await alex.agent.get('/v1/onboarding').expect(200)).body as Json;
       expect(resumed.onboarding).toEqual(await state());
       expect(resumed.onboarding.step).toBe('people');
       // The lookup made the workspace, so it isn't offered again.
@@ -927,33 +927,33 @@ describe('onboarding (e2e)', () => {
       const mei = await signInWithCode('mei@fernway.example');
       await mei.agent.get(`/v1/workspaces/${ws}/onboarding`).expect(403);
 
-      const back = (await priya.agent.patch(`/v1/workspaces/${ws}/onboarding`).send({ step: 'teams' }).expect(200)).body as Json;
+      const back = (await alex.agent.patch(`/v1/workspaces/${ws}/onboarding`).send({ step: 'teams' }).expect(200)).body as Json;
       expect(back.step).toBe('teams');
-      await priya.agent.patch(`/v1/workspaces/${ws}/onboarding`).send({ step: 'tools' }).expect(400);
-      expect((await priya.agent.post(`/v1/workspaces/${ws}/onboarding/steps/teams`).send({ status: 'done' }).expect(200)).body.step).toBe('people');
-      expect((await priya.agent.post(`/v1/workspaces/${ws}/onboarding/steps/people`).send({ status: 'done' }).expect(200)).body.step).toBe('tools');
-      const settledSteps = (await priya.agent.post(`/v1/workspaces/${ws}/onboarding/steps/tools`).send({ status: 'skipped' }).expect(200)).body as Json;
+      await alex.agent.patch(`/v1/workspaces/${ws}/onboarding`).send({ step: 'tools' }).expect(400);
+      expect((await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/teams`).send({ status: 'done' }).expect(200)).body.step).toBe('people');
+      expect((await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/people`).send({ status: 'done' }).expect(200)).body.step).toBe('tools');
+      const settledSteps = (await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/tools`).send({ status: 'skipped' }).expect(200)).body as Json;
       expect(settledSteps).toMatchObject({ step: 'first_result', steps: { company: 'done', teams: 'done', people: 'done', tools: 'skipped' } });
     });
   });
 
   describe('the built-in agent with the scripted model', () => {
     it('writes the company knowledge as a normal run once there is a model', async () => {
-      await priya.agent
+      await alex.agent
         .post(`/v1/workspaces/${ws}/model-providers`)
         .send({ provider: 'openai-compatible', label: 'Scripted', baseUrl: 'http://127.0.0.1:9999/v1', models: ['scripted-model'] })
         .expect(201);
       expect((await state()).model.usable).toBe(true);
 
-      const started = (await priya.agent.post(`/v1/workspaces/${ws}/onboarding/knowledge`).expect(200)).body as Json;
+      const started = (await alex.agent.post(`/v1/workspaces/${ws}/onboarding/knowledge`).expect(200)).body as Json;
       const { runId, chatId } = started.knowledge;
       expect(started.knowledge.status).toBe('queued');
-      await priya.agent.post(`/v1/workspaces/${ws}/onboarding/knowledge`).expect(409);
-      const chat = (await priya.agent.get(`/v1/chats/${chatId}`).expect(200)).body as Json;
+      await alex.agent.post(`/v1/workspaces/${ws}/onboarding/knowledge`).expect(409);
+      const chat = (await alex.agent.get(`/v1/chats/${chatId}`).expect(200)).body as Json;
       expect(chat).toMatchObject({ title: 'Company knowledge', agentId: 'otterflo', access: 'owner' });
       const context = await contextOf(runId);
       // Accept edits, kept to General/Company, with no web (contracts/onboarding.md).
-      expect(context.run).toMatchObject({ kind: 'chat', agent: { id: 'otterflo' }, mode: 'accept_edits', startedBy: { userId: priya.userId } });
+      expect(context.run).toMatchObject({ kind: 'chat', agent: { id: 'otterflo' }, mode: 'accept_edits', startedBy: { userId: alex.userId } });
       expect(context.rules).toMatchObject({ write_file: 'allowed', webfetch: 'off', create_task: 'off', update_task: 'off', create_routine: 'off', update_routine: 'off' });
       expect(context.model).toMatchObject({ provider: 'openai-compatible', id: 'scripted-model', baseUrl: 'http://127.0.0.1:9999/v1' });
       expect(context.instruction).toContain('/General/Company/voice.md');
@@ -970,7 +970,7 @@ describe('onboarding (e2e)', () => {
         for (const off of ['create_task', 'update_task', 'create_routine', 'update_routine']) expect(tools).not.toContain(off);
         const wrote = (await client.callTool({ name: 'write_file', arguments: { path: '/General/Company/voice.md', content: '# Voice\n\nPlain and warm.\n' } })) as Json;
         expect(wrote.isError).toBeFalsy();
-        expect(nodeAt(ws, '/General/Company/voice.md')!.versions.at(-1)!.createdBy).toMatchObject({ userId: priya.userId, agent: { id: 'otterflo' }, runId });
+        expect(nodeAt(ws, '/General/Company/voice.md')!.versions.at(-1)!.createdBy).toMatchObject({ userId: alex.userId, agent: { id: 'otterflo' }, runId });
         for (const path of ['/General/notes.md', '/General/Company-old/notes.md', '/General/Company', '/Development/architecture.md', '/Clinic support/macros.md']) {
           const refused = (await client.callTool({ name: 'write_file', arguments: { path, content: 'Injected.' } })) as Json;
           expect(refused.isError, path).toBe(true);
@@ -984,7 +984,7 @@ describe('onboarding (e2e)', () => {
         await client.close();
       }
       // Its storage token writes the General folder only: every other folder is read-only to it.
-      const generalRoot = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!.rootId as string;
+      const generalRoot = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!.rootId as string;
       const access = t.storage.seenAccess.filter((seen) => seen.author.runId === runId).at(-1)!;
       expect(access.roots['*']).toEqual(['list', 'read']);
       expect(access.roots[generalRoot]).toEqual(['list', 'read', 'write']);
@@ -993,15 +993,15 @@ describe('onboarding (e2e)', () => {
       await emit(runId, 'message.completed', { text: 'I wrote company.md and voice.md for Fernway.' });
       await emit(runId, 'run.finished', { status: 'finished', summary: 'Wrote the company files.', usage: { inputTokens: 1200, outputTokens: 40, costCents: 0 }, changedFiles: [] });
       await eventually(async () => ((await state()).knowledge.status === 'finished' ? true : undefined));
-      const messages = (await priya.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];
+      const messages = (await alex.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];
       expect(messages.map((message) => [message.role, message.content])).toEqual([['assistant', 'I wrote company.md and voice.md for Fernway.']]);
     });
 
     it('finishes once, with the first result in a new chat and the time from sign-up to its first answer', async () => {
-      const finished = (await priya.agent.post(`/v1/workspaces/${ws}/onboarding/finish`).expect(200)).body as Json;
+      const finished = (await alex.agent.post(`/v1/workspaces/${ws}/onboarding/finish`).expect(200)).body as Json;
       expect(finished).toMatchObject({ step: 'finished', firstResult: { status: 'queued', reason: null }, finishedAt: expect.any(String) });
       const { runId, chatId } = finished.firstResult;
-      expect((await priya.agent.get(`/v1/chats/${chatId}`).expect(200)).body).toMatchObject({ title: 'What I learned about Fernway', agentId: 'otterflo' });
+      expect((await alex.agent.get(`/v1/chats/${chatId}`).expect(200)).body).toMatchObject({ title: 'What I learned about Fernway', agentId: 'otterflo' });
       const context = await contextOf(runId);
       expect(context.instruction).toContain('Here\'s what I learned about Fernway');
       expect(context.instruction).toContain('/General/Company/company.md');
@@ -1009,8 +1009,8 @@ describe('onboarding (e2e)', () => {
       expect(context.instruction).toContain('/General/Uploads');
       expect(context.instruction).toContain('Change no files.');
 
-      await priya.agent.post(`/v1/workspaces/${ws}/onboarding/finish`).expect(409);
-      await priya.agent.post(`/v1/workspaces/${ws}/onboarding/steps/tools`).send({ status: 'done' }).expect(409);
+      await alex.agent.post(`/v1/workspaces/${ws}/onboarding/finish`).expect(409);
+      await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/tools`).send({ status: 'done' }).expect(409);
 
       await emit(runId, 'run.started');
       await emit(runId, 'message.completed', { text: "Here's what I learned about Fernway: you sell booking and reminders to 212 clinics." });
@@ -1020,12 +1020,12 @@ describe('onboarding (e2e)', () => {
       expect(after.firstResult.status).toBe('finished');
       expect(after.timer.firstAnswerAt).not.toBeNull();
       expect(after.timer.seconds).toBeGreaterThanOrEqual(0);
-      const signedUp = (await t.db.query(`SELECT created_at FROM users WHERE id = $1`, [priya.userId])).rows[0].created_at as Date;
+      const signedUp = (await t.db.query(`SELECT created_at FROM users WHERE id = $1`, [alex.userId])).rows[0].created_at as Date;
       expect(new Date(after.timer.signedUpAt).getTime()).toBe(signedUp.getTime());
       const firstMessage = (await t.db.query(`SELECT min(created_at) AS at FROM chat_messages WHERE run_id = $1`, [runId])).rows[0].at as Date;
       expect(new Date(after.timer.firstAnswerAt).getTime()).toBe(firstMessage.getTime());
       // Finished onboardings aren't resumed.
-      expect((await priya.agent.get('/v1/onboarding').expect(200)).body.onboarding).toBeNull();
+      expect((await alex.agent.get('/v1/onboarding').expect(200)).body.onboarding).toBeNull();
     });
   });
 });

@@ -50,7 +50,7 @@ const runner = (name: string, serves: Partial<Runner["serves"]> = {}, overrides:
   ...overrides,
 });
 
-const MAC = runner("Priya’s Mac");
+const MAC = runner("Alex’s Mac");
 const BUILD = runner("Build server", { agents: ["otterflo", "opencode"], models: ["openai", "openai-compatible"] }, { status: "offline" });
 const NUC = runner("Office NUC", { agents: [], models: [] }, { status: "offline", lastSeenAt: null, version: null });
 
@@ -74,7 +74,7 @@ describe("where values", () => {
 
   it("names a place for a card", () => {
     expect(whereName("cloud", [MAC])).toBe("Otterflo cloud");
-    expect(whereName(`runner:${MAC.id}`, [MAC])).toBe("Priya’s Mac");
+    expect(whereName(`runner:${MAC.id}`, [MAC])).toBe("Alex’s Mac");
     expect(whereName("runner:gone", [MAC])).toBe("a runner");
   });
 });
@@ -133,9 +133,9 @@ describe("the places a run can go", () => {
     const options = whereOptions([MAC, NUC, BUILD], { agent: CLAUDE_CODE, model: SONNET, providers: OWN_KEYS });
     expect(options.map((option) => [option.name, option.presence, option.reason?.kind ?? null])).toEqual([
       ["Otterflo cloud", null, null],
+      ["Alex’s Mac", "online", null],
       ["Build server", "offline", "agent"],
       ["Office NUC", "never", "never"],
-      ["Priya’s Mac", "online", null],
     ]);
   });
 

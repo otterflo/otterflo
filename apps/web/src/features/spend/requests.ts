@@ -269,7 +269,7 @@ export function allowNote(request: SpendRequest): string {
   return `Allow this run lets ${first}'s one run go up to ${cap} over. Everyone else stays refused.`;
 }
 
-/** What the asker reads once it is answered: "Dana allowed your run", "Priya raised Marketing's budget by $100". */
+/** What the asker reads once it is answered: "Dana allowed your run", "Alex raised Marketing's budget by $100". */
 export function outcomeTitle(request: SpendRequest): string {
   const by = request.decidedBy?.name.split(/\s+/)[0] ?? "An owner";
   const what = request.run.stoppedRunId ? "your run to carry on" : "your run";

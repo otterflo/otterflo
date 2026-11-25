@@ -10,7 +10,7 @@ const drive = (id: string, userId: string, on: boolean, onThisMac: number | null
   workspace: { id, name: id, slug: id, role: "owner" },
   name: id,
   on,
-  path: on ? `/Users/priya/Otterflo/${id}` : null,
+  path: on ? `/Users/alex/Otterflo/${id}` : null,
   displayPath: on ? `~/Otterflo/${id}` : null,
   keepOnThisMac: false,
   kept: [],
@@ -41,13 +41,13 @@ describe("desktop formatting", () => {
 
   it("writes the command Terminal runs in the drive", () => {
     expect(claudeCommand("~/Otterflo/Fernway")).toBe("cd ~/Otterflo/Fernway && claude");
-    expect(claudeCommand("~/Otterflo/Priya's sandbox")).toBe("cd ~/'Otterflo/Priya'\\''s sandbox' && claude");
+    expect(claudeCommand("~/Otterflo/Alex's sandbox")).toBe("cd ~/'Otterflo/Alex'\\''s sandbox' && claude");
     expect(claudeCommand("/Volumes/Work/Fernway Software")).toBe("cd '/Volumes/Work/Fernway Software' && claude");
   });
 
   it("names MCP servers as the app does", () => {
     expect(serverName("fernway")).toBe("otterflo-fernway");
-    expect(serverName("Priya's sandbox")).toBe("otterflo-priya-s-sandbox");
+    expect(serverName("Alex's sandbox")).toBe("otterflo-alex-s-sandbox");
     expect(serverName("")).toBe("otterflo");
   });
 

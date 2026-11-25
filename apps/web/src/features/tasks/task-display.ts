@@ -16,7 +16,7 @@ export function assigneeOf(task: Pick<TaskSummary, "assignee">): TaskAssignee | 
   return assignee.type === "agent" ? { ...assignee, name: agentDisplayName(assignee) } : assignee;
 }
 
-/** "Claude Code for Priya", with how long it has run. Null when no agent is on the task. */
+/** "Claude Code for Alex", with how long it has run. Null when no agent is on the task. */
 export function runningOf(task: Pick<TaskSummary, "running">, now: Date): { agentName: string; startedFor: string; elapsed: string } | null {
   const running = task.running;
   if (!running) return null;

@@ -22,7 +22,7 @@ const routine: Routine = {
   name: "Morning brief",
   description: "",
   folder: { teamId: TEAM, projectId: null, name: "Development", path: "/Development" },
-  owner: { userId: "u1", name: "Priya Shah" },
+  owner: { userId: "u1", name: "Alex Morgan" },
   agent: { id: "claude-code", name: "Claude Code", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
   mode: "ask_before_changes",
   budget: { maxCostCents: 200, maxMinutes: null },

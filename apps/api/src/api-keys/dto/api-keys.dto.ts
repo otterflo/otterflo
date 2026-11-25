@@ -25,7 +25,7 @@ class ApiKeyCreatorDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 }
 

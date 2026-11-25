@@ -63,7 +63,7 @@ The Swift names are what UniFFI generates (`import OtterfloSync`). Every `async`
 
 Free functions: `rootItemId()`, `isNeverSynced(path:)`, `neverSyncedList()`, `conflictCopyName(name:device:)`, and two for the app, which opens the same state file as the extension: `recordAgentEdit(stateDir:path:agent:)` and `readConflicts(stateDir:)`.
 
-`EngineConfig`: `workspaceId`; `stateDir`; `tempDir` (use `NSFileProviderManager.temporaryDirectoryURL()`; `<stateDir>/tmp` when nil); `deviceName` ("Priya's Mac", at most 64 characters used); `cacheMaxBytes` (2 GB when nil); `displayName` (the workspace's name).
+`EngineConfig`: `workspaceId`; `stateDir`; `tempDir` (use `NSFileProviderManager.temporaryDirectoryURL()`; `<stateDir>/tmp` when nil); `deviceName` ("Alex's Mac", at most 64 characters used); `cacheMaxBytes` (2 GB when nil); `displayName` (the workspace's name).
 
 In Rust, `Engine` has the same methods (`Engine::open(config, credentials)`), plus `refresh()` (bring the state up to date from the stored cursor) and `held(id)`. `start_feed(engine, listener)` returns a `FeedHandle`.
 

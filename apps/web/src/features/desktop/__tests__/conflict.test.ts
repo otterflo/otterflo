@@ -25,7 +25,7 @@ describe("a conflict side by side (D15)", () => {
   it("names the choices and the file", () => {
     expect(choiceLabel("both")).toBe("Keep both");
     expect(choiceLabel("mac")).toBe("Use this Mac’s");
-    expect(baseName("/Sales/pricing-faq (Priya's Mac).md")).toBe("pricing-faq (Priya's Mac).md");
+    expect(baseName("/Sales/pricing-faq (Alex's Mac).md")).toBe("pricing-faq (Alex's Mac).md");
     expect(teamFolder("/Sales/pricing-faq.md")).toBe("Sales");
     expect(teamFolder("/top.md")).toBeNull();
     expect(headingOf("## Goals")).toEqual({ level: 2, text: "Goals" });

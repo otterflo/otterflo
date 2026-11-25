@@ -24,7 +24,7 @@ public struct DriveRecord: Codable, Equatable, Sendable {
     public var apiUrl: String
     /// The web app, such as `https://app.otterflo.com`, for "Copy Otterflo link".
     public var webUrl: String
-    /// The Mac's name, for device labels and conflict copies ("Priya's Mac").
+    /// The Mac's name, for device labels and conflict copies ("Alex's Mac").
     public var device: String
     /// `otterflo` (the sync engine) or `dev` (Debug builds only: a local folder stands in for the
     /// server). Missing means `otterflo`.

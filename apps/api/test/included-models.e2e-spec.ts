@@ -31,7 +31,7 @@ type Browser = request.Agent;
 describe('included models (e2e)', () => {
   let t: TestApp;
   let outbox: Array<{ to: string; subject: string }>;
-  let priya: { agent: Browser; userId: string };
+  let alex: { agent: Browser; userId: string };
   let ws: string;
   let knowledge: { runId: string; chatId: string };
   let first: { runId: string; chatId: string };
@@ -93,7 +93,7 @@ describe('included models (e2e)', () => {
     t = await startTestApp();
     const { MailService } = await import('../src/mail/services/mail.service.js');
     outbox = t.app.get(MailService).outbox;
-    priya = await signInWithCode('priya@quill.example', 'Priya Shah');
+    alex = await signInWithCode('alex@quill.example', 'Alex Morgan');
   });
   afterAll(async () => {
     await t?.close();
@@ -104,13 +104,13 @@ describe('included models (e2e)', () => {
   });
 
   it('starts the company knowledge run and the first answer at Company confirm', async () => {
-    const lookupId = await seedLookup('priya@quill.example', priya.userId, 'quill.example');
-    const confirmed = (await priya.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Quillfeather Labs', shortName: 'Quillfeather' }).expect(201)).body as Json;
+    const lookupId = await seedLookup('alex@quill.example', alex.userId, 'quill.example');
+    const confirmed = (await alex.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Quillfeather Labs', shortName: 'Quillfeather' }).expect(201)).body as Json;
     ws = confirmed.workspaceId;
     expect(confirmed).toMatchObject({ model: { usable: true }, knowledge: { status: 'queued' }, firstResult: { status: 'queued', reason: null } });
     knowledge = { runId: confirmed.knowledge.runId, chatId: confirmed.knowledge.chatId };
     first = { runId: confirmed.firstResult.runId, chatId: confirmed.firstResult.chatId };
-    expect((await priya.agent.get(`/v1/chats/${first.chatId}`).expect(200)).body.title).toBe('What I learned about Quillfeather');
+    expect((await alex.agent.get(`/v1/chats/${first.chatId}`).expect(200)).body.title).toBe('What I learned about Quillfeather');
 
     // The knowledge run: Accept edits, kept to General/Company, on the included model with the deployment's key.
     const context = await contextOf(knowledge.runId);
@@ -129,14 +129,14 @@ describe('included models (e2e)', () => {
   });
 
   it('shows them as one read-only Included row, and never stores or returns the key', async () => {
-    const providers = await priya.agent.get(`/v1/workspaces/${ws}/model-providers`).expect(200);
+    const providers = await alex.agent.get(`/v1/workspaces/${ws}/model-providers`).expect(200);
     expect(providers.body).toEqual([
       { id: 'included', provider: 'openai-compatible', label: 'Included', baseUrl: null, models: ['scripted-model'], isDefault: true, hasKey: true, addedBy: null, createdAt: null, included: true },
     ]);
     expect(providers.text).not.toContain(INCLUDED_KEY);
-    await priya.agent.delete(`/v1/workspaces/${ws}/model-providers/included`).expect(404);
-    expect((await priya.agent.get(`/v1/workspaces/${ws}/agent-settings`).expect(200)).body.defaultModel).toEqual({ provider: 'openai-compatible', id: 'scripted-model' });
-    const agents = (await priya.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[];
+    await alex.agent.delete(`/v1/workspaces/${ws}/model-providers/included`).expect(404);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/agent-settings`).expect(200)).body.defaultModel).toEqual({ provider: 'openai-compatible', id: 'scripted-model' });
+    const agents = (await alex.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[];
     expect(agents.find((agent) => agent.id === 'otterflo')!.models).toEqual([expect.objectContaining({ id: 'scripted-model', provider: 'openai-compatible' })]);
     const stored = await t.db.query(
       `SELECT (SELECT count(*) FROM model_providers WHERE workspace_id = $1)::int AS providers,
@@ -160,19 +160,19 @@ describe('included models (e2e)', () => {
       limitCents: 100,
       summary: "This month's included AI is used up.",
     });
-    const start = await chatRun(priya.agent, ws);
+    const start = await chatRun(alex.agent, ws);
     expect(start.status).toBe(403);
     expect(start.body.error).toMatchObject({ code: 'included_spent', message: "This month's included AI is used up. Add your own key in Settings.", limit: 'month' });
-    expect((await usage(priya.agent, ws)).included).toEqual({ allowanceCents: 100, spentCents: 0, heldCents: 100 });
+    expect((await usage(alex.agent, ws)).included).toEqual({ allowanceCents: 100, spentCents: 0, heldCents: 100 });
 
     // Settled at what it spent; the rest goes back to the allowance. No Inbox item: nobody owns the cap.
     await emit(knowledge.runId, 'run.started');
     await emit(knowledge.runId, 'run.finished', { status: 'finished', summary: 'Wrote the company files.', usage: { inputTokens: 1000, outputTokens: 200, costCents: 60 }, changedFiles: [] });
-    await eventually(async () => ((await usage(priya.agent, ws)).included.heldCents === 0 ? true : undefined));
-    const after = await usage(priya.agent, ws);
+    await eventually(async () => ((await usage(alex.agent, ws)).included.heldCents === 0 ? true : undefined));
+    const after = await usage(alex.agent, ws);
     expect(after.included).toEqual({ allowanceCents: 100, spentCents: 60, heldCents: 0 });
     expect(after.totals.costCents).toBe(60);
-    expect((await priya.agent.get(`/v1/workspaces/${ws}/inbox/budgets`).expect(200)).body).toEqual([]);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/inbox/budgets`).expect(200)).body).toEqual([]);
   });
 
   it('caps the whole deployment’s day across workspaces', async () => {
@@ -198,7 +198,7 @@ describe('included models (e2e)', () => {
 
   it('is for verified addresses only', async () => {
     const agent = t.browser();
-    await agent.post('/api/auth/sign-up/email').send({ name: 'Dana Ortiz', email: `dana.${randomUUID().slice(0, 6)}@quill.example`, password: PASSWORD }).expect(200);
+    await agent.post('/api/auth/sign-up/email').send({ name: 'Dana Brooks', email: `dana.${randomUUID().slice(0, 6)}@quill.example`, password: PASSWORD }).expect(200);
     const workspaceId = (await agent.post('/v1/workspaces').send({ name: 'Unverified' }).expect(201)).body.id as string;
     const start = await chatRun(agent, workspaceId);
     expect(start.status).toBe(403);
@@ -213,28 +213,28 @@ describe('included models (e2e)', () => {
     await eventually(async () => ((await t.db.query(`SELECT settled_at FROM run_spend WHERE run_id = $1`, [first.runId])).rows[0].settled_at ? true : undefined));
     const charged = (await t.db.query(`SELECT spent_cents::float AS spent, priced FROM run_spend WHERE run_id = $1`, [first.runId])).rows[0];
     expect(charged).toEqual({ spent: 20, priced: true });
-    expect((await priya.agent.get(`/v1/runs/${first.runId}`).expect(200)).body.usage).toMatchObject({ inputTokens: 100_000, outputTokens: 50_000, costCents: 20 });
-    const after = await usage(priya.agent, ws);
+    expect((await alex.agent.get(`/v1/runs/${first.runId}`).expect(200)).body.usage).toMatchObject({ inputTokens: 100_000, outputTokens: 50_000, costCents: 20 });
+    const after = await usage(alex.agent, ws);
     expect(after.included).toEqual({ allowanceCents: 100, spentCents: 80, heldCents: 0 });
     expect(after.totals).toMatchObject({ costCents: 80, unpricedRuns: 0 });
   });
 
   it('stops serving a workspace once it adds a provider of its own', async () => {
     const own = (
-      await priya.agent
+      await alex.agent
         .post(`/v1/workspaces/${ws}/model-providers`)
         .send({ provider: 'openai-compatible', label: 'Own', baseUrl: 'http://127.0.0.1:9998/v1', models: ['own-model'], apiKey: 'own-key-0001' })
         .expect(201)
     ).body as Json;
     expect(own.isDefault).toBe(true);
-    const providers = (await priya.agent.get(`/v1/workspaces/${ws}/model-providers`).expect(200)).body as Json[];
+    const providers = (await alex.agent.get(`/v1/workspaces/${ws}/model-providers`).expect(200)).body as Json[];
     expect(providers.map((provider) => [provider.id === 'included' ? 'included' : 'own', provider.isDefault])).toEqual([
       ['own', true],
       ['included', false],
     ]);
     // The month's allowance doesn't stop runs on its own key.
-    await priya.agent.put(`/v1/workspaces/${ws}/model-prices`).send({ provider: 'openai-compatible', model: 'own-model', inputUsdPerMTok: 1, outputUsdPerMTok: 1 }).expect(200);
-    const started = await chatRun(priya.agent, ws);
+    await alex.agent.put(`/v1/workspaces/${ws}/model-prices`).send({ provider: 'openai-compatible', model: 'own-model', inputUsdPerMTok: 1, outputUsdPerMTok: 1 }).expect(200);
+    const started = await chatRun(alex.agent, ws);
     expect(started.status).toBe(201);
     const context = await contextOf(started.body.runId);
     expect(context.model).toMatchObject({ id: 'own-model', providerId: own.id, apiKey: 'own-key-0001' });

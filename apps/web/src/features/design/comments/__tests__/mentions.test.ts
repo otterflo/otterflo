@@ -34,12 +34,12 @@ describe("mentionsIn", () => {
 describe("encodeMentions", () => {
   const picked = [
     { kind: "user" as const, id: "u1", name: "Sam" },
-    { kind: "user" as const, id: "u2", name: "Sam Okafor" },
+    { kind: "user" as const, id: "u2", name: "Sam Taylor" },
     { kind: "agent" as const, id: "claude-code", name: "Claude Code" },
   ];
 
   it("turns picked names into tokens, longer names first", () => {
-    expect(encodeMentions("@Claude Code move it. Thanks @Sam Okafor!", picked)).toBe(`${mentionToken({ kind: "agent", id: "claude-code" })} move it. Thanks <@user:u2>!`);
+    expect(encodeMentions("@Claude Code move it. Thanks @Sam Taylor!", picked)).toBe(`${mentionToken({ kind: "agent", id: "claude-code" })} move it. Thanks <@user:u2>!`);
     expect(encodeMentions("cc @Sam", picked)).toBe("cc <@user:u1>");
   });
 
@@ -65,8 +65,8 @@ describe("plainBody", () => {
 
 describe("mentionCandidates", () => {
   const candidates: MentionCandidate[] = [
-    { kind: "user", id: "u1", name: "Priya Shah" },
-    { kind: "user", id: "u2", name: "Sam Okafor" },
+    { kind: "user", id: "u1", name: "Alex Morgan" },
+    { kind: "user", id: "u2", name: "Sam Taylor" },
     { kind: "agent", id: "claude-code", name: "Claude Code" },
     { kind: "agent", id: "otterflo", name: "Otterflo" },
   ];
@@ -76,8 +76,8 @@ describe("mentionCandidates", () => {
   });
 
   it("matches the start of a name, then any word, then anywhere", () => {
-    expect(mentionCandidates("o", candidates).map((item) => item.id)).toEqual(["otterflo", "claude-code", "u2"]);
-    expect(mentionCandidates("sha", candidates).map((item) => item.id)).toEqual(["u1"]);
+    expect(mentionCandidates("o", candidates).map((item) => item.id)).toEqual(["otterflo", "claude-code", "u1", "u2"]);
+    expect(mentionCandidates("mor", candidates).map((item) => item.id)).toEqual(["u1"]);
     expect(mentionCandidates("zz", candidates)).toEqual([]);
   });
 

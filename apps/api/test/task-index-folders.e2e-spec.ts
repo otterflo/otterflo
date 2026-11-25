@@ -8,30 +8,30 @@ type Json = Record<string, any>;
 
 describe('the task index and late folder deletes (e2e)', () => {
   let t: TestApp;
-  let priya: Awaited<ReturnType<TestApp['signUp']>>;
+  let alex: Awaited<ReturnType<TestApp['signUp']>>;
   let ws: string;
   let general: { id: string; rootId: string };
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Late deletes')).id;
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; rootId: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Late deletes')).id;
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; rootId: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
   });
   afterAll(async () => {
     await t?.close();
   });
 
-  const ids = async () => ((await priya.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).map((task) => task.id as string);
+  const ids = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).map((task) => task.id as string);
   /** A project folder in General with one task in its tasks/ folder. */
   const projectWithTask = async (name: string) => {
-    const project = (await priya.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: general.id, name }).expect(201)).body;
-    const taskId = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, projectId: project.id, title: `${name} task` }).expect(201)).body.id as string;
+    const project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: general.id, name }).expect(201)).body;
+    const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, projectId: project.id, title: `${name} task` }).expect(201)).body.id as string;
     await eventually(async () => ((await ids()).includes(taskId) ? true : undefined));
     return { project, taskId, folderId: project.nodeId as string };
   };
   const storage = async (method: string, path: string, json?: unknown) => {
-    const token = (await priya.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+    const token = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
     const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, ...(json ? { 'content-type': 'application/json' } : {}) },
@@ -60,7 +60,7 @@ describe('the task index and late folder deletes (e2e)', () => {
     await eventually(async () => ((await ids()).includes(old.taskId) ? undefined : true));
     await storage('PATCH', `/v1/nodes/${moved.folderId}`, { name: 'Roadmap' });
     await eventually(async () =>
-      ((await priya.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((task) => task.id === moved.taskId)?.path.startsWith('/General/Roadmap/')
+      ((await alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((task) => task.id === moved.taskId)?.path.startsWith('/General/Roadmap/')
         ? true
         : undefined,
     );

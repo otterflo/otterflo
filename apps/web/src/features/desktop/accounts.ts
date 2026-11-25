@@ -56,7 +56,7 @@ export function switchPlan(accounts: readonly DesktopAccount[], row: Pick<MenuRo
   };
 }
 
-/** "priya@kestrel.studio stays signed in", "2 other accounts stay signed in", or null for the last one. */
+/** "alex@kestrel.studio stays signed in", "2 other accounts stay signed in", or null for the last one. */
 export function staysSignedIn(accounts: readonly DesktopAccount[], signingOut: string): string | null {
   const others = accounts.filter((account) => account.userId !== signingOut);
   if (others.length === 0) return null;
@@ -64,7 +64,7 @@ export function staysSignedIn(accounts: readonly DesktopAccount[], signingOut: s
   return `${others.length} other accounts stay signed in`;
 }
 
-/** Initials for an account's avatar: "Priya Shah" → "PS", else the email's first letter. */
+/** Initials for an account's avatar: "Alex Morgan" → "AM", else the email's first letter. */
 export function accountInitials(account: Pick<DesktopAccount, "name" | "email">): string {
   const words = account.name.trim().split(/\s+/).filter(Boolean);
   if (words.length >= 2) return `${words[0]![0]}${words[words.length - 1]![0]}`.toUpperCase();

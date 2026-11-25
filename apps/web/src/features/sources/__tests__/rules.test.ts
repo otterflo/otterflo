@@ -202,8 +202,8 @@ describe("audiences", () => {
 
   it("lists who can query the folder with their audience, most open first", () => {
     const people = [
-      { userId: "u1", name: "Dana Ortiz", role: "owner" as const, teamIds: [] },
-      { userId: "u2", name: "Priya Shah", role: "member" as const, teamIds: [TEAMS.data, TEAMS.sales] },
+      { userId: "u1", name: "Dana Brooks", role: "owner" as const, teamIds: [] },
+      { userId: "u2", name: "Alex Morgan", role: "member" as const, teamIds: [TEAMS.data, TEAMS.sales] },
       { userId: "u3", name: "Marcus Lee", role: "member" as const, teamIds: [TEAMS.dev] },
       { userId: "u4", name: "Aiko Tanaka", role: "admin" as const, teamIds: [TEAMS.data] },
     ];
@@ -211,8 +211,8 @@ describe("audiences", () => {
     // Marcus can't open Customer data. Owners and admins can, with the audience of their teams.
     expect(listed.map(({ person, audience }) => `${person.name}: ${audience?.name ?? "Everyone else"}`)).toEqual([
       "Aiko Tanaka: Customer data",
-      "Priya Shah: Customer data",
-      "Dana Ortiz: Everyone else",
+      "Alex Morgan: Customer data",
+      "Dana Brooks: Everyone else",
     ]);
     // A source in General: everyone can query it.
     expect(whoGetsWhich(people, rules.audiences, TEAMS.general, TEAMS.general)).toHaveLength(4);

@@ -25,7 +25,7 @@ import { parseApprovals, parseRunEvent, type RunEvent } from "../run-types";
  * the deny reason after a reload, who may stop a run, renaming, the share endpoints and paging.
  */
 
-const priya = { userId: "u-priya", name: "Priya Shah" };
+const alex = { userId: "u-alex", name: "Alex Morgan" };
 const mei = { userId: "u-mei", name: "Mei Chen" };
 
 /** Raw events as the stream sends them, numbered from 1, through the real parser. */
@@ -47,7 +47,7 @@ const run = {
   taskId: null,
   agent: { id: "otterflo", name: "Otterflo", harness: "otterflo" },
   model: { provider: "anthropic", id: "claude-sonnet-5-5" },
-  startedBy: priya,
+  startedBy: alex,
   status: "running",
   mode: "ask_before_changes",
   budget: { maxCostCents: 500, maxMinutes: 30 },
@@ -67,7 +67,7 @@ const run = {
 const hiddenCard = {
   id: "approval-7",
   runId: "run-1",
-  requestedFor: priya,
+  requestedFor: alex,
   createdAt: "2026-11-23T09:01:00.000Z",
   status: "pending",
   expiresAt: null,
@@ -87,7 +87,7 @@ describe("hidden parts of a shared chat", () => {
     expect(state.blocks.map((block) => block.kind)).toEqual(["approval"]);
     expect(canAllow(card)).toBe(false);
     // The person it waits for still finds it, to deny it (lead-calls.test.ts).
-    expect(pendingApprovalFor(state, priya.userId)?.hidden).toBe(true);
+    expect(pendingApprovalFor(state, alex.userId)?.hidden).toBe(true);
 
     expect(parseApprovals([hiddenCard]).map((approval) => [approval.id, approval.hidden])).toEqual([["approval-7", true]]);
     // A card with neither a tool nor the hidden mark is still not an approval.
@@ -137,7 +137,7 @@ describe("hidden parts of a shared chat", () => {
       title: "Save plan.md",
       details: "Otterflo wants to save /General/plan.md.",
       input: { path: "/General/plan.md", content: "Plan" },
-      requestedFor: priya,
+      requestedFor: alex,
       createdAt: "2026-11-23T09:01:00.000Z",
       status: "pending",
       expiresAt: null,
@@ -146,22 +146,22 @@ describe("hidden parts of a shared chat", () => {
     const state = replay(
       ["run.started", { run }],
       ["approval.requested", { approval: card }],
-      ["approval.resolved", { approvalId: "approval-8", status: "denied", decision: "deny", by: priya, message: "Not before the review" }],
+      ["approval.resolved", { approvalId: "approval-8", status: "denied", decision: "deny", by: alex, message: "Not before the review" }],
     );
     const answered = state.approvals["approval-8"]!;
     expect(answered).toMatchObject({ status: "denied", decision: "deny", message: "Not before the review" });
-    expect(approvalOutcome(answered, state.decidedBy["approval-8"], priya.userId)).toBe("You denied it: Not before the review");
+    expect(approvalOutcome(answered, state.decidedBy["approval-8"], alex.userId)).toBe("You denied it: Not before the review");
   });
 });
 
 describe("who may stop a run in a shared chat", () => {
-  const priyasRun = { run: { ...run } } as unknown as Pick<RunState, "run">;
+  const alexsRun = { run: { ...run } } as unknown as Pick<RunState, "run">;
   it("lets the run's person, the chat's creator, owners and admins stop it; not other members", () => {
-    expect(canStopRun(priyasRun, { viewerId: priya.userId, chatAccess: "reply", role: "member" })).toBe(true);
-    expect(canStopRun(priyasRun, { viewerId: mei.userId, chatAccess: "owner", role: "member" })).toBe(true);
-    expect(canStopRun(priyasRun, { viewerId: mei.userId, chatAccess: "view", role: "admin" })).toBe(true);
-    expect(canStopRun(priyasRun, { viewerId: mei.userId, chatAccess: "reply", role: "member" })).toBe(false);
-    expect(canStopRun(priyasRun, { viewerId: mei.userId, chatAccess: "view", role: "member" })).toBe(false);
+    expect(canStopRun(alexsRun, { viewerId: alex.userId, chatAccess: "reply", role: "member" })).toBe(true);
+    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "owner", role: "member" })).toBe(true);
+    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "view", role: "admin" })).toBe(true);
+    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "reply", role: "member" })).toBe(false);
+    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "view", role: "member" })).toBe(false);
   });
 });
 
@@ -170,11 +170,11 @@ describe("a chat that isn't shared with the reader", () => {
     const body = {
       error: {
         code: "forbidden",
-        message: "Priya Shah hasn't shared this chat with you. Ask them to share it.",
-        details: { creator: { userId: priya.userId, name: priya.name } },
+        message: "Alex Morgan hasn't shared this chat with you. Ask them to share it.",
+        details: { creator: { userId: alex.userId, name: alex.name } },
       },
     };
-    expect(chatCreatorFromError(new ApiError("api", 403, "forbidden", body.error.message, body))).toEqual(priya);
+    expect(chatCreatorFromError(new ApiError("api", 403, "forbidden", body.error.message, body))).toEqual(alex);
     expect(chatCreatorFromError(new ApiError("api", 404, "not_found", "Not found"))).toBeNull();
   });
 });
@@ -204,7 +204,7 @@ describe("sharing and renaming requests", () => {
       id,
       workspaceId: "ws-1",
       title,
-      createdBy: priya.userId,
+      createdBy: alex.userId,
       createdAt: "2026-11-20T09:00:00.000Z",
       updatedAt: "2026-11-20T09:00:00.000Z",
       access: "owner",
@@ -232,7 +232,7 @@ describe("paging a chat's messages", () => {
     role: index % 2 ? "assistant" : "user",
     content: `Message ${index}`,
     attachments: [],
-    author: { userId: priya.userId, agent: null, name: priya.name },
+    author: { userId: alex.userId, agent: null, name: alex.name },
     runId: null,
     createdAt: new Date(Date.UTC(2026, 10, 23, 9, 0, index)).toISOString(),
   });

@@ -12,7 +12,7 @@ type Json = Record<string, any>;
 
 describe('spend controls (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let marcus: Person;
   let dana: Person;
   let ws: string;
@@ -23,7 +23,7 @@ describe('spend controls (e2e)', () => {
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [ws, person.userId, role]);
     return person;
   };
-  const newTask = async (title: string, teamId = marketing.id) => (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId, title }).expect(201)).body.id as string;
+  const newTask = async (title: string, teamId = marketing.id) => (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId, title }).expect(201)).body.id as string;
   const start = (person: Person, taskId: string, body: Json = {}) => person.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', ...body });
   const internal = (path: string, body?: Json) =>
     fetch(`${t.url}/internal/runs/${path}`, {
@@ -53,7 +53,7 @@ describe('spend controls (e2e)', () => {
     await settled(runId);
   };
   const budgets = async (person: Person) => (await person.agent.get(`/v1/workspaces/${ws}/budgets`).expect(200)).body as Json;
-  const setBudget = async (body: Json) => (await priya.agent.put(`/v1/workspaces/${ws}/budgets`).send(body).expect(200)).body as Json;
+  const setBudget = async (body: Json) => (await alex.agent.put(`/v1/workspaces/${ws}/budgets`).send(body).expect(200)).body as Json;
   const notices = async (person: Person) => (await person.agent.get(`/v1/workspaces/${ws}/inbox/budgets`).expect(200)).body as Json[];
   const totals = async (scope: string, subjectId: string) =>
     (
@@ -66,13 +66,13 @@ describe('spend controls (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Northwind')).id;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Northwind')).id;
     marcus = await join(await t.signUp('Marcus Lee'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'admin');
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    general = (await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body[0];
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    general = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body[0];
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
   });
   afterAll(async () => {
     await t?.close();
@@ -102,7 +102,7 @@ describe('spend controls (e2e)', () => {
       .send({ runBudgetCaps: { member: 3_000 } })
       .expect(403);
     const changed = (
-      await priya.agent
+      await alex.agent
         .patch(`/v1/workspaces/${ws}/agent-settings`)
         .send({ runBudgetCaps: { member: 3_000 } })
         .expect(200)
@@ -112,7 +112,7 @@ describe('spend controls (e2e)', () => {
     await finish(bigger.id, 0);
     // An admin's cap is $50.
     expect((await start(dana, taskId, { budget: { maxCostCents: 5_001 } }).expect(403)).body.error.code).toBe('run_budget_over_cap');
-    await priya.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ runBudgetCaps: null }).expect(200);
+    await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ runBudgetCaps: null }).expect(200);
   });
 
   it("refuses a run once its team's budget is spent, and tells the owners and admins", async () => {
@@ -120,7 +120,7 @@ describe('spend controls (e2e)', () => {
     expect(budget).toMatchObject({ scope: 'team', team: { id: marketing.id, name: 'Marketing' }, name: 'Marketing', limitCents: 100, spentCents: 0, percent: 0 });
 
     const taskId = await newTask('Plan the webinar');
-    const run = (await start(priya, taskId).expect(201)).body;
+    const run = (await start(alex, taskId).expect(201)).body;
     const ctx = await contextOf(run.id);
     expect(ctx.spend).toEqual({ borrow: true, sliceCents: 100 });
 
@@ -146,7 +146,7 @@ describe('spend controls (e2e)', () => {
 
     // A run on the spent budget doesn't start.
     const other = await newTask('Design the banner');
-    const blocked = await start(priya, other).expect(403);
+    const blocked = await start(alex, other).expect(403);
     expect(blocked.body.error).toEqual({
       code: 'budget_spent',
       message: `Marketing's budget for ${monthName(budget.month)} is spent: $1.00 of $1.00. An owner or admin can raise it.`,
@@ -158,11 +158,11 @@ describe('spend controls (e2e)', () => {
       requestable: true,
     });
     // A run in another team isn't charged to Marketing.
-    const lunch = (await start(priya, await newTask('Order team lunch', general.id)).expect(201)).body;
+    const lunch = (await start(alex, await newTask('Order team lunch', general.id)).expect(201)).body;
     await finish(lunch.id, 0);
 
     // The owners and admins have the item; members don't.
-    for (const person of [priya, dana]) {
+    for (const person of [alex, dana]) {
       const items = await notices(person);
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ kind: 'budget_spent', budget: { id: budget.id, name: 'Marketing' }, month: budget.month, limitCents: 100, doneAt: null });
@@ -172,11 +172,11 @@ describe('spend controls (e2e)', () => {
     const done = (await dana.agent.post(`/v1/workspaces/${ws}/inbox/budgets/done`).send({ all: true }).expect(200)).body;
     expect(done.noticeIds).toHaveLength(1);
     expect((await notices(dana))[0].doneAt).not.toBeNull();
-    expect((await notices(priya))[0].doneAt).toBeNull();
+    expect((await notices(alex))[0].doneAt).toBeNull();
 
     // Raising the limit lets runs start again.
     await setBudget({ scope: 'team', teamId: marketing.id, limitCents: 10_000 });
-    const again = (await start(priya, other).expect(201)).body;
+    const again = (await start(alex, other).expect(201)).body;
     await finish(again.id, 0);
   });
 
@@ -200,7 +200,7 @@ describe('spend controls (e2e)', () => {
     await finish(runId, 400);
 
     expect((await budgets(dana)).budgets.find((found: Json) => found.id === budget.id)).toMatchObject({ spentCents: 400, heldCents: 0, percent: 80 });
-    const warning = (await notices(priya)).find((item) => item.budget.id === budget.id);
+    const warning = (await notices(alex)).find((item) => item.budget.id === budget.id);
     expect(warning).toMatchObject({ kind: 'budget_warning', budget: { scope: 'person', name: 'Marcus Lee', userId: marcus.userId }, limitCents: 500, spentCents: 400 });
     // Marcus's chat run charged him and the workspace, not a team.
     expect(await totals('person', marcus.userId)).toMatchObject({ spent: 400, held: 0 });
@@ -219,7 +219,7 @@ describe('spend controls (e2e)', () => {
     expect(all.totals).toMatchObject({ costCents: 500, heldCents: 0 });
     expect(all.byPerson.map((group: Json) => [group.person.name, group.costCents])).toEqual([
       ['Marcus Lee', 400],
-      ['Priya Shah', 100],
+      ['Alex Morgan', 100],
     ]);
     expect(all.byTeam.map((group: Json) => [group.team?.name ?? null, group.costCents])).toEqual([
       [null, 400],
@@ -293,12 +293,12 @@ describe('spend controls (e2e)', () => {
     expect(forMarcus).toEqual(['Marketing', 'Marcus Lee']);
     expect((await budgets(dana)).budgets).toHaveLength(3);
     await marcus.agent.put(`/v1/workspaces/${ws}/budgets`).send({ scope: 'workspace', limitCents: 100 }).expect(403);
-    await priya.agent.put(`/v1/workspaces/${ws}/budgets`).send({ scope: 'team', limitCents: 100 }).expect(400);
-    await priya.agent.put(`/v1/workspaces/${ws}/budgets`).send({ scope: 'workspace', teamId: marketing.id, limitCents: 100 }).expect(400);
+    await alex.agent.put(`/v1/workspaces/${ws}/budgets`).send({ scope: 'team', limitCents: 100 }).expect(400);
+    await alex.agent.put(`/v1/workspaces/${ws}/budgets`).send({ scope: 'workspace', teamId: marketing.id, limitCents: 100 }).expect(400);
     const workspace = await setBudget({ scope: 'workspace', limitCents: 1_000_000 });
     expect((await setBudget({ scope: 'workspace', limitCents: 2_000_000 })).id).toBe(workspace.id);
-    await priya.agent.delete(`/v1/workspaces/${ws}/budgets/${workspace.id}`).expect(204);
-    await priya.agent.delete(`/v1/workspaces/${ws}/budgets/${workspace.id}`).expect(404);
+    await alex.agent.delete(`/v1/workspaces/${ws}/budgets/${workspace.id}`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${ws}/budgets/${workspace.id}`).expect(404);
   });
 });
 

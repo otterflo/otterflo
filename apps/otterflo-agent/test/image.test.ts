@@ -72,7 +72,7 @@ describe.skipIf(!hasImage)(`the built-in agent's image (${IMAGE})`, () => {
       run: { id: 'run-1', kind: 'task', chatId: null, taskId: 'MKT-3', agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' } },
       instruction: 'Tidy the launch notes.',
       history: [],
-      person: { userId: 'u1', name: 'Priya Shah' },
+      person: { userId: 'u1', name: 'Alex Morgan' },
       workspace: { id: 'w1', name: 'Acme' },
       folder: '/Marketing/Spring launch',
       rules: { '*': 'ask' },

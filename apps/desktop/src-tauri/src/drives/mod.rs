@@ -551,7 +551,7 @@ mod tests {
             };
             let account = |user: &str, email: &str, workspaces: Vec<Workspace>| Account {
                 user_id: user.into(),
-                name: "Priya Shah".into(),
+                name: "Alex Morgan".into(),
                 email: email.into(),
                 image: None,
                 expires_at: None,
@@ -562,10 +562,10 @@ mod tests {
                 accounts: vec![
                     account(
                         "u1",
-                        "priya@fernway.example",
+                        "alex@fernway.example",
                         vec![workspace("w1", "Fernway Software", "fernway"), workspace("w2", "Sandbox", "sandbox")],
                     ),
-                    account("u2", "priya@kestrel.example", vec![workspace("w3", "Sandbox", "kestrel-sandbox")]),
+                    account("u2", "alex@kestrel.example", vec![workspace("w3", "Sandbox", "kestrel-sandbox")]),
                 ],
                 active: Some("u1".into()),
             };
@@ -577,7 +577,7 @@ mod tests {
                 accounts_file,
                 "https://api.otterflo.com/",
                 "https://app.otterflo.com",
-                "Priya’s Mac",
+                "Alex’s Mac",
                 engine.map(str::to_string),
             );
             Self { home, provider, drives }
@@ -611,12 +611,12 @@ mod tests {
         assert_eq!(s.provider.domains.lock().unwrap()[0].display_name, "Fernway Software");
 
         let record = &s.shared().read_drives().unwrap().drives[0];
-        assert_eq!(record.email, "priya@fernway.example");
+        assert_eq!(record.email, "alex@fernway.example");
         assert_eq!(record.workspace_slug, "fernway");
         assert_eq!(record.workspace_name, "Fernway Software");
         assert_eq!(record.api_url, "https://api.otterflo.com");
         assert_eq!(record.web_url, "https://app.otterflo.com");
-        assert_eq!(record.device, "Priya’s Mac");
+        assert_eq!(record.device, "Alex’s Mac");
         assert_eq!(record.engine, None);
 
         // Idempotent.
@@ -628,11 +628,11 @@ mod tests {
     async fn a_new_name_renames_the_drive_and_moves_its_link() {
         let s = Setup::new(None);
         s.drives.add_domain(&s.spec("u1", "w2", "Sandbox")).await.unwrap();
-        let renamed = s.drives.add_domain(&s.spec("u1", "w2", "Sandbox · priya@fernway.example")).await.unwrap();
-        assert_eq!(renamed.path, s.link("Sandbox · priya@fernway.example"));
+        let renamed = s.drives.add_domain(&s.spec("u1", "w2", "Sandbox · alex@fernway.example")).await.unwrap();
+        assert_eq!(renamed.path, s.link("Sandbox · alex@fernway.example"));
         assert!(std::fs::symlink_metadata(s.link("Sandbox")).is_err());
-        assert_eq!(s.provider.domains.lock().unwrap()[0].display_name, "Sandbox · priya@fernway.example");
-        assert_eq!(s.shared().read_drives().unwrap().drives[0].display_name, "Sandbox · priya@fernway.example");
+        assert_eq!(s.provider.domains.lock().unwrap()[0].display_name, "Sandbox · alex@fernway.example");
+        assert_eq!(s.shared().read_drives().unwrap().drives[0].display_name, "Sandbox · alex@fernway.example");
     }
 
     #[tokio::test]
@@ -686,14 +686,14 @@ mod tests {
         assert_eq!(s.drives.sync_status().await.unwrap()[0].state, SyncState::Syncing, "no status yet: starting");
         std::fs::write(
             s.shared().domain_dir("u1.w1").join("status.json"),
-            r#"{"conflictList":[{"at":"2026-11-25T09:38:00Z","copy":"Sales/pricing-faq (Priya’s Mac).md","path":"Sales/pricing-faq.md"}],"conflicts":1,"pending":2,"state":"upToDate","updatedAt":"2026-11-25T09:46:40Z"}"#,
+            r#"{"conflictList":[{"at":"2026-11-25T09:38:00Z","copy":"Sales/pricing-faq (Alex’s Mac).md","path":"Sales/pricing-faq.md"}],"conflicts":1,"pending":2,"state":"upToDate","updatedAt":"2026-11-25T09:46:40Z"}"#,
         )
         .unwrap();
         let status = &s.drives.sync_status().await.unwrap()[0];
         assert_eq!(status.state, SyncState::Synced);
         assert_eq!(status.pending, 2);
         assert_eq!(status.conflicts[0].path, drive.path.join("Sales/pricing-faq.md"));
-        assert_eq!(status.conflicts[0].copy, drive.path.join("Sales/pricing-faq (Priya’s Mac).md"));
+        assert_eq!(status.conflicts[0].copy, drive.path.join("Sales/pricing-faq (Alex’s Mac).md"));
 
         s.provider.domains.lock().unwrap()[0].user_enabled = false;
         assert_eq!(s.drives.sync_status().await.unwrap()[0].state, SyncState::Paused, "turned off in System Settings");

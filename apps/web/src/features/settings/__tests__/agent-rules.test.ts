@@ -92,10 +92,10 @@ describe("models", () => {
   });
 
   it("describes each provider's line and key", () => {
-    expect(providerLine(provider({ provider: "anthropic", label: "Company key", addedBy: { userId: "u", name: "Priya Shah" } }))).toBe(
-      "Company key · added by Priya Shah",
+    expect(providerLine(provider({ provider: "anthropic", label: "Company key", addedBy: { userId: "u", name: "Alex Morgan" } }))).toBe(
+      "Company key · added by Alex Morgan",
     );
-    expect(providerLine(provider({ provider: "openai", addedBy: { userId: "u", name: "Dana Ortiz" } }))).toBe("Added by Dana Ortiz");
+    expect(providerLine(provider({ provider: "openai", addedBy: { userId: "u", name: "Dana Brooks" } }))).toBe("Added by Dana Brooks");
     expect(providerLine(provider({ provider: "openai" }))).toBeNull();
     const local = provider({
       provider: "openai-compatible",
@@ -160,15 +160,15 @@ describe("tool rules", () => {
   });
 
   it("lists who always allows a tool", () => {
-    const priya = { userId: "p", name: "Priya Shah", image: null };
-    const dana = { userId: "d", name: "Dana Ortiz", image: null };
+    const alex = { userId: "p", name: "Alex Morgan", image: null };
+    const dana = { userId: "d", name: "Dana Brooks", image: null };
     const overrides = [
-      { tool: "write_file", rule: "allowed" as const, user: priya },
+      { tool: "write_file", rule: "allowed" as const, user: alex },
       { tool: "write_file", rule: "allowed" as const, user: dana },
       { tool: "write_file", rule: "off" as const, user: { userId: "s", name: "Sam Lee", image: null } },
-      { tool: "create_task", rule: "allowed" as const, user: priya },
+      { tool: "create_task", rule: "allowed" as const, user: alex },
     ];
-    expect(alwaysAllowedBy("write_file", overrides).map((user) => user.name)).toEqual(["Priya Shah", "Dana Ortiz"]);
+    expect(alwaysAllowedBy("write_file", overrides).map((user) => user.name)).toEqual(["Alex Morgan", "Dana Brooks"]);
     expect(alwaysAllowedBy("shell", overrides)).toEqual([]);
   });
 });
@@ -287,7 +287,7 @@ describe("tool groups (W23)", () => {
   });
 
   it("names everyone who always allows a tool in a section once", () => {
-    const dana = { userId: "d", name: "Dana Ortiz", image: null };
+    const dana = { userId: "d", name: "Dana Brooks", image: null };
     const sam = { userId: "s", name: "Sam Lee", image: null };
     const overrides = [
       { tool: "list_files", rule: "allowed" as const, user: dana },

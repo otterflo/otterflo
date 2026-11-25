@@ -104,7 +104,7 @@ describe('database answers in chats (e2e)', () => {
   let t: TestApp;
   let ws: string;
   /** Owner, in every team she made: Support. */
-  let priya: Person;
+  let alex: Person;
   /** Customer data and Finance: emails masked. Runs the queries. */
   let fern: Person;
   /** Customer data and Finance too: the same levels as Fern. */
@@ -127,11 +127,11 @@ describe('database answers in chats (e2e)', () => {
     return { ...person, key };
   };
   const team = async (name: string, color: string, members: Person[]) => {
-    const created = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
-    for (const member of members) await priya.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
+    for (const member of members) await alex.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
     return created;
   };
-  const rules = (columns: Json[]) => priya.agent.patch(`/v1/sources/${larkspur}/rules`).send({ columns }).expect(200);
+  const rules = (columns: Json[]) => alex.agent.patch(`/v1/sources/${larkspur}/rules`).send({ columns }).expect(200);
   const emit = (runId: string, type: string, body: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(body));
   const run = async (runId: string, person: Person = fern) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
@@ -176,18 +176,18 @@ describe('database answers in chats (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     worker = sourceWorker(t.redis);
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Fernway Software')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     fern = await join(await t.signUp('Fern Alder'), 'member');
     lena = await join(await t.signUp('Lena Fischer'), 'member');
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'member');
     data = await team('Customer data', 'indigo', [fern, lena, sam, dana]);
     const success = await team('Customer success', 'orange', [sam]);
     finance = await team('Finance', 'red', [fern, lena]);
 
-    const created = await priya.agent
+    const created = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
       .send({ name: 'Larkspur', kind: 'postgres', teamId: data.id, connection: { host: 'db.fernway.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
       .expect(201);
@@ -195,7 +195,7 @@ describe('database answers in chats (e2e)', () => {
     // Introspected and tested a moment ago, so a query runs at once.
     await t.db.query(`UPDATE sources SET catalog = $2, status = 'ready', checked_at = now() WHERE id = $1`, [larkspur, JSON.stringify(catalog)]);
     const audiences = (
-      await priya.agent
+      await alex.agent
         .put(`/v1/sources/${larkspur}/audiences`)
         .send({ audiences: [{ name: 'Support', teamIds: [success.id] }, { name: 'Finance', teamIds: [finance.id] }] })
         .expect(200)
@@ -207,10 +207,10 @@ describe('database answers in chats (e2e)', () => {
       { schema: 'public', table: 'contacts', column: 'email', default: 'hidden', audiences: { [audience.Support!]: 'visible', [audience.Finance!]: 'masked' }, mask: 'email' },
     ]);
     // query_source asks by default; this workspace allows it, so the calls run at once.
-    await priya.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'query_source', rule: 'allowed' }).expect(200);
+    await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'query_source', rule: 'allowed' }).expect(200);
 
-    chatId = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Contacts' }).expect(201)).body.id;
-    await priya.agent
+    chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Contacts' }).expect(201)).body.id;
+    await alex.agent
       .put(`/v1/chats/${chatId}/members`)
       .send({
         people: [

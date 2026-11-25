@@ -164,7 +164,7 @@ describe("token expiry on this device's clock", () => {
   });
 
   it("reads JWT claims without verifying them", () => {
-    expect(decodeJwtClaims(storageToken(START).token)).toMatchObject({ aud: "otterflo-storage", sub: "u_priya" });
+    expect(decodeJwtClaims(storageToken(START).token)).toMatchObject({ aud: "otterflo-storage", sub: "u_alex" });
     expect(decodeJwtClaims("not-a-jwt")).toBeNull();
     expect(decodeJwtClaims("a.%%%.c")).toBeNull();
   });

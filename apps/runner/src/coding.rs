@@ -1193,7 +1193,7 @@ mod tests {
         assert!(
             setup
                 .coding
-                .fail_unstartable(RUN, "Priya Shah is no longer in this workspace.")
+                .fail_unstartable(RUN, "Alex Morgan is no longer in this workspace.")
                 .await
         );
         let events = setup.memory.of(RUN);
@@ -1201,7 +1201,7 @@ mod tests {
         assert_eq!(events[0].0, "run.failed");
         assert_eq!(
             events[0].1["error"],
-            "The run could not start: Priya Shah is no longer in this workspace."
+            "The run could not start: Alex Morgan is no longer in this workspace."
         );
         // Redis stays down past every try.
         let writer = Arc::new(crate::events::tests::Flaky::default());
@@ -1503,7 +1503,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
             "rules": { "write_file": "allowed", "restore_version": "off", "shell": "ask", "*": "ask" },
             "budget": { "maxCostCents": budget.0, "maxMinutes": budget.1 },
-            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Priya Shah" },
+            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
             "workspace": { "id": "w", "name": "Northwind" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "fastModel": { "provider": "openai", "id": "gpt-6-luna" }, "approvalTimeoutSeconds": timeout,
@@ -1726,12 +1726,12 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         let body = json!({
             "run": { "id": RUN, "workspaceId": "w", "kind": "task", "taskId": "MKT-1", "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
             "instruction": "Tidy the launch notes.",
-            "history": [{ "role": "user", "content": "Earlier.", "name": "Priya Shah" }],
+            "history": [{ "role": "user", "content": "Earlier.", "name": "Alex Morgan" }],
             "model": { "provider": "google", "id": "gemini-4-carbon", "apiKey": "sk-google-real-key", "baseUrl": null },
             "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
             "rules": { "*": "ask" },
             "budget": { "maxCostCents": 500, "maxMinutes": 30 },
-            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Priya Shah" },
+            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
             "workspace": { "id": "w", "name": "Northwind" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "approvalTimeoutSeconds": 300,
@@ -1758,7 +1758,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 file["person"]["name"].as_str(),
                 file["workspace"]["name"].as_str()
             ),
-            (Some("Priya Shah"), Some("Northwind"))
+            (Some("Alex Morgan"), Some("Northwind"))
         );
         assert_eq!(
             (

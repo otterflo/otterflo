@@ -58,7 +58,7 @@ impl Store {
     }
 }
 
-/// The key's name in Settings › API keys: "Claude Code on Priya's Mac", at most 64 characters.
+/// The key's name in Settings › API keys: "Claude Code on Alex's Mac", at most 64 characters.
 pub fn key_name(device: &str) -> String {
     format!("Claude Code on {device}").chars().take(64).collect()
 }
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn key_names_fit() {
-        assert_eq!(key_name("Priya's Mac"), "Claude Code on Priya's Mac");
+        assert_eq!(key_name("Alex's Mac"), "Claude Code on Alex's Mac");
         assert_eq!(key_name(&"x".repeat(80)).chars().count(), 64);
     }
 
@@ -114,7 +114,7 @@ mod tests {
                 workspace_id: "w1".into(),
                 key_id: "k1".into(),
                 server: "otterflo-fernway".into(),
-                folder: PathBuf::from("/Users/priya/Otterflo/Fernway"),
+                folder: PathBuf::from("/Users/alex/Otterflo/Fernway"),
                 connected_at: "2026-11-25T09:00:00Z".into(),
             },
         );

@@ -7,11 +7,11 @@ const file = (kind: 'chat' | 'task', posts?: boolean) =>
     version: 1,
     run: { id: 'run-1', kind, taskId: kind === 'task' ? 'MKT-12' : null, agent: { name: 'Scout' }, ...(posts === undefined ? {} : { posts }) },
     history: [
-      { role: 'user', content: 'Look at the plan.', name: 'Priya Shah' },
+      { role: 'user', content: 'Look at the plan.', name: 'Alex Morgan' },
       { role: 'assistant', content: 'Done.', name: 'Scout' },
       { role: 'user', content: 'Shorter, please.', name: 'Sam Lee' },
     ],
-    person: { name: 'Priya Shah' },
+    person: { name: 'Alex Morgan' },
     workspace: { name: 'Acme' },
     model: { provider: 'anthropic', id: 'm', api: 'anthropic', baseUrl: 'http://proxy/v1', apiKey: 'ofp_x' },
     mcpToolTimeoutMs: 1,
@@ -21,9 +21,9 @@ describe('the prompt', () => {
   it('says who the agent works for, where, and what kind of run it is', () => {
     const now = new Date('2026-11-23T12:00:00Z');
     const chat = instructionsFor(file('chat'), { now });
-    expect(chat.startsWith('You are Scout, the built-in agent of the Otterflo workspace "Acme". You work for Priya Shah.')).toBe(true);
+    expect(chat.startsWith('You are Scout, the built-in agent of the Otterflo workspace "Acme". You work for Alex Morgan.')).toBe(true);
     expect(chat).toContain('Answer in the chat.');
-    expect(chat).toContain("Some actions wait for Priya Shah's approval.");
+    expect(chat).toContain("Some actions wait for Alex Morgan's approval.");
     expect(chat.endsWith('Today is 2026-11-23.')).toBe(true);
     expect(instructionsFor(file('task'), { now })).toContain('You are working on a task (MKT-12). Do the work, then say briefly what you did.');
     // Without posts, nothing about posting.

@@ -9,7 +9,7 @@ import { noAccessView, shownRefusal, viewOnlyBar, type ChatQueryState } from "..
  * which screen follows from it, the request endpoints, and the view-only bar (W32).
  */
 
-const priya = { userId: "u-priya", name: "Priya Shah" };
+const alex = { userId: "u-alex", name: "Alex Morgan" };
 
 const request: AccessRequest = {
   id: "req-1",
@@ -27,19 +27,19 @@ const request: AccessRequest = {
 };
 
 function forbidden(details: Record<string, unknown>): ApiError {
-  return new ApiError("api", 403, "forbidden", "Priya Shah hasn't shared this chat with you. Ask them to share it.", {
+  return new ApiError("api", 403, "forbidden", "Alex Morgan hasn't shared this chat with you. Ask them to share it.", {
     error: { code: "forbidden", message: "…", details },
   });
 }
 
-const base = { creator: priya, askFrom: "creator", canRequestAccess: true, request: null };
+const base = { creator: alex, askFrom: "creator", canRequestAccess: true, request: null };
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("the 403 for a chat the person can't open", () => {
   it("reads whom to ask, whether they can, and their open request", () => {
     expect(accessDetailsFromError(forbidden({ ...base, request }))).toEqual({
-      creator: priya,
+      creator: alex,
       askFrom: "creator",
       canRequestAccess: true,
       request,
@@ -61,14 +61,14 @@ describe("the 403 for a chat the person can't open", () => {
     const ask = noAccessView(forbidden(base), null);
     expect(ask).toMatchObject({
       kind: "ask",
-      askLabel: "Priya",
-      inboxLabel: "Priya's Inbox",
-      title: "Priya hasn't shared this chat with you",
-      line: "Only the people Priya adds can open it.",
+      askLabel: "Alex",
+      inboxLabel: "Alex's Inbox",
+      title: "Alex hasn't shared this chat with you",
+      line: "Only the people Alex adds can open it.",
     });
 
     // An open request on the 403 (sent from another tab): it waits.
-    expect(noAccessView(forbidden({ ...base, canRequestAccess: false, request }), null)).toMatchObject({ kind: "pending", request, askLabel: "Priya" });
+    expect(noAccessView(forbidden({ ...base, canRequestAccess: false, request }), null)).toMatchObject({ kind: "pending", request, askLabel: "Alex" });
     // Sent from this screen: waiting at once, before the 403 is read again.
     expect(noAccessView(forbidden(base), { request })).toMatchObject({ kind: "pending", request });
     // Withdrawn here: they may ask again, though the last 403 still said it waited.
@@ -81,10 +81,10 @@ describe("the 403 for a chat the person can't open", () => {
       askName: "",
       askLabel: "an owner or admin",
       inboxLabel: "the owners' and admins' Inbox",
-      title: "Priya started this chat and has left the workspace",
+      title: "Alex started this chat and has left the workspace",
     });
     // An API key, or nobody else to answer: no button.
-    expect(noAccessView(forbidden({ ...base, canRequestAccess: false }), null)).toMatchObject({ kind: "cannot_ask", line: "Ask Priya to share it with you." });
+    expect(noAccessView(forbidden({ ...base, canRequestAccess: false }), null)).toMatchObject({ kind: "cannot_ask", line: "Ask Alex to share it with you." });
   });
 
   it("keeps the refusal on screen while the 15-second check asks again", () => {
@@ -143,14 +143,14 @@ describe("the request endpoints", () => {
 
 describe("the view-only bar (W32)", () => {
   it("offers to ask the creator for reply, then shows the request waiting", () => {
-    expect(viewOnlyBar("Dana Ortiz", null)).toEqual({
+    expect(viewOnlyBar("Dana Brooks", null)).toEqual({
       title: "You can view this chat",
       line: "Dana shared it to read, not to reply. Only Dana can change that.",
       action: { kind: "ask", label: "Ask Dana to let you reply" },
     });
-    expect(viewOnlyBar("Dana Ortiz", request).action).toEqual({ kind: "pending", label: "Asked Dana to let you reply", request });
+    expect(viewOnlyBar("Dana Brooks", request).action).toEqual({ kind: "pending", label: "Asked Dana to let you reply", request });
     // Answered meanwhile: back to asking.
-    expect(viewOnlyBar("Dana Ortiz", { ...request, status: "denied" }).action.kind).toBe("ask");
+    expect(viewOnlyBar("Dana Brooks", { ...request, status: "denied" }).action.kind).toBe("ask");
     expect(viewOnlyBar(null, null).line).toBe("Its creator shared it to read, not to reply. Only they can change that.");
   });
 });

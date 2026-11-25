@@ -14,7 +14,7 @@ const apiList = [
     title: "Save plan.md",
     details: "Otterflo wants to save /General/plan.md.",
     input: { path: "/General/plan.md", content: "Line of the plan\n".repeat(3800), inputTruncated: true },
-    requestedFor: { userId: "user-1", name: "Priya Shah" },
+    requestedFor: { userId: "user-1", name: "Alex Morgan" },
     createdAt: "2026-11-23T10:00:00.000Z",
     status: "pending",
     decision: null,

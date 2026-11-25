@@ -24,7 +24,7 @@ describe('MCP task tools (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ownerId = owner.userId;
     workspaceId = (await t.createWorkspace(owner.agent, 'Agents at work')).id;
     const marketing = (await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
@@ -99,7 +99,7 @@ describe('MCP task tools (e2e)', () => {
     expect(client.getInstructions()).toMatch(/list_tasks/);
   });
 
-  it('creates, lists, reads and updates tasks as "Claude Code for Priya Shah"', async () => {
+  it('creates, lists, reads and updates tasks as "Claude Code for Alex Morgan"', async () => {
     const created = json(
       await call('create_task', { team: 'Marketing', project: 'spring launch', title: 'Draft launch emails', description: 'Three emails.', assignee: 'me', labels: ['email'] }),
     );
@@ -111,11 +111,11 @@ describe('MCP task tools (e2e)', () => {
       project: 'Spring launch',
       path: '/Marketing/Spring launch/tasks/MKT-1 Draft launch emails.md',
       version: 1,
-      createdBy: 'Claude Code for Priya Shah',
+      createdBy: 'Claude Code for Alex Morgan',
     });
     // The storage service recorded the agent for the person.
     const file = () => [...t.storage.nodes.values()].find((n) => n.workspaceId === workspaceId && n.name === 'MKT-1 Draft launch emails.md')!;
-    expect(file().versions[0]!.createdBy).toEqual({ userId: ownerId, name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null, device: null });
+    expect(file().versions[0]!.createdBy).toEqual({ userId: ownerId, name: 'Alex Morgan', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null, device: null });
 
     json(await call('create_task', { team: 'MKT', title: 'Plan the webinar', priority: 'high' }));
     const listed = json(await call('list_tasks', { team: 'mkt' }));
@@ -130,10 +130,10 @@ describe('MCP task tools (e2e)', () => {
 
     const task = json(await call('get_task', { id: 'mkt-1' }));
     expect(task).toMatchObject({ id: 'MKT-1', description: 'Three emails.', version: 1 });
-    expect(task.recentActivity).toEqual([{ at: expect.any(String), by: 'Claude Code for Priya Shah', type: 'version', text: 'Created the task.' }]);
+    expect(task.recentActivity).toEqual([{ at: expect.any(String), by: 'Claude Code for Alex Morgan', type: 'version', text: 'Created the task.' }]);
 
     const updated = json(await call('update_task', { id: 'MKT-1', status: 'in_progress', comment: 'Starting on the drafts.', baseVersion: 1 }));
-    expect(updated).toMatchObject({ id: 'MKT-1', status: 'in_progress', version: 2, updatedBy: 'Claude Code for Priya Shah', comment: { id: expect.any(String) } });
+    expect(updated).toMatchObject({ id: 'MKT-1', status: 'in_progress', version: 2, updatedBy: 'Claude Code for Alex Morgan', comment: { id: expect.any(String) } });
     const after = json(await call('get_task', { id: 'MKT-1' }));
     expect(after.recentActivity.map((item: { text: string }) => item.text)).toEqual([
       'Created the task.',
@@ -146,7 +146,7 @@ describe('MCP task tools (e2e)', () => {
 
   it('refuses a stale baseVersion with an error that says what to do', async () => {
     const stale = errorOf(await call('update_task', { id: 'MKT-1', priority: 'urgent', baseVersion: 1 }));
-    expect(stale).toMatch(/Not saved: MKT-1 changed after the version you sent\. It is now at version 2 \(saved by Claude Code for Priya Shah at .*\)\. Read it with get_task, then try again with baseVersion 2\./);
+    expect(stale).toMatch(/Not saved: MKT-1 changed after the version you sent\. It is now at version 2 \(saved by Claude Code for Alex Morgan at .*\)\. Read it with get_task, then try again with baseVersion 2\./);
     expect(json(await call('get_task', { id: 'MKT-1' })).priority).toBe('none');
   });
 

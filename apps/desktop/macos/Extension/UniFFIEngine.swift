@@ -171,7 +171,7 @@ final class UniFFIEngine: SyncEngine, @unchecked Sendable {
         )
     }
 
-    /// "Priya Shah", or "Claude Code for Priya Shah".
+    /// "Alex Morgan", or "Claude Code for Alex Morgan".
     static func editor(_ item: SyncItem) -> String? {
         guard let person = item.updatedBy else { return item.updatedByAgent }
         guard let agent = item.updatedByAgent else { return person }

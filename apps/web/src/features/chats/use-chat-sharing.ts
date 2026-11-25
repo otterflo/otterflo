@@ -89,7 +89,7 @@ export function useChatSharing({
     members,
     creator,
     shared,
-    /** "Shared by Priya", for everyone but the creator. */
+    /** "Shared by Alex", for everyone but the creator. */
     sharedBy: chat && access !== "owner" ? (creator?.name ?? null) : null,
     rename,
     context,

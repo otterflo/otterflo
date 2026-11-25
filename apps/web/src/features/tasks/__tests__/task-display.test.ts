@@ -3,7 +3,7 @@ import { replaceTask, toSummary } from "../board";
 import { changedFilesLabel, inReview, runWaiting } from "../task-display";
 import type { Task, TaskLastRun, TaskSummary } from "../types";
 
-const RUNNING = { runId: "run-1", agentName: "Claude Code", startedFor: "Priya Shah", startedAt: "2026-11-23T10:00:00.000Z" };
+const RUNNING = { runId: "run-1", agentName: "Claude Code", startedFor: "Alex Morgan", startedAt: "2026-11-23T10:00:00.000Z" };
 
 function task(status: TaskSummary["status"], lastRun: TaskLastRun | null, extra: Partial<TaskSummary> = {}): TaskSummary {
   return {
@@ -11,7 +11,7 @@ function task(status: TaskSummary["status"], lastRun: TaskLastRun | null, extra:
     title: "Write the launch FAQ",
     status,
     priority: "none",
-    assignee: { type: "user", id: "u_priya", name: "Priya Shah" },
+    assignee: { type: "user", id: "u_alex", name: "Alex Morgan" },
     labels: [],
     due: null,
     rank: "a0",

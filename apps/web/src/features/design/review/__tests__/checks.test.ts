@@ -46,7 +46,7 @@ describe("reviewerOf", () => {
   });
 
   it("reads a person like the assignee", () => {
-    expect(reviewerOf({ reviewer: { type: "user", id: "u1", name: "Priya Shah" } })).toEqual({ id: "u1", name: "Priya Shah" });
+    expect(reviewerOf({ reviewer: { type: "user", id: "u1", name: "Alex Morgan" } })).toEqual({ id: "u1", name: "Alex Morgan" });
   });
 
   it("answers null for none or something else", () => {

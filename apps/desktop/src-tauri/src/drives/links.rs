@@ -107,8 +107,8 @@ mod tests {
 
     #[test]
     fn translates_paths_between_the_link_and_the_folder() {
-        let link = Path::new("/Users/priya/Otterflo/Fernway Software");
-        let cloud = Path::new("/Users/priya/Library/CloudStorage/Otterflo-FernwaySoftware");
+        let link = Path::new("/Users/alex/Otterflo/Fernway Software");
+        let cloud = Path::new("/Users/alex/Library/CloudStorage/Otterflo-FernwaySoftware");
         assert_eq!(translate(&link.join("Marketing/plan.md"), link, cloud), Some(cloud.join("Marketing/plan.md")));
         assert_eq!(translate(link, link, cloud), Some(cloud.to_path_buf()));
         assert_eq!(translate(Path::new("/tmp/x"), link, cloud), None);

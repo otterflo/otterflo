@@ -15,7 +15,7 @@ export class StorageTokenRequestDto {
   agent?: string;
 
   @ApiPropertyOptional({
-    example: 'Priya’s Mac',
+    example: 'Alex’s Mac',
     description: 'The device the changes are made on (the `dev` claim): trimmed, 1 to 64 characters. Desktop sign-in sessions only.',
   })
   @IsOptional()

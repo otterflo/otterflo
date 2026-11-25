@@ -5,10 +5,10 @@ class MeUserDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 
-  @ApiProperty({ example: 'priya@example.com' })
+  @ApiProperty({ example: 'alex@example.com' })
   email: string;
 
   @ApiProperty({ type: String, nullable: true })

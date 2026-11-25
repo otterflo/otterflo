@@ -102,7 +102,7 @@ pub struct DriveView {
     /// The name in Finder.
     pub name: String,
     pub on: bool,
-    /// `/Users/priya/Otterflo/Fernway Software`, when on.
+    /// `/Users/alex/Otterflo/Fernway Software`, when on.
     pub path: Option<String>,
     /// `~/Otterflo/Fernway Software`, when on.
     pub display_path: Option<String>,
@@ -133,7 +133,7 @@ pub struct ClaudeCodeView {
 pub struct ConflictView {
     /// Inside the drive: `/Sales/pricing-faq.md`.
     pub path: String,
-    /// This Mac's version, saved beside it: `/Sales/pricing-faq (Priya's Mac).md`.
+    /// This Mac's version, saved beside it: `/Sales/pricing-faq (Alex's Mac).md`.
     pub copy: String,
     pub at: Option<String>,
 }

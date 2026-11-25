@@ -13,7 +13,7 @@ export class CreateAccessRequestDto {
   @IsIn(CHAT_MEMBER_ACCESS)
   access: ChatMemberAccess;
 
-  @ApiPropertyOptional({ example: 'I am picking up the Q4 review from Priya.', maxLength: NOTE_MAX_LENGTH, description: NOTE_DESCRIPTION })
+  @ApiPropertyOptional({ example: 'I am picking up the Q4 review from Alex.', maxLength: NOTE_MAX_LENGTH, description: NOTE_DESCRIPTION })
   @IsOptional()
   @Trim()
   @IsString()
@@ -48,7 +48,7 @@ class AccessRequestPersonDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Sam Okafor' })
+  @ApiProperty({ example: 'Sam Taylor' })
   name: string;
 
   @ApiProperty({ type: String, nullable: true })
@@ -59,7 +59,7 @@ class AccessRequestAnswererDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 }
 

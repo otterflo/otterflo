@@ -54,8 +54,8 @@ describe('grant codes', () => {
 
 describe('device names', () => {
   it('are trimmed, 1 to 64 characters', () => {
-    expect(normalizeDevice("  Priya's Mac \t")).toBe("Priya's Mac");
-    expect(normalizeDevice('Priya’s MacBook Pro (2)')).toBe('Priya’s MacBook Pro (2)');
+    expect(normalizeDevice("  Alex's Mac \t")).toBe("Alex's Mac");
+    expect(normalizeDevice('Alex’s MacBook Pro (2)')).toBe('Alex’s MacBook Pro (2)');
     expect(normalizeDevice('M'.repeat(64))).toBe('M'.repeat(64));
     // Characters, not bytes or UTF-16 units.
     expect(normalizeDevice('é'.repeat(64))).toBe('é'.repeat(64));
@@ -69,7 +69,7 @@ describe('device names', () => {
 
   it('refuse control characters and the ones that reorder text', () => {
     for (const codePoint of [0x00, 0x0a, 0x1b, 0x7f, 0x85, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069]) {
-      expect(normalizeDevice(`Priya${String.fromCodePoint(codePoint)}Mac`)).toBeNull();
+      expect(normalizeDevice(`Alex${String.fromCodePoint(codePoint)}Mac`)).toBeNull();
     }
     // A joiner inside an emoji is fine.
     expect(normalizeDevice(`Team ${String.fromCodePoint(0x1f469, 0x200d, 0x1f4bb)} Mac`)).not.toBeNull();
@@ -86,7 +86,7 @@ describe('user agents', () => {
   });
 
   it("names the session's user agent after the app and the device", () => {
-    expect(desktopUserAgent('0.4.0', "Priya's Mac")).toBe("Otterflo/0.4.0 (macOS; Priya's Mac)");
-    expect(desktopUserAgent(null, "Priya's Mac")).toBe("Otterflo/unknown (macOS; Priya's Mac)");
+    expect(desktopUserAgent('0.4.0', "Alex's Mac")).toBe("Otterflo/0.4.0 (macOS; Alex's Mac)");
+    expect(desktopUserAgent(null, "Alex's Mac")).toBe("Otterflo/unknown (macOS; Alex's Mac)");
   });
 });

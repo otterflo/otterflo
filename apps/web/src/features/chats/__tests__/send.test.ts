@@ -21,7 +21,7 @@ function message(chatId: string, runId: string | null): Message {
     role: "user",
     content: "x",
     attachments: [],
-    author: { userId: "u_priya", agent: null, name: "Priya Shah" },
+    author: { userId: "u_alex", agent: null, name: "Alex Morgan" },
     runId,
     createdAt: "2026-11-22T09:00:00.000Z",
   };
@@ -41,7 +41,7 @@ function setup(options: { activeRun?: string | null; post?: SendApi["postMessage
     id: "chat-1",
     workspaceId,
     title: "Launch plan",
-    createdBy: "u_priya",
+    createdBy: "u_alex",
     createdAt: "2026-11-22T09:00:00.000Z",
     updatedAt: "2026-11-22T09:00:00.000Z",
     activeRun: options.activeRun ? { id: options.activeRun, status: "running" } : null,
@@ -57,7 +57,7 @@ function setup(options: { activeRun?: string | null; post?: SendApi["postMessage
     workspaceId,
     queryClient: new QueryClient(),
     store,
-    me: { userId: "u_priya", name: "Priya Shah" },
+    me: { userId: "u_alex", name: "Alex Morgan" },
     agentName: "Otterflo",
     api,
   };

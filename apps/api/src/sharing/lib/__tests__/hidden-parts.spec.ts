@@ -88,13 +88,13 @@ describe('a chat run’s events as a reader sees them', () => {
     expect(shown(event('message.completed', { messageId: 'm2', text: 'Revenue was up.' }))).toEqual({ messageId: 'm2', hidden: true, sources: ['Finance'], dataSources: [] });
     const card = shown(
       event('approval.requested', {
-        approval: { id: 'a1', runId: 'r1', tool: 'write_file', title: 'Save summary.md', details: 'Otterflo wants to save /General/summary.md.', input: { path: '/General/summary.md', content: 'Revenue was up.' }, status: 'pending', requestedFor: { userId: 'u1', name: 'Priya Shah' } },
+        approval: { id: 'a1', runId: 'r1', tool: 'write_file', title: 'Save summary.md', details: 'Otterflo wants to save /General/summary.md.', input: { path: '/General/summary.md', content: 'Revenue was up.' }, status: 'pending', requestedFor: { userId: 'u1', name: 'Alex Morgan' } },
         roots: [GENERAL],
       }),
     );
-    expect(card).toEqual({ approval: { id: 'a1', runId: 'r1', status: 'pending', requestedFor: { userId: 'u1', name: 'Priya Shah' }, hidden: true, sources: ['Finance'], dataSources: [] } });
+    expect(card).toEqual({ approval: { id: 'a1', runId: 'r1', status: 'pending', requestedFor: { userId: 'u1', name: 'Alex Morgan' }, hidden: true, sources: ['Finance'], dataSources: [] } });
     // A person's answer is never hidden.
-    const resolved = { approvalId: 'a1', status: 'denied', decision: 'deny', by: { userId: 'u1', name: 'Priya Shah' }, message: 'Not that file.' };
+    const resolved = { approvalId: 'a1', status: 'denied', decision: 'deny', by: { userId: 'u1', name: 'Alex Morgan' }, message: 'Not that file.' };
     expect(shown(event('approval.resolved', resolved))).toEqual(resolved);
     expect(
       shown(event('run.finished', { status: 'finished', summary: 'Revenue was up 12%.', usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md', '/Finance/q4.md'], conflicts: [] })),
@@ -121,7 +121,7 @@ describe('a chat run’s events as a reader sees them', () => {
   });
 
   it("hides a step whose place couldn't be told without naming a folder, and keeps it hidden", () => {
-    // A read of a folder no team has: it counts as every folder Priya opens (fail closed), but used none of them.
+    // A read of a folder no team has: it counts as every folder Alex opens (fail closed), but used none of them.
     const read = { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md', roots: [GENERAL, FINANCE], unplaced: true };
     const view = new RunEventsView(member, [GENERAL, FINANCE]);
     const shown = (e: StoredRunEvent) => view.view(e).data;

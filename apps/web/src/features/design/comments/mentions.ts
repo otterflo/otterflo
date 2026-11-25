@@ -54,7 +54,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 
 /**
  * The text to post: each `@Name` of a picked mention becomes its token. Longer names win, so
- * "@Sam Okafor" isn't read as "@Sam". A name the person deleted from the text is simply absent.
+ * "@Sam Taylor" isn't read as "@Sam". A name the person deleted from the text is simply absent.
  */
 export function encodeMentions(text: string, picked: readonly PickedMention[]): string {
   const byName = new Map<string, PickedMention>();

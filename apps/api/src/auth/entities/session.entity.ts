@@ -38,7 +38,7 @@ export class Session {
   activeTeamId: string | null;
 
   /**
-   * The device a desktop sign-in session is for, such as "Priya's Mac" (contracts/desktop.md);
+   * The device a desktop sign-in session is for, such as "Alex's Mac" (contracts/desktop.md);
    * null for every other session. Only such a session works as a bearer token.
    */
   @Column({ type: 'text', nullable: true })

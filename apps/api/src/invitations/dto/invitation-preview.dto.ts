@@ -17,7 +17,7 @@ class InvitePreviewWorkspaceDto {
 }
 
 class InvitePreviewPersonDto {
-  @ApiProperty({ example: 'Priya Shah', description: "Their name, or their masked address when they have none." })
+  @ApiProperty({ example: 'Alex Morgan', description: "Their name, or their masked address when they have none." })
   name: string;
 
   @ApiProperty({ type: String, nullable: true })

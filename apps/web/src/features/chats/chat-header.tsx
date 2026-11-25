@@ -62,7 +62,7 @@ export function ChatHeader({
   where: "files" | "chats";
   canShare: boolean;
   onShare: () => void;
-  /** Who shared the chat with the reader (W28): "Shared by Priya". Null for the creator. */
+  /** Who shared the chat with the reader (W28): "Shared by Alex". Null for the creator. */
   sharedBy?: string | null;
   /** Opens who's in the chat: the Share dialog for its creator, the people list for members (W34). */
   onPeople?: () => void;

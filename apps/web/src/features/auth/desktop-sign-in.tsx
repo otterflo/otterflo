@@ -245,7 +245,7 @@ function DesktopFrame({ children, note, busy = false }: { children?: ReactNode; 
   );
 }
 
-/** "For Priya's Mac": which device the sign-in is for. */
+/** "For Alex's Mac": which device the sign-in is for. */
 function DeviceChip({ device }: { device: string }) {
   return (
     <span className="flex h-6.5 max-w-full shrink-0 items-center gap-1.5 rounded-full bg-muted pr-2.5 pl-2 text-xs font-medium">

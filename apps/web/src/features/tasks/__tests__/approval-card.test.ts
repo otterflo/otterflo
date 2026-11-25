@@ -16,7 +16,7 @@ function approval(input: Record<string, unknown>): RunApproval {
     title: "Save faq.md",
     details: "Claude Code wants to save /Marketing/faq.md.",
     input,
-    requestedFor: { userId: "u_priya", name: "Priya Shah" },
+    requestedFor: { userId: "u_alex", name: "Alex Morgan" },
     createdAt: "2026-11-23T10:00:00.000Z",
     status: "pending",
     expiresAt: null,

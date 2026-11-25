@@ -20,15 +20,15 @@ function link(params: Record<string, string>): string {
 
 describe("the desktop sign-in link", () => {
   it("reads the challenge, state and device the app sent", () => {
-    expect(readDesktopSignIn(link({ challenge, state: "s-1.a_b~c", device: "  Priya’s Mac " }))).toEqual({
+    expect(readDesktopSignIn(link({ challenge, state: "s-1.a_b~c", device: "  Alex’s Mac " }))).toEqual({
       challenge,
       state: "s-1.a_b~c",
-      device: "Priya’s Mac",
+      device: "Alex’s Mac",
     });
   });
 
   it("refuses a link with anything missing, repeated or malformed", () => {
-    const ok = { challenge, state: "abc", device: "Priya's Mac" };
+    const ok = { challenge, state: "abc", device: "Alex's Mac" };
     expect(readDesktopSignIn(link(ok))).not.toBeNull();
     for (const broken of [
       { ...ok, challenge: challenge.slice(1) },
@@ -40,7 +40,7 @@ describe("the desktop sign-in link", () => {
       { ...ok, state: "javascript:alert(1)" },
       { ...ok, device: "   " },
       { ...ok, device: "M".repeat(65) },
-      { ...ok, device: "Priya's\nMac" },
+      { ...ok, device: "Alex's\nMac" },
       { ...ok, device: "Mac‮evil" },
     ]) {
       expect(readDesktopSignIn(link(broken)), JSON.stringify(broken)).toBeNull();
@@ -57,13 +57,13 @@ describe("the desktop sign-in link", () => {
 
   it("follows the API's rule for characters: no control or reordering ones, joiners in emoji are fine", () => {
     for (const codePoint of [0x00, 0x0a, 0x7f, 0x85, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069]) {
-      expect(deviceName(`Priya${String.fromCodePoint(codePoint)}Mac`)).toBeNull();
+      expect(deviceName(`Alex${String.fromCodePoint(codePoint)}Mac`)).toBeNull();
     }
     expect(deviceName(`Team ${String.fromCodePoint(0x1f469, 0x200d, 0x1f4bb)} Mac`)).not.toBeNull();
   });
 
   it("comes back to the same page after signing in", () => {
-    const request = { challenge, state: "abc", device: "Priya's Mac" };
+    const request = { challenge, state: "abc", device: "Alex's Mac" };
     const path = desktopSignInPath(request);
     expect(path.startsWith("/desktop/sign-in?")).toBe(true);
     expect(readDesktopSignIn(path.slice(path.indexOf("?")))).toEqual(request);

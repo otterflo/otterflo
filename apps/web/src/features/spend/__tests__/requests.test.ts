@@ -139,7 +139,7 @@ describe("words", () => {
 
   it("knows a budget's stop from its summary", () => {
     expect(stoppedByBudget("Stopped: Marketing's budget for November is spent.")).toBe(true);
-    expect(stoppedByBudget("Stopped by Priya")).toBe(false);
+    expect(stoppedByBudget("Stopped by Alex")).toBe(false);
     expect(stoppedByBudget("The run reached its spending limit of $5.00.")).toBe(false);
     expect(stoppedByBudget(null)).toBe(false);
   });

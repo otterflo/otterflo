@@ -6,7 +6,7 @@ import { type RoutineChange, RoutineEventsService, authorOf } from '../routine-e
 
 const workspaceId = '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41';
 const rootId = '6f1c3d20-1111-4222-8333-944455556666';
-const priya = '9a8b7c6d-1111-4222-8333-944455556666';
+const alex = '9a8b7c6d-1111-4222-8333-944455556666';
 const routineRun = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
 const handRun = '1c2d3e4f-5b6e-4f70-8a9b-0c1d2e3f4a5b';
 const unknownRun = '2e3f4a5b-5b6e-4f70-8a9b-0c1d2e3f4a5b';
@@ -26,7 +26,7 @@ function setup(runs: Record<string, boolean>, overlapping: boolean) {
         return [
           {
             id: 'routine-1',
-            owner_id: priya,
+            owner_id: alex,
             team_id: 'team-1',
             project_id: null,
             team_name: 'Marketing',
@@ -67,8 +67,8 @@ const change = (by: RoutineChange['by']): RoutineChange => ({
   at: '2026-11-24T09:00:00.000Z',
 });
 const agentFor = (runId?: string | null) => ({
-  userId: priya,
-  name: 'Priya Shah',
+  userId: alex,
+  name: 'Alex Morgan',
   agent: { id: 'opencode', name: 'OpenCode' },
   ...(runId === undefined ? {} : { runId }),
 });
@@ -107,18 +107,18 @@ describe('the loop guard', () => {
 
   it("never asks about runs for a person's own change, and never fires for the routine's own", async () => {
     const person = setup({}, true);
-    expect(await person.service.changed(change({ userId: priya, name: 'Priya Shah', agent: null, runId: null }))).toEqual(['routine-1']);
+    expect(await person.service.changed(change({ userId: alex, name: 'Alex Morgan', agent: null, runId: null }))).toEqual(['routine-1']);
     expect(person.queries).toEqual(['candidates']);
     const own = setup({}, false);
-    expect(await own.service.changed(change({ userId: priya, name: 'Priya Shah', agent: { id: 'routine', name: 'Weekly report' } }))).toEqual([]);
+    expect(await own.service.changed(change({ userId: alex, name: 'Alex Morgan', agent: { id: 'routine', name: 'Weekly report' } }))).toEqual([]);
   });
 });
 
 describe('authorOf', () => {
   it("reads the run id of a change event's author, and only a UUID", () => {
-    expect(authorOf({ userId: priya, name: 'Priya Shah', agent: { id: 'opencode', name: 'OpenCode' }, runId: handRun })).toEqual(agentFor(handRun));
-    expect(authorOf({ userId: priya, name: 'Priya Shah', agent: null })).toEqual({ userId: priya, name: 'Priya Shah', agent: null, runId: null });
-    expect(authorOf({ userId: priya, name: 'Priya Shah', agent: null, runId: 'run-1' })?.runId).toBeNull();
+    expect(authorOf({ userId: alex, name: 'Alex Morgan', agent: { id: 'opencode', name: 'OpenCode' }, runId: handRun })).toEqual(agentFor(handRun));
+    expect(authorOf({ userId: alex, name: 'Alex Morgan', agent: null })).toEqual({ userId: alex, name: 'Alex Morgan', agent: null, runId: null });
+    expect(authorOf({ userId: alex, name: 'Alex Morgan', agent: null, runId: 'run-1' })?.runId).toBeNull();
     expect(authorOf({ name: 'Nobody' })).toBeNull();
   });
 });

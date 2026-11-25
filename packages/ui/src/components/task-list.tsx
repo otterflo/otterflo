@@ -105,7 +105,7 @@ type TaskListRowProps = useRender.ComponentProps<"div"> & {
   avatarUrl?: string
   /** An agent working on it: an orange chip after the title. */
   running?: TaskListRowRun | null
-  /** Waiting for review: an indigo chip after the title, such as "Priya to review · 3 files". */
+  /** Waiting for review: an indigo chip after the title, such as "Alex to review · 3 files". */
   review?: { label: string } | null
   selected?: boolean
 }

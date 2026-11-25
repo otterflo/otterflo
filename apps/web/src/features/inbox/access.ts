@@ -62,7 +62,7 @@ export const accessInboxApi = {
 
 const ACCESS_VERB: Record<ChatAccess, string> = { reply: "reply", view: "view" };
 
-/** "Aiko Tanaka asks to reply in Accounts likely to churn", "Priya Shah said no to your request". */
+/** "Aiko Tanaka asks to reply in Accounts likely to churn", "Alex Morgan said no to your request". */
 export function accessTitle(entry: InboxAccessEntry, handled: boolean): string {
   const where = entry.chat.title ? ` in ${entry.chat.title}` : " in a chat";
   if (entry.kind === "access_request") {

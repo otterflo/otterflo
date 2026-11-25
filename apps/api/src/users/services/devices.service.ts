@@ -13,7 +13,7 @@ import { deviceKey, deviceName } from '../lib/device-name.js';
 /**
  * Where a person is signed in, for Settings · Account: their live sessions, one device per user
  * agent (two sessions in one browser are one device), and the desktop app per device it was
- * signed in on ("the Otterflo app on Priya's Mac"). Only their own, with no tokens, session
+ * signed in on ("the Otterflo app on Alex's Mac"). Only their own, with no tokens, session
  * ids or addresses, so unlike Better Auth's `/list-sessions` it needs no fresh sign-in.
  * "Sign out other devices" is Better Auth's `/revoke-other-sessions`.
  */

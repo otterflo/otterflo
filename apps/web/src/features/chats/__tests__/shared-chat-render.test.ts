@@ -19,7 +19,7 @@ import { ViewOnlyBar } from "../view-only-bar";
  * hidden part, the stop popover's trigger, the view-only bar and the request-access screens.
  */
 
-const priya = { userId: "u-priya", name: "Priya Shah" };
+const alex = { userId: "u-alex", name: "Alex Morgan" };
 const sam = { userId: "u-sam", name: "Sam Lee" };
 const html = (element: ReactElement) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, element));
 
@@ -73,11 +73,11 @@ describe("hidden parts as a reader sees them (W28)", () => {
         ],
         run,
         viewerId: sam.userId,
-        accessNote: "with Priya's access",
+        accessNote: "with Alex's access",
       }),
     );
     expect(markup).toContain("Read churn-notes.md");
-    expect(markup).toContain("with Priya&#x27;s access");
+    expect(markup).toContain("with Alex&#x27;s access");
     expect(markup).toContain("2 steps in");
     expect(markup).toContain("A step in");
     expect(markup).toContain("Waiting for you");
@@ -85,15 +85,15 @@ describe("hidden parts as a reader sees them (W28)", () => {
   });
 
   it("shows a hidden card as whom it asked and how it went, never what it asked", () => {
-    const pending = parseApproval({ id: "a-1", runId: "run-1", requestedFor: priya, status: "pending", createdAt: new Date().toISOString(), hidden: true, sources: ["Customer data"] })!;
+    const pending = parseApproval({ id: "a-1", runId: "run-1", requestedFor: alex, status: "pending", createdAt: new Date().toISOString(), hidden: true, sources: ["Customer data"] })!;
     const waiting = html(createElement(HiddenApprovalRow, { approval: pending, by: null, viewerId: sam.userId }));
-    expect(waiting).toContain("Asked Priya before a step in");
+    expect(waiting).toContain("Asked Alex before a step in");
     expect(waiting).toContain("Customer data");
-    expect(waiting).toContain("Waiting for Priya");
+    expect(waiting).toContain("Waiting for Alex");
 
     const allowed = { ...pending, status: "allowed" as const, decision: "allow_once" as const, decidedAt: "2026-11-23T09:13:00.000Z" };
-    const answered = html(createElement(HiddenApprovalRow, { approval: allowed, by: priya, viewerId: sam.userId }));
-    expect(answered).toContain("Priya allowed it once");
+    const answered = html(createElement(HiddenApprovalRow, { approval: allowed, by: alex, viewerId: sam.userId }));
+    expect(answered).toContain("Alex allowed it once");
     expect(answered).not.toContain("Waiting");
   });
 
@@ -111,14 +111,14 @@ describe("someone else's run (W31)", () => {
       createElement(StopButton, {
         stopping: false,
         onStop: () => {},
-        disabledReason: "Only Priya or an admin can stop it",
-        blockedBy: { owner: "Priya", people: [{ name: "Priya", does: "runs it, made this chat" }] },
+        disabledReason: "Only Alex or an admin can stop it",
+        blockedBy: { owner: "Alex", people: [{ name: "Alex", does: "runs it, made this chat" }] },
         reasonId: "stop-reason",
       }),
     );
     expect(markup).toMatch(/<button[^>]*aria-label="Stop the agent"[^>]*aria-describedby="stop-reason"/);
     expect(markup).toContain('id="stop-reason"');
-    expect(markup).toContain("Only Priya or an admin can stop it");
+    expect(markup).toContain("Only Alex or an admin can stop it");
   });
 
   it("shows a queued message with Edit and Cancel", () => {
@@ -141,7 +141,7 @@ describe("someone else's run (W31)", () => {
 
 describe("view only (W32)", () => {
   it("puts the bar in place of the composer, with a request for reply", () => {
-    const markup = html(createElement(ViewOnlyBar, { chatId: "chat-1", creatorName: "Dana Ortiz" }));
+    const markup = html(createElement(ViewOnlyBar, { chatId: "chat-1", creatorName: "Dana Brooks" }));
     expect(markup).toContain("You can view this chat");
     expect(markup).toContain("Dana shared it to read, not to reply. Only Dana can change that.");
     expect(markup).toContain("Ask Dana to let you reply");
@@ -151,8 +151,8 @@ describe("view only (W32)", () => {
 
 describe("a chat the person can't open (W35, W46)", () => {
   const forbidden = (details: Record<string, unknown>) =>
-    new ApiError("api", 403, "forbidden", "Priya Shah hasn't shared this chat with you.", { error: { code: "forbidden", details } });
-  const base = { creator: priya, askFrom: "creator", canRequestAccess: true, request: null };
+    new ApiError("api", 403, "forbidden", "Alex Morgan hasn't shared this chat with you.", { error: { code: "forbidden", details } });
+  const base = { creator: alex, askFrom: "creator", canRequestAccess: true, request: null };
   const request: AccessRequest = {
     id: "req-1",
     chatId: "chat-1",
@@ -170,15 +170,15 @@ describe("a chat the person can't open (W35, W46)", () => {
 
   it("says whose chat it is and offers to ask them", () => {
     const markup = html(createElement(NoAccess, { chatId: "chat-1", error: forbidden(base), onNewChat: () => {} }));
-    expect(markup).toContain("Priya hasn&#x27;t shared this chat with you");
-    expect(markup).toContain("Only the people Priya adds can open it.");
-    expect(markup).toContain("Ask Priya to share it");
+    expect(markup).toContain("Alex hasn&#x27;t shared this chat with you");
+    expect(markup).toContain("Only the people Alex adds can open it.");
+    expect(markup).toContain("Ask Alex to share it");
   });
 
   it("shows the request waiting, with Cancel request", () => {
     const markup = html(createElement(NoAccess, { chatId: "chat-1", error: forbidden({ ...base, canRequestAccess: false, request }), onNewChat: () => {} }));
-    expect(markup).toContain("Request sent to Priya");
-    expect(markup).toContain("It&#x27;s in Priya&#x27;s Inbox. You&#x27;ll hear back here and in yours.");
+    expect(markup).toContain("Request sent to Alex");
+    expect(markup).toContain("It&#x27;s in Alex&#x27;s Inbox. You&#x27;ll hear back here and in yours.");
     expect(markup).toContain("Waiting");
     expect(markup).toContain("Can reply");
     expect(markup).toContain("I&#x27;m taking over the Ferro &amp; Sons renewal.");
@@ -187,7 +187,7 @@ describe("a chat the person can't open (W35, W46)", () => {
 
   it("says when nobody can be asked, and when the chat isn't there", () => {
     const cannot = html(createElement(NoAccess, { chatId: "chat-1", error: forbidden({ ...base, canRequestAccess: false }), onNewChat: () => {} }));
-    expect(cannot).toContain("Ask Priya to share it with you.");
+    expect(cannot).toContain("Ask Alex to share it with you.");
     expect(cannot).not.toContain("<button");
     const gone = html(createElement(NoAccess, { chatId: "chat-1", error: new ApiError("api", 404, "not_found", "Not found"), onNewChat: () => {} }));
     expect(gone).toContain("This chat isn&#x27;t here");

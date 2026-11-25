@@ -38,7 +38,7 @@ const version = (n: number, extra: Partial<Version> = {}): Version => ({
   contentHash: "b".repeat(64),
   mediaType: "text/markdown",
   createdAt: "2026-11-21T12:00:00.000Z",
-  createdBy: { userId: "u_sam", name: "Sam Ortiz", agent: null },
+  createdBy: { userId: "u_sam", name: "Sam Brooks", agent: null },
   restoredFrom: null,
   ...extra,
 });
@@ -144,7 +144,7 @@ describe("storage client", () => {
   });
 
   it("turns a stale save into a ConflictError with the current version", async () => {
-    const current = version(5, { createdBy: { userId: "u_priya", name: "Priya Shah", agent: { id: "claude-code", name: "Claude Code" } } });
+    const current = version(5, { createdBy: { userId: "u_alex", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } } });
     const { storage } = setup(
       jsonResponse({ error: { code: "conflict", message: "Someone saved first" }, current }, { status: 409 }),
     );

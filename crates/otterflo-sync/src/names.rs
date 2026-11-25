@@ -13,8 +13,8 @@ pub fn is_valid_name(name: &str) -> bool {
 }
 
 /// The name "Keep both" saves the local copy under: `<name> (<device>).<ext>`, so `plan.md`
-/// edited on "Priya's Mac" becomes `plan (Priya's Mac).md`. `attempt` 2 and up add a number,
-/// `plan (Priya's Mac 2).md`, for when that name is taken too. A name without an extension
+/// edited on "Alex's Mac" becomes `plan (Alex's Mac).md`. `attempt` 2 and up add a number,
+/// `plan (Alex's Mac 2).md`, for when that name is taken too. A name without an extension
 /// (`Makefile`, `.env`) gets the suffix at the end. Long names are shortened to fit in 255 bytes.
 pub fn conflict_copy_name(name: &str, device: &str, attempt: u32) -> String {
     let device: String = device
@@ -77,12 +77,12 @@ mod tests {
     #[test]
     fn copies_keep_the_extension() {
         assert_eq!(
-            conflict_copy_name("plan.md", "Priya's Mac", 1),
-            "plan (Priya's Mac).md"
+            conflict_copy_name("plan.md", "Alex's Mac", 1),
+            "plan (Alex's Mac).md"
         );
         assert_eq!(
-            conflict_copy_name("plan.md", "Priya's Mac", 2),
-            "plan (Priya's Mac 2).md"
+            conflict_copy_name("plan.md", "Alex's Mac", 2),
+            "plan (Alex's Mac 2).md"
         );
         assert_eq!(
             conflict_copy_name("archive.tar.gz", "Mac", 1),
@@ -102,9 +102,9 @@ mod tests {
     #[test]
     fn long_names_fit() {
         let long = format!("{}.md", "é".repeat(200));
-        let copy = conflict_copy_name(&long, "Priya's Mac", 3);
+        let copy = conflict_copy_name(&long, "Alex's Mac", 3);
         assert!(copy.len() <= MAX_NAME_BYTES, "{}", copy.len());
-        assert!(copy.ends_with(" (Priya's Mac 3).md"));
+        assert!(copy.ends_with(" (Alex's Mac 3).md"));
         assert!(is_valid_name(&copy));
     }
 

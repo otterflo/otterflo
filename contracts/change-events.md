@@ -21,10 +21,10 @@ Every committed change in the storage service becomes exactly one event. Events 
   "mediaType": "text/markdown",
   "by": {
     "userId": "u_8d2…",
-    "name": "Priya Shah",
+    "name": "Alex Morgan",
     "agent": { "id": "claude-code", "name": "Claude Code" },
     "runId": null,
-    "device": "Priya's Mac"
+    "device": "Alex's Mac"
   },
   "at": "2026-11-21T12:00:00.000Z"
 }
@@ -43,7 +43,7 @@ Every committed change in the storage service becomes exactly one event. Events 
 | `size`, `mediaType` | The file's size in bytes and media type after the change; `null` for folders. Clients update the tree without fetching it again |
 | `by.agent` | `null` when the person acted directly |
 | `by.runId` | The agent run that made the change: the `run` claim of the storage token it was made with (`contracts/access-token.md`, "Agent runs"), and never anything a client sent. Always present: `null` when no run made it, for a change made with a token minted before runs were recorded, and for changes from before then. Set only with `by.agent` |
-| `by.device` | The device the change was made on, such as "Priya's Mac": the `dev` claim of the storage token it was made with (`contracts/access-token.md`), which the product API sets only for the desktop app (`contracts/desktop.md`, "Agent and device labels"), and never anything a client sent. Always present: `null` when no device was named, for a change made with a token minted before devices were recorded, and for changes from before then. Set with or without `by.agent`: "Claude Code on Priya's Mac", or "Priya Shah on Priya's Mac" |
+| `by.device` | The device the change was made on, such as "Alex's Mac": the `dev` claim of the storage token it was made with (`contracts/access-token.md`), which the product API sets only for the desktop app (`contracts/desktop.md`, "Agent and device labels"), and never anything a client sent. Always present: `null` when no device was named, for a change made with a token minted before devices were recorded, and for changes from before then. Set with or without `by.agent`: "Claude Code on Alex's Mac", or "Alex Morgan on Alex's Mac" |
 
 ## Moves between share roots
 

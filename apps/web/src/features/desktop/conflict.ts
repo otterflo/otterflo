@@ -57,7 +57,7 @@ export function choiceLabel(choice: ConflictChoice): string {
   return { both: "Keep both", otterflo: "Use Otterflo’s", mac: "Use this Mac’s" }[choice];
 }
 
-/** `/Sales/pricing-faq (Priya's Mac).md` → `pricing-faq (Priya's Mac).md`. */
+/** `/Sales/pricing-faq (Alex's Mac).md` → `pricing-faq (Alex's Mac).md`. */
 export function baseName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }

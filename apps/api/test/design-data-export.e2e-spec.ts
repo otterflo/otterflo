@@ -100,7 +100,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
   let t: TestApp;
   let ws: string;
   /** Owner. She made the teams, so she is in them: Support, the first audience. */
-  let priya: Person;
+  let alex: Person;
   /** Customer data and Customer success: Support. */
   let sam: Person;
   /** Customer data and Finance: Finance. */
@@ -126,8 +126,8 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     return { ...person, key };
   };
   const team = async (name: string, color: string, members: Person[]) => {
-    const created = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
-    for (const member of members) await priya.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color }).expect(201)).body as Json;
+    for (const member of members) await alex.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
     return created;
   };
   const mcp = async (person: Person) => {
@@ -162,10 +162,10 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Larkspur')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
     fern = await join(await t.signUp('Fern Alder'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'member');
     max = await join(await t.signUp('Max Brandt'), 'member');
@@ -174,13 +174,13 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     const finance = await team('Finance', 'red', [fern]);
 
     sourceId = (
-      await priya.agent
+      await alex.agent
         .post(`/v1/workspaces/${ws}/sources`)
         .send({ name: demo.name, kind: 'postgres', teamId: customerData.id, connection: demo.connection, schemas: demo.schemas })
         .expect(201)
     ).body.id;
     const audiences = (
-      await priya.agent
+      await alex.agent
         .put(`/v1/sources/${sourceId}/audiences`)
         .send({
           audiences: [
@@ -190,17 +190,17 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
         })
         .expect(200)
     ).body as Json[];
-    await priya.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
-    await priya.agent.post(`/v1/sources/${sourceId}/test`).expect(200);
-    await priya.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
-    expect((await priya.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
+    await alex.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
+    await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200);
+    await alex.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
+    expect((await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
 
     // A design in the Customer data folder, with an artboard of two frames to bind.
-    const made = (await priya.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: `/${demo.folder}`, name: 'Q4 one-pager', template: 'one-pager' }).expect(201)).body as Json;
+    const made = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: `/${demo.folder}`, name: 'Q4 one-pager', template: 'one-pager' }).expect(201)).body as Json;
     designId = made.nodeId;
     designPath = made.path;
     const created = json(
-      await call(priya, 'design_create_artboard', {
+      await call(alex, 'design_create_artboard', {
         path: designPath,
         name: 'Live numbers',
         width: 1200,
@@ -211,7 +211,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
       }),
     );
     board = created.artboard.id;
-    const text = (await call(priya, 'design_get_html', { path: designPath, artboard: board })).content[1]!.text!;
+    const text = (await call(alex, 'design_get_html', { path: designPath, artboard: board })).content[1]!.text!;
     chartOid = /data-oid="([a-z0-9]{6})" data-name="Revenue chart"/.exec(text)![1]!;
     emailsOid = /data-oid="([a-z0-9]{6})" data-name="Emails"/.exec(text)![1]!;
   });
@@ -259,7 +259,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
       expect(stored(`${designPath}/artboards/${board}.html`)).toContain(`data-oid="${chartOid}" data-name="Revenue chart" data-bind="${revenue}"`);
 
       const masked = json(
-        await call(priya, 'design_bind_data', {
+        await call(alex, 'design_bind_data', {
           path: designPath,
           artboard: board,
           oid: emailsOid,
@@ -298,7 +298,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
       // A binding the designer can fix: added by hand, as a sync client could.
       const manifest = JSON.parse(stored(`${designPath}/design.json`)!) as Json;
       manifest.bindings[broken] = { source: sourceId, sql: 'select nothing from invoices', shape: 'value', fields: { value: 'nothing' }, refresh: 'manual' };
-      json(await call(priya, 'write_file', { path: `${designPath}/design.json`, content: JSON.stringify(manifest, null, 2) }));
+      json(await call(alex, 'write_file', { path: `${designPath}/design.json`, content: JSON.stringify(manifest, null, 2) }));
     });
   });
 
@@ -364,20 +364,20 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
 
     it('lets owners and admins preview as someone, never seeing more than they can themselves', async () => {
       const rank: Record<string, number> = { ok: 0, masked: 1, hidden: 2, error: 3 };
-      const own = byId((await data(priya).expect(200)).body);
+      const own = byId((await data(alex).expect(200)).body);
       expect(own[revenue].status).toBe('hidden');
       expect(own[emails].status).toBe('masked');
 
-      // Fern sees amounts and emails; Priya sees neither amounts nor emails unmasked: the preview keeps Priya's limits.
-      const asFern = (await data(priya, { viewAs: fern.userId }).expect(200)).body as Json;
+      // Fern sees amounts and emails; Alex sees neither amounts nor emails unmasked: the preview keeps Alex's limits.
+      const asFern = (await data(alex, { viewAs: fern.userId }).expect(200)).body as Json;
       const previewed = byId(asFern);
       expect(previewed[revenue].status).toBe('hidden');
       expect(previewed[emails].status).toBe('masked');
       expect(previewed[emails].rows[0].billing_email).toMatch(/•/);
       expect(asFern.audiences.find((a: Json) => a.binding === emails).audiences.find((a: Json) => a.previewing).name).toBe('Finance');
 
-      // Dana sees fewer columns than Priya: the preview is Dana's.
-      const asDana = byId((await data(priya, { viewAs: dana.userId }).expect(200)).body);
+      // Dana sees fewer columns than Alex: the preview is Dana's.
+      const asDana = byId((await data(alex, { viewAs: dana.userId }).expect(200)).body);
       expect(asDana[emails].status).toBe('hidden');
       for (const id of [revenue, emails]) {
         expect(rank[previewed[id].status]!).toBeGreaterThanOrEqual(rank[own[id].status]!);
@@ -386,7 +386,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
 
       await data(sam, { viewAs: fern.userId }).expect(403);
       await data(fern, { viewAs: sam.userId }).expect(403);
-      await data(priya, { viewAs: 'nobody-here' }).expect(404);
+      await data(alex, { viewAs: 'nobody-here' }).expect(404);
     });
   });
 

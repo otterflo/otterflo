@@ -147,7 +147,7 @@ export function FoundationsBoard() {
             </span>
           </TypeRow>
           <TypeRow name="Secondary" spec="12/16 · text-xs">
-            <span className="text-xs text-muted-foreground">Claude Code for Priya · 2 min ago</span>
+            <span className="text-xs text-muted-foreground">Claude Code for Alex · 2 min ago</span>
           </TypeRow>
           <TypeRow name="Tiny" spec="11/14 · 500 · text-2xs">
             <span className="text-2xs font-medium text-muted-foreground">Read-only · ⌘↵ · 3 new</span>

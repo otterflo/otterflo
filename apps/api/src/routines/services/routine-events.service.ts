@@ -220,7 +220,7 @@ export function authorOf(value: unknown): Author | null {
   };
 }
 
-/** Who made a change, as people read it: "Claude Code for Priya Shah". */
+/** Who made a change, as people read it: "Claude Code for Alex Morgan". */
 const byText = (by: Author | null) => (by ? (by.agent ? `${by.agent.name} for ${by.name}` : by.name) : null);
 
 function toFiringChange(change: RoutineChange): FiringChange {

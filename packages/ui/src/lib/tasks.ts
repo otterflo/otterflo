@@ -37,7 +37,7 @@ export interface TaskAssignee {
   name: string
 }
 
-/** Initials for a person's avatar: "Priya Shah" → "PS", "Mei" → "M". */
+/** Initials for a person's avatar: "Alex Morgan" → "AM", "Mei" → "M". */
 export function initials(name: string, max = 2): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   return parts

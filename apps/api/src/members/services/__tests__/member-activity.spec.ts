@@ -7,8 +7,8 @@ const OTHER = '7d3f1a52-1c9e-4b7a-8f20-5e6d4c3b2a10';
 
 const person = (extra: Partial<Actor> = {}): Actor => ({
   userId: '11111111-1111-4111-8111-111111111111',
-  name: 'Priya Shah',
-  email: 'priya@example.com',
+  name: 'Alex Morgan',
+  email: 'alex@example.com',
   image: null,
   apiKey: null,
   activeWorkspaceId: OTHER,

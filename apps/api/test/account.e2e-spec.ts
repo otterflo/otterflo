@@ -31,9 +31,9 @@ describe('Settings · Account (e2e)', () => {
   const devices = async (agent: ReturnType<TestApp['browser']>) => (await agent.get('/v1/me/devices').expect(200)).body as { count: number; devices: Json[] };
 
   it("lists the person's devices: one per browser, this one first, nobody else's, no tokens", async () => {
-    const email = fresh('priya');
+    const email = fresh('alex');
     const laptop = t.browser();
-    const signedUp = await laptop.post('/api/auth/sign-up/email').set('User-Agent', CHROME_MAC).send({ name: 'Priya Shah', email, password: PASSWORD }).expect(200);
+    const signedUp = await laptop.post('/api/auth/sign-up/email').set('User-Agent', CHROME_MAC).send({ name: 'Alex Morgan', email, password: PASSWORD }).expect(200);
     const userId = signedUp.body.user.id as string;
     // A second session in the same browser (another tab that signed in again), and a phone.
     const laptopAgain = await signIn(email, CHROME_MAC);

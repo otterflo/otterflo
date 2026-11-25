@@ -100,8 +100,8 @@ export function RunnerStatus() {
 }
 
 /**
- * Agents at work (W04, W24): the orange spinner and "Claude Code for Priya", or "2 agents for
- * Priya". A run waiting for the person's answer comes first (W06): an orange dot and "Claude Code
+ * Agents at work (W04, W24): the orange spinner and "Claude Code for Alex", or "2 agents for
+ * Alex". A run waiting for the person's answer comes first (W06): an orange dot and "Claude Code
  * is waiting for you", which opens the Inbox.
  */
 export function AgentStatus() {

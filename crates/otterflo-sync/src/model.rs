@@ -62,7 +62,7 @@ pub struct SyncItem {
     pub updated_by: Option<String>,
     /// The agent that made it for them, such as "Claude Code".
     pub updated_by_agent: Option<String>,
-    /// The device it was made on, such as "Priya's Mac".
+    /// The device it was made on, such as "Alex's Mac".
     pub updated_on_device: Option<String>,
     /// A team folder (a share root): it can't be renamed, moved or deleted from a drive.
     pub is_team_folder: bool,
@@ -275,18 +275,18 @@ mod tests {
             "contentHash": null,
             "createdAt": "2026-11-21T12:00:00.000Z",
             "updatedAt": "2026-11-21T12:00:00.000Z",
-            "updatedBy": { "userId": "u_1", "name": "Priya Shah", "agent": null, "runId": null }
+            "updatedBy": { "userId": "u_1", "name": "Alex Morgan", "agent": null, "runId": null }
         }))
         .unwrap();
         assert_eq!(node.kind, NodeKind::Folder);
         assert_eq!(node.updated_by.as_ref().unwrap().device, None);
         let author: Author = serde_json::from_value(serde_json::json!({
-            "userId": "u_1", "name": "Priya Shah",
+            "userId": "u_1", "name": "Alex Morgan",
             "agent": { "id": "claude-code", "name": "Claude Code" },
-            "device": "Priya's Mac"
+            "device": "Alex's Mac"
         }))
         .unwrap();
-        assert_eq!(author.device.as_deref(), Some("Priya's Mac"));
+        assert_eq!(author.device.as_deref(), Some("Alex's Mac"));
         assert_eq!(
             parse_time_ms(Some("2026-11-21T12:00:00.000Z")),
             Some(1_795_262_400_000)

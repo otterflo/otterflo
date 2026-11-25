@@ -36,7 +36,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 describe('designs (e2e)', () => {
   let t: TestApp;
   let ws: string;
-  let priya: Awaited<ReturnType<TestApp['signUp']>>;
+  let alex: Awaited<ReturnType<TestApp['signUp']>>;
   let key: string;
   let marketing: { id: string; rootId: string };
   let sales: { id: string; rootId: string };
@@ -69,11 +69,11 @@ describe('designs (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Fernway')).id;
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    sales = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
-    key = (await priya.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Claude Code' }).expect(201)).body.key;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Fernway')).id;
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
+    key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Claude Code' }).expect(201)).body.key;
     client = await connect('/mcp', key);
     // The brand kit, where designs look for it.
     json(await call(client, 'write_file', { path: '/General/Company/brand/tokens.json', content: JSON.stringify(TOKENS, null, 2) }));
@@ -88,7 +88,7 @@ describe('designs (e2e)', () => {
 
   describe('POST /v1/workspaces/:id/designs', () => {
     it('makes <name>.design as the caller, with its manifest, the template’s artboards and the kit’s logo', async () => {
-      const res = await priya.agent
+      const res = await alex.agent
         .post(`/v1/workspaces/${ws}/designs`)
         .send({ folder: '/Marketing/Spring launch', name: 'social-posts', template: 'social-posts' })
         .expect(201);
@@ -107,15 +107,15 @@ describe('designs (e2e)', () => {
       }
       expect(stored('/Marketing/Spring launch/social-posts.design/assets/mark.svg')).toBe(MARK);
       // Written as the person, with no agent.
-      expect(nodeAt('/Marketing/Spring launch/social-posts.design/design.json')!.updatedBy).toMatchObject({ name: 'Priya Shah', agent: null });
+      expect(nodeAt('/Marketing/Spring launch/social-posts.design/design.json')!.updatedBy).toMatchObject({ name: 'Alex Morgan', agent: null });
     });
 
     it('answers 409 for a name in use, 404 for a missing folder, 400 for an unknown template', async () => {
-      await priya.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing/Spring launch', name: 'social-posts.design' }).expect(409);
-      await priya.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing/Nowhere', name: 'x' }).expect(404);
-      await priya.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing', name: 'x', template: 'poster' }).expect(400);
+      await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing/Spring launch', name: 'social-posts.design' }).expect(409);
+      await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing/Nowhere', name: 'x' }).expect(404);
+      await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing', name: 'x', template: 'poster' }).expect(400);
       // Without a template: a manifest and no artboards.
-      const empty = (await priya.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing', name: 'Empty' }).expect(201)).body;
+      const empty = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing', name: 'Empty' }).expect(201)).body;
       expect(empty).toMatchObject({ path: '/Marketing/Empty.design', artboards: [] });
     });
 
@@ -150,8 +150,8 @@ describe('designs (e2e)', () => {
       expect(info.brandKit.colors[0]).toEqual({ id: 'indigo-600', name: 'Indigo 600', value: '#4338CA', role: 'primary', variable: 'var(--brand-primary)' });
       expect(info.brandKit.fonts[0]).toMatchObject({ family: 'Fraunces', variable: 'var(--brand-font-display)' });
       expect(info.assets).toEqual([{ name: 'mark.svg', size: MARK.length, src: '../assets/mark.svg' }]);
-      // Written as "Claude Code for Priya Shah".
-      expect(nodeAt(`${path}/design.json`)!.updatedBy).toMatchObject({ name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' } });
+      // Written as "Claude Code for Alex Morgan".
+      expect(nodeAt(`${path}/design.json`)!.updatedBy).toMatchObject({ name: 'Alex Morgan', agent: { id: 'claude-code', name: 'Claude Code' } });
     });
 
     it('show layers and HTML, finding an artboard by name in any case', async () => {
@@ -388,7 +388,7 @@ describe('designs (e2e)', () => {
         artboard,
         oids: written.created,
         agent: { id: 'claude-code', name: 'Claude Code' },
-        person: { id: priya.userId, name: 'Priya Shah' },
+        person: { id: alex.userId, name: 'Alex Morgan' },
         runId: null,
         at: expect.any(String),
       });
@@ -425,7 +425,7 @@ describe('designs (e2e)', () => {
     });
 
     it('answers 404 for a design the caller can’t see, and for anything that isn’t a design', async () => {
-      const sneak = await t.signUp('Lena Ortiz');
+      const sneak = await t.signUp('Lena Brooks');
       await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sneak.userId]);
       const sneakKey = (await sneak.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key;
       // Lena isn't in Marketing, so she can't see its designs.
@@ -442,10 +442,10 @@ describe('designs (e2e)', () => {
 
     it('reaches the designs in its task’s team only, and records its run on the activity', async () => {
       json(await call(client, 'design_create', { path: '/Sales/deck.design', template: 'blank' }));
-      const taskId = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Design the posts' }).expect(201)).body.id;
-      const created = (await priya.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+      const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Design the posts' }).expect(201)).body.id;
+      const created = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
       await emit(created.id, 'run.started', { run: created });
-      await eventually(async () => ((await priya.agent.get(`/v1/runs/${created.id}`).expect(200)).body.status === 'running' ? true : undefined));
+      await eventually(async () => ((await alex.agent.get(`/v1/runs/${created.id}`).expect(200)).body.status === 'running' ? true : undefined));
       const context = (await (await fetch(`${t.url}/internal/runs/${created.id}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
       const agent = await connect('/internal/mcp', context.mcp.token, 'opencode');
 
@@ -458,7 +458,7 @@ describe('designs (e2e)', () => {
       const written = json(await call(agent, 'design_write_html', { path: '/Marketing/Run/posts.design', artboard: made.artboards[0].id, html: '<p>From the run</p>' }));
       expect(written.created).toHaveLength(1);
       const file = nodeAt(`/Marketing/Run/posts.design/artboards/${made.artboards[0].id}.html`)!;
-      expect(file.updatedBy).toMatchObject({ name: 'Priya Shah', agent: { id: 'otterflo' }, runId: created.id });
+      expect(file.updatedBy).toMatchObject({ name: 'Alex Morgan', agent: { id: 'otterflo' }, runId: created.id });
       // Sales stayed out of reach.
       expect(sales.rootId).not.toBe(marketing.rootId);
     });

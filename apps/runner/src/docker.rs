@@ -2675,7 +2675,7 @@ mod tests {
                 &crate::sandbox::command(&["cat"]),
                 ExecOptions {
                     cwd: Some("/tmp".into()),
-                    env: labels(&[("NAME", "Priya")]),
+                    env: labels(&[("NAME", "Alex")]),
                     stdin: Some(b"from stdin".to_vec()),
                     ..Default::default()
                 },
@@ -2686,7 +2686,7 @@ mod tests {
             result,
             ExecResult {
                 exit_code: 3,
-                stdout: "/tmp NAME=Priya from stdin".into(),
+                stdout: "/tmp NAME=Alex from stdin".into(),
                 stderr: "warn".into(),
                 truncated: false
             }

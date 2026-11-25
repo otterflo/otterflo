@@ -3,7 +3,7 @@ import type { FeedEvent, StorageNode, TreeResponse } from "@/lib/storage/types";
 
 export const WORKSPACE_ID = "0b9c6c1e-0000-4000-8000-000000000001";
 
-const priya = { userId: "u_priya", name: "Priya Shah", agent: null };
+const alex = { userId: "u_alex", name: "Alex Morgan", agent: null };
 
 /** A storage node with sensible defaults; `path` is whatever the server would send. */
 export function node(partial: Partial<StorageNode> & Pick<StorageNode, "id" | "name">): StorageNode {
@@ -19,7 +19,7 @@ export function node(partial: Partial<StorageNode> & Pick<StorageNode, "id" | "n
     contentHash: kind === "file" ? "a".repeat(64) : null,
     createdAt: "2026-11-20T09:00:00.000Z",
     updatedAt: "2026-11-20T09:00:00.000Z",
-    updatedBy: priya,
+    updatedBy: alex,
     ...partial,
   };
 }
@@ -60,7 +60,7 @@ export function event(partial: Partial<FeedEvent> & Pick<FeedEvent, "seq" | "nod
     name: `${partial.nodeId}.md`,
     path: `/Marketing/${partial.nodeId}.md`,
     version: 1,
-    by: priya,
+    by: alex,
     at: "2026-11-21T12:00:00.000Z",
     ...partial,
   };
@@ -79,7 +79,7 @@ export function jwt(claims: Record<string, unknown>): string {
 export function storageToken(nowMs: number, lifetimeS = 600, id = "t1"): StorageToken {
   const iat = Math.floor(nowMs / 1000);
   return {
-    token: jwt({ iss: "otterflo-api", aud: "otterflo-storage", sub: "u_priya", ws: WORKSPACE_ID, iat, exp: iat + lifetimeS, jti: id }),
+    token: jwt({ iss: "otterflo-api", aud: "otterflo-storage", sub: "u_alex", ws: WORKSPACE_ID, iat, exp: iat + lifetimeS, jti: id }),
     expiresAt: new Date((iat + lifetimeS) * 1000).toISOString(),
     storageUrl: "http://localhost:4303",
   };

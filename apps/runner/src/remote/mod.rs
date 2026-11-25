@@ -843,7 +843,7 @@ mod tests {
             "model": { "provider": "openai-compatible", "id": "local-model", "apiKey": null, "baseUrl": null, "providerId": null },
             "mcp": { "url": "https://api.otterflo.example/v1/runner/mcp", "token": format!("ofr_mcp_token_for_{run}") },
             "rules": {}, "budget": { "maxCostCents": 500, "maxMinutes": 30 }, "spend": null,
-            "person": { "userId": "u1", "name": "Priya Shah" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u1", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
             "folder": null, "storageUrl": "https://storage.otterflo.example",
         })
     }

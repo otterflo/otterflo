@@ -10,7 +10,7 @@ describe('parseQuery', () => {
   it('ties pieces joined by punctuation, and quoted phrases, in order', () => {
     expect(parseQuery('plan.md')?.tsquery).toBe("'plan':* <-> 'md':*");
     expect(parseQuery('MKT-12')?.units).toEqual([['mkt', '12']]);
-    expect(parseQuery('priya@example.com')?.units).toEqual([['priya', 'example', 'com']]);
+    expect(parseQuery('alex@example.com')?.units).toEqual([['alex', 'example', 'com']]);
     expect(parseQuery('"spring launch" emails')?.tsquery).toBe("'spring':* <-> 'launch':* & 'emails':*");
     // A quote left open runs to the end, so a phrase being typed still matches.
     expect(parseQuery('"spring lau')?.units).toEqual([['spring', 'lau']]);

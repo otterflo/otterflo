@@ -4,8 +4,8 @@ import { applyRunEvents, emptyRunState, type RunState } from "../../run-state";
 import type { Approval, Run, RunEvent } from "../../run-types";
 import { endLine, isPostsRun, postMayHaveLanded, runCostLine, runSteps, sessionLog, sessionSummary, statusLine, stepCounts, stepKind } from "../posts";
 
-const priya = { userId: "u_priya", name: "Priya Shah" };
-const sam = { userId: "u_sam", name: "Sam Okafor" };
+const alex = { userId: "u_alex", name: "Alex Morgan" };
+const sam = { userId: "u_sam", name: "Sam Taylor" };
 
 function run(partial: Partial<Run> & { posts?: boolean } = {}): Run {
   return {
@@ -16,7 +16,7 @@ function run(partial: Partial<Run> & { posts?: boolean } = {}): Run {
     taskId: null,
     agent: { id: "otterflo", name: "Otterflo", harness: "otterflo" },
     model: { provider: "anthropic", id: "claude-opus-5-5" },
-    startedBy: priya,
+    startedBy: alex,
     status: "running",
     mode: "ask_before_changes",
     budget: { maxCostCents: 500, maxMinutes: 30 },
@@ -41,7 +41,7 @@ function message(partial: Partial<Message> = {}): Message {
     role: "assistant",
     content: "Done.",
     attachments: [],
-    author: { userId: priya.userId, agent: { id: "otterflo", name: "Otterflo" }, name: priya.name },
+    author: { userId: alex.userId, agent: { id: "otterflo", name: "Otterflo" }, name: alex.name },
     runId: "run-1",
     createdAt: "2026-11-23T09:01:00.000Z",
     ...partial,
@@ -92,15 +92,15 @@ describe("posts and the session", () => {
 
   it("says what the run is doing while it works, and nothing once it ended", () => {
     const working = state([step(2, "s1", "read_file", "Read plan.md"), done(3, "s1"), step(4, "s2", "read_file", "Read q4.md")]);
-    expect(statusLine(working, "Otterflo", priya.userId)).toBe("Otterflo is working: reading q4.md · 2 steps");
+    expect(statusLine(working, "Otterflo", alex.userId)).toBe("Otterflo is working: reading q4.md · 2 steps");
     const posting = state([step(2, "s1", "post_message", "Post a message")]);
-    expect(statusLine(posting, "Otterflo", priya.userId)).toBe("Otterflo is working: posting · 1 step");
+    expect(statusLine(posting, "Otterflo", alex.userId)).toBe("Otterflo is working: posting · 1 step");
     const hidden = state([{ type: "step.started", seq: 2, stepId: "s1", tool: { name: "", server: "" }, title: "", hidden: "Finance" }]);
     expect(statusLine(hidden, "Otterflo", sam.userId)).toBe("Otterflo is working: working in Finance · 1 step");
-    expect(statusLine(state([]), "Otterflo", priya.userId)).toBe("Otterflo is working");
-    expect(statusLine(applyRunEvents(emptyRunState("run-1"), []), "Otterflo", priya.userId)).toBeNull();
+    expect(statusLine(state([]), "Otterflo", alex.userId)).toBe("Otterflo is working");
+    expect(statusLine(applyRunEvents(emptyRunState("run-1"), []), "Otterflo", alex.userId)).toBeNull();
     const queued = { ...emptyRunState("run-1"), status: "queued" as const };
-    expect(statusLine(queued, "Codex", priya.userId)).toBe("Queued, waiting for Codex to start");
+    expect(statusLine(queued, "Codex", alex.userId)).toBe("Queued, waiting for Codex to start");
     const card: Approval = {
       id: "ap-1",
       runId: "run-1",
@@ -108,7 +108,7 @@ describe("posts and the session", () => {
       title: "Save plan.md",
       details: "",
       input: {},
-      requestedFor: priya,
+      requestedFor: alex,
       createdAt: "",
       status: "pending",
       decision: null,
@@ -117,30 +117,30 @@ describe("posts and the session", () => {
       expiresAt: null,
     };
     const waiting = state([step(2, "s1", "write_file", "Save plan.md"), { type: "approval.requested", seq: 3, approval: card }]);
-    expect(statusLine(waiting, "Otterflo", priya.userId)).toBe("Otterflo is waiting for your approval");
-    expect(statusLine(waiting, "Otterflo", sam.userId)).toBe("Otterflo is waiting for Priya's approval");
+    expect(statusLine(waiting, "Otterflo", alex.userId)).toBe("Otterflo is waiting for your approval");
+    expect(statusLine(waiting, "Otterflo", sam.userId)).toBe("Otterflo is waiting for Alex's approval");
     const ended = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: null, changedFiles: [], conflicts: [] }]);
-    expect(statusLine(ended, "Otterflo", priya.userId)).toBeNull();
+    expect(statusLine(ended, "Otterflo", alex.userId)).toBeNull();
   });
 
   it("gives a run that failed or was stopped without posting a short line, not a post", () => {
     const failed = state([{ type: "run.failed", seq: 2, error: "The call to Anthropic failed.", summary: null, usage: null, changedFiles: [], conflicts: [] }]);
-    expect(endLine(failed, "Codex", false, priya.userId)).toBe("Codex failed: the call to Anthropic failed");
-    expect(endLine(failed, "Codex", true, priya.userId)).toBeNull();
+    expect(endLine(failed, "Codex", false, alex.userId)).toBe("Codex failed: the call to Anthropic failed");
+    expect(endLine(failed, "Codex", true, alex.userId)).toBeNull();
     const budget = state([{ type: "run.finished", seq: 2, status: "stopped", summary: "Stopped: budget spent.", usage: null, changedFiles: [], conflicts: [] }]);
-    expect(endLine(budget, "Codex", false, priya.userId)).toBe("Codex stopped: budget spent");
+    expect(endLine(budget, "Codex", false, alex.userId)).toBe("Codex stopped: budget spent");
     const byPerson = state([
       { type: "run.stopped", seq: 2, by: sam },
-      { type: "run.finished", seq: 3, status: "stopped", summary: "Stopped by Sam Okafor.", usage: null, changedFiles: [], conflicts: [] },
+      { type: "run.finished", seq: 3, status: "stopped", summary: "Stopped by Sam Taylor.", usage: null, changedFiles: [], conflicts: [] },
     ]);
-    expect(endLine(byPerson, "Codex", false, priya.userId)).toBe("Codex stopped by Sam");
+    expect(endLine(byPerson, "Codex", false, alex.userId)).toBe("Codex stopped by Sam");
     expect(endLine(byPerson, "Codex", false, sam.userId)).toBe("Codex stopped by you");
     // Hidden from this reader: no error, no summary.
     const hidden = state([{ type: "run.failed", seq: 2, error: null, summary: null, usage: null, changedFiles: [], conflicts: [], hidden: ["Finance"] }]);
-    expect(endLine(hidden, "Codex", false, priya.userId)).toBe("Codex failed");
+    expect(endLine(hidden, "Codex", false, alex.userId)).toBe("Codex failed");
     const silent = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: null, changedFiles: [], conflicts: [] }]);
-    expect(endLine(silent, "Codex", false, priya.userId)).toBe("Codex finished without posting");
-    expect(endLine(state([]), "Codex", false, priya.userId)).toBeNull();
+    expect(endLine(silent, "Codex", false, alex.userId)).toBe("Codex finished without posting");
+    expect(endLine(state([]), "Codex", false, alex.userId)).toBeNull();
   });
 
   it("reads the chat's messages again when a post may have landed", () => {
@@ -173,7 +173,7 @@ describe("posts and the session", () => {
       { type: "run.finished", seq: 7, status: "finished", summary: "Tidied it.", usage: null, changedFiles: [], conflicts: [] },
     ]);
     expect(sessionLog(current, "Otterflo")).toBe(
-      ["Otterflo for Priya Shah · claude-opus-5-5 · running", "> Reading the plan first.", "- [ok] Read plan.md — Version 3", "- hidden step (used Finance)", "Summary: Tidied it."].join("\n"),
+      ["Otterflo for Alex Morgan · claude-opus-5-5 · running", "> Reading the plan first.", "- [ok] Read plan.md — Version 3", "- hidden step (used Finance)", "Summary: Tidied it."].join("\n"),
     );
   });
 

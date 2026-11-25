@@ -22,7 +22,7 @@ export interface FileEntry {
   updatedBy: string;
 }
 
-/** "Claude Code for Priya Shah", or "Priya Shah" when the person acted directly. */
+/** "Claude Code for Alex Morgan", or "Alex Morgan" when the person acted directly. */
 export function describeAuthor(author: Author | undefined): string {
   if (!author) return 'unknown';
   return author.agent ? `${author.agent.name} for ${author.name}` : author.name;

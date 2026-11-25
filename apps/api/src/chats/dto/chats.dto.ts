@@ -209,7 +209,7 @@ class MessageAuthorDto {
   @ApiProperty({ type: AgentDto, nullable: true, description: 'Set when an agent wrote the message for the person.' })
   agent: AgentDto | null;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 }
 
@@ -307,7 +307,7 @@ export class ChatPersonDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 
   @ApiProperty({ type: String, nullable: true })
@@ -318,7 +318,7 @@ class ChatAdderDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 }
 

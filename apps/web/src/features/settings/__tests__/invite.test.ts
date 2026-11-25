@@ -10,7 +10,7 @@ const pending: InvitePreview = {
   expiresAt: inDays(7),
   role: "member",
   workspace: { id: "ws-1", name: "Northwind", slug: "northwind" },
-  invitedBy: { name: "Priya Shah", image: null },
+  invitedBy: { name: "Alex Morgan", image: null },
   emailHint: "a•••@northwind.co",
   forYou: true,
   alreadyMember: false,
@@ -18,7 +18,7 @@ const pending: InvitePreview = {
 /** What the API sends someone signed out: no session, so neither for them nor a member. */
 const signedOutPreview: InvitePreview = { ...pending, forYou: false };
 
-const me = { email: "alex@northwind.co", workspaceIds: ["ws-9"] };
+const me = { email: "jordan@northwind.co", workspaceIds: ["ws-9"] };
 const view = (input: Partial<Parameters<typeof inviteView>[0]>) =>
   inviteView({ me, preview: pending, problem: null, now, ...input });
 
@@ -68,8 +68,8 @@ describe("which state the invite page shows", () => {
 
 describe("invite details", () => {
   it("masks the invited address", () => {
-    expect(maskEmail("alex@northwind.co")).toBe("a•••@northwind.co");
-    expect(maskEmail("a•••@northwind.co")).toBe("a•••@northwind.co");
+    expect(maskEmail("jordan@northwind.co")).toBe("j•••@northwind.co");
+    expect(maskEmail("j•••@northwind.co")).toBe("j•••@northwind.co");
   });
 
   it("says when the invite expires", () => {
@@ -80,8 +80,8 @@ describe("invite details", () => {
   });
 
   it("has a message each for expired, cancelled, used and unknown invites, naming who to ask when known", () => {
-    expect(unavailableText("expired", "Priya Shah")).toBe("This invite has expired. Ask Priya Shah for a new one.");
-    expect(unavailableText("canceled", "Priya Shah")).toBe("This invite was cancelled. Ask Priya Shah for a new one.");
+    expect(unavailableText("expired", "Alex Morgan")).toBe("This invite has expired. Ask Alex Morgan for a new one.");
+    expect(unavailableText("canceled", "Alex Morgan")).toBe("This invite was cancelled. Ask Alex Morgan for a new one.");
     expect(unavailableText("accepted", null)).toBe("This invite has been used already. Ask the person who invited you for a new one.");
     expect(unavailableText("rejected", null)).toBe(unavailableText("accepted", null));
     expect(unavailableText(null, null)).toBe("This invite link doesn't work. Ask the person who invited you for a new one.");

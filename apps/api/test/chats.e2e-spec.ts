@@ -12,7 +12,7 @@ describe('chats and messages (e2e)', () => {
   });
 
   it('stores chats and messages for the person who started them', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Chatty');
 
     const untitled = await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201);
@@ -50,7 +50,7 @@ describe('chats and messages (e2e)', () => {
       role: 'user',
       content: 'Summarise /General/plan.md',
       attachments: [{ nodeId }],
-      author: { userId: owner.userId, agent: null, name: 'Priya Shah' },
+      author: { userId: owner.userId, agent: null, name: 'Alex Morgan' },
       runId: null,
       // A person's message: no source or model (contracts/product-api.md, "Chats").
       source: null,
@@ -87,7 +87,7 @@ describe('chats and messages (e2e)', () => {
     const member = await t.signUp('Sam Lee');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     expect((await member.agent.get(`/v1/chats/${untitled.body.id}`).expect(403)).body.error.details).toEqual({
-      creator: { userId: owner.userId, name: 'Priya Shah' },
+      creator: { userId: owner.userId, name: 'Alex Morgan' },
       askFrom: 'creator',
       canRequestAccess: true,
       request: null,
@@ -100,16 +100,16 @@ describe('chats and messages (e2e)', () => {
   });
 
   it('records messages written with an API key as the key', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Scripted');
     const key = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Nightly script' }).expect(201)).body.key;
     const chat = (await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body;
     const message = await t.browser().post(`/v1/chats/${chat.id}/messages`).set({ Authorization: `Bearer ${key}` }).send({ content: 'Report ready' }).expect(201);
-    expect(message.body.author).toEqual({ userId: owner.userId, agent: { id: 'api-key', name: 'Nightly script' }, name: 'Priya Shah' });
+    expect(message.body.author).toEqual({ userId: owner.userId, agent: { id: 'api-key', name: 'Nightly script' }, name: 'Alex Morgan' });
   });
 
   it('pages back through messages with before and limit; without them, the newest 200 (a short chat whole)', async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Paged');
     const chat = (await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body;
     const path = `/v1/chats/${chat.id}/messages`;

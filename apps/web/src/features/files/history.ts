@@ -38,7 +38,7 @@ function sectionLabel(createdAt: Date, now: Date): string {
   return "Earlier";
 }
 
-/** The same person, agent and device: one label ("Claude Code on Priya's Mac"), so one row. */
+/** The same person, agent and device: one label ("Claude Code on Alex's Mac"), so one row. */
 function sameAuthor(a: Version, b: Version): boolean {
   return (
     a.createdBy.userId === b.createdBy.userId &&

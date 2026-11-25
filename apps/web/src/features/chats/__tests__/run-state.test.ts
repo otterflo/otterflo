@@ -13,7 +13,7 @@ import {
 } from "../run-state";
 import { parseRunEvent, type Approval, type Run, type RunEvent } from "../run-types";
 
-const priya = { userId: "u_priya", name: "Priya Shah" };
+const alex = { userId: "u_alex", name: "Alex Morgan" };
 
 function run(partial: Partial<Run> = {}): Run {
   return {
@@ -24,7 +24,7 @@ function run(partial: Partial<Run> = {}): Run {
     taskId: null,
     agent: { id: "otterflo", name: "Otterflo", harness: "otterflo" },
     model: { provider: "anthropic", id: "claude-sonnet-5-5" },
-    startedBy: priya,
+    startedBy: alex,
     status: "running",
     mode: "ask_before_changes",
     budget: { maxCostCents: 500, maxMinutes: 30 },
@@ -50,7 +50,7 @@ function approval(partial: Partial<Approval> = {}): Approval {
     title: "Save plan.md",
     details: "Otterflo wants to save /Marketing/plan.md.",
     input: { path: "/Marketing/plan.md", content: "# Plan" },
-    requestedFor: priya,
+    requestedFor: alex,
     createdAt: "2026-11-22T09:00:05.000Z",
     status: "pending",
     decision: null,
@@ -137,14 +137,14 @@ describe("run events reducer", () => {
     );
     expect(state.status).toBe("waiting_approval");
     expect(state.stepApproval).toEqual({ s1: "ap-1" });
-    expect(pendingApprovalFor(state, "u_priya")?.id).toBe("ap-1");
+    expect(pendingApprovalFor(state, "u_alex")?.id).toBe("ap-1");
     expect(pendingApprovalFor(state, "u_sam")).toBeNull();
 
-    state = applyRunEvent(state, parseRunEvent("approval.resolved", { seq: 5, approvalId: "ap-1", status: "allowed", decision: "allow_once", by: priya })!);
+    state = applyRunEvent(state, parseRunEvent("approval.resolved", { seq: 5, approvalId: "ap-1", status: "allowed", decision: "allow_once", by: alex })!);
     expect(state.status).toBe("running");
     expect(state.approvals["ap-1"]).toMatchObject({ status: "allowed", decision: "allow_once" });
-    expect(state.decidedBy["ap-1"]).toEqual(priya);
-    expect(pendingApprovalFor(state, "u_priya")).toBeNull();
+    expect(state.decidedBy["ap-1"]).toEqual(alex);
+    expect(pendingApprovalFor(state, "u_alex")).toBeNull();
   });
 
   it("shows an expired approval as expired, with nobody who answered", () => {
@@ -161,10 +161,10 @@ describe("run events reducer", () => {
       ["run.started", { run: run() }],
       ["step.started", { stepId: "s1", tool: { name: "shell", server: "sandbox" }, title: "Run pnpm test" }],
       ["approval.requested", { approval: approval({ tool: "shell", title: "Run pnpm test" }) }],
-      ["run.stopped", { by: priya }],
+      ["run.stopped", { by: alex }],
     );
     expect(state.status).toBe("stopped");
-    expect(state.stoppedBy).toEqual(priya);
+    expect(state.stoppedBy).toEqual(alex);
     expect(state.approvals["ap-1"]?.status).toBe("canceled");
     expect(isRunActive(state)).toBe(false);
     expect(state.ended).toBe(false);
@@ -208,8 +208,8 @@ describe("run events reducer", () => {
   it("stays stopped when the stop ends the run with run.failed, as the API keeps it", () => {
     const aborted = { error: "Claude Code stopped: the run was aborted.", changedFiles: ["/General/plan.md"], usage: { inputTokens: 900, outputTokens: 100, costCents: 1 } };
     // Someone stopped it (`run.stopped`), then the harness's abort ends the run.
-    const stopped = replay(["run.started", { run: run() }], ["run.stopped", { by: priya }], ["run.failed", aborted]);
-    expect(stopped).toMatchObject({ status: "stopped", ended: true, stoppedBy: priya, changedFiles: ["/General/plan.md"] });
+    const stopped = replay(["run.started", { run: run() }], ["run.stopped", { by: alex }], ["run.failed", aborted]);
+    expect(stopped).toMatchObject({ status: "stopped", ended: true, stoppedBy: alex, changedFiles: ["/General/plan.md"] });
     expect(runEndParts(stopped)).toMatchObject({ error: null, stopped: true, changedFiles: ["/General/plan.md"] });
     expect(isRunActive(stopped)).toBe(false);
 
@@ -251,7 +251,7 @@ describe("run events reducer", () => {
   });
 
   it("lets the run's own record fill gaps without moving the status backwards", () => {
-    const stopped = replay(["run.stopped", { by: priya }]);
+    const stopped = replay(["run.stopped", { by: alex }]);
     expect(withRun(stopped, run({ status: "running" })).status).toBe("stopped");
 
     const fresh = withRun(emptyRunState("run-1"), run({ status: "queued" }));
@@ -263,9 +263,9 @@ describe("run events reducer", () => {
 
   it("settles a card as soon as the API takes the answer", () => {
     const waiting = replay(["run.started", { run: run() }], ["approval.requested", { approval: approval() }]);
-    const answered = withApprovalAnswer(waiting, approval({ status: "denied", decision: "deny", message: "Not this file" }), priya);
+    const answered = withApprovalAnswer(waiting, approval({ status: "denied", decision: "deny", message: "Not this file" }), alex);
     expect(answered.status).toBe("running");
     expect(answered.approvals["ap-1"]).toMatchObject({ status: "denied", message: "Not this file" });
-    expect(answered.decidedBy["ap-1"]).toEqual(priya);
+    expect(answered.decidedBy["ap-1"]).toEqual(alex);
   });
 });

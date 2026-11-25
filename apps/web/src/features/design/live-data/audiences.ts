@@ -78,7 +78,7 @@ export function audienceRows(audiences: readonly AudienceAccess[]): AudienceRow[
   });
 }
 
-/** The audience of the person being previewed, for "Viewing as Sam Okafor · Support". */
+/** The audience of the person being previewed, for "Viewing as Sam Taylor · Support". */
 export function previewAudienceName(audiences: unknown, bindingIds: readonly string[]): string | null {
   for (const id of bindingIds) {
     const found = audiencesFor(audiences, id).find((item) => item.previewing);

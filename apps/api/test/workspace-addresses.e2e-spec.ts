@@ -47,30 +47,30 @@ describe('workspace addresses (e2e)', () => {
   /** Lets a person make more checks and resolves at once, as a minute passing would. */
   const resetBudget = (person: Person) => t.redis.del(`otterflo:workspace-addresses:rate:${person.userId.toLowerCase()}`);
 
-  /** Fernway, with an owner (Priya), an admin (Alex) and a member (Lee), at an address of its own. */
+  /** Fernway, with an owner (Alex), an admin (Jordan) and a member (Lee), at an address of its own. */
   async function fernway() {
-    const priya = await t.signUp('Priya Shah');
-    const alex = await t.signUp('Alex Kim');
+    const alex = await t.signUp('Alex Morgan');
+    const jordan = await t.signUp('Jordan Kim');
     const lee = await t.signUp('Lee Park');
-    const { id } = await t.createWorkspace(priya.agent, 'Fernway Software');
-    await join(id, alex, 'admin');
+    const { id } = await t.createWorkspace(alex.agent, 'Fernway Software');
+    await join(id, jordan, 'admin');
     await join(id, lee);
     const slug = fresh('fernway');
-    await setSlug(priya, id, slug).expect(200);
-    return { id, slug, priya, alex, lee };
+    await setSlug(alex, id, slug).expect(200);
+    return { id, slug, alex, jordan, lee };
   }
 
   describe('slugs and their history', () => {
     it('keeps old slugs: they resolve to the current one, nobody else can take them, and the owner can take one back', async () => {
-      const priya = await t.signUp('Priya Shah');
-      const ws = await t.createWorkspace(priya.agent, 'Fernway Software');
+      const alex = await t.signUp('Alex Morgan');
+      const ws = await t.createWorkspace(alex.agent, 'Fernway Software');
       const first = fresh('fernway');
       const second = fresh('fernway-hq');
-      await setSlug(priya, ws.id, first).expect(200);
-      expect((await setSlug(priya, ws.id, second).expect(200)).body).toMatchObject({ id: ws.id, slug: second });
+      await setSlug(alex, ws.id, first).expect(200);
+      expect((await setSlug(alex, ws.id, second).expect(200)).body).toMatchObject({ id: ws.id, slug: second });
 
       // The old slug opens the workspace under its current one.
-      const old = (await resolve(priya, first).expect(200)).body;
+      const old = (await resolve(alex, first).expect(200)).body;
       expect(old).toEqual({
         slug: first,
         currentSlug: second,
@@ -82,7 +82,7 @@ describe('workspace addresses (e2e)', () => {
       expect(rows.map((row: { slug: string }) => row.slug).sort()).toEqual([ws.slug, first, second].sort());
 
       // Nobody else can take it: not by PATCH, not by POST /v1/workspaces, not in onboarding.
-      const sam = await t.signUp('Sam Okafor');
+      const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
       for (const slug of [first, second, ws.slug]) {
         expect((await setSlug(sam, harbor.id, slug).expect(409)).body.error).toMatchObject({ code: 'conflict', message: `The address "${slug}" is taken.` });
@@ -98,8 +98,8 @@ describe('workspace addresses (e2e)', () => {
       ).rejects.toMatchObject({ code: '23505' });
 
       // The workspace takes an old slug of its own back; the other one stays its own.
-      await setSlug(priya, ws.id, first).expect(200);
-      expect((await resolve(priya, second).expect(200)).body).toMatchObject({ slug: second, currentSlug: first, member: true });
+      await setSlug(alex, ws.id, first).expect(200);
+      expect((await resolve(alex, second).expect(200)).body).toMatchObject({ slug: second, currentSlug: first, member: true });
       await setSlug(sam, harbor.id, second).expect(409);
 
       // Onboarding takes a free slug of its own choosing.
@@ -111,12 +111,12 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('answers 409 when only the database catches a taken slug (two requests at once)', async () => {
-      const priya = await t.signUp('Priya Shah');
-      const ws = await t.createWorkspace(priya.agent, 'Fernway Software');
+      const alex = await t.signUp('Alex Morgan');
+      const ws = await t.createWorkspace(alex.agent, 'Fernway Software');
       const old = fresh('fernway');
-      await setSlug(priya, ws.id, old).expect(200);
-      await setSlug(priya, ws.id, fresh('fernway-hq')).expect(200);
-      const sam = await t.signUp('Sam Okafor');
+      await setSlug(alex, ws.id, old).expect(200);
+      await setSlug(alex, ws.id, fresh('fernway-hq')).expect(200);
+      const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
       // As if another request took the slug between the API's check and the write.
       const workspaces = t.app.get(WorkspacesService);
@@ -133,42 +133,42 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('refuses reserved slugs, and skips taken and reserved ones when making a slug from a name', async () => {
-      const priya = await t.signUp('Priya Shah');
-      const ws = await t.createWorkspace(priya.agent, 'Fernway Software');
+      const alex = await t.signUp('Alex Morgan');
+      const ws = await t.createWorkspace(alex.agent, 'Fernway Software');
       for (const slug of ['settings', 'admin', 'w', 'check']) {
-        const refused = (await setSlug(priya, ws.id, slug).expect(400)).body.error;
+        const refused = (await setSlug(alex, ws.id, slug).expect(400)).body.error;
         expect(refused).toMatchObject({ code: 'invalid', message: expect.stringMatching(/^That address is reserved/) });
       }
-      expect((await priya.agent.post('/v1/workspaces').send({ name: 'Admin', slug: 'admin' }).expect(400)).body.error.code).toBe('invalid');
-      await setSlug(priya, ws.id, 'Fernway').expect(400);
+      expect((await alex.agent.post('/v1/workspaces').send({ name: 'Admin', slug: 'admin' }).expect(400)).body.error.code).toBe('invalid');
+      await setSlug(alex, ws.id, 'Fernway').expect(400);
 
       // A name whose slug is reserved, or another workspace had, gets a suffix.
-      expect((await priya.agent.post('/v1/workspaces').send({ name: 'Admin' }).expect(201)).body.slug).toMatch(/^admin-[0-9a-f]{4}$/);
+      expect((await alex.agent.post('/v1/workspaces').send({ name: 'Admin' }).expect(201)).body.slug).toMatch(/^admin-[0-9a-f]{4}$/);
       const taken = fresh('harbor');
-      const sam = await t.signUp('Sam Okafor');
+      const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
       await setSlug(sam, harbor.id, taken).expect(200);
       await setSlug(sam, harbor.id, fresh('harbor')).expect(200);
-      const named = (await priya.agent.post('/v1/workspaces').send({ name: taken }).expect(201)).body.slug as string;
+      const named = (await alex.agent.post('/v1/workspaces').send({ name: taken }).expect(201)).body.slug as string;
       expect(named).toMatch(new RegExp(`^${taken}-[0-9a-f]{4}$`));
 
       // A workspace that had a reserved slug before the rules keeps it.
-      const legacy = await t.createWorkspace(priya.agent, 'Legacy');
+      const legacy = await t.createWorkspace(alex.agent, 'Legacy');
       await t.db.query(`UPDATE workspaces SET slug = 'support' WHERE id = $1`, [legacy.id]);
-      await priya.agent.patch(`/v1/workspaces/${legacy.id}`).send({ name: 'Legacy desk', slug: 'support' }).expect(200);
-      expect((await check(priya, { slug: 'support', workspaceId: legacy.id }).expect(200)).body).toEqual({ slug: 'support', available: true, reason: null });
-      expect((await check(priya, { slug: 'support' }).expect(200)).body.reason).toBe('reserved');
-      expect((await resolve(priya, 'support').expect(200)).body).toMatchObject({ currentSlug: 'support', member: true });
+      await alex.agent.patch(`/v1/workspaces/${legacy.id}`).send({ name: 'Legacy desk', slug: 'support' }).expect(200);
+      expect((await check(alex, { slug: 'support', workspaceId: legacy.id }).expect(200)).body).toEqual({ slug: 'support', available: true, reason: null });
+      expect((await check(alex, { slug: 'support' }).expect(200)).body.reason).toBe('reserved');
+      expect((await resolve(alex, 'support').expect(200)).body).toMatchObject({ currentSlug: 'support', member: true });
     });
   });
 
   describe('checking and resolving', () => {
     it('checks a slug as someone types it', async () => {
-      const { id, slug, priya } = await fernway();
-      const sam = await t.signUp('Sam Okafor');
+      const { id, slug, alex } = await fernway();
+      const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
       const later = fresh('fernway-hq');
-      await setSlug(priya, id, later).expect(200);
+      await setSlug(alex, id, later).expect(200);
 
       const free = fresh('tidewater');
       expect((await check(sam, { slug: free }).expect(200)).body).toEqual({ slug: free, available: true, reason: null });
@@ -183,22 +183,22 @@ describe('workspace addresses (e2e)', () => {
       expect((await check(sam, { slug: later }).expect(200)).body).toEqual({ slug: later, available: false, reason: 'taken' });
       expect((await check(sam, { slug }).expect(200)).body).toEqual({ slug, available: false, reason: 'taken' });
       // A workspace's own slugs, now or before, are its to take.
-      expect((await check(priya, { slug, workspaceId: id }).expect(200)).body).toEqual({ slug, available: true, reason: null });
-      expect((await check(priya, { slug: later, workspaceId: id }).expect(200)).body.available).toBe(true);
-      expect((await check(priya, { slug: harbor.slug, workspaceId: id }).expect(200)).body.reason).toBe('taken');
+      expect((await check(alex, { slug, workspaceId: id }).expect(200)).body).toEqual({ slug, available: true, reason: null });
+      expect((await check(alex, { slug: later, workspaceId: id }).expect(200)).body.available).toBe(true);
+      expect((await check(alex, { slug: harbor.slug, workspaceId: id }).expect(200)).body.reason).toBe('taken');
       // Only for a workspace the caller is in.
-      expect((await check(priya, { slug, workspaceId: harbor.id }).expect(404)).body.error.code).toBe('not_found');
-      await check(priya, { slug, workspaceId: 'not-a-workspace' }).expect(404);
-      await priya.agent.get('/v1/workspace-addresses/check').expect(400);
+      expect((await check(alex, { slug, workspaceId: harbor.id }).expect(404)).body.error.code).toBe('not_found');
+      await check(alex, { slug, workspaceId: 'not-a-workspace' }).expect(404);
+      await alex.agent.get('/v1/workspace-addresses/check').expect(400);
       // Signed-in people only.
-      const key = await apiKey(priya, id);
+      const key = await apiKey(alex, id);
       await t.browser().get('/v1/workspace-addresses/check').query({ slug }).set('authorization', `Bearer ${key}`).expect(403);
     });
 
     it('resolves an address: members see the workspace, anyone else only that it exists', async () => {
-      const { id, slug, priya } = await fernway();
+      const { id, slug, alex } = await fernway();
       await t.db.query(`INSERT INTO workspace_branding (workspace_id, colors) VALUES ($1, '["#4a12e0"]'::jsonb) ON CONFLICT (workspace_id) DO UPDATE SET colors = EXCLUDED.colors`, [id]);
-      expect((await resolve(priya, slug).expect(200)).body).toEqual({
+      expect((await resolve(alex, slug).expect(200)).body).toEqual({
         slug,
         currentSlug: slug,
         member: true,
@@ -206,7 +206,7 @@ describe('workspace addresses (e2e)', () => {
         joinRequest: null,
       });
 
-      const sam = await t.signUp('Sam Okafor');
+      const sam = await t.signUp('Sam Taylor');
       const outside = await resolve(sam, slug).expect(200);
       expect(outside.body).toEqual({ slug, currentSlug: slug, member: false, workspace: null, joinRequest: null });
       // Nothing about the workspace but its address.
@@ -220,13 +220,13 @@ describe('workspace addresses (e2e)', () => {
       expect((await resolve(sam, fresh('nowhere')).expect(404)).body.error.code).toBe('not_found');
       await resolve(sam, 'Not-A-Slug').expect(404);
       await resolve(sam, 'a'.repeat(60)).expect(404);
-      const key = await apiKey(priya, id);
+      const key = await apiKey(alex, id);
       await t.browser().get(`/v1/workspace-addresses/${slug}`).set('authorization', `Bearer ${key}`).expect(403);
     });
 
     it('lets one person make 60 checks and resolves together a minute', async () => {
       const { slug } = await fernway();
-      const sam = await t.signUp('Sam Okafor');
+      const sam = await t.signUp('Sam Taylor');
       for (let i = 0; i < 30; i++) {
         await resolve(sam, slug).expect(200);
         await check(sam, { slug: `probe-${i}` }).expect(200);
@@ -248,10 +248,10 @@ describe('workspace addresses (e2e)', () => {
     const mailTo = (email: string) => outbox.filter((message) => message.to === email);
 
     it('asks once, tells the owners and admins, and approving lets the person in', async () => {
-      const { id, slug, priya, alex, lee } = await fernway();
+      const { id, slug, alex, jordan, lee } = await fernway();
       const current = fresh('fernway-hq');
-      await setSlug(priya, id, current).expect(200);
-      const sam = await t.signUp('Sam Okafor');
+      await setSlug(alex, id, current).expect(200);
+      const sam = await t.signUp('Sam Taylor');
 
       // By an old address too. Asking again answers the same request.
       const asked = await ask(sam, slug).expect(201);
@@ -263,9 +263,9 @@ describe('workspace addresses (e2e)', () => {
 
       // Each owner and admin gets an email with the Inbox's address; members don't.
       const inboxLink = `${WEB_ORIGIN}/w/${current}/inbox`;
-      for (const person of [priya, alex]) {
+      for (const person of [alex, jordan]) {
         const mail = await eventually(async () => mailTo(person.email).find((message) => message.text.includes(inboxLink)));
-        expect(mail.subject).toBe('Sam Okafor asked to join Fernway Software on Otterflo');
+        expect(mail.subject).toBe('Sam Taylor asked to join Fernway Software on Otterflo');
         expect(mail.text).toContain(sam.email);
       }
       expect(mailTo(lee.email)).toEqual([]);
@@ -277,7 +277,7 @@ describe('workspace addresses (e2e)', () => {
         request: {
           id: asked.body.id,
           status: 'pending',
-          person: { userId: sam.userId, name: 'Sam Okafor', email: sam.email, image: null, emailVerified: false },
+          person: { userId: sam.userId, name: 'Sam Taylor', email: sam.email, image: null, emailVerified: false },
           createdAt: asked.body.createdAt,
           expiresAt: asked.body.expiresAt,
           answeredAt: null,
@@ -285,35 +285,35 @@ describe('workspace addresses (e2e)', () => {
         },
         handledAt: null,
       };
-      expect((await inbox(priya, id).expect(200)).body).toEqual([item]);
-      expect((await inbox(alex, id, { status: 'open' }).expect(200)).body).toEqual([item]);
-      expect((await inbox(alex, id, { status: 'handled' }).expect(200)).body).toEqual([]);
+      expect((await inbox(alex, id).expect(200)).body).toEqual([item]);
+      expect((await inbox(jordan, id, { status: 'open' }).expect(200)).body).toEqual([item]);
+      expect((await inbox(jordan, id, { status: 'handled' }).expect(200)).body).toEqual([]);
       expect((await inbox(lee, id).expect(200)).body).toEqual([]);
       await inbox(sam, id).expect(404);
-      await inbox(priya, id, { limit: '0' }).expect(400);
+      await inbox(alex, id, { limit: '0' }).expect(400);
 
       // Only owners and admins answer, signed in, and only this workspace's requests.
       expect((await answer(lee, id, asked.body.id, 'approve').expect(403)).body.error.code).toBe('forbidden');
       await answer(sam, id, asked.body.id, 'approve').expect(404);
-      const key = await apiKey(priya, id);
+      const key = await apiKey(alex, id);
       await t.browser().post(`/v1/workspaces/${id}/join-requests/${asked.body.id}/approve`).set('authorization', `Bearer ${key}`).expect(403);
-      const harbor = await t.createWorkspace(priya.agent, 'Harbor');
-      await answer(priya, harbor.id, asked.body.id, 'approve').expect(404);
-      await answer(priya, id, 'not-a-request', 'approve').expect(404);
-      await answer(priya, id, randomUUID(), 'deny').expect(404);
+      const harbor = await t.createWorkspace(alex.agent, 'Harbor');
+      await answer(alex, harbor.id, asked.body.id, 'approve').expect(404);
+      await answer(alex, id, 'not-a-request', 'approve').expect(404);
+      await answer(alex, id, randomUUID(), 'deny').expect(404);
 
-      const approved = (await answer(priya, id, asked.body.id, 'approve').expect(200)).body;
+      const approved = (await answer(alex, id, asked.body.id, 'approve').expect(200)).body;
       expect(approved).toEqual({
         ...item,
-        request: { ...item.request, status: 'approved', answeredAt: expect.any(String), answeredBy: { userId: priya.userId, name: 'Priya Shah' } },
+        request: { ...item.request, status: 'approved', answeredAt: expect.any(String), answeredBy: { userId: alex.userId, name: 'Alex Morgan' } },
         handledAt: approved.request.answeredAt,
       });
-      expect((await answer(alex, id, asked.body.id, 'deny').expect(409)).body.error).toMatchObject({ code: 'conflict', details: { status: 'approved' } });
-      await answer(priya, id, asked.body.id, 'approve').expect(409);
+      expect((await answer(jordan, id, asked.body.id, 'deny').expect(409)).body.error).toMatchObject({ code: 'conflict', details: { status: 'approved' } });
+      await answer(alex, id, asked.body.id, 'approve').expect(409);
 
       // Sam is a member now, in General only, and can open the workspace.
       expect((await sam.agent.get(`/v1/workspaces/${id}`).expect(200)).body).toMatchObject({ id, role: 'member', slug: current });
-      const members = (await priya.agent.get(`/v1/workspaces/${id}/members`).expect(200)).body as Array<{ userId: string; role: string; teamIds: string[] }>;
+      const members = (await alex.agent.get(`/v1/workspaces/${id}/members`).expect(200)).body as Array<{ userId: string; role: string; teamIds: string[] }>;
       expect(members.find((member) => member.userId === sam.userId)).toMatchObject({ role: 'member', teamIds: [] });
       expect((await resolve(sam, slug).expect(200)).body).toMatchObject({ currentSlug: current, member: true, workspace: { id, role: 'member' }, joinRequest: null });
       const welcome = await eventually(async () => mailTo(sam.email).find((message) => message.subject === "You're in Fernway Software on Otterflo"));
@@ -321,22 +321,22 @@ describe('workspace addresses (e2e)', () => {
       expect(welcome.text).not.toContain(`${WEB_ORIGIN}/w/${current}/`);
 
       // Who answered sees it as handled; the other admin no longer sees it.
-      expect((await inbox(priya, id, { status: 'handled' }).expect(200)).body).toEqual([approved]);
-      expect((await inbox(priya, id, { status: 'open' }).expect(200)).body).toEqual([]);
-      expect((await inbox(priya, id, { since: new Date(Date.now() + 60_000).toISOString() }).expect(200)).body).toEqual([]);
-      expect((await inbox(alex, id).expect(200)).body).toEqual([]);
+      expect((await inbox(alex, id, { status: 'handled' }).expect(200)).body).toEqual([approved]);
+      expect((await inbox(alex, id, { status: 'open' }).expect(200)).body).toEqual([]);
+      expect((await inbox(alex, id, { since: new Date(Date.now() + 60_000).toISOString() }).expect(200)).body).toEqual([]);
+      expect((await inbox(jordan, id).expect(200)).body).toEqual([]);
 
       // A member can't ask.
       expect((await ask(sam, current).expect(409)).body.error).toMatchObject({ code: 'conflict', message: 'You are in this workspace already.' });
-      await ask(priya, current).expect(409);
+      await ask(alex, current).expect(409);
     });
 
     it('lets people ask again 7 days after a denial, and treats unanswered requests as expired after 30 days', async () => {
-      const { id, slug, priya } = await fernway();
+      const { id, slug, alex } = await fernway();
       const kai = await t.signUp('Kai Moreno');
       const asked = (await ask(kai, slug).expect(201)).body;
-      const denied = (await answer(priya, id, asked.id, 'deny').expect(200)).body;
-      expect(denied.request).toMatchObject({ id: asked.id, status: 'denied', answeredBy: { userId: priya.userId, name: 'Priya Shah' } });
+      const denied = (await answer(alex, id, asked.id, 'deny').expect(200)).body;
+      expect(denied.request).toMatchObject({ id: asked.id, status: 'denied', answeredBy: { userId: alex.userId, name: 'Alex Morgan' } });
       expect(mailTo(kai.email).filter((message) => message.subject.startsWith("You're in"))).toEqual([]);
       expect((await resolve(kai, slug).expect(200)).body.joinRequest).toMatchObject({ id: asked.id, status: 'denied', answeredAt: expect.any(String) });
 
@@ -351,9 +351,9 @@ describe('workspace addresses (e2e)', () => {
       // Unanswered for 30 days: expired, out of the Inbox, and answering it is too late.
       await t.db.query(`UPDATE workspace_join_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, [second.id]);
       expect((await resolve(kai, slug).expect(200)).body.joinRequest).toMatchObject({ id: second.id, status: 'expired' });
-      const items = (await inbox(priya, id).expect(200)).body as Array<{ request: { id: string; status: string } }>;
+      const items = (await inbox(alex, id).expect(200)).body as Array<{ request: { id: string; status: string } }>;
       expect(items.map((item) => [item.request.id, item.request.status])).toEqual([[asked.id, 'denied']]);
-      expect((await answer(priya, id, second.id, 'approve').expect(409)).body.error).toMatchObject({ code: 'conflict', details: { status: 'expired' } });
+      expect((await answer(alex, id, second.id, 'approve').expect(409)).body.error).toMatchObject({ code: 'conflict', details: { status: 'expired' } });
       const third = (await ask(kai, slug).expect(201)).body;
       expect(third.id).not.toBe(second.id);
       const { rows } = await t.db.query(`SELECT status FROM workspace_join_requests WHERE id = $1`, [second.id]);
@@ -361,13 +361,13 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('lifts a removal’s domain join block, and leaves someone who joined meanwhile as they are', async () => {
-      const { id, slug, priya, lee } = await fernway();
+      const { id, slug, alex, lee } = await fernway();
       // Removed by an owner: blocked from domain join until let in again.
-      await priya.agent.delete(`/v1/workspaces/${id}/members/${lee.userId}`).expect(204);
+      await alex.agent.delete(`/v1/workspaces/${id}/members/${lee.userId}`).expect(204);
       const blocked = () => t.db.query(`SELECT 1 FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [id, lee.userId]);
       expect((await blocked()).rows).toHaveLength(1);
       const asked = (await ask(lee, slug).expect(201)).body;
-      await answer(priya, id, asked.id, 'approve').expect(200);
+      await answer(alex, id, asked.id, 'approve').expect(200);
       expect((await blocked()).rows).toHaveLength(0);
       expect((await lee.agent.get(`/v1/workspaces/${id}`).expect(200)).body.role).toBe('member');
 
@@ -375,14 +375,14 @@ describe('workspace addresses (e2e)', () => {
       const noor = await t.signUp('Noor Haddad');
       const pending = (await ask(noor, slug).expect(201)).body;
       await join(id, noor, 'admin');
-      const approved = (await answer(priya, id, pending.id, 'approve').expect(200)).body;
+      const approved = (await answer(alex, id, pending.id, 'approve').expect(200)).body;
       expect(approved.request.status).toBe('approved');
       expect((await noor.agent.get(`/v1/workspaces/${id}`).expect(200)).body.role).toBe('admin');
     });
 
     it('limits new requests to 10 a day per person, and refuses API keys and unknown addresses', async () => {
-      const { id, slug, priya } = await fernway();
-      const sam = await t.signUp('Sam Okafor');
+      const { id, slug, alex } = await fernway();
+      const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
       const ravi = await t.signUp('Ravi Iyer');
       // Ten requests today, elsewhere (answered or expired, they still count).
@@ -399,7 +399,7 @@ describe('workspace addresses (e2e)', () => {
 
       expect((await ask(sam, fresh('nowhere')).expect(404)).body.error.code).toBe('not_found');
       await ask(sam, 'Not-A-Slug').expect(404);
-      const key = await apiKey(priya, id);
+      const key = await apiKey(alex, id);
       await t.browser().post(`/v1/workspace-addresses/${harbor.slug}/join-requests`).set('authorization', `Bearer ${key}`).expect(403);
     });
   });
@@ -416,26 +416,26 @@ describe('workspace addresses (e2e)', () => {
     }
 
     it("acts in the workspace each request names, never the session's active one", async () => {
-      const priya = await t.signUp('Priya Shah');
-      const a = await withTask(priya, 'Fernway', 'Draft launch emails');
-      const b = await withTask(priya, 'Harbor', 'Plan the harbour tour');
-      await priya.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
-      expect((await priya.agent.get('/v1/me').expect(200)).body.activeWorkspaceId).toBe(a.id);
+      const alex = await t.signUp('Alex Morgan');
+      const a = await withTask(alex, 'Fernway', 'Draft launch emails');
+      const b = await withTask(alex, 'Harbor', 'Plan the harbour tour');
+      await alex.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
+      expect((await alex.agent.get('/v1/me').expect(200)).body.activeWorkspaceId).toBe(a.id);
 
       // The query names the workspace, whatever the session's active one.
-      expect((await priya.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200)).body.title).toBe('Plan the harbour tour');
-      expect((await priya.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(200)).body.title).toBe('Draft launch emails');
-      await priya.agent.patch(`/v1/tasks/GEN-1?workspaceId=${b.id}`).send({ priority: 'high' }).expect(200);
-      expect((await priya.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(200)).body.priority).not.toBe('high');
-      expect((await priya.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200)).body.priority).toBe('high');
+      expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200)).body.title).toBe('Plan the harbour tour');
+      expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(200)).body.title).toBe('Draft launch emails');
+      await alex.agent.patch(`/v1/tasks/GEN-1?workspaceId=${b.id}`).send({ priority: 'high' }).expect(200);
+      expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(200)).body.priority).not.toBe('high');
+      expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200)).body.priority).toBe('high');
 
       // Without it, someone in two workspaces is asked for it, on every task route.
       const ask = { code: 'invalid', message: "Pass workspaceId: you're in more than one workspace." };
-      expect((await priya.agent.get('/v1/tasks/GEN-1').expect(400)).body.error).toEqual(ask);
-      expect((await priya.agent.patch('/v1/tasks/GEN-1').send({ priority: 'low' }).expect(400)).body.error).toEqual(ask);
-      expect((await priya.agent.post('/v1/tasks/GEN-1/comments').send({ content: 'Hi' }).expect(400)).body.error).toEqual(ask);
-      expect((await priya.agent.get('/v1/tasks/GEN-1/activity').expect(400)).body.error).toEqual(ask);
-      expect((await priya.agent.post('/v1/tasks/GEN-1/runs').send({ agent: 'otterflo' }).expect(400)).body.error).toEqual(ask);
+      expect((await alex.agent.get('/v1/tasks/GEN-1').expect(400)).body.error).toEqual(ask);
+      expect((await alex.agent.patch('/v1/tasks/GEN-1').send({ priority: 'low' }).expect(400)).body.error).toEqual(ask);
+      expect((await alex.agent.post('/v1/tasks/GEN-1/comments').send({ content: 'Hi' }).expect(400)).body.error).toEqual(ask);
+      expect((await alex.agent.get('/v1/tasks/GEN-1/activity').expect(400)).body.error).toEqual(ask);
+      expect((await alex.agent.post('/v1/tasks/GEN-1/runs').send({ agent: 'otterflo' }).expect(400)).body.error).toEqual(ask);
 
       // Someone in one workspace may leave it out.
       const lee = await t.signUp('Lee Park');
@@ -444,39 +444,39 @@ describe('workspace addresses (e2e)', () => {
       await lee.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(404);
 
       // An API key uses its own workspace.
-      const key = await apiKey(priya, b.id);
+      const key = await apiKey(alex, b.id);
       expect((await t.browser().get('/v1/tasks/GEN-1').set('authorization', `Bearer ${key}`).expect(200)).body.title).toBe('Plan the harbour tour');
       await t.browser().get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).set('authorization', `Bearer ${key}`).expect(404);
     });
 
     it("counts lastActiveAt for the workspace a request names, never the session's active one", async () => {
-      const priya = await t.signUp('Priya Shah');
-      const a = await withTask(priya, 'Fernway', 'Draft launch emails');
-      const b = await withTask(priya, 'Harbor', 'Plan the harbour tour');
-      await priya.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
+      const alex = await t.signUp('Alex Morgan');
+      const a = await withTask(alex, 'Fernway', 'Draft launch emails');
+      const b = await withTask(alex, 'Harbor', 'Plan the harbour tour');
+      await alex.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
       const lastActive = async (workspaceId: string): Promise<Date | null> =>
-        (await t.db.query(`SELECT last_active_at FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, priya.userId])).rows[0]
+        (await t.db.query(`SELECT last_active_at FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, alex.userId])).rows[0]
           ?.last_active_at ?? null;
       const clear = async () => {
-        await t.db.query(`UPDATE workspace_members SET last_active_at = NULL WHERE user_id = $1`, [priya.userId]);
-        for (const ws of [a, b]) t.app.get(MemberActivityService).forget(ws.id, priya.userId);
+        await t.db.query(`UPDATE workspace_members SET last_active_at = NULL WHERE user_id = $1`, [alex.userId]);
+        for (const ws of [a, b]) t.app.get(MemberActivityService).forget(ws.id, alex.userId);
       };
 
       await clear();
-      await priya.agent.get('/v1/me').expect(200);
-      await priya.agent.get(`/v1/workspace-addresses/${a.slug}`).expect(200);
+      await alex.agent.get('/v1/me').expect(200);
+      await alex.agent.get(`/v1/workspace-addresses/${a.slug}`).expect(200);
       expect([await lastActive(a.id), await lastActive(b.id)]).toEqual([null, null]);
-      await priya.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200);
+      await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200);
       expect(await lastActive(a.id)).toBeNull();
       expect(await lastActive(b.id)).toBeInstanceOf(Date);
 
       // /v1/me shows each workspace's own.
-      const me = (await priya.agent.get('/v1/me').expect(200)).body as { workspaces: Array<{ id: string; lastActiveAt: string | null }> };
+      const me = (await alex.agent.get('/v1/me').expect(200)).body as { workspaces: Array<{ id: string; lastActiveAt: string | null }> };
       expect(me.workspaces.map((w) => [w.id, w.lastActiveAt === null ? null : 'set'])).toEqual([
         [a.id, null],
         [b.id, 'set'],
       ]);
-      await priya.agent.get(`/v1/workspaces/${a.id}/teams`).expect(200);
+      await alex.agent.get(`/v1/workspaces/${a.id}/teams`).expect(200);
       expect(await lastActive(a.id)).toBeInstanceOf(Date);
     });
   });

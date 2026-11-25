@@ -70,27 +70,27 @@ describe('Google sign-in tokens at rest (e2e)', () => {
 
   it('stores a new Google sign-in\'s access, refresh and id tokens encrypted, and signs the person in', async () => {
     expect((await t.browser().get('/v1/auth/providers').expect(200)).body).toEqual({ google: true });
-    const { browser, location, idToken: given } = await signInWithGoogle({ sub: '1098765432101', email: 'priya@fernway.example', name: 'Priya Shah' }, { access: 'ya29.priya-access', refresh: '1//priya-refresh' });
+    const { browser, location, idToken: given } = await signInWithGoogle({ sub: '1098765432101', email: 'alex@fernway.example', name: 'Alex Morgan' }, { access: 'ya29.alex-access', refresh: '1//alex-refresh' });
     expect(location).toBe(`${WEB_ORIGIN}/welcome`);
-    expect((await browser.get('/v1/me').expect(200)).body.user).toMatchObject({ email: 'priya@fernway.example', name: 'Priya Shah' });
+    expect((await browser.get('/v1/me').expect(200)).body.user).toMatchObject({ email: 'alex@fernway.example', name: 'Alex Morgan' });
 
     const stored = await googleAccount('1098765432101');
     for (const column of ['access_token', 'refresh_token', 'id_token']) expect(stored[column], column).toMatch(/^[0-9a-f]+$/);
-    expect(await decrypt(stored.access_token)).toBe('ya29.priya-access');
-    expect(await decrypt(stored.refresh_token)).toBe('1//priya-refresh');
+    expect(await decrypt(stored.access_token)).toBe('ya29.alex-access');
+    expect(await decrypt(stored.refresh_token)).toBe('1//alex-refresh');
     expect(await decrypt(stored.id_token)).toBe(given);
 
     // Signing in again stores the new tokens, encrypted too.
-    await signInWithGoogle({ sub: '1098765432101', email: 'priya@fernway.example', name: 'Priya Shah' }, { access: 'ya29.priya-second', refresh: '1//priya-second' });
-    expect(await decrypt((await googleAccount('1098765432101')).access_token)).toBe('ya29.priya-second');
+    await signInWithGoogle({ sub: '1098765432101', email: 'alex@fernway.example', name: 'Alex Morgan' }, { access: 'ya29.alex-second', refresh: '1//alex-second' });
+    expect(await decrypt((await googleAccount('1098765432101')).access_token)).toBe('ya29.alex-second');
     // Disconnecting works as before (Settings · Account lists and unlinks accounts).
     expect(((await browser.get('/api/auth/list-accounts').expect(200)).body as Json[]).map((account) => account.providerId)).toEqual(['google']);
   });
 
   it('signs in an account holding plain tokens from before, which then holds encrypted ones', async () => {
-    const dana = await t.signUp('Dana Ortiz');
+    const dana = await t.signUp('Dana Brooks');
     await plainAccount(dana.userId, '2098765432102');
-    const { browser, location } = await signInWithGoogle({ sub: '2098765432102', email: dana.email, name: 'Dana Ortiz' }, { access: 'ya29.dana-access', refresh: '1//dana-refresh' });
+    const { browser, location } = await signInWithGoogle({ sub: '2098765432102', email: dana.email, name: 'Dana Brooks' }, { access: 'ya29.dana-access', refresh: '1//dana-refresh' });
     expect(location).toBe(`${WEB_ORIGIN}/welcome`);
     expect((await browser.get('/v1/me').expect(200)).body.user.id).toBe(dana.userId);
     const stored = await googleAccount('2098765432102');
@@ -99,10 +99,10 @@ describe('Google sign-in tokens at rest (e2e)', () => {
   });
 
   it('links Google to an account made with a password, by its verified email', async () => {
-    const sam = await t.signUp('Sam Okafor');
+    const sam = await t.signUp('Sam Taylor');
     // Production verifies a password account's address first; Better Auth links only to a verified one.
     await t.db.query(`UPDATE users SET email_verified = true WHERE id = $1`, [sam.userId]);
-    const { browser, location } = await signInWithGoogle({ sub: '3098765432103', email: sam.email, name: 'Sam Okafor' }, { access: 'ya29.sam-access', refresh: '1//sam-refresh' });
+    const { browser, location } = await signInWithGoogle({ sub: '3098765432103', email: sam.email, name: 'Sam Taylor' }, { access: 'ya29.sam-access', refresh: '1//sam-refresh' });
     expect(location).toBe(`${WEB_ORIGIN}/welcome`);
     expect((await browser.get('/v1/me').expect(200)).body.user.id).toBe(sam.userId);
     const stored = await googleAccount('3098765432103');

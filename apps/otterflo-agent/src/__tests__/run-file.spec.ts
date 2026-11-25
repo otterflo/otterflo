@@ -4,8 +4,8 @@ import { DEFAULT_MAX_STEPS, parseRunFile, RunFileError } from '../run-file.js';
 const base = {
   version: 1,
   run: { id: 'run-1', kind: 'task', taskId: 'MKT-12', agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' } },
-  history: [{ role: 'user', content: 'Hi', name: 'Priya Shah' }, { role: 'system', content: 'not ours' }, 'nonsense'],
-  person: { userId: 'u1', name: 'Priya Shah' },
+  history: [{ role: 'user', content: 'Hi', name: 'Alex Morgan' }, { role: 'system', content: 'not ours' }, 'nonsense'],
+  person: { userId: 'u1', name: 'Alex Morgan' },
   workspace: { id: 'w1', name: 'Acme' },
   model: { provider: 'mistral', id: 'mistral-large', api: 'openai', baseUrl: 'http://models.otterflo.internal:4310/v1', apiKey: 'ofp_x', fastId: null },
   mcpToolTimeoutMs: 360_000,
@@ -18,8 +18,8 @@ describe('the run file', () => {
       // A run file that doesn't say posts is a run without them.
       run: { id: 'run-1', kind: 'task', taskId: 'MKT-12', agent: { name: 'Otterflo' }, posts: false },
       // Only user and assistant messages.
-      history: [{ role: 'user', content: 'Hi', name: 'Priya Shah' }],
-      person: { name: 'Priya Shah' },
+      history: [{ role: 'user', content: 'Hi', name: 'Alex Morgan' }],
+      person: { name: 'Alex Morgan' },
       workspace: { name: 'Acme' },
       model: { provider: 'mistral', id: 'mistral-large', api: 'openai', baseUrl: 'http://models.otterflo.internal:4310/v1', apiKey: 'ofp_x' },
       mcpToolTimeoutMs: 360_000,

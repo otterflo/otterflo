@@ -20,7 +20,7 @@ describe('comments (e2e)', () => {
   let ws: string;
   let storageUrl: string;
   /** Owner: every folder. */
-  let priya: Person;
+  let alex: Person;
   /** Member of General only. */
   let sam: Person;
   /** Member of General and Marketing. */
@@ -46,7 +46,7 @@ describe('comments (e2e)', () => {
   const storageCall = async (path: string, init: { method: string; body?: string | Buffer; type?: string }) => {
     const res = await fetch(`${storageUrl}${path}`, {
       method: init.method,
-      headers: { authorization: `Bearer ${await tokenOf(priya)}`, 'content-type': init.type ?? 'application/json' },
+      headers: { authorization: `Bearer ${await tokenOf(alex)}`, 'content-type': init.type ?? 'application/json' },
       body: init.body,
     });
     expect(res.status, await res.clone().text()).toBeLessThan(300);
@@ -76,7 +76,7 @@ describe('comments (e2e)', () => {
     return result.content[0]!.text;
   };
   const emit = (runId: string, type: string, data: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
-  const runOf = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const runOf = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const runToken = async (runId: string) => {
     await emit(runId, 'run.started', {});
     await eventually(async () => ((await runOf(runId)).status === 'running' ? true : undefined));
@@ -87,14 +87,14 @@ describe('comments (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     storageUrl = process.env.STORAGE_INTERNAL_URL!;
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Fernway')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
-    dana = await join(await t.signUp('Dana Ortiz'), 'member');
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: dana.userId }).expect(204);
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
+    dana = await join(await t.signUp('Dana Brooks'), 'member');
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: dana.userId }).expect(204);
 
     const spring = await folder(general.rootId, 'Spring launch');
     design = await folder(spring.id, 'social-posts.design');
@@ -120,16 +120,16 @@ describe('comments (e2e)', () => {
   });
 
   it('keeps threads with pins, replies, edits, resolving and deleting', async () => {
-    const root = (await post(priya, design.id, { body: `  Drop the fern lower so the button can breathe. <@user:${dana.userId}>  `, anchor: { artboard: 'k3f9x2ab', oid: 'a1b2c3', x: 120.456, y: 48 } })).body;
+    const root = (await post(alex, design.id, { body: `  Drop the fern lower so the button can breathe. <@user:${dana.userId}>  `, anchor: { artboard: 'k3f9x2ab', oid: 'a1b2c3', x: 120.456, y: 48 } })).body;
     expect(root).toEqual({
       id: expect.any(String),
       nodeId: design.id,
       parentId: null,
       anchor: { artboard: 'k3f9x2ab', oid: 'a1b2c3', x: 120.46, y: 48 },
       body: `Drop the fern lower so the button can breathe. <@user:${dana.userId}>`,
-      author: { id: priya.userId, name: 'Priya Shah' },
+      author: { id: alex.userId, name: 'Alex Morgan' },
       agent: null,
-      mentions: [{ type: 'user', id: dana.userId, name: 'Dana Ortiz' }],
+      mentions: [{ type: 'user', id: dana.userId, name: 'Dana Brooks' }],
       resolvedAt: null,
       resolvedBy: null,
       chatId: null,
@@ -138,7 +138,7 @@ describe('comments (e2e)', () => {
     });
     // Anyone who can see the file replies; a reply to a reply goes on its thread's root.
     const reply = (await post(sam, design.id, { body: 'Moved it down 120 px.', parentId: root.id })).body;
-    expect(reply).toMatchObject({ parentId: root.id, anchor: null, author: { id: sam.userId, name: 'Sam Okafor' } });
+    expect(reply).toMatchObject({ parentId: root.id, anchor: null, author: { id: sam.userId, name: 'Sam Taylor' } });
     const nested = (await post(dana, design.id, { body: 'Looks better.', parentId: reply.id })).body;
     expect(nested.parentId).toBe(root.id);
     const other = (await post(dana, design.id, { body: 'Use the product card from the site here.', anchor: { artboard: 'p0q1r2cd', x: 0, y: 0 } })).body;
@@ -147,13 +147,13 @@ describe('comments (e2e)', () => {
     let page = await list(sam, design.id);
     expect(page.counts).toEqual({ open: 2, resolved: 0 });
     expect(page.threads.map((thread: Json) => thread.root.id)).toEqual([other.id, root.id]);
-    await post(priya, design.id, { body: 'One more thing.', parentId: root.id });
+    await post(alex, design.id, { body: 'One more thing.', parentId: root.id });
     page = await list(sam, design.id);
     expect(page.threads.map((thread: Json) => thread.root.id)).toEqual([root.id, other.id]);
     expect(page.threads[0].replies.map((comment: Json) => comment.body)).toEqual(['Moved it down 120 px.', 'Looks better.', 'One more thing.']);
 
     // Authors edit and delete their own; nobody else does.
-    const edited = (await priya.agent.patch(`/v1/comments/${root.id}`).send({ body: 'Drop the fern lower.' }).expect(200)).body;
+    const edited = (await alex.agent.patch(`/v1/comments/${root.id}`).send({ body: 'Drop the fern lower.' }).expect(200)).body;
     expect(edited).toMatchObject({ body: 'Drop the fern lower.', mentions: [], editedAt: expect.any(String) });
     expect((await sam.agent.patch(`/v1/comments/${root.id}`).send({ body: 'Mine now.' }).expect(403)).body.error.message).toBe('Only its author can edit a comment.');
     expect((await sam.agent.delete(`/v1/comments/${root.id}`).expect(403)).body.error.message).toBe('Only its author can delete a comment.');
@@ -161,7 +161,7 @@ describe('comments (e2e)', () => {
 
     // Anyone who can see the file resolves and reopens, on the thread's first comment.
     const resolved = (await sam.agent.patch(`/v1/comments/${root.id}`).send({ resolved: true }).expect(200)).body;
-    expect(resolved).toMatchObject({ resolvedAt: expect.any(String), resolvedBy: { id: sam.userId, name: 'Sam Okafor' }, body: 'Drop the fern lower.' });
+    expect(resolved).toMatchObject({ resolvedAt: expect.any(String), resolvedBy: { id: sam.userId, name: 'Sam Taylor' }, body: 'Drop the fern lower.' });
     expect((await sam.agent.patch(`/v1/comments/${reply.id}`).send({ resolved: true }).expect(400)).body.error.message).toMatch(/first comment/);
     expect((await list(dana, design.id)).threads.map((thread: Json) => thread.root.id)).toEqual([other.id]);
     expect((await list(dana, design.id, '?status=resolved')).threads.map((thread: Json) => thread.root.id)).toEqual([root.id]);
@@ -174,9 +174,9 @@ describe('comments (e2e)', () => {
     // Deleting a reply, then a thread's first comment with its replies.
     await sam.agent.delete(`/v1/comments/${reply.id}`).expect(204);
     await sam.agent.patch(`/v1/comments/${reply.id}`).send({ body: 'x' }).expect(404);
-    await priya.agent.delete(`/v1/comments/${root.id}`).expect(204);
+    await alex.agent.delete(`/v1/comments/${root.id}`).expect(204);
     expect((await t.db.query(`SELECT count(*)::int AS n FROM file_comments WHERE id = ANY($1::uuid[])`, [[root.id, nested.id]])).rows[0].n).toBe(0);
-    expect((await list(priya, design.id, '?status=all')).counts).toEqual({ open: 1, resolved: 0 });
+    expect((await list(alex, design.id, '?status=all')).counts).toEqual({ open: 1, resolved: 0 });
 
     // The design's activity stream hears every change (contracts/design.md, "Agent activity").
     const actions = () => events.filter((event) => event.threadId === root.id).map((event) => [event.action, event.commentId === root.id ? 'root' : 'reply']);
@@ -196,23 +196,23 @@ describe('comments (e2e)', () => {
   });
 
   it('checks bodies, pins, replies and mentions', async () => {
-    await post(priya, notes.id, { body: '   ' }, 400);
-    await post(priya, notes.id, { body: 'x'.repeat(4001) }, 400);
-    await post(priya, notes.id, { body: 'x'.repeat(4000) }, 201);
+    await post(alex, notes.id, { body: '   ' }, 400);
+    await post(alex, notes.id, { body: 'x'.repeat(4001) }, 400);
+    await post(alex, notes.id, { body: 'x'.repeat(4000) }, 201);
     // Pins go on designs, on a thread's first comment.
-    expect((await post(priya, notes.id, { body: 'Here', anchor: { artboard: 'k3f9x2ab', x: 1, y: 2 } }, 400)).body.error.message).toMatch(/Pins go on designs/);
-    await post(priya, design.id, { body: 'Bad pin', anchor: { artboard: 'K3F9', x: 1, y: 2 } }, 400);
-    const root = (await post(priya, notes.id, { body: 'A plain file takes comments too.' })).body;
-    expect((await post(priya, notes.id, { body: 'Reply', parentId: root.id, anchor: { artboard: 'k3f9x2ab', x: 1, y: 2 } }, 400)).body.error.message).toMatch(/Replies have no pin/);
-    expect((await post(priya, design.id, { body: 'Elsewhere', parentId: root.id }, 400)).body.error.message).toMatch(/parentId/);
+    expect((await post(alex, notes.id, { body: 'Here', anchor: { artboard: 'k3f9x2ab', x: 1, y: 2 } }, 400)).body.error.message).toMatch(/Pins go on designs/);
+    await post(alex, design.id, { body: 'Bad pin', anchor: { artboard: 'K3F9', x: 1, y: 2 } }, 400);
+    const root = (await post(alex, notes.id, { body: 'A plain file takes comments too.' })).body;
+    expect((await post(alex, notes.id, { body: 'Reply', parentId: root.id, anchor: { artboard: 'k3f9x2ab', x: 1, y: 2 } }, 400)).body.error.message).toMatch(/Replies have no pin/);
+    expect((await post(alex, design.id, { body: 'Elsewhere', parentId: root.id }, 400)).body.error.message).toMatch(/parentId/);
     // Mentions: members and agents of the registry.
     const outsider = await t.signUp('Olga Berg');
-    expect((await post(priya, notes.id, { body: `Ask <@user:${outsider.userId}>` }, 400)).body.error.message).toMatch(/isn't a member/);
-    expect((await post(priya, notes.id, { body: 'Ask <@agent:nobody-at-all>' }, 400)).body.error.message).toMatch(/There is no agent "nobody-at-all"/);
+    expect((await post(alex, notes.id, { body: `Ask <@user:${outsider.userId}>` }, 400)).body.error.message).toMatch(/isn't a member/);
+    expect((await post(alex, notes.id, { body: 'Ask <@agent:nobody-at-all>' }, 400)).body.error.message).toMatch(/There is no agent "nobody-at-all"/);
     // Comments go on files and designs, not on folders.
-    expect((await post(priya, general.rootId, { body: 'A folder' }, 400)).body.error.message).toMatch(/not on folders/);
-    expect((await priya.agent.get(`${commentsPath(general.rootId)}`).expect(400)).body.error.message).toMatch(/not on folders/);
-    await priya.agent.get(`${commentsPath(notes.id)}?status=everything`).expect(400);
+    expect((await post(alex, general.rootId, { body: 'A folder' }, 400)).body.error.message).toMatch(/not on folders/);
+    expect((await alex.agent.get(`${commentsPath(general.rootId)}`).expect(400)).body.error.message).toMatch(/not on folders/);
+    await alex.agent.get(`${commentsPath(notes.id)}?status=everything`).expect(400);
   });
 
   it("answers 404 for a file the caller can't see, and for people outside the workspace", async () => {
@@ -226,25 +226,25 @@ describe('comments (e2e)', () => {
     const outsider = await t.signUp('Olga Berg');
     await outsider.agent.get(commentsPath(notes.id)).expect(404);
     await outsider.agent.patch(`/v1/comments/${onBrief.id}`).send({ resolved: true }).expect(404);
-    await priya.agent.get(`/v1/workspaces/${ws}/files/not-a-node/comments`).expect(404);
-    await priya.agent.get(commentsPath('6f1c3d20-0000-4000-8000-000000000001')).expect(404);
-    await priya.agent.patch('/v1/comments/nope').send({ resolved: true }).expect(404);
+    await alex.agent.get(`/v1/workspaces/${ws}/files/not-a-node/comments`).expect(404);
+    await alex.agent.get(commentsPath('6f1c3d20-0000-4000-8000-000000000001')).expect(404);
+    await alex.agent.patch('/v1/comments/nope').send({ resolved: true }).expect(404);
     // Once Sam joins Marketing, he sees it.
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
     expect((await list(sam, brief.id)).threads.map((thread: Json) => thread.root.id)).toEqual([onBrief.id]);
-    await priya.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${sam.userId}`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${sam.userId}`).expect(204);
     await sam.agent.get(commentsPath(brief.id)).expect(404);
   });
 
   it('gives agents list_comments, add_comment, reply_comment and resolve_comment, as the person and agent', async () => {
-    const client = await connect(priya.key);
+    const client = await connect(alex.key);
     const added = json(await call(client, 'add_comment', { path: '/General/Spring launch/social-posts.design', text: 'The headline wraps badly.', artboard: 'k3f9x2ab', oid: 'd4e5f6' }));
-    expect(added.comment).toMatchObject({ id: expect.any(String), by: 'OpenCode for Priya Shah', text: 'The headline wraps badly.' });
+    expect(added.comment).toMatchObject({ id: expect.any(String), by: 'OpenCode for Alex Morgan', text: 'The headline wraps badly.' });
     const stored = (await list(dana, design.id)).threads.find((thread: Json) => thread.root.id === added.comment.id).root;
-    expect(stored).toMatchObject({ anchor: { artboard: 'k3f9x2ab', oid: 'd4e5f6', x: 0, y: 0 }, author: { id: priya.userId }, agent: { id: 'opencode', name: 'OpenCode' } });
+    expect(stored).toMatchObject({ anchor: { artboard: 'k3f9x2ab', oid: 'd4e5f6', x: 0, y: 0 }, author: { id: alex.userId }, agent: { id: 'opencode', name: 'OpenCode' } });
 
     const replied = json(await call(client, 'reply_comment', { comment: added.comment.id, text: 'Fixed: shorter headline, 64 px.' }));
-    expect(replied.comment.by).toBe('OpenCode for Priya Shah');
+    expect(replied.comment.by).toBe('OpenCode for Alex Morgan');
     const listed = json(await call(client, 'list_comments', { path: '/General/Spring launch/social-posts.design' }));
     const thread = listed.threads.find((item: Json) => item.id === added.comment.id);
     expect(thread).toMatchObject({ status: 'open', pin: { artboard: 'k3f9x2ab', oid: 'd4e5f6' }, replies: [{ text: 'Fixed: shorter headline, 64 px.' }] });
@@ -264,34 +264,34 @@ describe('comments (e2e)', () => {
     expect(errorOf(await call(client, 'add_comment', { path: '/General/notes.md', text: 'Hi', artboard: 'k3f9x2ab' }))).toMatch(/Pins go on designs/);
     // An artboard by its name, when only one has it; it and the layer must be there.
     const byName = json(await call(client, 'add_comment', { path: '/General/Spring launch/social-posts.design', text: 'Bigger logo.', artboard: 'instagram post' }));
-    expect((await list(priya, design.id)).threads.find((item: Json) => item.root.id === byName.comment.id).root.anchor).toEqual({ artboard: 'k3f9x2ab', x: 0, y: 0 });
+    expect((await list(alex, design.id)).threads.find((item: Json) => item.root.id === byName.comment.id).root.anchor).toEqual({ artboard: 'k3f9x2ab', x: 0, y: 0 });
     expect(errorOf(await call(client, 'add_comment', { path: '/General/Spring launch/social-posts.design', text: 'Hi', artboard: 'Story' }))).toMatch(/No artboard "Story"/);
     expect(errorOf(await call(client, 'add_comment', { path: '/General/Spring launch/social-posts.design', text: 'Hi', artboard: 'k3f9x2ab', oid: 'zzzzzz' }))).toMatch(/No layer zzzzzz in the artboard Instagram post/);
     expect(errorOf(await call(client, 'reply_comment', { comment: '6f1c3d20-0000-4000-8000-000000000001', text: 'Hi' }))).toBe('Comment not found.');
   });
 
   it("keeps a task run's comment tools to its team, like its file tools", async () => {
-    const task = (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: 'Review the posts' }).expect(201)).body.id as string;
-    const runId = (await priya.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: 'Review the posts' }).expect(201)).body.id as string;
+    const runId = (await alex.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
     const client = await connect(await runToken(runId));
-    const onBrief = (await post(priya, brief.id, { body: 'Marketing only.' })).body;
+    const onBrief = (await post(alex, brief.id, { body: 'Marketing only.' })).body;
     expect(errorOf(await call(client, 'list_comments', { path: '/Marketing/brief.md' }))).toMatch(/Nothing at \/Marketing\/brief\.md/);
     expect(errorOf(await call(client, 'resolve_comment', { comment: onBrief.id }))).toBe('Comment not found.');
     const added = json(await call(client, 'add_comment', { path: '/General/notes.md', text: 'Done from the task.' }));
-    expect(added.comment.by).toBe('Otterflo for Priya Shah');
+    expect(added.comment.by).toBe('Otterflo for Alex Morgan');
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
   });
 
   it("starts a chat run for the commenter when a comment mentions an agent, with the comment's prompt", async () => {
-    const root = (await post(priya, design.id, { body: 'Make the sun smaller. <@agent:otterflo>', anchor: { artboard: 'k3f9x2ab', oid: 'g7h8i9', x: 4, y: 4 } })).body;
+    const root = (await post(alex, design.id, { body: 'Make the sun smaller. <@agent:otterflo>', anchor: { artboard: 'k3f9x2ab', oid: 'g7h8i9', x: 4, y: 4 } })).body;
     expect(root.mentions).toEqual([{ type: 'agent', id: 'otterflo', name: 'Otterflo' }]);
     expect(root.chatId).toEqual(expect.any(String));
 
-    const chat = (await priya.agent.get(`/v1/chats/${root.chatId}`).expect(200)).body;
-    expect(chat).toMatchObject({ title: 'Comment on social-posts.design', createdBy: priya.userId, agentId: 'otterflo', access: 'owner' });
-    const [message] = (await priya.agent.get(`/v1/chats/${root.chatId}/messages`).expect(200)).body as Json[];
-    expect(message).toMatchObject({ role: 'user', author: { userId: priya.userId, agent: null }, runId: expect.any(String) });
-    expect(message.content).toContain('Priya Shah asked you in a comment on the design /General/Spring launch/social-posts.design, on artboard k3f9x2ab, layer g7h8i9:');
+    const chat = (await alex.agent.get(`/v1/chats/${root.chatId}`).expect(200)).body;
+    expect(chat).toMatchObject({ title: 'Comment on social-posts.design', createdBy: alex.userId, agentId: 'otterflo', access: 'owner' });
+    const [message] = (await alex.agent.get(`/v1/chats/${root.chatId}/messages`).expect(200)).body as Json[];
+    expect(message).toMatchObject({ role: 'user', author: { userId: alex.userId, agent: null }, runId: expect.any(String) });
+    expect(message.content).toContain('Alex Morgan asked you in a comment on the design /General/Spring launch/social-posts.design, on artboard k3f9x2ab, layer g7h8i9:');
     expect(message.content).toContain('> Make the sun smaller. @Otterflo');
     expect(message.content).toContain(`reply_comment, with comment "${root.id}"`);
     const run = await runOf(message.runId);
@@ -302,21 +302,21 @@ describe('comments (e2e)', () => {
     const again = (await post(dana, design.id, { body: 'And move it left. <@agent:otterflo>', parentId: root.id })).body;
     expect(again.chatId).toEqual(expect.any(String));
     expect(again.chatId).not.toBe(root.chatId);
-    const thread = (await list(priya, design.id)).threads.find((item: Json) => item.root.id === root.id);
+    const thread = (await list(alex, design.id)).threads.find((item: Json) => item.root.id === root.id);
     expect(thread.root.chatId).toBe(again.chatId);
     const [asked] = (await dana.agent.get(`/v1/chats/${again.chatId}/messages`).expect(200)).body as Json[];
-    expect(asked.content).toContain('Dana Ortiz asked you in a comment');
-    expect(asked.content).toContain('> Priya Shah: Make the sun smaller. @Otterflo');
+    expect(asked.content).toContain('Dana Brooks asked you in a comment');
+    expect(asked.content).toContain('> Alex Morgan: Make the sun smaller. @Otterflo');
     // The chat is the commenter's: others ask for access as with any chat.
-    await priya.agent.get(`/v1/chats/${again.chatId}`).expect(403);
+    await alex.agent.get(`/v1/chats/${again.chatId}`).expect(403);
 
     // Whatever would stop a chat message naming the agent stops the comment: nothing is saved.
     const count = async () => (await t.db.query(`SELECT count(*)::int AS n FROM file_comments WHERE node_id = $1`, [notes.id])).rows[0].n as number;
     const before = await count();
-    expect((await post(priya, notes.id, { body: 'Over to you <@agent:codex>' }, 400)).body.error.message).toMatch(/Codex/);
-    await priya.agent.patch(`/v1/workspaces/${ws}/agents/opencode`).send({ enabled: false }).expect(200);
-    expect((await post(priya, notes.id, { body: 'Over to you <@agent:opencode>' }, 400)).body.error.message).toMatch(/OpenCode/);
-    await priya.agent.patch(`/v1/workspaces/${ws}/agents/opencode`).send({ enabled: true }).expect(200);
+    expect((await post(alex, notes.id, { body: 'Over to you <@agent:codex>' }, 400)).body.error.message).toMatch(/Codex/);
+    await alex.agent.patch(`/v1/workspaces/${ws}/agents/opencode`).send({ enabled: false }).expect(200);
+    expect((await post(alex, notes.id, { body: 'Over to you <@agent:opencode>' }, 400)).body.error.message).toMatch(/OpenCode/);
+    await alex.agent.patch(`/v1/workspaces/${ws}/agents/opencode`).send({ enabled: true }).expect(200);
     expect(await count()).toBe(before);
   });
 });

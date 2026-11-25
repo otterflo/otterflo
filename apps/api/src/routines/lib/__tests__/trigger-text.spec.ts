@@ -54,7 +54,7 @@ describe('what a routine run is told', () => {
     expect(firingSummary({ ...base, kind: 'event', total: 3 }, '/Marketing')).toBe('3 changes in /Marketing');
     expect(firingSummary({ ...base, kind: 'event', total: 1 }, '/Marketing')).toBe('1 change in /Marketing');
     expect(firingSummary({ ...base, kind: 'webhook', payload: { contentType: null, bytes: 1229, truncated: false, text: '' } }, '/M')).toBe('Webhook, 1.2 KB');
-    expect(firingSummary({ ...base, kind: 'manual', by: 'Priya Shah' }, '/M')).toBe('Run now by Priya Shah');
+    expect(firingSummary({ ...base, kind: 'manual', by: 'Alex Morgan' }, '/M')).toBe('Run now by Alex Morgan');
   });
 
   it('fills in task title templates, in the schedule’s time zone for a schedule and UTC otherwise', () => {

@@ -56,7 +56,7 @@ final class StorageTokensTests: XCTestCase {
         urlSession = URLSession(configuration: config)
     }
 
-    func client(session: String? = "sess-123", device: String = "Priya’s Mac") -> StorageTokenClient {
+    func client(session: String? = "sess-123", device: String = "Alex’s Mac") -> StorageTokenClient {
         let clock = self.clock
         return StorageTokenClient(
             apiUrl: URL(string: "http://api.otterflo.localhost:4300")!, workspaceId: "ws1", userId: "u7Qm2Kx9",
@@ -87,13 +87,13 @@ final class StorageTokensTests: XCTestCase {
         XCTAssertEqual(request.url?.absoluteString, "http://api.otterflo.localhost:4300/v1/workspaces/ws1/storage-token")
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sess-123")
-        XCTAssertEqual(try body(request), ["device": "Priya’s Mac"])
+        XCTAssertEqual(try body(request), ["device": "Alex’s Mac"])
     }
 
     func testClaudeCodesTokenIsLabeled() async throws {
         answer(expiresIn: 600)
         _ = try await client().storageToken(label: .claudeCode)
-        XCTAssertEqual(try body(XCTUnwrap(StubProtocol.requests.first)), ["agent": "claude-code", "device": "Priya’s Mac"])
+        XCTAssertEqual(try body(XCTUnwrap(StubProtocol.requests.first)), ["agent": "claude-code", "device": "Alex’s Mac"])
     }
 
     func testLongDeviceNamesAreCut() async throws {

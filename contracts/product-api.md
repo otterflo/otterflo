@@ -94,7 +94,7 @@ Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it re
 
 ```json
 {
-  "user": { "id": "u_…", "name": "Priya Shah", "email": "priya@example.com", "image": null },
+  "user": { "id": "u_…", "name": "Alex Morgan", "email": "alex@example.com", "image": null },
   "workspaces": [{ "id": "0b9c…", "name": "Northwind", "slug": "northwind", "role": "owner", "plan": null, "logo": "http://api.otterflo.localhost:4300/v1/workspaces/0b9c…/avatar?v=1795500000000", "color": "#1F7A4D", "lastActiveAt": "2026-11-24T09:12:00.000Z" }],
   "activeWorkspaceId": "0b9c…"
 }
@@ -126,7 +126,7 @@ Every request that acts in a workspace names it: in its path (`/v1/workspaces/:i
 ```
 
 - Their live sessions, one device per user agent: two sessions in one browser are one device. `count` is how many devices, this one included.
-- `name` comes from the user agent: "Chrome on macOS", "Safari on iPhone", "Edge on Windows". A session made by desktop sign-in is "the Otterflo app on Priya's Mac", after the device it was made for, and its sessions are one device per device name. Another user agent that names Otterflo is "the Otterflo app"; one that says nothing useful is "Unknown device".
+- `name` comes from the user agent: "Chrome on macOS", "Safari on iPhone", "Edge on Windows". A session made by desktop sign-in is "the Otterflo app on Alex's Mac", after the device it was made for, and its sessions are one device per device name. Another user agent that names Otterflo is "the Otterflo app"; one that says nothing useful is "Unknown device".
 - `lastActiveAt` is when one of its sessions last signed in or refreshed, to within a day (sessions refresh once a day). `current` marks the device of this request; it comes first, then the most recently active.
 - Only the caller's own sessions, and no tokens, session ids or addresses, so it needs no fresh sign-in. Signed-in people only: an API key gets `403`.
 - Signing out the other devices is Better Auth's `POST /api/auth/revoke-other-sessions`.
@@ -258,7 +258,7 @@ Invitation: `{ id, email, role, teamIds, status, expiresAt, createdAt, invitedBy
   "expiresAt": "2026-11-30T09:00:00.000Z",
   "role": "member",
   "workspace": { "id": "0b9c…", "name": "Northwind", "slug": "northwind" },
-  "invitedBy": { "name": "Priya Shah", "image": null },
+  "invitedBy": { "name": "Alex Morgan", "image": null },
   "emailHint": "s•••@northwind.example",
   "forYou": true,
   "alreadyMember": false,
@@ -266,7 +266,7 @@ Invitation: `{ id, email, role, teamIds, status, expiresAt, createdAt, invitedBy
     { "id": "…", "name": "General", "color": "saffron", "icon": "home", "isGeneral": true },
     { "id": "…", "name": "Design", "color": "magenta", "icon": "design", "isGeneral": false }
   ],
-  "people": { "count": 6, "sample": [{ "name": "Priya Shah", "image": null }] },
+  "people": { "count": 6, "sample": [{ "name": "Alex Morgan", "image": null }] },
   "agents": { "count": 2, "sample": [{ "id": "otterflo", "name": "Otterflo", "logo": null, "kind": "builtin", "builtIn": true }] }
 }
 ```

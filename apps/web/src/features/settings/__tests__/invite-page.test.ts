@@ -23,7 +23,7 @@ describe("ReadyCard", () => {
       expiresAt: null,
       role: "member",
       workspace: { id: "ws_1", name: "Northwind" },
-      invitedBy: { name: "Priya Shah" },
+      invitedBy: { name: "Alex Morgan" },
       forYou: true,
       alreadyMember: false,
     };

@@ -24,8 +24,8 @@ title: Draft launch emails
 status: in_progress        # backlog | todo | in_progress | in_review | done | canceled
 priority: high             # urgent | high | medium | low | none
 assignee: agent:claude-code # or user:<id>
-reviewer: user:priya       # optional: who approves
-started_by: user:priya
+reviewer: user:alex       # optional: who approves
+started_by: user:alex
 labels: [email, launch]
 due: 2026-12-04
 design: /Marketing/Spring launch/social-posts.design # optional: the design it tracks
@@ -67,7 +67,7 @@ Use the dates in ../Q4 roadmap.md.
    - It posts progress to the task's activity.
    - It asks for approval before sensitive actions (approval cards).
 4. **Review.** When it finishes, the task moves to In review with a summary and the list of changed files. The person keeps or rewinds the changes, then marks the task Done or sends it back with a comment.
-5. **On the board.** A running task shows the orange agent spinner and "Claude Code for Priya". Several tasks can run at once. Stop is ⌘.
+5. **On the board.** A running task shows the orange agent spinner and "Claude Code for Alex". Several tasks can run at once. Stop is ⌘.
 
 Each run has a budget (time and spend) and a full log.
 

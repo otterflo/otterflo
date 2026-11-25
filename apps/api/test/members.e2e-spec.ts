@@ -33,17 +33,17 @@ describe('workspace members (e2e)', () => {
       role,
     ]);
 
-  /** A workspace with an owner (Priya), an admin (Alex) and two members (Sam, Lee). */
+  /** A workspace with an owner (Alex), an admin (Jordan) and two members (Sam, Lee). */
   async function workspace(name: string) {
-    const priya = await t.signUp('Priya Shah');
-    const alex = await t.signUp('Alex Kim');
+    const alex = await t.signUp('Alex Morgan');
+    const jordan = await t.signUp('Jordan Kim');
     const sam = await t.signUp('Sam Lee');
     const lee = await t.signUp('Lee Park');
-    const { id } = await t.createWorkspace(priya.agent, name);
-    await join(id, alex, 'admin');
+    const { id } = await t.createWorkspace(alex.agent, name);
+    await join(id, jordan, 'admin');
     await join(id, sam);
     await join(id, lee);
-    return { id, priya, alex, sam, lee };
+    return { id, alex, jordan, sam, lee };
   }
 
   const members = async (workspaceId: string, person: Person) =>
@@ -64,17 +64,17 @@ describe('workspace members (e2e)', () => {
   };
 
   it("lists each member's teams besides General, as far as the caller can see them", async () => {
-    const { id, priya, alex, sam, lee } = await workspace('Team lists');
-    const ops = (await priya.agent.post(`/v1/workspaces/${id}/teams`).send({ name: 'Ops', color: 'saffron' }).expect(201)).body;
-    const design = (await priya.agent.post(`/v1/workspaces/${id}/teams`).send({ name: 'Design', color: 'magenta' }).expect(201)).body;
-    await priya.agent.post(`/v1/workspaces/${id}/teams/${design.id}/members`).send({ userId: sam.userId }).expect(204);
-    await priya.agent.post(`/v1/workspaces/${id}/teams/${ops.id}/members`).send({ userId: lee.userId }).expect(204);
+    const { id, alex, jordan, sam, lee } = await workspace('Team lists');
+    const ops = (await alex.agent.post(`/v1/workspaces/${id}/teams`).send({ name: 'Ops', color: 'saffron' }).expect(201)).body;
+    const design = (await alex.agent.post(`/v1/workspaces/${id}/teams`).send({ name: 'Design', color: 'magenta' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${id}/teams/${design.id}/members`).send({ userId: sam.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${id}/teams/${ops.id}/members`).send({ userId: lee.userId }).expect(204);
 
-    const all = await members(id, priya);
+    const all = await members(id, alex);
     expect(all[0]).toEqual({
-      userId: priya.userId,
-      name: 'Priya Shah',
-      email: priya.email,
+      userId: alex.userId,
+      name: 'Alex Morgan',
+      email: alex.email,
       image: null,
       role: 'owner',
       // By team name, like the teams list.
@@ -83,34 +83,34 @@ describe('workspace members (e2e)', () => {
     });
     const teamsBy = (list: Member[]) => list.map((m) => [m.userId, m.teamIds]);
     const everything = [
-      [priya.userId, [design.id, ops.id]],
-      [alex.userId, []],
+      [alex.userId, [design.id, ops.id]],
+      [jordan.userId, []],
       [sam.userId, [design.id]],
       [lee.userId, [ops.id]],
     ];
     expect(teamsBy(all)).toEqual(everything);
-    expect(teamsBy(await members(id, alex))).toEqual(everything);
+    expect(teamsBy(await members(id, jordan))).toEqual(everything);
     // A member sees only the teams they belong to.
     expect(teamsBy(await members(id, sam))).toEqual([
-      [priya.userId, [design.id]],
-      [alex.userId, []],
+      [alex.userId, [design.id]],
+      [jordan.userId, []],
       [sam.userId, [design.id]],
       [lee.userId, []],
     ]);
   });
 
   it('notes when people were last active: sessions and API keys count, run tokens do not, at most every 5 minutes', async () => {
-    const { id, priya, sam } = await workspace('Activity');
-    // Sam joined without making a request here yet; Priya's own request counts at once.
-    expect(await memberOf(id, priya, sam)).toMatchObject({ lastActiveAt: null });
-    expect((await memberOf(id, priya, priya))?.lastActiveAt).toEqual(expect.any(String));
+    const { id, alex, sam } = await workspace('Activity');
+    // Sam joined without making a request here yet; Alex's own request counts at once.
+    expect(await memberOf(id, alex, sam)).toMatchObject({ lastActiveAt: null });
+    expect((await memberOf(id, alex, alex))?.lastActiveAt).toEqual(expect.any(String));
 
     // A session request under /v1/workspaces/:id counts for that workspace.
     await sam.agent.get(`/v1/workspaces/${id}`).expect(200);
     const first = await lastActive(id, sam);
     expect(first).toBeInstanceOf(Date);
     expect(Date.now() - first!.getTime()).toBeLessThan(60_000);
-    expect(new Date((await memberOf(id, priya, sam))!.lastActiveAt!).getTime()).toBe(first!.getTime());
+    expect(new Date((await memberOf(id, alex, sam))!.lastActiveAt!).getTime()).toBe(first!.getTime());
 
     // Busy clients don't write on every request: this instance remembers its last write.
     await t.db.query(`UPDATE workspace_members SET last_active_at = now() - interval '10 minutes' WHERE workspace_id = $1 AND user_id = $2`, [id, sam.userId]);
@@ -160,7 +160,7 @@ describe('workspace members (e2e)', () => {
   });
 
   it('changes roles: owners change anyone, admins change members and admins, members nobody', async () => {
-    const { id, priya, alex, sam, lee } = await workspace('Roles');
+    const { id, alex, jordan, sam, lee } = await workspace('Roles');
     const role = (by: Person, person: Person, value: string) =>
       by.agent.patch(`/v1/workspaces/${id}/members/${person.userId}`).send({ role: value });
 
@@ -169,7 +169,7 @@ describe('workspace members (e2e)', () => {
     await role(sam, sam, 'admin').expect(403);
 
     // Admins change members and admins, themselves too, but not owners, and make nobody an owner.
-    const promoted = await role(alex, sam, 'admin').expect(200);
+    const promoted = await role(jordan, sam, 'admin').expect(200);
     expect(promoted.body).toEqual({
       userId: sam.userId,
       name: 'Sam Lee',
@@ -180,23 +180,23 @@ describe('workspace members (e2e)', () => {
       // Sam's refused request above counted.
       lastActiveAt: expect.any(String),
     });
-    await role(alex, sam, 'member').expect(200);
-    await role(alex, priya, 'admin').expect(403);
-    expect((await role(alex, lee, 'owner').expect(403)).body.error.message).toMatch(/Only owners can make someone an owner/);
+    await role(jordan, sam, 'member').expect(200);
+    await role(jordan, alex, 'admin').expect(403);
+    expect((await role(jordan, lee, 'owner').expect(403)).body.error.message).toMatch(/Only owners can make someone an owner/);
 
     // Owners change anyone.
-    expect((await role(priya, alex, 'owner').expect(200)).body.role).toBe('owner');
-    await role(alex, alex, 'admin').expect(200);
+    expect((await role(alex, jordan, 'owner').expect(200)).body.role).toBe('owner');
+    await role(jordan, jordan, 'admin').expect(200);
 
     // The last owner can't step down.
-    const last = await role(priya, priya, 'admin').expect(409);
+    const last = await role(alex, alex, 'admin').expect(409);
     expect(last.body).toEqual({ error: { code: 'last_owner', message: expect.stringMatching(/needs an owner/) } });
-    expect((await role(priya, priya, 'owner').expect(200)).body.role).toBe('owner');
-    await role(priya, lee, 'owner').expect(200);
-    await role(priya, priya, 'member').expect(200);
+    expect((await role(alex, alex, 'owner').expect(200)).body.role).toBe('owner');
+    await role(alex, lee, 'owner').expect(200);
+    await role(alex, alex, 'member').expect(200);
     expect((await members(id, lee)).map((m) => [m.userId, m.role])).toEqual([
-      [priya.userId, 'member'],
-      [alex.userId, 'admin'],
+      [alex.userId, 'member'],
+      [jordan.userId, 'admin'],
       [sam.userId, 'member'],
       [lee.userId, 'owner'],
     ]);
@@ -214,22 +214,22 @@ describe('workspace members (e2e)', () => {
   });
 
   it('removes people, and lets anyone leave except the last owner', async () => {
-    const { id, priya, alex, sam, lee } = await workspace('Removal');
+    const { id, alex, jordan, sam, lee } = await workspace('Removal');
     const remove = (by: Person, person: Person) => by.agent.delete(`/v1/workspaces/${id}/members/${person.userId}`);
 
     expect((await remove(sam, lee).expect(403)).body.error.code).toBe('forbidden');
-    expect((await remove(alex, priya).expect(403)).body.error.message).toMatch(/Only owners can remove an owner/);
-    const last = await remove(priya, priya).expect(409);
+    expect((await remove(jordan, alex).expect(403)).body.error.message).toMatch(/Only owners can remove an owner/);
+    const last = await remove(alex, alex).expect(409);
     expect(last.body.error.code).toBe('last_owner');
-    await priya.agent.delete(`/v1/workspaces/${id}/members/00000000-0000-4000-8000-000000000000`).expect(404);
+    await alex.agent.delete(`/v1/workspaces/${id}/members/00000000-0000-4000-8000-000000000000`).expect(404);
     for (const path of ['remove-member', 'leave']) {
       const closed = await sam.agent.post(`/api/auth/organization/${path}`).send({ memberIdOrEmail: lee.email, organizationId: id }).expect(404);
       expect(closed.body.message).toMatch(/DELETE \/v1\/workspaces\/\{id\}\/members/);
     }
 
     // Sam has a team, a key, a run and a session working in the workspace.
-    const design = (await priya.agent.post(`/v1/workspaces/${id}/teams`).send({ name: 'Design', color: 'violet' }).expect(201)).body;
-    await priya.agent.post(`/v1/workspaces/${id}/teams/${design.id}/members`).send({ userId: sam.userId }).expect(204);
+    const design = (await alex.agent.post(`/v1/workspaces/${id}/teams`).send({ name: 'Design', color: 'violet' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${id}/teams/${design.id}/members`).send({ userId: sam.userId }).expect(204);
     await sam.agent.post('/api/auth/organization/set-active').send({ organizationId: id }).expect(200);
     const key = (await sam.agent.post(`/v1/workspaces/${id}/api-keys`).send({ name: 'Codex' }).expect(201)).body;
     // A key for a workspace of Sam's own, which removal here leaves alone.
@@ -238,12 +238,12 @@ describe('workspace members (e2e)', () => {
     await sam.agent.post('/api/auth/organization/set-active').send({ organizationId: id }).expect(200);
     const chatId = (await sam.agent.post(`/v1/workspaces/${id}/chats`).send({}).expect(201)).body.id as string;
     const runId = (await sam.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
-    expect((await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body.status).toBe('queued');
+    expect((await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body.status).toBe('queued');
 
     // An admin removes Sam.
-    await remove(alex, sam).expect(204);
-    expect((await members(id, priya)).map((m) => m.userId)).toEqual([priya.userId, alex.userId, lee.userId]);
-    const teams = (await priya.agent.get(`/v1/workspaces/${id}/teams`).expect(200)).body as Array<{ id: string; memberCount: number }>;
+    await remove(jordan, sam).expect(204);
+    expect((await members(id, alex)).map((m) => m.userId)).toEqual([alex.userId, jordan.userId, lee.userId]);
+    const teams = (await alex.agent.get(`/v1/workspaces/${id}/teams`).expect(200)).body as Array<{ id: string; memberCount: number }>;
     expect(teams.find((team) => team.id === design.id)?.memberCount).toBe(1);
     const counted = await t.db.query(`SELECT member_count FROM teams WHERE id = $1`, [design.id]);
     expect(counted.rows[0].member_count).toBe(1);
@@ -253,12 +253,12 @@ describe('workspace members (e2e)', () => {
     ]);
     expect(teamRows.rowCount).toBe(0);
 
-    // Their run stops, as stopped by Alex.
+    // Their run stops, as stopped by Jordan.
     const stopped = await eventually(async () => {
       const { rows } = await t.db.query(`SELECT status, stopped_by FROM runs WHERE id = $1`, [runId]);
       return rows[0]?.status === 'stopped' ? rows[0] : undefined;
     });
-    expect(stopped.stopped_by).toEqual({ userId: alex.userId, name: 'Alex Kim' });
+    expect(stopped.stopped_by).toEqual({ userId: jordan.userId, name: 'Jordan Kim' });
 
     // Their key for this workspace is gone; their key elsewhere is kept. Their session no longer reaches here.
     expect((await t.db.query(`SELECT 1 FROM api_keys WHERE id = $1`, [key.id])).rowCount).toBe(0);
@@ -270,29 +270,29 @@ describe('workspace members (e2e)', () => {
     expect((await sam.agent.get('/v1/me').expect(200)).body).toMatchObject({ workspaces: [{ id: own.id }], activeWorkspaceId: null });
     const session = await t.db.query(`SELECT active_workspace_id FROM sessions WHERE user_id = $1`, [sam.userId]);
     expect(session.rows.map((row) => row.active_workspace_id)).toEqual([null]);
-    await remove(priya, sam).expect(404);
+    await remove(alex, sam).expect(404);
 
     // Lee leaves; the owner removes the admin.
     await remove(lee, lee).expect(204);
     await lee.agent.get(`/v1/workspaces/${id}`).expect(404);
-    await remove(priya, alex).expect(204);
-    expect((await members(id, priya)).map((m) => m.userId)).toEqual([priya.userId]);
+    await remove(alex, jordan).expect(204);
+    expect((await members(id, alex)).map((m) => m.userId)).toEqual([alex.userId]);
 
     // An API key can't remove people, and the last owner still can't leave.
-    const ownerKey = (await priya.agent.post(`/v1/workspaces/${id}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
-    await t.browser().delete(`/v1/workspaces/${id}/members/${priya.userId}`).set('authorization', `Bearer ${ownerKey}`).expect(403);
-    await remove(priya, priya).expect(409);
+    const ownerKey = (await alex.agent.post(`/v1/workspaces/${id}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
+    await t.browser().delete(`/v1/workspaces/${id}/members/${alex.userId}`).set('authorization', `Bearer ${ownerKey}`).expect(403);
+    await remove(alex, alex).expect(409);
   });
 
   it('lets an owner leave once someone else is an owner too', async () => {
-    const { id, priya, alex } = await workspace('Handover');
-    await priya.agent.patch(`/v1/workspaces/${id}/members/${alex.userId}`).send({ role: 'owner' }).expect(200);
-    await priya.agent.delete(`/v1/workspaces/${id}/members/${priya.userId}`).expect(204);
-    expect((await members(id, alex)).map((m) => [m.userId, m.role])).toEqual([
-      [alex.userId, 'owner'],
+    const { id, alex, jordan } = await workspace('Handover');
+    await alex.agent.patch(`/v1/workspaces/${id}/members/${jordan.userId}`).send({ role: 'owner' }).expect(200);
+    await alex.agent.delete(`/v1/workspaces/${id}/members/${alex.userId}`).expect(204);
+    expect((await members(id, jordan)).map((m) => [m.userId, m.role])).toEqual([
+      [jordan.userId, 'owner'],
       expect.anything(),
       expect.anything(),
     ]);
-    await priya.agent.get(`/v1/workspaces/${id}`).expect(404);
+    await alex.agent.get(`/v1/workspaces/${id}`).expect(404);
   });
 });

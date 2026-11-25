@@ -82,7 +82,7 @@ export class CommentPersonDto {
   @ApiProperty({ type: String, nullable: true, example: 'u_8d2…', description: 'Null when the account was deleted.' })
   id: string | null;
 
-  @ApiProperty({ example: 'Priya Shah' })
+  @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 }
 

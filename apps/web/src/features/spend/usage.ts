@@ -161,7 +161,7 @@ export function unpricedModels(byModel: readonly ModelUsage[], prices: readonly 
   );
 }
 
-/** "for Priya": the first name of the person a run acted for. */
+/** "for Alex": the first name of the person a run acted for. */
 export function forPerson(name: string): string {
   return `for ${name.trim().split(/\s+/)[0] || name}`;
 }

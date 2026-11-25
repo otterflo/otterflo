@@ -217,15 +217,15 @@ mod tests {
       "drives": [
         {
           "apiUrl": "https://api.otterflo.com",
-          "device": "Priya’s Mac",
-          "displayName": "Priya’s sandbox · priya@fernway.example",
+          "device": "Alex’s Mac",
+          "displayName": "Alex’s sandbox · alex@fernway.example",
           "domainId": "u7Qm2Kx9.0b6f6c1e-2f43-4c55-8d7e-5d1d0c2b9a10",
-          "email": "priya@fernway.example",
+          "email": "alex@fernway.example",
           "userId": "u7Qm2Kx9",
           "webUrl": "https://app.otterflo.com",
           "workspaceId": "0b6f6c1e-2f43-4c55-8d7e-5d1d0c2b9a10",
-          "workspaceName": "Priya’s sandbox",
-          "workspaceSlug": "priyas-sandbox"
+          "workspaceName": "Alex’s sandbox",
+          "workspaceSlug": "alexs-sandbox"
         }
       ],
       "version": 1
@@ -242,11 +242,11 @@ mod tests {
         let (_home, container) = container();
         assert_eq!(container.read_drives().unwrap(), DrivesFile::default());
         let file: DrivesFile = serde_json::from_str(DRIVES_JSON).unwrap();
-        assert_eq!(file.drives[0].display_name, "Priya’s sandbox · priya@fernway.example");
+        assert_eq!(file.drives[0].display_name, "Alex’s sandbox · alex@fernway.example");
         container.write_drives(&file).unwrap();
         assert_eq!(container.read_drives().unwrap(), file);
         let written = std::fs::read_to_string(container.drives_dir().join("drives.json")).unwrap();
-        assert!(written.contains("\"workspaceSlug\": \"priyas-sandbox\""));
+        assert!(written.contains("\"workspaceSlug\": \"alexs-sandbox\""));
         assert!(!written.contains("\"engine\""), "no engine means the sync engine");
         assert!(container.root.ends_with("Library/Group Containers/TEAM123456.com.otterflo.desktop"));
     }
@@ -288,13 +288,13 @@ mod tests {
         std::fs::create_dir_all(container.domain_dir("u.w")).unwrap();
         std::fs::write(
             container.domain_dir("u.w").join("status.json"),
-            r#"{"conflictList":[{"at":"2026-11-25T09:38:00Z","copy":"Sales/pricing-faq (Priya’s Mac).md","path":"Sales/pricing-faq.md"}],"conflicts":1,"pending":2,"state":"syncing","updatedAt":"2026-11-25T09:46:40Z"}"#,
+            r#"{"conflictList":[{"at":"2026-11-25T09:38:00Z","copy":"Sales/pricing-faq (Alex’s Mac).md","path":"Sales/pricing-faq.md"}],"conflicts":1,"pending":2,"state":"syncing","updatedAt":"2026-11-25T09:46:40Z"}"#,
         )
         .unwrap();
         let status = container.read_status("u.w").unwrap();
         assert_eq!(status.state, "syncing");
         assert_eq!(status.pending, 2);
-        assert_eq!(status.conflict_list[0].copy, "Sales/pricing-faq (Priya’s Mac).md");
+        assert_eq!(status.conflict_list[0].copy, "Sales/pricing-faq (Alex’s Mac).md");
     }
 
     #[test]

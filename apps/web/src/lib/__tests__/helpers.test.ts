@@ -49,11 +49,11 @@ describe("media types", () => {
 
 describe("authors", () => {
   it("names the agent and the person it worked for", () => {
-    expect(authorLabel({ name: "Priya Shah", agent: { id: "claude-code", name: "Claude Code" } })).toBe(
-      "Claude Code for Priya",
+    expect(authorLabel({ name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } })).toBe(
+      "Claude Code for Alex",
     );
-    expect(authorLabel({ name: "Priya Shah", agent: null })).toBe("Priya Shah");
-    expect(authorLabel({ name: "Sam Ortiz" })).toBe("Sam Ortiz");
+    expect(authorLabel({ name: "Alex Morgan", agent: null })).toBe("Alex Morgan");
+    expect(authorLabel({ name: "Sam Brooks" })).toBe("Sam Brooks");
     expect(firstName("  Mei  Chen ")).toBe("Mei");
   });
 });

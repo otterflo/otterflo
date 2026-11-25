@@ -68,7 +68,7 @@ export function NameStep({ email }: { email: string }) {
           autoFocus
           autoComplete="name"
           maxLength={100}
-          placeholder="Priya Shah"
+          placeholder="Alex Morgan"
           value={name}
           aria-invalid={problem ? true : undefined}
           onChange={(event) => {

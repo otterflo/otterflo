@@ -11,7 +11,7 @@ const fernway: WorkspaceSummary = { id: "ws-fernway", name: "Fernway Software", 
 const harbor: WorkspaceSummary = { id: "ws-harbor", name: "Harbor Collective", slug: "harbor-collective", role: "member" };
 
 const me = (workspaces: WorkspaceSummary[], activeWorkspaceId: string | null = null): Me => ({
-  user: { id: "u1", name: "Priya Shah", email: "priya@fernway.example", image: null },
+  user: { id: "u1", name: "Alex Morgan", email: "alex@fernway.example", image: null },
   workspaces,
   activeWorkspaceId,
 });

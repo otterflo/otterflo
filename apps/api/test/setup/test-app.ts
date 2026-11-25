@@ -88,7 +88,7 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<TestAp
     db,
     redis,
     browser,
-    async signUp(name = 'Priya Shah') {
+    async signUp(name = 'Alex Morgan') {
       const agent = browser();
       const email = `${name.split(' ')[0]!.toLowerCase()}.${randomUUID().slice(0, 8)}@example.com`;
       const res = await agent.post('/api/auth/sign-up/email').send({ name, email, password: PASSWORD }).expect(200);

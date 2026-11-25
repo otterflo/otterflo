@@ -12,7 +12,7 @@ type Json = Record<string, any>;
 
 describe('asking to go over a budget (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let marcus: Person;
   let dana: Person;
   let sam: Person;
@@ -25,8 +25,8 @@ describe('asking to go over a budget (e2e)', () => {
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [ws, person.userId, role]);
     return person;
   };
-  const addToTeam = (teamId: string, person: Person) => priya.agent.post(`/v1/workspaces/${ws}/teams/${teamId}/members`).send({ userId: person.userId }).expect(204);
-  const newTask = async (title: string, teamId: string) => (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId, title }).expect(201)).body.id as string;
+  const addToTeam = (teamId: string, person: Person) => alex.agent.post(`/v1/workspaces/${ws}/teams/${teamId}/members`).send({ userId: person.userId }).expect(204);
+  const newTask = async (title: string, teamId: string) => (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId, title }).expect(201)).body.id as string;
   const start = (person: Person, taskId: string, body: Json = {}) => person.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', ...body });
   const internal = (path: string, body?: Json) =>
     fetch(`${t.url}/internal/runs/${path}`, {
@@ -54,7 +54,7 @@ describe('asking to go over a budget (e2e)', () => {
     expect((await borrow(run.id, { spentCents: 0, minCents: 1, wantCents: cents })).status).toBe(200);
     await finish(run.id, cents);
   };
-  const setBudget = async (body: Json) => (await priya.agent.put(`/v1/workspaces/${ws}/budgets`).send(body).expect(200)).body as Json;
+  const setBudget = async (body: Json) => (await alex.agent.put(`/v1/workspaces/${ws}/budgets`).send(body).expect(200)).body as Json;
   const budget = async (person: Person, id: string, month?: string) =>
     ((await person.agent.get(`/v1/workspaces/${ws}/budgets${month ? `?month=${month}` : ''}`).expect(200)).body.budgets as Json[]).find((found) => found.id === id);
   const ask = (person: Person, body: Json) => person.agent.post(`/v1/workspaces/${ws}/spend/requests`).send(body);
@@ -66,14 +66,14 @@ describe('asking to go over a budget (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Fernway Software')).id;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Fernway Software')).id;
     marcus = await join(await t.signUp('Marcus Lee'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'admin');
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    sales = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'indigo' }).expect(201)).body;
-    development = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Development', color: 'magenta' }).expect(201)).body;
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'indigo' }).expect(201)).body;
+    development = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Development', color: 'magenta' }).expect(201)).body;
     await addToTeam(marketing.id, marcus);
     await addToTeam(sales.id, sam);
   });
@@ -83,8 +83,8 @@ describe('asking to go over a budget (e2e)', () => {
 
   it('lets an owner or admin allow one run past a spent budget, by at most its person’s cap', async () => {
     const team = await setBudget({ scope: 'team', teamId: marketing.id, limitCents: 100 });
-    // Priya's run went over: it cost more than it borrowed, so Marketing spent $3.00 of $1.00.
-    const first = (await start(priya, await newTask('Draft launch emails', marketing.id)).expect(201)).body;
+    // Alex's run went over: it cost more than it borrowed, so Marketing spent $3.00 of $1.00.
+    const first = (await start(alex, await newTask('Draft launch emails', marketing.id)).expect(201)).body;
     expect((await borrow(first.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
     await finish(first.id, 300);
 
@@ -111,7 +111,7 @@ describe('asking to go over a budget (e2e)', () => {
 
     // Owners and admins see it to answer, with who spent the budget; other members don't.
     const forDana = (await inbox(dana, 'open')).find((item) => item.id === request.id);
-    expect(forDana).toMatchObject({ role: 'approver', spenders: [{ userId: priya.userId, name: 'Priya Shah', spentCents: 300 }] });
+    expect(forDana).toMatchObject({ role: 'approver', spenders: [{ userId: alex.userId, name: 'Alex Morgan', spentCents: 300 }] });
     expect(await inbox(sam)).toEqual([]);
     expect((await inbox(marcus, 'open')).map((item) => [item.id, item.role, item.status])).toEqual([[request.id, 'asker', 'pending']]);
 
@@ -124,7 +124,7 @@ describe('asking to go over a budget (e2e)', () => {
 
     const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
     expect(allowed).toMatchObject({ status: 'allowed', role: 'approver', allowCents: 500, decidedBy: { userId: dana.userId, name: 'Dana Reyes' }, startedRunId: expect.any(String) });
-    await decide(priya, request.id, { decision: 'allow' }).expect(409);
+    await decide(alex, request.id, { decision: 'allow' }).expect(409);
     const runId = allowed.startedRunId as string;
     const run = (await marcus.agent.get(`/v1/runs/${runId}`).expect(200)).body;
     expect(run).toMatchObject({ kind: 'task', taskId, startedBy: { userId: marcus.userId } });
@@ -139,7 +139,7 @@ describe('asking to go over a budget (e2e)', () => {
     expect(more.body.error).toMatchObject({ code: 'budget_spent', budget: { id: team.id } });
     expect(await totals('team', marketing.id)).toEqual({ spent: 300, held: 300 });
     // Everyone else stays refused.
-    await start(priya, await newTask('Another', marketing.id)).expect(403);
+    await start(alex, await newTask('Another', marketing.id)).expect(403);
     await finish(runId, 300);
     expect(await totals('team', marketing.id)).toEqual({ spent: 600, held: 0 });
     // The asker sees the outcome until they mark it done.
@@ -149,25 +149,25 @@ describe('asking to go over a budget (e2e)', () => {
   });
 
   it('raises a budget for this month only, and starts the run', async () => {
-    const team = (await budget(priya, (await setBudget({ scope: 'team', teamId: marketing.id, limitCents: 100 })).id))!;
+    const team = (await budget(alex, (await setBudget({ scope: 'team', teamId: marketing.id, limitCents: 100 })).id))!;
     const taskId = await newTask('Write the webinar invite', marketing.id);
     await start(marcus, taskId).expect(403);
     const request = (await ask(marcus, { task: { taskId, agent: 'otterflo', budget: { maxCostCents: 200 } } }).expect(201)).body as Json;
     expect(request.run.maxCostCents).toBe(200);
     await decide(dana, request.id, { decision: 'raise' }).expect(400);
 
-    const raised = (await decide(priya, request.id, { decision: 'raise', amountCents: 1_000 }).expect(200)).body as Json;
+    const raised = (await decide(alex, request.id, { decision: 'raise', amountCents: 1_000 }).expect(200)).body as Json;
     expect(raised).toMatchObject({ status: 'raised', raisedCents: 1_000, startError: null, startedRunId: expect.any(String), budget: { limitCents: 1_100, raisedCents: 1_000 } });
     await finish(raised.startedRunId, 0);
 
-    const now = await budget(priya, team.id);
+    const now = await budget(alex, team.id);
     expect(now).toMatchObject({ limitCents: 100, raisedCents: 1_000, spentCents: 600, percent: 54 });
     const next = new Date();
     next.setUTCMonth(next.getUTCMonth() + 1, 1);
     const nextMonth = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`;
-    expect(await budget(priya, team.id, nextMonth)).toMatchObject({ limitCents: 100, raisedCents: 0 });
+    expect(await budget(alex, team.id, nextMonth)).toMatchObject({ limitCents: 100, raisedCents: 0 });
     const grant = (await t.db.query(`SELECT kind, amount_cents, month::text AS month, granted_by FROM spend_grants WHERE request_id = $1`, [request.id])).rows;
-    expect(grant).toEqual([{ kind: 'raise', amount_cents: 1_000, month: `${now!.month}-01`, granted_by: priya.userId }]);
+    expect(grant).toEqual([{ kind: 'raise', amount_cents: 1_000, month: `${now!.month}-01`, granted_by: alex.userId }]);
 
     // Raising straight from the budget: owners and admins only.
     await marcus.agent.post(`/v1/workspaces/${ws}/budgets/${team.id}/raise`).send({ amountCents: 500 }).expect(403);
@@ -180,14 +180,14 @@ describe('asking to go over a budget (e2e)', () => {
 
   it('denies, expires, and tells the asker', async () => {
     const team = await setBudget({ scope: 'team', teamId: sales.id, limitCents: 100 });
-    await spend(priya, sales.id, 100);
+    await spend(alex, sales.id, 100);
     const taskId = await newTask('Call the renewals list', sales.id);
     await start(sam, taskId).expect(403);
 
     const first = (await ask(sam, { task: { taskId, agent: 'otterflo' } }).expect(201)).body as Json;
     expect((await decide(dana, first.id, { decision: 'deny' }).expect(200)).body).toMatchObject({ status: 'denied', decidedBy: { name: 'Dana Reyes' }, startedRunId: null });
     expect((await inbox(dana, 'handled')).map((item) => item.id)).toContain(first.id);
-    expect((await inbox(priya, 'open')).map((item) => item.id)).not.toContain(first.id);
+    expect((await inbox(alex, 'open')).map((item) => item.id)).not.toContain(first.id);
     expect((await inbox(sam, 'open')).map((item) => [item.id, item.status])).toEqual([[first.id, 'denied']]);
     // Nothing was granted.
     expect((await t.db.query(`SELECT 1 FROM spend_grants WHERE request_id = $1`, [first.id])).rowCount).toBe(0);
@@ -209,29 +209,29 @@ describe('asking to go over a budget (e2e)', () => {
   it('carries on a run a budget stopped, in a new run on the same task', async () => {
     const team = await setBudget({ scope: 'team', teamId: development.id, limitCents: 100 });
     const taskId = await newTask('Backfill churn scores', development.id);
-    const run = (await start(priya, taskId).expect(201)).body;
+    const run = (await start(alex, taskId).expect(201)).body;
     expect((await borrow(run.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
     expect((await borrow(run.id, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
     await finish(run.id, 100, 'stopped');
 
-    const state = (await priya.agent.get(`/v1/workspaces/${ws}/spend/runs/${run.id}`).expect(200)).body;
+    const state = (await alex.agent.get(`/v1/workspaces/${ws}/spend/runs/${run.id}`).expect(200)).body;
     expect(state).toEqual({ runId: run.id, kind: 'task', refusedBy: { id: team.id, scope: 'team', name: 'Development', teamId: development.id, userId: null }, requestable: true, request: null });
     // Only the run's person.
     await dana.agent.get(`/v1/workspaces/${ws}/spend/runs/${run.id}`).expect(404);
     await ask(dana, { runId: run.id }).expect(404);
 
-    const request = (await ask(priya, { runId: run.id }).expect(201)).body as Json;
+    const request = (await ask(alex, { runId: run.id }).expect(201)).body as Json;
     expect(request).toMatchObject({ run: { kind: 'task', taskId, stoppedRunId: run.id, title: 'Backfill churn scores' }, allowCents: 100_000 });
     // An owner can't answer her own request.
-    await decide(priya, request.id, { decision: 'allow' }).expect(403);
+    await decide(alex, request.id, { decision: 'allow' }).expect(403);
     const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
-    const again = (await priya.agent.get(`/v1/runs/${allowed.startedRunId}`).expect(200)).body;
+    const again = (await alex.agent.get(`/v1/runs/${allowed.startedRunId}`).expect(200)).body;
     expect(again).toMatchObject({ kind: 'task', taskId, status: 'queued' });
-    expect((await priya.agent.get(`/v1/workspaces/${ws}/spend/runs/${run.id}`).expect(200)).body.request).toMatchObject({ id: request.id, status: 'allowed' });
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/spend/runs/${run.id}`).expect(200)).body.request).toMatchObject({ id: request.id, status: 'allowed' });
     await finish(allowed.startedRunId, 0);
 
     // A run nothing stopped has nothing to ask for.
-    expect((await ask(priya, { runId: allowed.startedRunId }).expect(400)).body.error.code).toBe('invalid');
+    expect((await ask(alex, { runId: allowed.startedRunId }).expect(400)).body.error.code).toBe('invalid');
   });
 
   it('sends a chat message whose run a budget refused once it is allowed, and hides the chat from approvers', async () => {
@@ -267,7 +267,7 @@ describe('asking to go over a budget (e2e)', () => {
   });
 
   it('allows one run past every spent budget that charges it, each by at most the cap', async () => {
-    const general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.name === 'General')!;
+    const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.name === 'General')!;
     // Sam's own budget: a run that cost more than it borrowed spent $2.00 of $1.00.
     const own = await setBudget({ scope: 'person', userId: sam.userId, limitCents: 100 });
     const first = (await start(sam, await newTask('Tidy the CRM notes', general.id)).expect(201)).body;
@@ -308,16 +308,16 @@ describe('asking to go over a budget (e2e)', () => {
     expect(await totals('person', sam.userId)).toMatchObject({ spent: 600, held: 0 });
     expect((await totals('workspace', ws)).spent).toBe(spentSoFar + 400);
     // Everyone else stays refused by the workspace's budget.
-    expect((await start(priya, await newTask('Another one', general.id)).expect(403)).body.error.budget.id).toBe(workspace.id);
-    await priya.agent.delete(`/v1/workspaces/${ws}/budgets/${workspace.id}`).expect(204);
+    expect((await start(alex, await newTask('Another one', general.id)).expect(403)).body.error.budget.id).toBe(workspace.id);
+    await alex.agent.delete(`/v1/workspaces/${ws}/budgets/${workspace.id}`).expect(204);
   });
 
   it('asks only when a budget is what stops the run', async () => {
     const taskId = await newTask('Order team lunch', development.id);
     await setBudget({ scope: 'team', teamId: development.id, limitCents: 1_000_000 });
-    expect((await ask(priya, { task: { taskId, agent: 'otterflo' } }).expect(409)).body.error.code).toBe('conflict');
-    await ask(priya, {}).expect(400);
-    await ask(priya, { task: { taskId, agent: 'otterflo' }, runId: '00000000-0000-0000-0000-000000000000' }).expect(400);
+    expect((await ask(alex, { task: { taskId, agent: 'otterflo' } }).expect(409)).body.error.code).toBe('conflict');
+    await ask(alex, {}).expect(400);
+    await ask(alex, { task: { taskId, agent: 'otterflo' }, runId: '00000000-0000-0000-0000-000000000000' }).expect(400);
     // Other refusals come back as they are: the role cap.
     expect((await ask(marcus, { task: { taskId: await newTask('Big one', marketing.id), agent: 'otterflo', budget: { maxCostCents: 5_000 } } }).expect(403)).body.error.code).toBe(
       'run_budget_over_cap',

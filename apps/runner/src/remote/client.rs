@@ -550,7 +550,7 @@ mod tests {
         );
         assert_eq!(
             WorkItem::parse(
-                &json!({ "type": "control", "control": { "runId": RUN, "type": "resume", "approvalId": RUN, "decision": "deny", "message": "Not now", "by": { "userId": "u", "name": "Priya Shah" } } })
+                &json!({ "type": "control", "control": { "runId": RUN, "type": "resume", "approvalId": RUN, "decision": "deny", "message": "Not now", "by": { "userId": "u", "name": "Alex Morgan" } } })
             ),
             WorkItem::Control(Control::Resume {
                 run_id: RUN.into(),
@@ -559,7 +559,7 @@ mod tests {
                 message: Some("Not now".into()),
                 by: Some(crate::protocol::PersonRef {
                     user_id: "u".into(),
-                    name: "Priya Shah".into()
+                    name: "Alex Morgan".into()
                 }),
             })
         );

@@ -5,7 +5,7 @@ import { menuBarSummary } from "../menu-bar";
 const drive = (id: string, on = true): DesktopDrive => ({
   id,
   userId: "u1",
-  email: "priya@fernway.example",
+  email: "alex@fernway.example",
   workspace: { id, name: id, slug: id, role: "owner" },
   name: id === "d1" ? "Fernway Software" : id,
   on,
@@ -26,7 +26,7 @@ const status = (driveId: string, over: Partial<DriveSyncStatus> = {}): DriveSync
   claudeCodeEdits: [],
   ...over,
 });
-const conflict = { path: "/Sales/pricing-faq.md", copy: "/Sales/pricing-faq (Priya's Mac).md", at: null };
+const conflict = { path: "/Sales/pricing-faq.md", copy: "/Sales/pricing-faq (Alex's Mac).md", at: null };
 
 describe("the menu bar extra's first line (D12)", () => {
   it("says all is synced on a quiet day", () => {

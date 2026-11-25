@@ -26,7 +26,7 @@ export function roleLabel(role: WorkspaceSummary["role"]): string {
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
-/** Up to two initials: "Priya Shah" → "PS", "sam@northwind.co" → "S". */
+/** Up to two initials: "Alex Morgan" → "AM", "sam@northwind.co" → "S". */
 export function initials(name: string): string {
   const words = name
     .replace(/@.*$/, "")

@@ -111,7 +111,7 @@ const runner = (id: string, name: string, serves: Partial<Runner["serves"]> = {}
   createdAt: "2026-11-12T10:00:00.000Z",
   ...overrides,
 });
-const MAC = runner("11111111-1111-4111-8111-111111111111", "Priya’s Mac");
+const MAC = runner("11111111-1111-4111-8111-111111111111", "Alex’s Mac");
 const BUILD = runner("22222222-2222-4222-8222-222222222222", "Build server", { agents: ["otterflo", "opencode"], models: ["openai"] });
 const OWN_KEYS = [{ provider: "anthropic" }, { provider: "openai" }];
 
@@ -355,8 +355,8 @@ describe("where a run goes (W102)", () => {
     const options = pickerWhereOptions(state, ctx);
     expect(options.map((option) => [option.name, option.reason?.short ?? null])).toEqual([
       ["Otterflo cloud", null],
+      ["Alex’s Mac", null],
       ["Build server", "Claude Code isn't on this machine"],
-      ["Priya’s Mac", null],
     ]);
   });
 

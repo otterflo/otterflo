@@ -158,19 +158,19 @@ mod tests {
     #[test]
     fn finds_the_drive_of_a_path() {
         let roots = vec![
-            ("d1".to_string(), PathBuf::from("/Users/priya/Otterflo/Fernway")),
-            ("d1".to_string(), PathBuf::from("/Users/priya/Library/CloudStorage/Otterflo-Fernway")),
-            ("d2".to_string(), PathBuf::from("/Users/priya/Otterflo/Kestrel")),
+            ("d1".to_string(), PathBuf::from("/Users/alex/Otterflo/Fernway")),
+            ("d1".to_string(), PathBuf::from("/Users/alex/Library/CloudStorage/Otterflo-Fernway")),
+            ("d2".to_string(), PathBuf::from("/Users/alex/Otterflo/Kestrel")),
         ];
         assert_eq!(
-            locate(Path::new("/Users/priya/Otterflo/Fernway/Marketing/plan.md"), &roots),
+            locate(Path::new("/Users/alex/Otterflo/Fernway/Marketing/plan.md"), &roots),
             Some(("d1".into(), "/Marketing/plan.md".into()))
         );
         assert_eq!(
-            locate(Path::new("/Users/priya/Library/CloudStorage/Otterflo-Fernway/a.md"), &roots),
+            locate(Path::new("/Users/alex/Library/CloudStorage/Otterflo-Fernway/a.md"), &roots),
             Some(("d1".into(), "/a.md".into()))
         );
-        assert_eq!(locate(Path::new("/Users/priya/Otterflo/Fernway"), &roots), None);
+        assert_eq!(locate(Path::new("/Users/alex/Otterflo/Fernway"), &roots), None);
         assert_eq!(locate(Path::new("/tmp/x.md"), &roots), None);
     }
 }

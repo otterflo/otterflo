@@ -13,7 +13,7 @@ const approval = {
   title: "Save faq.md",
   details: "Otterflo wants to save /Marketing/faq.md.",
   input: {},
-  requestedFor: { userId: "u_priya", name: "Priya Shah" },
+  requestedFor: { userId: "u_alex", name: "Alex Morgan" },
   createdAt: "2026-11-22T09:00:00.000Z",
   status: "pending",
   expiresAt: null,
@@ -36,7 +36,7 @@ describe("a run's events", () => {
 
     const done = play(
       [
-        ["approval.resolved", { seq: 7, approvalId: "ap-1", status: "allowed", decision: "allow_once", by: { name: "Priya Shah" } }],
+        ["approval.resolved", { seq: 7, approvalId: "ap-1", status: "allowed", decision: "allow_once", by: { name: "Alex Morgan" } }],
         ["message.completed", { seq: 8, text: "All done." }],
         ["run.finished", { seq: 9, status: "finished", summary: "Wrote the FAQ.", changedFiles: ["/Marketing/faq.md"], conflicts: [] }],
       ],
@@ -73,23 +73,23 @@ describe("a run's events", () => {
   it("says who stopped a run, then ends it as stopped", () => {
     const view = play([
       ["run.started", { seq: 1, run: { id: "run-1" } }],
-      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Brooks" } }],
       ["run.finished", { seq: 3, status: "stopped", summary: "Stopped by Dana.", changedFiles: [], conflicts: [] }],
     ]);
-    expect(view).toMatchObject({ status: "stopped", stoppedBy: "Dana Ortiz", ended: true });
+    expect(view).toMatchObject({ status: "stopped", stoppedBy: "Dana Brooks", ended: true });
   });
 
   it("keeps a stopped run stopped when the stop ends it with run.failed, with the error", () => {
     // Stopping a coding agent aborts its harness, which can end the run with run.failed.
     const view = play([
       ["run.started", { seq: 1, run: { id: "run-1" } }],
-      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Brooks" } }],
       ["run.failed", { seq: 3, error: "The agent stopped before it finished.", changedFiles: ["/Marketing/faq.md"] }],
     ]);
     expect(view).toMatchObject({
       status: "stopped",
       ended: true,
-      stoppedBy: "Dana Ortiz",
+      stoppedBy: "Dana Brooks",
       error: "The agent stopped before it finished.",
       changedFiles: ["/Marketing/faq.md"],
     });
@@ -98,7 +98,7 @@ describe("a run's events", () => {
   it("keeps a stopped run stopped when the agent finished as the stop came", () => {
     const view = play([
       ["run.started", { seq: 1, run: { id: "run-1" } }],
-      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Brooks" } }],
       ["run.finished", { seq: 3, status: "finished", summary: "Wrote the FAQ.", changedFiles: [], conflicts: [] }],
     ]);
     expect(view).toMatchObject({ status: "stopped", ended: true, summary: "Wrote the FAQ." });
@@ -115,7 +115,7 @@ describe("a run's events", () => {
   it("keeps a stopped run stopped and a canceled card closed", () => {
     const view = play([
       ["run.started", { seq: 1, run: { id: "run-1" } }],
-      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.stopped", { seq: 2, by: { userId: "u_dana", name: "Dana Brooks" } }],
       ["approval.requested", { seq: 3, approval: { ...approval, status: "canceled" } }],
     ]);
     expect(view.status).toBe("stopped");
@@ -126,7 +126,7 @@ describe("a run's events", () => {
     const view = play([
       ["run.started", { seq: 1, run: { id: "run-1" } }],
       ["approval.requested", { seq: 2, approval }],
-      ["run.stopped", { seq: 3, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.stopped", { seq: 3, by: { userId: "u_dana", name: "Dana Brooks" } }],
       ["run.started", { seq: 4, run: { id: "run-1" } }],
       ["message.delta", { seq: 5, text: "Still writing" }],
       ["step.started", { seq: 6, stepId: "s2", title: "Save faq.md" }],
@@ -160,9 +160,9 @@ describe("a run's events", () => {
     const view = play([
       ["run.started", { seq: 1, run: { id: "run-1" } }],
       ["approval.requested", { seq: 2, approval }],
-      ["run.stopped", { seq: 3, by: { userId: "u_dana", name: "Dana Ortiz" } }],
+      ["run.stopped", { seq: 3, by: { userId: "u_dana", name: "Dana Brooks" } }],
     ]);
-    expect(view).toMatchObject({ status: "stopped", ended: false, stoppedBy: "Dana Ortiz" });
+    expect(view).toMatchObject({ status: "stopped", ended: false, stoppedBy: "Dana Brooks" });
     expect(view.approvals[0]?.resolved).toEqual({ status: "canceled", decision: null });
   });
 

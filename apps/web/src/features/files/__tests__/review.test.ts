@@ -4,9 +4,9 @@ import { changedLines, diffSheet, diffTextHunks } from "../diff";
 import { FilesStore } from "../files-store";
 import { keepVersion, parseKept, pendingAgentChanges, showsAgentEdit } from "../review";
 
-const priya = { userId: "u_priya", name: "Priya Shah", agent: null };
-const claude = { userId: "u_priya", name: "Priya Shah", agent: { id: "claude-code", name: "Claude Code" } };
-const codex = { userId: "u_dana", name: "Dana Ortiz", agent: { id: "codex", name: "Codex" } };
+const alex = { userId: "u_alex", name: "Alex Morgan", agent: null };
+const claude = { userId: "u_alex", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } };
+const codex = { userId: "u_dana", name: "Dana Brooks", agent: { id: "codex", name: "Codex" } };
 
 function version(n: number, createdBy: Version["createdBy"], restoredFrom: number | null = null): Version {
   return {
@@ -22,7 +22,7 @@ function version(n: number, createdBy: Version["createdBy"], restoredFrom: numbe
 
 describe("an agent's changes waiting for review", () => {
   it("are the newest versions by one agent, back to the version before them", () => {
-    const changes = pendingAgentChanges([version(4, claude), version(3, claude), version(2, priya), version(1, priya)], null);
+    const changes = pendingAgentChanges([version(4, claude), version(3, claude), version(2, alex), version(1, alex)], null);
     expect(changes?.agent.name).toBe("Claude Code");
     expect(changes?.versions.map((v) => v.version)).toEqual([4, 3]);
     expect(changes?.baseVersion).toBe(2);
@@ -30,18 +30,18 @@ describe("an agent's changes waiting for review", () => {
   });
 
   it("stop at another agent or person", () => {
-    const changes = pendingAgentChanges([version(3, claude), version(2, codex), version(1, priya)], null);
+    const changes = pendingAgentChanges([version(3, claude), version(2, codex), version(1, alex)], null);
     expect(changes?.versions.map((v) => v.version)).toEqual([3]);
     expect(changes?.baseVersion).toBe(2);
   });
 
   it("are none when a person made the newest version, as after a Rewind", () => {
-    expect(pendingAgentChanges([version(3, priya, 1), version(2, claude), version(1, priya)], null)).toBeNull();
+    expect(pendingAgentChanges([version(3, alex, 1), version(2, claude), version(1, alex)], null)).toBeNull();
     expect(pendingAgentChanges([], null)).toBeNull();
   });
 
   it("are none once kept, and start after the kept version when the agent writes again", () => {
-    const versions = [version(3, claude), version(2, claude), version(1, priya)];
+    const versions = [version(3, claude), version(2, claude), version(1, alex)];
     expect(pendingAgentChanges(versions, 3)).toBeNull();
     const later = pendingAgentChanges([version(4, claude), ...versions], 3);
     expect(later?.versions.map((v) => v.version)).toEqual([4]);
@@ -53,19 +53,19 @@ describe("an agent's changes waiting for review", () => {
   });
 
   it("count Claude Code's changes from the desktop app as the agent's, whatever the device", () => {
-    const onMac = { ...claude, device: "Priya's Mac" };
-    const changes = pendingAgentChanges([version(4, onMac), version(3, claude), version(2, onMac), version(1, priya)], null);
+    const onMac = { ...claude, device: "Alex's Mac" };
+    const changes = pendingAgentChanges([version(4, onMac), version(3, claude), version(2, onMac), version(1, alex)], null);
     expect(changes?.agent.id).toBe("claude-code");
     expect(changes?.versions.map((v) => v.version)).toEqual([4, 3, 2]);
     expect(changes?.baseVersion).toBe(1);
-    expect(changes?.device).toBe("Priya's Mac");
-    expect(pendingAgentChanges([version(2, claude), version(1, priya)], null)?.device).toBeNull();
+    expect(changes?.device).toBe("Alex's Mac");
+    expect(pendingAgentChanges([version(2, claude), version(1, alex)], null)?.device).toBeNull();
     // A person's own change on the Mac is still theirs: nothing to review.
-    expect(pendingAgentChanges([version(2, { ...priya, device: "Priya's Mac" }), version(1, onMac)], null)).toBeNull();
+    expect(pendingAgentChanges([version(2, { ...alex, device: "Alex's Mac" }), version(1, onMac)], null)).toBeNull();
   });
 
   it("sort versions themselves", () => {
-    expect(pendingAgentChanges([version(1, priya), version(2, claude)], null)?.baseVersion).toBe(1);
+    expect(pendingAgentChanges([version(1, alex), version(2, claude)], null)?.baseVersion).toBe(1);
   });
 });
 
@@ -75,7 +75,7 @@ describe("the agent-edited dot", () => {
     expect(showsAgentEdit(file, null)).toBe(true);
     expect(showsAgentEdit(file, 3)).toBe(true);
     expect(showsAgentEdit(file, 4)).toBe(false);
-    expect(showsAgentEdit({ ...file, updatedBy: priya }, null)).toBe(false);
+    expect(showsAgentEdit({ ...file, updatedBy: alex }, null)).toBe(false);
     expect(showsAgentEdit({ kind: "folder", version: null, updatedBy: claude }, null)).toBe(false);
   });
 });
@@ -167,15 +167,15 @@ describe("what changed in a sheet", () => {
 describe("keep and rewind, end to end", () => {
   it("Rewind restores the base, which leaves nothing to review; Keep records the newest version", async () => {
     // A tiny stand-in for the storage service's versions and restore.
-    const versions: Version[] = [version(2, priya), version(1, priya)];
-    const restore = (to: number) => versions.unshift({ ...version(versions.length + 1, priya, to) });
+    const versions: Version[] = [version(2, alex), version(1, alex)];
+    const restore = (to: number) => versions.unshift({ ...version(versions.length + 1, alex, to) });
 
     versions.unshift(version(3, claude));
     const pending = pendingAgentChanges(versions, null);
     expect(pending?.baseVersion).toBe(2);
 
     restore(pending!.baseVersion!);
-    expect(versions[0]).toMatchObject({ version: 4, restoredFrom: 2, createdBy: priya });
+    expect(versions[0]).toMatchObject({ version: 4, restoredFrom: 2, createdBy: alex });
     expect(pendingAgentChanges(versions, null)).toBeNull();
 
     versions.unshift(version(5, claude));

@@ -65,7 +65,7 @@ async fn sign_up(test: &str) -> Option<(String, String, String)> {
     let response = http
         .post(format!("{api}/api/auth/sign-up/email"))
         .header(ORIGIN, &web)
-        .json(&json!({ "name": "Priya Shah", "email": email, "password": "correct-horse-battery-staple" }))
+        .json(&json!({ "name": "Alex Morgan", "email": email, "password": "correct-horse-battery-staple" }))
         .send()
         .await
         .expect("sign up");

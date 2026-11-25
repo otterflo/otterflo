@@ -36,7 +36,7 @@ export interface DesktopDrive {
   name: string;
   /** A drive on this Mac. */
   on: boolean;
-  /** `/Users/priya/Otterflo/Fernway Software`. */
+  /** `/Users/alex/Otterflo/Fernway Software`. */
   path: string | null;
   /** `~/Otterflo/Fernway Software`. */
   displayPath: string | null;
@@ -68,7 +68,7 @@ export interface ClaudeCodeStatus {
 export interface SyncConflict {
   /** Inside the drive: `/Sales/pricing-faq.md`. */
   path: string;
-  /** This Mac's version, saved beside it: `/Sales/pricing-faq (Priya's Mac).md`. */
+  /** This Mac's version, saved beside it: `/Sales/pricing-faq (Alex's Mac).md`. */
   copy: string;
   at: string | null;
 }

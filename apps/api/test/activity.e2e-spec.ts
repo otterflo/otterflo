@@ -19,7 +19,7 @@ describe('change events into activity (e2e)', () => {
     )).rows;
 
   it("stores the storage service's change events from the Redis Stream", async () => {
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Active');
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Design', color: 'magenta' }).expect(201);
 

@@ -6,7 +6,7 @@ import { reloadForAccountChange } from "../switching";
 const ws = (id: string, name = id): DesktopWorkspace => ({ id, name, slug: id, role: "owner", logo: null, color: null });
 const account = (userId: string, email: string, active: boolean, workspaces: DesktopWorkspace[]): DesktopAccount => ({
   userId,
-  name: "Priya Shah",
+  name: "Alex Morgan",
   email,
   image: null,
   active,
@@ -14,8 +14,8 @@ const account = (userId: string, email: string, active: boolean, workspaces: Des
   workspaces,
 });
 
-const fernway = account("u1", "priya@fernway.co", true, [ws("fernway", "Fernway Software"), ws("harbor"), ws("sandbox")]);
-const kestrel = account("u2", "priya@kestrel.studio", false, [ws("kestrel", "Kestrel Studio"), ws("sandbox-k")]);
+const fernway = account("u1", "alex@fernway.co", true, [ws("fernway", "Fernway Software"), ws("harbor"), ws("sandbox")]);
+const kestrel = account("u2", "alex@kestrel.studio", false, [ws("kestrel", "Kestrel Studio"), ws("sandbox-k")]);
 
 describe("the account menu with several accounts (D11)", () => {
   it("numbers ⌃1–⌃9 across accounts in menu order, and marks this window's workspace", () => {
@@ -28,7 +28,7 @@ describe("the account menu with several accounts (D11)", () => {
   });
 
   it("never marks another account's workspace as current, even with the same id", () => {
-    const shared = account("u2", "priya@kestrel.studio", false, [ws("fernway")]);
+    const shared = account("u2", "alex@kestrel.studio", false, [ws("fernway")]);
     const groups = menuGroups([fernway, shared], "fernway");
     expect(groups[1]!.rows[0]!.current).toBe(false);
   });
@@ -59,7 +59,7 @@ describe("switching accounts", () => {
 
 describe("signing out one account", () => {
   it("says who stays signed in", () => {
-    expect(staysSignedIn([fernway, kestrel], "u1")).toBe("priya@kestrel.studio stays signed in");
+    expect(staysSignedIn([fernway, kestrel], "u1")).toBe("alex@kestrel.studio stays signed in");
     const third = account("u3", "p@harbor.example", false, []);
     expect(staysSignedIn([fernway, kestrel, third], "u1")).toBe("2 other accounts stay signed in");
     expect(staysSignedIn([fernway], "u1")).toBeNull();
@@ -72,8 +72,8 @@ describe("signing out one account", () => {
   });
 
   it("initials come from the name, else the email", () => {
-    expect(accountInitials({ name: "Priya Shah", email: "p@x" })).toBe("PS");
-    expect(accountInitials({ name: "Priya", email: "p@x" })).toBe("PR");
+    expect(accountInitials({ name: "Alex Morgan", email: "p@x" })).toBe("AM");
+    expect(accountInitials({ name: "Alex", email: "p@x" })).toBe("AL");
     expect(accountInitials({ name: " ", email: "dana@fernway.example" })).toBe("D");
   });
 });

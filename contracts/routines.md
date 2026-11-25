@@ -162,7 +162,7 @@ Firing: `{ id, routineId, trigger: { id, kind }, scheduledFor, receivedAt, statu
 | `reason` | For `skipped`: `still_running`, `daily_limit`, `budget_spent`, `paused`, `missed` or `lost_access` |
 | `error` | For `failed_to_start`, why (the API's message, such as an agent turned off); for `budget_spent`, the budget's message |
 | `run` | `{ id, status }` of the run it started, as the run is now, or null |
-| `summary` | One plain line: "Schedule, Monday 23 November 09:00 (Europe/London)", "3 changes in /Marketing", "Webhook, 1.2 KB", "Run now by Priya Shah" |
+| `summary` | One plain line: "Schedule, Monday 23 November 09:00 (Europe/London)", "3 changes in /Marketing", "Webhook, 1.2 KB", "Run now by Alex Morgan" |
 | `changes`, `total` | For `event`: the changes (as the agent gets them) and how many there were |
 | `payload` | For `webhook`, to the owner only: `{ contentType, bytes, truncated, text }`. `text` is the first 64 KB as UTF-8 (anything else replaced). Null for everyone else |
 | `by` | For `manual`: who asked |
@@ -191,7 +191,7 @@ Firing: `{ id, routineId, trigger: { id, kind }, scheduledFor, receivedAt, statu
 
 - Errors are the API's usual (`contracts/product-api.md`): `400` `invalid`, `403` `forbidden` (and `run_budget_over_cap`), `404` `not_found`, `409` `conflict`, `429` `rate_limited`, `503` `unavailable`.
 - `agent.id` must be an agent this server can start and the workspace has on, not an assistant over MCP (`400`). The agent and model are checked again at each firing: a firing whose agent can't start now fails to start, with the reason.
-- InboxRoutineNotice: `{ id, kind: "routine_paused", reason, message, routine: { id, name, owner: { userId, name } }, createdAt, doneAt }`. `message` is one plain sentence: "Paused after 3 failed runs in a row. The last one said: …", "Paused: Priya Shah can no longer open /Marketing.", "Paused: Priya Shah left the workspace. Take it over to keep it running, or delete it.", "Dana Reyes took over this routine. It is paused until they resume it.". Each person marks their own done.
+- InboxRoutineNotice: `{ id, kind: "routine_paused", reason, message, routine: { id, name, owner: { userId, name } }, createdAt, doneAt }`. `message` is one plain sentence: "Paused after 3 failed runs in a row. The last one said: …", "Paused: Alex Morgan can no longer open /Marketing.", "Paused: Alex Morgan left the workspace. Take it over to keep it running, or delete it.", "Dana Reyes took over this routine. It is paused until they resume it.". Each person marks their own done.
 
 ## MCP tools
 

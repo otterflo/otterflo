@@ -77,7 +77,7 @@ describe('email domains and websites', () => {
   it('knows personal email domains', () => {
     for (const domain of ['gmail.com', 'outlook.com', 'icloud.com', 'proton.me', 'yahoo.com', 'yahoo.co.uk', 'hotmail.fr', 'GMAIL.COM']) expect(isPublicEmailDomain(domain), domain).toBe(true);
     for (const domain of ['fernway.example', 'gmail.fernway.example', 'mail.fernway.com']) expect(isPublicEmailDomain(domain), domain).toBe(false);
-    expect(emailDomain('Priya@Fernway.Example')).toBe('fernway.example');
+    expect(emailDomain('Alex@Fernway.Example')).toBe('fernway.example');
     expect(emailDomain('no-at-sign')).toBeNull();
     expect(emailDomain('a@localhost')).toBeNull();
   });

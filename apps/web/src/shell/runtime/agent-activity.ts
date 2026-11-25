@@ -15,7 +15,7 @@ export interface AgentRefLike {
 
 export interface AgentWorkReport {
   agent: AgentRefLike;
-  /** The person the agent works for: "Claude Code for Priya". */
+  /** The person the agent works for: "Claude Code for Alex". */
   userName: string;
   /** The person's id, when known: matches the write to their runs. */
   userId?: string;

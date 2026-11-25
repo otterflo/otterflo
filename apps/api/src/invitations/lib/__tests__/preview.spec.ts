@@ -23,8 +23,8 @@ describe('invite preview', () => {
   });
 
   it("names people by their name, else by their masked address, never the address itself", () => {
-    expect(previewName('Priya Shah', 'priya@example.com')).toBe('Priya Shah');
-    expect(previewName('  ', 'priya@example.com')).toBe('p•••@example.com');
-    expect(previewName(null, 'priya@example.com')).toBe('p•••@example.com');
+    expect(previewName('Alex Morgan', 'alex@example.com')).toBe('Alex Morgan');
+    expect(previewName('  ', 'alex@example.com')).toBe('a•••@example.com');
+    expect(previewName(null, 'alex@example.com')).toBe('a•••@example.com');
   });
 });

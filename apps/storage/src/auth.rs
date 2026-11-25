@@ -196,7 +196,7 @@ struct Claims {
     /// a UUID makes the token invalid.
     #[serde(default)]
     run: Option<Uuid>,
-    /// The device the token was minted for, such as "Priya's Mac". Only the product API sets it,
+    /// The device the token was minted for, such as "Alex's Mac". Only the product API sets it,
     /// for the desktop app; a value that isn't a string of 1 to [`DEVICE_MAX_CHARS`] characters
     /// without control characters makes the token invalid.
     #[serde(default)]
@@ -778,21 +778,21 @@ mod tests {
         });
 
         // An agent on a device: both are recorded.
-        spec.device = Some("Priya's Mac".into());
+        spec.device = Some("Alex's Mac".into());
         let access = verifier.verify(&signer.mint(&spec).unwrap()).await.unwrap();
-        assert_eq!(access.author.device.as_deref(), Some("Priya's Mac"));
+        assert_eq!(access.author.device.as_deref(), Some("Alex's Mac"));
         assert_eq!(access.author.agent.unwrap().id, "claude-code");
 
         // A person on a device, with no agent: the device is still recorded.
         let mut person = TokenSpec::new(spec.workspace_id);
-        person.device = Some("Priya’s MacBook Pro (2)".into());
+        person.device = Some("Alex’s MacBook Pro (2)".into());
         let access = verifier
             .verify(&signer.mint(&person).unwrap())
             .await
             .unwrap();
         assert_eq!(
             (access.author.agent, access.author.device.as_deref()),
-            (None, Some("Priya’s MacBook Pro (2)"))
+            (None, Some("Alex’s MacBook Pro (2)"))
         );
 
         // 64 characters is the most, counted as characters, not bytes.
@@ -815,10 +815,10 @@ mod tests {
         for dev in [
             serde_json::json!("x".repeat(65)),
             serde_json::json!(""),
-            serde_json::json!("Priya's\nMac"),
+            serde_json::json!("Alex's\nMac"),
             serde_json::json!("Mac\u{7}"),
             serde_json::json!(42),
-            serde_json::json!({ "name": "Priya's Mac" }),
+            serde_json::json!({ "name": "Alex's Mac" }),
         ] {
             let mut claims = spec.claims();
             claims["dev"] = dev.clone();

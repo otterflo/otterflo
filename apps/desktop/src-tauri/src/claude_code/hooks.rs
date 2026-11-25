@@ -213,7 +213,7 @@ fn change(path: &Path, edit: impl FnOnce(&mut Value) -> Result<bool, MergeError>
 mod tests {
     use super::*;
 
-    const CMD: &str = "'/Users/priya/Library/Application Support/com.otterflo.desktop/otterflo-hook' || true";
+    const CMD: &str = "'/Users/alex/Library/Application Support/com.otterflo.desktop/otterflo-hook' || true";
 
     #[test]
     fn adds_to_an_empty_file_and_reads_back() {

@@ -142,7 +142,7 @@ export function OnboardingSignUpPage() {
                     autoComplete="email"
                     autoFocus={!sent}
                     value={email}
-                    placeholder="priya@fernway.com"
+                    placeholder="alex@fernway.com"
                     aria-invalid={errors.email ? true : undefined}
                     onChange={(event) => {
                       setEmail(event.target.value);

@@ -15,7 +15,7 @@ A JWT signed with Ed25519: header `{ "alg": "EdDSA", "typ": "JWT", "kid": "<key 
 | `name` | string | The person's display name, recorded on versions and events |
 | `act` | object, optional | Set when an agent acts for `sub`: `{ "type": "agent", "id": "claude-code", "name": "Claude Code" }` |
 | `run` | string (uuid), optional | Set only in a token the API mints for an agent run, always with `act`: the run's id. The storage service records it on every change made with the token (`by.runId` in change events, `runId` in `Author`). See "Agent runs" |
-| `dev` | string, optional | Set only in a token the desktop app asked to label: the device the changes are made on, such as "Priya's Mac", 1 to 64 characters. The storage service records it on every change made with the token (`by.device` in change events, `device` in `Author`). See "Devices" |
+| `dev` | string, optional | Set only in a token the desktop app asked to label: the device the changes are made on, such as "Alex's Mac", 1 to 64 characters. The storage service records it on every change made with the token (`by.device` in change events, `device` in `Author`). See "Devices" |
 | `roots` | object | Share root id → allowed actions, for example `{ "6f1c…": ["list", "read", "write"] }`. The key `"*"` means every root in the workspace |
 | `fork` | string, optional | Reserved for agent sandboxes (forks). Not used yet |
 | `iat`, `exp` | number | Seconds since the epoch. Tokens live 10 minutes |
@@ -51,7 +51,7 @@ The `/internal/v1/*` routes take `Authorization: Bearer <service token>`: a shar
 
 ## Agents
 
-An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya", the run too when the token has `run`, and the device when it has `dev` ("Claude Code on Priya's Mac").
+An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Alex", the run too when the token has `run`, and the device when it has `dev` ("Claude Code on Alex's Mac").
 
 A task run's agent gets the root of its task's team folder only, as the task is now, from the runner (`POST /internal/runs/:runId/storage-token`) and from the MCP server alike. When the person can no longer reach that root, it gets no token.
 
@@ -68,7 +68,7 @@ Every storage token the API mints for an agent run carries the run's id in `run`
 
 ## Devices
 
-The desktop app labels the storage tokens it asks for with the device they are used on, so a change says where it was made: "Claude Code on Priya's Mac", "Priya Shah on Priya's Mac" (`contracts/desktop.md`, "Agent and device labels").
+The desktop app labels the storage tokens it asks for with the device they are used on, so a change says where it was made: "Claude Code on Alex's Mac", "Alex Morgan on Alex's Mac" (`contracts/desktop.md`, "Agent and device labels").
 
 - **Only the API sets it, only for a session made by desktop sign-in** that asks with `{ device }` on `POST /v1/workspaces/:id/storage-token`. Every other token has none: a browser's, an API key's, a run's.
 - **With or without `act`.** `dev` alone is the person on that device; with `act` (Claude Code), the agent on that device.

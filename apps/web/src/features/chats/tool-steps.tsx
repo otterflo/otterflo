@@ -54,7 +54,7 @@ function StepIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
   }
 }
 
-/** The person's reason in a denied step's summary ("Denied: Priya Shah denied this: not now"), if any. */
+/** The person's reason in a denied step's summary ("Denied: Alex Morgan denied this: not now"), if any. */
 export function deniedReason(summary: string | null): string | null {
   if (!summary) return null;
   const reason = summary
@@ -64,7 +64,7 @@ export function deniedReason(summary: string | null): string | null {
   return reason || null;
 }
 
-/** Who a step waits for, when an approval holds it: "Waiting for you", "Waiting for Priya". */
+/** Who a step waits for, when an approval holds it: "Waiting for you", "Waiting for Alex". */
 function waitingLine(run: RunState, step: StepView, viewerId: string): string | null {
   const approvalId = run.stepApproval[step.stepId];
   const approval = approvalId ? run.approvals[approvalId] : undefined;
@@ -81,7 +81,7 @@ export function ToolSteps({
   steps: readonly StepView[];
   run: RunState;
   viewerId: string;
-  /** In a shared chat, on the first step of a run: "with Priya's access". */
+  /** In a shared chat, on the first step of a run: "with Alex's access". */
   accessNote?: string | null;
 }) {
   const rows = stepRows(steps, (step) => waitingLine(run, step, viewerId) !== null);
@@ -119,7 +119,7 @@ export function ToolSteps({
         } else if (step.status === "error") {
           tone = "text-destructive";
         } else if (step.status === "denied") {
-          // "Denied: Priya Shah denied this: not this file" reads better as "Denied by you: not this file".
+          // "Denied: Alex Morgan denied this: not this file" reads better as "Denied by you: not this file".
           const reason = approval?.message?.trim() || deniedReason(step.summary);
           const who = by?.userId ? (by.userId === viewerId ? "you" : firstName(by.name)) : null;
           meta = who ? `Denied by ${who}${reason ? `: ${reason}` : ""}` : reason ? `Denied: ${reason}` : "Denied";

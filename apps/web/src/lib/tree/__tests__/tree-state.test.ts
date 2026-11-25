@@ -145,7 +145,7 @@ describe("applying feed events", () => {
   });
 
   it("records a new version, who made it, and clears the stale size and hash", () => {
-    const by = { userId: "u_priya", name: "Priya Shah", agent: { id: "claude-code", name: "Claude Code" } };
+    const by = { userId: "u_alex", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } };
     const state = applyEvent(
       loaded(),
       event({ seq: 11, nodeId: "plan", kind: "update", parentId: "m-launch", name: "plan.md", version: 4, by }),

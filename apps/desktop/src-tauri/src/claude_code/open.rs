@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn terminal_gets_the_folder_as_one_argument() {
-        let folder = Path::new("/Users/priya/Otterflo/x'; rm -rf ~ #\" & quit");
+        let folder = Path::new("/Users/alex/Otterflo/x'; rm -rf ~ #\" & quit");
         let (program, args) = command(OpenApp::Terminal, folder);
         assert_eq!(program, "/usr/bin/osascript");
         assert_eq!(args.last().map(String::as_str), Some(folder.to_str().unwrap()));
@@ -99,9 +99,9 @@ mod tests {
 
     #[test]
     fn editors_only_open_the_folder() {
-        let (program, args) = command(OpenApp::Cursor, Path::new("/Users/priya/Otterflo/Fernway"));
+        let (program, args) = command(OpenApp::Cursor, Path::new("/Users/alex/Otterflo/Fernway"));
         assert_eq!(program, "/usr/bin/open");
-        assert_eq!(args, ["-a", "Cursor", "--", "/Users/priya/Otterflo/Fernway"]);
+        assert_eq!(args, ["-a", "Cursor", "--", "/Users/alex/Otterflo/Fernway"]);
         assert_eq!(command(OpenApp::Vscode, Path::new("/x")).1[1], "Visual Studio Code");
     }
 

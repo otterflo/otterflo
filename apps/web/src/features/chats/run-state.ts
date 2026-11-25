@@ -489,7 +489,7 @@ export function canStopRun(
 
 /**
  * Why a member's Stop is off: who can stop the run instead (the person it works for, the chat's
- * creator, owners and admins). "Only Priya, Sam or an admin can stop it".
+ * creator, owners and admins). "Only Alex, Sam or an admin can stop it".
  */
 export function whoCanStop(personName: string | null | undefined, creatorName: string | null | undefined): string {
   const person = personName?.trim() ? firstName(personName) : "the person it works for";
@@ -504,7 +504,7 @@ export function whoCanStop(personName: string | null | undefined, creatorName: s
  * their own.
  */
 export interface StopBlock {
-  /** Whose run it is: "Priya". */
+  /** Whose run it is: "Alex". */
   owner: string;
   people: Array<{ name: string; does: string }>;
 }

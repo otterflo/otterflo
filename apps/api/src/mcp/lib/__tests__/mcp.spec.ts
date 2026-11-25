@@ -107,7 +107,7 @@ class FakeStorage {
   nodes: StorageNode[] = [];
   history = new Map<string, StorageVersion[]>();
   contents = new Map<string, Buffer>();
-  private by: Author = { userId: 'u1', name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' } };
+  private by: Author = { userId: 'u1', name: 'Alex Morgan', agent: { id: 'claude-code', name: 'Claude Code' } };
 
   constructor() {
     this.add({ id: 'root', parentId: null, rootId: 'root', kind: 'folder', name: 'General', path: '/General' });
@@ -212,7 +212,7 @@ describe('WorkspaceFiles', () => {
 
     expect(await workspace.writeFile({ path: '/General/a/b/plan.md', content: 'v2', baseVersion: 1 })).toMatchObject({ version: 2 });
     await expect(workspace.writeFile({ path: '/General/a/b/plan.md', content: 'x', baseVersion: 1 })).rejects.toThrow(
-      /It is now at version 2 \(saved by Claude Code for Priya Shah/,
+      /It is now at version 2 \(saved by Claude Code for Alex Morgan/,
     );
     await expect(workspace.writeFile({ path: '/Other/x.md', content: 'x' })).rejects.toThrow(/no team folder "Other"/);
     await expect(workspace.writeFile({ path: '/General/a', content: 'x' })).rejects.toThrow(/is a folder/);
@@ -230,7 +230,7 @@ describe('WorkspaceFiles', () => {
 
     const read = await workspace.readFile({ path: '/General/notes/plan.md' });
     expect(read.text).toBe('# Plan');
-    expect(read.meta).toMatchObject({ version: 1, updatedBy: 'Claude Code for Priya Shah' });
+    expect(read.meta).toMatchObject({ version: 1, updatedBy: 'Claude Code for Alex Morgan' });
     await expect(workspace.readFile({ path: '/General/notes' })).rejects.toThrow(/is a folder/);
 
     const found = await workspace.searchFiles({ query: 'PLAN' });
@@ -267,8 +267,8 @@ describe('WorkspaceFiles', () => {
   });
 
   it('describes authors', () => {
-    expect(describeAuthor({ userId: 'u', name: 'Priya Shah', agent: null })).toBe('Priya Shah');
-    expect(describeAuthor({ userId: 'u', name: 'Priya Shah', agent: { id: 'codex', name: 'Codex' } })).toBe('Codex for Priya Shah');
+    expect(describeAuthor({ userId: 'u', name: 'Alex Morgan', agent: null })).toBe('Alex Morgan');
+    expect(describeAuthor({ userId: 'u', name: 'Alex Morgan', agent: { id: 'codex', name: 'Codex' } })).toBe('Codex for Alex Morgan');
   });
 });
 

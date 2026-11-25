@@ -34,7 +34,7 @@ export function deviceKey(userAgent: string | null | undefined, desktopDevice?: 
 }
 
 /**
- * A device's name: "the Otterflo app on Priya's Mac" for a session made by desktop sign-in
+ * A device's name: "the Otterflo app on Alex's Mac" for a session made by desktop sign-in
  * (contracts/desktop.md), else from its user agent: "Chrome on macOS", or "the Otterflo app" for
  * another user agent that names Otterflo. "Unknown device" when it says nothing useful.
  */

@@ -28,7 +28,7 @@ export class DesktopGrant {
   @JoinColumn({ name: 'user_id' })
   user?: Relation<User>;
 
-  /** The device name the person said yes to, such as "Priya's Mac". */
+  /** The device name the person said yes to, such as "Alex's Mac". */
   @Column({ type: 'text' })
   device: string;
 

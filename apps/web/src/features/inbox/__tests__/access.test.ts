@@ -11,7 +11,7 @@ import { inboxAccessQuery, inboxKeys } from "../use-inbox";
 
 const entry = (change: Partial<InboxAccessEntry> = {}, request: Partial<InboxAccessEntry["request"]> = {}): InboxAccessEntry => ({
   kind: "access_request",
-  chat: { id: "chat-1", title: "Accounts likely to churn", creator: { userId: "u-priya", name: "Priya Shah" } },
+  chat: { id: "chat-1", title: "Accounts likely to churn", creator: { userId: "u-alex", name: "Alex Morgan" } },
   handledAt: null,
   ...change,
   request: {
@@ -37,7 +37,7 @@ describe("access requests in the Inbox (W46)", () => {
   it("reads the list, leaving out what it can't read", () => {
     const raw = [
       { kind: "access_request", request: entry().request, chat: entry().chat, handledAt: null },
-      { kind: "access_denied", request: { ...entry().request, status: "denied", answerNote: "Payroll is in it." }, chat: { id: "chat-2", title: null, creator: { userId: "u-dana", name: "Dana Ortiz" } }, handledAt: null },
+      { kind: "access_denied", request: { ...entry().request, status: "denied", answerNote: "Payroll is in it." }, chat: { id: "chat-2", title: null, creator: { userId: "u-dana", name: "Dana Brooks" } }, handledAt: null },
       { kind: "budget_notice", request: entry().request, chat: entry().chat },
       { kind: "access_request", chat: entry().chat },
     ];
@@ -66,17 +66,17 @@ describe("access requests in the Inbox (W46)", () => {
     expect(accessTitle(entry(), false)).toBe("Aiko Tanaka asks to reply in Accounts likely to churn");
     expect(accessTitle(entry({}, { access: "view" }), true)).toBe("Aiko Tanaka asked to view in Accounts likely to churn");
     // An owner or admin answering for a creator who left doesn't see the title.
-    expect(accessTitle(entry({ chat: { id: "chat-1", title: null, creator: { userId: "u-priya", name: "Priya Shah" } } }), false)).toBe(
+    expect(accessTitle(entry({ chat: { id: "chat-1", title: null, creator: { userId: "u-alex", name: "Alex Morgan" } } }), false)).toBe(
       "Aiko Tanaka asks to reply in a chat",
     );
-    expect(accessTitle(entry({ kind: "access_denied", chat: { id: "chat-1", title: null, creator: { userId: "u-priya", name: "Priya Shah" } } }, { answeredBy: { userId: "u-priya", name: "Priya Shah" }, status: "denied" }), false)).toBe(
-      "Priya Shah said no to your request to reply",
+    expect(accessTitle(entry({ kind: "access_denied", chat: { id: "chat-1", title: null, creator: { userId: "u-alex", name: "Alex Morgan" } } }, { answeredBy: { userId: "u-alex", name: "Alex Morgan" }, status: "denied" }), false)).toBe(
+      "Alex Morgan said no to your request to reply",
     );
   });
 
   it("says how a handled request ended", () => {
-    const me = "u-priya";
-    const answered = { answeredBy: { userId: me, name: "Priya Shah" }, answeredAt: "2026-11-23T10:20:00.000Z" };
+    const me = "u-alex";
+    const answered = { answeredBy: { userId: me, name: "Alex Morgan" }, answeredAt: "2026-11-23T10:20:00.000Z" };
     expect(accessOutcome(entry({}, { ...answered, status: "approved", grantedAccess: "view" }), me)).toEqual({ tone: "approved", text: "You let Aiko view" });
     expect(accessOutcome(entry({}, { ...answered, status: "approved", grantedAccess: "reply" }), me).text).toBe("You let Aiko reply");
     expect(accessOutcome(entry({}, { ...answered, status: "denied" }), me)).toEqual({ tone: "denied", text: "You said no" });

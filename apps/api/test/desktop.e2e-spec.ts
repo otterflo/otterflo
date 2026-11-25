@@ -8,7 +8,7 @@ import { startTestApp, type TestApp } from './setup/test-app.js';
 
 type Json = Record<string, any>;
 
-const DEVICE = "Priya's Mac";
+const DEVICE = "Alex's Mac";
 const APP_UA = 'Otterflo/0.4.0 (macOS)';
 
 const newVerifier = () => randomBytes(48).toString('base64url');
@@ -42,7 +42,7 @@ describe('Desktop sign-in (e2e)', () => {
     request(t.url).post('/v1/desktop/token').set('User-Agent', APP_UA).set('X-Forwarded-For', address).send(body);
 
   /** A person signed in in a browser, and the app signed in as them on DEVICE. */
-  async function signedInApp(name = 'Priya Shah') {
+  async function signedInApp(name = 'Alex Morgan') {
     const person = await t.signUp(name);
     const verifier = newVerifier();
     const granted = await grant(person.agent, { challenge: challengeOf(verifier), device: DEVICE }).expect(201);
@@ -52,7 +52,7 @@ describe('Desktop sign-in (e2e)', () => {
   const bearer = (token: string) => `Bearer ${token}`;
 
   it('trades a grant and its verifier for a session of its own on the device, once', async () => {
-    const { agent: browser, userId, email } = await t.signUp('Priya Shah');
+    const { agent: browser, userId, email } = await t.signUp('Alex Morgan');
     const verifier = newVerifier();
     const challenge = challengeOf(verifier);
 
@@ -72,7 +72,7 @@ describe('Desktop sign-in (e2e)', () => {
     expect(answer.body).toEqual({
       token: expect.stringMatching(/^ofd_[A-Za-z0-9]+\.[A-Za-z0-9_-]+$/),
       expiresAt: expect.any(String),
-      user: { id: userId, name: 'Priya Shah', email },
+      user: { id: userId, name: 'Alex Morgan', email },
     });
     expect(new Date(answer.body.expiresAt).getTime()).toBeGreaterThan(Date.now() + 6 * 24 * 3600_000);
     // A new Better Auth session, for this device, with the app's user agent.
@@ -161,8 +161,8 @@ describe('Desktop sign-in (e2e)', () => {
       { challenge, device: '' },
       { challenge, device: '   ' },
       { challenge, device: 'M'.repeat(65) },
-      { challenge, device: 'Priya\nMac' },
-      { challenge, device: `Priya${String.fromCodePoint(0x202e)}caM` },
+      { challenge, device: 'Alex\nMac' },
+      { challenge, device: `Alex${String.fromCodePoint(0x202e)}caM` },
       { challenge, device: 42 },
       { challenge },
       { challenge, device: DEVICE, redirect: 'https://fernway.example' },
@@ -175,7 +175,7 @@ describe('Desktop sign-in (e2e)', () => {
   });
 
   it("uses the app's session as a bearer token, and only that session", async () => {
-    const { agent: browser, userId, token } = await signedInApp('Priya Shah');
+    const { agent: browser, userId, token } = await signedInApp('Alex Morgan');
 
     // The product API.
     const me = await request(t.url).get('/v1/me').set('Authorization', bearer(token)).expect(200);
@@ -221,7 +221,7 @@ describe('Desktop sign-in (e2e)', () => {
   });
 
   it('labels storage tokens with the agent and device for desktop sessions only', async () => {
-    const { agent: browser, token } = await signedInApp('Priya Shah');
+    const { agent: browser, token } = await signedInApp('Alex Morgan');
     const ws = await t.createWorkspace(browser, 'Fernway');
     const mint = (auth: { bearer?: string; browser?: boolean }, body?: Json) => {
       const req = auth.browser ? browser.post(`/v1/workspaces/${ws.id}/storage-token`) : request(t.url).post(`/v1/workspaces/${ws.id}/storage-token`);
@@ -254,7 +254,7 @@ describe('Desktop sign-in (e2e)', () => {
       { agent: '' },
       { device: '' },
       { device: 'M'.repeat(65) },
-      { device: 'Priya\u0000Mac' },
+      { device: 'Alex\u0000Mac' },
       { agent: 'claude-code', device: DEVICE, runId: '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b' },
     ]) {
       expect((await mint({ bearer: token }, body).expect(400)).body.error.code).toBe('invalid');
@@ -270,7 +270,7 @@ describe('Desktop sign-in (e2e)', () => {
   });
 
   it('records the device and the agent on the version and in the change feed', async () => {
-    const { agent: browser, userId, token } = await signedInApp('Priya Shah');
+    const { agent: browser, userId, token } = await signedInApp('Alex Morgan');
     const ws = await t.createWorkspace(browser, 'Fernway');
     const teams = await browser.get(`/v1/workspaces/${ws.id}/teams`).expect(200);
     const general = (teams.body as Json[]).find((team) => team.name === 'General')!.rootId as string;
@@ -304,11 +304,11 @@ describe('Desktop sign-in (e2e)', () => {
       .send('# Notes\n\nChecked.')
       .expect(200);
 
-    const claudeOnMac = { userId, name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null, device: DEVICE };
-    const priyaOnMac = { userId, name: 'Priya Shah', agent: null, runId: null, device: DEVICE };
+    const claudeOnMac = { userId, name: 'Alex Morgan', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null, device: DEVICE };
+    const alexOnMac = { userId, name: 'Alex Morgan', agent: null, runId: null, device: DEVICE };
     const versions = await storage.get(`/v1/nodes/${nodeId}/versions`).set('Authorization', bearer(claude.token)).expect(200);
     expect(versions.body.versions.map((version: Json) => [version.version, version.createdBy])).toEqual([
-      [3, priyaOnMac],
+      [3, alexOnMac],
       [2, claudeOnMac],
       [1, claudeOnMac],
     ]);
@@ -321,7 +321,7 @@ describe('Desktop sign-in (e2e)', () => {
     expect(events.map((event) => [event.kind, event.version, event.by])).toEqual([
       ['create', 1, claudeOnMac],
       ['update', 2, claudeOnMac],
-      ['update', 3, priyaOnMac],
+      ['update', 3, alexOnMac],
     ]);
   });
 

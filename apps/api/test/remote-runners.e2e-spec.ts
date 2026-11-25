@@ -27,7 +27,7 @@ const COMPOSE = ['compose', '-p', 'otterflo', '-f', new URL('../../../.docker/do
 
 describe('remote runners (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let marcus: Person;
   let olga: Person;
   let ws: string;
@@ -59,21 +59,21 @@ describe('remote runners (e2e)', () => {
   const runItems = async (token: string, query = 'wait=0') =>
     ((await poll(token, query)).body.items as Json[]).filter((item) => item.type === 'run').map((item) => item.runId as string);
   const claim = (token: string, runId: string) => call(token, 'POST', `/v1/runner/runs/${runId}/claim`);
-  const newRunner = async (name: string, person: Person = priya, workspace = ws) => {
+  const newRunner = async (name: string, person: Person = alex, workspace = ws) => {
     const created = (await person.agent.post(`/v1/workspaces/${workspace}/runners`).send({ name }).expect(201)).body as Json;
     expect((await heartbeat(created.token)).status).toBe(200);
     return created as Json & { id: string; token: string };
   };
-  const newTask = async (title: string) => (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title }).expect(201)).body.id as string;
+  const newTask = async (title: string) => (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title }).expect(201)).body.id as string;
   const startOn = (runnerId: string, taskId: string, body: Json = {}) =>
-    priya.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', model: LOCAL_MODEL, where: `runner:${runnerId}`, ...body });
+    alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', model: LOCAL_MODEL, where: `runner:${runnerId}`, ...body });
   const queuedRun = async (runnerId: string) => (await startOn(runnerId, await newTask(`Task ${randomUUID().slice(0, 6)}`)).expect(201)).body.id as string;
   const claimed = async (runner: { id: string; token: string }) => {
     const runId = await queuedRun(runner.id);
     const lease = (await claim(runner.token, runId)).body.lease as string;
     return { runId, lease };
   };
-  const run = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const run = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const ended = (runId: string) => eventually(async () => ((await run(runId)).finishedAt ? run(runId) : undefined));
   const sweepRunners = async () => {
     const { RunnerSweepsService } = await import('../src/runners/services/runner-sweeps.service.js');
@@ -82,13 +82,13 @@ describe('remote runners (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    priya = await t.signUp('Priya Shah');
-    ws = (await t.createWorkspace(priya.agent, 'Northwind')).id;
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Northwind')).id;
     marcus = await t.signUp('Marcus Lee');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, marcus.userId]);
     olga = await t.signUp('Olga Berg');
     otherWs = (await t.createWorkspace(olga.agent, 'Fjordline')).id;
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
   });
 
   afterAll(async () => {
@@ -98,7 +98,7 @@ describe('remote runners (e2e)', () => {
   it('lets owners and admins add, list, rename and revoke runners, and keeps each token as its hash only', async () => {
     await marcus.agent.get(`/v1/workspaces/${ws}/runners`).expect(403);
     await marcus.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Mine' }).expect(403);
-    const created = (await priya.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Build box' }).expect(201)).body as Json;
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Build box' }).expect(201)).body as Json;
     expect(created.token).toMatch(/^ofrn_[A-Za-z0-9_-]{43}$/);
     expect(created).toMatchObject({ name: 'Build box', workspaceId: ws, tokenStart: created.token.slice(0, 12), status: 'offline', lastSeenAt: null, activeRuns: 0 });
     // Stored as its SHA-256: nothing in the row holds the token.
@@ -106,17 +106,17 @@ describe('remote runners (e2e)', () => {
     expect(row.token_hash).toBe(sha256(created.token));
     expect(JSON.stringify(row)).not.toContain(created.token.slice(5));
     // Shown once: never listed again.
-    const listed = (await priya.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body as Json[];
+    const listed = (await alex.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body as Json[];
     expect(listed.map((runner) => runner.name)).toEqual(['Build box']);
     expect(JSON.stringify(listed)).not.toContain(created.token);
-    await priya.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'BUILD BOX' }).expect(409);
-    expect((await priya.agent.patch(`/v1/runners/${created.id}`).send({ name: 'Build server' }).expect(200)).body.name).toBe('Build server');
+    await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'BUILD BOX' }).expect(409);
+    expect((await alex.agent.patch(`/v1/runners/${created.id}`).send({ name: 'Build server' }).expect(200)).body.name).toBe('Build server');
     await olga.agent.patch(`/v1/runners/${created.id}`).send({ name: 'Taken' }).expect(404);
 
     // Its heartbeat says who it is and what it can do; the list shows it online.
     const beat = await heartbeat(created.token, { agents: ['otterflo', 'opencode', 'bad id!'], models: ['anthropic'] });
     expect(beat).toEqual({ status: 200, body: { runner: { id: created.id, name: 'Build server', workspaceId: ws }, heartbeatSeconds: 15 } });
-    const online = (await priya.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body[0] as Json;
+    const online = (await alex.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body[0] as Json;
     expect(online).toMatchObject({ status: 'online', version: '0.1.0', serves: { agents: ['otterflo', 'opencode'], models: ['anthropic'], sandbox: true, sources: [] } });
 
     // A runner token is no API key, and a made-up one opens nothing.
@@ -124,11 +124,11 @@ describe('remote runners (e2e)', () => {
     expect((await heartbeat(`ofrn_${'A'.repeat(43)}`)).status).toBe(401);
     expect((await call(created.token, 'GET', '/v1/runner/work?wait=0')).status).toBe(200);
 
-    await priya.agent.delete(`/v1/runners/${created.id}`).expect(204);
+    await alex.agent.delete(`/v1/runners/${created.id}`).expect(204);
     expect((await heartbeat(created.token)).status).toBe(401);
-    expect((await priya.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body).toEqual([]);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body).toEqual([]);
     // The name is free again once the runner is revoked.
-    await priya.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Build server' }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Build server' }).expect(201);
   });
 
   it("sends a run named for a runner to that runner only, never to the server runners' queue, and lets it claim the run once", async () => {
@@ -160,7 +160,7 @@ describe('remote runners (e2e)', () => {
 
   it("opens a run's calls with its own lease only, and sends it no model key", async () => {
     const runner = await newRunner('Runner C');
-    await priya.agent
+    await alex.agent
       .post(`/v1/workspaces/${ws}/model-providers`)
       .send({ provider: 'openai-compatible', label: 'Local', baseUrl: 'http://127.0.0.1:9/v1', models: ['local-model'], apiKey: 'sk-local-only-secret' })
       .expect(201);
@@ -228,10 +228,10 @@ describe('remote runners (e2e)', () => {
 
     // A stop reaches the runner through its work poll.
     const cursor = { at: await cursorOf(runner.token) };
-    await priya.agent.post(`/v1/runs/${one.runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${one.runId}/stop`).expect(202);
     const stop = await next(runner.token, cursor, (item) => item.type === 'control' && item.control.runId === one.runId);
     expect(stop.control).toEqual({ runId: one.runId, type: 'stop' });
-    const finished = { status: 'stopped', summary: 'Stopped by Priya Shah.', usage: { inputTokens: 10, outputTokens: 5, costCents: 0.5 }, changedFiles: ['/General/secret.md'] };
+    const finished = { status: 'stopped', summary: 'Stopped by Alex Morgan.', usage: { inputTokens: 10, outputTokens: 5, costCents: 0.5 }, changedFiles: ['/General/secret.md'] };
     expect((await events([{ seq: 6, type: 'run.finished', data: finished }])).status).toBe(202);
     const done = await ended(one.runId);
     expect(done).toMatchObject({ status: 'stopped', usage: { inputTokens: 10, outputTokens: 5, costCents: 0.5 }, changedFiles: [] });
@@ -262,23 +262,23 @@ describe('remote runners (e2e)', () => {
     expect(await message({ model: { provider: 'anthropic', id: 'claude-sonnet-5-5' } })).toBe(
       "claude-sonnet-5-5 is one of this deployment's included models, which run only on its own runners. Pick a model the runner Runner D has a key for (OpenAI-compatible).",
     );
-    await priya.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'anthropic', apiKey: 'sk-ant-local-only' }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/model-providers`).send({ provider: 'anthropic', apiKey: 'sk-ant-local-only' }).expect(201);
     expect(await message({ model: { provider: 'anthropic', id: 'claude-sonnet-5-5' } })).toBe(
       "The runner Runner D has no Anthropic key. Add it to the runner's settings, or pick a model it has a key for (OpenAI-compatible).",
     );
     expect(await message({ agent: 'opencode' })).toBe("OpenCode can't run on the runner Runner D: its image isn't on that machine.");
-    const silent = (await priya.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Never started' }).expect(201)).body;
+    const silent = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Never started' }).expect(201)).body;
     expect((await startOn(silent.id, await newTask('Too early')).expect(400)).body.error.message).toBe(
       "The runner Never started hasn't connected yet, so Otterflo doesn't know what it can run. Start it with its token first.",
     );
-    await priya.agent.post(`/v1/tasks/${await newTask('Bad where')}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', where: 'runner:nope' }).expect(400);
+    await alex.agent.post(`/v1/tasks/${await newTask('Bad where')}/runs?workspaceId=${ws}`).send({ agent: 'otterflo', where: 'runner:nope' }).expect(400);
 
     // A chat message's run can go to the runner too.
-    const chat = (await priya.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Remote chat' }).expect(201)).body.id;
-    const sent = (await priya.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Hello', agent: { id: 'otterflo', model: LOCAL_MODEL, where: `runner:${runner.id}` } }).expect(201)).body;
+    const chat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Remote chat' }).expect(201)).body.id;
+    const sent = (await alex.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Hello', agent: { id: 'otterflo', model: LOCAL_MODEL, where: `runner:${runner.id}` } }).expect(201)).body;
     expect((await run(sent.runId)).sandbox).toEqual({ kind: 'runner', runnerId: runner.id });
     expect(await runItems(runner.token)).toContain(sent.runId);
-    await priya.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Again', agent: { id: 'otterflo', where: 'docker' } }).expect(400);
+    await alex.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Again', agent: { id: 'otterflo', where: 'docker' } }).expect(400);
   });
 
   it('lets only owners and admins send runs to a runner: task runs, chat messages and routines, at save and at firing', async () => {
@@ -286,8 +286,8 @@ describe('remote runners (e2e)', () => {
     const runner = await newRunner('Runner Admins');
     const amara = await t.signUp('Amara Diallo');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, [ws, amara.userId]);
-    const general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.name === 'General')!;
-    const generalTask = async (title: string) => (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body.id as string;
+    const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.name === 'General')!;
+    const generalTask = async (title: string) => (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body.id as string;
     const toRunner = { agent: 'otterflo', model: LOCAL_MODEL, where: `runner:${runner.id}` };
 
     // A member's task run: 403, the same for a runner that doesn't exist, so it tells nothing about runners.
@@ -368,7 +368,7 @@ describe('remote runners (e2e)', () => {
     const polling = poll(runner.token, 'wait=20&runs=0');
     await new Promise((resolve) => setTimeout(resolve, 300));
     const startedAt = Date.now();
-    await priya.agent.delete(`/v1/runners/${runner.id}`).expect(204);
+    await alex.agent.delete(`/v1/runners/${runner.id}`).expect(204);
     expect((await polling).status).toBe(401);
     expect(Date.now() - startedAt).toBeLessThan(10_000);
     for (const runId of [waiting, working.runId]) {
@@ -380,11 +380,11 @@ describe('remote runners (e2e)', () => {
 
   it('serves a source from a runner: the API keeps no connection, sends the asker’s levels, and fails clearly while the runner is offline', async () => {
     const runner = await newRunner('Runner S');
-    const both = await priya.agent
+    const both = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
       .send({ name: 'Both', kind: 'postgres', teamId: marketing.id, runnerId: runner.id, connection: { host: 'db', database: 'x', user: 'y' } });
     expect(both.status).toBe(400);
-    const created = (await priya.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: 'Warehouse replica', kind: 'postgres', teamId: marketing.id, runnerId: runner.id }).expect(201))
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: 'Warehouse replica', kind: 'postgres', teamId: marketing.id, runnerId: runner.id }).expect(201))
       .body as Json;
     expect(created).toMatchObject({ connection: null, runner: { id: runner.id, name: 'Runner S', status: 'online' }, status: 'untested' });
     const row = (await t.db.query(`SELECT connection, password_sealed, runner_id FROM sources WHERE id = $1`, [created.id])).rows[0];
@@ -433,7 +433,7 @@ describe('remote runners (e2e)', () => {
       ],
     };
     // Sent now (supertest sends on then), answered by the runner below.
-    const tested = priya.agent.post(`/v1/sources/${created.id}/test`).then((res) => res);
+    const tested = alex.agent.post(`/v1/sources/${created.id}/test`).then((res) => res);
     await answer((request) => {
       expect(request.op).toBe('test');
       return { ok: true, result: check };
@@ -446,13 +446,13 @@ describe('remote runners (e2e)', () => {
     expect(testedRes.status).toBe(200);
     expect(testedRes.body.check).toMatchObject({ status: 'ready', tables: 1 });
 
-    // Priya is in Marketing, the Support audience: email masked, phone left without a rule (hidden).
-    const [support] = (await priya.agent.put(`/v1/sources/${created.id}/audiences`).send({ audiences: [{ name: 'Support', teamIds: [marketing.id] }] }).expect(200)).body as Json[];
-    await priya.agent
+    // Alex is in Marketing, the Support audience: email masked, phone left without a rule (hidden).
+    const [support] = (await alex.agent.put(`/v1/sources/${created.id}/audiences`).send({ audiences: [{ name: 'Support', teamIds: [marketing.id] }] }).expect(200)).body as Json[];
+    await alex.agent
       .patch(`/v1/sources/${created.id}/rules`)
       .send({ columns: [{ schema: 'public', table: 'contacts', column: 'id', default: 'visible', audiences: { [support.id]: 'visible' } }, { schema: 'public', table: 'contacts', column: 'email', audiences: { [support.id]: 'masked' }, mask: 'email' }] })
       .expect(200);
-    const queried = priya.agent.post(`/v1/sources/${created.id}/query`).send({ sql: 'SELECT id, email FROM contacts' }).then((res) => res);
+    const queried = alex.agent.post(`/v1/sources/${created.id}/query`).send({ sql: 'SELECT id, email FROM contacts' }).then((res) => res);
     const queryRequest = await answer(() => ({
       ok: true,
       result: { columns: [{ name: 'id', type: 'int4', masked: false }, { name: 'email', type: 'text', masked: true }], rows: [[1, 'a•••@example.com']], rowCount: 1, truncated: false, elapsedMs: 3 },
@@ -475,7 +475,7 @@ describe('remote runners (e2e)', () => {
     expect((await call(stranger.token, 'POST', `/v1/runner/source-requests/${randomUUID()}/reply`, { ok: true, result: {} })).status).toBe(404);
 
     await t.db.query(`UPDATE runners SET last_seen_at = now() - interval '2 minutes' WHERE id = $1`, [runner.id]);
-    const offline = await priya.agent.post(`/v1/sources/${created.id}/query`).send({ sql: 'SELECT id FROM contacts' }).expect(503);
+    const offline = await alex.agent.post(`/v1/sources/${created.id}/query`).send({ sql: 'SELECT id FROM contacts' }).expect(503);
     expect(offline.body.error.message).toBe("The runner Runner S is offline, so Warehouse replica can't be read.");
   });
 
@@ -513,8 +513,8 @@ describe('remote runners (e2e)', () => {
         skip = `the runner container's otterflo-runner has no remote mode yet (is it rebuilt?): ${(binary.stdout ?? binary.stderr ?? '').trim().slice(0, 200)}`;
         return;
       }
-      runner = (await priya.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Larkspur office' }).expect(201)).body;
-      const source = (await priya.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: demo.name, kind: 'postgres', teamId: marketing.id, runnerId: runner.id, schemas: demo.schemas }).expect(201)).body;
+      runner = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Larkspur office' }).expect(201)).body;
+      const source = (await alex.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: demo.name, kind: 'postgres', teamId: marketing.id, runnerId: runner.id, schemas: demo.schemas }).expect(201)).body;
       sourceId = source.id;
       const dir = `/tmp/otterflo-remote-e2e-${randomUUID().slice(0, 8)}`;
       // Its settings live on the runner's machine only.
@@ -551,7 +551,7 @@ describe('remote runners (e2e)', () => {
       child.stdout!.on('data', (chunk: Buffer) => (output += chunk.toString()));
       child.stderr!.on('data', (chunk: Buffer) => (output += chunk.toString()));
       const online = await eventually(async () => {
-        const listed = (await priya.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body as Json[];
+        const listed = (await alex.agent.get(`/v1/workspaces/${ws}/runners`).expect(200)).body as Json[];
         const found = listed.find((entry) => entry.id === runner.id);
         return found?.status === 'online' && found.serves.sources.length ? true : undefined;
       }, 60_000).catch(() => false);
@@ -570,32 +570,32 @@ describe('remote runners (e2e)', () => {
         context.skip();
       }
       const audiences = (
-        await priya.agent
+        await alex.agent
           .put(`/v1/sources/${sourceId}/audiences`)
           .send({ audiences: [{ name: 'Support', teamIds: [marketing.id], dbRole: 'otterflo_support' }, { name: 'Finance', teamIds: [], dbRole: 'otterflo_finance' }] })
           .expect(200)
       ).body as Json[];
       support = audiences[0]!;
-      await priya.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
-      const tested = (await priya.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
+      await alex.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
+      const tested = (await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
       expect(tested.check.tables).toBe(6);
-      await priya.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
-      expect((await priya.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
-      // Priya is Support: emails visible to Support in demo-db's rules; a hidden column doesn't exist for her.
+      await alex.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
+      expect((await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
+      // Alex is Support: emails visible to Support in demo-db's rules; a hidden column doesn't exist for her.
       const sql = 'SELECT id, first_name, email FROM contacts ORDER BY id LIMIT 1';
-      const rows = (await priya.agent.post(`/v1/sources/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
+      const rows = (await alex.agent.post(`/v1/sources/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
       expect(rows.audience).toEqual({ id: support.id, name: 'Support' });
       expect(rows.rows).toEqual([[1, 'Ada', 'ada.holloway@quillfeathersystems.example']]);
       // Into Finance's audience by team: the same query comes back masked.
-      const finance = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
-      await priya.agent
+      const finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
+      await alex.agent
         .put(`/v1/sources/${sourceId}/audiences`)
         .send({ audiences: [{ id: audiences[1]!.id, name: 'Finance', teamIds: [finance.id, marketing.id], dbRole: 'otterflo_finance' }, { id: support.id, name: 'Support', teamIds: [marketing.id], dbRole: 'otterflo_support' }] })
         .expect(200);
-      const masked = (await priya.agent.post(`/v1/sources/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
+      const masked = (await alex.agent.post(`/v1/sources/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
       expect(masked.audience.name).toBe('Finance');
       expect(masked.rows).toEqual([[1, 'A•••', 'a•••@quillfeathersystems.example']]);
-      const refused = (await priya.agent.post(`/v1/sources/${sourceId}/query`).send({ sql: "SELECT id FROM contacts WHERE email LIKE 'a%'" }).expect(400)).body.error;
+      const refused = (await alex.agent.post(`/v1/sources/${sourceId}/query`).send({ sql: "SELECT id FROM contacts WHERE email LIKE 'a%'" }).expect(400)).body.error;
       expect(refused.details).toEqual({ reason: 'check' });
     }, 120_000);
   });

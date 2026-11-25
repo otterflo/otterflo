@@ -44,7 +44,7 @@ interface TaskCardRun {
 
 /** Waiting for a person to keep or rewind the agent's work. */
 interface TaskCardReview {
-  /** Who reviews, such as `Priya`. */
+  /** Who reviews, such as `Alex`. */
   reviewer: string
   /** What changed, such as `3 files`. */
   changes?: string

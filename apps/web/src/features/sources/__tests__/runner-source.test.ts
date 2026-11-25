@@ -12,7 +12,7 @@ import {
 } from "../runner-source";
 
 const id = "7d0c2f4e-1b2a-4c3d-9e8f-0a1b2c3d4e5f";
-const context = { runnerName: "Priya’s Mac", sourceId: id, user: "otterflo_reader", schemas: ["public"], enforcement: "checker" as const, running: false };
+const context = { runnerName: "Alex’s Mac", sourceId: id, user: "otterflo_reader", schemas: ["public"], enforcement: "checker" as const, running: false };
 const ready: SourceCheck = { status: "ready", message: "Connected as otterflo_reader, read-only.", problems: [], warnings: [], serverVersion: "16.4", tables: 6 };
 const missing = `This runner has no settings for the source ${id}. Add it to its sources file.`;
 
@@ -71,7 +71,7 @@ describe("the runner's checks", () => {
       ["Reachable", "waiting"],
       ["Read-only role", "waiting"],
     ]);
-    expect(rows[0]!.detail).toBe(`Priya’s Mac looks for ${id} in its sources file`);
+    expect(rows[0]!.detail).toBe(`Alex’s Mac looks for ${id} in its sources file`);
   });
 
   it("shows every row running while the runner checks", () => {
@@ -86,7 +86,7 @@ describe("the runner's checks", () => {
   });
 
   it("fails the first row when the runner refused the test (offline or removed)", () => {
-    const refused = "The runner Priya’s Mac is offline, so prod database can't be read.";
+    const refused = "The runner Alex’s Mac is offline, so prod database can't be read.";
     const rows = runnerCheckRows(null, { ...context, refused });
     expect(rows[0]).toMatchObject({ id: "settings", state: "failed", detail: refused });
     expect(rows.slice(1).every((row) => row.state === "waiting")).toBe(true);
@@ -107,8 +107,8 @@ describe("the runner's checks", () => {
   it("reads as W104 once everything passed: three rows, from the runner", () => {
     const rows = runnerCheckRows(ready, context);
     expect(rows.map((row) => [row.label, row.state, row.detail])).toEqual([
-      ["Runner has the settings", "ok", `Priya’s Mac found ${id} in its sources file`],
-      ["Reachable", "ok", "Postgres 16.4 · from Priya’s Mac"],
+      ["Runner has the settings", "ok", `Alex’s Mac found ${id} in its sources file`],
+      ["Reachable", "ok", "Postgres 16.4 · from Alex’s Mac"],
       ["Read-only role", "ok", "otterflo_reader can only read"],
     ]);
   });
@@ -120,7 +120,7 @@ describe("the runner's checks", () => {
 });
 
 describe("a source's runner", () => {
-  const runner = { id: "r-1", name: "Priya’s Mac", status: "online" as const };
+  const runner = { id: "r-1", name: "Alex’s Mac", status: "online" as const };
   const source = { runner, status: "ready" as const, statusMessage: null };
 
   it("is none for a connection Otterflo keeps", () => {
@@ -131,10 +131,10 @@ describe("a source's runner", () => {
     const removed = {
       runner: { ...runner, status: "offline" as const },
       status: "unreachable" as const,
-      statusMessage: "The runner Priya’s Mac was removed. Give this source another runner or a connection.",
+      statusMessage: "The runner Alex’s Mac was removed. Give this source another runner or a connection.",
     };
     expect(sourceRunnerState(removed)).toBe("removed");
-    expect(runnerProblem(removed, "removed")).toBe("Its runner, Priya’s Mac, was removed");
+    expect(runnerProblem(removed, "removed")).toBe("Its runner, Alex’s Mac, was removed");
   });
 
   it("is removed when an owner's runners list no longer has it", () => {
@@ -145,7 +145,7 @@ describe("a source's runner", () => {
   it("is offline when its runner went quiet", () => {
     const offline = { ...source, runner: { ...runner, status: "offline" as const } };
     expect(sourceRunnerState(offline, { loaded: true, ids: ["r-1"] })).toBe("offline");
-    expect(runnerProblem(offline, "offline")).toBe("Its runner, Priya’s Mac, is offline");
+    expect(runnerProblem(offline, "offline")).toBe("Its runner, Alex’s Mac, is offline");
     expect(runnerProblem(source, "ok")).toBeNull();
   });
 });

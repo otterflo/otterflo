@@ -51,8 +51,8 @@ STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' "$API/v1/auth/providers")
 [ "$STATUS" = 200 ] && [ "$(get 'type(d["google"]).__name__')" = bool ] || fail "auth providers"; ok "auth providers (public): google is $(get 'd["google"]')"
 
 email="smoke-$(date +%s)-$RANDOM@example.com"
-api POST /api/auth/sign-up/email "{\"name\":\"Priya Shah\",\"email\":\"$email\",\"password\":\"correct-horse-battery-staple\"}"
-[ "$STATUS" = 200 ] || fail "sign up"; ok "sign up as Priya Shah"
+api POST /api/auth/sign-up/email "{\"name\":\"Alex Morgan\",\"email\":\"$email\",\"password\":\"correct-horse-battery-staple\"}"
+[ "$STATUS" = 200 ] || fail "sign up"; ok "sign up as Alex Morgan"
 
 api POST /v1/workspaces '{"name":"Northwind"}'
 [ "$STATUS" = 201 ] || fail "create workspace"; WS=$(get 'd["id"]'); ok "create workspace Northwind"
@@ -150,7 +150,7 @@ ok "live feed replays $count changes in order ($feed)"
 # --- The desktop app: sign-in through the browser, bearer sessions, agent and device labels ------
 # contracts/desktop.md, "Signing in" and "Agent and device labels". The app's side is played here
 # with curl: the page's Continue is the grant, otterflo://signed-in is where the code goes.
-DEVICE="Priya's Mac"
+DEVICE="Alex's Mac"
 VERIFIER=$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(48))')
 CHALLENGE=$(python3 -I -c 'import base64, hashlib, sys; print(base64.urlsafe_b64encode(hashlib.sha256(sys.argv[1].encode()).digest()).decode().rstrip("="))' "$VERIFIER")
 api POST /v1/desktop/grants "{\"challenge\":\"$CHALLENGE\",\"device\":\"$DEVICE\"}"
@@ -394,11 +394,11 @@ else
   [ "$STATUS" = 200 ] || fail "hello.txt was saved back"; st GET "/v1/nodes/$(get 'd["id"]')/content"
   grep -q 'hello from the sandbox' "$work/body" || fail "hello.txt holds what the agent wrote"
   st GET "/v1/resolve?path=$(urlpath "$NOTES")"
-  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = OpenCode ] || fail "the MCP write was saved as OpenCode for Priya Shah"
-  ok "files saved back: hello.txt from the sandbox, the notes through MCP as OpenCode for Priya Shah"
+  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = OpenCode ] || fail "the MCP write was saved as OpenCode for Alex Morgan"
+  ok "files saved back: hello.txt from the sandbox, the notes through MCP as OpenCode for Alex Morgan"
 
   api GET "/v1/tasks/$CODE_TASK?workspaceId=$WS"
-  [ "$(get 'd["status"]')" = in_review ] && [ "$(get 'd["assignee"]["type"]')" = user ] || fail "$CODE_TASK is In review, back with Priya"
+  [ "$(get 'd["status"]')" = in_review ] && [ "$(get 'd["assignee"]["type"]')" = user ] || fail "$CODE_TASK is In review, back with Alex"
   ok "$CODE_TASK is In review, assigned back to $(get 'd["assignee"]["name"]')"
   [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's sandbox is gone"
   [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's network is gone"
@@ -515,8 +515,8 @@ else
   builtin_run '{"decision":"allow_once"}'
   [ "$(get '"'"$BUILTIN_NOTES"'" in d["changedFiles"]')" = True ] || fail "the run's write is in its changed files"
   st GET "/v1/resolve?path=$(urlpath "$BUILTIN_NOTES")"
-  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = Otterflo ] || fail "the note was saved as Otterflo for Priya Shah"
-  ok "the built-in agent ran in a sandbox: its card allowed, the note saved through MCP as Otterflo for Priya Shah"
+  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = Otterflo ] || fail "the note was saved as Otterflo for Alex Morgan"
+  ok "the built-in agent ran in a sandbox: its card allowed, the note saved through MCP as Otterflo for Alex Morgan"
   api GET "/v1/runs/$BUILTIN_RUN"
   [ -n "$(get 'd["summary"]')" ] || fail "the built-in agent's run has a summary"
   ok "its summary: $(get 'd["summary"]')"

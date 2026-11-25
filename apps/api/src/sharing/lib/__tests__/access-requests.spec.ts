@@ -16,7 +16,7 @@ import {
   stronger,
 } from '../access-requests.js';
 
-const PRIYA = 'priya';
+const ALEX = 'alex';
 const SAM = 'sam';
 const DANA = 'dana';
 
@@ -56,11 +56,11 @@ describe('access requests', () => {
   });
 
   describe('who answers', () => {
-    const base = { creatorId: PRIYA, requesterId: SAM };
+    const base = { creatorId: ALEX, requesterId: SAM };
 
     it('is the creator while they are in the workspace, and nobody else', () => {
       expect(askFrom(true)).toBe('creator');
-      expect(canAnswer({ ...base, callerId: PRIYA, callerRole: 'member', creatorIsMember: true })).toBe(true);
+      expect(canAnswer({ ...base, callerId: ALEX, callerRole: 'member', creatorIsMember: true })).toBe(true);
       expect(canAnswer({ ...base, callerId: DANA, callerRole: 'admin', creatorIsMember: true })).toBe(false);
       expect(canAnswer({ ...base, callerId: DANA, callerRole: 'owner', creatorIsMember: true })).toBe(false);
     });
@@ -73,7 +73,7 @@ describe('access requests', () => {
     });
 
     it('is never the requester, admin or not', () => {
-      expect(canAnswer({ creatorId: PRIYA, requesterId: DANA, callerId: DANA, callerRole: 'admin', creatorIsMember: false })).toBe(false);
+      expect(canAnswer({ creatorId: ALEX, requesterId: DANA, callerId: DANA, callerRole: 'admin', creatorIsMember: false })).toBe(false);
     });
   });
 

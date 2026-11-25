@@ -22,7 +22,7 @@ const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
 
 describe('coding agents, and the rules on the MCP server (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let marcus: Person;
   let sam: Person;
   let dana: Person;
@@ -37,19 +37,19 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     return { ...person, key };
   };
   const newTask = async (title: string, extra: Json = {}) =>
-    (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, projectId: project.id, title, ...extra }).expect(201)).body.id as string;
+    (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, projectId: project.id, title, ...extra }).expect(201)).body.id as string;
   const start = (person: Person, taskId: string, body: Json = { agent: 'otterflo' }) => person.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send(body);
-  const task = async (taskId: string) => (await priya.agent.get(`/v1/tasks/${taskId}?workspaceId=${ws}`).expect(200)).body;
-  const run = async (runId: string, person: Person = priya) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+  const task = async (taskId: string) => (await alex.agent.get(`/v1/tasks/${taskId}?workspaceId=${ws}`).expect(200)).body;
+  const run = async (runId: string, person: Person = alex) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body;
   const emit = (runId: string, type: string, data: Json = {}) =>
     t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
   const controls = async (runId: string) => (await t.redis.xrange('otterflo:run-control', '-', '+')).map(([, fields]) => toFields(fields)).filter((f) => f.runId === runId);
-  const pending = async (person: Person = priya) => (await person.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
+  const pending = async (person: Person = alex) => (await person.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
   const approvalRow = async (id: string) => (await t.db.query(`SELECT status, source, used_at, expires_at FROM approvals WHERE id = $1`, [id])).rows[0];
-  const rule = (tool: string, value: string, personal = false) => priya.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool, rule: value, personal }).expect(200);
-  const unrule = (tool: string, personal = false) => priya.agent.delete(`/v1/workspaces/${ws}/tool-rules/${tool}?personal=${personal}`).expect(204);
+  const rule = (tool: string, value: string, personal = false) => alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool, rule: value, personal }).expect(200);
+  const unrule = (tool: string, personal = false) => alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/${tool}?personal=${personal}`).expect(204);
   const eventsStatus = async (runId: string, person: Person) => {
     const controller = new AbortController();
     const res = await fetch(`${t.url}/v1/runs/${runId}/events`, { headers: { authorization: `Bearer ${person.key}` }, signal: controller.signal });
@@ -72,7 +72,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
   /** A task run that has started, with its run token: what an agent works with. */
   const startedRun = async (body: Json = { agent: 'otterflo' }) => {
     const taskId = await newTask(`Task ${randomUUID().slice(0, 6)}`);
-    const created = (await start(priya, taskId, body).expect(201)).body;
+    const created = (await start(alex, taskId, body).expect(201)).body;
     await emit(created.id, 'run.started', { run: created });
     await eventually(async () => ((await run(created.id)).status === 'running' ? true : undefined));
     return { taskId, runId: created.id as string, token: (await contextOf(created.id)).mcp.token as string };
@@ -84,15 +84,15 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     marcus = await join(await t.signUp('Marcus Lee'), 'member');
-    sam = await join(await t.signUp('Sam Okafor'), 'member');
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
     dana = await join(await t.signUp('Dana Reyes'), 'admin');
-    marketing = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    await priya.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
-    project = (await priya.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
+    marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
+    project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
   });
   afterAll(async () => {
     for (const client of clients) await client.close().catch(() => undefined);
@@ -110,7 +110,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const refused = await call(agent, 'restore_version', { path: '/Marketing/plan.md', version: 1 });
     expect(refused).toEqual({ isError: true, content: [{ type: 'text', text: "restore_version is turned off in this workspace, so this run can't use it. Carry on without it." }] });
     // A workspace API key acts as its owner: the run's rules don't apply to it.
-    const person = await connect(priya.key);
+    const person = await connect(alex.key);
     expect((await person.listTools()).tools.map((tool) => tool.name)).toContain('restore_version');
     await unrule('restore_version');
   });
@@ -128,7 +128,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
       title: 'Save agent.md',
       details: 'Otterflo wants to save /Marketing/Spring launch/agent.md.',
       input: { path: '/Marketing/Spring launch/agent.md', content: 'Hello' },
-      requestedFor: { userId: priya.userId, name: 'Priya Shah' },
+      requestedFor: { userId: alex.userId, name: 'Alex Morgan' },
       status: 'pending',
       run: { kind: 'task', agent: { id: 'otterflo', name: 'Otterflo' } },
     });
@@ -139,10 +139,10 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await controls(runId)).map((control) => [control.type, control.approvalId])).toEqual([['hold', card.id]]);
     // Only the person the run acts for answers.
     await dana.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(404);
-    await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
     const result = await held;
     expect(result.isError).toBeFalsy();
-    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: { id: 'otterflo', name: 'Otterflo' }, runId, device: null });
+    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: alex.userId, name: 'Alex Morgan', agent: { id: 'otterflo', name: 'Otterflo' }, runId, device: null });
     expect((await approvalRow(card.id)).used_at).not.toBeNull();
     await eventually(async () => ((await run(runId)).status === 'running' ? true : undefined));
     expect((await controls(runId)).map((control) => control.type)).toEqual(['hold', 'release']);
@@ -152,7 +152,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     // Denied: the agent hears why.
     const denied = call(agent, 'write_file', { path: '/Marketing/Spring launch/agent.md', content: 'Again' });
     const second = await heldCard('write_file', runId);
-    await priya.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not that file.' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not that file.' }).expect(200);
     expect(await denied).toEqual({
       isError: true,
       content: [{ type: 'text', text: "The person you work for said no to write_file: Not that file. Don't try it again; carry on without it." }],
@@ -162,7 +162,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     // Always allow: a rule for the person, so the next call runs at once.
     const always = call(agent, 'write_file', { path: '/Marketing/Spring launch/agent.md', content: 'Third' });
     const third = await heldCard('write_file', runId);
-    await priya.agent.post(`/v1/approvals/${third.id}`).send({ decision: 'always_allow' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${third.id}`).send({ decision: 'always_allow' }).expect(200);
     expect((await always).isError).toBeFalsy();
     expect((await call(agent, 'write_file', { path: '/Marketing/Spring launch/agent.md', content: 'Fourth' })).isError).toBeFalsy();
     expect((await pending()).filter((item) => item.runId === runId)).toEqual([]);
@@ -198,7 +198,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     });
     const [expired] = (await t.db.query(`SELECT id, status FROM approvals WHERE run_id = $1`, [runId])).rows;
     expect(expired.status).toBe('expired');
-    const late = await priya.agent.post(`/v1/approvals/${expired.id}`).send({ decision: 'allow_once' }).expect(409);
+    const late = await alex.agent.post(`/v1/approvals/${expired.id}`).send({ decision: 'allow_once' }).expect(409);
     expect(late.body.error.message).toMatch(/timed out/);
     expect((await pending()).filter((item) => item.runId === runId)).toEqual([]);
     await eventually(async () => ((await run(runId)).status === 'running' ? true : undefined));
@@ -229,21 +229,21 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const agent = await connect(token);
     expect((await call(agent, 'write_file', { path: '/Marketing/Spring launch/full.md', content: 'x' })).isError).toBeFalsy();
     // An owner lowers the cap while the run works: its calls follow the cap from now on.
-    await priya.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: 'ask_before_changes' }).expect(200);
+    await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: 'ask_before_changes' }).expect(200);
     const held = call(agent, 'write_file', { path: '/Marketing/Spring launch/full.md', content: 'y' });
     const card = await heldCard('write_file', runId);
-    await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
     expect((await held).isError).toBe(true);
     // webfetch never asks: with nothing set it is Off.
     expect((await contextOf(runId)).rules).toEqual({ webfetch: 'off' });
-    await priya.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: null }).expect(200);
+    await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: null }).expect(200);
   });
 
   it('caps the mode runs may start in (maxRunMode), with a clear 403', async () => {
     const path = `/v1/workspaces/${ws}/agent-settings`;
     expect((await marcus.agent.get(path).expect(200)).body.maxRunMode).toBe('full_access');
     await marcus.agent.patch(path).send({ maxRunMode: 'accept_edits' }).expect(403);
-    await priya.agent.patch(path).send({ maxRunMode: 'whatever' }).expect(400);
+    await alex.agent.patch(path).send({ maxRunMode: 'whatever' }).expect(400);
     expect((await dana.agent.patch(path).send({ maxRunMode: 'accept_edits' }).expect(200)).body.maxRunMode).toBe('accept_edits');
 
     const taskId = await newTask('Draft the FAQ');
@@ -258,7 +258,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await contextOf(allowed.id)).rules).toMatchObject({ write_file: 'allowed', edit: 'allowed' });
     expect((await contextOf(allowed.id)).rules.shell).toBeUndefined();
     await marcus.agent.post(`/v1/runs/${allowed.id}/stop`).expect(202);
-    expect((await priya.agent.patch(path).send({ maxRunMode: null }).expect(200)).body.maxRunMode).toBe('full_access');
+    expect((await alex.agent.patch(path).send({ maxRunMode: null }).expect(200)).body.maxRunMode).toBe('full_access');
   });
 
   it('lets owners and admins see and stop chat runs, without what they say', async () => {
@@ -269,7 +269,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     await emit(runId, 'message.completed', { text: 'Your notes say the launch moved.' });
     await eventually(async () => ((await run(runId, marcus)).status === 'running' ? true : undefined));
 
-    for (const admin of [dana, priya]) {
+    for (const admin of [dana, alex]) {
       const seen = await run(runId, admin);
       expect(seen).toMatchObject({ id: runId, kind: 'chat', agent: { id: 'otterflo' }, status: 'running', usage: ZERO, contentHidden: true, summary: null, changedFiles: [] });
       expect(await eventsStatus(runId, admin)).toBe(403);
@@ -295,20 +295,20 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
 
   it("hands the task to the agent while it works, and back to the person when it's done", async () => {
     const taskId = await newTask('Draft launch emails', { assignee: `user:${marcus.userId}` });
-    const created = (await start(priya, taskId).expect(201)).body;
+    const created = (await start(alex, taskId).expect(201)).body;
     expect((await task(taskId)).assignee).toEqual({ type: 'agent', id: 'otterflo', name: 'Otterflo' });
     // Filters see it as the agent's.
-    expect(((await priya.agent.get(`/v1/workspaces/${ws}/tasks?assignee=agent:otterflo`).expect(200)).body as Json[]).map((item) => item.id)).toContain(taskId);
+    expect(((await alex.agent.get(`/v1/workspaces/${ws}/tasks?assignee=agent:otterflo`).expect(200)).body as Json[]).map((item) => item.id)).toContain(taskId);
     await emit(created.id, 'run.started', {});
     await finish(created.id);
     await eventually(async () => ((await task(taskId)).status === 'in_review' ? true : undefined));
-    expect((await task(taskId)).assignee).toMatchObject({ type: 'user', id: priya.userId, name: 'Priya Shah' });
-    expect(((await priya.agent.get(`/v1/workspaces/${ws}/tasks?assignee=me`).expect(200)).body as Json[]).map((item) => item.id)).toContain(taskId);
+    expect((await task(taskId)).assignee).toMatchObject({ type: 'user', id: alex.userId, name: 'Alex Morgan' });
+    expect(((await alex.agent.get(`/v1/workspaces/${ws}/tasks?assignee=me`).expect(200)).body as Json[]).map((item) => item.id)).toContain(taskId);
 
     // Someone gave the task to Marcus while the agent worked: it stays with him.
     const second = await newTask('Plan the webinar');
-    const working = (await start(priya, second).expect(201)).body;
-    await priya.agent.patch(`/v1/tasks/${second}?workspaceId=${ws}`).send({ assignee: `user:${marcus.userId}` }).expect(200);
+    const working = (await start(alex, second).expect(201)).body;
+    await alex.agent.patch(`/v1/tasks/${second}?workspaceId=${ws}`).send({ assignee: `user:${marcus.userId}` }).expect(200);
     await finish(working.id);
     await eventually(async () => ((await task(second)).status === 'in_review' ? true : undefined));
     expect((await task(second)).assignee).toMatchObject({ type: 'user', id: marcus.userId });
@@ -323,7 +323,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
       throw new Error('Redis is down');
     };
     try {
-      const failed = await start(priya, taskId).expect(503);
+      const failed = await start(alex, taskId).expect(503);
       expect(failed.body.error.message).toBe('The agent queue is unavailable. Try again in a moment.');
     } finally {
       streams.enqueue = enqueue;
@@ -335,19 +335,19 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
 
   it('turns a coding agent on while a runner can run it, and gives its runs what a sandbox needs', async () => {
     const taskId = await newTask('Say hello from a sandbox');
-    const off = await start(priya, taskId, { agent: 'opencode' }).expect(400);
+    const off = await start(alex, taskId, { agent: 'opencode' }).expect(400);
     expect(off.body.error.message).toBe("OpenCode can't run tasks on this server yet. Pick another agent, or assign the task to OpenCode so it picks the task up over MCP.");
     const settings = `/v1/workspaces/${ws}/agent-settings`;
-    expect((await priya.agent.get(settings).expect(200)).body.agents.find((agent: Json) => agent.id === 'opencode').enabled).toBe(false);
+    expect((await alex.agent.get(settings).expect(200)).body.agents.find((agent: Json) => agent.id === 'opencode').enabled).toBe(false);
 
     // A runner reports that it has the image.
     await t.redis.hset('otterflo:agents:available', 'opencode|e2e-worker', String(Date.now() + 60_000), 'codex|gone-worker', String(Date.now() - 1_000));
-    const agents = (await priya.agent.get(settings).expect(200)).body.agents as Json[];
+    const agents = (await alex.agent.get(settings).expect(200)).body.agents as Json[];
     expect(agents.find((agent) => agent.id === 'opencode')).toMatchObject({ enabled: true, builtIn: false });
     // A report that lapsed counts for nothing.
     expect(agents.find((agent) => agent.id === 'codex')!.enabled).toBe(false);
 
-    const created = (await start(priya, taskId, { agent: 'opencode', mode: 'accept_edits' }).expect(201)).body;
+    const created = (await start(alex, taskId, { agent: 'opencode', mode: 'accept_edits' }).expect(201)).body;
     expect(created).toMatchObject({ agent: { id: 'opencode', name: 'OpenCode', harness: 'opencode' }, sandbox: { kind: 'docker' } });
     const ctx = await contextOf(created.id);
     expect(ctx).toMatchObject({ folder: '/Marketing/Spring launch', storageUrl: process.env.STORAGE_INTERNAL_URL, rules: { edit: 'allowed', write_file: 'allowed' } });
@@ -359,7 +359,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(tokenRes.status).toBe(200);
     const { token } = (await tokenRes.json()) as { token: string };
     const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8'));
-    expect(claims).toMatchObject({ sub: priya.userId, ws, act: { type: 'agent', id: 'opencode', name: 'OpenCode' }, roots: { [marketing.rootId]: ['list', 'read', 'write'] } });
+    expect(claims).toMatchObject({ sub: alex.userId, ws, act: { type: 'agent', id: 'opencode', name: 'OpenCode' }, roots: { [marketing.rootId]: ['list', 'read', 'write'] } });
     expect(Object.keys(claims.roots)).toEqual([marketing.rootId]);
     expect((await fetch(`${t.url}/internal/runs/${created.id}/storage-token`, { method: 'POST' })).status).toBe(401);
 
@@ -370,7 +370,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await run(created.id)).conflicts).toEqual([]);
 
     await t.redis.hset('otterflo:agents:available', 'opencode|e2e-worker', String(Date.now() - 1));
-    await start(priya, await newTask('Another one'), { agent: 'opencode' }).expect(400);
+    await start(alex, await newTask('Another one'), { agent: 'opencode' }).expect(400);
   });
 
   it('keeps the files a run could not save because someone else changed them', async () => {

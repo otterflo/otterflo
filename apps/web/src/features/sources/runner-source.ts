@@ -108,7 +108,7 @@ const REMOVED = /^The runner .+ was removed\b/;
 /**
  * Whether a source's runner is there: none (Otterflo keeps the connection), fine, offline, or
  * removed. A removed runner's sources keep naming it, `unreachable`, with the API's message
- * ("The runner Priya's Mac was removed. Give this source another runner or a connection."). Owners
+ * ("The runner Alex's Mac was removed. Give this source another runner or a connection."). Owners
  * and admins also have the runners list: a runner missing from it is gone.
  */
 export function sourceRunnerState(
@@ -121,7 +121,7 @@ export function sourceRunnerState(
   return source.runner.status === "offline" ? "offline" : "ok";
 }
 
-/** "Its runner, Priya's Mac, was removed" / "is offline". Null when there is nothing wrong. */
+/** "Its runner, Alex's Mac, was removed" / "is offline". Null when there is nothing wrong. */
 export function runnerProblem(source: Pick<Source, "runner">, state: SourceRunnerState): string | null {
   const name = source.runner?.name || "its runner";
   if (state === "removed") return `Its runner, ${name}, was removed`;

@@ -52,20 +52,20 @@ async function fewestQueries(work: () => Promise<unknown>, tries = 3): Promise<s
 
 describe('the agents registry over MCP, and run tokens (e2e)', () => {
   let t: TestApp;
-  let priya: Person;
+  let alex: Person;
   let ws: string;
   let general: { id: string; rootId: string };
   const clients: Client[] = [];
 
   const newTask = async (title: string, extra: Json = {}) =>
-    (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title, ...extra }).expect(201)).body.id as string;
-  const start = (taskId: string, body: Json) => priya.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send(body);
-  const run = async (runId: string) => (await priya.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+    (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title, ...extra }).expect(201)).body.id as string;
+  const start = (taskId: string, body: Json) => alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send(body);
+  const run = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body;
   const emit = (runId: string, type: string, data: Json = {}) =>
     t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
-  const pending = async () => (await priya.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
+  const pending = async () => (await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[];
   const heldCard = (tool: string, runId: string) =>
     eventually(async () => (await pending()).find((card) => card.tool === tool && card.runId === runId && card.expiresAt));
   /** A task run that has started, with its run token. */
@@ -98,10 +98,10 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     await t.redis.del(AVAILABLE);
-    const owner = await t.signUp('Priya Shah');
+    const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Registry')).id;
-    priya = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; rootId: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Array<{ id: string; rootId: string; isGeneral: boolean }>).find((team) => team.isGeneral)!;
   });
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => undefined)));
@@ -116,26 +116,26 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     const forCopilot = await newTask('Fix the build', { assignee: 'agent:github-copilot' });
     const forAcme = await newTask('Sync the CRM', { assignee: 'agent:acme-sync' });
 
-    const chatgpt = await connect(priya.key, 'openai-mcp');
+    const chatgpt = await connect(alex.key, 'openai-mcp');
     expect(json(await call(chatgpt, 'next_task'))).toMatchObject({ you: 'agent:chatgpt', task: { id: forChatgpt } });
-    const keys = async () => (await priya.agent.get(`/v1/workspaces/${ws}/api-keys`).expect(200)).body as Json[];
+    const keys = async () => (await alex.agent.get(`/v1/workspaces/${ws}/api-keys`).expect(200)).body as Json[];
     expect((await keys())[0]!.lastUsedBy).toEqual({ id: 'chatgpt', name: 'ChatGPT' });
 
-    const vscode = await connect(priya.key, 'Visual Studio Code');
+    const vscode = await connect(alex.key, 'Visual Studio Code');
     expect(json(await call(vscode, 'next_task'))).toMatchObject({ you: 'agent:github-copilot', task: { id: forCopilot } });
 
     // A client the registry doesn't know keeps its own name.
-    const acme = await connect(priya.key, 'Acme Sync');
+    const acme = await connect(alex.key, 'Acme Sync');
     expect(json(await call(acme, 'next_task'))).toMatchObject({ you: 'agent:acme-sync', task: { id: forAcme } });
     expect((await keys())[0]!.lastUsedBy).toEqual({ id: 'acme-sync', name: 'Acme Sync' });
     // And the Claude client the web app once used as an id is Claude.
-    const claude = await connect(priya.key, 'claude-ai');
+    const claude = await connect(alex.key, 'claude-ai');
     expect(json(await call(claude, 'next_task'))).toMatchObject({ you: 'agent:claude', task: null });
   });
 
   it('groups the tools for the agent rules page, and takes only Allowed or Off for webfetch', async () => {
     const path = `/v1/workspaces/${ws}/tool-rules`;
-    const tools = (await priya.agent.get(path).expect(200)).body.tools as Json[];
+    const tools = (await alex.agent.get(path).expect(200)).body.tools as Json[];
     expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'webfetch')).toEqual({
       tool: 'webfetch',
@@ -148,7 +148,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     });
     expect(tools.find((tool) => tool.tool === 'shell')).toMatchObject({ default: 'ask', takes: ['allowed', 'ask', 'off'] });
     expect(tools.find((tool) => tool.tool === 'read_file')).toMatchObject({ default: 'allowed' });
-    expect((await priya.agent.get(path).expect(200)).body.defaults).toBe(
+    expect((await alex.agent.get(path).expect(200)).body.defaults).toBe(
       'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people and editing designs are allowed, and every other tool asks.',
     );
     expect(tools.filter((tool) => tool.group.id === 'read').map((tool) => tool.tool)).toEqual([
@@ -159,16 +159,16 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     ]);
 
     for (const personal of [false, true]) {
-      const refused = await priya.agent.put(path).send({ tool: 'webfetch', rule: 'ask', personal }).expect(400);
+      const refused = await alex.agent.put(path).send({ tool: 'webfetch', rule: 'ask', personal }).expect(400);
       expect(refused.body.error).toEqual({ code: 'invalid', message: "webfetch can only be Allowed or Off: a sandbox can't ask before each connection." });
     }
-    await priya.agent.put(path).send({ tool: 'webfetch', rule: 'allowed' }).expect(200);
-    await priya.agent.put(path).send({ tool: 'webfetch', rule: 'off', personal: true }).expect(200);
+    await alex.agent.put(path).send({ tool: 'webfetch', rule: 'allowed' }).expect(200);
+    await alex.agent.put(path).send({ tool: 'webfetch', rule: 'off', personal: true }).expect(200);
     // Other tools still take Ask.
-    await priya.agent.put(path).send({ tool: 'shell', rule: 'ask' }).expect(200);
-    await priya.agent.delete(`${path}/webfetch`).expect(204);
-    await priya.agent.delete(`${path}/webfetch?personal=true`).expect(204);
-    await priya.agent.delete(`${path}/shell`).expect(204);
+    await alex.agent.put(path).send({ tool: 'shell', rule: 'ask' }).expect(200);
+    await alex.agent.delete(`${path}/webfetch`).expect(204);
+    await alex.agent.delete(`${path}/webfetch?personal=true`).expect(204);
+    await alex.agent.delete(`${path}/shell`).expect(204);
     // Signed out, nothing.
     await t.browser().get(path).expect(401);
   });
@@ -178,7 +178,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     const rulesOf = async (body: Json) => {
       const { runId } = await startedRun(body);
       const context = await contextOf(runId);
-      await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+      await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
       return context.rules as Json;
     };
     // Nothing set: Off, written out, so no runner or runner falls back to Ask.
@@ -186,11 +186,11 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     // Full access opens it, as it opens every tool that isn't Off.
     expect(await rulesOf({ agent: 'otterflo', mode: 'full_access' })).toEqual({ '*': 'allowed' });
     // A workspace `*` of Ask can't make it ask.
-    await priya.agent.put(rules).send({ tool: '*', rule: 'ask' }).expect(200);
+    await alex.agent.put(rules).send({ tool: '*', rule: 'ask' }).expect(200);
     expect(await rulesOf({ agent: 'otterflo' })).toEqual({ '*': 'ask', webfetch: 'off' });
-    await priya.agent.delete(`${rules}/*`).expect(204);
+    await alex.agent.delete(`${rules}/*`).expect(204);
     // Allowed as set.
-    await priya.agent.put(rules).send({ tool: 'webfetch', rule: 'allowed' }).expect(200);
+    await alex.agent.put(rules).send({ tool: 'webfetch', rule: 'allowed' }).expect(200);
     expect((await rulesOf({ agent: 'otterflo' })).webfetch).toBe('allowed');
     // An Ask stored before the API refused it reads as Off, and the migration makes it Off.
     await t.db.query(`UPDATE tool_rules SET rule = 'ask' WHERE workspace_id = $1 AND tool = 'webfetch'`, [ws]);
@@ -202,25 +202,25 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
       await queryRunner.release();
     }
     expect((await t.db.query(`SELECT rule FROM tool_rules WHERE workspace_id = $1 AND tool = 'webfetch'`, [ws])).rows).toEqual([{ rule: 'off' }]);
-    await priya.agent.delete(`${rules}/webfetch`).expect(204);
+    await alex.agent.delete(`${rules}/webfetch`).expect(204);
   });
 
   it("points every run's context at /internal/mcp: the built-in agent works in a sandbox too", async () => {
     const builtIn = await startedRun();
     expect((await contextOf(builtIn.runId)).mcp.url).toBe(`${process.env.API_PUBLIC_URL}/internal/mcp`);
-    await priya.agent.post(`/v1/runs/${builtIn.runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${builtIn.runId}/stop`).expect(202);
     await reportWorker('opencode');
     try {
       const sandboxed = await startedRun({ agent: 'opencode' });
       expect((await contextOf(sandboxed.runId)).mcp.url).toBe(`${process.env.API_PUBLIC_URL}/internal/mcp`);
-      await priya.agent.post(`/v1/runs/${sandboxed.runId}/stop`).expect(202);
+      await alex.agent.post(`/v1/runs/${sandboxed.runId}/stop`).expect(202);
     } finally {
       await t.redis.hdel(AVAILABLE, `opencode|${WORKER}`, `sandbox:docker|${WORKER}`);
     }
   });
 
   it('starts Codex in development once a runner has it, when DEV_VERIFIED_AGENTS names it', async () => {
-    const codexOf = async () => ((await priya.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[]).find((agent) => agent.id === 'codex')!;
+    const codexOf = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[]).find((agent) => agent.id === 'codex')!;
     // Verified here, but no runner has its image yet.
     expect(await codexOf()).toMatchObject({ available: false, unavailableReason: 'no_sandbox' });
     await reportWorker('codex');
@@ -229,12 +229,12 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
       const taskId = await newTask('Try Codex');
       const created = (await start(taskId, { agent: 'codex' }).expect(201)).body;
       expect(created).toMatchObject({ agent: { id: 'codex', harness: 'codex' }, sandbox: { kind: 'docker' } });
-      await priya.agent.post(`/v1/runs/${created.id}/stop`).expect(202);
+      await alex.agent.post(`/v1/runs/${created.id}/stop`).expect(202);
     } finally {
       await t.redis.hdel(AVAILABLE, `codex|${WORKER}`, `sandbox:docker|${WORKER}`);
     }
     // Other unverified agents stay off.
-    const cursor = ((await priya.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[]).find((agent) => agent.id === 'cursor')!;
+    const cursor = ((await alex.agent.get(`/v1/workspaces/${ws}/agents`).expect(200)).body as Json[]).find((agent) => agent.id === 'cursor')!;
     expect(cursor).toMatchObject({ available: false, unavailableReason: 'unverified' });
   });
 
@@ -249,7 +249,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     expect(warm[0]).toMatch(/FROM "runs" r/);
 
     // A key reads its owner's membership once per call, in one statement, not once per check.
-    const keyed = await connect(priya.key, 'claude-code');
+    const keyed = await connect(alex.key, 'claude-code');
     await call(keyed, 'list_files', { path: '/General' });
     const byKey = await fewestQueries(() => call(keyed, 'list_files', { path: '/General' }));
     expect(byKey.filter((text) => /workspace_members/i.test(text) && !/^\s*update/i.test(text))).toHaveLength(1);
@@ -263,13 +263,13 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     const { runId, token } = await startedRun({ agent: 'otterflo', mode: 'full_access' });
     const agent = await connect(token);
     expect((await call(agent, 'write_file', { path: '/General/first.md', content: 'x' })).isError).toBeFalsy();
-    await priya.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'off' }).expect(200);
+    await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'off' }).expect(200);
     const off = await call(agent, 'write_file', { path: '/General/first.md', content: 'y' });
     expect(off.isError).toBe(true);
     expect(off.content[0]!.text).toMatch(/off/i);
-    await priya.agent.delete(`/v1/workspaces/${ws}/tool-rules/write_file`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/write_file`).expect(204);
     expect((await call(agent, 'write_file', { path: '/General/first.md', content: 'z' })).isError).toBeFalsy();
-    await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 
   it("answers a run's token only on the gateway's /internal/mcp, the built-in agent's too; keys use either", async () => {
@@ -287,12 +287,12 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
         // The gateway's path: the same server.
         expect(json(await call(await connect(token, 'otterflo-agent'), 'list_tasks')).tasks).toEqual(expect.any(Array));
       }
-      for (const { runId } of [coding, builtIn]) await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+      for (const { runId } of [coding, builtIn]) await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
     } finally {
       await t.redis.hdel(AVAILABLE, `opencode|${WORKER}`, `sandbox:docker|${WORKER}`);
     }
     // API keys work on both.
-    for (const path of ['/mcp', '/internal/mcp']) expect(json(await call(await connect(priya.key, 'claude-code', {}, path), 'list_tasks')).tasks).toEqual(expect.any(Array));
+    for (const path of ['/mcp', '/internal/mcp']) expect(json(await call(await connect(alex.key, 'claude-code', {}, path), 'list_tasks')).tasks).toEqual(expect.any(Array));
   });
 
   it('has no approval grants: an X-Otterflo-Approval header with an allowed card does nothing, and the call asks again', async () => {
@@ -303,19 +303,19 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
       // A card the person allowed, not yet used.
       const approvalId = randomUUID();
       await emit(runId, 'approval.requested', {
-        approval: { id: approvalId, runId, tool: 'write_file', title: 'Save plan.md', details: 'Otterflo wants to save it.', input: {}, requestedFor: priya.userId, status: 'pending' },
+        approval: { id: approvalId, runId, tool: 'write_file', title: 'Save plan.md', details: 'Otterflo wants to save it.', input: {}, requestedFor: alex.userId, status: 'pending' },
       });
       await eventually(async () => ((await pending()).some((card) => card.id === approvalId) ? true : undefined));
-      await priya.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
+      await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
 
       const sandbox = await connect(token, 'otterflo-agent', { 'X-Otterflo-Approval': approvalId });
       const held = call(sandbox, 'write_file', { path: '/General/plan.md', content: '# Plan' });
       const card = await heldCard('write_file', runId);
       expect(card.id).not.toBe(approvalId);
-      await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
+      await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
       expect((await held).isError).toBe(true);
       expect((await t.db.query(`SELECT used_at FROM approvals WHERE id = $1`, [approvalId])).rows[0].used_at).toBeNull();
-      await priya.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+      await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
     } finally {
       await t.redis.hdel(AVAILABLE, `opencode|${WORKER}`, `sandbox:docker|${WORKER}`);
     }

@@ -23,12 +23,12 @@ describe('retention (e2e)', () => {
   });
 
   it('deletes session records by 90 days after they end (a day early, as the sweep runs daily), and keeps the rest', async () => {
-    const priya = await t.signUp('Priya Shah');
+    const alex = await t.signUp('Alex Morgan');
     const session = async (expiresAt: Date) =>
       (
         await t.db.query(
           `INSERT INTO sessions (token, expires_at, ip_address, user_agent, user_id) VALUES ($1, $2, '203.0.113.7', 'Firefox', $3) RETURNING id`,
-          [randomUUID(), expiresAt, priya.userId],
+          [randomUUID(), expiresAt, alex.userId],
         )
       ).rows[0].id as string;
     const old = await session(daysAgo(91));
@@ -41,18 +41,18 @@ describe('retention (e2e)', () => {
     const left = (await t.db.query(`SELECT id FROM sessions WHERE id = ANY($1::uuid[])`, [[old, almost, recent, active]])).rows.map((row) => row.id);
     expect(left.sort()).toEqual([recent, active].sort());
     // The person's own session, made when they signed up, still works.
-    await priya.agent.get('/v1/me').expect(200);
+    await alex.agent.get('/v1/me').expect(200);
   });
 
   it("clears a lookup's email and client address after 30 days, and deletes it when no workspace was made from it", async () => {
-    const priya = await t.signUp('Priya Shah');
-    const { id: workspaceId } = await t.createWorkspace(priya.agent, 'Fernway');
+    const alex = await t.signUp('Alex Morgan');
+    const { id: workspaceId } = await t.createWorkspace(alex.agent, 'Fernway');
     const lookup = async (createdAt: Date, extra: { workspaceId?: string } = {}) =>
       (
         await t.db.query(
           `INSERT INTO onboarding_lookups (email, user_id, client_ip, domain, website, status, workspace_id, created_at)
            VALUES ($1, $2, '203.0.113.7', 'fernway.example', 'https://fernway.example/', 'done', $3, $4) RETURNING id`,
-          [priya.email, priya.userId, extra.workspaceId ?? null, createdAt],
+          [alex.email, alex.userId, extra.workspaceId ?? null, createdAt],
         )
       ).rows[0].id as string;
     const unused = await lookup(daysAgo(31));
@@ -72,11 +72,11 @@ describe('retention (e2e)', () => {
     expect(rows.has(unused)).toBe(false);
     expect(rows.get(madeWorkspace)).toMatchObject({ email: null, client_ip: null, domain: 'fernway.example', workspace_id: workspaceId });
     expect(rows.get(inOnboarding)).toMatchObject({ email: null, client_ip: null });
-    expect(rows.get(young)).toMatchObject({ email: priya.email, client_ip: '203.0.113.7' });
+    expect(rows.get(young)).toMatchObject({ email: alex.email, client_ip: '203.0.113.7' });
     expect((await t.db.query(`SELECT lookup_id FROM workspace_onboarding WHERE workspace_id = $1`, [workspaceId])).rows[0].lookup_id).toBe(inOnboarding);
 
     // A cleared lookup is no one's: its findings stay held, even from the person who started it.
-    const polled = (await priya.agent.get(`/v1/onboarding/lookups/${madeWorkspace}`).expect(200)).body;
+    const polled = (await alex.agent.get(`/v1/onboarding/lookups/${madeWorkspace}`).expect(200)).body;
     expect(polled).toMatchObject({ id: madeWorkspace, held: true, findings: null });
     // Sweeping again changes nothing more.
     expect(await retention.sweep()).toEqual({ sessions: 0, lookupsDeleted: 0, lookupsCleared: 0 });

@@ -66,7 +66,7 @@ describe('agent runs (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
-    owner = await t.signUp('Priya Shah');
+    owner = await t.signUp('Alex Morgan');
     member = await t.signUp('Marcus Lee');
     workspaceId = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
@@ -94,7 +94,7 @@ describe('agent runs (e2e)', () => {
       models: expect.arrayContaining(['claude-sonnet-5-5']),
       isDefault: true,
       hasKey: true,
-      addedBy: { userId: owner.userId, name: 'Priya Shah' },
+      addedBy: { userId: owner.userId, name: 'Alex Morgan' },
       createdAt: expect.any(String),
     });
     expect(JSON.stringify(created.body)).not.toContain('sk-ant-test');
@@ -192,7 +192,7 @@ describe('agent runs (e2e)', () => {
       taskId: null,
       agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' },
       model: { provider: 'anthropic', id: 'claude-sonnet-5-5' },
-      startedBy: { userId: owner.userId, name: 'Priya Shah' },
+      startedBy: { userId: owner.userId, name: 'Alex Morgan' },
       status: 'queued',
       budget: { maxCostCents: 200, maxMinutes: 10 },
       usage: { inputTokens: 0, outputTokens: 0, costCents: 0 },
@@ -214,12 +214,12 @@ describe('agent runs (e2e)', () => {
     expect(ctx).toMatchObject({
       run: { id: runId, status: 'queued' },
       instruction: 'Update the launch plan',
-      history: [{ role: 'user', content: 'What is in General?', name: 'Priya Shah' }],
+      history: [{ role: 'user', content: 'What is in General?', name: 'Alex Morgan' }],
       model: { provider: 'anthropic', id: 'claude-sonnet-5-5', apiKey: 'sk-ant-test-0123456789', baseUrl: null },
       mcp: { url: 'http://api.otterflo.test/internal/mcp', token: expect.stringMatching(/^ofr_/) },
       rules: {},
       budget: { maxCostCents: 200, maxMinutes: 10 },
-      person: { userId: owner.userId, name: 'Priya Shah' },
+      person: { userId: owner.userId, name: 'Alex Morgan' },
       workspace: { id: workspaceId, name: 'Northwind' },
     });
 
@@ -253,7 +253,7 @@ describe('agent runs (e2e)', () => {
         title: 'Save plan.md',
         details: 'Otterflo wants to save /General/plan.md.',
         input: { path: '/General/plan.md', content: '# Plan' },
-        requestedFor: { userId: owner.userId, name: 'Priya Shah' },
+        requestedFor: { userId: owner.userId, name: 'Alex Morgan' },
         createdAt: expect.any(String),
         status: 'pending',
         decision: null,
@@ -278,7 +278,7 @@ describe('agent runs (e2e)', () => {
         approvalId,
         decision: 'always_allow',
         message: '',
-        by: JSON.stringify({ userId: owner.userId, name: 'Priya Shah' }),
+        by: JSON.stringify({ userId: owner.userId, name: 'Alex Morgan' }),
       },
     ]);
     await waitForStatus(runId, 'running');
@@ -330,7 +330,7 @@ describe('agent runs (e2e)', () => {
     expect(events[0]!.data).toMatchObject({ run: { id: runId, status: 'running' } });
     expect(events[7]!.data).toMatchObject({ approval: { id: approvalId, status: 'pending' } });
     // `message`: what the person said with the answer (a denial's reason); none here.
-    expect(events[8]!.data).toEqual({ seq: 9, approvalId, status: 'allowed', decision: 'always_allow', by: { userId: owner.userId, name: 'Priya Shah' }, message: null });
+    expect(events[8]!.data).toEqual({ seq: 9, approvalId, status: 'allowed', decision: 'always_allow', by: { userId: owner.userId, name: 'Alex Morgan' }, message: null });
     expect(events[11]!.data).toMatchObject({ status: 'finished', changedFiles: ['/General/plan.md'] });
 
     // Replay from a sequence number.
@@ -345,7 +345,7 @@ describe('agent runs (e2e)', () => {
       ['assistant', 'Reading the plan.'],
       ['assistant', 'Updated the launch plan.'],
     ]);
-    expect(messages[2]).toMatchObject({ author: { userId: owner.userId, agent: { id: 'otterflo', name: 'Otterflo' }, name: 'Priya Shah' }, runId });
+    expect(messages[2]).toMatchObject({ author: { userId: owner.userId, agent: { id: 'otterflo', name: 'Otterflo' }, name: 'Alex Morgan' }, runId });
     expect(events[5]!.data).toEqual({ seq: 6, messageId: messages[2].id, text: 'Reading the plan.' });
 
     // The run-ended hook.
@@ -358,7 +358,7 @@ describe('agent runs (e2e)', () => {
       status: 'finished',
       summary: 'Updated the launch plan.',
       changedFiles: ['/General/plan.md'],
-      startedBy: { userId: owner.userId, name: 'Priya Shah' },
+      startedBy: { userId: owner.userId, name: 'Alex Morgan' },
     });
 
     // Events after the end are ignored, and the chat is free for the next message.
@@ -377,7 +377,7 @@ describe('agent runs (e2e)', () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     await emit(runId, 'run.started', {});
     await emit(runId, 'message.delta', { text: 'Hi' });
-    await emit(runId, 'message.completed', { text: 'Hi Priya.' });
+    await emit(runId, 'message.completed', { text: 'Hi Alex.' });
     await emit(runId, 'run.failed', { error: 'The model provider refused the key.' });
     const events = await listening;
     expect(events.map((e) => e.event)).toEqual(['run.started', 'message.delta', 'message.completed', 'run.failed']);
@@ -416,7 +416,7 @@ describe('agent runs (e2e)', () => {
     expect(await run(runId)).toMatchObject({ status: 'stopped', usage: { costCents: null } });
     const events = await readEvents(runId);
     expect(events.map((e) => e.event)).toEqual(['run.started', 'approval.requested', 'approval.resolved', 'approval.requested', 'run.stopped', 'run.finished']);
-    expect(events[4]!.data).toEqual({ seq: 5, by: { userId: owner.userId, name: 'Priya Shah' } });
+    expect(events[4]!.data).toEqual({ seq: 5, by: { userId: owner.userId, name: 'Alex Morgan' } });
     expect(ended.find((e) => e.runId === runId)).toMatchObject({ status: 'stopped' });
 
     // Stopping a run that ended does nothing.
@@ -439,7 +439,7 @@ describe('agent runs (e2e)', () => {
     };
     expect(result.isError).toBeFalsy();
     // The run's token names its run, so the storage service records it on the change.
-    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: owner.userId, name: 'Priya Shah', agent: { id: 'otterflo', name: 'Otterflo' }, runId, device: null });
+    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: owner.userId, name: 'Alex Morgan', agent: { id: 'otterflo', name: 'Otterflo' }, runId, device: null });
     await client.close();
     await owner.agent.delete(`/v1/workspaces/${workspaceId}/tool-rules/write_file?personal=true`).expect(204);
 
@@ -690,7 +690,7 @@ describe('agent runs (e2e)', () => {
     await eventually(async () => ((await run(claimed)).finishedAt ? true : undefined));
     expect(await run(claimed)).toMatchObject({
       status: 'stopped',
-      summary: "Stopped by Priya Shah. The runner didn't confirm the stop, so the run ended here.",
+      summary: "Stopped by Alex Morgan. The runner didn't confirm the stop, so the run ended here.",
     });
     await eventually(async () => (ended.some((e) => e.runId === claimed) ? true : undefined));
 
@@ -699,7 +699,7 @@ describe('agent runs (e2e)', () => {
     await owner.agent.post(`/v1/runs/${unclaimed}/stop`).expect(202);
     expect((await contextJson(unclaimed)).run.status).toBe('stopped');
     await eventually(async () => ((await run(unclaimed)).finishedAt ? true : undefined));
-    expect(await run(unclaimed)).toMatchObject({ status: 'stopped', summary: 'Stopped by Priya Shah before it started.' });
+    expect(await run(unclaimed)).toMatchObject({ status: 'stopped', summary: 'Stopped by Alex Morgan before it started.' });
     expect((await controls(unclaimed)).some((control) => control.type === 'stop')).toBe(false);
   });
 
@@ -795,7 +795,7 @@ describe('agent runs (e2e)', () => {
     await sweep();
     await new Promise((resolve) => setTimeout(resolve, 2_500));
     expect(await resumes()).toEqual([
-      { runId, type: 'resume', approvalId: card, decision: 'deny', message: 'Not now.', by: JSON.stringify({ userId: owner.userId, name: 'Priya Shah' }) },
+      { runId, type: 'resume', approvalId: card, decision: 'deny', message: 'Not now.', by: JSON.stringify({ userId: owner.userId, name: 'Alex Morgan' }) },
     ]);
     await owner.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });

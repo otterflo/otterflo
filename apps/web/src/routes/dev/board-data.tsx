@@ -37,26 +37,26 @@ function Avatars() {
       <Specimen label="40 · 32 · 24 · 20 · 16">
         <div className="flex items-center gap-3">
           <Avatar size="lg">
-            <AvatarFallback>PS</AvatarFallback>
+            <AvatarFallback>AM</AvatarFallback>
           </Avatar>
           <Avatar>
-            <AvatarFallback>PS</AvatarFallback>
+            <AvatarFallback>AM</AvatarFallback>
           </Avatar>
           <Avatar size="sm">
-            <AvatarFallback>PS</AvatarFallback>
+            <AvatarFallback>AM</AvatarFallback>
           </Avatar>
           <Avatar size="xs">
-            <AvatarFallback>P</AvatarFallback>
+            <AvatarFallback>A</AvatarFallback>
           </Avatar>
           <Avatar size="2xs">
-            <AvatarFallback>P</AvatarFallback>
+            <AvatarFallback>A</AvatarFallback>
           </Avatar>
         </div>
       </Specimen>
       <Specimen label="Online · agent">
         <div className="flex items-center gap-4">
           <Avatar>
-            <AvatarFallback>SO</AvatarFallback>
+            <AvatarFallback>ST</AvatarFallback>
             <AvatarBadge />
           </Avatar>
           <AgentTile size="lg">
@@ -68,7 +68,7 @@ function Avatars() {
         <div className="flex items-center gap-6">
           <AvatarGroup>
             <Avatar size="sm">
-              <AvatarFallback>P</AvatarFallback>
+              <AvatarFallback>A</AvatarFallback>
             </Avatar>
             <Avatar size="sm">
               <AvatarFallback>S</AvatarFallback>
@@ -81,7 +81,7 @@ function Avatars() {
           <div className="flex items-center gap-1.5">
             <AvatarGroup>
               <Avatar size="sm">
-                <AvatarFallback>P</AvatarFallback>
+                <AvatarFallback>A</AvatarFallback>
               </Avatar>
               <Avatar size="sm">
                 <AvatarFallback>S</AvatarFallback>
@@ -161,7 +161,7 @@ function Cards() {
 const ACCOUNTS = [
   { account: "Kestrel AI", owner: "Sam", usage: "22%", renews: "Feb 14", health: "At risk", tone: "text-destructive" },
   { account: "Halcyon Labs", owner: "Dana", usage: "71%", renews: "May 1", health: "Healthy", tone: "text-success", hover: true },
-  { account: "Pinecrest Co", owner: "Priya", usage: "48%", renews: "Dec 9", health: "Watch", tone: "text-warning", selected: true },
+  { account: "Pinecrest Co", owner: "Alex", usage: "48%", renews: "Dec 9", health: "Watch", tone: "text-warning", selected: true },
   { account: "Ferro & Sons", owner: "Sam", usage: "19%", renews: "Jan 22", health: "At risk", tone: "text-destructive" },
 ];
 
