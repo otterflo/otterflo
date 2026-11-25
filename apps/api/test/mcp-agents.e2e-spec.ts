@@ -136,7 +136,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
   it('groups the tools for the agent rules page, and takes only Allowed or Off for webfetch', async () => {
     const path = `/v1/workspaces/${ws}/tool-rules`;
     const tools = (await priya.agent.get(path).expect(200)).body.tools as Json[];
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'webfetch')).toEqual({
       tool: 'webfetch',
       title: 'Fetch web pages',
@@ -149,10 +149,13 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     expect(tools.find((tool) => tool.tool === 'shell')).toMatchObject({ default: 'ask', takes: ['allowed', 'ask', 'off'] });
     expect(tools.find((tool) => tool.tool === 'read_file')).toMatchObject({ default: 'allowed' });
     expect((await priya.agent.get(path).expect(200)).body.defaults).toBe(
-      'Read-only tools are allowed (querying data sources asks), fetching web pages is off, and every other tool asks.',
+      'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people and editing designs are allowed, and every other tool asks.',
     );
     expect(tools.filter((tool) => tool.group.id === 'read').map((tool) => tool.tool)).toEqual([
       'list_files', 'read_file', 'search_files', 'list_versions', 'search', 'grep_files', 'list_tasks', 'get_task', 'next_task', 'read', 'glob', 'grep', 'skill',
+      'list_comments',
+      // contracts/design.md: the design tools that only read.
+      'design_get_info', 'design_get_layers', 'design_get_html', 'design_check', 'design_screenshot',
     ]);
 
     for (const personal of [false, true]) {

@@ -12,6 +12,7 @@ import type { ToolRuleValue } from '../entities/tool-rule.entity.js';
 export const TOOL_GROUPS = [
   { id: 'read', title: 'Read files and tasks' },
   { id: 'write', title: 'Write files' },
+  { id: 'design', title: 'Edit designs' },
   { id: 'move', title: 'Move, rename and delete' },
   { id: 'restore', title: 'Restore old versions' },
   { id: 'tasks', title: 'Create and update tasks' },
@@ -105,13 +106,64 @@ export const ROUTINE_TOOLS: readonly ToolInfo[] = [
  */
 export const POST_TOOLS: readonly ToolInfo[] = [{ tool: 'post_message', title: 'Post a message', source: 'otterflo', readOnly: false, group: 'post' }];
 
-export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SOURCE_TOOLS, ...ROUTINE_TOOLS, ...SANDBOX_TOOLS, ...POST_TOOLS];
+/**
+ * The comment tools (src/comments/lib/comment-tools.ts, contracts/design.md, "Comments"), served by
+ * the same MCP server. Listing reads; the others are in the design group, and run by default
+ * (ALLOW_BY_DEFAULT), as the contract says of the design group.
+ */
+export const COMMENT_TOOLS: readonly ToolInfo[] = [
+  { tool: 'list_comments', title: 'List comments', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'add_comment', title: 'Add a comment', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'reply_comment', title: 'Reply to a comment', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'resolve_comment', title: 'Resolve a comment', source: 'otterflo', readOnly: false, group: 'design' },
+];
+
+/**
+ * The design tools (src/design/lib/design-tools.ts, contracts/design.md, "Agents: the design tools"),
+ * served by the same MCP server. The ones that only read join the read group; the others are in the
+ * design group, and run by default (ALLOW_BY_DEFAULT).
+ */
+export const DESIGN_TOOLS: readonly ToolInfo[] = [
+  { tool: 'design_get_info', title: 'Get a design', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'design_get_layers', title: 'Get layers', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'design_get_html', title: 'Get HTML', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'design_check', title: 'Check a design', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'design_create', title: 'Create a design', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_create_artboard', title: 'Create an artboard', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_write_html', title: 'Write HTML', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_update_styles', title: 'Update styles', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_set_text', title: 'Set text', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_rename_nodes', title: 'Rename layers', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_move_nodes', title: 'Move layers', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_duplicate_nodes', title: 'Duplicate layers', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_delete_nodes', title: 'Delete layers', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_add_asset', title: 'Add an asset', source: 'otterflo', readOnly: false, group: 'design' },
+  // design_screenshot (src/design-export/lib/screenshot-tool.ts) and the live data tools (src/design-data/lib/design-data-tools.ts).
+  { tool: 'design_screenshot', title: 'Screenshot a design', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'design_bind_data', title: 'Bind live data', source: 'otterflo', readOnly: false, group: 'design' },
+  { tool: 'design_unbind', title: 'Unbind live data', source: 'otterflo', readOnly: false, group: 'design' },
+];
+
+export const TOOL_CATALOG: readonly ToolInfo[] = [
+  ...OTTERFLO_TOOLS,
+  ...SOURCE_TOOLS,
+  ...ROUTINE_TOOLS,
+  ...SANDBOX_TOOLS,
+  ...POST_TOOLS,
+  ...COMMENT_TOOLS,
+  ...DESIGN_TOOLS,
+];
 
 /**
  * Tools that change something but run when no rule is set: post_message writes only to the run's
- * own chat or task. A workspace or a person can set it to Ask or Off.
+ * own chat or task, and the design group's tools are kept or rewound like any agent edit
+ * (contracts/design.md). A workspace or a person can set them to Ask or Off.
  */
-export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set(['post_message']);
+export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
+  'post_message',
+  // Every tool in the design group: the comment tools that write, and the design tools.
+  ...TOOL_CATALOG.filter((tool) => tool.group === 'design').map((tool) => tool.tool),
+]);
 
 /**
  * Tools that only read but ask when no rule is set: a query sends rows of the workspace's data to

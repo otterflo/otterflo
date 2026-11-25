@@ -6,14 +6,20 @@ import { ApprovalsModule } from './approvals/approvals.module.js';
 import { RoutinesModule } from './routines/routines.module.js';
 import { AuthModule, AuthProvidersModule, AuthRoutesModule } from './auth/auth.module.js';
 import { ChatsModule } from './chats/chats.module.js';
+import { CommentsModule } from './comments/comments.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { DesignModule } from './design/design.module.js';
+import { DesignReviewModule } from './design-review/design-review.module.js';
+import { DesignDataModule } from './design-data/design-data.module.js';
+import { DesignExportModule } from './design-export/design-export.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
+import { RetentionModule } from './retention/retention.module.js';
 import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -59,6 +65,16 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     // Chats, and who they are shared with (contracts/chat-sharing.md).
     SharingModule,
     ChatsModule,
+    // Comments on files and designs, and agent mentions that start chat runs (contracts/design.md).
+    CommentsModule,
+    // Designs: making one, the activity stream, and the MCP design tools (contracts/design.md).
+    DesignModule,
+    // A design request's checks before it is approved (contracts/design.md, "Design requests").
+    DesignReviewModule,
+    // Live data in designs: the data endpoint and the binding tools (contracts/design.md, "Live data").
+    DesignDataModule,
+    // Design screenshots and exports, through the design renderer (contracts/design.md, "Screenshots and export").
+    DesignExportModule,
     ApiKeysModule,
     McpModule,
     // Search across files, tasks and chats, and its index (contracts/search.md).
@@ -85,6 +101,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     RoutinesModule,
     // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
     OnboardingModule,
+    // The daily retention sweep: ended sessions after 90 days, lookups' email and IP after 30 (contracts/product-api.md).
+    RetentionModule,
     HealthModule,
   ],
 })

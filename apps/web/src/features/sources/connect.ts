@@ -123,7 +123,8 @@ export function revokeSql(user: string, schemas: readonly string[]): string {
 export type CheckState = "ok" | "warning" | "failed" | "running" | "waiting";
 
 export interface CheckRow {
-  id: "reachable" | "read-only" | "roles" | "rights" | "tables";
+  /** `settings`: a runner-served source's entry in the runner's sources file (W104). */
+  id: "settings" | "reachable" | "read-only" | "roles" | "rights" | "tables";
   label: string;
   state: CheckState;
   /** One line at the right of the label. */

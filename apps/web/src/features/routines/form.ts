@@ -39,6 +39,8 @@ export interface RoutineDraft {
   agentId: string | null;
   /** `provider/id`; null: the agent's default model. */
   modelKey: string | null;
+  /** A remote runner every firing's run goes to, `runner:<id>` (W102); null: Otterflo cloud. */
+  where: `runner:${string}` | null;
   triggers: TriggerDraft[];
   action: "chat" | "task";
   taskTitle: string;
@@ -61,6 +63,7 @@ export function emptyDraft(options: { teamId?: string | null; projectId?: string
     instruction: "",
     agentId: null,
     modelKey: null,
+    where: null,
     triggers: [newTrigger("schedule", options.timeZone)],
     action: "chat",
     taskTitle: "{{routine}} {{date}}",
@@ -75,6 +78,12 @@ export function emptyDraft(options: { teamId?: string | null; projectId?: string
 
 const dollarsText = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(2));
 
+/** The runner a saved routine's runs go to, or null for Otterflo cloud. */
+function savedWhere(routine: Pick<Routine, "agent">): `runner:${string}` | null {
+  const where = routine.agent.where;
+  return where && where.startsWith("runner:") && where.length > "runner:".length ? (where as `runner:${string}`) : null;
+}
+
 /** A saved routine in the form, for its owner to change. */
 export function draftFromRoutine(routine: Routine): RoutineDraft {
   return {
@@ -85,6 +94,7 @@ export function draftFromRoutine(routine: Routine): RoutineDraft {
     instruction: routine.instruction,
     agentId: routine.agent.id,
     modelKey: `${routine.agent.model.provider}/${routine.agent.model.id}`,
+    where: savedWhere(routine),
     triggers: routine.triggers.map(triggerDraft),
     action: routine.action.kind,
     taskTitle: routine.action.kind === "task" ? routine.action.title : "{{routine}} {{date}}",
@@ -227,7 +237,7 @@ export function createInput(draft: RoutineDraft): CreateRoutineInput {
     name: draft.name.trim(),
     ...(description ? { description } : {}),
     folder: { teamId: draft.teamId!, ...(draft.projectId ? { projectId: draft.projectId } : {}) },
-    ...(draft.agentId ? { agent: { id: draft.agentId, ...(model ? { model } : {}) } } : {}),
+    ...(draft.agentId ? { agent: { id: draft.agentId, ...(model ? { model } : {}), ...(draft.where ? { where: draft.where } : {}) } } : {}),
     mode: draft.mode,
     ...(budget.maxCostCents !== null || budget.maxMinutes !== null ? { budget } : {}),
     instruction: draft.instruction,
@@ -255,8 +265,13 @@ export function updateInput(draft: RoutineDraft, routine: Routine): UpdateRoutin
     input.folder = { teamId: draft.teamId, projectId: draft.projectId ?? null };
   }
   const model = modelOf(draft.modelKey);
-  if (draft.agentId && (draft.agentId !== routine.agent.id || (model && !same(model, { provider: routine.agent.model.provider, id: routine.agent.model.id })))) {
-    input.agent = { id: draft.agentId, ...(model ? { model } : {}) };
+  const whereChanged = draft.where !== savedWhere(routine);
+  if (
+    draft.agentId &&
+    (draft.agentId !== routine.agent.id || whereChanged || (model && !same(model, { provider: routine.agent.model.provider, id: routine.agent.model.id })))
+  ) {
+    // `where` left out keeps the saved one; null sends the runs back to Otterflo cloud.
+    input.agent = { id: draft.agentId, ...(model ? { model } : {}), ...(whereChanged ? { where: draft.where } : {}) };
   }
   if (draft.mode !== routine.mode) input.mode = draft.mode;
   const budget = budgetInput(draft);

@@ -3,7 +3,8 @@
   "compilerOptions": {
     "paths": {
       "@/*": ["./src/*"],
-      "@otterflo/ui/*": ["../../packages/ui/src/*"]
+      "@otterflo/ui/*": ["../../packages/ui/src/*"],
+      "@otterflo/design": ["../../packages/design/src/index.ts"]
     }
   },
   "include": ["src"]

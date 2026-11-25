@@ -40,7 +40,7 @@ Email codes are Better Auth's email OTP plugin, at `/api/auth`, with the Better 
 
 ## Company lookup (W54, W63)
 
-The lookup reads the company's public site and finds its name, logo, colours, a one-line description, the business type and the tools it uses. It can start **as soon as the email is typed**, before the code is checked. Its findings are held on the server and are shown or applied only to a signed-in person whose **verified** address is the one the lookup was started for.
+The lookup reads the company's public site and finds its name, logo, colors, a one-line description, the business type and the tools it uses. It can start **as soon as the email is typed**, before the code is checked. Its findings are held on the server and are shown or applied only to a signed-in person whose **verified** address is the one the lookup was started for.
 
 | Method and path | Who | Body | Answer |
 |---|---|---|---|
@@ -54,6 +54,7 @@ The lookup reads the company's public site and finds its name, logo, colours, a 
 - **Polling.** Poll `GET …/lookups/:lookupId` every 500 ms until `status` is `done` or `failed`. A lookup takes a few seconds; one that hasn't finished after 60 seconds reads as `failed` (`timeout`).
 - **Rate limits.** 10 lookups per 10 minutes per client address, and 10 per hour per account (signed in) or per email address (signed out), cached ones included (a `needs_website` answer reads nothing and isn't counted). Then `429` `rate_limited` with `Retry-After`. They are counted in Redis; while Redis is down, lookups answer `503` `unavailable` rather than go on uncounted.
 - **Cache.** What a site gave is kept per domain for a day: a lookup of the same domain within the day reads nothing and answers `done` at once, with `cached: true`.
+- **Retention.** A lookup's email address and client address are kept up to 30 days (`contracts/product-api.md`, "Data retention"). Then the daily sweep clears them on a lookup a workspace was made from (its row stays, for where the company came from), and deletes any other lookup. A cleared lookup is no one's: polling it answers `held: true`, and it can't be confirmed (`404`).
 
 Lookup:
 
@@ -118,10 +119,10 @@ Every finding carries its `source`: where it was read.
 }
 ```
 
-- `source.kind`: `page` (a page of the site, with the `signal` read: a meta tag, a link, a script, JSON-LD, the title, page words), `logo` (colours read from the logo's pixels), `domain` (a name made from the domain, when the pages gave none) or `enrichment` (`{ "kind": "enrichment", "provider": "<name>" }`).
+- `source.kind`: `page` (a page of the site, with the `signal` read: a meta tag, a link, a script, JSON-LD, the title, page words), `logo` (colors read from the logo's pixels), `domain` (a name made from the domain, when the pages gave none) or `enrichment` (`{ "kind": "enrichment", "provider": "<name>" }`).
 - `name`: the site's name (`og:site_name`, JSON-LD `Organization.name`, `application-name`, the manifest, the title), and `short`, a short name for the workspace ("Fernway").
 - `logo`: the logo picked for the avatar, or null. Candidates, best first: `apple-touch-icon`, the web manifest's icons (largest first), a header image named like a logo (`header-image`), JSON-LD `Organization.logo` (`json-ld`), `og:image`, then the favicon when it is a PNG or SVG. The first that downloads as an image is picked. `logoCandidates` lists them all (at most 8). `preview` shows it before the workspace exists.
-- `colors`: at most 5, the accent first (`role: "accent"`, the first one that isn't near white, black or grey). From `meta theme-color`, the manifest's `theme_color` and `background_color`, and the logo: an SVG's fill and stroke colours, and a PNG's most common colours (decoded with Node's zlib, no image library). JPEG, WebP, GIF and ICO logos give no colours.
+- `colors`: at most 5, the accent first (`role: "accent"`, the first one that isn't near white, black or gray). From `meta theme-color`, the manifest's `theme_color` and `background_color`, and the logo: an SVG's fill and stroke colors, and a PNG's most common colors (decoded with Node's zlib, no image library). JPEG, WebP, GIF and ICO logos give no colors.
 - `description`: one line (at most 200 characters, cut at a sentence), from `meta description`, `og:description`, JSON-LD, or the About page's first paragraph.
 - `businessType.value` is one of the business types below, from schema.org types, the tools (Shopify is `ecommerce`) and the pages' words. `other` when nothing stands out.
 - `tools`: the tools spotted in the pages' scripts and links (`src/onboarding/lib/tool-patterns.ts`): Intercom, HubSpot, Stripe, Segment, Zendesk, Crisp, Drift, Google Analytics, Google Tag Manager, Notion, Linear, GitHub, Shopify, Mailchimp, Calendly, Hotjar, PostHog, Plausible, Typeform, Help Scout, Freshdesk, Salesforce (Pardot), WordPress and Webflow. `category` is `support`, `crm`, `payments`, `analytics`, `docs`, `engineering`, `commerce`, `marketing`, `scheduling`, `forms` or `website`.
@@ -191,7 +192,7 @@ OnboardingState:
     "blank": false,
     "lookupId": "6f1c…",
     "folder": "/General/Company",
-    "files": ["/General/Company/company.md", "/General/Company/brand/logo.png", "/General/Company/brand/colours.md"]
+    "files": ["/General/Company/company.md", "/General/Company/brand/logo.png", "/General/Company/brand/colors.md", "/General/Company/brand/tokens.json"]
   },
   "knowledge": { "status": "needs_model", "runId": null, "chatId": null },
   "teams": { "created": ["5d1e…"] },
@@ -239,8 +240,8 @@ OnboardingState:
 What it does, as the caller:
 
 1. Creates the workspace as `POST /v1/workspaces` does, and makes it the session's active workspace. The caller is its owner.
-2. Writes `/General/Company/` as the caller: `company.md` (what the company does, its customers, products and competitors when known, and the tools it uses, from the detected tools, each with where it was seen), `brand/logo.<ext>` and `brand/colours.md`. These are ordinary files: anyone can edit them later.
-3. Sets the logo as the **workspace avatar**, and the first colour as its **brand colour**: `GET /v1/workspaces/:id/avatar` serves the logo to members (below). Workspace and the workspaces of `GET /v1/me` carry both (`contracts/product-api.md`, "Workspaces"): `logo` is that route's absolute URL with a version (`…/avatar?v=1795500000000`, new when the logo changes), and `color` is `#RRGGBB`; each is null when unset. Better Auth's `organization.logo` holds the route's URL too.
+2. Writes `/General/Company/` as the caller: `company.md` (what the company does, its customers, products and competitors when known, and the tools it uses, from the detected tools, each with where it was seen), `brand/logo.<ext>`, `brand/colors.md` and `brand/tokens.json`, the brand kit's own file, made from the colors confirmed: the first is `primary`, and each is named from its hue and lightness with an id that is the slug of its name (`contracts/design.md`, "The brand kit"). These are ordinary files: anyone can edit them later.
+3. Sets the logo as the **workspace avatar**, and the first color as its **brand color**: `GET /v1/workspaces/:id/avatar` serves the logo to members (below). Workspace and the workspaces of `GET /v1/me` carry both (`contracts/product-api.md`, "Workspaces"): `logo` is that route's absolute URL with a version (`…/avatar?v=1795500000000`, new when the logo changes), and `color` is `#RRGGBB`; each is null when unset. Better Auth's `organization.logo` holds the route's URL too.
 4. With a usable model (included models count), starts the **company knowledge run** (below) when the company has a website, and the **first result** (below) at once, so the first answer comes while the person goes through the other steps. Without one (W63), `company.md` stays the plain one written from the findings, there is no `voice.md`, and `knowledge.status` and `firstResult.status` are `needs_model`.
 
 `GET /v1/workspaces/:id/avatar` (members, signed in or with an API key): the avatar's bytes with its content type, `Cache-Control: private, max-age=300`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` (an SVG can't run script). The API reads the file from the storage service as the caller; there is no public bucket URL. `404` when the workspace has none, or the file was deleted. `GET /v1/onboarding/lookups/:lookupId/logo` is served the same way.
@@ -349,10 +350,10 @@ Then `POST …/onboarding/steps/tools { "status": "done" }`, or `skipped`.
 
 | Table | What |
 |---|---|
-| `onboarding_lookups` | One per lookup: who asked (email, user, client address), the site, progress and error. Findings live in `company_profiles` |
+| `onboarding_lookups` | One per lookup: who asked (email, user, client address), the site, progress and error. Findings live in `company_profiles`. Email and client address are cleared within 30 days, and lookups that made no workspace deleted (migration `1795413300400` made `email` nullable) |
 | `company_profiles` | The day-long cache, one per domain: findings, the pages' text (for the knowledge run) and the logo picked |
 | `workspace_onboarding` | One per workspace: step, findings confirmed, choices, skipped steps, the knowledge and first result runs, the timer |
-| `workspace_branding` | The avatar (a node in `General/Company/brand`) and the colours: Workspace's `logo` and `color` |
+| `workspace_branding` | The avatar (a node in `General/Company/brand`) and the colors: Workspace's `logo` and `color` |
 | `workspace_domain_join`, `workspace_domain_joins` | Each workspace's join domain and switch, and every join |
 | `user_settings` | Each person's account settings: `suggest_to_colleagues` |
 | `workspace_join_blocks` | People an owner or admin removed, kept out of domain join until invited again (migration `1795380001501`) |

@@ -33,8 +33,12 @@ export interface CreateTaskInput {
   status?: TaskStatus;
   priority?: TaskPriority;
   assignee?: string | null;
+  /** "user:<id>": who approves. */
+  reviewer?: string | null;
   labels?: string[];
   due?: string | null;
+  /** A .design folder's path. */
+  design?: string | null;
 }
 
 export interface UpdateTaskInput {
@@ -46,6 +50,8 @@ export interface UpdateTaskInput {
   description?: string;
   labels?: string[];
   due?: string | null;
+  reviewer?: string | null;
+  design?: string | null;
   comment?: string;
   baseVersion?: number;
 }
@@ -162,8 +168,10 @@ export class TaskTools {
         status: input.status,
         priority: input.priority,
         assignee: this.assignee(input.assignee),
+        reviewer: input.reviewer,
         labels: input.labels,
         due: input.due,
+        design: input.design,
       });
       return this.detail(task);
     });
@@ -174,7 +182,7 @@ export class TaskTools {
       const { id, comment, baseVersion, ...fields } = input;
       const changes = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
       if (!Object.keys(changes).length && !comment) {
-        throw new ToolError('Nothing to change. Give a status, assignee, priority, title, description, labels, due date or a comment.');
+        throw new ToolError('Nothing to change. Give a status, assignee, priority, title, description, labels, due date, reviewer, design or a comment.');
       }
       let task: TaskDto | null = null;
       if (Object.keys(changes).length) {
@@ -257,8 +265,10 @@ export class TaskTools {
       status: task.status,
       priority: task.priority,
       assignee: ref(task.assignee),
+      ...(task.reviewer ? { reviewer: ref(task.reviewer) } : {}),
       labels: task.labels,
       due: task.due,
+      ...(task.design ? { design: task.design } : {}),
       team: task.teamId ? (names.teams.get(task.teamId) ?? null) : null,
       project: task.projectId ? (names.projects.get(task.projectId) ?? null) : null,
       path: task.path,

@@ -12,8 +12,12 @@ export interface CheckedFields {
   priority: TaskPriority | null;
   /** As written: "user:<id>" or "agent:<id>". */
   assignee: string | null;
+  /** As written: "user:<id>". */
+  reviewer: string | null;
   labels: string[];
   due: string | null;
+  /** The design's path. */
+  design: string | null;
 }
 
 export interface TaskCheck {
@@ -33,6 +37,6 @@ export function checkTaskText(path: string, text: string): TaskCheck {
   if (bytes.length > MAX_TASK_FILE_BYTES) parsed = unreadableTask(name, tooLargeMessage('This task file'));
   else if (decodeText(bytes) === null) parsed = unreadableTask(name, NOT_TEXT);
   else parsed = parseTaskFile(text, name);
-  const { id, title, status, priority, assignee, labels, due } = parsed;
-  return { task: true, error: parsed.error, recovered: parsed.recovered, fields: { id, title, status, priority, assignee, labels, due } };
+  const { id, title, status, priority, assignee, reviewer, labels, due, design } = parsed;
+  return { task: true, error: parsed.error, recovered: parsed.recovered, fields: { id, title, status, priority, assignee, reviewer, labels, due, design } };
 }

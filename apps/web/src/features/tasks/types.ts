@@ -150,7 +150,8 @@ export interface Run {
   mode: RunMode;
   budget: { maxCostCents: number; maxMinutes: number };
   usage: { inputTokens: number; outputTokens: number; costCents: number | null };
-  sandbox: { kind: SandboxKind } | null;
+  /** `runnerId` with `kind: "runner"`: the remote runner the run was sent to (contracts/remote-runners.md). */
+  sandbox: { kind: SandboxKind; runnerId?: string } | null;
   summary: string | null;
   error: string | null;
   changedFiles: string[];
@@ -267,7 +268,8 @@ export interface UpdateProjectInput {
 export interface StartRunInput {
   agent: string;
   model?: { provider: string; id: string };
-  where?: SandboxKind;
+  /** A sandbox kind, or a remote runner as `runner:<id>` (contracts/remote-runners.md, "Where a run goes"). */
+  where?: SandboxKind | `runner:${string}`;
   budget?: { maxCostCents?: number; maxMinutes?: number };
   mode?: RunMode;
 }

@@ -117,3 +117,17 @@ describe('apiKeyFromHeaders', () => {
     expect(apiKeyFromHeaders({})).toBeNull();
   });
 });
+
+describe('Google tokens at rest', () => {
+  it('has Better Auth encrypt the access and refresh tokens, and encrypts the id token itself', async () => {
+    expect(options.account.encryptOAuthTokens).toBe(true);
+    const hooks = options.databaseHooks.account;
+    const created = await hooks.create.before({ providerId: 'google', accessToken: 'ya29.x', idToken: 'a.b.c' } as never, null);
+    expect(created.data).toMatchObject({ providerId: 'google', accessToken: 'ya29.x' });
+    expect(created.data.idToken).toMatch(/^[0-9a-f]+$/);
+    const updated = await hooks.update.before({ idToken: 'a.b.c', scope: 'openid' } as never, null);
+    expect(updated?.data.idToken).toMatch(/^[0-9a-f]+$/);
+    // A change without an id token is left as it is.
+    expect(await hooks.update.before({ scope: 'openid' } as never, null)).toBeUndefined();
+  });
+});

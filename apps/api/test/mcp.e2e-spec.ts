@@ -67,6 +67,30 @@ describe('MCP server (e2e)', () => {
       'list_routines',
       'create_routine',
       'update_routine',
+      // contracts/design.md, "Comments": test/comments.e2e-spec.ts covers these.
+      'list_comments',
+      'add_comment',
+      'reply_comment',
+      'resolve_comment',
+      // contracts/design.md, "Agents: the design tools": test/designs.e2e-spec.ts covers these.
+      'design_create',
+      'design_get_info',
+      'design_get_layers',
+      'design_get_html',
+      'design_check',
+      'design_create_artboard',
+      'design_write_html',
+      'design_update_styles',
+      'design_set_text',
+      'design_rename_nodes',
+      'design_move_nodes',
+      'design_duplicate_nodes',
+      'design_delete_nodes',
+      'design_add_asset',
+      // contracts/design.md, "Screenshots and export" and "Live data".
+      'design_screenshot',
+      'design_bind_data',
+      'design_unbind',
     ]);
   });
 

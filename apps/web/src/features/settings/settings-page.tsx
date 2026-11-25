@@ -16,10 +16,13 @@ import { initials } from "@/lib/api/use-workspace";
  */
 export function SettingsPage({
   title,
+  description,
   action,
   children,
 }: {
   title: string;
+  /** A grey line under the title (W99). */
+  description?: ReactNode;
   action?: ReactNode;
   children?: ReactNode;
 }) {
@@ -27,7 +30,14 @@ export function SettingsPage({
     <ShortcutScope page className="flex flex-1 flex-col items-center px-6 pt-8 pb-16">
       <div className="flex w-full max-w-[896px] min-w-0 flex-col gap-8">
         <header className="flex min-h-7 items-center justify-between gap-4">
-          <h1 className="text-lg font-semibold tracking-[-0.01em]">{title}</h1>
+          {description ? (
+            <div className="flex min-w-0 flex-col gap-1">
+              <h1 className="text-lg font-semibold tracking-[-0.01em]">{title}</h1>
+              <p className="text-sm text-muted-foreground">{description}</p>
+            </div>
+          ) : (
+            <h1 className="text-lg font-semibold tracking-[-0.01em]">{title}</h1>
+          )}
           {action}
         </header>
         {children}

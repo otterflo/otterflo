@@ -11,6 +11,8 @@ import { sourcesQuery } from "@/features/sources/api";
 import { isTableTab, parseTableTab, tableTabId } from "@/features/sources/table-tab";
 import { at, idFromSlug, type Target } from "@/lib/links";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
+import { useDesignFocus } from "@/features/design/design-focus";
+import { isDesignNode } from "./display-name";
 import type { ChatPanelFile } from "@/shell/slots";
 import { useRegisterLayout, type LayoutPreset, type PanelControl } from "@/shell/layout-store";
 import { useShellSlot } from "@/shell/slots";
@@ -118,7 +120,8 @@ export function FilesWorkbench() {
     const first = !linkHandled.current;
     linkHandled.current = true;
     if (!linked || (!first && linked === files.tabs.active)) return;
-    if (state.nodes.get(linked)?.kind === "file") actions.open(linked);
+    const node = state.nodes.get(linked);
+    if (node?.kind === "file" || isDesignNode(node)) actions.open(linked);
     else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
@@ -137,12 +140,14 @@ export function FilesWorkbench() {
   }, [targetKey, showing, navigate]);
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
+  // A design's selected layer rides along on its chip (W105).
+  const focus = useDesignFocus(active && isDesignNode(active) ? active.id : null);
   const activeFile = useMemo<ChatPanelFile | null>(
     () =>
-      active && active.kind === "file"
-        ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null }
+      active && (active.kind === "file" || isDesignNode(active))
+        ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null, detail: focus?.label ?? null }
         : null,
-    [active, state],
+    [active, state, focus?.label],
   );
 
   // The title bar's layout buttons and menu (W78–W79), while a file is open beside the chat.

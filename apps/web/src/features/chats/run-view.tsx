@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "@otterflo/ui/components/sonner";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { RunList, RunRow, RunStatusIcon } from "@otterflo/ui/components/run-row";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -17,6 +18,7 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
 import { useFilesState } from "@/features/files/files-store";
@@ -24,6 +26,9 @@ import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { BudgetStopNotice } from "@/features/spend/ask";
+import { useRunners } from "@/features/runners/api";
+import { EndedBadge, endingRunnerName, RunnerEndedBody, RunnerWaitNotice, runnerOf } from "@/features/runners/run-notice";
+import { ranFor, runnerEnding, runnerWait, type RunnerEnding } from "@/features/runners/run-wait";
 import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
 import { ChatLine, ForChip, LineHeader } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
@@ -58,9 +63,28 @@ export interface RunViewProps {
   onDenyingChange: (approvalId: string | null) => void;
   /** Opens a workspace path in the editor. */
   openPath: (path: string) => void;
+  /**
+   * A run its remote runner ended (W103): start it again, the same way, on the same runner. The
+   * buttons show only when given, and only to the person the run was for.
+   */
+  onStartAgain?: (runId: string) => void;
+  /** The same, somewhere else: the chat opens its agent menu. */
+  onStartElsewhere?: (runId: string) => void;
 }
 
-export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath }: RunViewProps) {
+export function RunView({
+  runId,
+  replies,
+  fallbackAgent,
+  workspaceId,
+  viewerId,
+  live,
+  denyingId,
+  onDenyingChange,
+  openPath,
+  onStartAgain,
+  onStartElsewhere,
+}: RunViewProps) {
   const run = useRun(runId, { follow: live });
   const store = useRunsStore();
   const agentId = run.run?.agent.id ?? replies[0]?.author.agent?.id ?? fallbackAgent?.id ?? null;
@@ -73,6 +97,19 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
   const active = isRunActive(run);
   const { shared } = useSharedChat();
   const forViewer = personId === viewerId;
+
+  // A run sent to a remote runner (W103): while it waits for the runner, and once the runner ended it.
+  // Members see no runners: the line names none then.
+  const { workspace } = useActiveWorkspace();
+  const { runners } = useRunners(workspaceId, workspace.role);
+  const runnerId = run.run?.sandbox?.kind === "runner" ? (run.run.sandbox.runnerId ?? null) : null;
+  const runner = runnerOf(runners, runnerId);
+  const status = run.status ?? run.run?.status ?? null;
+  const onRunner = Boolean(runnerId) && active;
+  const now = useNow(15_000, onRunner);
+  const wait = onRunner ? runnerWait({ status, createdAt: run.run?.createdAt, runnerId }, runner, new Date(now)) : null;
+  const ending = status === "failed" && !run.endHidden ? runnerEnding(run.error ?? run.run?.error, { onRemoteRunner: Boolean(runnerId) }) : null;
+  const runnerName = ending ? endingRunnerName(ending, runner) : null;
   // In a shared chat the first step says whose access the agent works with (W28).
   const accessNote = shared && personName ? `with ${forViewer ? "your" : `${firstName(personName)}'s`} access` : null;
   const firstSteps = run.blocks.find((block) => block.kind === "steps")?.key;
@@ -135,7 +172,15 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
             ),
           )}
 
-      {active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
+      {wait ? (
+        <RunnerWaitNotice
+          wait={wait}
+          runner={runner}
+          onStop={forViewer ? stop : undefined}
+          stopping={run.stopping}
+          stopKeys={live ? "mod+." : undefined}
+        />
+      ) : active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
         run.status === "queued" ? (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             <RunStatusIcon status="queued" />
@@ -156,7 +201,15 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
         </span>
       ) : null}
 
-      <RunEnd run={run} viewerId={viewerId} workspaceId={workspaceId} openPath={openPath} />
+      <RunEnd
+        run={run}
+        viewerId={viewerId}
+        workspaceId={workspaceId}
+        openPath={openPath}
+        ending={ending}
+        onStartAgain={forViewer && onStartAgain ? () => onStartAgain(runId) : undefined}
+        onStartElsewhere={forViewer && onStartElsewhere ? () => onStartElsewhere(runId) : undefined}
+      />
     </>
   );
 
@@ -167,10 +220,29 @@ export function RunView({ runId, replies, fallbackAgent, workspaceId, viewerId, 
         <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="wand" />} className="[&>div]:gap-2">
           <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
             {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
+            {ending ? <EndedBadge /> : null}
           </LineHeader>
           {body}
         </ChatLine>
       </article>
+    );
+  }
+  if (ending) {
+    // W103: a run its runner ended is a card of its own, with Start again on ⌘↵ while focus is in it.
+    return (
+      <ShortcutScope
+        render={<article />}
+        aria-label={`${agentName} on ${runnerName}, ended`}
+        className="flex flex-col rounded-xl border border-destructive/25 bg-background"
+      >
+        <header className="flex h-10 items-center gap-2 border-b border-border px-3">
+          <AgentLogo agent={agent} size={18} builtInMark="wand" />
+          <span className="text-sm font-semibold text-foreground">{agentName}</span>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">on {runnerName}</span>
+          <EndedBadge />
+        </header>
+        <div className="flex flex-col gap-2.5 p-3">{body}</div>
+      </ShortcutScope>
     );
   }
   return (
@@ -250,7 +322,24 @@ function ApprovalBlock({
 }
 
 /** How the run ended: the reason it failed or stopped, the files it changed, what it used. */
-function RunEnd({ run, viewerId, workspaceId, openPath }: { run: RunState; viewerId: string; workspaceId: string; openPath: (path: string) => void }) {
+function RunEnd({
+  run,
+  viewerId,
+  workspaceId,
+  openPath,
+  ending,
+  onStartAgain,
+  onStartElsewhere,
+}: {
+  run: RunState;
+  viewerId: string;
+  workspaceId: string;
+  openPath: (path: string) => void;
+  /** Its remote runner ended it (W103): the reason comes with Start again and Start elsewhere. */
+  ending?: RunnerEnding | null;
+  onStartAgain?: () => void;
+  onStartElsewhere?: () => void;
+}) {
   // A failed run shows what it got done the same way a finished one does (runEndParts).
   const end = runEndParts(run);
   if (!end) return null;
@@ -258,7 +347,15 @@ function RunEnd({ run, viewerId, workspaceId, openPath }: { run: RunState; viewe
 
   return (
     <div className="flex flex-col gap-2">
-      {end.error ? (
+      {end.error && ending ? (
+        <RunnerEndedBody
+          error={end.error}
+          ending={ending}
+          context={endedContext(run)}
+          onStartAgain={onStartAgain}
+          onStartElsewhere={onStartElsewhere}
+        />
+      ) : end.error ? (
         <p className="flex items-start gap-2 text-sm text-destructive">
           <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden className="mt-px size-4 shrink-0" />
           <span>{end.error}</span>
@@ -328,6 +425,13 @@ function HiddenRunEnd({
       )}
     </p>
   );
+}
+
+/** "Ran 6 min before it ended", or "Never started" for a run no runner picked up. */
+function endedContext(run: RunState): string | null {
+  const ran = ranFor(run.run?.startedAt, run.run?.finishedAt);
+  if (ran) return ran.charAt(0).toUpperCase() + ran.slice(1);
+  return run.run && !run.run.startedAt ? "Never started" : null;
 }
 
 function stoppedLine(run: RunState, viewerId: string): string {

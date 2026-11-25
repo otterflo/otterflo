@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
   AlertDialog,
@@ -22,34 +22,32 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import {
   ArrowDataTransferHorizontalIcon,
   ArrowExpand01Icon,
-  ArrowRight01Icon,
   ArrowShrink02Icon,
   Cancel01Icon,
   HistoryIcon,
   HugeiconsIcon,
-  Tick02Icon,
 } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authorLabel } from "@/lib/storage/authors";
 import type { ConflictError, StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { ancestorsOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
+import { descendantIds, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
+import { KitFolderView } from "@/features/design/brand-kit/kit-view";
+import { DesignView } from "@/features/design/design-view";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
-import { currentPath, displayName, fileRole, isTaskFilePath } from "../display-name";
-import { TeamFolderSquare } from "../file-icon";
+import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from "../display-name";
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { NodeIcon } from "../node-icon";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
 import { useFileActions, type SaveOutcome } from "../use-file-actions";
-import { useCanWrite, useTeamsByRoot } from "../use-teams";
+import { useCanWrite } from "../use-teams";
 import { HistoryDrawer } from "./history-drawer";
 import type { BodyMode, FileBodyProps } from "./file-body";
 import { MarkdownBody, MarkdownTrailing } from "./markdown-body";
@@ -59,15 +57,12 @@ import { SheetView } from "./sheet-view";
 import { TaskFileBody } from "./task-file-body";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
+import { retryDelay } from "./autosave";
+import { Breadcrumb, SaveStatus } from "./file-bar";
 import { ViewingVersion } from "./viewing-version";
 
-/** Autosave waits this long after the last change (W64, the founder's default: save like Notion). */
-const AUTOSAVE_MS = 800;
-
-/** After a failed save, autosave tries again after 2, 4, 8… seconds, at most 30. */
-export function retryDelay(failures: number): number {
-  return failures <= 0 ? AUTOSAVE_MS : Math.min(30_000, 2000 * 2 ** (failures - 1));
-}
+// Autosave's timing lives in ./autosave, which the design canvas shares.
+export { retryDelay } from "./autosave";
 
 /** How a file opens when nobody chose: documents and sheets as previews, other text in the editor. */
 function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
@@ -143,7 +138,8 @@ export function EditorPanel({
           }
           const tab = getNode(state, id);
           if (!tab) return null;
-          const signal = agents.nodes.has(id) ? (
+          const working = agents.nodes.has(id) || (isDesignNode(tab) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
+          const signal = working ? (
             <Spinner className="size-3" aria-label="An agent is working on this" />
           ) : files.drafts[id] ? (
             <FileTabDot variant="unsaved" />
@@ -181,6 +177,12 @@ export function EditorPanel({
         <div className="relative flex min-w-0 flex-1 flex-col">
           {activeId && isTableTab(activeId) ? (
             <TableTabView key={activeId} id={activeId} />
+          ) : node && session && isDesignNode(node) ? (
+            // A design opens on its canvas, full width (contracts/design.md, "In Files").
+            <DesignView key={node.id} node={node} />
+          ) : node && session && node.kind === "folder" && !isDesignNode(node) ? (
+            // A folder opens in a tab only as a brand kit: its Kit view (W107, features/design/brand-kit).
+            <KitFolderView key={node.id} node={node} />
           ) : node && session ? (
             <FileEditor key={node.id} node={node} storage={session.storage} workspaceId={workspace.id} files={files} />
           ) : (
@@ -608,56 +610,6 @@ function FileEditor({
         </AlertDialogContent>
       </AlertDialog>
     </>
-  );
-}
-
-/** W64 and W67's save state: "Saved", "Saving…", or "Not saved" with a retry. */
-function SaveStatus({ status, onRetry }: { status: "saved" | "saving" | "unsaved"; onRetry?: () => void }) {
-  if (status === "saving")
-    return (
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
-        <Spinner variant="current" className="size-3" aria-hidden />
-        Saving…
-      </span>
-    );
-  if (status === "unsaved")
-    return (
-      <span className="flex items-center gap-1.5 text-xs text-warning" role="status">
-        Not saved
-        {onRetry ? (
-          <Button size="sm" variant="ghost" onClick={onRetry}>
-            Retry
-          </Button>
-        ) : null}
-      </span>
-    );
-  return (
-    <span className="flex items-center gap-1 text-xs text-muted-foreground" role="status">
-      <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-      Saved
-    </span>
-  );
-}
-
-/** Where the file is: its team folder, its folders, its name. */
-function Breadcrumb({ node, trailing, className }: { node: TreeNode; trailing?: ReactNode; className?: string }) {
-  const state = useTreeState();
-  const { byRoot } = useTeamsByRoot();
-  const chain = ancestorsOf(state, node.id);
-  return (
-    <div className={cn("flex h-8 shrink-0 items-center gap-1.5", className)}>
-      <nav aria-label="File location" className="flex min-w-0 flex-1 items-center gap-1.5">
-        {chain.map((ancestor, index) => (
-          <Fragment key={ancestor.id}>
-            {index === 0 ? <TeamFolderSquare team={byRoot.get(ancestor.id) ?? { color: "indigo" }} size={14} /> : null}
-            <span className="truncate text-xs text-muted-foreground">{ancestor.name}</span>
-            <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          </Fragment>
-        ))}
-        <span className="truncate text-xs font-medium text-foreground">{displayName(node, state)}</span>
-      </nav>
-      <div className="flex shrink-0 items-center gap-2">{trailing}</div>
-    </div>
   );
 }
 

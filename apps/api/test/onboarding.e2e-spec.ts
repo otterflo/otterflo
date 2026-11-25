@@ -561,7 +561,7 @@ describe('onboarding (e2e)', () => {
         blank: false,
         lookupId,
         folder: '/General/Company',
-        files: ['/General/Company/company.md', '/General/Company/brand/logo.png', '/General/Company/brand/colors.md'],
+        files: ['/General/Company/company.md', '/General/Company/brand/logo.png', '/General/Company/brand/colors.md', '/General/Company/brand/tokens.json'],
       });
       expect(body.company.tools.map((tool: Json) => tool.id)).toEqual(['intercom', 'hubspot', 'stripe']);
 
@@ -584,6 +584,11 @@ describe('onboarding (e2e)', () => {
       expect(companyMd).not.toContain('Portland');
       expect(nodeAt(ws, '/General/Company/company.md')!.versions.at(-1)!.createdBy).toMatchObject({ userId: priya.userId, agent: null });
       expect(textAt(ws, '/General/Company/brand/colors.md')).toContain('- #1F7A4D (accent)');
+      // The brand kit's tokens.json beside it (contracts/design.md, "The brand kit"): the first color is primary.
+      const tokens = JSON.parse(textAt(ws, '/General/Company/brand/tokens.json')!);
+      expect(tokens).toMatchObject({ format: 1, name: 'Fernway', fonts: [], radii: [], logos: ['logo.png'] });
+      expect(tokens.colors[0]).toEqual({ id: 'green-700', name: 'Green 700', value: '#1F7A4D', role: 'primary' });
+      expect(tokens.colors.slice(1).every((color: { role?: string }) => color.role === undefined)).toBe(true);
       expect(nodeAt(ws, '/General/Company/brand/logo.png')!.versions.at(-1)!.content.equals(ICON)).toBe(true);
       // No model: no voice.md.
       expect(nodeAt(ws, '/General/Company/voice.md')).toBeUndefined();

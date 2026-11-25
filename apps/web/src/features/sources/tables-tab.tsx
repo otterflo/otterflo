@@ -18,6 +18,7 @@ import { isQueryable } from "./connect";
 import { describeError, queryErrorText } from "./errors";
 import { AnswerChips, AnswerTable } from "./query-result";
 import { MaskedIcon, ReadOnlyChip } from "./source-bits";
+import { RunnerFixCard, useSourceRunner } from "./runner-source-bits";
 import type { SourceTab } from "./search";
 import { browseSql, cellText, findTable, isNumeric, PAGE_SIZE, pageLabel, rowsLabel, tableId } from "./table-query";
 
@@ -55,6 +56,23 @@ export function TablesTab({
   const table = schema.data ? (findTable(schema.data.tables, wanted) ?? (wanted ? undefined : schema.data.tables[0])) : undefined;
   const ruled = rules.data ? findTable(rules.data.tables, wanted ?? (table ? tableId(table) : undefined)) : undefined;
 
+  if (!queryable && source.runner) {
+    return barred(
+      <RunnerNotice source={source}>
+        <Notice
+          title={source.status === "untested" ? "Test the connection first" : "This database can't be queried"}
+          body={
+            source.status === "untested"
+              ? manage
+                ? "Nothing is read until a connection test passes."
+                : "An owner or admin needs to test its connection first."
+              : (source.statusMessage ?? "Its last connection test failed.")
+          }
+          action={manage ? <Button size="sm" variant="outline" onClick={() => onManage("access")}>Open Access</Button> : null}
+        />
+      </RunnerNotice>,
+    );
+  }
   if (!queryable) {
     return barred(
       <Notice
@@ -317,6 +335,17 @@ function GridSkeleton() {
           <Skeleton className="h-2.5 w-24" />
         </div>
       ))}
+    </div>
+  );
+}
+
+/** A database whose runner was removed or is offline (W103): the fix, in place of the notice. */
+function RunnerNotice({ source, children }: { source: Source; children: ReactNode }) {
+  const { state } = useSourceRunner(source);
+  if (state !== "removed" && state !== "offline") return <>{children}</>;
+  return (
+    <div className="flex flex-1 items-start justify-center overflow-y-auto px-6 pt-16 pb-10">
+      <RunnerFixCard source={source} />
     </div>
   );
 }

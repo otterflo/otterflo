@@ -1,4 +1,5 @@
 import { childrenOf, shareRoots, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { isDesignNode } from "./display-name";
 import type { EditIntent } from "./files-store";
 
 /** One line of the explorer: a node, or the field for naming a new one. */
@@ -22,7 +23,8 @@ export function orderedRoots(state: TreeState, teamRootOrder: readonly string[])
 
 /**
  * The rows the explorer shows: team folders, and the contents of each open folder, depth
- * first. A new file or folder being named appears at the top of its folder.
+ * first. A new file or folder being named appears at the top of its folder. A design (a `.design`
+ * folder) is one row: its files stay out of the tree (contracts/design.md, "In Files").
  */
 export function explorerRows(
   state: TreeState,
@@ -35,7 +37,7 @@ export function explorerRows(
 
   const visit = (node: TreeNode, depth: number) => {
     rows.push({ type: "node", node, depth });
-    if (node.kind !== "folder" || !expanded.has(node.id)) return;
+    if (node.kind !== "folder" || isDesignNode(node) || !expanded.has(node.id)) return;
     if (creating && creating.parentId === node.id) {
       rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth: depth + 1 });
     }

@@ -31,9 +31,11 @@ describe('parseTaskFile', () => {
       status: 'in_progress',
       priority: 'high',
       assignee: 'agent:claude-code',
+      reviewer: null,
       startedBy: 'user:priya',
       labels: ['email', 'launch'],
       due: '2026-12-04',
+      design: null,
       rank: 'a0V',
       description: 'Write three emails for the spring launch: announcement, reminder, last call.\nUse the dates in ../Q4 roadmap.md.',
       error: null,
@@ -66,7 +68,7 @@ describe('parseTaskFile', () => {
       description: 'Just notes, no front matter.',
       error: NO_DETAILS,
       recovered: false,
-      unreadable: ['id', 'title', 'status', 'priority', 'assignee', 'startedBy', 'labels', 'due', 'rank'],
+      unreadable: ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'rank'],
     });
     // Front matter that is a list has none of the task's lines: the defaults, read with recovery.
     expect(parseTaskFile('---\n- a list\n---\n', 'GEN-1 x.md')).toMatchObject({ id: 'GEN-1', status: 'todo', error: null, recovered: true });
@@ -138,7 +140,7 @@ describe('updateTaskFile', () => {
 
   it('writes new files that read back the same', () => {
     const text = renderTaskFile(
-      { id: 'MKT-13', title: 'Plan the webinar', status: 'todo', priority: 'medium', assignee: 'user:abc', startedBy: null, labels: ['events'], due: '2026-12-10', rank: 'a1' },
+      { id: 'MKT-13', title: 'Plan the webinar', status: 'todo', priority: 'medium', assignee: 'user:abc', reviewer: null, startedBy: null, labels: ['events'], due: '2026-12-10', design: null, rank: 'a1' },
       'Pick a date.\n\nInvite the partners.',
     );
     expect(text).toBe(
@@ -263,8 +265,30 @@ describe('changing a file that read only with recovery', () => {
   });
 });
 
+describe('the keys reviewer and design (contracts/design.md, "Design requests")', () => {
+  it('reads them, and leaves a bad value unread with a plain-words error', () => {
+    const good = parseTaskFile('---\nid: MKT-31\ntitle: Social posts\nreviewer: user:priya\ndesign: Marketing/Spring launch/social-posts.design/\n---\n', 'MKT-31 Social posts.md');
+    expect(good).toMatchObject({ reviewer: 'user:priya', design: '/Marketing/Spring launch/social-posts.design', error: null, unreadable: [] });
+    const bad = parseTaskFile('---\nid: MKT-31\ntitle: Social posts\nreviewer: agent:claude-code\ndesign: posts.md\n---\n', 'MKT-31 Social posts.md');
+    expect(bad).toMatchObject({ title: 'Social posts', status: 'todo', reviewer: null, design: null, unreadable: ['reviewer', 'design'] });
+    expect(bad.error).toMatch(/the reviewer "agent:claude-code"/);
+    expect(bad.error).toMatch(/"posts\.md" isn't the path of a design/);
+    expect(parseTaskFile('---\nid: MKT-31\nreviewer user:priya\n---\n', 'x.md').unreadable).toEqual(['reviewer']);
+  });
+
+  it('writes them in place, in their order, and clears them', () => {
+    const text = renderTaskFile(
+      { id: 'MKT-31', title: 'Social posts', status: 'todo', priority: 'none', assignee: null, reviewer: 'user:priya', startedBy: null, labels: [], due: null, design: '/Marketing/a.design', rank: 'a0' },
+    );
+    expect(text).toBe('---\nid: MKT-31\ntitle: Social posts\nstatus: todo\npriority: none\nreviewer: user:priya\ndesign: /Marketing/a.design\nrank: a0\n---\n');
+    const changed = updateTaskFile(text, { reviewer: 'user:dana', design: null });
+    expect(changed).toBe('---\nid: MKT-31\ntitle: Social posts\nstatus: todo\npriority: none\nreviewer: user:dana\nrank: a0\n---\n');
+    expect(updateTaskFile('---\nid: MKT-31\ntitle: Social posts\n---\n', { design: '/Marketing/a.design' })).toBe('---\nid: MKT-31\ntitle: Social posts\ndesign: /Marketing/a.design\n---\n');
+  });
+});
+
 describe('repairTaskFile', () => {
-  const fields = { id: 'MKT-12', title: 'Draft launch emails', status: 'in_progress' as const, priority: 'none' as const, assignee: null, startedBy: null, labels: ['email'], due: null, rank: 'a0' };
+  const fields = { id: 'MKT-12', title: 'Draft launch emails', status: 'in_progress' as const, priority: 'none' as const, assignee: null, reviewer: null, startedBy: null, labels: ['email'], due: null, design: null, rank: 'a0' };
 
   it('rebuilds the front matter in order, keeping unknown keys, unreadable lines as comments, and the rest of the file', () => {
     const text = '---\nstatus: doing!\nowner_notes: keep me\ntitle Draft\n---\n\n# Plan\n\nKeep --- this.\n';

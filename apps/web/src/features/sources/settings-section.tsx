@@ -48,6 +48,7 @@ export function DatabasesSection() {
                 <span className="truncate text-sm">{source.name}</span>
                 <span className="truncate text-xs text-muted-foreground">
                   {source.folder.name} · {source.tables} {source.tables === 1 ? "table" : "tables"}
+                  {source.runner ? ` · through ${source.runner.name}` : ""}
                 </span>
               </span>
               <StatusDot status={source.status} />

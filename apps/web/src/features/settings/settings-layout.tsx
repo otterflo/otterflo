@@ -9,6 +9,7 @@ import {
   HugeiconsIcon,
   Key01Icon,
   SecurityCheckIcon,
+  ServerStack01Icon,
   UserCircleIcon,
   UserMultipleIcon,
   Wallet01Icon,
@@ -16,11 +17,15 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, type SettingsPage } from "@/lib/links";
+import { useRunners } from "@/features/runners/api";
+import { canManageWorkspace } from "./permissions";
 
 interface NavItem {
   page: SettingsPage;
   label: string;
   icon: IconSvgElement;
+  /** Shown to owners and admins only (W99: members don't see runners). */
+  admins?: boolean;
 }
 
 interface NavGroup {
@@ -45,6 +50,7 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
       { page: "api-keys", label: "API keys and agents", icon: Key01Icon },
       { page: "connections", label: "Connections", icon: ConnectIcon },
       { page: "models", label: "Models", icon: CpuIcon },
+      { page: "runners", label: "Runners", icon: ServerStack01Icon, admins: true },
       { page: "agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
     ],
   },
@@ -64,6 +70,10 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
  */
 export function SettingsLayout() {
   const { workspace } = useActiveWorkspace();
+  const admin = canManageWorkspace(workspace.role);
+  // The Runners row counts the workspace's runners (W99); members never ask.
+  const runners = useRunners(workspace.id, workspace.role);
+  const counts: Partial<Record<SettingsPage, number>> = { runners: runners.query.data?.length };
   return (
     <div className="flex min-h-0 flex-1">
       <nav
@@ -90,9 +100,11 @@ export function SettingsLayout() {
                 {group.label}
               </div>
             ) : null}
-            {group.items.map((item) => (
-              <NavLink key={item.page} item={item} />
-            ))}
+            {group.items
+              .filter((item) => !item.admins || admin)
+              .map((item) => (
+                <NavLink key={item.page} item={item} count={counts[item.page]} />
+              ))}
           </div>
         ))}
       </nav>
@@ -104,7 +116,7 @@ export function SettingsLayout() {
 }
 
 /** A 26 row: a 16px muted icon and 13px text; the open page is indigo on the tint. */
-function NavLink({ item }: { item: NavItem }) {
+function NavLink({ item, count }: { item: NavItem; count?: number }) {
   return (
     <Link
       {...at.settings(item.page)}
@@ -116,7 +128,8 @@ function NavLink({ item }: { item: NavItem }) {
         aria-hidden
         className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-tint-foreground"
       />
-      <span className="truncate">{item.label}</span>
+      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-tint-foreground">{count}</span> : null}
     </Link>
   );
 }

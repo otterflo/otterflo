@@ -1,0 +1,111 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { parseArtboard } from '@otterflo/design';
+import { describe, expect, it } from 'vitest';
+import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
+import type { TaskTools } from '../../../tasks/services/task-tools.js';
+import { DESIGN_TOOLS, ruleForTool } from '../../../tool-rules/lib/tool-catalog.js';
+import type { DesignEvent } from '../design-events.js';
+import { DesignError, type DesignFiles } from '../design-files.js';
+import { DESIGN_TOOL_NAMES } from '../design-tools.js';
+import { checkImageBytes, cssValue, type DesignToolContext, layerOutline, splitRoot } from '../design-toolset.js';
+
+const published: DesignEvent[] = [];
+const design = { node: { id: 'n1', path: '/Marketing/a.design' }, path: '/Marketing/a.design', name: 'a.design' };
+
+/** A context whose files resolve one design and fail on anything else. */
+const context = (): DesignToolContext => ({
+  files: {
+    resolve: async () => design,
+    list: async () => {
+      throw new DesignError(404, 'No artboard "Story" in a.design. design_get_info lists its artboards.');
+    },
+  } as unknown as DesignFiles,
+  workspaceId: 'w1',
+  agent: { id: 'claude-code', name: 'Claude Code' },
+  person: { id: 'u1', name: 'Priya Shah' },
+  runId: null,
+  writeScope: null,
+  publish: async (_node, event) => {
+    published.push(event);
+  },
+});
+
+async function connected() {
+  const server = createMcpServer(
+    () => Promise.reject(new Error('No storage in this test.')),
+    () => ({}) as TaskTools,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async () => context(),
+  );
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(clientSide);
+  return client;
+}
+
+describe('the design tools on the MCP server', () => {
+  it('lists them as the tool catalog has them; the read tools only read', async () => {
+    const client = await connected();
+    const tools = (await client.listTools()).tools.filter((tool) => (DESIGN_TOOL_NAMES as readonly string[]).includes(tool.name));
+    expect(tools.map((tool) => ({ tool: tool.name, title: tool.title, readOnly: tool.annotations?.readOnlyHint === true })).sort((a, b) => a.tool.localeCompare(b.tool))).toEqual(
+      DESIGN_TOOLS.filter((t) => (DESIGN_TOOL_NAMES as readonly string[]).includes(t.tool))
+        .map(({ tool, title, readOnly }) => ({ tool, title, readOnly }))
+        .sort((a, b) => a.tool.localeCompare(b.tool)),
+    );
+    // The write tools run by default; a workspace can still make them ask.
+    expect(DESIGN_TOOL_NAMES.every((name) => DESIGN_TOOLS.some((t) => t.tool === name))).toBe(true);
+    for (const tool of DESIGN_TOOLS.filter((t) => !t.readOnly)) expect(ruleForTool(tool.tool, {}, false), tool.tool).toBe('allowed');
+    await client.close();
+  });
+
+  it('answers a problem as a tool error and tells the activity stream it failed', async () => {
+    published.length = 0;
+    const client = await connected();
+    const result = await client.callTool({ name: 'design_set_text', arguments: { path: '/Marketing/a.design', artboard: 'Story', oid: 'abc123', text: 'Hi' } });
+    expect(result).toEqual({ isError: true, content: [{ type: 'text', text: 'No artboard "Story" in a.design. design_get_info lists its artboards.' }] });
+    expect(published.map((e) => [e.type, (e as { status?: string }).status, (e as { tool?: string }).tool])).toEqual([
+      ['design.activity', 'started', 'design_set_text'],
+      ['design.activity', 'failed', 'design_set_text'],
+    ]);
+    expect(published[0]).toMatchObject({ designNodeId: 'n1', oids: ['abc123'], agent: { id: 'claude-code', name: 'Claude Code' }, person: { id: 'u1', name: 'Priya Shah' }, runId: null });
+    await client.close();
+  });
+});
+
+describe('design tool helpers', () => {
+  it('read numbers as px, except where CSS takes them bare', () => {
+    expect(cssValue('fontSize', 64)).toBe('64px');
+    expect(cssValue('opacity', 0.5)).toBe('0.5');
+    expect(cssValue('lineHeight', 1.2)).toBe('1.2');
+    expect(cssValue('color', 'var(--brand-primary)')).toBe('var(--brand-primary)');
+    expect(cssValue('color', null)).toBeNull();
+  });
+
+  it('outline layers one line each', () => {
+    const tree = parseArtboard(
+      '<div data-artboard data-oid="k3f9x2ab" data-name="Post"><div data-oid="hdr001" data-name="Header"><p data-oid="txt001">Hello <b>you</b></p></div><img data-oid="img001" data-bind="rv7k2m"></div>',
+    );
+    expect(layerOutline(tree.root, 10).join('\n')).toBe(
+      ['k3f9x2ab artboard "Post"', '  hdr001 frame "Header"', '    txt001 text "Hello you"', '  img001 image "Image" bind=rv7k2m'].join('\n'),
+    );
+    expect(layerOutline(tree.root, 0)).toEqual(['k3f9x2ab artboard "Post" (+2 inside)']);
+  });
+
+  it('take images whose bytes match their name', () => {
+    expect(() => checkImageBytes('a.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).not.toThrow();
+    expect(() => checkImageBytes('a.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))).not.toThrow();
+    expect(() => checkImageBytes('a.png', Buffer.from('<html>'))).toThrow(DesignError);
+    expect(() => checkImageBytes('a.txt', Buffer.from('x'))).toThrow(DesignError);
+  });
+
+  it("tell the artboard's own id from its elements'", () => {
+    expect(splitRoot(['k3f9x2ab', 'abc123', 'abc123'], 'k3f9x2ab')).toEqual({ root: true, elements: ['abc123'] });
+  });
+});

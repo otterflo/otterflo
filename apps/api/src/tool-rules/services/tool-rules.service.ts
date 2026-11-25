@@ -9,7 +9,7 @@ import { NO_ASK_TOOLS, toolsByGroup } from '../lib/tool-catalog.js';
 import { RuleChangesService } from './rule-changes.service.js';
 import type { ToolRuleDto, ToolRuleOverrideDto, ToolRulesDto } from '../dto/tool-rules.dto.js';
 
-export const DEFAULT_RULES_TEXT = 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, and every other tool asks.';
+export const DEFAULT_RULES_TEXT = 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people and editing designs are allowed, and every other tool asks.';
 
 const toDto = (rule: ToolRule): ToolRuleDto => ({
   tool: rule.tool,

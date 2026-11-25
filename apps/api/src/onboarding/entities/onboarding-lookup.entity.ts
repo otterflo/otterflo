@@ -16,9 +16,12 @@ export class OnboardingLookup {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  /** The address it was started for, lower case: only its verified owner sees the findings. */
-  @Column({ type: 'text' })
-  email: string;
+  /**
+   * The address it was started for, lower case: only its verified owner sees the findings. Null
+   * by the time it is 30 days old (RetentionService): the lookup is then no one's.
+   */
+  @Column({ type: 'text', nullable: true })
+  email: string | null;
 
   /** The person who started it signed in, or null when they weren't. */
   @Column({ type: 'uuid', nullable: true })
@@ -27,7 +30,7 @@ export class OnboardingLookup {
   @JoinColumn({ name: 'user_id' })
   user?: Relation<User>;
 
-  /** The client address, for the rate limit's record. */
+  /** The client address, for the rate limit's record. Null by the time the lookup is 30 days old. */
   @Column({ type: 'text', nullable: true })
   clientIp: string | null;
 

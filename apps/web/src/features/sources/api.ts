@@ -31,6 +31,13 @@ export interface SourceConnection {
   hasPassword: boolean;
 }
 
+/** The remote runner a source is served by. */
+export interface SourceRunner {
+  id: string;
+  name: string;
+  status: "online" | "offline";
+}
+
 /** `id` is null for the default audience. */
 export interface AudienceRef {
   id: string | null;
@@ -44,8 +51,10 @@ export interface Source {
   name: string;
   teamId: string;
   folder: { teamId: string; name: string; rootId: string };
-  /** Owners and admins only. */
-  connection?: SourceConnection;
+  /** Owners and admins only. Null for a source a remote runner serves: its settings live on that machine. */
+  connection?: SourceConnection | null;
+  /** The remote runner that serves it (contracts/remote-runners.md, "Sources on a runner"), or null. */
+  runner?: SourceRunner | null;
   schemas: string[];
   enforcement: Enforcement;
   status: SourceStatus;
@@ -165,11 +174,13 @@ export interface ConnectionInput {
   sslMode?: SslMode;
 }
 
+/** A connection Otterflo keeps, or `runnerId` and no connection for a source a remote runner serves. */
 export interface CreateSourceInput {
   name: string;
   kind: "postgres";
   teamId: string;
-  connection: ConnectionInput;
+  connection?: ConnectionInput;
+  runnerId?: string;
   schemas?: string[];
 }
 
@@ -177,6 +188,8 @@ export interface UpdateSourceInput {
   name?: string;
   teamId?: string;
   connection?: Partial<ConnectionInput>;
+  /** Another runner; or null, with a connection, to have Otterflo keep it. Sets it back to untested. */
+  runnerId?: string | null;
   schemas?: string[];
   enforcement?: Enforcement;
   defaultDbRole?: string;

@@ -67,6 +67,10 @@ export class TaskIndexRow {
   @Column({ type: 'text', nullable: true })
   assignee: string | null;
 
+  /** "user:<id>": who approves the task. */
+  @Column({ type: 'text', nullable: true })
+  reviewer: string | null;
+
   /** "user:<id>". */
   @Column({ type: 'text', nullable: true })
   startedBy: string | null;
@@ -77,6 +81,10 @@ export class TaskIndexRow {
   /** YYYY-MM-DD. */
   @Column({ type: 'text', nullable: true })
   due: string | null;
+
+  /** The workspace path of the `.design` folder the task tracks. */
+  @Column({ type: 'text', nullable: true })
+  design: string | null;
 
   /** A fractional index; compare with COLLATE "C". */
   @Column({ type: 'text', nullable: true })

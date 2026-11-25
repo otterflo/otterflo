@@ -12,6 +12,7 @@ import { GENERAL_TEAM_ICON } from '../../teams/lib/team-icons.js';
 import { GENERAL_TEAM_KEY } from '../../teams/lib/team-key.js';
 import { API_KEY_LENGTH, API_KEY_PREFIX, API_KEY_START_LENGTH } from './api-key-header.js';
 import { CLIENT_IP_HEADER } from './client-ip.js';
+import { sealIdToken } from './oauth-tokens.js';
 import { currentWorkspaceProvisioning } from './provisioning.js';
 import { checkUserFields, fitProfile, USER_FIELD_ROUTES, UserFieldError } from './user-fields.js';
 
@@ -231,6 +232,10 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
       modelName: AUTH_TABLES.account,
       fields: columns.account,
       accountLinking: { enabled: true, trustedProviders: ['google'] },
+      // Google's access and refresh tokens are stored encrypted with the secret (decided
+      // 2026-11-25). Better Auth reads back what doesn't look encrypted as it is, so tokens stored
+      // before stay readable; migration 1795413300300 clears them, since nothing uses them.
+      encryptOAuthTokens: true,
     },
     verification: { modelName: AUTH_TABLES.verification, fields: columns.verification },
 
@@ -270,6 +275,21 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
       user: {
         create: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
         update: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
+      },
+      // Better Auth stores the id token as given, even with encryptOAuthTokens: it is encrypted
+      // here, the same way, so every token Google sign-in stores is (oauth-tokens.ts).
+      account: {
+        create: {
+          before: async (account, ctx) => ({
+            data: { ...account, idToken: await sealIdToken(account.idToken, ctx?.context.secretConfig ?? env.BETTER_AUTH_SECRET) },
+          }),
+        },
+        update: {
+          before: async (account, ctx) =>
+            account.idToken
+              ? { data: { ...account, idToken: await sealIdToken(account.idToken, ctx?.context.secretConfig ?? env.BETTER_AUTH_SECRET) } }
+              : undefined,
+        },
       },
       session: {
         create: {

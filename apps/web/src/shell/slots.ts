@@ -7,6 +7,11 @@ export interface ChatPanelFile {
   /** Workspace path, such as `/Marketing/plan.md`. */
   path: string;
   version: number | null;
+  /**
+   * The part of the file in view, when there is one: a design's selected layer ("Headline"). The
+   * chip reads "social-posts.design › Headline".
+   */
+  detail?: string | null;
 }
 
 /** What the files workbench (W04) passes to the chat panel. */

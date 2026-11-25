@@ -1,0 +1,12 @@
+{
+  "extends": "@otterflo/typescript-config/library.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config*.ts"]
+}

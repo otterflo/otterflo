@@ -3,12 +3,16 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { AgentDefinition } from '@otterflo/agent-registry';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
-import { invalid } from '../../common/lib/errors.js';
+import { forbidden, invalid } from '../../common/lib/errors.js';
 import { type ModelProviderKind, PROVIDER_LABELS } from '../../model-providers/lib/model-catalog.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
+import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { Runner } from '../entities/runner.entity.js';
 import { servesOf } from '../lib/runner-types.js';
 import { RunnersService } from './runners.service.js';
+
+/** What a member hears when a run names a runner: runners are for owners and admins. */
+export const RUNNERS_ARE_FOR_ADMINS = 'Only owners and admins can send runs to a runner.';
 
 const label = (provider: string) => PROVIDER_LABELS[provider as ModelProviderKind] ?? provider;
 
@@ -25,8 +29,14 @@ export class RunnerTargetsService {
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
-  /** The runner a run names: in the workspace, not revoked, and connected at least once. */
-  async runner(workspaceId: string, runnerId: string): Promise<Runner> {
+  /**
+   * The runner a run names: in the workspace, not revoked, and connected at least once. `role` is
+   * the role of the person the run acts for (a routine's owner for its firings): only owners and
+   * admins may send runs to a runner, so a member gets `403` before anything about the runner is
+   * looked up, and learns nothing about which runners exist.
+   */
+  async runner(workspaceId: string, runnerId: string, role: WorkspaceRole): Promise<Runner> {
+    if (role !== 'owner' && role !== 'admin') throw forbidden(RUNNERS_ARE_FOR_ADMINS);
     const runner = await this.runners.inWorkspace(workspaceId, runnerId);
     if (!runner) throw invalid(`There is no runner ${runnerId} in this workspace.`);
     if (!runner.lastSeenAt) {

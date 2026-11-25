@@ -16,7 +16,7 @@ import { type ConfirmCompanyDto, LOGO_UPLOAD_BYTES, LOGO_UPLOAD_TYPES } from '..
 import type { OnboardingStateDto } from '../dto/onboarding-views.dto.js';
 import { WorkspaceBranding } from '../entities/workspace-branding.entity.js';
 import { WorkspaceOnboarding } from '../entities/workspace-onboarding.entity.js';
-import { BRAND_FOLDER, COMPANY_FOLDER, coloursMd, plainCompanyMd } from '../lib/company-files.js';
+import { BRAND_FOLDER, COMPANY_FOLDER, colorsMd, plainCompanyMd, tokensJson } from '../lib/company-files.js';
 import type { ConfirmedCompany } from '../lib/onboarding-types.js';
 import { CompanyLookupService } from './company-lookup.service.js';
 import { OnboardingFilesService } from './onboarding-files.service.js';
@@ -24,6 +24,7 @@ import { OnboardingViewerService } from './onboarding-viewer.service.js';
 import { OnboardingService } from './onboarding.service.js';
 
 const MARKDOWN = mediaTypeFor('company.md');
+const JSON_TYPE = mediaTypeFor('tokens.json');
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -141,8 +142,12 @@ export class CompanySetupService {
         } else {
           await this.branding.upsert({ workspaceId: workspace.id, avatarNodeId: null, avatarMediaType: null, colors: company.colors }, ['workspaceId']);
         }
-        await files.write(`${folder}/${BRAND_FOLDER}/colors.md`, Buffer.from(coloursMd(company)), MARKDOWN);
+        await files.write(`${folder}/${BRAND_FOLDER}/colors.md`, Buffer.from(colorsMd(company)), MARKDOWN);
         company.files.push(`${folder}/${BRAND_FOLDER}/colors.md`);
+        // The brand kit's own file, beside colors.md (contracts/design.md, "The brand kit").
+        const logoFile = company.logoPath ? company.logoPath.slice(company.logoPath.lastIndexOf('/') + 1) : null;
+        await files.write(`${folder}/${BRAND_FOLDER}/tokens.json`, Buffer.from(tokensJson(company, logoFile)), JSON_TYPE);
+        company.files.push(`${folder}/${BRAND_FOLDER}/tokens.json`);
       });
       record.company = company;
       await this.records.save(record);

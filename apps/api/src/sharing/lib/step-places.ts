@@ -106,12 +106,13 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
   create_task: {
     rule: { kind: 'team', arg: 'team' },
     within: ['project'],
-    other: ['title', 'description', 'status', 'priority', 'assignee', 'labels', 'due'],
+    // `design` is a path the task records, not a place the call works in.
+    other: ['title', 'description', 'status', 'priority', 'assignee', 'labels', 'due', 'reviewer', 'design'],
   },
   update_task: {
     rule: { kind: 'task', arg: 'id' },
     within: [],
-    other: ['status', 'assignee', 'priority', 'title', 'description', 'labels', 'due', 'comment', 'baseVersion'],
+    other: ['status', 'assignee', 'priority', 'title', 'description', 'labels', 'due', 'reviewer', 'design', 'comment', 'baseVersion'],
   },
   next_task: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: [] },
 };
@@ -122,6 +123,47 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
  * chat or task, and reads the files it attaches. A unit test keeps its arguments in step.
  */
 export const POST_TOOL_LOCATIONS = { tool: 'post_message', paths: 'attachments', other: ['text'] } as const;
+
+/** Where a design or comment tool works: the workspace paths it names. */
+export interface PathToolLocations {
+  /** A path the tool always takes (the design's, or the commented file's): without it the call is unplaced. */
+  path: string;
+  /** Other paths it may take (a file to copy in): each one given is a place too. */
+  alsoPaths: readonly string[];
+  /** The tool's other arguments, which name no place. */
+  other: readonly string[];
+}
+
+const designTool = (other: readonly string[], alsoPaths: readonly string[] = []): PathToolLocations => ({ path: 'path', alsoPaths, other });
+
+/**
+ * The design tools (src/design/lib/design-tools.ts, src/design-export, contracts/design.md) and
+ * the comment tools (src/comments/lib/comment-tools.ts), which the MCP server lists beside the
+ * file tools. Each works in the design (or file) its `path` names; `design_add_asset` also reads
+ * the file `from` names. `reply_comment` and `resolve_comment` name a comment, not a path, and
+ * `design_bind_data` runs a query on a data source, so they aren't here: they count as every
+ * folder. A unit test keeps their arguments in step with the server's.
+ */
+export const PATH_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = {
+  design_create: designTool(['template']),
+  design_get_info: designTool([]),
+  design_get_layers: designTool(['artboard', 'oid', 'depth']),
+  design_get_html: designTool(['artboard', 'oid']),
+  design_check: designTool(['artboard']),
+  design_create_artboard: designTool(['name', 'width', 'height', 'x', 'y', 'preset', 'html']),
+  design_write_html: designTool(['artboard', 'html', 'parent', 'index', 'replace']),
+  design_update_styles: designTool(['artboard', 'updates']),
+  design_set_text: designTool(['artboard', 'oid', 'text']),
+  design_rename_nodes: designTool(['artboard', 'names']),
+  design_move_nodes: designTool(['artboard', 'oids', 'parent', 'index']),
+  design_duplicate_nodes: designTool(['artboard', 'oids']),
+  design_delete_nodes: designTool(['artboard', 'oids']),
+  design_add_asset: designTool(['name', 'svg', 'base64'], ['from']),
+  design_screenshot: designTool(['artboard', 'oid', 'scale']),
+  design_unbind: designTool(['artboard', 'oid']),
+  list_comments: designTool(['status']),
+  add_comment: designTool(['text', 'artboard', 'oid']),
+};
 
 /**
  * Where a step works: every folder its person can open, or the places its input names. Every
@@ -163,6 +205,7 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (tool.server === SANDBOX_SERVER) return sandboxPlaces(tool.name, input);
   if (tool.server !== OTTERFLO_SERVER) return UNPLACED;
   if (tool.name === POST_TOOL_LOCATIONS.tool) return postPlaces(input);
+  if (Object.hasOwn(PATH_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(PATH_TOOL_LOCATIONS[tool.name]!, input);
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
   if (!locations) return UNPLACED;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;
@@ -199,6 +242,25 @@ function postPlaces(input: unknown): StepPlaces {
   if (!paths) return UNPLACED;
   for (const path of paths) if (!teamFolderOf(path)) return UNPLACED;
   return { everywhere: false, paths: [...new Set(paths.map((path) => path.trim()))], teams: [], taskIds: [] };
+}
+
+/**
+ * Where a design or comment tool works: the team folders of the paths it names. Its own `path`
+ * must be there and in a team folder (a design is never at "/"); so must each other path given.
+ * Anything else counts as every folder, unplaced.
+ */
+function pathToolPlaces(locations: PathToolLocations, input: unknown): StepPlaces {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;
+  const args = input as Record<string, unknown>;
+  if (args.inputTruncated === true) return UNPLACED;
+  const paths: string[] = [];
+  for (const key of [locations.path, ...locations.alsoPaths]) {
+    if (key !== locations.path && (args[key] === undefined || args[key] === null)) continue;
+    const value = text(args[key]);
+    if (!value || !teamFolderOf(value)) return UNPLACED;
+    paths.push(value);
+  }
+  return { everywhere: false, paths: [...new Set(paths)], teams: [], taskIds: [] };
 }
 
 /** Strings of an argument: a string, or a list of them. Anything else is none. */

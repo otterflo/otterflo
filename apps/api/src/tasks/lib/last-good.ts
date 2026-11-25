@@ -23,9 +23,11 @@ export const fieldsOf = (task: TaskFields): TaskFields => ({
   status: task.status,
   priority: task.priority,
   assignee: task.assignee,
+  reviewer: task.reviewer,
   startedBy: task.startedBy,
   labels: task.labels,
   due: task.due,
+  design: task.design,
   rank: task.rank,
 });
 
@@ -63,9 +65,12 @@ export function lastGoodFrom(fields: unknown, version: unknown): LastGood | null
       status: text(stored.status) as TaskFields['status'],
       priority: text(stored.priority) as TaskFields['priority'],
       assignee: text(stored.assignee),
+      // Last good reads stored before a task had a reviewer or a design have neither.
+      reviewer: text(stored.reviewer),
       startedBy: text(stored.startedBy),
       labels: Array.isArray(stored.labels) ? stored.labels.filter((label): label is string => typeof label === 'string') : [],
       due: text(stored.due),
+      design: text(stored.design),
       rank: text(stored.rank),
     },
   };

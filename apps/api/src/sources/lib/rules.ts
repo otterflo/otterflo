@@ -44,6 +44,31 @@ export function tableRulesFor(catalog: SourceCatalog | null, rules: SourceRules,
   return out;
 }
 
+/**
+ * Each column at the stricter of two sets of levels (contracts/design.md, "Preview as"): a column
+ * either leaves out is hidden; one either masks is masked. A column's mask is the column's own,
+ * whoever asks, so both sides name the same one.
+ */
+export function strictestTables(a: readonly TableRules[], b: readonly TableRules[]): TableRules[] {
+  const other = new Map(b.map((table) => [`${table.schema}\u0000${table.table}`, table]));
+  const out: TableRules[] = [];
+  for (const table of a) {
+    const theirs = other.get(`${table.schema}\u0000${table.table}`);
+    if (!theirs) continue;
+    const columns: TableRules['columns'] = {};
+    for (const [name, mine] of Object.entries(table.columns)) {
+      const that = theirs.columns[name];
+      if (!that) continue;
+      columns[name] =
+        mine.access === 'visible' && that.access === 'visible'
+          ? { access: 'visible' }
+          : { access: 'masked', mask: (mine.access === 'masked' ? mine.mask : that.mask) ?? 'full' };
+    }
+    if (Object.keys(columns).length) out.push({ schema: table.schema, table: table.table, columns });
+  }
+  return out;
+}
+
 /** The levels a new audience starts with: the default audience's. */
 export function withNewAudience(rules: SourceRules, audienceId: string): SourceRules {
   const next: SourceRules = structuredClone(rules);

@@ -10,12 +10,14 @@ Otterflo uses the local port block 4300.
 | 4301 | Web app (Vite dev server) | http://app.otterflo.localhost:4300 |
 | 4302 | Product API (NestJS) | http://api.otterflo.localhost:4300 |
 | 4303 | Storage service (Rust) | http://storage.otterflo.localhost:4300 |
+| 4305 | Website (Next.js dev server) | http://otterflo.localhost:4300 |
 | 4325, 4326 | Mailpit SMTP and inbox | http://localhost:4326 |
 | 4332 | Postgres | |
 | 4371 | Object storage (S3-compatible, versitygw) | |
 | 4379 | Redis | |
 | 4310 | The runner's model proxy, inside Docker only | |
 | none | `demo-db`, the demo data source (Postgres), inside Docker only: see "Demo database" | |
+| 4304 | `design-renderer`, design screenshots and exports (headless Chromium), on an internal network only: see "Design renderer" | |
 
 Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379, object storage 7070, Mailpit 1025). Docker publishes only nginx, Postgres, Redis, object storage and Mailpit to the host.
 
@@ -27,7 +29,7 @@ nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/do
 
 ## Two ways to run
 
-**Everything in Docker** (the default): `make up`, then open http://app.otterflo.localhost:4300.
+**Everything in Docker** (the default): `make up`, then open http://app.otterflo.localhost:4300. The public website is at http://otterflo.localhost:4300; `make website` starts it (with nginx and what nginx waits for) without the rest.
 
 **Shared services in Docker, apps on the host** (fastest while changing one app): run `make infra`, then start the app you are working on with the host values below.
 
@@ -36,6 +38,7 @@ nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/do
 | Storage service | `cargo run -p otterflo-storage` | http://localhost:4303 |
 | Product API | `pnpm --filter @otterflo/api dev` | http://localhost:4302 |
 | Web app | `pnpm --filter @otterflo/web dev` | http://localhost:4301 |
+| Website | `pnpm --filter @otterflo/website dev` | http://localhost:4305 |
 | Runner | `cargo run -p otterflo-runner` (not tried yet: `apps/runner/README.md`, "On the host") | none (it reads Redis streams). Its model proxy listens on 4310 |
 
 Each app reads a `.env` file next to it. Its `.env.example` holds working host values; copy it to `.env`.
@@ -64,6 +67,7 @@ Each app reads a `.env` file next to it. Its `.env.example` holds working host v
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional | optional |
 | `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` | `local-only-agents-service-token` |
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
+| `DESIGN_RENDERER_URL` | `http://design-renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Design renderer" |
 | `ALLOW_PRIVATE_MODEL_ENDPOINTS` | unset (`true`) | unset (`true`). See "Private model endpoints" below |
 | `MCP_APPROVAL_TIMEOUT_SECONDS` | unset (`300`) | unset (`300`). How long the MCP server holds an agent's tool call under Ask for the person's answer; at most 540 |
 | `DEV_VERIFIED_AGENTS` | unset | unset. Development only: coding agents to treat as verified, comma-separated (`codex`), so a run can start them before the registry marks them verified. Ignored when `NODE_ENV=production` |
@@ -206,6 +210,15 @@ Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.e
 
 `VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
 
+### Website (`apps/website`)
+
+| Variable | Docker value | Host value |
+|---|---|---|
+| `NEXT_PUBLIC_APP_URL` | `http://app.otterflo.localhost:4300` | unset (`https://app.otterflo.com`). Where Sign in (`/sign-in`) and Get early access (`/sign-up`) go |
+| `NEXT_PUBLIC_SITE_URL` | `http://otterflo.localhost:4300` | unset (`https://otterflo.com`). The site's own address, for canonical links, link previews, `sitemap.xml` and `robots.txt` |
+
+Both are read at build time. The website needs no secrets and reads no `.env` file in Docker.
+
 The values above are for local development only. Production secrets never go in the repository.
 
 ## Demo database
@@ -218,6 +231,16 @@ The values above are for local development only. Production secrets never go in 
 - **The rules** are in `.docker/demo-db/demo-source.json`: the source's settings, its two audiences (Support for the team Customer success, Finance for Finance) and each column's levels. `20-otterflo-setup.sql` is the API's setup script for them; after changing the rules, write it again with `cd apps/api && node --import @swc-node/register/esm-register ../../.docker/demo-db/generate-setup.mjs`.
 - **Add it to a workspace:** `OTTERFLO_API_KEY=ofk_… node .docker/demo-db/add-demo-source.mjs`, with an owner's or admin's API key. It makes the team folders Customer data, Customer success and Finance when the workspace has none by those names, adds the source in Customer data with its audiences and rules, and tests it. Put people in those teams to see one query visible, masked or refused. `OTTERFLO_API_URL` defaults to `http://api.otterflo.localhost:4300`.
 - **Tests.** The runner's connector tests read it, opt-in: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -T -e OTTERFLO_SOURCES_PG=1 storage cargo test -p otterflo-runner --test sources_postgres`. The API's `test/sources.e2e-spec.ts` reads it through a source worker it starts in the `runner` container (`otterflo-runner sources --until-stdin-closes`, on the suites' Redis database), and is skipped, saying why, without `demo-db` or the runner.
+
+## Design renderer
+
+`design-renderer` (`apps/design-renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"). It runs `playwright-core` 1.65.0 in Playwright's image `mcr.microsoft.com/playwright:v1.65.0-noble`, whose browser matches it: change both together (`apps/design-renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
+
+- **Reach.** It is on the compose network `renderer` (`internal: true`), with the `app` container and nothing else, so it has no way out. It publishes no port and nginx has no route to it. The API reaches it at `DESIGN_RENDERER_URL`.
+- **Its key.** The API signs each call with a short-lived token, keyed by BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", STORAGE_SERVICE_TOKEN)`, the way download links derive theirs. The renderer gets that key as `RENDERER_KEY` (64 hex characters) and never the service token. For another token: `printf %s "$STORAGE_SERVICE_TOKEN" | docker run --rm -i otterflo-design-renderer:local node dist/derive-key.js`.
+- **What it does with a call.** JavaScript is off, every request the page makes is refused except the call's own assets and fonts (served from memory under `https://design.invalid/`), and it sanitizes each artboard again. A new browser context per call, 30 s a call, 4 at once and 32 waiting, then `503`; a body of at most 64 MiB. The container is read-only with a tmpfs `/tmp`, no capabilities, 2 GiB of memory, and Chromium gets none of the service's environment.
+- **Changing it.** The dev stack builds the image; after changing `apps/design-renderer` or `packages/design`: `docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build design-renderer`.
+- **Tests.** `pnpm --filter @otterflo/design-renderer test` runs the unit tests with a fake browser. `OTTERFLO_RENDERER_DOCKER=1 pnpm --filter @otterflo/design-renderer test:docker` builds the image and draws with real Chromium: PNG, JPEG, PDF page sizes, one element, `maxSide`, the key, and that a page reaches nothing outside the call. The API's `test/design-data-export.e2e-spec.ts` uses a fake renderer that checks the API's tokens.
 
 ## A remote runner
 
@@ -257,6 +280,19 @@ Routines can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (
 - **The API.** The route is `@Public()`: no session or API key, only its HMAC signature (`Otterflo-Signature`). `configureApp` (`apps/api/src/app.setup.ts`) reads its body raw, whatever its content type, before any other parser, so the signature covers exactly the bytes sent; more than 256 KB answers `413`.
 - **nginx.** `.docker/nginx/default.conf` sends `location /v1/hooks/` on `api.otterflo.localhost` to the API with `client_max_body_size 256k`, so a big body is cut off before it reaches the API. A production proxy must do the same: route `/v1/hooks/` with no auth in front of it, keep the body and its `Content-Type` as they are (no rewriting, no decompressing), pass `Otterflo-Signature` on, and cap the body at 256 KB. Try it locally with `curl -X POST http://api.otterflo.localhost:4300/v1/hooks/<hookId> -H 'content-type: application/json' -H "otterflo-signature: t=$(date +%s),v1=<hex>" -d '{}'`.
 - **The scheduler.** Every API instance runs the routines' scheduler every 15 seconds and reads `otterflo:changes` with the group `api-routines`; they share the work through Postgres (`FOR UPDATE SKIP LOCKED`) and Redis, so add instances freely.
+
+## Data retention
+
+The API deletes what the Privacy Policy says it keeps for a limited time (`contracts/product-api.md`, "Data retention"; `apps/api/src/retention`):
+
+- **Sign-in sessions** within 90 days after they end (expire). Signing out deletes one at once.
+- **Company lookups' email address and client address** within 30 days after the lookup: cleared on a lookup a workspace was made from, and any other lookup deleted.
+
+The sweep takes what is a day short of each limit (89 and 29 days), since it runs once a day.
+
+Every API instance checks each hour, starting a minute after it starts, and the one that takes the Redis lock `otterflo:retention:daily` sweeps; the lock lasts 23 hours, so one sweep runs a day. To sweep now in development, delete the lock (`docker compose -p otterflo -f .docker/docker-compose.dev.yml exec redis redis-cli del otterflo:retention:daily`) and wait for the next hourly check, or restart the API. The e2e suite `test/retention.e2e-spec.ts` calls the sweep directly.
+
+Google sign-in's tokens are stored encrypted with `BETTER_AUTH_SECRET` (`contracts/product-api.md`, "Auth"). Keep that secret the same between restarts and machines that share a database: a new one makes the stored tokens unreadable. Nothing needs them, and sign-in works on, but to change it, use `BETTER_AUTH_SECRETS` (Better Auth's key rotation).
 
 ## Database
 
@@ -301,6 +337,27 @@ src/users/
 - `main.ts`, `app.module.ts`, `app.setup.ts` and `openapi.ts` stay at the top of `src/`.
 - `src/database/` keeps `data-source.ts` and `migrations/` in place: the CLI's globs are relative to `data-source.ts`. Never rename a migration.
 - Imports are relative and end in `.js`. There are no path aliases.
+
+### Website (`apps/website`)
+
+The public site at otterflo.com: Next.js (App Router) with Tailwind v4, every page static. It is built from the Paper file "Otterflo — Design", page "Website": boards L01 and L02 for the landing page, L03 and L03b for the legal pages.
+
+- `src/app`: the routes. `/`, `/terms`, `/privacy` and `/bot` (the company lookup's crawler, which its User-Agent links to), the 404 page, `sitemap.xml`, `robots.txt` and the icons.
+- `content/legal/*.md`: the legal texts. Each starts with a title, a "Last updated" line and a summary paragraph, then H2 sections; "On this page" is built from the H2s, and a closing "Contact" list of `Label: address` lines becomes the contact card. Edit the Markdown, not the page.
+- `public/images`: the app pictures on the landing page, exported from the Paper boards at 2x as WebP (the 1440 board's, and the phone board's as `*-phone.webp`). Export them again when a board changes.
+- `src/lib/site.ts`: addresses and switches. `SHOW_OPEN_SOURCE` shows the "Open source, and yours to run" section; `githubUrl` (unset while the repository is private) brings back every GitHub link, button and icon.
+- No analytics, no third-party scripts and no cookies. `next/font` serves the fonts from the site itself.
+- **In Docker** the `website` service runs `next dev` on 4305, with its `node_modules` and `.next` in volumes. If it serves stale code after a new file or folder, clear its cache: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec website rm -rf .next/dev`, then `make restart SVC=website`.
+- Checks: `pnpm --filter @otterflo/website check-types` and `pnpm --filter @otterflo/website build`.
+
+### Shared packages (`packages/`)
+
+`@otterflo/design` (`packages/design`, `contracts/design.md`) is the core of Design: the artboard sanitizer, parser and serializer, `applyOps`, the manifest, the brand kit and templates. Both sides use it, each its own way:
+
+- **The API** (Node, `nest build`) imports its build, `packages/design/dist`, through the package's `exports`. Build it with `pnpm --filter @otterflo/design build`, or keep it built with `pnpm --filter @otterflo/design dev`. `pnpm turbo run check-types`, `test` and `dev` build it first; `pnpm --filter @otterflo/api …` alone doesn't, so build it once after a checkout.
+- **The web app** (Vite, its type checks and its tests) reads its source, `packages/design/src/index.ts`, through an alias in `vite.config.ts`, `vitest.config.ts` and `tsconfig.json`: a change shows without a build.
+- **In Docker** the `deps` service builds it before the app starts, and the `app` container's `design` process (`tsc --watch`, under pm2) rebuilds it on change. The API loads the new build when it restarts: `make restart` if a change to the API itself hasn't restarted it already.
+- Its tests use vitest (`*.test.ts`): `pnpm --filter @otterflo/design test`.
 
 ### Tests
 

@@ -25,8 +25,11 @@ import { useStoredState } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
-import { agentDisplayName } from "@/lib/agents";
+import { agentDisplayName, type AgentEntry } from "@/lib/agents";
 import { at } from "@/lib/links";
+import { useRunners } from "@/features/runners/api";
+import type { Where } from "@/features/runners/types";
+import { asWhere, canStartSomewhere, runnerWhere, settleWhere, whereInput, whereOptions } from "@/features/runners/where";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
@@ -110,6 +113,11 @@ export function ChatPanel({
   const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
   const providers = useQuery({ ...modelProvidersQuery(workspaceId), staleTime: 60_000, retry: false });
 
+  // Owners' and admins' runners (W102); members don't see runners, so their runs go to Otterflo cloud.
+  const { runners, loaded: runnersLoaded } = useRunners(workspaceId, workspace.role);
+  // An agent only a runner has (Claude Code on someone's Mac) can answer too, on that runner.
+  const canStart = useCallback((candidate: AgentEntry) => canStartSomewhere(candidate, runners), [runners]);
+
   // The agent and model: picked here, else the chat's, else the last one used, else the default.
   const agents = useMemo(() => chatAgents(agentList.data), [agentList.data]);
   const [picked, setPicked] = useState<{ chatId: string | null; agentId: string } | null>(null);
@@ -119,11 +127,19 @@ export function ChatPanel({
     (value): value is string | null => value === null || isString(value),
   );
   const pickedHere = picked && picked.chatId === chatId ? picked.agentId : null;
-  const agent = pickAgent(agents, [pickedHere, chat.data?.agentId, chatId ? null : lastAgent, settings.data?.defaultAgent]);
+  const agent = pickAgent(agents, [pickedHere, chat.data?.agentId, chatId ? null : lastAgent, settings.data?.defaultAgent], canStart);
   const agentName = agent ? agentDisplayName(agent) : "the agent";
   const models = useMemo(() => modelChoices(agent, providers.data, settings.data?.defaultModel), [agent, providers.data, settings.data]);
   const [modelMemory, setModelMemory] = useStoredState<Record<string, string>>(`otterflo.chats.models.${workspaceId}`, {}, isModelMemory);
   const model = (agent && models.find((choice) => choice.key === modelMemory[agent.id])) || models[0] || null;
+  // Where the message's run goes (W102): the place picked last, while it can take this agent and model.
+  const [wantedWhere, setWantedWhere] = useStoredState<string>(`otterflo.chats.where.${workspaceId}`, "cloud", isString);
+  const whereChoices = useMemo(
+    () => whereOptions(runners, { agent, model: model?.model, providers: providers.data }),
+    [runners, agent, model, providers.data],
+  );
+  const runPlace: Where = settleWhere(whereChoices, asWhere(wantedWhere), { loaded: runnersLoaded });
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
 
   // The newest run: Stop, the approval keys and the queue follow it.
   const history = useMemo(() => chatHistory(messages.data), [messages.data]);
@@ -173,11 +189,17 @@ export function ChatPanel({
       toast.error("No agent can answer here yet", { description: "An owner or admin can set one up in Settings." });
       throw new Error("No agent");
     }
+    const runner = whereInput(runPlace);
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
-      agent: { id: agent.id, ...(model ? { model: model.model } : {}) },
+      agent: { id: agent.id, ...(model ? { model: model.model } : {}), ...(runner ? { where: runner } : {}) },
     };
+    await sendInput(input);
+  };
+
+  /** Sends a message's input now, or queues it behind the run going in the chat. */
+  const sendInput = async (input: SendInput) => {
     if (chatId && running) {
       queue.add({ chatId, input });
       return;
@@ -187,7 +209,7 @@ export function ChatPanel({
       // A run started: a budget that refused one before lets runs start again.
       if (chatId) budgetNotes(workspaceId).clear(chatId);
       if (!chatId) {
-        setLastAgent(agent.id);
+        setLastAgent(input.agent.id);
         setChatId(result.chatId);
       }
     } catch (error) {
@@ -206,6 +228,30 @@ export function ChatPanel({
       toast.error("Couldn't send the message", { description: errorText(error) });
       throw error;
     }
+  };
+
+  // A run its runner ended (W103): Start again sends the message that started it once more, to the
+  // same agent, model and runner. Start elsewhere puts the message back in the composer and opens
+  // the agent menu, where "Where" picks another place.
+  const startedBy = (runId: string) => history.find((message) => message.role === "user" && message.runId === runId) ?? null;
+  const startAgain = (runId: string) => {
+    const message = startedBy(runId);
+    const ran = store.getRun(runId).run;
+    if (!message || !ran) {
+      toast.error("Couldn't start it again", { description: "The message that started it isn't loaded. Send it again from the composer." });
+      return;
+    }
+    const runnerId = ran.sandbox?.runnerId;
+    void sendInput({
+      content: message.content,
+      attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
+      agent: { id: ran.agent.id, model: ran.model, ...(runnerId ? { where: runnerWhere(runnerId) as `runner:${string}` } : {}) },
+    }).catch(() => undefined);
+  };
+  const startElsewhere = (runId: string) => {
+    const message = startedBy(runId);
+    if (message) setRestore({ key: Date.now(), text: message.content });
+    setAgentMenuOpen(true);
   };
 
   const stop = () => {
@@ -324,6 +370,8 @@ export function ChatPanel({
                     denyingId={denyingId}
                     onDenyingChange={setDenyingId}
                     openPath={openPath}
+                    onStartAgain={item.runId === latest && !readOnly ? startAgain : undefined}
+                    onStartElsewhere={item.runId === latest && !readOnly ? startElsewhere : undefined}
                   />
                 );
               })}
@@ -379,6 +427,10 @@ export function ChatPanel({
                   models={models}
                   model={model}
                   onModelChange={(key) => agent && setModelMemory((previous) => ({ ...previous, [agent.id]: key }))}
+                  where={{ options: whereChoices, value: runPlace, onChange: (next) => setWantedWhere(next) }}
+                  canStartAgent={canStart}
+                  agentMenuOpen={agentMenuOpen}
+                  onAgentMenuOpenChange={setAgentMenuOpen}
                   running={running}
                   stopping={run.stopping}
                   onStop={stop}

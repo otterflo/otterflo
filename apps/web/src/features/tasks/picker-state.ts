@@ -10,8 +10,10 @@ import {
   type AgentModel,
   type UnavailableText,
 } from "@/lib/agents";
+import type { Runner } from "@/features/runners/types";
+import { canStartSomewhere, runnerIdOf, settleWhere, whereOptions, type WhereOption, type WhereProviders } from "@/features/runners/where";
 import { dollars, modelLabel } from "./format";
-import type { RunMode, SandboxKind, StartRunInput } from "./types";
+import type { RunMode, StartRunInput } from "./types";
 
 /*
  * "Start with an agent" (W21): which agent, model, place, approvals mode and budget. The agents
@@ -127,6 +129,8 @@ export interface PickerAgent {
   more: boolean;
   /** The models a run of it can pick, the workspace's default first. Empty: it brings its own. */
   models: ModelChoice[];
+  /** The agents list's entry, for the "where" picker's checks (features/runners/where.ts). */
+  entry: AgentEntry;
 }
 
 /**
@@ -137,6 +141,8 @@ export interface PickerAgent {
 export function pickerAgents(
   list: readonly AgentEntry[] | null | undefined,
   defaults: ModelDefaults = {},
+  /** The person's remote runners: an agent only one of them has can start too, on it. */
+  remoteRunners: readonly Runner[] = [],
 ): { runners: PickerAgent[]; assistants: PickerAgent[] } {
   const offered = offeredAgents(list);
   const assistant = (agent: AgentEntry) => agent.kind === "mcp" && !isBuiltInAgent(agent);
@@ -144,15 +150,17 @@ export function pickerAgents(
   const assistants = offered.filter(assistant);
   const toPicker = (agent: AgentEntry, index: number, shown: number): PickerAgent => {
     const mcp = assistant(agent);
+    const startable = mcp || canStartAgent(agent) || canStartSomewhere(agent, remoteRunners);
     return {
       id: agent.id,
       name: agentDisplayName(agent, { list: true }),
       kind: isBuiltInAgent(agent) ? "builtin" : agent.kind,
       logo: agent.logo,
-      available: mcp || canStartAgent(agent),
-      reason: mcp ? null : unavailableText(agent),
+      available: startable,
+      reason: mcp || startable ? null : unavailableText(agent),
       more: index >= shown,
       models: mcp ? [] : modelChoices(agent.models ?? [], defaults),
+      entry: agent,
     };
   };
   return {
@@ -199,29 +207,20 @@ export function budgetChoices(defaultBudget: { maxCostCents: number; maxMinutes:
     .map((budget) => ({ key: budgetKey(budget), ...budget, label: budgetLabel(budget) }));
 }
 
-export interface PlaceChoice {
-  kind: SandboxKind;
-  label: string;
-  /** Why it can't be picked, or null. */
-  reason: string | null;
-}
-
 /**
- * Where a coding agent can run. The API doesn't list connected runners and desktops yet, so
- * only this server's Docker sandboxes can be picked.
+ * Where a run goes (W102): `docker`, Otterflo cloud (this deployment's own sandboxes), or one of
+ * the person's remote runners as `runner:<id>`. Members have no runners, so only the cloud.
  */
-export const PLACES: readonly PlaceChoice[] = [
-  { kind: "docker", label: "This server", reason: null },
-  { kind: "runner", label: "Runner", reason: "No runner is connected" },
-  { kind: "desktop", label: "Your Mac", reason: "Open the desktop app" },
-];
+export type PickerWhere = "docker" | `runner:${string}`;
+
+const asPickerWhere = (where: string): PickerWhere => (runnerIdOf(where) ? (where as `runner:${string}`) : "docker");
 
 // State ------------------------------------------------------------------------------------
 
 export interface PickerState {
   agentId: string | null;
   modelKey: string | null;
-  where: SandboxKind;
+  where: PickerWhere;
   mode: RunMode;
   budgetKey: string | null;
   query: string;
@@ -235,6 +234,8 @@ export interface PickerMemory {
   mode?: RunMode;
   budgetKey?: string;
   modelKey?: string;
+  /** `runner:<id>`, or left out for Otterflo cloud. */
+  where?: string;
 }
 
 export interface PickerContext {
@@ -243,6 +244,27 @@ export interface PickerContext {
   maxRunMode: RunMode;
   defaultAgent: string | null;
   defaultBudgetKey: string | null;
+  /** The person's remote runners: none for members, who don't see runners. */
+  runners?: readonly Runner[];
+  /** The workspace's model providers: a runner can't run the deployment's included models. */
+  providers?: WhereProviders | null;
+}
+
+/** The places this run can go, each with why it can't take the run picked (features/runners/where.ts). */
+export function pickerWhereOptions(state: Pick<PickerState, "agentId" | "modelKey">, context: PickerContext): WhereOption[] {
+  const agent = context.agents.find((candidate) => candidate.id === state.agentId);
+  const model = agent?.models.find((choice) => choice.key === state.modelKey);
+  return whereOptions(context.runners ?? [], {
+    agent: agent?.entry,
+    model: model ? { provider: model.provider, id: model.id } : null,
+    providers: context.providers,
+  });
+}
+
+/** The place the run goes: the one picked while it can take this agent and model, else the first that can. */
+function settledWhere(state: Pick<PickerState, "agentId" | "modelKey">, context: PickerContext, wanted: string): PickerWhere {
+  const settled = settleWhere(pickerWhereOptions(state, context), runnerIdOf(wanted) ? (wanted as `runner:${string}`) : "cloud");
+  return asPickerWhere(settled);
 }
 
 const startable = (agent: PickerAgent | undefined): agent is PickerAgent => Boolean(agent?.available) && agent?.kind !== "mcp";
@@ -269,10 +291,11 @@ export function initialPickerState(context: PickerContext, memory: PickerMemory 
     context.defaultBudgetKey ??
     context.budgets[0]?.key ??
     null;
+  const modelKey = modelFor(agent, memory.modelKey);
   return {
     agentId: agent?.id ?? null,
-    modelKey: modelFor(agent, memory.modelKey),
-    where: "docker",
+    modelKey,
+    where: settledWhere({ agentId: agent?.id ?? null, modelKey }, context, memory.where ?? "docker"),
     mode: clampMode(memory.mode ?? "ask_before_changes", context.maxRunMode),
     budgetKey,
     query: "",
@@ -285,7 +308,7 @@ export function initialPickerState(context: PickerContext, memory: PickerMemory 
 export type PickerAction =
   | { type: "agent"; id: string }
   | { type: "model"; key: string }
-  | { type: "where"; where: SandboxKind }
+  | { type: "where"; where: string }
   | { type: "mode"; mode: RunMode }
   | { type: "budget"; key: string }
   | { type: "query"; query: string }
@@ -298,13 +321,19 @@ export function pickerReducer(state: PickerState, action: PickerAction, context:
     case "agent": {
       const agent = byId(action.id);
       if (!agent?.available || state.agentId === agent.id) return state;
-      return { ...state, agentId: agent.id, modelKey: modelFor(agent, state.modelKey) };
+      const next = { agentId: agent.id, modelKey: modelFor(agent, state.modelKey) };
+      // A place that can't take the new agent gives way to one that can.
+      return { ...state, ...next, where: settledWhere(next, context, state.where) };
     }
-    case "model":
-      return byId(state.agentId)?.models.some((model) => model.key === action.key) ? { ...state, modelKey: action.key } : state;
+    case "model": {
+      if (!byId(state.agentId)?.models.some((model) => model.key === action.key)) return state;
+      const next = { agentId: state.agentId, modelKey: action.key };
+      return { ...state, modelKey: action.key, where: settledWhere(next, context, state.where) };
+    }
     case "where": {
-      const place = PLACES.find((candidate) => candidate.kind === action.where);
-      return place && !place.reason ? { ...state, where: action.where } : state;
+      const wanted = runnerIdOf(action.where) ? `runner:${runnerIdOf(action.where)}` : action.where === "docker" || action.where === "cloud" ? "cloud" : null;
+      const option = pickerWhereOptions(state, context).find((candidate) => candidate.where === wanted);
+      return option && !option.reason ? { ...state, where: asPickerWhere(option.where) } : state;
     }
     case "mode":
       return modeAllowed(action.mode, context.maxRunMode) ? { ...state, mode: action.mode } : state;
@@ -333,11 +362,18 @@ export function primaryAction(state: PickerState, agents: readonly PickerAgent[]
   return { kind: "start", label: "Start", disabled: !agent?.available || (needsModel && !state.modelKey) };
 }
 
-/** The settings rows apply to agents Otterflo runs: the model only when it offers models, `where` only for coding agents. */
-export function pickerRows(state: PickerState, agents: readonly PickerAgent[]): { settings: boolean; model: boolean; where: boolean } {
+/**
+ * The settings rows apply to agents Otterflo runs: the model only when it offers models, `where`
+ * only when the person has a runner to pick (W102; members have none, so their runs go to the cloud).
+ */
+export function pickerRows(
+  state: PickerState,
+  agents: readonly PickerAgent[],
+  runners: readonly unknown[] = [],
+): { settings: boolean; model: boolean; where: boolean } {
   const agent = agents.find((candidate) => candidate.id === state.agentId);
   if (!agent || agent.kind === "mcp") return { settings: false, model: false, where: false };
-  return { settings: true, model: agent.models.length > 0, where: agent.kind === "coding" };
+  return { settings: true, model: agent.models.length > 0, where: runners.length > 0 };
 }
 
 /** The body of `POST /v1/tasks/:taskId/runs`. Null when nothing can start. */
@@ -347,10 +383,12 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
   const model = agent.models.find((choice) => choice.key === state.modelKey);
   if (agent.models.length > 0 && !model) return null;
   const budget = context.budgets.find((choice) => choice.key === state.budgetKey);
+  // A runner takes any agent; the cloud's Docker sandboxes are named for coding agents only.
+  const where = runnerIdOf(state.where) ? state.where : agent.kind === "coding" ? "docker" : undefined;
   return {
     agent: agent.id,
     ...(model ? { model: { provider: model.provider, id: model.id } } : {}),
-    ...(agent.kind === "coding" ? { where: state.where } : {}),
+    ...(where ? { where } : {}),
     ...(budget ? { budget: { maxCostCents: budget.maxCostCents, maxMinutes: budget.maxMinutes } } : {}),
     mode: clampMode(state.mode, context.maxRunMode),
   };

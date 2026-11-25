@@ -7,6 +7,9 @@ import { contentSecurityPolicy, productionUrls, withContentSecurityPolicy } from
 
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
+// @otterflo/design from its source, so the canvas sees a change to it without a build. The API
+// uses its build (packages/design/dist).
+const designSrc = fileURLToPath(new URL("../../packages/design/src/index.ts", import.meta.url));
 
 // Hosts the dev server answers to: direct (localhost:4301) and through nginx
 // (app.otterflo.localhost:4300, see .docker/nginx/default.conf).
@@ -43,6 +46,7 @@ export default defineConfig(({ mode, command }) => {
         { find: /^@\//, replacement: `${src}/` },
         // packages/ui imports its own files by package name (components.json aliases).
         { find: /^@otterflo\/ui\/(components|lib|hooks)\//, replacement: `${uiSrc}/$1/` },
+        { find: /^@otterflo\/design$/, replacement: designSrc },
       ],
       // One copy of the libraries that hold module state, whichever package imports them.
       // Not @base-ui/react: only packages/ui depends on it, and deduping a package the app can't

@@ -216,7 +216,7 @@ export class RoutinesService {
     const folder = await this.folderFor(workspaceId, input.folder.teamId, input.folder.projectId ?? null, teams);
     if (!this.folders.canRead(reach, folder.teamId)) throw forbidden(`You can't open ${folder.path}, so you can't make routines in it.`);
     const settings = await this.settings.resolved(workspaceId);
-    const agent = await this.agentFor(workspaceId, input.agent, settings, null);
+    const agent = await this.agentFor(workspaceId, input.agent, settings, null, reach.role);
     const mode = this.modeFor(input.mode ?? DEFAULT_RUN_MODE, settings);
     const budget = this.budgetFor(input.budget, reach, settings, { maxCostCents: null, maxMinutes: null });
     const action = this.actionFor(input.action, null);
@@ -280,7 +280,8 @@ export class RoutinesService {
       patch.teamId = folder.teamId;
       patch.projectId = folder.projectId;
     }
-    if (input.agent) patch.agent = await this.agentFor(workspaceId, input.agent, settings, current.agent);
+    // Only its owner changes it (requireOwner above), so the role is the owner's.
+    if (input.agent) patch.agent = await this.agentFor(workspaceId, input.agent, settings, current.agent, view.reach.role);
     if (input.mode !== undefined) patch.mode = this.modeFor(input.mode, settings);
     if (input.budget !== undefined) patch.budget = this.budgetFor(input.budget, view.reach, settings, current.budget);
     if (input.instruction !== undefined) patch.instruction = input.instruction;
@@ -425,18 +426,21 @@ export class RoutinesService {
   /**
    * The agent, checked: one this server can start, on in the workspace, not an assistant over
    * MCP. Saved with its model (the one given, the one it had, or the workspace's default now).
+   * `role` is the routine's owner's, who saves it: only owners and admins may send its runs to a
+   * runner. Each firing checks again, with the owner's role then (RunsService.prepare).
    */
   private async agentFor(
     workspaceId: string,
     input: RoutineAgentInputDto | undefined,
     settings: ResolvedAgentSettings,
     current: RoutineAgent | null,
+    role: Reach['role'],
   ): Promise<RoutineAgent> {
     const id = input?.id ?? current?.id ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
     // Runs on a remote runner need the agent there, not on this server (contracts/remote-runners.md).
     const where = input?.where !== undefined ? input.where : (current?.where ?? null);
     const runnerId = runnerIdOf(where);
-    const runner = runnerId ? await this.runnerTargets.runner(workspaceId, runnerId) : null;
+    const runner = runnerId ? await this.runnerTargets.runner(workspaceId, runnerId, role ?? 'member') : null;
     const agent = runner ? await this.runnerTargets.requireAgent(runner, id) : await this.availability.find(id);
     if (!agent) throw invalid(`There is no agent "${id}".`);
     if (agent.kind === 'mcp') throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Pick an agent that runs here.`);

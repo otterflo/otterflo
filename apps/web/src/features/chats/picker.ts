@@ -19,14 +19,20 @@ export function chatAgents(agents: readonly AgentEntry[] | null | undefined): Ag
 
 /**
  * The agent a message goes to: the first of `wanted` that can start (picked here, the chat's,
- * the last used, the workspace's default), else the built-in agent, else any that can.
+ * the last used, the workspace's default), else the built-in agent, else any that can. An agent
+ * only one of the person's runners has (Claude Code on their Mac) can start too.
  */
-export function pickAgent(agents: readonly AgentEntry[], wanted: ReadonlyArray<string | null | undefined>): AgentEntry | null {
+export function pickAgent(
+  agents: readonly AgentEntry[],
+  wanted: ReadonlyArray<string | null | undefined>,
+  /** Whether it can start: on this server by default; with runners, there too (features/runners/where.ts). */
+  canStart: (agent: AgentEntry) => boolean = canStartAgent,
+): AgentEntry | null {
   for (const id of wanted) {
     const agent = id ? agents.find((candidate) => candidate.id === id) : undefined;
-    if (agent && canStartAgent(agent)) return agent;
+    if (agent && canStart(agent)) return agent;
   }
-  return agents.find((agent) => agent.id === BUILT_IN_AGENT_ID && canStartAgent(agent)) ?? agents.find(canStartAgent) ?? null;
+  return agents.find((agent) => agent.id === BUILT_IN_AGENT_ID && canStart(agent)) ?? agents.find(canStart) ?? null;
 }
 
 export interface ModelChoice {

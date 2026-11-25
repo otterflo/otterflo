@@ -75,9 +75,11 @@ export interface TaskRow {
   status: string | null;
   priority: string | null;
   assignee: string | null;
+  reviewer: string | null;
   started_by: string | null;
   labels: string[];
   due: string | null;
+  design: string | null;
   rank: string | null;
   error: string | null;
   /** The file read only by recovering a slip. */
@@ -176,7 +178,7 @@ const PRIORITY_ORDER = `array_position(ARRAY[${TASK_PRIORITIES.map((p) => `'${p}
 
 // Lists leave the description out: it can be long, and no list shows it (`q` still searches it).
 const TASK_COLUMNS = `t.node_id, t.workspace_id, t.root_id, t.parent_id, t.path, t.version, t.task_id, t.task_number,
-  t.title, t.status, t.priority, t.assignee, t.started_by, t.labels, t.due, t.rank, t.error,
+  t.title, t.status, t.priority, t.assignee, t.reviewer, t.started_by, t.labels, t.due, t.design, t.rank, t.error,
   t.recovered, t.last_good_version, t.unread_fields, t.created_at, t.created_by, t.updated_at, t.updated_by, tm.id AS team_id, p.id AS project_id,
   COALESCE(own.node_id = t.node_id, false) AS owns_id,
   CASE WHEN own.node_id IS DISTINCT FROM t.node_id AND ti.root_id = t.root_id THEN own.path END AS duplicate_of,
@@ -309,9 +311,9 @@ export class TaskIndexService {
          INSERT INTO task_index (node_id, workspace_id, root_id, parent_id, path, project_key, version, task_id, task_number,
            title, status, priority, assignee, started_by, labels, due, rank, description, error,
            created_at, created_by, updated_at, updated_by, indexed_at, id_claimed_at, event_seq,
-           recovered, last_good, last_good_version, unread_fields)
+           recovered, last_good, last_good_version, unread_fields, reviewer, design)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(),
-           CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint, $26, $27::jsonb, $28::int, $29::text[])
+           CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint, $26, $27::jsonb, $28::int, $29::text[], $32::text, $33::text)
          ON CONFLICT (node_id) DO UPDATE SET
            root_id = EXCLUDED.root_id, parent_id = EXCLUDED.parent_id, path = EXCLUDED.path,
            project_key = EXCLUDED.project_key, version = EXCLUDED.version, task_id = EXCLUDED.task_id,
@@ -325,7 +327,7 @@ export class TaskIndexService {
              THEN COALESCE(task_index.id_claimed_at, EXCLUDED.id_claimed_at) ELSE EXCLUDED.id_claimed_at END,
            event_seq = GREATEST(task_index.event_seq, EXCLUDED.event_seq),
            recovered = EXCLUDED.recovered, last_good = EXCLUDED.last_good, last_good_version = EXCLUDED.last_good_version,
-           unread_fields = EXCLUDED.unread_fields
+           unread_fields = EXCLUDED.unread_fields, reviewer = EXCLUDED.reviewer, design = EXCLUDED.design
          WHERE task_index.version <= EXCLUDED.version
            AND (NOT $31::boolean OR task_index.last_good_version IS NOT DISTINCT FROM $30::int)
          RETURNING version`,
@@ -361,6 +363,8 @@ export class TaskIndexService {
           view.unreadFields,
           prev?.last_good_version ?? null,
           checked,
+          clean(view.reviewer),
+          clean(view.design),
         ],
       );
       if (!(Array.isArray(stored) && stored.length)) {

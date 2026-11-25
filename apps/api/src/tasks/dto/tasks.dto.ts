@@ -18,6 +18,7 @@ import {
 import { Trim } from '../../common/dto/common.dto.js';
 import { RunDto } from '../../runs/dto/runs.dto.js';
 import { RUN_STATUSES, type RunStatus } from '../../runs/lib/run-types.js';
+import { isDesignPath } from '../lib/design-path.js';
 import { isIsoDate } from '../lib/fields.js';
 import { isRank } from '../lib/rank.js';
 import { TASK_FIELDS, TASK_PRIORITIES, TASK_STATUSES, type TaskField, type TaskPriority, type TaskStatus } from '../lib/task-file.js';
@@ -40,6 +41,20 @@ const IsRank = () =>
       defaultMessage: buildMessage((each) => `${each}$property must be a fractional index rank, such as a0V`),
     },
   });
+
+/** A design's workspace path, such as /Marketing/Spring launch/social-posts.design. */
+const IsDesignPath = () =>
+  ValidateBy({
+    name: 'isDesignPath',
+    validator: {
+      validate: (value) => isDesignPath(value),
+      defaultMessage: buildMessage((each) => `${each}$property must be the path of a .design folder, such as /Marketing/Spring launch/social-posts.design`),
+    },
+  });
+
+/** "me" or "user:<id>": a task's reviewer is a person. */
+export const REVIEWER_PATTERN = '^(me|user:[A-Za-z0-9][A-Za-z0-9._-]{0,127})$';
+const REVIEWER_MESSAGE = 'reviewer must be "me" or "user:<id>"';
 
 /** "me", "user:<id>" or "agent:<id>". */
 export const ASSIGNEE_PATTERN = '^(me|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$';
@@ -93,6 +108,17 @@ export class CreateTaskDto {
   @Matches(new RegExp(ASSIGNEE_PATTERN), { message: ASSIGNEE_MESSAGE })
   assignee?: string | null;
 
+  @ApiPropertyOptional({ type: String, nullable: true, pattern: REVIEWER_PATTERN, example: 'me', description: 'Who approves: "me" or "user:<id>" (a workspace member).' })
+  @IsOptional()
+  @IsString()
+  @Matches(new RegExp(REVIEWER_PATTERN), { message: REVIEWER_MESSAGE })
+  reviewer?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design', description: 'The design the task tracks: a .design folder\'s path.' })
+  @IsOptional()
+  @IsDesignPath()
+  design?: string | null;
+
   @ApiPropertyOptional({ type: String, isArray: true, example: ['email', 'launch'], maxItems: 20 })
   @IsOptional()
   @Labels()
@@ -139,6 +165,17 @@ export class UpdateTaskDto {
   @IsString()
   @Matches(new RegExp(ASSIGNEE_PATTERN), { message: ASSIGNEE_MESSAGE })
   assignee?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, pattern: REVIEWER_PATTERN, description: '"me" or "user:<id>"; null clears it.' })
+  @IsOptional()
+  @IsString()
+  @Matches(new RegExp(REVIEWER_PATTERN), { message: REVIEWER_MESSAGE })
+  reviewer?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design', description: "A .design folder's path; null clears it." })
+  @IsOptional()
+  @IsDesignPath()
+  design?: string | null;
 
   @ApiPropertyOptional({ type: String, isArray: true, maxItems: 20, description: 'Replaces the labels.' })
   @IsOptional()
@@ -328,11 +365,17 @@ export class TaskSummaryDto {
   @ApiProperty({ type: RefDto, nullable: true })
   assignee: RefDto | null;
 
+  @ApiProperty({ type: RefDto, nullable: true, description: 'Who approves the task: a person (`reviewer: user:<id>` in the file).' })
+  reviewer: RefDto | null;
+
   @ApiProperty({ type: String, isArray: true })
   labels: string[];
 
   @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
   due: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design', description: 'The design the task tracks.' })
+  design: string | null;
 
   @ApiProperty({ type: String, nullable: true, example: 'a0V' })
   rank: string | null;
@@ -429,7 +472,7 @@ export class CommentDto {
 }
 
 export class ChangeDto {
-  @ApiProperty({ example: 'status', description: 'title, status, priority, assignee, labels, due, rank, description or id.' })
+  @ApiProperty({ example: 'status', description: 'title, status, priority, assignee, reviewer, labels, due, design, rank, description or id.' })
   field: string;
 
   @ApiProperty({ nullable: true, example: 'todo', description: 'Left out for description.' })
@@ -486,11 +529,17 @@ export class CheckedFieldsDto {
   @ApiProperty({ type: String, nullable: true, example: 'agent:claude-code', description: 'As written: "user:<id>" or "agent:<id>".' })
   assignee: string | null;
 
+  @ApiProperty({ type: String, nullable: true, example: 'user:u_8d2…', description: 'As written: "user:<id>".' })
+  reviewer: string | null;
+
   @ApiProperty({ type: String, isArray: true })
   labels: string[];
 
   @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
   due: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design' })
+  design: string | null;
 }
 
 export class CheckTaskResultDto {

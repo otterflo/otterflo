@@ -150,6 +150,7 @@ function headerMeta(source: Source): string {
   const parts: string[] = [];
   parts.push(source.kind === "postgres" ? "Postgres" : source.kind);
   if (source.tables > 0) parts.push(`${source.tables} ${source.tables === 1 ? "table" : "tables"}`);
+  if (source.runner) parts.push(`through ${source.runner.name}`);
   parts.push(`${source.audience.name} view for you`);
   if (!isQueryable(source.status)) parts.push(source.statusMessage ?? statusLabel(source.status));
   return parts.join(" · ");

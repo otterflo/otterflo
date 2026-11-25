@@ -11,6 +11,7 @@ import {
   Image01Icon,
   MusicNote01Icon,
   Pdf01Icon,
+  ShapesIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import type { Team } from "@/lib/api/types";
@@ -62,6 +63,11 @@ export function FileIcon({
   strokeWidth?: number;
 }) {
   return <HugeiconsIcon icon={fileIcon(name, mediaType)} strokeWidth={strokeWidth} aria-hidden className={className} />;
+}
+
+/** A design (contracts/design.md, "In Files"): a `.design` folder shown as one item. */
+export function DesignIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {
+  return <HugeiconsIcon icon={ShapesIcon} strokeWidth={strokeWidth} aria-hidden className={className} />;
 }
 
 export function FolderIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {

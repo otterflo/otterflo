@@ -6,9 +6,11 @@
 //   status: in_progress
 //   priority: high
 //   assignee: agent:claude-code
+//   reviewer: user:<id>
 //   started_by: user:<id>
 //   labels: [email, launch]
 //   due: 2026-12-04
+//   design: /Marketing/Spring launch/social-posts.design
 //   rank: a0V
 //   ---
 //
@@ -21,6 +23,7 @@
 // words, for a person who may not be technical: never "YAML" or "front matter".
 //
 // Framework-free.
+import { readDesignPath } from './design-path.js';
 import { holdsKey, isIsoDate, parseRef, Problems, quoteLine, readText, readWord } from './fields.js';
 import { buildFrontMatterFile, joinFrontMatter, readFrontMatter, rebuildFrontMatter, setFrontMatter, splitFrontMatter } from './front-matter.js';
 import { isRank } from './rank.js';
@@ -74,7 +77,7 @@ const PRIORITY_ALIASES: Record<string, TaskPriority> = {
 };
 
 /** The fields Otterflo reads from a task file, by the names the API gives them. */
-export const TASK_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'startedBy', 'labels', 'due', 'rank'] as const;
+export const TASK_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'rank'] as const;
 export type TaskField = (typeof TASK_FIELDS)[number];
 
 /** Each field's key in the file. */
@@ -84,9 +87,11 @@ const KEY: Record<TaskField, string> = {
   status: 'status',
   priority: 'priority',
   assignee: 'assignee',
+  reviewer: 'reviewer',
   startedBy: 'started_by',
   labels: 'labels',
   due: 'due',
+  design: 'design',
   rank: 'rank',
 };
 /** The keys in the order a task file lists them. */
@@ -99,9 +104,11 @@ const EXAMPLE: Record<TaskField, string> = {
   status: 'status: todo',
   priority: 'priority: high',
   assignee: 'assignee: user:<id>',
+  reviewer: 'reviewer: user:<id>',
   startedBy: 'started_by: user:<id>',
   labels: 'labels: [email, launch]',
   due: 'due: 2026-12-04',
+  design: 'design: /Marketing/Spring launch/social-posts.design',
   rank: 'rank: a0',
 };
 
@@ -160,11 +167,15 @@ export interface TaskFields {
   priority: TaskPriority | null;
   /** "user:<id>" or "agent:<id>". */
   assignee: string | null;
+  /** "user:<id>": who approves the task (a design request's reviewer). */
+  reviewer: string | null;
   /** "user:<id>": who started the agent run on this task. */
   startedBy: string | null;
   labels: string[];
   /** YYYY-MM-DD. */
   due: string | null;
+  /** The workspace path of the `.design` folder the task tracks. */
+  design: string | null;
   rank: string | null;
 }
 
@@ -208,9 +219,11 @@ export function unreadableTask(fileName: string, error: string, description = ''
     status: null,
     priority: null,
     assignee: null,
+    reviewer: null,
     startedBy: null,
     labels: [],
     due: null,
+    design: null,
     rank: null,
     description,
     error,
@@ -326,6 +339,16 @@ function readTask(text: string, fileName: string): TaskRead {
     stray('assignee');
   }
 
+  let reviewer: string | null = null;
+  if (has('reviewer')) {
+    reviewer = readRef(data.reviewer, ['user']);
+    if (!reviewer) {
+      cannot('reviewer', `Otterflo can't tell who the reviewer "${shown(data.reviewer)}" is. Write user:<id> for a person, or pick someone in Otterflo.`);
+    }
+  } else {
+    stray('reviewer');
+  }
+
   let startedBy: string | null = null;
   if (has('startedBy')) {
     startedBy = readRef(data.started_by, ['user']);
@@ -353,6 +376,19 @@ function readTask(text: string, fileName: string): TaskRead {
     stray('due');
   }
 
+  let design: string | null = null;
+  if (has('design')) {
+    design = readDesignPath(data.design);
+    if (!design) {
+      cannot(
+        'design',
+        `"${shown(data.design)}" isn't the path of a design. Write it like /Marketing/Spring launch/social-posts.design, or remove the line.`,
+      );
+    }
+  } else {
+    stray('design');
+  }
+
   let rank: string | null = null;
   if (has('rank')) {
     const raw = String(data.rank);
@@ -369,9 +405,11 @@ function readTask(text: string, fileName: string): TaskRead {
       status,
       priority,
       assignee,
+      reviewer,
       startedBy,
       labels,
       due,
+      design,
       rank,
       description,
       error: problems.message,
@@ -403,9 +441,11 @@ export function renderTaskFile(fields: TaskFields & { id: string }, description 
       ['status', fields.status ?? DEFAULT_TASK_STATUS],
       ['priority', fields.priority ?? DEFAULT_TASK_PRIORITY],
       ['assignee', fields.assignee],
+      ['reviewer', fields.reviewer],
       ['started_by', fields.startedBy],
       ['labels', fields.labels.length ? fields.labels : null],
       ['due', fields.due],
+      ['design', fields.design],
       ['rank', fields.rank],
     ],
     bodyFor(description),
@@ -418,9 +458,11 @@ export interface TaskChanges {
   status?: TaskStatus;
   priority?: TaskPriority;
   assignee?: string | null;
+  reviewer?: string | null;
   startedBy?: string | null;
   labels?: string[];
   due?: string | null;
+  design?: string | null;
   rank?: string | null;
   description?: string;
 }
@@ -428,7 +470,7 @@ export interface TaskChanges {
 /** A field's value as the file holds it: no labels is no line. */
 const fileValue = (field: TaskField, value: unknown) => (field === 'labels' && Array.isArray(value) && !value.length ? null : value);
 
-const CHANGE_FIELDS = ['title', 'status', 'priority', 'assignee', 'startedBy', 'labels', 'due', 'rank'] as const;
+const CHANGE_FIELDS = ['title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'rank'] as const;
 
 /** Whether the changes change what the file says: a field it can't read always does. */
 function changesAnything(parsed: ParsedTaskFile, changes: TaskChanges): boolean {
@@ -456,9 +498,11 @@ export function updateTaskFile(text: string, changes: TaskChanges, fileName = ''
     status: changes.status,
     priority: changes.priority,
     assignee: changes.assignee,
+    reviewer: changes.reviewer,
     started_by: changes.startedBy,
     labels: changes.labels === undefined ? undefined : fileValue('labels', changes.labels),
     due: changes.due,
+    design: changes.design,
     rank: changes.rank,
   };
   const spelled = front.recovered ? [...present].filter((field) => !parsed.unreadable.includes(field)) : [...reworded];

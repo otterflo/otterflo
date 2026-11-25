@@ -16,7 +16,7 @@ import { rankByMatch } from "@/shell/commands";
 import type { ChatPanelFile } from "@/shell/slots";
 import { displayName, displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
-import { AgentMenu } from "./agent-menu";
+import { AgentMenu, type WhereChoice } from "./agent-menu";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
@@ -46,6 +46,10 @@ export function Composer({
   models,
   model,
   onModelChange,
+  where,
+  canStartAgent,
+  agentMenuOpen,
+  onAgentMenuOpenChange,
   running,
   stopping,
   onStop,
@@ -66,6 +70,13 @@ export function Composer({
   models: readonly ModelChoice[];
   model: ModelChoice | null;
   onModelChange: (key: string) => void;
+  /** Where the message's run goes (W102), for owners and admins with runners. */
+  where?: WhereChoice | null;
+  /** Whether an agent can start: on this server, or on one of the person's runners. */
+  canStartAgent?: (agent: AgentEntry) => boolean;
+  /** The agent menu, opened from outside ("Start elsewhere" on a run its runner ended, W103). */
+  agentMenuOpen?: boolean;
+  onAgentMenuOpenChange?: (open: boolean) => void;
   /** An agent is at work in this chat: Stop shows next to Send. */
   running: boolean;
   stopping: boolean;
@@ -268,7 +279,7 @@ export function Composer({
           strokeWidth={1.75}
           className="size-3.5 shrink-0"
         />
-        <span className="truncate">{name}</span>
+        <span className="truncate">{riding?.nodeId === nodeId && riding.detail ? `${name} › ${riding.detail}` : name}</span>
         <button
           type="button"
           aria-label={`Remove ${name}`}
@@ -342,6 +353,10 @@ export function Composer({
           models={models}
           model={model}
           onModelChange={onModelChange}
+          where={where}
+          canStart={canStartAgent}
+          open={agentMenuOpen}
+          onOpenChange={onAgentMenuOpenChange}
           disabled={disabled}
         />
         {running ? (

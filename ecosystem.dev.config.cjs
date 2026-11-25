@@ -8,6 +8,14 @@ const pkg = (dir) => path.join(root, dir);
 const bin = (dir, entry) => path.join(root, dir, 'node_modules', entry);
 
 const apps = [
+  // @otterflo/design's build (packages/design/dist), which the API imports, kept up to date. The
+  // deps service builds it first; the web app reads the package's source instead.
+  {
+    name: 'design',
+    cwd: pkg('packages/design'),
+    script: bin('packages/design', 'typescript/bin/tsc'),
+    args: '-p tsconfig.build.json --watch --preserveWatchOutput',
+  },
   {
     name: 'api',
     cwd: pkg('apps/api'),

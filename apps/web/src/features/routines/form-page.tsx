@@ -19,6 +19,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   InboxIcon,
+  InformationCircleIcon,
   LockKeyIcon,
   Logout03Icon,
   MinusSignIcon,
@@ -39,6 +40,9 @@ import type { AgentSettings } from "@/features/settings/api";
 import { budgetsQuery } from "@/features/spend/api";
 import { formatCents, monthLabel } from "@/features/spend/money";
 import { modeAllowed, pickerAgents, RUN_MODES, runModeHints, runModeLabels, type PickerAgent } from "@/features/tasks/picker-state";
+import { useRunners } from "@/features/runners/api";
+import { runnerIdOf, settleWhere, whereOptions, type WhereOption } from "@/features/runners/where";
+import { showsWhere, WhereSelect } from "@/features/runners/where-picker";
 import { pickerQueries, projectsQuery } from "@/features/tasks/queries";
 import { Breadcrumb, EmptyState, PageHeader, useTaskTeams, type TaskTeam } from "@/features/tasks/task-bits";
 import { errorText, routineQuery, routinesApi, useStoreRoutine } from "./api";
@@ -165,11 +169,32 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
     setServerError(null);
   };
 
+  // Owners' and admins' runners (W102); members have none, so their routines run on Otterflo cloud.
+  const remote = useRunners(workspace.id, workspace.role);
   const runners = useMemo(
-    () => pickerAgents(agents.data, { defaultModel: settings.data?.defaultModel, providers: providers.data }).runners,
-    [agents.data, settings.data?.defaultModel, providers.data],
+    () => pickerAgents(agents.data, { defaultModel: settings.data?.defaultModel, providers: providers.data }, remote.runners).runners,
+    [agents.data, settings.data?.defaultModel, providers.data, remote.runners],
   );
   const agent = runners.find((entry) => entry.id === draft.agentId);
+  const places = useMemo(() => {
+    const model = agent?.models.find((choice) => choice.key === draft.modelKey);
+    return whereOptions(remote.runners, { agent: agent?.entry, model: model ? { provider: model.provider, id: model.id } : null, providers: providers.data });
+  }, [remote.runners, agent, draft.modelKey, providers.data]);
+  // An owner or admin made a member keeps their routine on its runner, but its firings fail to start
+  // (only owners and admins send runs to a runner): saving moves it to Otterflo cloud.
+  const leavesRunner = !remote.allowed && Boolean(routine?.agent.where);
+  useEffect(() => {
+    if (leavesRunner) setDraft((current) => (current.where ? { ...current, where: null } : current));
+  }, [leavesRunner]);
+  /** A new agent or model keeps the routine's runner while it can take the run, else the first place that can. */
+  const placeFor = (patch: Partial<RoutineDraft>): `runner:${string}` | null => {
+    const next = runners.find((entry) => entry.id === (patch.agentId ?? draft.agentId));
+    const key = patch.modelKey !== undefined ? patch.modelKey : draft.modelKey;
+    const model = next?.models.find((choice) => choice.key === key);
+    const options = whereOptions(remote.runners, { agent: next?.entry, model: model ? { provider: model.provider, id: model.id } : null, providers: providers.data });
+    const settled = settleWhere(options, draft.where ?? "cloud", { loaded: remote.loaded });
+    return runnerIdOf(settled) ? (settled as `runner:${string}`) : null;
+  };
 
   // A new routine starts with the workspace's default agent and its default model.
   useEffect(() => {
@@ -317,7 +342,21 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
             </Section>
 
             <Section title="Agent and model">
-              <AgentAndModel runners={runners} loading={agents.isPending || settings.isPending} agentId={draft.agentId} modelKey={draft.modelKey} agent={agent} onChange={(patch) => set(patch)} />
+              <AgentAndModel
+                runners={runners}
+                loading={agents.isPending || settings.isPending}
+                agentId={draft.agentId}
+                modelKey={draft.modelKey}
+                agent={agent}
+                onChange={(patch) => set({ ...patch, where: placeFor(patch) })}
+              />
+              {showsWhere(places) ? <RunsOn places={places} where={draft.where} onChange={(where) => set({ where })} /> : null}
+              {leavesRunner ? (
+                <p className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground">
+                  <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+                  It ran on a runner, which only owners and admins can send runs to. Saving moves it to Otterflo cloud.
+                </p>
+              ) : null}
             </Section>
 
             <Section
@@ -653,6 +692,28 @@ function AgentAndModel({
       ) : agent ? (
         <span className="flex h-7 items-center text-xs text-muted-foreground">{agent.name} brings its own model</span>
       ) : null}
+    </div>
+  );
+}
+
+/** Runs on (W102): Otterflo cloud or one of the person's runners, kept with the routine for every firing. */
+function RunsOn({
+  places,
+  where,
+  onChange,
+}: {
+  places: readonly WhereOption[];
+  where: `runner:${string}` | null;
+  onChange: (where: `runner:${string}` | null) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 pt-2">
+      <span className="text-xs font-medium text-muted-foreground">Runs on</span>
+      <WhereSelect options={places} value={where ?? "cloud"} onChange={(next) => onChange(runnerIdOf(next) ? (next as `runner:${string}`) : null)} />
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+        Kept with the routine and used by every firing
+      </span>
     </div>
   );
 }

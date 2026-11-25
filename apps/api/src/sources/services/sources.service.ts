@@ -22,7 +22,7 @@ import type {
 } from '../dto/sources.dto.js';
 import { Source } from '../entities/source.entity.js';
 import { deriveSourcePasswordKek, openSourcePassword, sealSourcePassword } from '../lib/password-crypto.js';
-import { audienceFor, columnAccess, type TableRules, tableRulesFor, withNewAudience, withoutAudience } from '../lib/rules.js';
+import { audienceFor, columnAccess, strictestTables, type TableRules, tableRulesFor, withNewAudience, withoutAudience } from '../lib/rules.js';
 import { rulesFingerprint, type SetupInput, setupScript } from '../lib/setup-script.js';
 import {
   type Audience,
@@ -496,6 +496,10 @@ export class SourcesService {
    * Runs a query as an audience (null: the default audience), through a runner. `beforeSend` gets
    * the very column levels the runner is sent, and the query waits for it: a run's call records
    * them first (contracts/chat-sharing.md, "Hidden parts").
+   *
+   * `limitedTo` previews another person's view (contracts/design.md, "Preview as"): the query runs
+   * as `audience` (its database role under `enforcement: "database"`), with each column at the
+   * stricter of `audience`'s level and `limitedTo`'s, so it never shows more than either sees.
    */
   async run(
     source: Source,
@@ -503,6 +507,7 @@ export class SourcesService {
     sql: string,
     maxRows: number,
     beforeSend?: (tables: TableRules[]) => Promise<void>,
+    limitedTo?: { audience: Audience | null },
   ): Promise<QueryResultDto> {
     if (source.status === 'ready' || source.status === 'warning') {
       if (!source.checkedAt || Date.now() - source.checkedAt.getTime() > RETEST_AFTER_MS) await this.runTest(source);
@@ -516,7 +521,8 @@ export class SourcesService {
     }
     const dbRole = source.enforcement === 'database' ? (audience ? (audience.dbRole ?? dbRoleFor(audience.name)) : source.defaultDbRole) : null;
     const shown = audience ? { id: audience.id, name: audience.name } : DEFAULT_AUDIENCE;
-    const tables = tableRulesFor(source.catalog, source.rules, audience?.id ?? null);
+    const own = tableRulesFor(source.catalog, source.rules, audience?.id ?? null);
+    const tables = limitedTo ? strictestTables(own, tableRulesFor(source.catalog, source.rules, limitedTo.audience?.id ?? null)) : own;
     if (beforeSend) await beforeSend(tables);
     const reply = await this.runner.request<Omit<QueryResultDto, 'audience'>>(
       {

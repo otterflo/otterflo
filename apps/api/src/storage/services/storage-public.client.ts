@@ -103,6 +103,11 @@ export class StorageSession {
       json: { version },
     });
   }
+
+  /** Deletes (softly) a file, or a folder and everything in it. */
+  async remove(nodeId: string): Promise<void> {
+    await storageFetch(this.baseUrl, `/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE', token: this.token });
+  }
 }
 
 /** Opens StorageSessions against the storage service (server to server, STORAGE_INTERNAL_URL). */

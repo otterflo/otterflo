@@ -47,19 +47,23 @@ import {
   PencilEdit02Icon,
   Upload01Icon,
 } from "@otterflo/ui/lib/icons";
+import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, urlIn, type FileRef } from "@/lib/links";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
+import { childrenOf, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
-import { displayName, fileRole, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
+import { isBrandKitFolder } from "@/features/design/brand-kit/kit-folder";
+import { NewDesignHost } from "@/features/design/new-design/new-design-dialog";
+import { NEW_DESIGN_SHORTCUT, openNewDesign } from "@/features/design/new-design/store";
+import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
 import { FilesChatsSection } from "./chats-section";
-import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
+import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
 import { showsAgentEdit } from "./review";
@@ -162,6 +166,21 @@ export function FilesSidePanel() {
     uploadInput.current?.click();
   }
 
+  /** New › Design (W111): the New design dialog for the folder. */
+  function startDesign(nodeId: string | null = files.selectedId) {
+    const parentId = folderFor(nodeId);
+    if (!parentId) return;
+    if (!writable(parentId)) {
+      toast.error("You can read this folder, not change it.");
+      return;
+    }
+    openNewDesign(parentId);
+  }
+
+  /** A brand kit folder (contracts/design.md, "The brand kit"): it opens its Kit view. */
+  const isKitFolder = (node: TreeNode) =>
+    isBrandKitFolder(pathOf(state, node.id) ?? node.path, childrenOf(state, node.id).map((child) => child.name));
+
   function startRename(node: TreeNode) {
     if (node.parentId === null) {
       toast("Rename team folders in Settings, under Teams.");
@@ -172,9 +191,16 @@ export function FilesSidePanel() {
 
   function activate(node: TreeNode) {
     setFocusId(node.id);
-    if (node.kind === "folder") {
+    // A design is a folder that opens as one file (contracts/design.md, "In Files").
+    if (node.kind === "folder" && !isDesignNode(node)) {
       store.select(node.id);
-      store.setExpanded(node.id, !files.expanded.has(node.id));
+      // A brand kit opens its Kit view too (W107), and stays open in the tree.
+      if (isKitFolder(node) && files.tabs.active !== node.id) {
+        actions.open(node.id);
+        store.setExpanded(node.id, true);
+      } else {
+        store.setExpanded(node.id, !files.expanded.has(node.id));
+      }
     } else {
       actions.open(node.id);
     }
@@ -217,7 +243,7 @@ export function FilesSidePanel() {
         focusRow(nodeRows[nodeRows.length - 1]?.node.id);
         return;
       case "ArrowRight":
-        if (node.kind !== "folder") return;
+        if (node.kind !== "folder" || isDesignNode(node)) return;
         event.preventDefault();
         if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
         else focusRow(childrenOf(state, node.id)[0]?.id);
@@ -253,16 +279,19 @@ export function FilesSidePanel() {
     return null;
   }
 
+  /** Where a drop on a row lands: the folder itself, else the row's folder (a design counts as a file). */
+  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isDesignNode(node) ? node.id : node.parentId);
+
   function onRowDragOver(event: DragEvent, node: TreeNode) {
     const kind = dragKind(event);
     if (!kind) return;
-    const folderId = node.kind === "folder" ? node.id : node.parentId;
+    const folderId = dropFolderId(node);
     if (!folderId || !writable(folderId)) return;
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = kind === "node" ? "move" : "copy";
     setDropTargetId(folderId);
-    if (node.kind === "folder" && !files.expanded.has(node.id) && expandTimer.current?.id !== node.id) {
+    if (folderId === node.id && !files.expanded.has(node.id) && expandTimer.current?.id !== node.id) {
       if (expandTimer.current) clearTimeout(expandTimer.current.timer);
       expandTimer.current = { id: node.id, timer: setTimeout(() => store.setExpanded(node.id, true), 600) };
     }
@@ -275,7 +304,7 @@ export function FilesSidePanel() {
   }
 
   function onRowDrop(event: DragEvent, node: TreeNode) {
-    const folderId = node.kind === "folder" ? node.id : node.parentId;
+    const folderId = dropFolderId(node);
     endDrag();
     if (!folderId) return;
     event.preventDefault();
@@ -324,6 +353,11 @@ export function FilesSidePanel() {
                 <DropdownMenuItem onClick={() => startCreate("folder")}>
                   <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
                   New folder
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => startDesign()}>
+                  <DesignIcon />
+                  Design
+                  <DropdownMenuShortcut>{formatShortcut(NEW_DESIGN_SHORTCUT)}</DropdownMenuShortcut>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => startUpload()}>
@@ -442,7 +476,7 @@ export function FilesSidePanel() {
                       taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
                       depth={row.depth}
                       team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
-                      expanded={row.node.kind === "folder" ? files.expanded.has(row.node.id) : undefined}
+                      expanded={row.node.kind === "folder" && !isDesignNode(row.node) ? files.expanded.has(row.node.id) : undefined}
                       selected={files.selectedId === row.node.id}
                       focusable={currentFocus === row.node.id}
                       renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
@@ -534,6 +568,9 @@ export function FilesSidePanel() {
           if (ok) setConfirmDelete(null);
         }}
       />
+
+      {/* New › Design (W111, ⌥⌘D): features/design/new-design. */}
+      <NewDesignHost />
     </>
   );
 }
@@ -597,7 +634,7 @@ function ExplorerNodeRow({
   useEffect(() => stopHover, []);
   const icon = isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
-  ) : node.kind === "folder" ? (
+  ) : node.kind === "folder" && role !== "design" ? (
     <FolderIcon />
   ) : (
     <NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />
@@ -760,17 +797,21 @@ function ExplorerMenu({
   onCopyLink: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
 }) {
-  if (node?.kind === "file") {
+  // A design opens like a file; its files are downloaded and dated one by one, inside it.
+  const design = isDesignNode(node);
+  if (node && (node.kind === "file" || design)) {
     return (
       <>
         <DropdownMenuItem inset onClick={() => onOpen(node)}>
           Open
           <DropdownMenuShortcut>↵</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onDownload(node)}>
-          <HugeiconsIcon icon={Download04Icon} strokeWidth={1.5} />
-          Download
-        </DropdownMenuItem>
+        {design ? null : (
+          <DropdownMenuItem onClick={() => onDownload(node)}>
+            <HugeiconsIcon icon={Download04Icon} strokeWidth={1.5} />
+            Download
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={() => onCopyLink(node)}>
           <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
           Copy link
@@ -781,10 +822,12 @@ function ExplorerMenu({
           Rename
           <DropdownMenuShortcut>F2</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onHistory(node)}>
-          <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
-          Version history
-        </DropdownMenuItem>
+        {design ? null : (
+          <DropdownMenuItem onClick={() => onHistory(node)}>
+            <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
+            Version history
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" disabled={!writable} onClick={() => onDelete(node)}>
           <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />

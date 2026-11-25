@@ -1,6 +1,7 @@
 import type { StorageNode, TreeResponse } from "@/lib/storage/types";
 import { nameProblem, nextFreeName } from "@/lib/tree/names";
 import { ancestorsOf, findChild, getNode, type TreeState } from "@/lib/tree/tree-state";
+import { isDesignNode } from "./display-name";
 
 /**
  * Checks for creating, renaming and moving files and folders, before asking the storage
@@ -57,7 +58,8 @@ export function targetFolderId(state: TreeState, nodeId: string | null): string 
   if (!nodeId) return null;
   const node = getNode(state, nodeId);
   if (!node) return null;
-  return node.kind === "folder" ? node.id : node.parentId;
+  // A design is one item, like a file: new things go beside it, never into it.
+  return node.kind === "folder" && !isDesignNode(node) ? node.id : node.parentId;
 }
 
 /** A free name in a folder: `report.pdf`, then `report 2.pdf`, `report 3.pdf`… */

@@ -13,6 +13,7 @@ import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { TaskComment } from '../entities/task-comment.entity.js';
+import { readDesignPath } from '../lib/design-path.js';
 import { parseRef } from '../lib/fields.js';
 import { lastGoodFrom, showTask, type TaskView } from '../lib/last-good.js';
 import { checkTaskText, type TaskCheck } from '../lib/task-check.js';
@@ -98,7 +99,9 @@ const MARKDOWN = mediaTypeFor('task.md');
 const SAVE_ATTEMPTS = 3;
 /** Versions compared to show what changed, newest first. Older ones are listed without changes. */
 const COMPARED_VERSIONS = 30;
-const DIFF_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'labels', 'due', 'rank'] as const;
+const DIFF_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'labels', 'due', 'design', 'rank'] as const;
+/** Fields that name someone: changes show them as { type, id, name }. */
+const REF_FIELDS: ReadonlySet<string> = new Set(['assignee', 'reviewer']);
 
 const toAuthorDto = (author: Author | null | undefined): AuthorDto | null =>
   author ? { userId: author.userId, name: author.name, agent: author.agent ?? null } : null;
@@ -124,6 +127,14 @@ function idClaimProblem(row: Partial<Pick<TaskRow, 'task_id' | 'owns_id' | 'dupl
 function rowError(row: Pick<TaskRow, 'error' | 'task_id' | 'owns_id' | 'duplicate_of'>): string | null {
   const claim = idClaimProblem(row);
   return [row.error, claim && `${claim} Give this file another id.`].filter(Boolean).join(' ') || null;
+}
+
+/** A design's path as given to the API (MCP agents may write it loosely), canonical; undefined leaves it alone. */
+function designPath(value: string | null | undefined): string | null | undefined {
+  if (value === undefined || value === null) return value;
+  const path = readDesignPath(value);
+  if (!path) throw invalid(`design must be the path of a .design folder, such as /Marketing/Spring launch/social-posts.design.`);
+  return path;
 }
 
 const personName = (name: unknown, email: unknown) => String(name ?? '').trim() || String(email ?? '');
@@ -161,8 +172,10 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
     status: row.status as TaskSummaryDto['status'],
     priority: row.priority as TaskSummaryDto['priority'],
     assignee: refs(row.assignee),
+    reviewer: refs(row.reviewer),
     labels: row.labels ?? [],
     due: row.due,
+    design: row.design ?? null,
     rank: row.rank,
     teamId: row.team_id,
     projectId: row.project_id,
@@ -337,6 +350,8 @@ export class TasksService {
     const team = await this.access.team(scope, input.teamId);
     const project = input.projectId ? await this.projectIn(scope, input.projectId, team) : null;
     const assignee = (await this.assigneeRef(scope, input.assignee)) ?? null;
+    const reviewer = (await this.reviewerRef(scope, input.reviewer)) ?? null;
+    const design = designPath(input.design) ?? null;
     const storage = await this.files.as(acting.actor, workspaceId, acting.agent);
     try {
       const folder = await this.tasksFolder(storage, team, project);
@@ -350,9 +365,11 @@ export class TasksService {
           status,
           priority: input.priority ?? DEFAULT_TASK_PRIORITY,
           assignee,
+          reviewer,
           startedBy: null,
           labels: input.labels ?? [],
           due: input.due ?? null,
+          design,
           rank,
         },
         input.description ?? '',
@@ -606,6 +623,8 @@ export class TasksService {
     const scope = await this.access.scope(acting.actor, workspaceId);
     const row = await this.findRow(scope, taskId, { owner: options.owner });
     const assignee = await this.assigneeRef(scope, input.assignee);
+    const reviewer = await this.reviewerRef(scope, input.reviewer);
+    const design = designPath(input.design);
     const storage = await this.files.as(acting.actor, workspaceId, acting.agent);
     try {
       for (let attempt = 1; ; attempt++) {
@@ -629,8 +648,10 @@ export class TasksService {
           status,
           priority: input.priority,
           assignee: keepAssignee ? undefined : assignee,
+          reviewer,
           labels: input.labels,
           due: input.due,
+          design,
           rank,
           startedBy: input.startedBy,
         };
@@ -739,7 +760,7 @@ export class TasksService {
     view ??= showTask(parsed, read.version, lastGoodOf(row)).view;
     const [place, refs] = await Promise.all([
       this.index.placeOf(workspaceId, read.node.rootId, read.node.path),
-      this.access.refs([view.assignee, view.startedBy]),
+      this.access.refs([view.assignee, view.reviewer, view.startedBy]),
     ]);
     return {
       id: view.id,
@@ -747,8 +768,10 @@ export class TasksService {
       status: view.status,
       priority: view.priority,
       assignee: refs(view.assignee),
+      reviewer: refs(view.reviewer),
       labels: view.labels,
       due: view.due,
+      design: view.design,
       rank: view.rank,
       teamId: place.teamId,
       projectId: place.projectId,
@@ -771,7 +794,7 @@ export class TasksService {
   }
 
   private async summaries(rows: TaskRow[]): Promise<TaskSummaryDto[]> {
-    const refs = await this.access.refs(rows.map((row) => row.assignee));
+    const refs = await this.access.refs(rows.flatMap((row) => [row.assignee, row.reviewer]));
     return rows.map((row) => toTaskSummary(row, refs));
   }
 
@@ -808,7 +831,7 @@ export class TasksService {
         }),
       );
     }
-    const refs = await this.access.refs([...parsed.values()].map((p) => p.assignee));
+    const refs = await this.access.refs([...parsed.values()].flatMap((p) => [p.assignee, p.reviewer]));
     const changes = new Map<number, ChangeDto[]>();
     for (const [i, v] of window.entries()) {
       if (!wanted.has(v.version)) continue;
@@ -833,7 +856,7 @@ export class TasksService {
         if (after.unreadable.includes(field)) continue;
         const from = before.unreadable.includes(field) ? earlier(field) : before[field];
         if (JSON.stringify(from) === JSON.stringify(after[field])) continue;
-        list.push(field === 'assignee' ? { field, from: refs(from as string | null), to: refs(after.assignee) } : { field, from, to: after[field] });
+        list.push(REF_FIELDS.has(field) ? { field, from: refs(from as string | null), to: refs(after[field] as string | null) } : { field, from, to: after[field] });
       }
       if (before.description !== after.description) list.push({ field: 'description' });
       changes.set(v.version, list);
@@ -880,6 +903,16 @@ export class TasksService {
       throw invalid(`${value} is not a member of this workspace.`);
     }
     return `${ref.type}:${ref.id}`;
+  }
+
+  /** A reviewer: "me" is the caller, and people must be members of the workspace. Undefined leaves it alone. */
+  private async reviewerRef(scope: TaskScope, value: string | null | undefined): Promise<string | null | undefined> {
+    if (value === undefined || value === null) return value;
+    if (value === 'me') return `user:${scope.actor.userId}`;
+    const ref = parseRef(value);
+    if (ref?.type !== 'user') throw invalid('reviewer must be "me" or "user:<id>": a person approves.');
+    if (!(isUuid(ref.id) && (await this.access.isMember(scope.workspaceId, ref.id)))) throw invalid(`${value} is not a member of this workspace.`);
+    return `user:${ref.id}`;
   }
 
   /** The tasks/ folder of the project, or of the team folder, created when it's missing. */

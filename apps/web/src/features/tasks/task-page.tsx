@@ -37,7 +37,8 @@ import { agentDisplayName } from "@/lib/agents";
 import { AgentPicker } from "./agent-picker";
 import { conflictingTask, errorMessage } from "./api";
 import { firstName, folderLabel, plural, relativePath, timeAgo } from "./format";
-import { activityQuery, projectsQuery, taskKeys, taskQuery, useStopRun, useUpdateTask } from "./queries";
+import { activityQuery, projectsQuery, taskKeys, taskQuery, useStartRun, useStopRun, useUpdateTask } from "./queries";
+import { startAgainInput } from "@/features/runners/run-wait";
 import { ReviewSection } from "./review-section";
 import { useRunEvents } from "./run-events";
 import { AgentTile, Breadcrumb, EmptyState, PageHeader, useNow, useTaskTeams } from "./task-bits";
@@ -46,7 +47,8 @@ import { TaskDescription, type SaveResult } from "./task-description";
 import { TaskProblemBanner } from "./task-problem";
 import { latestRun } from "./task-display";
 import { TaskProperties } from "./task-properties";
-import type { Run, Task, UpdateTaskInput } from "./types";
+import { DesignReview, DesignReviewFooter } from "@/features/design/review/design-review";
+import type { Run, StartRunInput, Task, UpdateTaskInput } from "./types";
 
 /**
  * A task (W16), with an agent at work (W17) or its work in review (W18): the document at the
@@ -85,6 +87,7 @@ function TaskView({ task }: { task: Task }) {
   const { byId } = useTaskTeams();
   const update = useUpdateTask(workspace.id);
   const stop = useStopRun(workspace.id, task.id!);
+  const startRun = useStartRun(workspace.id, task.id!);
   const now = useNow(15_000);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [showBrief, setShowBrief] = useState(false);
@@ -137,6 +140,11 @@ function TaskView({ task }: { task: Task }) {
   const stuckWithAgent =
     !task.running && status === "in_progress" && task.assignee?.type === "agent" && (latest?.status === "failed" || latest?.status === "stopped");
   const place = project?.name ?? team?.name ?? "this team";
+  // W103: a run its remote runner ended starts again the same way, on the same runner.
+  const startAgain = (run: Run) =>
+    startRun.mutate(startAgainInput(run) as StartRunInput, {
+      onError: (error) => toast.error("The agent couldn't start again", { description: errorMessage(error, "Try again, or start it elsewhere.") }),
+    });
 
   const openFile = (nodeId: string) => void navigate(at.file(tree.nodes.get(nodeId) ?? { id: nodeId }));
   const openFolder = (path: string) => {
@@ -190,7 +198,7 @@ function TaskView({ task }: { task: Task }) {
       </PageHeader>
 
       <div className="flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1 overflow-y-auto">
+        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <div className="flex flex-col gap-4 px-10 pt-7 pb-6">
             {task.error ? <TaskProblemBanner task={task} updatedBy={task.updatedBy} onOpenFile={() => openFile(task.nodeId)} /> : null}
             <div className="flex flex-col gap-3">
@@ -220,6 +228,9 @@ function TaskView({ task }: { task: Task }) {
               </div>
             )}
 
+            {/* A design request (W109): its design and "Before you approve". */}
+            <DesignReview task={task} />
+
             {!reviewRun && folderPath ? <WritesTo path={folderPath} onOpen={() => openFolder(folderPath)} /> : null}
 
             <button
@@ -231,6 +242,8 @@ function TaskView({ task }: { task: Task }) {
               {relativePath(task.path, folderPath)}
             </button>
           </div>
+          {/* ⌘↵ stays with Start or Mark done when either shows. */}
+          <DesignReviewFooter task={task} shortcuts={!reviewRun && !canStart} />
         </div>
 
         <ActivityPanel
@@ -245,6 +258,8 @@ function TaskView({ task }: { task: Task }) {
           wide={Boolean(task.running)}
           onRetry={canStart ? () => setPickerOpen(true) : undefined}
           onMoveBack={stuckWithAgent ? () => change({ status: "todo", assignee: task.startedBy ? `user:${task.startedBy.id}` : "me" }) : undefined}
+          onStartAgain={canStart ? startAgain : undefined}
+          starting={startRun.isPending}
         />
       </div>
     </ShortcutScope>

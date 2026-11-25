@@ -115,6 +115,8 @@ export type SettingsPage =
   | "connections"
   | "connections/postgres"
   | "models"
+  | "runners"
+  | "runners/new"
   | "agent-rules"
   | "usage"
   | "budgets";
@@ -152,6 +154,8 @@ export const at = {
   connections: () => page("/connections"),
   connection: (source: NamedRef) => page("/connections/$source", { source: namedParam(source) }),
   settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),
+  /** A remote runner's page in Settings › Runners (W101): `/settings/runners/priyas-mac-4f0e…`. */
+  runner: (runner: NamedRef) => page("/settings/runners/$runner", { runner: namedParam(runner) }),
   /** An activity's own page, from its registry path (`/tasks`; Files is `/`). */
   activity: (path: string) => page(path === "/" ? "" : path),
 };

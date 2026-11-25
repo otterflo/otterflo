@@ -24,6 +24,8 @@ import { checkRows, checksSummary, connectionInput, formatConnection, parseConne
 import { ConnectionField, FolderPicker } from "./connection-form";
 import { CheckList } from "./source-bits";
 import { queryErrorText, savedCheck } from "./errors";
+import { runnerCheckRows } from "./runner-source";
+import { ServedByRunner } from "./runner-source-bits";
 
 /**
  * Access (W38's third tab), for owners and admins: where the database is and how it connects,
@@ -50,9 +52,35 @@ export function AccessTab({ source }: { source: Source }) {
     .filter(Boolean);
   const changed = text !== saved || schemaList.join(",") !== source.schemas.join(",");
   const check = lastCheck && lastCheck.status !== "untested" && source.status !== "untested" ? lastCheck : savedCheck(source);
-  const rows = checkRows(check, { user: source.connection?.user ?? "the login", schemas: source.schemas, enforcement: source.enforcement, running: test.isPending });
+  // A runner's source: its login and address are in the runner's sources file, not here (W104).
+  const rows = source.runner
+    ? runnerCheckRows(check, {
+        runnerName: source.runner.name,
+        sourceId: source.id,
+        user: "Its login",
+        schemas: source.schemas,
+        enforcement: source.enforcement,
+        running: test.isPending,
+      })
+    : checkRows(check, { user: source.connection?.user ?? "the login", schemas: source.schemas, enforcement: source.enforcement, running: test.isPending });
 
   async function saveConnection() {
+    if (source.runner) {
+      // Only the schemas are Otterflo's to change: the rest is in the runner's sources file.
+      if (schemaList.length === 0 || schemaList.length > 10) {
+        setProblem("List one to ten schemas, separated by commas.");
+        return;
+      }
+      setProblem(null);
+      try {
+        await update.mutateAsync({ sourceId: source.id, schemas: schemaList });
+        setLastCheck(null);
+        toast.success("Saved. Check the connection before anyone queries it.");
+      } catch (error) {
+        setProblem(queryErrorText(error));
+      }
+      return;
+    }
     const parsed = parseConnectionString(text);
     if ("problem" in parsed) {
       setProblem(parsed.problem);
@@ -76,8 +104,15 @@ export function AccessTab({ source }: { source: Source }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-6 pb-16">
       <div className="flex w-full max-w-[896px] min-w-0 flex-col gap-8">
-        <Section title="Connection" aside="Changing it stops queries until the next check passes">
-          <ConnectionField id="access-connection" value={text} onChange={setText} invalid={Boolean(problem)} />
+        <Section
+          title="Connection"
+          aside={source.runner ? `Its settings live in ${source.runner.name}’s sources file` : "Changing it stops queries until the next check passes"}
+        >
+          {source.runner ? (
+            <ServedByRunner source={source} />
+          ) : (
+            <ConnectionField id="access-connection" value={text} onChange={setText} invalid={Boolean(problem)} />
+          )}
           <div className="flex items-center gap-2">
             <label htmlFor="access-schemas" className="w-25 shrink-0 text-xs text-muted-foreground">
               Schemas

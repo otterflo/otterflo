@@ -52,6 +52,23 @@ export function fileRoleAt(name: string, path: string | null | undefined): FileR
   return isPageName(name) ? "page" : "file";
 }
 
+const DESIGN = /\.design$/i;
+
+/**
+ * A design (contracts/design.md, "In Files"): a folder whose name ends in `.design`, in any case,
+ * with something before it. Files shows it as one item that opens on the design canvas.
+ */
+export function isDesignName(name: string): boolean {
+  return DESIGN.test(name) && name.length > 7;
+}
+
+export function isDesignNode(node: Pick<TreeNode, "kind" | "name"> | null | undefined): boolean {
+  return Boolean(node && node.kind === "folder" && isDesignName(node.name));
+}
+
+/** How a node shows in lists: a file's role, a design, or a folder. */
+export type NodeRole = FileRole | "folder" | "design";
+
 /** The name to show for a file at `path`: its real name, as on disk. */
 export function displayNameAt(name: string, _path?: string | null, _kind: "file" | "folder" = "file"): string {
   return name;
@@ -67,8 +84,9 @@ export function displayName(node: Pick<TreeNode, "id" | "name" | "path" | "kind"
   return displayNameAt(node.name, currentPath(node, state), node.kind);
 }
 
-export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, state?: TreeState | null): FileRole | "folder" {
-  return node.kind === "folder" ? "folder" : fileRoleAt(node.name, currentPath(node, state));
+export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, state?: TreeState | null): NodeRole {
+  if (node.kind === "folder") return isDesignName(node.name) ? "design" : "folder";
+  return fileRoleAt(node.name, currentPath(node, state));
 }
 
 /** The last part of a path: `/Marketing/plan.md` → "plan.md". */
@@ -79,14 +97,20 @@ export function displayNameOfPath(path: string): string {
 
 // Renaming ---------------------------------------------------------------------------------
 
-/** What the rename field edits: the whole name, extension included (the part before it starts selected). */
+/**
+ * What the rename field edits: the whole name, extension included (the part before it starts
+ * selected). A design keeps its `.design` ending, shown after the field (contracts/design.md).
+ */
 export function renameParts(name: string): { value: string; suffix: string | null } {
+  if (isDesignName(name)) return { value: name.slice(0, -7), suffix: name.slice(-7) };
   return { value: name, suffix: null };
 }
 
 /** The new name from what was typed in the rename field; empty when nothing was typed. */
-export function renamedName(_original: string, typed: string): string {
-  return typed.trim();
+export function renamedName(original: string, typed: string): string {
+  const name = typed.trim();
+  if (!name || !isDesignName(original) || isDesignName(name)) return name;
+  return name + original.slice(-7);
 }
 
 /** "New page" names: `Untitled.md`, then `Untitled 2.md`, `Untitled 3.md`… */

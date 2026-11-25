@@ -281,6 +281,59 @@ describe('remote runners (e2e)', () => {
     await priya.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Again', agent: { id: 'otterflo', where: 'docker' } }).expect(400);
   });
 
+  it('lets only owners and admins send runs to a runner: task runs, chat messages and routines, at save and at firing', async () => {
+    const ONLY_ADMINS = 'Only owners and admins can send runs to a runner.';
+    const runner = await newRunner('Runner Admins');
+    const amara = await t.signUp('Amara Diallo');
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, [ws, amara.userId]);
+    const general = ((await priya.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.name === 'General')!;
+    const generalTask = async (title: string) => (await priya.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body.id as string;
+    const toRunner = { agent: 'otterflo', model: LOCAL_MODEL, where: `runner:${runner.id}` };
+
+    // A member's task run: 403, the same for a runner that doesn't exist, so it tells nothing about runners.
+    const task = await generalTask('Member on a runner');
+    const refused = await marcus.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send(toRunner).expect(403);
+    expect(refused.body.error).toMatchObject({ code: 'forbidden', message: ONLY_ADMINS });
+    const unknown = await marcus.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ ...toRunner, where: `runner:${randomUUID()}` }).expect(403);
+    expect(unknown.body.error.message).toBe(ONLY_ADMINS);
+    expect((await t.db.query(`SELECT count(*)::int AS n FROM runs WHERE workspace_id = $1 AND task_id = $2`, [ws, task])).rows[0].n).toBe(0);
+    // An admin's goes to the runner, as an owner's does.
+    const byAdmin = (await amara.agent.post(`/v1/tasks/${await generalTask('Admin on a runner')}/runs?workspaceId=${ws}`).send(toRunner).expect(201)).body as Json;
+    expect(byAdmin.sandbox).toEqual({ kind: 'runner', runnerId: runner.id });
+
+    // A member's chat message: 403, and the message isn't kept.
+    const chat = (await marcus.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Member chat' }).expect(201)).body.id as string;
+    const message = await marcus.agent
+      .post(`/v1/chats/${chat}/messages`)
+      .send({ content: 'Run this on the runner', agent: { id: 'otterflo', model: LOCAL_MODEL, where: `runner:${runner.id}` } })
+      .expect(403);
+    expect(message.body.error.message).toBe(ONLY_ADMINS);
+    expect((await marcus.agent.get(`/v1/chats/${chat}/messages`).expect(200)).body).toEqual([]);
+
+    // A member's routine can't be saved with a runner; an admin's can.
+    const routine = (agentWhere: string) => ({
+      name: `On a runner ${randomUUID().slice(0, 6)}`,
+      folder: { teamId: general.id },
+      instruction: 'Write the daily brief.',
+      agent: { id: 'otterflo', model: LOCAL_MODEL, where: agentWhere },
+      action: { kind: 'chat' },
+      triggers: [{ kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC' }],
+    });
+    const memberRoutine = await marcus.agent.post(`/v1/workspaces/${ws}/routines`).send(routine(`runner:${runner.id}`)).expect(403);
+    expect(memberRoutine.body.error.message).toBe(ONLY_ADMINS);
+    const onRunner = (await amara.agent.post(`/v1/workspaces/${ws}/routines`).send(routine(`runner:${runner.id}`)).expect(201)).body as Json;
+    expect(onRunner.agent.where).toBe(`runner:${runner.id}`);
+
+    // Its owner made a member: each firing checks the owner's role now, and fails to start.
+    await t.db.query(`UPDATE workspace_members SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, [ws, amara.userId]);
+    const fired = (await amara.agent.post(`/v1/routines/${onRunner.id}/run`).expect(202)).body as Json;
+    expect(fired).toMatchObject({ status: 'failed_to_start', error: ONLY_ADMINS, run: null });
+    // Changing its agent keeps the runner, so it is refused too, until it goes back to Otterflo's runners.
+    await amara.agent.patch(`/v1/routines/${onRunner.id}`).send({ agent: { id: 'otterflo', model: LOCAL_MODEL } }).expect(403);
+    const back = (await amara.agent.patch(`/v1/routines/${onRunner.id}`).send({ agent: { id: 'otterflo', model: LOCAL_MODEL, where: null } }).expect(200)).body as Json;
+    expect(back.agent.where).toBeNull();
+  });
+
   it('ends runs that wait for an offline runner, and runs a restarted runner lost', async () => {
     const offline = await newRunner('Runner E');
     const waiting = await queuedRun(offline.id);

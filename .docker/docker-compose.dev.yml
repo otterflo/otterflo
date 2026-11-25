@@ -25,6 +25,8 @@ x-node-env: &node-env
   AGENTS_SERVICE_TOKEN: local-only-agents-service-token
   # How services inside the network reach the API, and its MCP server.
   API_INTERNAL_URL: http://api:4302
+  # The design renderer, on its internal network (the design-renderer service below).
+  DESIGN_RENDERER_URL: http://design-renderer:4304
   # Included models (docs/development.md, "Included models in development"): the scripted model, so
   # onboarding can be walked without paid calls. Override with real ones from the environment.
   INCLUDED_MODELS_PROVIDER: ${INCLUDED_MODELS_PROVIDER:-openai-compatible}
@@ -59,7 +61,10 @@ x-node: &node
     - node-modules-api:/repo/apps/api/node_modules
     - node-modules-web:/repo/apps/web/node_modules
     - node-modules-ui:/repo/packages/ui/node_modules
+    - node-modules-design:/repo/packages/design/node_modules
     - node-modules-otterflo-agent:/repo/apps/otterflo-agent/node_modules
+    - node-modules-website:/repo/apps/website/node_modules
+    - node-modules-design-renderer:/repo/apps/design-renderer/node_modules
     - api-dist:/repo/apps/api/dist
 
 # Each run's sandbox gets an internal network of its own (no route out), made and removed with
@@ -125,11 +130,13 @@ services:
       - "127.0.0.1:${MAILPIT_SMTP_PORT:-4325}:1025"
       - "127.0.0.1:${MAILPIT_UI_PORT:-4326}:8025"
 
-  # Installs dependencies for Linux and runs pending API migrations. `make deps` re-runs it.
+  # Installs dependencies for Linux, builds @otterflo/design (the API imports its build; the app
+  # container then rebuilds it on change) and runs pending API migrations. `make deps` re-runs it.
   deps:
     <<: *node
     command: >-
       sh -c "pnpm install --frozen-lockfile
+      && pnpm --filter @otterflo/design build
       && pnpm --filter @otterflo/api db:migrate"
     depends_on:
       postgres:
@@ -188,6 +195,8 @@ services:
     networks:
       default:
         aliases: [api, web]
+      # The API reaches the design renderer here, and nothing else is on it.
+      renderer: {}
     healthcheck:
       test:
         - CMD
@@ -352,6 +361,30 @@ services:
       timeout: 5s
       retries: 10
 
+  # The design renderer (apps/design-renderer): headless Chromium for design screenshots and
+  # exports (contracts/design.md). Only the API reaches it, on the `renderer` network, which has no
+  # way out (internal: true): no host port, no nginx route. It gets the key derived from the service
+  # token, never the token: RENDERER_KEY is local-only-service-token's
+  # (printf %s "$STORAGE_SERVICE_TOKEN" | node dist/derive-key.js in the image). After changing
+  # apps/design-renderer: docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build design-renderer
+  design-renderer:
+    build:
+      context: ..
+      dockerfile: apps/design-renderer/Dockerfile
+    image: otterflo-design-renderer:local
+    environment:
+      RENDERER_KEY: 6c11c576d1b76e7a9fdef192829a3438d694f65f8ca58d20d48b85f3f6d46446
+    networks: [renderer]
+    # tini reaps Chromium's exited helper processes.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    pids_limit: 512
+
   # The one way from a sandbox to the API: /mcp with a run token, and nothing else. The runner
   # attaches it to each sandbox's network as mcp.otterflo.internal.
   mcp-gateway:
@@ -361,6 +394,41 @@ services:
     depends_on:
       app:
         condition: service_healthy
+
+  # The public website (apps/website, Next.js) at http://otterflo.localhost:4300, through nginx.
+  # Its pages are static and need no secrets, so it reads no .env file. Its build output lives in
+  # a volume, like node_modules. To clear a stale dev cache:
+  # docker compose -p otterflo -f .docker/docker-compose.dev.yml exec website rm -rf .next/dev
+  website:
+    <<: *node
+    working_dir: /repo/apps/website
+    command: [node, node_modules/next/dist/bin/next, dev, --hostname, 0.0.0.0, --port, "4305"]
+    env_file: []
+    environment:
+      NODE_ENV: development
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SITE_URL: http://otterflo.localhost:${NGINX_PORT:-4300}
+      NEXT_PUBLIC_APP_URL: http://app.otterflo.localhost:${NGINX_PORT:-4300}
+    volumes:
+      - ..:/repo
+      - pnpm-store:/pnpm/store
+      - node-modules-root:/repo/node_modules
+      - node-modules-website:/repo/apps/website/node_modules
+      - website-next:/repo/apps/website/.next
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:4305/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      retries: 10
+    depends_on:
+      deps:
+        condition: service_completed_successfully
 
   nginx:
     image: nginx:1.30.5-alpine
@@ -384,8 +452,17 @@ volumes:
   node-modules-api:
   node-modules-web:
   node-modules-ui:
+  node-modules-design:
   node-modules-otterflo-agent:
+  node-modules-website:
+  node-modules-design-renderer:
+  website-next:
   api-dist:
   cargo-registry:
   cargo-target:
   remote-runner-data:
+
+networks:
+  # The design renderer's network: the API and the renderer, and no way out.
+  renderer:
+    internal: true

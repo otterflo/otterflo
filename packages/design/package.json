@@ -1,0 +1,31 @@
+{
+  "name": "@otterflo/design",
+  "version": "0.0.1",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Designs (contracts/design.md): the artboard sanitizer, parser and serializer, editing operations, the manifest, the brand kit and templates. The product API runs it on Node and the web app in the browser.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "parse5": "8.1.1"
+  },
+  "devDependencies": {
+    "@otterflo/typescript-config": "workspace:*",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

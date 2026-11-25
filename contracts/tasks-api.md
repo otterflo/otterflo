@@ -21,9 +21,9 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 | `GET /v1/projects/:projectId` | | Project |
 | `PATCH /v1/projects/:projectId` | `{ name?, lead?, status?, targetDate? }` | Project. Renaming renames the folder; not to `tasks` (`400`) |
 | `GET /v1/workspaces/:id/tasks` | Query: `teamId`, `projectId`, `status`, `assignee` (`me`, `user:<id>` or `agent:<id>`), `startedBy=me`, `q` | `TaskSummary[]`, from the index |
-| `POST /v1/workspaces/:id/tasks` | `{ teamId, projectId?, title, description?, status?, priority?, assignee?, labels?, due? }` | `201` Task. Writes the file and assigns the ID (`MKT-12`) |
+| `POST /v1/workspaces/:id/tasks` | `{ teamId, projectId?, title, description?, status?, priority?, assignee?, reviewer?, labels?, due?, design? }` | `201` Task. Writes the file and assigns the ID (`MKT-12`) |
 | `GET /v1/tasks/:taskId` | | Task. `taskId` is the readable ID, such as `MKT-12` |
-| `PATCH /v1/tasks/:taskId` | `{ title?, description?, status?, priority?, assignee?, labels?, due?, rank?, baseVersion? }` | Task. Rewrites the file; a stale `baseVersion` returns `409` with the current task |
+| `PATCH /v1/tasks/:taskId` | `{ title?, description?, status?, priority?, assignee?, reviewer?, labels?, due?, design?, rank?, baseVersion? }` | Task. Rewrites the file; a stale `baseVersion` returns `409` with the current task |
 | `POST /v1/tasks/:taskId/comments` | `{ content }` | `201` Comment. Comments live in the API, not in the file. `400` for a file that doesn't own its ID ("Index") |
 | `GET /v1/tasks/:taskId/activity` | | Comments, runs and file versions, merged by time |
 | `POST /v1/tasks/:taskId/runs` | `{ agent, model?, where?, budget?, mode? }` | `201` Run (`contracts/agent-runs.md`, with `kind: "task"`). Moves the task to In progress, assigned to the agent; when the run finishes, it moves to In review, assigned back to the person. `409` while a run is on the task; `403` for a mode above the workspace's `maxRunMode`. See "Agent runs" below |
@@ -36,17 +36,18 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 - **Project:** `{ id, teamId, name, status, lead, targetDate, path, nodeId, progress: { done, total }, error }`
   - `name`, `path` and `nodeId` are the project's folder. `lead` is `{ type: "user", id, name }` or null.
   - `progress`: `done` counts tasks in Done; `total` counts the project's tasks except canceled ones.
-- **TaskSummary:** `{ id, title, status, priority, assignee, labels, due, rank, teamId, projectId, path, nodeId, updatedAt, error, recovered, lastGoodVersion, unreadFields, running, lastRun }`
+- **TaskSummary:** `{ id, title, status, priority, assignee, reviewer, labels, due, design, rank, teamId, projectId, path, nodeId, updatedAt, error, recovered, lastGoodVersion, unreadFields, running, lastRun }`
   - `error` is null, or why the file is not a valid task, in plain words for the person who has to fix it. `id` is null only for a file without an ID.
   - `recovered`, `lastGoodVersion` and `unreadFields`: see "Files that don't read cleanly".
   - `assignee` is `{ type: "user" | "agent", id, name }`.
+  - `reviewer` is `{ type: "user", id, name }` or null: who approves the task (a design request's reviewer, `contracts/design.md`, "Design requests"). `design` is the workspace path of the `.design` folder the task tracks, or null. Both are front matter keys, `reviewer: user:<id>` and `design: /Marketing/Spring launch/social-posts.design`; a new file has `reviewer` after `assignee` and `design` after `due`.
   - `running` is `{ runId, agentName, startedFor, startedAt }` while an agent run is on the task (queued, running or waiting for approval), and null otherwise. `startedFor` is the name of the person the run acts for, so the board shows "<agentName> for <startedFor>". `startedAt` is when that person started the run.
   - `lastRun` is `{ status, changedFiles }` for the task's newest agent run, of any status (`queued`, `running`, `waiting_approval`, `finished`, `failed` or `stopped`), and null when it has none. `changedFiles` is how many files the run changed (the Run's `changedFiles`), so In review cards don't read each task's activity. Like `running`, only the file that owns the ID has one.
 - **Task:** `TaskSummary` plus `{ description, version, startedBy, createdAt, createdBy, updatedBy }`.
   - `startedBy` is `{ type: "user", id, name }` or null: who started the task's latest run. `createdBy` and `updatedBy` are `{ userId, name, agent: { id, name } | null }`, as the storage service records them.
 - **Comment:** `{ id, taskId, content, author: { userId, name, agent }, createdAt }`.
 - **Activity item:** `{ type: "comment" | "version" | "run", at, by, comment?, version?, restoredFrom?, changes?, run? }`, oldest first.
-  - `changes` lists `{ field, from, to }` for title, status, priority, assignee, labels, due, rank and id, and `{ field: "description" }` when the description changed.
+  - `changes` lists `{ field, from, to }` for title, status, priority, assignee, reviewer, labels, due, design, rank and id, and `{ field: "description" }` when the description changed. `assignee` and `reviewer` are shown as `{ type, id, name }`.
   - It is empty for the first version, and null for versions older than the 30 newest.
   - A run is one item, at the time it started. `run` is the Run as it is now (`contracts/agent-runs.md`), with its status, summary, error and changed files. `by` is the person it acts for, with its agent. The activity lists the 200 newest runs.
 - **Status:** `backlog`, `todo`, `in_progress`, `in_review`, `done` or `canceled`.
@@ -80,6 +81,7 @@ People edit task files by hand, in Otterflo's Markdown view, in their own editor
 - Front matter that isn't valid YAML, such as a colon in a value (`title: Fix: login page`), an unclosed quote or a tab: it is read line by line as `key: value`, split at the first colon. Matching quotes around a value are dropped, and `labels` may be `[a, b]` or `a, b`. A line that isn't `key: value` is a problem only when it holds a field Otterflo reads.
 - A missing closing `---`: the front matter ends at the first blank line, or at the first line that isn't `key: value`.
 - A missing opening `---`: a run of `key: value` lines at the top of the file is the front matter when it has `id:` and either `title:` or `status:`.
+- A `design` path written loosely: without its leading slash, or with repeated or trailing slashes (`Marketing/Spring launch//social-posts.design/`).
 - Status words in any case, with spaces, dashes or underscores, and common words for them: `doing`, `wip`, `started`, `active` are `in_progress`; `open`, `new`, `planned` are `todo`; `review`, `reviewing`, `qa` are `in_review`; `finished`, `complete`, `completed`, `closed`, `shipped` are `done`; `icebox`, `later`, `someday` are `backlog`; `cancelled`, `dropped`, `wontfix`, `won't do` are `canceled`. Priority: `p0` to `p3` are `urgent`, `high`, `medium`, `low`, and `normal` is `medium`.
 - The file itself isn't changed by reading it. The next change the API makes to it writes it cleanly. Front matter that isn't valid YAML, or lost a `---` line, is rewritten whole, since it can't be edited in place: keys Otterflo doesn't know are kept, and lines it can't read are kept as comments. In valid YAML, a recovered status or priority is written the way Otterflo spells it, in place. A change that changes nothing writes nothing.
 
@@ -95,7 +97,7 @@ People edit task files by hand, in Otterflo's Markdown view, in their own editor
 - It answers the Task. `409` with the current Task for a stale `baseVersion`; `400` for a file that isn't in a `tasks/` folder (or is over 512 KB, or isn't text); `403` for a person who can't write the folder; `404` for a file they can't see. A file that already reads cleanly is rewritten only when it was `recovered`, else returned as it is.
 - Going back to the last good version instead is the storage service's restore (`POST /v1/nodes/{nodeId}/restore` with `lastGoodVersion`).
 
-**Checking before saving.** `POST /v1/workspaces/:id/tasks/check` `{ path, text }` reads `text` as the index would read a file at `path`, and saves nothing. It answers `{ task, error, recovered, fields }`: `task` is false for a path that isn't a task file (then the rest is null), and `fields` holds what was read (`id`, `title`, `status`, `priority`, `assignee`, `labels`, `due`; `assignee` as written, `user:<id>` or `agent:<id>`). Any member of the workspace may call it; it reads no file. The web app calls it before saving a task file's raw Markdown. The MCP server's file tools run the same check after writing a task file (`write_file`, and `restore_version` for the version it went back to) and add `taskProblem` (the `error`) to their answer when it doesn't read cleanly, so an agent fixes its own slip in the same run.
+**Checking before saving.** `POST /v1/workspaces/:id/tasks/check` `{ path, text }` reads `text` as the index would read a file at `path`, and saves nothing. It answers `{ task, error, recovered, fields }`: `task` is false for a path that isn't a task file (then the rest is null), and `fields` holds what was read (`id`, `title`, `status`, `priority`, `assignee`, `reviewer`, `labels`, `due`, `design`; `assignee` as written, `user:<id>` or `agent:<id>`, and `reviewer` as `user:<id>`). Any member of the workspace may call it; it reads no file. The web app calls it before saving a task file's raw Markdown. The MCP server's file tools run the same check after writing a task file (`write_file`, and `restore_version` for the version it went back to) and add `taskProblem` (the `error`) to their answer when it doesn't read cleanly, so an agent fixes its own slip in the same run.
 
 ## Inbox
 
@@ -122,6 +124,7 @@ Added to the six file tools in `contracts/product-api.md`:
 - `next_task` skips tasks an agent run is working on (queued, running or waiting for approval), so an assistant over MCP doesn't pick up a task a coding agent with the same id is on.
 - Tasks with an agent run on them carry `running: "<agent> for <person>"`. `get_task`'s recent activity includes runs.
 - `update_task` also changes the title, description, labels and due date, and takes `baseVersion` like `write_file`.
+- `create_task` and `update_task` take `reviewer` (`user:<id>`; `null` clears it in `update_task`) and `design` (a `.design` folder's path). An agent is never a reviewer, so `"me"` isn't taken there. `list_tasks` and `get_task` show them when set.
 - Changes through MCP are recorded as "<agent> for <person>", like file changes.
 
 ## Details
@@ -143,6 +146,7 @@ Added to the six file tools in `contracts/product-api.md`:
 ### Requests
 
 - `lead` is a member's user id; `null` clears it. `assignee` is `"me"`, `"user:<id>"` (a workspace member), `"agent:<id>"`, or `null` to unassign.
+- `reviewer` is `"me"` or `"user:<id>"` (a workspace member), or `null` to clear it; an agent answers `400`. `design` is the canonical path of a `.design` folder (`/Team/…/name.design`), or `null`; anything else answers `400`. The design isn't looked up: a task can name a design made after it.
 - `GET /v1/workspaces/:id/tasks` filters:
   - `status` takes one status or several separated by commas.
   - `assignee` also takes `none`, for unassigned tasks.
@@ -181,6 +185,10 @@ The runs service connects through these `TasksService` methods:
 - `setStatusAs({ workspaceId, taskId, userId, status?, agent?, startedBy?, onlyFrom?, assignee?, assigneeIf?, guard? })` changes the file that owns the task's ID, as that person, recorded as "<agent> for <person>". `startedBy` (a user id) is saved as `started_by`. With `onlyFrom`, the status (and its rank) changes only while it is one of those; the rest of the change still applies. `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`, only while the assignee is still that. Without `status`, only the assignee changes (a failed or stopped run). `guard` is checked just before each save; false leaves the task as it is.
 - `listInReviewStartedBy(workspaceId, userId)` lists the tasks in In review whose latest run that person started, for the Inbox.
 - `forRun`, `folderOf` and `canSeeRuns` read a task for a start, the folder for the runner's context (with its share root, for the run's storage token), and whether someone may see a task's runs.
+
+### What changed for design requests (2026-11-25)
+
+- Two optional task keys, `reviewer` and `design` (`contracts/design.md`, "Design requests"): in the task file, TaskSummary and Task, the create and change bodies, `create_task` and `update_task`, the check's `fields` and the activity's `changes`. A value that can't be read follows "Files that don't read cleanly". The index stores both (migration `1795413300200`).
 
 ### What changed with the file safeguards (2026-11-24)
 

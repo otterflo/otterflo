@@ -7,7 +7,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -22,7 +22,28 @@ describe('tool groups for the agent rules page', () => {
       ['glob', 'Read files and tasks'],
       ['grep', 'Read files and tasks'],
       ['skill', 'Read files and tasks'],
+      ['list_comments', 'Read files and tasks'],
+      ['design_get_info', 'Read files and tasks'],
+      ['design_get_layers', 'Read files and tasks'],
+      ['design_get_html', 'Read files and tasks'],
+      ['design_check', 'Read files and tasks'],
+      ['design_screenshot', 'Read files and tasks'],
       ['write_file', 'Write files'],
+      ['add_comment', 'Edit designs'],
+      ['reply_comment', 'Edit designs'],
+      ['resolve_comment', 'Edit designs'],
+      ['design_create', 'Edit designs'],
+      ['design_create_artboard', 'Edit designs'],
+      ['design_write_html', 'Edit designs'],
+      ['design_update_styles', 'Edit designs'],
+      ['design_set_text', 'Edit designs'],
+      ['design_rename_nodes', 'Edit designs'],
+      ['design_move_nodes', 'Edit designs'],
+      ['design_duplicate_nodes', 'Edit designs'],
+      ['design_delete_nodes', 'Edit designs'],
+      ['design_add_asset', 'Edit designs'],
+      ['design_bind_data', 'Edit designs'],
+      ['design_unbind', 'Edit designs'],
       ['restore_version', 'Restore old versions'],
       ['create_task', 'Create and update tasks'],
       ['update_task', 'Create and update tasks'],
@@ -43,6 +64,7 @@ describe('tool groups for the agent rules page', () => {
     expect(TOOL_GROUPS.map((group) => group.title)).toEqual([
       'Read files and tasks',
       'Write files',
+      'Edit designs',
       'Move, rename and delete',
       'Restore old versions',
       'Create and update tasks',
@@ -55,7 +77,7 @@ describe('tool groups for the agent rules page', () => {
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'move', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -83,6 +105,20 @@ describe('tool groups for the agent rules page', () => {
       ['ask', 'allowed/ask/off'],
       ['ask', 'allowed/ask/off'],
     ]);
+    // Comments (contracts/design.md): listing reads; writing them is in the design group, Allowed by default.
+    expect([shown.list_comments, shown.add_comment, shown.reply_comment, shown.resolve_comment]).toEqual([
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+    ]);
+    // Designs (contracts/design.md): reading is in the read group; every design tool runs by default, kept or rewound like any edit.
+    for (const tool of ['design_get_info', 'design_check', 'design_create', 'design_write_html', 'design_update_styles', 'design_delete_nodes', 'design_add_asset']) {
+      expect(shown[tool], tool).toEqual(['allowed', 'allowed/ask/off']);
+    }
+    expect(ruleForTool('design_write_html', {}, false)).toBe('allowed');
+    expect(ruleForTool('design_write_html', { design_write_html: 'ask' }, false)).toBe('ask');
+    expect(ruleForTool('design_write_html', { '*': 'off' }, false)).toBe('off');
   });
 
   it("settles webfetch in a run's rules: Off unless a rule allows it, never Ask", () => {

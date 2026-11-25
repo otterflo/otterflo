@@ -27,6 +27,7 @@ import { rulesQuery, schemaQuery, sourcesQuery, type Source } from "./api";
 import { isQueryable } from "./connect";
 import { maskedCount } from "./rules";
 import { DatabaseTile, MaskedIcon, StatusDot } from "./source-bits";
+import { UnreachableBadge } from "./runner-source-bits";
 import { tableId } from "./table-query";
 
 /** Connect Postgres (W37), in Settings. */
@@ -225,7 +226,16 @@ export function SourceRows({
         selected={selected}
         tabIndex={focusable ? 0 : -1}
         icon={<DatabaseTile size={16} />}
-        trailing={queryable ? <TreeReadOnly label="Read-only" /> : <StatusDot status={source.status} />}
+        trailing={
+          queryable ? (
+            <TreeReadOnly label="Read-only" />
+          ) : source.runner && source.status === "unreachable" ? (
+            // W103: a database whose runner is gone or can't reach it.
+            <UnreachableBadge compact />
+          ) : (
+            <StatusDot status={source.status} />
+          )
+        }
         onToggle={onToggle}
         onClick={() => {
           if (!onOpen) return onToggle();

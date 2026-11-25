@@ -1,0 +1,150 @@
+import { randomUUID } from 'node:crypto';
+import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
+import { RedisService } from '../../redis/services/redis.service.js';
+import {
+  BATCH,
+  CHECK_EVERY_MS,
+  changedRows,
+  cutoff,
+  FIRST_CHECK_MS,
+  RETENTION,
+  SWEEP_LOCK_KEY,
+  SWEEP_LOCK_MS,
+  SWEEP_MARGIN_DAYS,
+  type SweepResult,
+} from '../lib/retention.js';
+
+/**
+ * The daily retention sweep (contracts/product-api.md, "Data retention"), so Otterflo keeps what
+ * its Privacy Policy says and no longer:
+ * - sign-in session records are deleted within 90 days after they end (Better Auth deletes one at
+ *   sign-out; an expired one stays until this);
+ * - company lookups keep their email address and client address up to 30 days: then a lookup a
+ *   workspace was made from keeps its row, without them, and any other is deleted.
+ * Each step takes what is a day short of its limit (SWEEP_MARGIN_DAYS), so a sweep a day keeps it.
+ *
+ * Every API instance checks each hour; one a day sweeps, the one that takes the Redis lock. Each
+ * statement changes at most BATCH rows, chosen `FOR UPDATE SKIP LOCKED`, so a sweep never waits on
+ * another's rows. A step that fails is tried again the next day; the other still runs.
+ */
+@Injectable()
+export class RetentionService implements OnApplicationBootstrap, BeforeApplicationShutdown {
+  private readonly logger = new Logger(RetentionService.name);
+  private readonly instance = randomUUID();
+  private first: NodeJS.Timeout | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private running: Promise<unknown> | null = null;
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly redis: RedisService,
+  ) {}
+
+  onApplicationBootstrap(): void {
+    const check = () => {
+      if (this.running) return;
+      this.running = this.runIfDue()
+        .catch((error: unknown) => this.logger.warn(`Retention sweep: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => {
+          this.running = null;
+        });
+    };
+    this.first = setTimeout(check, FIRST_CHECK_MS);
+    this.first.unref?.();
+    this.timer = setInterval(check, CHECK_EVERY_MS);
+    this.timer.unref?.();
+  }
+
+  async beforeApplicationShutdown(): Promise<void> {
+    if (this.first) clearTimeout(this.first);
+    if (this.timer) clearInterval(this.timer);
+    await this.running;
+  }
+
+  /** Sweeps when no instance has today: null when another has (or Redis is away: tried again in an hour). */
+  async runIfDue(now: Date = new Date()): Promise<SweepResult | null> {
+    let taken: string | null;
+    try {
+      taken = await this.redis.client.set(SWEEP_LOCK_KEY, this.instance, 'PX', SWEEP_LOCK_MS, 'NX');
+    } catch (error) {
+      this.logger.warn(`Retention sweep: Redis is unavailable, so it waits (${error instanceof Error ? error.message : String(error)}).`);
+      return null;
+    }
+    return taken === 'OK' ? this.sweep(now) : null;
+  }
+
+  /** Both steps, each on its own: one that fails leaves the other to run. */
+  async sweep(now: Date = new Date()): Promise<SweepResult> {
+    const result: SweepResult = { sessions: 0, lookupsDeleted: 0, lookupsCleared: 0 };
+    try {
+      result.sessions = await this.deleteEndedSessions(now);
+    } catch (error) {
+      this.logger.warn(`Retention sweep, sessions: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      Object.assign(result, await this.forgetLookups(now));
+    } catch (error) {
+      this.logger.warn(`Retention sweep, company lookups: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (result.sessions || result.lookupsDeleted || result.lookupsCleared) {
+      this.logger.log(`Retention sweep: ${result.sessions} sessions deleted, ${result.lookupsDeleted} lookups deleted, ${result.lookupsCleared} lookups cleared.`);
+    }
+    return result;
+  }
+
+  /** Deletes the session records that ended (expired) 89 days or more before `now`. */
+  async deleteEndedSessions(now: Date): Promise<number> {
+    const before = cutoff(now, RETENTION.sessionDays - SWEEP_MARGIN_DAYS);
+    return this.inBatches(() =>
+      this.dataSource.query(
+        `DELETE FROM "sessions" WHERE "id" IN (
+           SELECT "id" FROM "sessions" WHERE "expires_at" < $1 LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING 1`,
+        [before, BATCH],
+      ),
+    );
+  }
+
+  /**
+   * Lookups made 29 days or more before `now`: those no workspace was made from are deleted
+   * (nothing needs them); the others keep their row, for where the workspace's company came from,
+   * with their email address and client address cleared.
+   */
+  async forgetLookups(now: Date): Promise<{ lookupsDeleted: number; lookupsCleared: number }> {
+    const before = cutoff(now, RETENTION.lookupDays - SWEEP_MARGIN_DAYS);
+    const lookupsDeleted = await this.inBatches(() =>
+      this.dataSource.query(
+        `DELETE FROM "onboarding_lookups" WHERE "id" IN (
+           SELECT l."id" FROM "onboarding_lookups" l
+           WHERE l."created_at" < $1 AND l."workspace_id" IS NULL
+             AND NOT EXISTS (SELECT 1 FROM "workspace_onboarding" o WHERE o."lookup_id" = l."id")
+           LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING 1`,
+        [before, BATCH],
+      ),
+    );
+    const lookupsCleared = await this.inBatches(() =>
+      this.dataSource.query(
+        `UPDATE "onboarding_lookups" SET "email" = NULL, "client_ip" = NULL WHERE "id" IN (
+           SELECT "id" FROM "onboarding_lookups"
+           WHERE "created_at" < $1 AND ("email" IS NOT NULL OR "client_ip" IS NOT NULL)
+           LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING 1`,
+        [before, BATCH],
+      ),
+    );
+    return { lookupsDeleted, lookupsCleared };
+  }
+
+  /** Runs a statement until it changes fewer than BATCH rows; the rows it changed in all. */
+  private async inBatches(statement: () => Promise<unknown>): Promise<number> {
+    let total = 0;
+    for (;;) {
+      const changed = changedRows(await statement());
+      total += changed;
+      if (changed < BATCH) return total;
+    }
+  }
+}

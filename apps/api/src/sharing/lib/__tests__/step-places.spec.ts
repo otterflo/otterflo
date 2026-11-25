@@ -3,7 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
-import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
+import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 
 /** The built-in agent's tools, as the API's MCP server lists them, with their input schemas. */
 async function serverTools() {
@@ -142,5 +142,71 @@ describe("where a coding agent's own tools work", () => {
     // The runner reports them as `{ name: 'read_file', server: 'otterflo' }`, with the MCP arguments.
     expect(stepPlaces(otterflo('read_file'), { path: '/Finance/q4.md' })).toEqual(places('/Finance/q4.md'));
     expect(stepPlaces(otterflo('search_files'), { query: 'q4' })).toBe(EVERYWHERE);
+  });
+});
+
+/** The design and comment tools, as the MCP server lists them when it has them. */
+async function designServerTools() {
+  const server = createMcpServer(
+    () => Promise.reject(new Error('No storage in this test.')),
+    () => ({}) as TaskTools,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => ({}) as never,
+    async () => ({}) as never,
+    () => ({}) as never,
+    () => ({}) as never,
+  );
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(clientSide);
+  const { tools } = await client.listTools();
+  await client.close();
+  return tools.filter((tool) => !Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name));
+}
+
+describe('where the design and comment tools work', () => {
+  /** They name a comment or a data source, not a path: every folder, unplaced. */
+  const UNPLACED_TOOLS = ['reply_comment', 'resolve_comment', 'design_bind_data'];
+
+  it('knows every design and comment tool, and every argument of each', async () => {
+    const tools = await designServerTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual([...Object.keys(PATH_TOOL_LOCATIONS), ...UNPLACED_TOOLS].sort());
+    for (const tool of tools.filter((t) => Object.hasOwn(PATH_TOOL_LOCATIONS, t.name))) {
+      const locations = PATH_TOOL_LOCATIONS[tool.name]!;
+      // A new argument fails here until it is placed: a path, or not.
+      expect(Object.keys(tool.inputSchema.properties ?? {}).sort(), tool.name).toEqual([locations.path, ...locations.alsoPaths, ...locations.other].sort());
+    }
+  });
+
+  it("reads the design's path, and a file it copies in", () => {
+    const at = (...paths: string[]) => ({ everywhere: false, paths, teams: [], taskIds: [] });
+    expect(stepPlaces(otterflo('design_write_html'), { path: '/Marketing/Spring launch/posts.design', artboard: 'k3f9x2ab', html: '<p>/Finance/x</p>' })).toEqual(
+      at('/Marketing/Spring launch/posts.design'),
+    );
+    expect(stepPlaces(otterflo('design_create'), { path: 'Marketing/new.design', template: 'blank' })).toEqual(at('Marketing/new.design'));
+    expect(stepPlaces(otterflo('add_comment'), { path: '/Marketing/posts.design', text: 'Bigger?' })).toEqual(at('/Marketing/posts.design'));
+    expect(stepPlaces(otterflo('list_comments'), { path: '/Finance/q4.md' })).toEqual(at('/Finance/q4.md'));
+    expect(stepPlaces(otterflo('design_add_asset'), { path: '/Marketing/posts.design', name: 'logo.png', from: '/General/Company/brand/logo.png' })).toEqual(
+      at('/Marketing/posts.design', '/General/Company/brand/logo.png'),
+    );
+    expect(stepPlaces(otterflo('design_add_asset'), { path: '/Marketing/posts.design', name: 'a.svg', svg: '<svg/>' })).toEqual(at('/Marketing/posts.design'));
+  });
+
+  it('fails closed: no path, a path it cannot read, a copied file outside a team folder, or a tool without a path', () => {
+    expect(stepPlaces(otterflo('design_get_info'), {})).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_get_info'), { path: '/' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_get_info'), { path: '  ' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_get_info'), { path: 3 })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_get_info'), { path: '/Marketing/../Finance/x.design' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_set_text'), { path: '/Marketing/a.design', inputTruncated: true })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_add_asset'), { path: '/Marketing/a.design', name: 'x.png', from: '../x.png' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_add_asset'), { path: '/Marketing/a.design', name: 'x.png', from: 7 })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('reply_comment'), { comment: 'c1', text: 'Done' })).toBe(UNPLACED);
+    expect(stepPlaces(otterflo('design_bind_data'), { path: '/Marketing/a.design', source: 's1', sql: 'select 1' })).toBe(UNPLACED);
   });
 });

@@ -8,7 +8,7 @@ describe('checkTaskText', () => {
       task: true,
       error: null,
       recovered: true,
-      fields: { id: 'MKT-12', title: 'Fix: login', status: 'in_progress', priority: 'none', assignee: 'agent:claude-code', labels: [], due: null },
+      fields: { id: 'MKT-12', title: 'Fix: login', status: 'in_progress', priority: 'none', assignee: 'agent:claude-code', reviewer: null, labels: [], due: null, design: null },
     });
     const broken = checkTaskText('/Marketing/Spring launch/tasks/Notes.md', '---\ntitle: Notes\nstatus: whenever\n---\n');
     expect(broken).toMatchObject({ task: true, recovered: false, fields: { id: null, title: 'Notes', status: null } });

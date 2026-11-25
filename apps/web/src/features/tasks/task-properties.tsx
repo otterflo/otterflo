@@ -30,6 +30,7 @@ import {
   HugeiconsIcon,
   Tag01Icon,
   UserIcon,
+  ViewIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels } from "@otterflo/ui/lib/tasks";
@@ -41,6 +42,7 @@ import { tasksQuery } from "./queries";
 import { AgentTile, PersonMark } from "./task-bits";
 import { assigneeOf } from "./task-display";
 import { isOverdue } from "./board";
+import { ReviewerMenu, reviewerInput, showsReviewer } from "@/features/design/review/reviewer";
 import type { TaskPriority, TaskStatus, TaskSummary, UpdateTaskInput } from "./types";
 
 /*
@@ -69,6 +71,8 @@ export function TaskProperties({
       <StatusMenu status={task.status ?? "todo"} disabled={disabled} onPick={(status) => onChange({ status })} />
       <PriorityMenu priority={task.priority ?? "none"} disabled={disabled} onPick={(priority) => onChange({ priority })} />
       <AssigneeMenu task={task} disabled={disabled} onPick={(assignee) => onChange({ assignee })} />
+      {/* Design requests (W109): who approves. Hidden on other tasks. */}
+      <ReviewerMenu task={task} disabled={disabled} onPick={(reviewer) => onChange(reviewerInput(reviewer))} />
       <LabelsMenu task={task} disabled={disabled} onPick={(labels) => onChange({ labels })} />
       <DueMenu task={task} disabled={disabled} onPick={(due) => onChange({ due })} />
     </div>
@@ -101,6 +105,11 @@ export function TaskPropertyRows({
       <PropertyRow icon={UserIcon} label="Assignee">
         <AssigneeMenu task={task} disabled={disabled} onPick={(assignee) => onChange({ assignee })} />
       </PropertyRow>
+      {showsReviewer(task) ? (
+        <PropertyRow icon={ViewIcon} label="Reviewer">
+          <ReviewerMenu task={task} disabled={disabled} onPick={(reviewer) => onChange(reviewerInput(reviewer))} />
+        </PropertyRow>
+      ) : null}
       <PropertyRow icon={Tag01Icon} label="Labels">
         <LabelsMenu task={task} disabled={disabled} onPick={(labels) => onChange({ labels })} />
       </PropertyRow>

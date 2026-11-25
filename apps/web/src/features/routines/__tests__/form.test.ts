@@ -115,6 +115,23 @@ describe("the form", () => {
     });
   });
 
+  it("sends runs to a runner, and back to Otterflo cloud (W102)", () => {
+    const mac = "runner:3f8e1c2a-0000-4000-8000-000000000001" as const;
+    expect(createInput(filled({ agentId: "claude-code", where: mac })).agent).toEqual({ id: "claude-code", where: mac });
+    expect(createInput(filled({ agentId: "claude-code" })).agent).toEqual({ id: "claude-code" });
+    const draft = draftFromRoutine(routine);
+    expect(draft.where).toBeNull();
+    expect(updateInput({ ...draft, where: mac }, routine)).toEqual({
+      agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-haiku-5-5" }, where: mac },
+    });
+    const onMac = { ...routine, agent: { ...routine.agent, where: mac } };
+    expect(draftFromRoutine(onMac).where).toBe(mac);
+    expect(updateInput(draftFromRoutine(onMac), onMac)).toEqual({});
+    // A model change alone leaves where out, so the runner stays.
+    expect(updateInput({ ...draftFromRoutine(onMac), modelKey: "anthropic/claude-sonnet-5-5" }, onMac).agent).not.toHaveProperty("where");
+    expect(updateInput({ ...draftFromRoutine(onMac), where: null }, onMac).agent).toMatchObject({ where: null });
+  });
+
   it("adds up the day's cost cap", () => {
     expect(perRunCents({ budget: "2.00" }, 500)).toBe(200);
     expect(perRunCents({ budget: "" }, 500)).toBe(500);

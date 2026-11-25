@@ -9,6 +9,10 @@ import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
 import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js';
 import { RoutineToolsService } from '../../routines/services/routine-tools.service.js';
 import { ChatPostsService } from '../../chats/services/chat-posts.service.js';
+import { CommentToolsService } from '../../comments/services/comment-tools.service.js';
+import { DesignToolsService } from '../../design/services/design-tools.service.js';
+import { DesignDataToolsService } from '../../design-data/services/design-data-tools.service.js';
+import { DesignScreenshotToolsService } from '../../design-export/services/design-screenshot-tools.service.js';
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
@@ -125,6 +129,10 @@ export class McpController {
     private readonly routineTools: RoutineToolsService,
     private readonly posts: ChatPostsService,
     private readonly runners: RunnersService,
+    private readonly commentTools: CommentToolsService,
+    private readonly designTools: DesignToolsService,
+    private readonly designDataTools: DesignDataToolsService,
+    private readonly designScreenshots: DesignScreenshotToolsService,
   ) {}
 
   @Post()
@@ -185,6 +193,44 @@ export class McpController {
       }),
       // post_message: listed only for a run token whose run has posts (contracts/agent-runs.md).
       run && usesTools(body) && (await run()).posts ? () => this.postsFor(actor, agent, team, run) : undefined,
+      // The comment tools resolve paths and comments as the files tools do: a task run reaches its team only.
+      () =>
+        this.commentTools.for({
+          actor,
+          agent,
+          workspaceId: actor.apiKey!.workspaceId,
+          storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
+          writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+        }),
+      // The design tools (contracts/design.md): the same storage token as the file tools, so a task run reaches its team only.
+      this.designTools.for({
+        actor,
+        agent,
+        workspaceId: actor.apiKey!.workspaceId,
+        storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
+        writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+      }),
+      // design_bind_data and design_unbind: the design tools' access, and a task run's sources are its team folder's only.
+      () =>
+        this.designDataTools.for({
+          actor,
+          agent,
+          workspaceId: actor.apiKey!.workspaceId,
+          storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
+          writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+          scope: async () => {
+            const scope = await team();
+            return scope ? { rootId: scope.rootId, name: scope.name } : null;
+          },
+        }),
+      // design_screenshot, with the design tools' access.
+      () =>
+        this.designScreenshots.for({
+          actor,
+          agent,
+          workspaceId: actor.apiKey!.workspaceId,
+          storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
+        }),
     );
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {

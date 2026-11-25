@@ -11,7 +11,7 @@ function validateTeamsSearch(search: Record<string, unknown>): { team?: string }
 }
 
 /**
- * Settings (W09–W12, W22, W23) fill the window under the title bar, with their own navigation. Each page
+ * Settings (W09–W12, W22, W23, W99) fill the window under the title bar, with their own navigation. Each page
  * loads when it's first opened.
  */
 export const settingsActivity = defineActivity({
@@ -48,6 +48,10 @@ export const settingsActivity = defineActivity({
         // Connect Postgres (W37): features/sources.
         page("connections/postgres", lazyRouteComponent(() => import("@/features/sources/connect-page"), "ConnectSourcePage")),
         page("models", lazyRouteComponent(() => import("./models-page"), "ModelsPage")),
+        // Runners (W99 to W101): features/runners.
+        page("runners", lazyRouteComponent(() => import("@/features/runners/runners-page"), "RunnersPage")),
+        page("runners/new", lazyRouteComponent(() => import("@/features/runners/add-runner-page"), "AddRunnerPage")),
+        page("runners/$runner", lazyRouteComponent(() => import("@/features/runners/runner-page"), "RunnerPage")),
         page("agent-rules", lazyRouteComponent(() => import("./agent-rules-page"), "AgentRulesPage")),
         // Spend (W42, W43): features/spend.
         createRoute({

@@ -64,7 +64,7 @@ export class ToolInfoDto {
   })
   source: 'otterflo' | 'sandbox';
 
-  @ApiProperty({ description: 'Tools that only read run by default; every other tool asks.' })
+  @ApiProperty({ description: 'Tools that only read run by default, and so do the ones in ALLOW_BY_DEFAULT (posting to people, editing designs); every other tool asks.' })
   readOnly: boolean;
 
   @ApiPropertyOptional({ example: 'read', description: 'Without a rule of its own, the tool follows this tool\'s rule.' })
@@ -122,7 +122,7 @@ export class ToolRulesDto {
   @ApiProperty({ type: ToolRuleDto, isArray: true, description: "The caller's own rules (from Always allow, or set here)." })
   personal: ToolRuleDto[];
 
-  @ApiProperty({ example: 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, and every other tool asks.', description: 'What happens to a tool with no rule.' })
+  @ApiProperty({ example: 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people and editing designs are allowed, and every other tool asks.', description: 'What happens to a tool with no rule.' })
   defaults: string;
 
   @ApiProperty({

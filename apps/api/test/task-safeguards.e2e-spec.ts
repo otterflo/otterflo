@@ -213,7 +213,7 @@ describe('task files that do not read cleanly (e2e)', () => {
       task: true,
       error: null,
       recovered: true,
-      fields: { id: 'MKT-9', title: 'Plan: the webinar', status: 'in_progress', priority: 'none', assignee: null, labels: [], due: null },
+      fields: { id: 'MKT-9', title: 'Plan: the webinar', status: 'in_progress', priority: 'none', assignee: null, reviewer: null, labels: [], due: null, design: null },
     });
     const broken = (await check(sam, { path, text: '---\nid: MKT-9\nstatus: whenever\n---\n' }).expect(200)).body;
     expect(broken).toMatchObject({ task: true, recovered: false, fields: { status: null }, error: expect.stringMatching(/The status "whenever"/) });

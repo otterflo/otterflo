@@ -257,7 +257,7 @@ Rules:
 - An approval goes only to the person the run acts for, and only they answer it, signed in. An API key can list approvals but not answer them (`403`).
 - A card past its `expiresAt` can't be answered (`409`), even before anything marks it `expired`.
 - `always_allow` saves a rule for that person and tool in the workspace, once the answer stands: for a runner's card, once it is in the run's events. An answer that can't reach the run is put back, and no rule is saved.
-- Rules (`GET /internal/runs/:runId/context` sends them as `rules`, by tool name): a person's own rule wins over the workspace's, except that the workspace's Off always holds. `*` is the workspace's rule for tools with none of their own. A tool with no rule at all: read-only tools (MCP `readOnlyHint`) are allowed, every other tool asks, so `write_file`, `restore_version`, moves, deletes and destructive tools ask by default. The run's mode is applied on top ("Run modes").
+- Rules (`GET /internal/runs/:runId/context` sends them as `rules`, by tool name): a person's own rule wins over the workspace's, except that the workspace's Off always holds. `*` is the workspace's rule for tools with none of their own. A tool with no rule at all: read-only tools (MCP `readOnlyHint`) are allowed, and so are `post_message` and the `design` group's tools (`contracts/design.md`); `query_source` asks and `webfetch` is off; every other tool asks, so `write_file`, `restore_version`, moves, deletes and destructive tools ask by default. The run's mode is applied on top ("Run modes").
 - `deny` sends `message` back to the agent as the reason.
 
 ### Rules on the MCP server

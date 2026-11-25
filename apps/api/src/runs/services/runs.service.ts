@@ -283,9 +283,13 @@ export class RunsService {
   async prepare(input: StartRunInput): Promise<PreparedRun> {
     const settings = await this.settings.resolved(input.workspaceId);
     const agentId = input.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
-    // A run sent to a remote runner: that runner must be able to run it (contracts/remote-runners.md).
+    // A run sent to a remote runner: only owners and admins may send one, and the runner must be
+    // able to run it (contracts/remote-runners.md, "Where a run goes"). For a routine's firing, the
+    // role is its owner's now.
     const runnerId = runnerIdOf(input.where);
-    const runner = runnerId ? await this.runnerTargets.runner(input.workspaceId, runnerId) : null;
+    const runner = runnerId
+      ? await this.runnerTargets.runner(input.workspaceId, runnerId, (await this.access.membership(input.startedBy, input.workspaceId)).role)
+      : null;
     const agent = runner ? await this.runnerTargets.requireAgent(runner, agentId) : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);

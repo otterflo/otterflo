@@ -39,7 +39,7 @@ describe('lastGoodFrom', () => {
     expect(lastGoodFrom({ id: 'MKT-1' }, null)).toBeNull();
     expect(lastGoodFrom({ id: 'MKT-1', title: 'A', labels: ['x', 3], status: 7 }, 2)).toEqual({
       version: 2,
-      fields: { id: 'MKT-1', title: 'A', status: null, priority: null, assignee: null, startedBy: null, labels: ['x'], due: null, rank: null },
+      fields: { id: 'MKT-1', title: 'A', status: null, priority: null, assignee: null, reviewer: null, startedBy: null, labels: ['x'], due: null, design: null, rank: null },
     });
   });
 });

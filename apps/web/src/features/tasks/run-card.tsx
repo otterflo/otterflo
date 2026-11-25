@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Card } from "@otterflo/ui/components/card";
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { RunStatusIcon } from "@otterflo/ui/components/run-row";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import {
@@ -16,6 +17,7 @@ import {
   HistoryIcon,
   HugeiconsIcon,
   PencilEdit02Icon,
+  ServerStack01Icon,
   Wrench01Icon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
@@ -23,6 +25,12 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { ApprovalInput } from "@/features/chats/approval-input";
 import { canAllow } from "@/features/chats/approval-text";
 import { agentDisplayName } from "@/lib/agents";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { useRunners } from "@/features/runners/api";
+import { EndedBadge, endingRunnerName, RunnerEndedBody, RunnerWaitNotice, runnerOf } from "@/features/runners/run-notice";
+import { PresenceDot } from "@/features/runners/runner-mark";
+import { ranFor, runnerEnding, runnerWait } from "@/features/runners/run-wait";
+import { presenceOf } from "@/features/runners/status";
 import { BudgetStopNotice } from "@/features/spend/ask";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
@@ -75,6 +83,8 @@ export function RunCard({
   now,
   onRetry,
   onMoveBack,
+  onStartAgain,
+  starting,
 }: {
   run: Run;
   live?: RunView | null;
@@ -85,6 +95,13 @@ export function RunCard({
   onRetry?: () => void;
   /** For a failed run that left the task in progress with the agent: give it back. */
   onMoveBack?: () => void;
+  /**
+   * For a run its remote runner ended (W103): start it again the same way, on the same runner.
+   * `onRetry` is Start elsewhere then: it opens the picker.
+   */
+  onStartAgain?: () => void;
+  /** Start again is on its way. */
+  starting?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const state = runNow(run, live);
@@ -96,6 +113,15 @@ export function RunCard({
   const current = [...steps].reverse().find((step) => step.status === "running");
   const asking = (live?.approvals ?? []).filter((approval) => !approval.resolved);
   const active = state.status === "queued" || state.status === "running" || state.status === "waiting_approval";
+
+  // A run sent to a remote runner (W103): waiting for it, or ended by it. Members see no runners.
+  const { workspace } = useActiveWorkspace();
+  const { runners } = useRunners(workspace.id, workspace.role);
+  const runnerId = run.sandbox?.kind === "runner" ? (run.sandbox.runnerId ?? null) : null;
+  const runner = runnerOf(runners, runnerId);
+  const wait = active ? runnerWait({ status: state.status, createdAt: run.createdAt, runnerId }, runner, now) : null;
+  const ending = state.status === "failed" ? runnerEnding(state.error, { onRemoteRunner: Boolean(runnerId) }) : null;
+  const runnerName = ending ? endingRunnerName(ending, runner) : null;
 
   const right =
     state.status === "waiting_approval" ? (
@@ -111,7 +137,11 @@ export function RunCard({
     ) : state.status === "queued" ? (
       <span className="text-xs whitespace-nowrap text-muted-foreground">Queued</span>
     ) : state.status === "failed" ? (
-      <span className="text-xs font-medium whitespace-nowrap text-destructive">Failed</span>
+      ending ? (
+        <EndedBadge />
+      ) : (
+        <span className="text-xs font-medium whitespace-nowrap text-destructive">Failed</span>
+      )
     ) : state.status === "stopped" ? (
       <span className="text-xs whitespace-nowrap text-muted-foreground">Stopped</span>
     ) : (
@@ -124,12 +154,12 @@ export function RunCard({
       ? `${dollars(Math.round(state.usage.costCents))} of ${dollars(run.budget.maxCostCents)}`
       : `${run.budget.maxMinutes} min budget`;
 
-  return (
-    <div className="flex w-full flex-col rounded-xl border border-border bg-background">
+  const content = (
+    <>
       <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5">
         <AgentTile size="sm" variant={active || state.status === "finished" ? "default" : "muted"} />
         <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-          <span className="font-semibold text-foreground">{name}</span> for {who}
+          <span className="font-semibold text-foreground">{name}</span> {ending ? `on ${runnerName}` : `for ${who}`}
         </span>
         {right}
       </div>
@@ -174,13 +204,15 @@ export function RunCard({
           </Line>
         ))}
 
-        {state.status === "queued" ? (
+        {wait ? (
+          <RunnerWaitNotice wait={wait} runner={runner} className="my-1" />
+        ) : state.status === "queued" ? (
           <Line icon={<RunStatusIcon status="queued" />} className="text-muted-foreground">
             Waiting for a runner
           </Line>
         ) : null}
 
-        {state.status === "running" && !current && asking.length === 0 ? (
+        {state.status === "running" && !current && asking.length === 0 && !wait ? (
           <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
             {live?.streaming ? "Writing" : "Working"}
           </Line>
@@ -214,7 +246,18 @@ export function RunCard({
           </>
         ) : null}
 
-        {state.status === "failed" ? (
+        {state.status === "failed" && ending ? (
+          <div className="pt-0.5 pb-1.5">
+            <RunnerEndedBody
+              error={state.error ?? "The run ended."}
+              ending={ending}
+              context={endedContext(run)}
+              onStartAgain={forMe ? onStartAgain : undefined}
+              onStartElsewhere={forMe ? onRetry : undefined}
+              starting={starting}
+            />
+          </div>
+        ) : state.status === "failed" ? (
           <div className="flex flex-col gap-2 pt-0.5 pb-1.5">
             <div className="flex gap-2 text-sm">
               <span className="flex h-[18px] w-5 shrink-0 items-center justify-center">
@@ -255,14 +298,32 @@ export function RunCard({
       </div>
 
       <div className="flex h-9 shrink-0 items-center gap-1.5 border-t border-border px-3 text-xs text-muted-foreground">
-        <HugeiconsIcon icon={CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-        <span className="min-w-0 flex-1 truncate">
-          {run.sandbox ? placeLabels[run.sandbox.kind] : "Otterflo"} · {spend}
+        <HugeiconsIcon icon={runnerId ? ServerStack01Icon : CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          {runner ? <PresenceDot presence={presenceOf(runner)} /> : null}
+          <span className="truncate">
+            {runnerId ? (runner?.name ?? "A runner") : run.sandbox ? placeLabels[run.sandbox.kind] : "Otterflo"} · {spend}
+          </span>
         </span>
         {!active && run.finishedAt ? <span className="shrink-0">{timeAgo(run.finishedAt, now)}</span> : null}
       </div>
-    </div>
+    </>
   );
+
+  // A run its runner ended is a card of its own: ⌘↵ starts it again while focus is in it.
+  return ending ? (
+    <ShortcutScope aria-label={`${name} on ${runnerName}, ended`} className="flex w-full flex-col rounded-xl border border-destructive/25 bg-background">
+      {content}
+    </ShortcutScope>
+  ) : (
+    <div className="flex w-full flex-col rounded-xl border border-border bg-background">{content}</div>
+  );
+}
+
+/** "DEV-212 · ran 6 min before it ended", or "never started" for a run no runner picked up. */
+function endedContext(run: Run): string {
+  const ran = ranFor(run.startedAt, run.finishedAt) ?? (run.startedAt ? null : "never started");
+  return [run.taskId, ran].filter(Boolean).join(" · ");
 }
 
 function Line({ icon, children, className }: { icon: ReactNode; children: ReactNode; className?: string }) {

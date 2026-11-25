@@ -42,13 +42,88 @@ export function plainCompanyMd(company: ConfirmedCompany): string {
   return lines.join('\n');
 }
 
-/** brand/colours.md: the brand colours, the accent first. */
-export function coloursMd(company: Pick<ConfirmedCompany, 'name' | 'colors'>): string {
+/** brand/colors.md: the brand colors, the accent first. */
+export function colorsMd(company: Pick<ConfirmedCompany, 'name' | 'colors'>): string {
   const lines = [`# ${company.name} colors`, ''];
   if (!company.colors.length) lines.push('_No colors yet._');
   company.colors.forEach((hex, index) => lines.push(`- ${hex}${index === 0 ? ' (accent)' : ''}`));
   lines.push('');
   return lines.join('\n');
+}
+
+/** Hue families by where their range ends, in degrees. */
+const HUES: ReadonlyArray<[number, string]> = [
+  [15, 'Red'],
+  [40, 'Orange'],
+  [55, 'Amber'],
+  [70, 'Yellow'],
+  [90, 'Lime'],
+  [160, 'Green'],
+  [185, 'Teal'],
+  [200, 'Cyan'],
+  [215, 'Sky'],
+  [240, 'Blue'],
+  [260, 'Indigo'],
+  [280, 'Violet'],
+  [300, 'Purple'],
+  [320, 'Fuchsia'],
+  [345, 'Pink'],
+  [360, 'Red'],
+];
+
+/** A color's name from its hue and lightness: "Green 700", "Gray 200", "White". */
+export function colorName(hex: string): string {
+  const value = /^#?([0-9a-f]{6})$/i.exec(hex.trim())?.[1];
+  if (!value) return 'Color';
+  const [r, g, b] = [0, 2, 4].map((at) => parseInt(value.slice(at, at + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const lightness = (max + min) / 2;
+  if (lightness >= 0.97) return 'White';
+  if (lightness <= 0.04) return 'Black';
+  const delta = max - min;
+  const saturation = delta === 0 ? 0 : delta / (1 - Math.abs(2 * lightness - 1));
+  let family = 'Gray';
+  if (saturation >= 0.12) {
+    const hue = delta === 0 ? 0 : max === r ? (((g - b) / delta) % 6) * 60 : max === g ? ((b - r) / delta + 2) * 60 : ((r - g) / delta + 4) * 60;
+    const degrees = (hue + 360) % 360;
+    family = HUES.find(([end]) => degrees < end)?.[1] ?? 'Red';
+  }
+  // Shades as design systems number them: 50 (lightest) to 950 (darkest).
+  const step = Math.round((1 - lightness) * 10);
+  const shade = step <= 0 ? 50 : step >= 10 ? 950 : step * 100;
+  return `${family} ${shade}`;
+}
+
+/** A token id from a name: lower case, letters, digits and dashes, at most 40 characters. */
+export function tokenId(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40)
+      .replace(/-+$/, '') || 'color'
+  );
+}
+
+/**
+ * brand/tokens.json, the brand kit's own file (contracts/design.md, "The brand kit"): the colors
+ * onboarding found, the first as `primary`, each named from its hue and lightness with an id that
+ * is the slug of its name; the logo, when one was written. No fonts or radii yet: people add them
+ * in the kit view.
+ */
+export function tokensJson(company: Pick<ConfirmedCompany, 'shortName' | 'colors'>, logoFile: string | null): string {
+  const taken = new Set<string>();
+  const colors = company.colors.map((hex, index) => {
+    const base = colorName(hex);
+    let name = base;
+    for (let n = 2; taken.has(tokenId(name)); n++) name = `${base} ${n}`;
+    taken.add(tokenId(name));
+    return { id: tokenId(name), name, value: hex.toUpperCase(), ...(index === 0 ? { role: 'primary' as const } : {}) };
+  });
+  const kit = { format: 1, name: company.shortName, colors, fonts: [], radii: [], logos: logoFile ? [logoFile] : [] };
+  return `${JSON.stringify(kit, null, 2)}\n`;
 }
 
 /** Pages' text in a run's instruction is at most this long, all pages together. */

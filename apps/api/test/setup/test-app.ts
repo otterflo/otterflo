@@ -29,6 +29,8 @@ export const PASSWORD = 'correct-horse-battery-staple';
 /** Providers to replace, by token, such as onboarding's fetch policy (a local server instead of the internet). */
 export interface TestAppOptions {
   overrides?: Array<{ provide: unknown; useValue: unknown }>;
+  /** Environment variables over the defaults below, such as Google's client for a suite that signs in with it. */
+  env?: Record<string, string>;
 }
 
 export async function startTestApp(options: TestAppOptions = {}): Promise<TestApp> {
@@ -61,6 +63,7 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<TestAp
     SMTP_URL: '',
     GOOGLE_CLIENT_ID: '',
     GOOGLE_CLIENT_SECRET: '',
+    ...options.env,
   });
   const { AppModule } = await import('../../src/app.module.js');
   const { configureApp } = await import('../../src/app.setup.js');

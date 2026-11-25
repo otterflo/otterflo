@@ -1,6 +1,6 @@
 # Remote runners
 
-**Status: built (2026-11-24), backend and runner.** No web screens yet: they are designed in Paper first. Owners and admins manage runners through the API. The architecture is in `docs/architecture.md`, "Runners".
+**Status: built (2026-11-24), backend and runner; web screens 2026-11-25** (Settings › Runners, the "where" picker, a run's waiting and ended states, Postgres from a runner). Owners and admins manage runners; members don't see them, and only owners and admins send runs to them. The architecture is in `docs/architecture.md`, "Runners".
 
 A remote runner is the same Rust program as the deployment's runners (`apps/runner`), started in remote mode (`otterflo-runner remote`) on a customer's own server or Mac. It dials out to the API over HTTPS with a token for one workspace, runs the runs sent to it in sandboxes on that machine, and serves the workspace's data sources whose credentials live only there. It never accepts a connection.
 
@@ -111,7 +111,9 @@ A run names a runner with `where: "runner:<runnerId>"`. Its `sandbox` is then `{
 
 The built-in agent may run on a named runner too (its image on that machine); it still takes no other `where`.
 
-Checked at start, before anything is saved (`400` with the message):
+**Owners and admins only.** A run that names a runner is refused for a member with `403` `forbidden`, "Only owners and admins can send runs to a runner.", before anything about the runner is looked up, so a member learns nothing about which runners exist. The role is that of the person the run acts for: the person starting a task run or sending the message, and for a routine its owner, both when the routine is saved (`POST` and `PATCH` that leave it on a runner) and at each firing, with the owner's role then. An owner or admin made a member keeps their routines, but their firings on a runner fail to start (`failed_to_start`, with the message) until the routine goes back to the deployment's runners (`agent.where: null`).
+
+Then, checked at start, before anything is saved (`400` with the message):
 
 1. The runner is in the run's workspace and not revoked: "There is no runner <id> in this workspace."
 2. It has connected at least once: "The runner <name> hasn't connected yet, so Otterflo doesn't know what it can run. Start it with its token first."
@@ -120,7 +122,7 @@ Checked at start, before anything is saved (`400` with the message):
    - when the workspace has no model provider for the model, the model is one of the deployment's included models: "<model> is one of this deployment's included models, which run only on its own runners. Pick a model the runner <name> has a key for (<providers>)."
    - otherwise: "The runner <name> has no <Provider> key. Add it to the runner's settings, or pick a model it has a key for (<providers>)."
 
-An offline runner still takes runs: they wait for it ("Offline"). A default runner for a workspace or a team comes later, as does a picker in the web app.
+An offline runner still takes runs: they wait for it ("Offline"). A default runner for a workspace or a team comes later.
 
 ## Models
 
@@ -142,6 +144,7 @@ The API checks every 15 seconds; one instance at a time does it (a Redis lock).
 ## Restarts
 
 - The runner keeps a record of the runs it holds in its data folder (`runs.json`, readable by its user only): the same record server runners keep in Redis, plus each run's lease, so it can end them after a restart.
+- **Stopped on purpose** (a restart, `docker stop`, SIGTERM): it ends the runs it is working on before it exits, as server runners do on a deploy, with `run.failed`, "The runner stopped while <agent> was working on this run. It can't pick up where it left off yet, so start the run again.", followed by " The file it changed was saved." or " The <n> files it changed were saved." when it saved some (`interrupted_message` in `apps/runner/src/records.rs`). Server runners end runs with the same sentence, so a client reads it as the runner's doing only for a run whose `sandbox` names a remote runner.
 - After a restart it ends each recorded run with `run.failed`, "The runner restarted while <agent> was working on this run. Start the run again.", and removes the sandboxes it left behind. Picking a run back up in its sandbox isn't possible yet: an ACP agent's connection ends with the process that held it. A run whose sandbox could be reattached would carry on instead, and no harness can today.
 - **Lost runs.** A heartbeat that doesn't list a run the runner claimed more than 30 seconds earlier ends it the same way ("The runner <name> restarted or lost this run. Start the run again."), so a runner whose record was lost, or whose claim answer never arrived, leaves nothing hanging.
 
@@ -194,12 +197,12 @@ A data source can be served by a runner instead of the deployment (`contracts/da
 | Events: the runner's own types only; no step `input`; cards are the runner's own; changed files inside the run's folder | `apps/api/src/runs/lib/remote-events.ts` |
 | The MCP relay path takes a run token only with its own run's lease; the public `/mcp` still refuses run tokens | `McpController` |
 | Source replies only for requests sent to this runner, and only once | `RunnerChannelService.reply` |
-| Starts to a runner: in the workspace, not revoked, connected, has the agent and the model provider | `RunnerTargetsService` |
+| Starts to a runner: owners and admins only (`403` for a member, the routine's owner for its saves and firings), then in the workspace, not revoked, connected, has the agent and the model provider | `RunnerTargetsService.runner`, from `RunsService.prepare` and `RoutinesService.agentFor` |
 | Server runners' queue sweep leaves runner runs to the runners' sweep | `RunEventsConsumer.sweepQueued` |
 
 ## Later
 
-- A default runner for a workspace or a team, and choosing one in the web app (Paper first).
+- A default runner for a workspace or a team (Paper first).
 - Runner tokens for one person (the desktop app on a Mac).
 - Server runners on the same HTTP calls, so no runner needs a token that opens every run.
 - Reattaching to a sandbox after a restart, which needs an agent connection that outlives the runner's process.

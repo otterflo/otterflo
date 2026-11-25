@@ -17,7 +17,10 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
+import { useRunners } from "@/features/runners/api";
+import { defaultSourceSettings } from "@/features/runners/setup-commands";
 import { useCreateSource, useDeleteSource, useTestSource, useUpdateSource, type Source, type SourceCheck } from "./api";
 import {
   checkRows,
@@ -31,6 +34,8 @@ import {
 import { ConnectionField, FolderPicker } from "./connection-form";
 import { CheckList, DatabaseTile } from "./source-bits";
 import { queryErrorText } from "./errors";
+import { parseRunnerAddress, RUNNER_ADDRESS_EXAMPLE, runnerCheckRows, runnerSettings } from "./runner-source";
+import { ConnectFromCards, firstServingRunner, RunnerSelect, SourcesSnippet, type ConnectFrom } from "./runner-source-bits";
 
 /**
  * The demo database (`.docker/demo-db`), for trying Otterflo on invented data. It runs in the
@@ -46,6 +51,11 @@ const DEMO = {
  * Connect Postgres (W37), under Settings › Connections: the connection string, the checks, and
  * the team folder it is mounted in. "Check" saves the source and tests it; "Connect and set
  * masking" opens its Masking tab, where every column starts hidden.
+ *
+ * Owners and admins with a runner can connect it from that runner instead (W104): Otterflo keeps
+ * no connection, only where it goes; the runner's sources file holds the settings, keyed by the
+ * source's id, and the password stays on that machine. The source is saved to get its id, the
+ * person puts the entry in the file, then Check asks the runner.
  */
 export function ConnectSourcePage() {
   const { workspace } = useActiveWorkspace();
@@ -55,22 +65,34 @@ export function ConnectSourcePage() {
   const update = useUpdateSource(workspace.id);
   const test = useTestSource(workspace.id);
   const remove = useDeleteSource(workspace.id);
+  const { runners, allowed: runnersAllowed } = useRunners(workspace.id, workspace.role);
+  // "A runner" is for owners and admins with a runner: everyone else sees W37 as it was.
+  const offerRunner = runnersAllowed && runners.length > 0;
 
+  const [chosenFrom, setChosenFrom] = useState<ConnectFrom>("otterflo");
+  const from: ConnectFrom = offerRunner ? chosenFrom : "otterflo";
+  const [runnerId, setRunnerId] = useState<string | null>(null);
+  const [address, setAddress] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [teamId, setTeamId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
   const [check, setCheck] = useState<SourceCheck | null>(null);
-  const [errors, setErrors] = useState<{ connection?: string; name?: string; folder?: string; form?: string }>({});
-  const [checkedText, setCheckedText] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{ connection?: string; name?: string; folder?: string; runner?: string; form?: string }>({});
+  const [checkedKey, setCheckedKey] = useState<string | null>(null);
 
   const sortedTeams = useMemo(() => [...(teams.data ?? [])].sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral)), [teams.data]);
   const folder = sortedTeams.find((team) => team.id === teamId) ?? null;
-  const parsed = parseConnectionString(text);
+  const parsed = from === "runner" ? parseRunnerAddress(address) : parseConnectionString(text);
   const shownName = nameTouched ? name : "problem" in parsed ? name : name || parsed.database;
   const busy = create.isPending || update.isPending || test.isPending;
-  const stale = check !== null && checkedText !== text;
+  // What the last check was of: the connection string, or the runner and the address in its file.
+  const checkKey = from === "runner" ? `runner|${runnerId}|${address}` : `otterflo|${text}`;
+  const stale = check !== null && checkedKey !== checkKey;
+  const runner = runners.find((item) => item.id === runnerId) ?? null;
+  const settings = "problem" in parsed ? defaultSourceSettings(shownName || "database") : runnerSettings(parsed, shownName);
 
   if (workspace.role === "member") {
     return (
@@ -80,8 +102,83 @@ export function ConnectSourcePage() {
     );
   }
 
+  /** Otterflo or a runner. A source saved the other way goes again: its connection lives in one place. */
+  async function switchFrom(next: ConnectFrom) {
+    if (next === from) return;
+    setChosenFrom(next);
+    if (next === "runner" && !runnerId) setRunnerId(firstServingRunner(runners)?.id ?? null);
+    setErrors({});
+    setCheck(null);
+    setRefused(null);
+    setCheckedKey(null);
+    if (source) {
+      const made = source;
+      setSource(null);
+      await remove.mutateAsync(made.id).catch(() => undefined);
+    }
+  }
+
+  /** The problems that keep a runner's source from being saved, or null. */
+  function runnerProblems() {
+    const problems = {
+      connection: "problem" in parsed ? parsed.problem : undefined,
+      name: sourceNameProblem(shownName) ?? undefined,
+      folder: teamId ? undefined : "Pick the team folder it goes in.",
+      runner: runner ? (runner.lastSeenAt ? undefined : `${runner.name} hasn't connected yet. Start it with its token first.`) : "Pick the runner that reaches the database.",
+    };
+    return problems.connection || problems.name || problems.folder || problems.runner ? problems : null;
+  }
+
+  /** Saves a runner's source, so it has its id for the runner's file. Otterflo keeps no connection. */
+  async function saveRunnerSource(): Promise<Source | null> {
+    const problems = runnerProblems();
+    if (problems) {
+      setErrors(problems);
+      return null;
+    }
+    setErrors({});
+    try {
+      let saved: Source;
+      if (!source) {
+        saved = await create.mutateAsync({ name: shownName.trim(), kind: "postgres", teamId: teamId!, runnerId: runner!.id });
+      } else if (source.runner?.id !== runner!.id) {
+        saved = await update.mutateAsync({ sourceId: source.id, runnerId: runner!.id });
+      } else {
+        saved = source;
+      }
+      setSource(saved);
+      return saved;
+    } catch (error) {
+      const message = queryErrorText(error);
+      if (/name/i.test(message)) setErrors({ name: message });
+      else setErrors({ form: message });
+      return null;
+    }
+  }
+
+  /** Saves the runner's source and asks the runner to test it. A runner that is offline refuses at once (503). */
+  async function runRunnerCheck(): Promise<{ source: Source; check: SourceCheck } | null> {
+    const saved = await saveRunnerSource();
+    if (!saved) return null;
+    setRefused(null);
+    try {
+      const tested = await test.mutateAsync(saved.id);
+      setSource(tested.source);
+      setCheck(tested.check);
+      setCheckedKey(checkKey);
+      return tested;
+    } catch (error) {
+      const message = queryErrorText(error);
+      setCheck(null);
+      if (isApiError(error) && error.status === 503) setRefused(message);
+      else setErrors({ form: message });
+      return null;
+    }
+  }
+
   /** Saves the source (new, or its changed settings) and tests it. Returns the test, or null. */
   async function runCheck(): Promise<{ source: Source; check: SourceCheck } | null> {
+    if (from === "runner") return runRunnerCheck();
     const connection = parseConnectionString(text);
     const problems = {
       connection: "problem" in connection ? connection.problem : undefined,
@@ -105,7 +202,7 @@ export function ConnectSourcePage() {
       const tested = await test.mutateAsync(saved.id);
       setSource(tested.source);
       setCheck(tested.check);
-      setCheckedText(text);
+      setCheckedKey(checkKey);
       return tested;
     } catch (error) {
       const message = queryErrorText(error);
@@ -140,14 +237,84 @@ export function ConnectSourcePage() {
     void navigate(at.settings("connections"));
   }
 
-  const rows = checkRows(stale ? null : check, {
-    user: "problem" in parsed ? "the login" : parsed.user,
-    schemas: source?.schemas ?? ["public"],
-    enforcement: source?.enforcement ?? "checker",
-    running: test.isPending,
-  });
-  const step1Done = !("problem" in parsed);
+  const user = "problem" in parsed ? "the login" : parsed.user;
+  const rows =
+    from === "runner"
+      ? runnerCheckRows(stale ? null : check, {
+          runnerName: runner?.name ?? "The runner",
+          sourceId: source?.id ?? null,
+          user,
+          schemas: source?.schemas ?? ["public"],
+          enforcement: source?.enforcement ?? "checker",
+          running: test.isPending,
+          refused: stale ? null : refused,
+        })
+      : checkRows(stale ? null : check, {
+          user,
+          schemas: source?.schemas ?? ["public"],
+          enforcement: source?.enforcement ?? "checker",
+          running: test.isPending,
+        });
+  const step1Done = !("problem" in parsed) && (from === "otterflo" || Boolean(runner?.lastSeenAt));
   const step2Done = check !== null && !stale && isQueryable(check.status);
+  const mountDone = Boolean(folder) && !sourceNameProblem(shownName);
+
+  const checksAside = (
+    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      {checksSummary(rows)}
+      <Button variant="ghost" size="sm" shortcut="mod+r" loading={test.isPending || create.isPending || update.isPending} onClick={() => void runCheck()}>
+        {check || refused ? "Check again" : "Check"}
+      </Button>
+    </span>
+  );
+  const checks = (
+    <>
+      <CheckList rows={rows} />
+      {stale ? <p className="text-xs text-muted-foreground">{from === "runner" ? "The address changed since the last check: update the runner's file, then check again." : "The connection changed since the last check. Check again."}</p> : null}
+    </>
+  );
+  const mountAside = <span className="text-xs text-muted-foreground">Who can read the folder can query it</span>;
+  const mount = (
+    <>
+      {teams.isPending ? (
+        <div className="h-[68px] rounded-xl border border-border" />
+      ) : (
+        <FolderPicker
+          label="Team folder"
+          teams={sortedTeams}
+          value={teamId}
+          onChange={(next) => {
+            setTeamId(next);
+            setErrors((previous) => ({ ...previous, folder: undefined }));
+          }}
+        />
+      )}
+      {errors.folder ? <FieldError>{errors.folder}</FieldError> : null}
+      <div className="flex items-center gap-2">
+        <label htmlFor="source-name" className="w-25 shrink-0 text-xs text-muted-foreground">
+          Name in the tree
+        </label>
+        <div className="w-65 shrink-0">
+          <Input
+            id="source-name"
+            value={shownName}
+            maxLength={80}
+            placeholder="prod database"
+            aria-invalid={errors.name ? true : undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              setNameTouched(true);
+              setErrors((previous) => ({ ...previous, name: undefined }));
+            }}
+          />
+        </div>
+        <span className="truncate text-xs text-muted-foreground">
+          {folder ? `${folder.name} / ${shownName.trim() || "…"}` : "Pick a folder"}
+        </span>
+      </div>
+      {errors.name ? <FieldError>{errors.name}</FieldError> : null}
+    </>
+  );
 
   return (
     <Column>
@@ -163,123 +330,154 @@ export function ConnectSourcePage() {
         <FlowDiagram />
       </header>
 
-      <ol className="flex flex-col">
-        <Step number={1} done={step1Done} current={!step1Done} title="Database">
-          <div className="flex gap-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <ConnectionField id="source-connection" value={text} onChange={setText} invalid={Boolean(errors.connection)} describedBy="source-connection-hint" />
+      {offerRunner ? (
+        <section aria-label="Connect from" className="flex flex-col gap-2.5">
+          <h2 className="text-sm font-semibold">Connect from</h2>
+          <ConnectFromCards value={from} onChange={(next) => void switchFrom(next)} />
+          {from === "runner" ? (
+            <div className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <label htmlFor="source-runner" className="w-[76px] shrink-0 text-sm text-muted-foreground">
+                  Runner
+                </label>
+                <div className="w-80 max-w-full">
+                  <RunnerSelect
+                    id="source-runner"
+                    runners={runners}
+                    value={runnerId}
+                    onChange={(next) => {
+                      setRunnerId(next);
+                      setRefused(null);
+                      setErrors((previous) => ({ ...previous, runner: undefined }));
+                    }}
+                  />
+                </div>
+                <span className="text-xs text-muted-foreground">Otterflo sends every query to this runner only</span>
+              </div>
+              {errors.runner ? <FieldError className="pl-[88px]">{errors.runner}</FieldError> : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {from === "runner" ? (
+        <ol className="flex flex-col">
+          <Step number={1} done={step1Done} current={!step1Done} title="Database" aside={<span className="text-xs text-muted-foreground">As {runner?.name ?? "the runner"} reaches it</span>}>
+            <div className="flex flex-col gap-2">
+              <Input
+                id="source-address"
+                value={address}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={RUNNER_ADDRESS_EXAMPLE}
+                aria-invalid={errors.connection ? true : undefined}
+                aria-describedby="source-address-hint"
+                onChange={(event) => {
+                  setAddress(event.target.value);
+                  setErrors((previous) => ({ ...previous, connection: undefined }));
+                }}
+                className="h-8"
+              />
               {errors.connection ? (
                 <FieldError>{errors.connection}</FieldError>
               ) : (
-                <p id="source-connection-hint" className="text-xs text-muted-foreground">
-                  Use a login that can only read. Otterflo opens every session read-only either way, and keeps the password encrypted.
+                <p id="source-address-hint" className="text-xs text-muted-foreground">
+                  No password: it stays on that machine, in the variable the file names. Only the runner reads this address.
                 </p>
               )}
             </div>
-            {import.meta.env.DEV ? (
-              <>
-                <div aria-hidden className="flex w-5 shrink-0 flex-col items-center gap-1 pt-1">
-                  <span className="h-4 w-px bg-border" />
-                  <span className="text-xs text-muted-foreground">or</span>
-                  <span className="w-px flex-1 bg-border" />
-                </div>
-                <div className="flex w-68 shrink-0 flex-col gap-2 rounded-xl border border-dashed border-border-focus px-3 py-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-success/12 text-success">
-                      <HugeiconsIcon icon={Leaf01Icon} strokeWidth={1.75} className="size-[18px]" />
-                    </span>
-                    <div className="flex min-w-0 flex-col">
-                      <span className="text-sm font-semibold">Try the demo database</span>
-                      <span className="truncate text-xs text-muted-foreground">{DEMO.company} · invented data</span>
+          </Step>
+
+          <Step number={2} done={mountDone} current={step1Done && !mountDone} title="Mount it in a team folder" aside={mountAside}>
+            {mount}
+          </Step>
+
+          <Step
+            number={3}
+            done={Boolean(source) && step2Done}
+            current={step1Done && mountDone && !step2Done}
+            title={`Put this on ${runner?.name ?? "the runner"}`}
+            aside={<span className="text-xs text-muted-foreground">Edits apply at once, no restart</span>}
+          >
+            <SourcesSnippet sourceId={source?.id ?? null} settings={settings} onSave={() => void saveRunnerSource()} saving={create.isPending || update.isPending} />
+          </Step>
+
+          <Step number={4} done={step2Done} current={Boolean(source) && !step2Done} title="Checks" aside={checksAside} last>
+            {checks}
+          </Step>
+        </ol>
+      ) : (
+        <ol className="flex flex-col">
+          <Step number={1} done={step1Done} current={!step1Done} title="Database">
+            <div className="flex gap-3">
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <ConnectionField id="source-connection" value={text} onChange={setText} invalid={Boolean(errors.connection)} describedBy="source-connection-hint" />
+                {errors.connection ? (
+                  <FieldError>{errors.connection}</FieldError>
+                ) : (
+                  <p id="source-connection-hint" className="text-xs text-muted-foreground">
+                    Use a login that can only read. Otterflo opens every session read-only either way, and keeps the password encrypted.
+                  </p>
+                )}
+              </div>
+              {import.meta.env.DEV ? (
+                <>
+                  <div aria-hidden className="flex w-5 shrink-0 flex-col items-center gap-1 pt-1">
+                    <span className="h-4 w-px bg-border" />
+                    <span className="text-xs text-muted-foreground">or</span>
+                    <span className="w-px flex-1 bg-border" />
+                  </div>
+                  <div className="flex w-68 shrink-0 flex-col gap-2 rounded-xl border border-dashed border-border-focus px-3 py-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-success/12 text-success">
+                        <HugeiconsIcon icon={Leaf01Icon} strokeWidth={1.75} className="size-[18px]" />
+                      </span>
+                      <div className="flex min-w-0 flex-col">
+                        <span className="text-sm font-semibold">Try the demo database</span>
+                        <span className="truncate text-xs text-muted-foreground">{DEMO.company} · invented data</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="flex-1 text-xs text-muted-foreground">6 tables, read-only</span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        shortcut="mod+d"
+                        onClick={() => {
+                          setText(DEMO.string);
+                          if (!nameTouched) {
+                            setName(DEMO.name);
+                            setNameTouched(true);
+                          }
+                          setErrors({});
+                        }}
+                      >
+                        Use demo
+                      </Button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="flex-1 text-xs text-muted-foreground">6 tables, read-only</span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      shortcut="mod+d"
-                      onClick={() => {
-                        setText(DEMO.string);
-                        if (!nameTouched) {
-                          setName(DEMO.name);
-                          setNameTouched(true);
-                        }
-                        setErrors({});
-                      }}
-                    >
-                      Use demo
-                    </Button>
-                  </div>
-                </div>
-              </>
-            ) : null}
-          </div>
-        </Step>
-
-        <Step
-          number={2}
-          done={step2Done}
-          current={step1Done && !step2Done}
-          title="Checks"
-          aside={
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              {checksSummary(rows)}
-              <Button variant="ghost" size="sm" shortcut="mod+r" loading={test.isPending || create.isPending || update.isPending} onClick={() => void runCheck()}>
-                {check ? "Check again" : "Check"}
-              </Button>
-            </span>
-          }
-        >
-          <CheckList rows={rows} />
-          {stale ? <p className="text-xs text-muted-foreground">The connection changed since the last check. Check again.</p> : null}
-        </Step>
-
-        <Step number={3} done={false} current={step2Done} title="Mount it in a team folder" aside={<span className="text-xs text-muted-foreground">Who can read the folder can query it</span>} last>
-          {teams.isPending ? (
-            <div className="h-[68px] rounded-xl border border-border" />
-          ) : (
-            <FolderPicker
-              label="Team folder"
-              teams={sortedTeams}
-              value={teamId}
-              onChange={(next) => {
-                setTeamId(next);
-                setErrors((previous) => ({ ...previous, folder: undefined }));
-              }}
-            />
-          )}
-          {errors.folder ? <FieldError>{errors.folder}</FieldError> : null}
-          <div className="flex items-center gap-2">
-            <label htmlFor="source-name" className="w-25 shrink-0 text-xs text-muted-foreground">
-              Name in the tree
-            </label>
-            <div className="w-65 shrink-0">
-              <Input
-                id="source-name"
-                value={shownName}
-                maxLength={80}
-                placeholder="prod database"
-                aria-invalid={errors.name ? true : undefined}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setNameTouched(true);
-                  setErrors((previous) => ({ ...previous, name: undefined }));
-                }}
-              />
+                </>
+              ) : null}
             </div>
-            <span className="truncate text-xs text-muted-foreground">
-              {folder ? `${folder.name} / ${shownName.trim() || "…"}` : "Pick a folder"}
-            </span>
-          </div>
-          {errors.name ? <FieldError>{errors.name}</FieldError> : null}
-        </Step>
-      </ol>
+          </Step>
+
+          <Step number={2} done={step2Done} current={step1Done && !step2Done} title="Checks" aside={checksAside}>
+            {checks}
+          </Step>
+
+          <Step number={3} done={false} current={step2Done} title="Mount it in a team folder" aside={mountAside} last>
+            {mount}
+          </Step>
+        </ol>
+      )}
 
       <footer className="flex items-center gap-2 border-t border-border pt-3.5">
         <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
         <p className={cn("min-w-0 flex-1 text-xs", errors.form ? "text-destructive" : "text-muted-foreground")}>
-          {errors.form ?? "Masking comes next. Every column stays hidden until you set it."}
+          {errors.form ??
+            (from === "runner" && folder
+              ? `Mounts as ${folder.name} / ${shownName.trim() || "…"} · masking comes next`
+              : "Masking comes next. Every column stays hidden until you set it.")}
         </p>
         <Button variant="ghost" shortcut="escape" disabled={remove.isPending} onClick={() => void cancel()}>
           Cancel

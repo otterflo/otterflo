@@ -40,6 +40,22 @@ The API calls Better Auth's other routes itself, from the server.
 
 `GET /v1/auth/providers` (public, no session needed) says which sign-in methods there are besides email and password, so the sign-in page can show them: `{ "google": boolean }`.
 
+**Google's tokens at rest** (decided 2026-11-25). The access, refresh and id tokens Google sign-in returns are stored encrypted in `accounts`, with `BETTER_AUTH_SECRET` (XChaCha20-Poly1305): Better Auth's `account.encryptOAuthTokens` encrypts the access and refresh tokens, and an account hook encrypts the id token the same way (`src/auth/lib/oauth-tokens.ts`), since Better Auth stores that one as given. Otterflo never reads them. Migration `1795413300300` cleared the plain tokens stored before; the next Google sign-in stores fresh, encrypted ones. Sign-in, connecting and disconnecting Google work as before. Changing `BETTER_AUTH_SECRET` makes stored tokens unreadable, which nothing needs; rotate with `BETTER_AUTH_SECRETS` instead.
+
+### Data retention
+
+A daily sweep (`src/retention`) keeps only what the Privacy Policy says (`apps/website/content/legal/privacy.md`, "How long we keep information"):
+
+| What | When | How |
+|---|---|---|
+| Sign-in session records, with their IP address and browser | Within 90 days after they end | Signing out (or Sign out the others) deletes a session at once; an expired one is deleted by 90 days after its `expires_at` |
+| A company lookup's email address and client address (`contracts/onboarding.md`, "Company lookup") | Up to 30 days after the lookup | Cleared on a lookup a workspace was made from, which keeps its row; any other lookup is deleted |
+
+The sweep runs once a day, so it takes what is a day short of each limit (sessions that ended 89 days ago or more, lookups 29 days old or more): whatever reaches the limit is gone by then.
+
+- Every API instance checks each hour. The one that takes the Redis lock `otterflo:retention:daily` (for 23 hours) sweeps, so one sweep runs a day however many instances there are. While Redis is down, no instance sweeps; they check again in an hour.
+- Each statement changes at most 1,000 rows, chosen `FOR UPDATE SKIP LOCKED`, and runs again until fewer are left. A step that fails is logged and tried the next day; the other step still runs.
+
 ### Settings · Account
 
 Each row of the Account page, and what the web app calls for it. Better Auth's routes are at `/api/auth`, with the Better Auth client.
@@ -454,6 +470,9 @@ Tools. Paths are workspace paths; the first segment is the team folder, as in `/
 | `post_message` | `{ text, attachments?: [path] }` | Only for a run token whose run has `posts`. Posts to the people in the run's own chat (a task run: a comment on its own task). At most 20 a run. `contracts/agent-runs.md`, "Posts and the session" |
 | `list_sources`, `describe_source`, `query_source` | See `contracts/data-sources.md` | The data sources the run's person can query, their tables and columns as that person's audience sees them, and read-only query results with masking applied. `query_source` asks by default |
 | `list_routines`, `create_routine`, `update_routine` | See `contracts/routines.md`, "MCP tools" | The routines the person can see; a new one that acts for the run's person (or the key's owner); changes, pause and resume. Making and changing ask by default, and a run a routine started can't do either. No webhook secret is ever returned |
+| `list_comments`, `add_comment`, `reply_comment`, `resolve_comment` | See `contracts/design.md`, "Comments" | The comment threads on a design or file the person can see, as their path resolves with the file tools' token (a task run: its team only); a new thread, pinned to an artboard or layer on a design; a reply; resolving a thread. Writing them is Allowed by default (the `design` group), and their agent mentions start no run |
+| `design_create`, `design_get_info`, `design_get_layers`, `design_get_html`, `design_check`, `design_create_artboard`, `design_write_html`, `design_update_styles`, `design_set_text`, `design_rename_nodes`, `design_move_nodes`, `design_duplicate_nodes`, `design_delete_nodes`, `design_add_asset` | See `contracts/design.md`, "Agents: the design tools" | Designs (`.design` folders of HTML artboards) as the person, with the file tools' token (a task run: its team only; a run kept to one folder writes there only). Writes go through the sanitizer and answer what it removed and brand warnings; each call publishes `design.activity` on the design's activity stream. The read tools are in the `read` group; the others are in `design`, Allowed by default |
+| `design_screenshot`, `design_bind_data`, `design_unbind` | See `contracts/design.md`, "Agents: the design tools", "Live data" | A PNG of an artboard or one element (MCP image content) from the design renderer, with bound elements as placeholders, never values. Binding checks the query as the run's person (or the key's owner) through the data sources' path, kept to a task run's team folder, and answers column names and a row count only. `design_screenshot` is in the `read` group; the binding tools are in `design`, Allowed by default |
 
 To connect Claude Code:
 

@@ -15,12 +15,14 @@ import {
   pickerAgents,
   pickerReducer,
   pickerRows,
+  pickerWhereOptions,
   primaryAction,
   providerName,
   RUNNERS_SHOWN,
   startRunInput,
   type PickerContext,
 } from "../picker-state";
+import type { Runner } from "@/features/runners/types";
 import type { RunMode } from "../types";
 
 const SONNET: AgentModel = { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: "anthropic" };
@@ -76,17 +78,42 @@ const SETTINGS = {
   maxRunMode: "accept_edits" as RunMode,
 };
 
-function context(list: readonly AgentEntry[] = LIST, overrides: Partial<typeof SETTINGS> = {}): PickerContext {
+function context(
+  list: readonly AgentEntry[] = LIST,
+  overrides: Partial<typeof SETTINGS> = {},
+  remote: { runners?: Runner[]; providers?: Array<{ provider: string; included?: boolean }> } = {},
+): PickerContext {
   const settings = { ...SETTINGS, ...overrides };
-  const { runners, assistants } = pickerAgents(list, { defaultModel: settings.defaultModel });
+  const { runners, assistants } = pickerAgents(list, { defaultModel: settings.defaultModel }, remote.runners);
   return {
     agents: [...runners, ...assistants],
     budgets: budgetChoices(settings.defaultBudget),
     maxRunMode: settings.maxRunMode,
     defaultAgent: settings.defaultAgent,
     defaultBudgetKey: budgetKey(settings.defaultBudget),
+    runners: remote.runners,
+    providers: remote.providers,
   };
 }
+
+/** Remote runners, as `GET /v1/workspaces/:id/runners` lists them. */
+const runner = (id: string, name: string, serves: Partial<Runner["serves"]> = {}, overrides: Partial<Runner> = {}): Runner => ({
+  id,
+  workspaceId: "ws",
+  name,
+  tokenStart: "ofrn_a1b2c3d",
+  status: "online",
+  lastSeenAt: "2026-11-25T10:00:00.000Z",
+  version: "0.14.2",
+  serves: { agents: ["otterflo", "claude-code"], models: ["anthropic"], sandbox: true, sources: [], ...serves },
+  activeRuns: 0,
+  createdBy: null,
+  createdAt: "2026-11-12T10:00:00.000Z",
+  ...overrides,
+});
+const MAC = runner("11111111-1111-4111-8111-111111111111", "Priya’s Mac");
+const BUILD = runner("22222222-2222-4222-8222-222222222222", "Build server", { agents: ["otterflo", "opencode"], models: ["openai"] });
+const OWN_KEYS = [{ provider: "anthropic" }, { provider: "openai" }];
 
 describe("the picker's agents", () => {
   it("lists the agents list's agents: those that run first, then assistants, leaving out the ones turned off", () => {
@@ -261,12 +288,15 @@ describe("Start and Assign", () => {
     expect(startRunInput(assistant, ctx)).toBeNull();
   });
 
-  it("asks where only coding agents run, and a model only of agents that offer one", () => {
+  it("asks where only when the person has a runner to pick, and a model only of agents that offer one", () => {
     const ctx = context();
     const state = initialPickerState(ctx);
     expect(pickerRows(state, ctx.agents)).toEqual({ settings: true, model: true, where: false });
     const coding = pickerReducer(state, { type: "agent", id: "claude-code" }, ctx);
-    expect(pickerRows(coding, ctx.agents)).toEqual({ settings: true, model: true, where: true });
+    // Members have no runners: their runs go to Otterflo cloud, so there's nothing to ask.
+    expect(pickerRows(coding, ctx.agents)).toEqual({ settings: true, model: true, where: false });
+    expect(pickerRows(coding, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true });
+    expect(pickerRows(state, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true });
   });
 
   it("sends the agent, model, budget and mode, and where for coding agents", () => {
@@ -312,5 +342,70 @@ describe("modes and budgets", () => {
     const choices = budgetChoices({ maxCostCents: 300, maxMinutes: 20 });
     expect(choices.map((choice) => choice.key)).toContain("300/20");
     expect(choices.find((choice) => choice.key === "300/20")?.label).toBe("Up to $3 · 20 min");
+  });
+});
+
+describe("where a run goes (W102)", () => {
+  const mac = `runner:${MAC.id}` as const;
+  const build = `runner:${BUILD.id}` as const;
+
+  it("lists Otterflo cloud first, then the runners, each that can't take the run saying why", () => {
+    const ctx = context(LIST, {}, { runners: [MAC, BUILD], providers: OWN_KEYS });
+    const state = pickerReducer(initialPickerState(ctx), { type: "agent", id: "claude-code" }, ctx);
+    const options = pickerWhereOptions(state, ctx);
+    expect(options.map((option) => [option.name, option.reason?.short ?? null])).toEqual([
+      ["Otterflo cloud", null],
+      ["Build server", "Claude Code isn't on this machine"],
+      ["Priya’s Mac", null],
+    ]);
+  });
+
+  it("sends a runner as runner:<id>, for the built-in agent too, and the cloud as before", () => {
+    const ctx = context(LIST, {}, { runners: [MAC], providers: OWN_KEYS });
+    const builtIn = initialPickerState(ctx);
+    expect(startRunInput(builtIn, ctx)).not.toHaveProperty("where");
+    const onMac = pickerReducer(builtIn, { type: "where", where: mac }, ctx);
+    expect(onMac.where).toBe(mac);
+    expect(startRunInput(onMac, ctx)).toMatchObject({ agent: "otterflo", where: mac });
+    const coding = pickerReducer(onMac, { type: "agent", id: "claude-code" }, ctx);
+    expect(startRunInput(coding, ctx)).toMatchObject({ agent: "claude-code", where: mac });
+    const cloud = pickerReducer(coding, { type: "where", where: "cloud" }, ctx);
+    expect(startRunInput(cloud, ctx)).toMatchObject({ agent: "claude-code", where: "docker" });
+  });
+
+  it("refuses a runner that can't take the run, and moves off one when the agent changes", () => {
+    const ctx = context(LIST, {}, { runners: [MAC, BUILD], providers: OWN_KEYS });
+    const coding = pickerReducer(initialPickerState(ctx), { type: "agent", id: "claude-code" }, ctx);
+    expect(pickerReducer(coding, { type: "where", where: build }, ctx)).toBe(coding);
+    const onMac = pickerReducer(coding, { type: "where", where: mac }, ctx);
+    const onBuild = pickerReducer(pickerReducer(onMac, { type: "agent", id: "otterflo" }, ctx), { type: "model", key: "openai/gpt-6" }, ctx);
+    expect(pickerReducer(onBuild, { type: "where", where: build }, ctx).where).toBe(build);
+    // Back to Claude Code: Build server doesn't have it, so the run goes to the cloud.
+    const back = pickerReducer(pickerReducer(onBuild, { type: "where", where: build }, ctx), { type: "agent", id: "claude-code" }, ctx);
+    expect(back.where).toBe("docker");
+  });
+
+  it("keeps the deployment's included models off runners", () => {
+    // The run's model is Anthropic's, and the workspace has no Anthropic key of its own: an included model.
+    const ctx = context(LIST, {}, { runners: [BUILD], providers: [{ provider: "anthropic", included: true }] });
+    const options = pickerWhereOptions(initialPickerState(ctx), ctx);
+    expect(options[1]?.reason?.short).toBe("Included models run only on Otterflo's runners");
+    // A runner with a key for the provider takes it, as the API does.
+    const withKey = context(LIST, {}, { runners: [MAC], providers: [{ provider: "anthropic", included: true }] });
+    expect(pickerWhereOptions(initialPickerState(withKey), withKey)[1]?.reason).toBeNull();
+  });
+
+  it("lets an agent only a runner has start there, and opens on the place picked last", () => {
+    const opencodeOff = LIST.map((item) =>
+      item.id === "opencode"
+        ? { ...item, enabled: true, available: false, unavailableReason: "not_installed" as const, models: [GPT], modelProviders: ["openai"] }
+        : item,
+    );
+    const ctx = context(opencodeOff, {}, { runners: [BUILD], providers: OWN_KEYS });
+    expect(ctx.agents.find((item) => item.id === "opencode")).toMatchObject({ available: true, reason: null });
+    const state = pickerReducer(initialPickerState(ctx), { type: "agent", id: "opencode" }, ctx);
+    expect(state.where).toBe(build);
+    expect(initialPickerState(ctx, { agentId: "opencode", where: build }).where).toBe(build);
+    expect(initialPickerState(context(), { where: build }).where).toBe("docker");
   });
 });

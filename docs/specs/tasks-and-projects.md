@@ -24,9 +24,11 @@ title: Draft launch emails
 status: in_progress        # backlog | todo | in_progress | in_review | done | canceled
 priority: high             # urgent | high | medium | low | none
 assignee: agent:claude-code # or user:<id>
+reviewer: user:priya       # optional: who approves
 started_by: user:priya
 labels: [email, launch]
 due: 2026-12-04
+design: /Marketing/Spring launch/social-posts.design # optional: the design it tracks
 rank: a0V                  # order within its column
 ---
 

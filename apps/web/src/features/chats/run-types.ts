@@ -54,7 +54,8 @@ export interface Run {
   mode: RunMode;
   budget: { maxCostCents: number; maxMinutes: number };
   usage: RunUsage;
-  sandbox: { kind: string } | null;
+  /** Where it runs; `runnerId` with `kind: "runner"`, for a run sent to a remote runner (`where: "runner:<id>"`). */
+  sandbox: { kind: string; runnerId?: string } | null;
   summary: string | null;
   error: string | null;
   changedFiles: string[];

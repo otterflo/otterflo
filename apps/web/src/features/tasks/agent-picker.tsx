@@ -13,6 +13,9 @@ import { budgetRefusal, type BudgetRefusal } from "@/features/spend/requests";
 import { AgentLogo, type AgentEntry } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
+import { useRunners } from "@/features/runners/api";
+import type { Runner } from "@/features/runners/types";
+import { WhereList } from "@/features/runners/where-picker";
 import { conflictingRunId, errorMessage } from "./api";
 import {
   assignInput,
@@ -24,7 +27,7 @@ import {
   pickerAgents,
   pickerReducer,
   pickerRows,
-  PLACES,
+  pickerWhereOptions,
   primaryAction,
   RUN_MODES,
   runModeHints,
@@ -67,17 +70,19 @@ export function AgentPicker({
   const agents = useQuery({ ...queries.agents, enabled: open, staleTime: 0 });
   const settings = useQuery({ ...queries.settings, enabled: open, staleTime: 0 });
   const providers = useQuery({ ...queries.providers, enabled: open });
+  // Owners' and admins' runners (W102); members have none, so their runs go to Otterflo cloud.
+  const remote = useRunners(workspace.id, workspace.role, { enabled: open });
   const failed = agents.error ?? settings.error;
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger render={trigger} />
       <PopoverContent align="end" className="w-[520px] max-w-[calc(100vw-24px)] p-1.5">
         <PopoverTitle className="sr-only">Start with an agent</PopoverTitle>
-        {agents.data && settings.data ? (
+        {agents.data && settings.data && remote.loaded ? (
           <PickerBody
             task={task}
             place={place}
-            context={pickerContext(agents.data, settings.data, providers.data)}
+            context={pickerContext(agents.data, settings.data, providers.data, remote.runners)}
             onClose={() => onOpenChange(false)}
           />
         ) : failed || agents.data === null ? (
@@ -96,14 +101,21 @@ export function AgentPicker({
   );
 }
 
-function pickerContext(agents: readonly AgentEntry[], settings: AgentSettings, providers: ModelProvider[] | undefined): PickerContext {
-  const { runners, assistants } = pickerAgents(agents, { defaultModel: settings.defaultModel, providers });
+function pickerContext(
+  agents: readonly AgentEntry[],
+  settings: AgentSettings,
+  providers: ModelProvider[] | undefined,
+  remoteRunners: readonly Runner[],
+): PickerContext {
+  const { runners, assistants } = pickerAgents(agents, { defaultModel: settings.defaultModel, providers }, remoteRunners);
   return {
     agents: [...runners, ...assistants],
     budgets: budgetChoices(settings.defaultBudget),
     maxRunMode: settings.maxRunMode,
     defaultAgent: settings.defaultAgent,
     defaultBudgetKey: budgetKey(settings.defaultBudget),
+    runners: remoteRunners,
+    providers,
   };
 }
 
@@ -130,7 +142,8 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
   const moreAssistants = assistants.filter((agent) => agent.more);
   const action = primaryAction(state, context.agents);
   const asking = refused !== null && action.kind === "start";
-  const rows = pickerRows(state, context.agents);
+  const rows = pickerRows(state, context.agents, context.runners);
+  const places = pickerWhereOptions(state, context);
   const selected = context.agents.find((agent) => agent.id === state.agentId);
   const busy = start.isPending || assign.isPending;
 
@@ -140,6 +153,7 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
       mode: state.mode,
       budgetKey: state.budgetKey ?? undefined,
       modelKey: state.modelKey ?? undefined,
+      where: state.where === "docker" ? undefined : state.where,
     } satisfies PickerMemory);
   }
 
@@ -305,40 +319,6 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
               </Select>
             </SettingRow>
           ) : null}
-          {rows.where ? (
-            <SettingRow label="Runs on">
-              <div role="radiogroup" aria-label="Runs on" className="flex h-7 flex-1 items-center gap-0.5 rounded-md border border-border bg-muted p-0.5">
-                {PLACES.map((choice) => {
-                  const active = state.where === choice.kind;
-                  const segment = (
-                    <button
-                      key={choice.kind}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      aria-disabled={choice.reason ? true : undefined}
-                      onClick={() => dispatch({ type: "where", where: choice.kind })}
-                      className={cn(
-                        "flex h-[22px] flex-1 items-center justify-center rounded-sm text-xs outline-none transition-colors",
-                        active ? "bg-background font-medium text-foreground shadow-segment focus-visible:bg-accent" : "text-muted-foreground",
-                        choice.reason ? "cursor-not-allowed opacity-60 focus-visible:text-foreground" : "hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground",
-                      )}
-                    >
-                      {choice.label}
-                    </button>
-                  );
-                  return choice.reason ? (
-                    <Tooltip key={choice.kind}>
-                      <TooltipTrigger render={segment} />
-                      <TooltipContent>{choice.reason}</TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    segment
-                  );
-                })}
-              </div>
-            </SettingRow>
-          ) : null}
           <SettingRow label="Approvals">
             <Select value={state.mode} onValueChange={(value) => value && dispatch({ type: "mode", mode: value as RunMode })}>
               <SelectTrigger className="w-full" aria-label="Approvals">
@@ -374,6 +354,16 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
               </SelectContent>
             </Select>
           </SettingRow>
+          {rows.where ? (
+            <>
+              <Divider className="mt-1" />
+              <WhereList
+                options={places}
+                value={state.where === "docker" ? "cloud" : state.where}
+                onChange={(where) => dispatch({ type: "where", where })}
+              />
+            </>
+          ) : null}
         </div>
       ) : selected?.kind === "mcp" ? (
         <p className="px-1.5 py-2 text-xs text-muted-foreground">

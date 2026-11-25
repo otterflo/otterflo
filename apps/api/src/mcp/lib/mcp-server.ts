@@ -4,9 +4,15 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { type RoutineToolset, registerRoutineTools } from '../../routines/lib/routine-tools.js';
 import { type PostToolset, registerPostTools } from '../../chats/lib/post-tools.js';
+import { type CommentToolset, registerCommentTools } from '../../comments/lib/comment-tools.js';
+import { registerDesignTools } from '../../design/lib/design-tools.js';
+import type { DesignToolContext } from '../../design/lib/design-toolset.js';
+import { type DesignDataToolset, registerDesignDataTools } from '../../design-data/lib/design-data-tools.js';
+import { type DesignScreenshotToolset, registerScreenshotTool } from '../../design-export/lib/screenshot-tool.js';
 import { AppError } from '../../common/lib/errors.js';
 import { registerSearchTools, type SearchToolset } from '../../search/lib/mcp-tools.js';
 import { registerSourceTools, type SourceToolset } from '../../sources/lib/source-tools.js';
+import { readDesignPath } from '../../tasks/lib/design-path.js';
 import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { ToolError } from './paths.js';
@@ -27,6 +33,8 @@ export const MCP_INSTRUCTIONS = [
   'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
   'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
   'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
+  'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
+  'Designs are .design folders of HTML artboards: design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
 ].join(' ');
 
 const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });
@@ -60,6 +68,10 @@ export function createMcpServer(
   sources?: () => SourceToolset,
   routines?: () => RoutineToolset,
   posts?: () => PostToolset,
+  comments?: () => CommentToolset,
+  designTools?: () => Promise<DesignToolContext>,
+  designData?: () => DesignDataToolset,
+  designScreenshot?: () => DesignScreenshotToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -165,6 +177,13 @@ export function createMcpServer(
   if (routines) registerRoutineTools(server, routines, tools);
   // post_message, for run tokens of runs with posts only (contracts/agent-runs.md, "Posts and the session").
   registerPostTools(server, tools, posts);
+  // list_comments, add_comment, reply_comment and resolve_comment (contracts/design.md, "Comments").
+  if (comments) registerCommentTools(server, comments, tools);
+  // The design tools (contracts/design.md, "Agents: the design tools").
+  if (designTools) registerDesignTools(server, designTools, tools);
+  // design_screenshot, design_bind_data and design_unbind (contracts/design.md, "Screenshots and export", "Live data").
+  if (designScreenshot) registerScreenshotTool(server, designScreenshot, tools);
+  if (designData) registerDesignDataTools(server, designData, tools);
   if (gate) applyGate(tools, gate);
   return server;
 }
@@ -197,6 +216,14 @@ const title = z.string().trim().min(1).max(200).regex(/^[^\r\n]*$/, 'A title is 
 const description = z.string().max(100_000).describe('Markdown');
 const labels = z.array(z.string().trim().min(1).max(50).regex(/^[^,\r\n]+$/, 'No commas in labels')).max(20);
 const date = z.string().refine(isIsoDate, 'Use a date such as 2026-12-04').describe('YYYY-MM-DD');
+const reviewer = z
+  .string()
+  .regex(/^user:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, 'Use "user:<id>": a person approves')
+  .describe('Who approves the task: "user:<id>", a person in the workspace');
+const design = z
+  .string()
+  .refine((value) => readDesignPath(value) !== null, 'Use the path of a .design folder, such as /Marketing/Spring launch/social-posts.design')
+  .describe('The design the task tracks: the path of a .design folder');
 
 function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: Record<string, RegisteredTool>): void {
   tools.list_tasks = server.registerTool(
@@ -249,6 +276,8 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
         assignee: assignee.optional(),
         labels: labels.optional(),
         due: date.optional(),
+        reviewer: reviewer.optional(),
+        design: design.optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -260,7 +289,7 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
     {
       title: 'Update a task',
       description:
-        'Changes a task (status, assignee, priority, title, description, labels, due date) and can add a comment. ' +
+        'Changes a task (status, assignee, priority, title, description, labels, due date, reviewer, design) and can add a comment. ' +
         'Pass baseVersion, the version from get_task: if someone changed the task after it, nothing is saved and the error says so.',
       inputSchema: {
         id: taskId,
@@ -271,6 +300,8 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
         description: description.optional().describe('The whole new description, in Markdown.'),
         labels: labels.optional().describe('Replaces the labels.'),
         due: date.nullable().optional().describe('YYYY-MM-DD; null clears it.'),
+        reviewer: reviewer.nullable().optional().describe('"user:<id>": who approves; null clears it.'),
+        design: design.nullable().optional().describe('The path of a .design folder; null clears it.'),
         comment: z.string().trim().min(1).max(20_000).optional().describe('A comment to add, such as what you did.'),
         baseVersion: version.optional().describe('The version you based the change on.'),
       },

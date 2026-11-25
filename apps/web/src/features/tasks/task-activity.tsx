@@ -148,6 +148,8 @@ export function ActivityPanel({
   wide,
   onRetry,
   onMoveBack,
+  onStartAgain,
+  starting,
 }: {
   items: readonly ActivityItem[] | undefined;
   loading: boolean;
@@ -162,6 +164,10 @@ export function ActivityPanel({
   wide?: boolean;
   onRetry?: () => void;
   onMoveBack?: () => void;
+  /** Starts the newest run again the same way, after its remote runner ended it (W103). */
+  onStartAgain?: (run: Run) => void;
+  /** Start again is on its way. */
+  starting?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const runs = (items ?? []).filter((item) => item.type === "run");
@@ -224,6 +230,8 @@ export function ActivityPanel({
                   workspaceId={workspaceId}
                   onRetry={item.run.id === latestRunId ? onRetry : undefined}
                   onMoveBack={item.run.id === latestRunId ? onMoveBack : undefined}
+                  onStartAgain={item.run.id === latestRunId && onStartAgain ? () => onStartAgain(item.run!) : undefined}
+                  starting={starting}
                 />
               );
             }
@@ -280,6 +288,8 @@ function RunItem({
   workspaceId,
   onRetry,
   onMoveBack,
+  onStartAgain,
+  starting,
 }: {
   item: ActivityItem;
   run: Run;
@@ -289,6 +299,8 @@ function RunItem({
   workspaceId: string;
   onRetry?: () => void;
   onMoveBack?: () => void;
+  onStartAgain?: () => void;
+  starting?: boolean;
 }) {
   const forMe = run.startedBy.userId === me;
   const asking = forMe ? (live?.approvals ?? []).filter((approval) => !approval.resolved && approval.requestedFor.userId === me) : [];
@@ -300,7 +312,7 @@ function RunItem({
         text={`started ${agentDisplayName(run.agent)}`}
         at={timeAgo(item.at, now)}
       />
-      <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} />
+      <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} onStartAgain={onStartAgain} starting={starting} />
       {asking.map((approval) => (
         <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
       ))}
