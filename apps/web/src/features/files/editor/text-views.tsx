@@ -45,7 +45,7 @@ export function TextEditor({
       spellCheck={false}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
-      className="min-h-0 w-full flex-1 resize-none bg-background px-7 pt-2 pb-24 font-mono text-[13px] leading-5 text-foreground outline-none [tab-size:4] selection:bg-tint"
+      className="min-h-0 w-full flex-1 resize-none bg-background px-7 pt-2 pb-24 font-mono text-[13px] leading-5 text-foreground outline-none [tab-size:4] selection:bg-primary/25"
     />
   );
 }

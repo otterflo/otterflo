@@ -1,17 +1,16 @@
 import { pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 
 /*
- * The names people see (W74, "intelligent Markdown files"). Markdown files stay `.md` on disk,
- * for sync and agents, but Otterflo shows them by what they are:
+ * Names and kinds of files (W74, "intelligent Markdown files"). Every file shows its real name,
+ * `.md` included (the founder put the extension back on 2026-11-25), but Markdown files still open
+ * by what they are, with their own icon:
  *
- * - a page: `launch-plan.md` shows as "launch-plan";
- * - a task: `/Marketing/tasks/MKT-12 Draft launch emails.md` shows as "MKT-12 Draft launch emails";
- * - a project: `/Marketing/Spring launch/project.md` shows as "Spring launch";
- * - every other file keeps its extension (`leads.csv`, `logo.png`).
+ * - a page: `launch-plan.md`, the page editor;
+ * - a task: `/Marketing/tasks/MKT-12 Draft launch emails.md`, with its status icon, the task view;
+ * - a project: `/Marketing/Spring launch/project.md`, with the project icon.
  *
- * Where the real name matters it stays: downloads, "Copy link", and paths shown as paths (for
- * agents, or "tasks/MKT-12 Draft launch emails.md" under a task). The rules for task and project
- * files mirror the API's (apps/api/src/tasks/lib/task-paths.ts).
+ * The rules for task and project files mirror the API's (apps/api/src/tasks/lib/task-paths.ts).
+ * `pageStem` (the name without `.md`) is for slugs in links, never for names on screen.
  */
 
 const TASKS_FOLDER = "tasks";
@@ -53,14 +52,9 @@ export function fileRoleAt(name: string, path: string | null | undefined): FileR
   return isPageName(name) ? "page" : "file";
 }
 
-/** The name to show for a file at `path` (folders keep theirs). */
-export function displayNameAt(name: string, path: string | null | undefined, kind: "file" | "folder" = "file"): string {
-  if (kind === "folder") return name;
-  if (path && isProjectFilePath(path)) {
-    const segments = segmentsOf(path);
-    return segments[segments.length - 2] ?? name;
-  }
-  return pageStem(name);
+/** The name to show for a file at `path`: its real name, as on disk. */
+export function displayNameAt(name: string, _path?: string | null, _kind: "file" | "folder" = "file"): string {
+  return name;
 }
 
 /** A node's path as the tree knows it now (a folder rename changes it without an event), else the server's. */
@@ -77,7 +71,7 @@ export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, 
   return node.kind === "folder" ? "folder" : fileRoleAt(node.name, currentPath(node, state));
 }
 
-/** The last part of a path, shown by its display name: `/Marketing/plan.md` → "plan". */
+/** The last part of a path: `/Marketing/plan.md` → "plan.md". */
 export function displayNameOfPath(path: string): string {
   const segments = segmentsOf(path);
   return displayNameAt(segments[segments.length - 1] ?? path, path);
@@ -85,21 +79,14 @@ export function displayNameOfPath(path: string): string {
 
 // Renaming ---------------------------------------------------------------------------------
 
-/** What the rename field edits: a page's stem (with ".md" shown after it), or the whole name. */
+/** What the rename field edits: the whole name, extension included (the part before it starts selected). */
 export function renameParts(name: string): { value: string; suffix: string | null } {
-  return isPageName(name) ? { value: name.slice(0, -3), suffix: name.slice(-3) } : { value: name, suffix: null };
+  return { value: name, suffix: null };
 }
 
-/**
- * The new name from what was typed in the rename field. A page keeps its `.md` (in the case it
- * had), and typing ".md" at the end doesn't double it. Empty when nothing was typed.
- */
-export function renamedName(original: string, typed: string): string {
-  const { suffix } = renameParts(original);
-  const trimmed = typed.trim();
-  if (!suffix) return trimmed;
-  const stem = trimmed.replace(MD, "").trim();
-  return stem ? `${stem}${suffix}` : "";
+/** The new name from what was typed in the rename field; empty when nothing was typed. */
+export function renamedName(_original: string, typed: string): string {
+  return typed.trim();
 }
 
 /** "New page" names: `Untitled.md`, then `Untitled 2.md`, `Untitled 3.md`… */

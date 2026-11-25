@@ -52,34 +52,26 @@ describe("display names", () => {
     expect(isPageName(".md")).toBe(false);
   });
 
-  it("shows tasks by their file name and project.md as its project", () => {
-    expect(displayNameAt("MKT-12 Draft launch emails.md", "/Marketing/tasks/MKT-12 Draft launch emails.md")).toBe("MKT-12 Draft launch emails");
-    expect(displayNameAt("project.md", "/Marketing/Spring launch/project.md")).toBe("Spring launch");
-    expect(displayNameAt("project.md", "/Marketing/project.md")).toBe("project");
+  it("shows every file by its real name, .md included (the founder's call, 2026-11-25)", () => {
+    expect(displayNameAt("MKT-12 Draft launch emails.md", "/Marketing/tasks/MKT-12 Draft launch emails.md")).toBe("MKT-12 Draft launch emails.md");
+    expect(displayNameAt("project.md", "/Marketing/Spring launch/project.md")).toBe("project.md");
     expect(displayNameAt("Brand assets", "/Marketing/Brand assets", "folder")).toBe("Brand assets");
     expect(displayNameAt("logo.png", "/Marketing/logo.png")).toBe("logo.png");
-    expect(displayNameOfPath("/Marketing/Spring launch/project.md")).toBe("Spring launch");
-    expect(displayNameOfPath("/Marketing/plan.md")).toBe("plan");
+    expect(displayNameOfPath("/Marketing/plan.md")).toBe("plan.md");
   });
 
   it("reads a node by its path", () => {
     const node = { id: "n1", name: "project.md", path: "/Marketing/Q1 renewals/project.md", kind: "file" as const };
-    expect(displayName(node)).toBe("Q1 renewals");
-    expect(displayName({ ...node, kind: "folder" })).toBe("project.md");
+    expect(displayName(node)).toBe("project.md");
   });
 });
 
-describe("renaming a page", () => {
-  it("edits the stem with .md after it, and keeps .md on commit", () => {
-    expect(renameParts("launch-plan.md")).toEqual({ value: "launch-plan", suffix: ".md" });
+describe("renaming a file", () => {
+  it("edits the whole name, extension included", () => {
+    expect(renameParts("launch-plan.md")).toEqual({ value: "launch-plan.md", suffix: null });
     expect(renameParts("leads.csv")).toEqual({ value: "leads.csv", suffix: null });
-    expect(renamedName("launch-plan.md", "spring plan")).toBe("spring plan.md");
-    expect(renamedName("Notes.MD", "Meeting notes")).toBe("Meeting notes.MD");
-    // Typing the extension doesn't double it; an empty stem is no name.
-    expect(renamedName("launch-plan.md", "spring plan.md")).toBe("spring plan.md");
+    expect(renamedName("launch-plan.md", " spring plan.md ")).toBe("spring plan.md");
     expect(renamedName("launch-plan.md", "  ")).toBe("");
-    expect(renamedName("launch-plan.md", ".md")).toBe("");
-    expect(renamedName("leads.csv", " leads-2025.csv ")).toBe("leads-2025.csv");
   });
 });
 

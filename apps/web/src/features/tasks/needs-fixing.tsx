@@ -5,7 +5,7 @@ import { TaskAssigneeMark } from "@otterflo/ui/components/task-card";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { Alert02Icon, File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { displayNameOfPath } from "@/features/files/display-name";
+import { displayNameOfPath, pageStem } from "@/features/files/display-name";
 import { formatDay, timeAgo } from "./format";
 import { assigneeOf } from "./task-display";
 import { useOpenTaskFile } from "./task-files";
@@ -42,7 +42,7 @@ export function missingLabel(task: Pick<TaskSummary, "id" | "status">): string {
 
 /** The name a file in the "Needs fixing" group shows: its title (from its file name), without ".md". */
 export function unplacedTitle(task: Pick<TaskSummary, "title" | "path">): string {
-  return task.title?.trim() || displayNameOfPath(task.path);
+  return task.title?.trim() || pageStem(displayNameOfPath(task.path));
 }
 
 type ProblemLinkProps = Omit<ComponentProps<"a">, "href"> & { task: TaskSummary; children: ReactNode };
