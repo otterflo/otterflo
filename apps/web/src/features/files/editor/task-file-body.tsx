@@ -1,0 +1,506 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@otterflo/ui/components/dropdown-menu";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
+import { toast } from "@otterflo/ui/components/sonner";
+import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
+import { Alert02Icon, ArrowDown01Icon, ArrowUp02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
+import { cn } from "@otterflo/ui/lib/utils";
+import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { getNode } from "@/lib/tree/tree-state";
+import { useUpdateTask } from "@/features/tasks/queries";
+import { useSyncTaskNode, useTaskFiles } from "@/features/tasks/task-files";
+import { TaskProblemBanner } from "@/features/tasks/task-problem";
+import { TaskProperties, TaskPropertyRows } from "@/features/tasks/task-properties";
+import type { TaskSaveHold } from "@/features/tasks/task-save-guard";
+import { descriptionOf, setFieldLine, splitTaskText, withDescription, type TaskTextParts } from "@/features/tasks/task-text";
+import type { TaskSummary, UpdateTaskInput } from "@/features/tasks/types";
+import { pageStem } from "../display-name";
+import { filesStore } from "../files-store";
+import type { AgentReview } from "./use-review";
+import type { BodyMode, FileBodyProps } from "./file-body";
+import { MarkdownBody } from "./markdown-body";
+
+/*
+ * A task file opened from Files is the task (Paper "Web app · Editing in place", W71a–c):
+ *
+ * - The page (W71a): an editable title, the properties as rows with the task page's pills, then
+ *   the description in the page editor. No YAML anywhere. Properties change through the tasks
+ *   API; the description is the file's text after its front matter, saved by the panel.
+ * - The Markdown switch (W71b): the properties stay above in one line, and the front matter in
+ *   the raw text is greyed under "Properties are edited above".
+ * - A raw-text edit that would break the task (W71c) is held by the panel's save guard; the
+ *   problem shows in the front matter with its fix.
+ *
+ * Saving order: a property change first saves a waiting description draft (the panel's
+ * `onSaveNow`) and waits for it to land, with the description read-only meanwhile, then sends
+ * the change with the version that save made. The tree takes the file's new version right away,
+ * so the description is never based on a version the property change replaced.
+ */
+
+export type SaveState = "saved" | "saving" | "unsaved";
+
+export interface TaskFileBodyProps extends FileBodyProps {
+  mode: BodyMode;
+  workspaceId: string;
+  /** The panel's save state: "saving" while a draft waits or a save is on its way. */
+  saveState: SaveState;
+  /** A raw-text save the guard held back, or null. */
+  hold: TaskSaveHold | null;
+}
+
+/** "MKT-12 Draft launch emails.md" → "Draft launch emails", for a file the API hasn't read yet. */
+function titleFromName(name: string): string {
+  const stem = pageStem(name).trim();
+  return /^[A-Za-z]{2,5}-\d{1,9}\s+(.+)$/.exec(stem)?.[1]?.trim() || stem;
+}
+
+/** An agent's changed lines, moved from the whole file to the description (lines in the front matter drop out). */
+export function descriptionReview(review: AgentReview | null, parts: TaskTextParts): AgentReview | null {
+  if (!review) return null;
+  const lead = /^(?:[ \t]*\r?\n)*/.exec(parts.body)![0];
+  const offset = (parts.head.match(/\n/g)?.length ?? 0) + (lead.match(/\n/g)?.length ?? 0);
+  if (offset === 0) return review;
+  const hunks = review.hunks
+    .filter((hunk) => hunk.start + Math.max(hunk.lines, 1) - 1 > offset)
+    .map((hunk) => ({ ...hunk, start: Math.max(1, hunk.start - offset) }));
+  return { ...review, hunks };
+}
+
+/**
+ * Property changes that never race a description draft: save what waits, then change the task
+ * with the version that save made, then show the file's new version.
+ */
+function usePropertyChanges(node: FileBodyProps["node"], workspaceId: string, task: TaskSummary | undefined, saveState: SaveState, onSaveNow: () => void) {
+  const session = useWorkspaceStorage();
+  const update = useUpdateTask(workspaceId);
+  const syncNode = useSyncTaskNode();
+  const [busy, setBusy] = useState(false);
+  const state = useRef(saveState);
+  state.current = saveState;
+  const waiting = useRef<Array<(saved: boolean) => void>>([]);
+
+  useEffect(() => {
+    if (saveState === "saving") return;
+    for (const resolve of waiting.current.splice(0)) resolve(saveState === "saved");
+  }, [saveState]);
+
+  /** Saves a waiting draft and resolves once it landed: false when it couldn't (held, a conflict, offline). */
+  const flush = useCallback((): Promise<boolean> => {
+    if (state.current === "saved") return Promise.resolve(true);
+    if (state.current === "unsaved") return Promise.resolve(false);
+    onSaveNow();
+    return new Promise((resolve) => waiting.current.push(resolve));
+  }, [onSaveNow]);
+
+  const change = useCallback(
+    async (input: UpdateTaskInput) => {
+      if (!task?.id || busy) return;
+      setBusy(true);
+      try {
+        if (!(await flush())) {
+          toast.error("Your edits aren't saved yet", { description: "Save them, then change the task." });
+          return;
+        }
+        const tree = session?.tree.getState();
+        const baseVersion = (tree ? getNode(tree, node.id)?.version : null) ?? node.version ?? undefined;
+        const saved = await update.mutateAsync({ task, input, baseVersion }).catch(() => null);
+        if (saved) await syncNode(node.id);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [task, busy, flush, session, node.id, node.version, update, syncNode],
+  );
+
+  return { busy, flush, change };
+}
+
+export function TaskFileBody(props: TaskFileBodyProps) {
+  const { node, value, onChange, onSaveNow, editable, review, reviewing, mode, workspaceId, saveState, hold } = props;
+  const { taskOf, loading, failed, sharesId } = useTaskFiles();
+  const task = taskOf(node);
+  const { busy, flush, change } = usePropertyChanges(node, workspaceId, task, saveState, onSaveNow);
+  // A change to a file that needs fixing rewrites it cleanly. But `PATCH /v1/tasks/:id` changes
+  // the file that owns the ID, so a file that shares its ID with another can't be changed here.
+  const canChange = editable && Boolean(task?.id) && !(task && sharesId(task));
+
+  // Fix it and Rewind replace the file: a held draft is dropped, any other one is saved first.
+  const beforeFix = useCallback(async () => {
+    if (hold) {
+      filesStore(workspaceId).setDraft(node.id, null);
+      return true;
+    }
+    return flush();
+  }, [hold, flush, workspaceId, node.id]);
+
+  const banner = task?.error ? <TaskProblemBanner task={task} beforeChange={beforeFix} /> : null;
+
+  if (mode === "source") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {banner ? <div className="px-10 pt-3.5">{banner}</div> : null}
+        {task ? (
+          <TaskProperties
+            task={task}
+            disabled={!canChange || busy}
+            onChange={(input) => void change(input)}
+            className="px-10 pt-3.5 pb-3"
+            leading={task.id ? <span className="pr-1 text-sm font-medium text-muted-foreground">{task.id}</span> : null}
+          />
+        ) : (
+          <PropertiesPlaceholder loading={loading} failed={failed} className="px-10 pt-3.5 pb-3" />
+        )}
+        <TaskSource value={value} onChange={onChange} onSaveNow={onSaveNow} editable={editable} hold={hold} />
+      </div>
+    );
+  }
+
+  return (
+    <TaskPage
+      {...props}
+      task={task}
+      loading={loading}
+      failed={failed}
+      busy={busy}
+      canChange={canChange}
+      banner={banner}
+      onPropertyChange={(input) => void change(input)}
+      review={review}
+      reviewing={reviewing}
+    />
+  );
+}
+
+function PropertiesPlaceholder({ loading, failed, className }: { loading: boolean; failed: boolean; className?: string }) {
+  if (loading) {
+    return (
+      <div className={cn("flex items-center gap-1.5", className)} aria-busy="true" aria-label="Loading the task">
+        <Skeleton className="h-7 w-24 rounded-md" />
+        <Skeleton className="h-7 w-20 rounded-md" />
+        <Skeleton className="h-7 w-28 rounded-md" />
+      </div>
+    );
+  }
+  return (
+    <p className={cn("text-xs text-muted-foreground", className)}>
+      {failed ? "Couldn't read the task's properties. The description still saves." : "Otterflo hasn't read this task yet."}
+    </p>
+  );
+}
+
+// The page (W71a) ---------------------------------------------------------------------------
+
+function TaskPage({
+  node,
+  value,
+  onChange,
+  onSaveNow,
+  editable,
+  review,
+  reviewing,
+  task,
+  loading,
+  failed,
+  busy,
+  canChange,
+  banner,
+  onPropertyChange,
+}: TaskFileBodyProps & {
+  task: TaskSummary | undefined;
+  loading: boolean;
+  failed: boolean;
+  busy: boolean;
+  canChange: boolean;
+  banner: ReactNode;
+  onPropertyChange: (input: UpdateTaskInput) => void;
+}) {
+  const parts = useMemo(() => splitTaskText(value), [value]);
+  // The description the editor last reported, so its own spelling (a newline at the end) comes back unchanged.
+  const reported = useRef<string | null>(null);
+  const read = descriptionOf(parts.body);
+  const description = reported.current !== null && reported.current.trimEnd() === read ? reported.current : read;
+
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+  const onDescription = useCallback((next: string) => {
+    reported.current = next;
+    latest.current.onChange(withDescription(latest.current.value, next));
+  }, []);
+
+  const shownReview = useMemo(() => descriptionReview(review, parts), [review, parts]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="flex shrink-0 flex-col pt-8 pr-16 pl-18">
+        {banner ? <div className="pb-4">{banner}</div> : null}
+        <TaskTitle
+          title={task?.title ?? titleFromName(node.name)}
+          disabled={!canChange || busy}
+          onSave={(title) => onPropertyChange({ title })}
+        />
+        <div className="border-b border-border pb-3.5">
+          {task ? (
+            <TaskPropertyRows task={task} disabled={!canChange || busy} onChange={onPropertyChange} />
+          ) : (
+            <PropertiesPlaceholder loading={loading} failed={failed} className="py-2" />
+          )}
+        </div>
+      </div>
+      <div className="flex shrink-0 grow flex-col">
+        <MarkdownBody
+          node={node}
+          value={description}
+          onChange={onDescription}
+          onSaveNow={onSaveNow}
+          editable={editable && !busy}
+          review={shownReview}
+          reviewing={reviewing}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The title, 28 bold, edited in place: ↵ or leaving saves (and renames the file), Esc puts it back. */
+function TaskTitle({ title, disabled, onSave }: { title: string; disabled: boolean; onSave: (title: string) => void }) {
+  const [draft, setDraft] = useState(title);
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!editing.current) setDraft(title);
+  }, [title]);
+
+  const commit = () => {
+    editing.current = false;
+    const next = draft.trim();
+    if (next && next !== title) onSave(next);
+    else setDraft(title);
+  };
+
+  return (
+    <div className="flex pb-3">
+      <input
+        aria-label="Title"
+        value={draft}
+        readOnly={disabled}
+        maxLength={200}
+        onFocus={() => {
+          editing.current = true;
+        }}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            editing.current = false;
+            setDraft(title);
+            requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
+          }
+        }}
+        className="w-full min-w-0 rounded-md bg-transparent text-[28px] leading-9 font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground read-only:cursor-default"
+        placeholder="Untitled"
+      />
+    </div>
+  );
+}
+
+// The raw text (W71b, W71c) -----------------------------------------------------------------
+
+const LINE_PX = 21;
+
+function lineOfKey(head: string, key: string): number {
+  const lines = head.split("\n");
+  return lines.findIndex((line) => new RegExp(`^[ \\t]*${key}[ \\t]*:`, "i").test(line));
+}
+
+function valueOfKey(head: string, key: string): string | null {
+  const line = head.split("\n").find((item) => new RegExp(`^[ \\t]*${key}[ \\t]*:`, "i").test(item));
+  if (line === undefined) return null;
+  return line.slice(line.indexOf(":") + 1).trim().replace(/^["']|["']$/g, "");
+}
+
+/** A textarea that grows with its text. `wrap` off keeps one line per row, so a line can be marked. */
+function GrowingTextarea({
+  value,
+  onChange,
+  onSaveNow,
+  label,
+  readOnly,
+  wrap,
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSaveNow: () => void;
+  label: string;
+  readOnly: boolean;
+  wrap: boolean;
+  className?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [value]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      onSaveNow();
+    }
+  }
+
+  return (
+    <textarea
+      ref={ref}
+      aria-label={label}
+      value={value}
+      readOnly={readOnly}
+      spellCheck={false}
+      wrap={wrap ? "soft" : "off"}
+      rows={1}
+      onChange={(event) => onChange(event.target.value)}
+      onKeyDown={onKeyDown}
+      className={cn(
+        "block w-full resize-none overflow-hidden bg-transparent font-mono text-[13px] leading-[21px] outline-none selection:bg-tint [tab-size:4]",
+        !wrap && "overflow-x-auto whitespace-pre",
+        className,
+      )}
+    />
+  );
+}
+
+function TaskSource({
+  value,
+  onChange,
+  onSaveNow,
+  editable,
+  hold,
+}: {
+  value: string;
+  onChange: (text: string) => void;
+  onSaveNow: () => void;
+  editable: boolean;
+  hold: TaskSaveHold | null;
+}) {
+  // The split follows the person's typing; text from outside (a save elsewhere, Undo) splits again.
+  const split = useRef<{ text: string; parts: TaskTextParts }>({ text: value, parts: splitTaskText(value) });
+  if (split.current.text !== value) split.current = { text: value, parts: splitTaskText(value) };
+  const { head, body } = split.current.parts;
+  // Shown without the front matter's last newline and the blank lines before the description;
+  // both go back in on every edit, so the file keeps its bytes.
+  const headEnd = /\r?\n$/.exec(head)?.[0] ?? "";
+  const bodyLead = /^(?:[ \t]*\r?\n)*/.exec(body)![0];
+
+  const edit = (parts: TaskTextParts) => {
+    const text = parts.head + parts.body;
+    split.current = { text, parts };
+    onChange(text);
+  };
+
+  const statusLine = hold?.status ? lineOfKey(head, "status") : -1;
+  const badStatus = hold?.status ? valueOfKey(head, "status") : null;
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-10 pt-3.5 pb-24">
+      {head ? (
+        <div className="mb-3.5 overflow-hidden rounded-md border border-border bg-sidebar">
+          <div className="flex h-7 items-center gap-1.5 border-b border-border bg-muted px-2.5 text-xs font-medium text-muted-foreground">
+            <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} aria-hidden className="size-[13px]" />
+            Properties are edited above
+          </div>
+          <div className="relative pt-2 pb-2.5">
+            {statusLine >= 0 ? (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 border-l-2 border-warning bg-warning/10"
+                style={{ top: 8 + statusLine * LINE_PX, height: LINE_PX }}
+              />
+            ) : null}
+            <GrowingTextarea
+              label="Front matter"
+              value={head.slice(0, head.length - headEnd.length)}
+              onChange={(next) => edit({ head: next + headEnd, body })}
+              onSaveNow={onSaveNow}
+              readOnly={!editable}
+              wrap={false}
+              className="relative px-3 text-muted-foreground/80"
+            />
+            {hold ? (
+              <HoldStrip
+                hold={hold}
+                badStatus={badStatus}
+                onPickStatus={(status) => onChange(setFieldLine(value, "status", status))}
+                onUndo={() => onChange(hold.lastGood)}
+              />
+            ) : null}
+          </div>
+        </div>
+      ) : hold ? (
+        <div className="mb-3.5 overflow-hidden rounded-md border border-border">
+          <HoldStrip hold={hold} badStatus={null} onPickStatus={() => {}} onUndo={() => onChange(hold.lastGood)} />
+        </div>
+      ) : null}
+      <GrowingTextarea
+        label="Description"
+        value={body.slice(bodyLead.length)}
+        onChange={(next) => edit({ head, body: bodyLead + next })}
+        onSaveNow={onSaveNow}
+        readOnly={!editable}
+        wrap
+        className="text-foreground"
+      />
+    </div>
+  );
+}
+
+/** W71c: what's wrong, not saved yet, with the fix. */
+function HoldStrip({
+  hold,
+  badStatus,
+  onPickStatus,
+  onUndo,
+}: {
+  hold: TaskSaveHold;
+  badStatus: string | null;
+  onPickStatus: (status: string) => void;
+  onUndo: () => void;
+}) {
+  const message = hold.status && badStatus ? `“${badStatus}” isn’t a status` : hold.error.replace(/\.\s*$/, "");
+  return (
+    <div role="alert" className="flex items-center gap-2 border-l-2 border-warning bg-warning/10 py-1.5 pr-2 pl-3">
+      <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-warning" />
+      <span className="min-w-0 flex-1 text-xs font-medium text-warning">{message} · not saved yet</span>
+      {hold.status ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}>
+            Pick a status
+            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" className="size-3 text-muted-foreground" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            {TASK_STATUSES.map((status) => (
+              <DropdownMenuItem key={status} onClick={() => onPickStatus(status)}>
+                <TaskStatusIcon status={status} className="size-3.5" />
+                {taskStatusLabels[status]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+      <Button size="sm" variant="ghost" shortcut="mod+z" onClick={onUndo}>
+        Undo
+      </Button>
+    </div>
+  );
+}

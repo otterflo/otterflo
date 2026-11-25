@@ -1,3 +1,4 @@
+import { displayNameAt } from "@/features/files/display-name";
 import { isSearchKind, type SearchKind, type SearchResult, type TextPart } from "./api";
 
 /*
@@ -153,8 +154,15 @@ export function folderLabel(path: string | null): string {
   return parts.slice(0, -1).join(" / ");
 }
 
-/** A title to show: a chat without one is "New chat"; a file falls back to the last part of its path. */
+/**
+ * A title to show: a chat without one is "New chat"; a file falls back to the last part of its
+ * path. Files read as Files shows them (W74): pages without ".md", a project.md as its project.
+ */
 export function resultTitle(result: Pick<SearchResult, "kind" | "title" | "path">): string {
+  if (result.kind === "file") {
+    const name = result.title ?? result.path?.split("/").filter(Boolean).pop();
+    return name ? displayNameAt(name, result.path) : "Untitled";
+  }
   if (result.title) return result.title;
   if (result.kind === "chat") return "New chat";
   return result.path?.split("/").filter(Boolean).pop() ?? "Untitled";

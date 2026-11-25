@@ -42,5 +42,8 @@ describe("picker accessibility", () => {
     expect(html).toMatch(new RegExp(`id="${comboboxOptionId("files", 1)}" role="option" aria-selected="true"`));
     // Options aren't tab stops: focus stays in the field.
     expect(html).not.toContain("<button");
+    // Pages show without ".md" (W74).
+    expect(html).toContain(">plan<");
+    expect(html).not.toContain("plan.md");
   });
 });

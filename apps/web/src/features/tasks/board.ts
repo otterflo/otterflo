@@ -43,13 +43,47 @@ export function sortTasks<T extends TaskSummary>(tasks: readonly T[]): T[] {
   return [...tasks].sort(compareTasks);
 }
 
-/** Tasks by status, each column in board order. Files that aren't valid tasks are left out. */
+/**
+ * Whether a task file has a column: an ID and a status, read now or kept from its last good
+ * version. A broken task with both stays in its column with a "Needs fixing" chip (W72a).
+ */
+export function hasColumn(task: Pick<TaskSummary, "id" | "status">): task is Pick<TaskSummary, "id" | "status"> & { id: string; status: TaskStatus } {
+  return Boolean(task.id && task.status);
+}
+
+/** The file doesn't read cleanly now: the board and list mark it "Needs fixing". */
+export function needsFixing(task: Pick<TaskSummary, "error">): boolean {
+  return Boolean(task.error);
+}
+
+/**
+ * Tasks by status, each column in board order. Files with no ID or no status go in the "Needs
+ * fixing" group instead (`unplacedTasks`): a task never disappears from the board.
+ */
 export function groupByStatus<T extends TaskSummary>(tasks: readonly T[]): Map<TaskStatus, T[]> {
   const groups = new Map<TaskStatus, T[]>(TASK_STATUSES.map((status) => [status, []]));
   for (const task of sortTasks(tasks)) {
     if (task.status && task.id) groups.get(task.status)?.push(task);
   }
   return groups;
+}
+
+/** The "Needs fixing" group (W72a, W72b): files in a tasks folder that never read as a task, newest first. */
+export function unplacedTasks<T extends TaskSummary>(tasks: readonly T[]): T[] {
+  return tasks
+    .filter((task) => !hasColumn(task))
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** A stable key for a task row: its file, or its ID on a server that doesn't send `nodeId`. */
+export function taskKey(task: Pick<TaskSummary, "id" | "path" | "nodeId">): string {
+  return task.nodeId ?? task.id ?? task.path;
+}
+
+/** Whether two rows are the same task file: by node when both have one, else by ID. */
+export function sameTask(a: Pick<TaskSummary, "id" | "nodeId">, b: Pick<TaskSummary, "id" | "nodeId">): boolean {
+  if (a.nodeId && b.nodeId) return a.nodeId === b.nodeId;
+  return a.id !== null && a.id === b.id;
 }
 
 /** What a drop changes: the rank, and the status when the card changed column. */
@@ -123,14 +157,20 @@ export function toSummary(task: TaskSummary): TaskSummary {
     path: task.path,
     updatedAt: task.updatedAt,
     error: task.error,
+    nodeId: task.nodeId ?? null,
+    recovered: task.recovered ?? false,
+    lastGoodVersion: task.lastGoodVersion ?? null,
+    unreadFields: task.unreadFields ?? [],
     running: task.running,
     lastRun: task.lastRun ?? null,
   };
 }
 
-/** The list with one task changed in place, in board order again. */
+/** The list with one task changed in place, in board order again. Copies of its ID (listed with an error) stay as they are. */
 export function patchTask(tasks: readonly TaskSummary[], taskId: string, patch: Partial<TaskSummary>): TaskSummary[] {
-  return sortTasks(tasks.map((task) => (task.id === taskId ? { ...task, ...patch } : task)));
+  const owners = tasks.filter((task) => task.id === taskId);
+  const target = owners.length > 1 ? (owners.find((task) => !task.error) ?? owners[0]) : owners[0];
+  return sortTasks(tasks.map((task) => (task === target ? { ...task, ...patch } : task)));
 }
 
 /**
@@ -140,7 +180,10 @@ export function patchTask(tasks: readonly TaskSummary[], taskId: string, patch: 
 export function replaceTask(tasks: readonly TaskSummary[], next: TaskSummary | Task): TaskSummary[] {
   const summary = toSummary(next);
   const carriesRun = (next as Partial<TaskSummary>).lastRun !== undefined;
-  return sortTasks(tasks.map((task) => (task.id === summary.id ? (carriesRun ? summary : { ...summary, lastRun: task.lastRun ?? null }) : task)));
+  const nodeOf = (task: TaskSummary) => task.nodeId ?? null;
+  const matches = (task: TaskSummary) =>
+    summary.nodeId && nodeOf(task) ? nodeOf(task) === summary.nodeId : task.id === summary.id && (!task.error || tasks.filter((item) => item.id === summary.id).length === 1);
+  return sortTasks(tasks.map((task) => (matches(task) ? (carriesRun ? summary : { ...summary, lastRun: task.lastRun ?? null }) : task)));
 }
 
 /** Whether a task's due date has passed (and it is still open). `today` is YYYY-MM-DD. */

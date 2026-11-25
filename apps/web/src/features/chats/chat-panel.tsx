@@ -26,7 +26,8 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
 import { agentDisplayName } from "@/lib/agents";
-import { FileIcon } from "@/features/files/file-icon";
+import { displayName, fileRole } from "@/features/files/display-name";
+import { NodeIcon } from "@/features/files/node-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
 import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
 import { toastIncludedSpent } from "@/features/spend/included";
@@ -511,7 +512,8 @@ function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: s
               );
             }
             const node = getNode(tree, attachment.nodeId);
-            const name = node?.name ?? "File";
+            // Files by the names Files shows (W74).
+            const name = node ? displayName(node, tree) : "File";
             return (
               <button
                 key={attachment.nodeId}
@@ -520,7 +522,7 @@ function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: s
                 onClick={() => onOpen(attachment.nodeId!)}
                 className="flex h-[22px] max-w-60 items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground outline-none hover:bg-accent focus-visible:border-border-focus disabled:text-muted-foreground"
               >
-                <FileIcon name={name} mediaType={node?.mediaType} strokeWidth={1.75} className="size-3.5 shrink-0" />
+                <NodeIcon name={node?.name ?? name} mediaType={node?.mediaType} role={node ? fileRole(node, tree) : "file"} strokeWidth={1.75} className="size-3.5 shrink-0" />
                 <span className="truncate">{tree.loaded && !node ? "Deleted file" : name}</span>
               </button>
             );

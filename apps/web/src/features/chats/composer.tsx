@@ -14,7 +14,8 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
 import { rankByMatch } from "@/shell/commands";
 import type { ChatPanelFile } from "@/shell/slots";
-import { FileIcon } from "@/features/files/file-icon";
+import { displayName, displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
+import { NodeIcon } from "@/features/files/node-icon";
 import { AgentMenu } from "./agent-menu";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
@@ -150,7 +151,8 @@ export function Composer({
     if (!mention || !tree.loaded) return [];
     const all = listFiles(tree).filter((entry) => !attachments.includes(entry.node.id));
     if (!mention.query) return all.slice(0, MAX_MENTIONS);
-    const byName = rankByMatch(all, mention.query, (entry) => entry.node.name, MAX_MENTIONS).map(({ item }) => item);
+    // Files by the names Files shows (W74): "launch-plan", not "launch-plan.md".
+    const byName = rankByMatch(all, mention.query, (entry) => displayNameAt(entry.node.name, entry.path), MAX_MENTIONS).map(({ item }) => item);
     if (byName.length >= MAX_MENTIONS) return byName;
     const seen = new Set(byName.map((entry) => entry.node.id));
     const byPath = rankByMatch(
@@ -253,13 +255,19 @@ export function Composer({
   const canSend = text.trim() !== "" && !sending && !disabled;
   const chips: ReactNode[] = attachments.map((nodeId) => {
     const node = getNode(tree, nodeId);
-    const name = node?.name ?? (riding?.nodeId === nodeId ? riding.name : "File");
+    const name = node ? displayName(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
     return (
       <span
         key={nodeId}
         className="flex h-[22px] max-w-60 items-center gap-1.5 rounded-sm border border-border bg-muted pr-1 pl-1.5 text-sm text-foreground"
       >
-        <FileIcon name={name} mediaType={node?.mediaType} strokeWidth={1.75} className="size-3.5 shrink-0" />
+        <NodeIcon
+          name={node?.name ?? name}
+          mediaType={node?.mediaType}
+          role={node ? fileRole(node, tree) : "page"}
+          strokeWidth={1.75}
+          className="size-3.5 shrink-0"
+        />
         <span className="truncate">{name}</span>
         <button
           type="button"
@@ -491,7 +499,8 @@ export function MentionList({
         </div>
       ) : (
         matches.map((entry, index) => {
-          const ranges = query ? (rankByMatch([entry], query, (item) => item.node.name)[0]?.match.ranges ?? []) : [];
+          const name = displayNameAt(entry.node.name, entry.path);
+          const ranges = query ? (rankByMatch([entry], query, () => name)[0]?.match.ranges ?? []) : [];
           return (
             <div
               key={entry.node.id}
@@ -506,9 +515,14 @@ export function MentionList({
                 index === activeIndex ? "bg-accent" : "hover:bg-accent",
               )}
             >
-              <FileIcon name={entry.node.name} mediaType={entry.node.mediaType} className="size-4 shrink-0 text-muted-foreground" />
+              <NodeIcon
+                name={entry.node.name}
+                mediaType={entry.node.mediaType}
+                role={fileRoleAt(entry.node.name, entry.path)}
+                className="size-4 shrink-0 text-muted-foreground"
+              />
               <span className="min-w-0 truncate">
-                <CommandHighlight text={entry.node.name} ranges={ranges} />
+                <CommandHighlight text={name} ranges={ranges} />
               </span>
               <span className="ml-auto min-w-0 shrink truncate pl-3 text-xs text-muted-foreground">{folderOf(entry)}</span>
             </div>

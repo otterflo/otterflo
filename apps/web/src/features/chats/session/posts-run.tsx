@@ -26,7 +26,8 @@ import type { Message } from "@/lib/api/types";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, pathOf } from "@/lib/tree/tree-state";
 import { workspaceAgentsQuery } from "@/features/settings/api";
-import { FileIcon } from "@/features/files/file-icon";
+import { displayName, displayNameOfPath, fileRole, fileRoleAt } from "@/features/files/display-name";
+import { NodeIcon } from "@/features/files/node-icon";
 import { ApprovalCard, HiddenApprovalCard } from "../approval-card";
 import { ChatMarkdown } from "../chat-markdown";
 import { baseName, clockTime, firstName } from "../format";
@@ -281,8 +282,8 @@ function PostAttachments({ attachments, onOpen }: { attachments: Array<{ nodeId?
             onClick={() => path && onOpen(path)}
             className="flex h-[22px] max-w-60 items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground outline-none hover:bg-accent focus-visible:border-border-focus disabled:text-muted-foreground"
           >
-            <FileIcon name={node?.name ?? "File"} mediaType={node?.mediaType} strokeWidth={1.75} className="size-3.5 shrink-0" />
-            <span className="truncate">{gone ? "Deleted file" : (node?.name ?? "File")}</span>
+            <NodeIcon name={node?.name ?? "File"} mediaType={node?.mediaType} role={node ? fileRole(node, tree) : "file"} strokeWidth={1.75} className="size-3.5 shrink-0" />
+            <span className="truncate">{gone ? "Deleted file" : node ? displayName(node, tree) : "File"}</span>
           </button>
         );
       })}
@@ -362,8 +363,8 @@ function ChangedFiles({ paths, openPath }: { paths: readonly string[]; openPath:
           title={path}
           className="flex h-[22px] max-w-64 items-center gap-1.5 rounded-sm border border-border bg-muted px-1.5 text-sm text-foreground outline-none hover:bg-accent focus-visible:border-border-focus"
         >
-          <FileIcon name={baseName(path)} strokeWidth={1.75} className="size-3.5 shrink-0" />
-          <span className="truncate">{baseName(path)}</span>
+          <NodeIcon name={baseName(path)} role={fileRoleAt(baseName(path), path)} strokeWidth={1.75} className="size-3.5 shrink-0" />
+          <span className="truncate">{displayNameOfPath(path)}</span>
         </button>
       ))}
     </div>

@@ -1,4 +1,4 @@
-import { queryOptions, useMutation, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
@@ -6,7 +6,7 @@ import { pendingApprovalsQuery } from "@/lib/api/queries";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
 import { conflictingTask, errorMessage, tasksApi } from "./api";
-import { patchTask, replaceTask, type DropPlan } from "./board";
+import { patchTask, replaceTask, sameTask, type DropPlan } from "./board";
 import { baseVersionOf, conflictMessage, sendMove, settleMove } from "./move";
 import type {
   ActivityItem,
@@ -120,16 +120,24 @@ export const approvalsQuery = (workspaceId: string) =>
 const TASK_FILE = /\/tasks\/[^/]+\.md$/i;
 const PROJECT_FILE = /\/project\.md$/i;
 
-/**
- * Refreshes boards, lists and details when a task or project file changes: the API's index
- * runs milliseconds behind the files, and the storage feed says when they change. Folder
- * renames, moves and deletes count too, since tasks move with their folders.
- */
-export function useTaskFileUpdates(workspaceId: string): void {
-  const session = useWorkspaceStorage();
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    if (!session) return;
+type Session = NonNullable<ReturnType<typeof useWorkspaceStorage>>;
+
+/** One feed subscription per session and workspace, however many screens ask (tasks, the files tree, a task file). */
+const fileUpdates = new Map<string, { users: number; stop: () => void }>();
+const sessionIds = new WeakMap<object, number>();
+let nextSessionId = 1;
+
+/** Exported for tests: shares one feed subscription; the last screen to leave ends it. */
+export function subscribeTaskFiles(session: Pick<Session, "sync">, queryClient: QueryClient, workspaceId: string): () => void {
+  let sessionId = sessionIds.get(session);
+  if (sessionId === undefined) {
+    sessionId = nextSessionId++;
+    sessionIds.set(session, sessionId);
+  }
+  const key = `${sessionId}:${workspaceId}`;
+  const known = fileUpdates.get(key);
+  if (known) known.users += 1;
+  else {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = session.sync.subscribeEvents((event) => {
       const relevant =
@@ -144,11 +152,44 @@ export function useTaskFileUpdates(workspaceId: string): void {
         void queryClient.invalidateQueries({ queryKey: taskKeys.all(workspaceId) });
       }, 350);
     });
-    return () => {
-      unsubscribe();
-      if (timer) clearTimeout(timer);
-    };
-  }, [session, queryClient, workspaceId]);
+    fileUpdates.set(key, {
+      users: 1,
+      stop: () => {
+        unsubscribe();
+        if (timer) clearTimeout(timer);
+      },
+    });
+  }
+  return () => {
+    const entry = fileUpdates.get(key);
+    if (!entry) return;
+    entry.users -= 1;
+    if (entry.users > 0) return;
+    entry.stop();
+    fileUpdates.delete(key);
+  };
+}
+
+/**
+ * Refreshes boards, lists and details when a task or project file changes: the API's index
+ * runs milliseconds behind the files, and the storage feed says when they change. Folder
+ * renames, moves and deletes count too, since tasks move with their folders. Screens share one
+ * subscription.
+ */
+export function useTaskFileUpdates(workspaceId: string, enabled = true): void {
+  const session = useWorkspaceStorage();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!session || !enabled) return;
+    return subscribeTaskFiles(session, queryClient, workspaceId);
+  }, [session, queryClient, workspaceId, enabled]);
+}
+
+/** Every task in the workspace the person can see, kept current as task files change: for the files tree and task files. */
+export function useWorkspaceTasks(workspaceId: string, options: { enabled?: boolean } = {}) {
+  const enabled = options.enabled ?? true;
+  useTaskFileUpdates(workspaceId, enabled);
+  return useQuery({ ...tasksQuery(workspaceId, {}), enabled });
 }
 
 // Changes ----------------------------------------------------------------------------------
@@ -159,8 +200,17 @@ export function storeTask(queryClient: QueryClient, workspaceId: string, task: T
   if (!task.id) return;
   queryClient.setQueryData(taskKeys.detail(workspaceId, task.id), task);
   queryClient.setQueriesData<TaskSummary[]>({ queryKey: taskKeys.lists(workspaceId) }, (list) =>
-    list && list.some((item) => item.id === task.id) ? replaceTask(list, task) : list,
+    list && list.some((item) => sameTask(item, task)) ? replaceTask(list, task) : list,
   );
+}
+
+/** A task file the API rewrote or storage rewound: lists, details and its activity read again. */
+export function refreshTaskFile(queryClient: QueryClient, workspaceId: string, taskId?: string | null): void {
+  void queryClient.invalidateQueries({ queryKey: taskKeys.lists(workspaceId) });
+  if (taskId) {
+    void queryClient.invalidateQueries({ queryKey: taskKeys.detail(workspaceId, taskId) });
+    void queryClient.invalidateQueries({ queryKey: taskKeys.activity(workspaceId, taskId) });
+  }
 }
 
 function refreshTasks(queryClient: QueryClient, workspaceId: string, taskId?: string | null) {
@@ -249,6 +299,31 @@ export function useMoveTask(workspaceId: string) {
       }
       refreshTasks(queryClient, workspaceId, taskId);
       return outcome;
+    },
+  });
+}
+
+/**
+ * Puts a task file that doesn't read cleanly right (W73a's "Fix it"): the API rebuilds its front
+ * matter from what reads now, else the last good read, else defaults, as a new version.
+ */
+export function useRepairTask(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ nodeId, baseVersion }: { nodeId: string; baseVersion?: number }) => tasksApi.repairTask(workspaceId, nodeId, baseVersion),
+    onSuccess: (task) => {
+      storeTask(queryClient, workspaceId, task);
+      refreshTaskFile(queryClient, workspaceId, task.id);
+    },
+    onError: (error) => {
+      const current = conflictingTask(error);
+      if (current) {
+        storeTask(queryClient, workspaceId, current);
+        toast.error("Someone changed the file first", { description: "Nothing was fixed. It now shows the latest version." });
+        refreshTaskFile(queryClient, workspaceId, current.id);
+        return;
+      }
+      toast.error("Couldn't fix the file", { description: errorMessage(error) });
     },
   });
 }

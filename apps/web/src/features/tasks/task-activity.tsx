@@ -8,6 +8,7 @@ import {
   HugeiconsIcon,
   PencilEdit02Icon,
   Tag01Icon,
+  Tick02Icon,
   UserIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
@@ -18,6 +19,7 @@ import { Markdown } from "@/lib/markdown";
 import { firstName, formatDay, timeAgo } from "./format";
 import { useAddComment } from "./queries";
 import { ApprovalCard, RunCard } from "./run-card";
+import { fixNote, wasFixed } from "./task-fixes";
 import type { RunView } from "./run-events";
 import { AgentTile, PersonMark } from "./task-bits";
 import type { ActivityItem, AuthorRef, Change, Run } from "./types";
@@ -91,8 +93,23 @@ function iconOf(icon: IconSvgElement) {
 
 const FIELD_ORDER = ["status", "title", "assignee", "priority", "labels", "due", "description", "id"];
 
+/** A version made with "Fix it" (W73b): "fixed the file · status back to In progress". */
+function fixedLine(item: ActivityItem, note: string | null): { text: string; icon: ReactNode } {
+  const status = item.changes?.find((change) => change.field === "status")?.to;
+  const back = note
+    ? ` · ${note}`
+    : typeof status === "string" && status in taskStatusLabels
+      ? ` · status back to ${taskStatusLabels[status as TaskStatus]}`
+      : "";
+  return {
+    text: `fixed the file${back}`,
+    icon: <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />,
+  };
+}
+
 /** What a version says. Agents' versions name the move only (the run card tells the rest). */
-function versionLine(item: ActivityItem): { text: string; icon: ReactNode } | null {
+function versionLine(item: ActivityItem, fixed: { note: string | null } | null = null): { text: string; icon: ReactNode } | null {
+  if (fixed) return fixedLine(item, fixed.note);
   if (item.restoredFrom) return { text: `rewound it to version ${item.restoredFrom}`, icon: iconOf(HistoryIcon) };
   if (item.changes === null || item.changes === undefined) return { text: "changed the task", icon: iconOf(PencilEdit02Icon) };
   const changes = [...item.changes]
@@ -148,6 +165,9 @@ export function ActivityPanel({
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const runs = (items ?? []).filter((item) => item.type === "run");
+  // Only the oldest version is the task's creation; a later one can list no changes too (a slip
+  // that made a field unreadable, or a fix that rewrote only that).
+  const firstVersion = (items ?? []).find((item) => item.type === "version");
   const latestRunId = runs[runs.length - 1]?.run?.id ?? null;
   const count = items?.length ?? 0;
 
@@ -209,8 +229,15 @@ export function ActivityPanel({
             }
             if (item.type === "version") {
               if (isRunStart(item, runs)) return null;
-              const created = item.changes !== null && item.changes !== undefined && item.changes.length === 0 && !item.restoredFrom;
-              const line = created ? { text: "created the task", icon: null } : versionLine(item);
+              // A fix may list no changes (it rewrote only what didn't read): it isn't the first version.
+              const fixed = wasFixed(workspaceId, taskId, item.version) ? { note: fixNote(workspaceId, taskId, item.version) } : null;
+              const unchanged = item.changes !== null && item.changes !== undefined && item.changes.length === 0 && !item.restoredFrom;
+              const created = !fixed && unchanged && item === firstVersion;
+              const line = created
+                ? { text: "created the task", icon: null }
+                : !fixed && unchanged
+                  ? { text: "edited the file", icon: iconOf(PencilEdit02Icon) }
+                  : versionLine(item, fixed);
               if (!line) return null;
               return (
                 <EventLine

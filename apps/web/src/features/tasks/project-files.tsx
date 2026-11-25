@@ -12,7 +12,9 @@ import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-stora
 import { ancestorsOf, childrenOf, getNode, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { fileTextQuery } from "@/features/files/content";
-import { FileIcon, FolderIcon } from "@/features/files/file-icon";
+import { displayName, fileRole } from "@/features/files/display-name";
+import { FolderIcon } from "@/features/files/file-icon";
+import { NodeIcon } from "@/features/files/node-icon";
 import { fileKind } from "@/features/files/file-kinds";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { showsAgentEdit } from "@/features/files/review";
@@ -155,7 +157,7 @@ export function ProjectFiles({
                   ) : node.kind === "folder" ? (
                     <FolderIcon />
                   ) : (
-                    <FileIcon name={node.name} mediaType={node.mediaType} />
+                    <NodeIcon name={node.name} mediaType={node.mediaType} role={fileRole(node, tree)} />
                   )
                 }
                 trailing={
@@ -167,12 +169,12 @@ export function ProjectFiles({
                     <span className="text-xs font-normal text-muted-foreground tabular-nums">{childCount}</span>
                   ) : null
                 }
-                title={node.name}
+                title={displayName(node, tree)}
                 onToggle={() => setExpanded([...toggled(open, node.id)])}
                 onClick={() => (node.kind === "folder" ? setExpanded([...toggled(open, node.id)]) : onSelect(node.id))}
                 onDoubleClick={() => openInFiles(node)}
               >
-                <span className={cn("truncate", node.kind === "folder" ? "font-medium" : "font-normal")}>{node.name}</span>
+                <span className={cn("truncate", node.kind === "folder" ? "font-medium" : "font-normal")}>{displayName(node, tree)}</span>
               </TreeRow>
             );
           })}

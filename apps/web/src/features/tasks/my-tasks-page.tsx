@@ -6,6 +6,7 @@ import { CheckmarkSquare02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useStoredState } from "@/lib/local-storage";
 import { errorMessage } from "./api";
+import { taskKey } from "./board";
 import { BoardView } from "./board-view";
 import { ListRow } from "./list-view";
 import { useMyTasks } from "./my-tasks-data";
@@ -36,7 +37,7 @@ export function MyTasksPage() {
 
   const row = (task: TaskSummary) => (
     <ListRow
-      key={task.id}
+      key={taskKey(task)}
       task={task}
       projects={projectsById}
       lane="team"

@@ -4,8 +4,10 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, shareRoots, type FileEntry } from "@/lib/tree/tree-state";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
-import { FileIcon } from "./file-icon";
+import { useTaskFiles } from "@/features/tasks/task-files";
+import { displayName, fileRole } from "./display-name";
 import { filesStore, useFilesState } from "./files-store";
+import { NodeIcon } from "./node-icon";
 import { targetFolderId } from "./tree-ops";
 
 const MAX_FILES = 8;
@@ -19,7 +21,8 @@ function folderLabel(entry: FileEntry, state: ReturnType<typeof useTreeState>): 
 
 /**
  * Files in the ⌘K palette: names first, then paths. With no query, the open files. ↵ opens the
- * file in the workbench; ⌥↵ opens it in a tab behind the one in view.
+ * file in the workbench; ⌥↵ opens it in a tab behind the one in view. Names are the ones Files
+ * shows (W74): pages without ".md", tasks with their status, a project.md as its project.
  */
 export const fileCommands: CommandSource = {
   id: "files",
@@ -31,6 +34,8 @@ export const fileCommands: CommandSource = {
     const navigate = useNavigate();
     const pathname = useRouterState({ select: (router) => router.location.pathname });
     const store = filesStore(workspace.id);
+    const taskFiles = useTaskFiles();
+    const nameOf = (item: FileEntry) => displayName(item.node, state);
 
     const open = (nodeId: string, background: boolean) => {
       const reveal = ancestorsOf(state, nodeId).map((ancestor) => ancestor.id);
@@ -42,14 +47,24 @@ export const fileCommands: CommandSource = {
       void navigate({ to: "/", search: { file: nodeId } });
     };
 
-    const entry = (item: FileEntry, highlight: Array<[number, number]>): CommandEntry => ({
-      id: `file:${item.node.id}`,
-      label: item.node.name,
-      highlight,
-      icon: <FileIcon name={item.node.name} mediaType={item.node.mediaType} />,
-      meta: folderLabel(item, state),
-      run: (event) => open(item.node.id, event.altKey),
-    });
+    const entry = (item: FileEntry, highlight: Array<[number, number]>): CommandEntry => {
+      const role = fileRole(item.node, state);
+      return {
+        id: `file:${item.node.id}`,
+        label: nameOf(item),
+        highlight,
+        icon: (
+          <NodeIcon
+            name={item.node.name}
+            mediaType={item.node.mediaType}
+            role={role}
+            status={role === "task" ? taskFiles.taskOf(item.node)?.status : null}
+          />
+        ),
+        meta: folderLabel(item, state),
+        run: (event) => open(item.node.id, event.altKey),
+      };
+    };
 
     const trimmed = query.trim();
     if (!trimmed) {
@@ -62,7 +77,7 @@ export const fileCommands: CommandSource = {
     }
 
     const all = listFiles(state);
-    const byName = rankByMatch(all, trimmed, (item) => item.node.name, MAX_FILES);
+    const byName = rankByMatch(all, trimmed, nameOf, MAX_FILES);
     const seen = new Set(byName.map(({ item }) => item.node.id));
     const byPath =
       byName.length < MAX_FILES
@@ -75,7 +90,7 @@ export const fileCommands: CommandSource = {
         : [];
     const entries = [
       ...byName.map(({ item, match }) => entry(item, match.ranges)),
-      ...byPath.map(({ item }) => entry(item, matchText(trimmed, item.node.name)?.ranges ?? [])),
+      ...byPath.map(({ item }) => entry(item, matchText(trimmed, nameOf(item))?.ranges ?? [])),
     ];
 
     const actions: CommandEntry[] = [];

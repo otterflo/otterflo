@@ -11,6 +11,7 @@ import type {
   Run,
   StartRunInput,
   Task,
+  TaskCheck,
   TaskFilters,
   TaskSummary,
   UpdateProjectInput,
@@ -53,6 +54,12 @@ export const tasksApi = {
     api.request<ActivityItem[]>("GET", task(workspaceId, taskId, "/activity")),
   startRun: (workspaceId: string, taskId: string, input: StartRunInput) =>
     api.request<Run>("POST", task(workspaceId, taskId, "/runs"), input),
+  /** Rewrites a task file that doesn't read cleanly, as the person (a new version). */
+  repairTask: (workspaceId: string, nodeId: string, baseVersion?: number) =>
+    api.request<Task>("POST", `${ws(workspaceId)}/tasks/repair`, baseVersion === undefined ? { nodeId } : { nodeId, baseVersion }),
+  /** Reads `text` as the index would read a file at `path`, without saving. */
+  checkTask: (workspaceId: string, path: string, text: string) =>
+    api.request<TaskCheck>("POST", `${ws(workspaceId)}/tasks/check`, { path, text }),
 
   listProjects: (workspaceId: string, teamId?: string) =>
     api.request<Project[]>(

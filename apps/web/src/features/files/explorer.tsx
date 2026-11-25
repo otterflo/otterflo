@@ -38,6 +38,7 @@ import {
   Delete02Icon,
   Download04Icon,
   FileAddIcon,
+  File02Icon,
   FolderAddIcon,
   HistoryIcon,
   HugeiconsIcon,
@@ -46,18 +47,22 @@ import {
   PencilEdit02Icon,
   Upload01Icon,
 } from "@otterflo/ui/lib/icons";
+import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TeamSourceRows } from "@/features/sources/tree-rows";
+import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
+import { displayName, fileRole, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
+import { NodeIcon } from "./node-icon";
 import { showsAgentEdit } from "./review";
 import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
-import { checkMove, targetFolderId } from "./tree-ops";
+import { checkMove, freeName, targetFolderId } from "./tree-ops";
 import { useFileActions } from "./use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "./use-teams";
 
@@ -87,6 +92,8 @@ export function FilesSidePanel() {
   const canWrite = useCanWrite();
   const agents = useAgentActivity();
   const syncing = useSyncActivity();
+  const taskFiles = useTaskFiles();
+  const progressOf = useProjectProgress();
 
   const roots = useMemo(() => orderedRoots(state, order), [state, order]);
   const rows = useMemo(() => explorerRows(state, roots, files.expanded, files.edit), [state, roots, files.expanded, files.edit]);
@@ -134,6 +141,18 @@ export function FilesSidePanel() {
       return;
     }
     store.startEdit({ mode: "create", parentId, kind });
+  }
+
+  /** W74's "New page": `Untitled.md` (or `Untitled 2.md`…) in the folder, opened as a page. */
+  async function newPage(nodeId: string | null = files.selectedId) {
+    const parentId = folderFor(nodeId);
+    if (!parentId) return;
+    if (!writable(parentId)) {
+      toast.error("You can read this folder, not change it.");
+      return;
+    }
+    const created = await actions.create(parentId, freeName(state, parentId, NEW_PAGE_NAME), "file");
+    if (created) store.setMode(created.id, "preview");
   }
 
   function startUpload(nodeId: string | null = files.selectedId) {
@@ -283,14 +302,34 @@ export function FilesSidePanel() {
         <SidebarTitle>
           Files
           <div className="flex items-center gap-0.5">
-            <Tooltip>
-              <TooltipTrigger
-                render={<Button variant="ghost" size="icon-sm" aria-label="New file" onClick={() => startCreate("file")} />}
-              >
-                <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-              </TooltipTrigger>
-              <TooltipContent>New file</TooltipContent>
-            </Tooltip>
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New" />} />}>
+                  <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent>New</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="start" className="w-48">
+                <DropdownMenuItem onClick={() => void newPage()}>
+                  <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />
+                  New page
+                  <DropdownMenuShortcut className="text-2xs text-muted-foreground/70">.md</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => startCreate("file")}>
+                  <HugeiconsIcon icon={FileAddIcon} strokeWidth={1.5} />
+                  New file
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => startCreate("folder")}>
+                  <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
+                  New folder
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => startUpload()}>
+                  <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} />
+                  Upload
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Tooltip>
               <TooltipTrigger
                 render={<Button variant="ghost" size="icon-sm" aria-label="Upload files" onClick={() => startUpload()} />}
@@ -380,10 +419,10 @@ export function FilesSidePanel() {
                   <TreeRow
                     key={`create-${row.parentId}`}
                     depth={row.depth}
-                    icon={row.kind === "folder" ? <FolderIcon /> : <FileIcon name="new.md" />}
+                    icon={row.kind === "folder" ? <FolderIcon /> : <FileIcon name="new.txt" />}
                   >
                     <NameField
-                      initial={row.kind === "folder" ? "New folder" : "Untitled.md"}
+                      initial={row.kind === "folder" ? "New folder" : "Untitled.txt"}
                       label={row.kind === "folder" ? "Folder name" : "File name"}
                       onCommit={async (name) => {
                         store.startEdit(null);
@@ -396,6 +435,9 @@ export function FilesSidePanel() {
                   <Fragment key={row.node.id}>
                     <ExplorerNodeRow
                       node={row.node}
+                      label={displayName(row.node, state)}
+                      role={fileRole(row.node, state)}
+                      taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
                       depth={row.depth}
                       team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
                       expanded={row.node.kind === "folder" ? files.expanded.has(row.node.id) : undefined}
@@ -412,13 +454,17 @@ export function FilesSidePanel() {
                           <TreeAgentDot />
                         ) : row.node.parentId === null && !canWrite(row.node.id) ? (
                           <TreeReadOnly />
+                        ) : fileRole(row.node, state) === "project" ? (
+                          <ProjectProgress progress={progressOf(row.node.parentId)} />
                         ) : null
                       }
                       onActivate={() => activate(row.node)}
                       onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
                       onRename={async (name) => {
                         store.startEdit(null);
-                        await actions.rename(row.node.id, name);
+                        // A project.md row is the project: renaming it renames the project's folder.
+                        if (fileRole(row.node, state) === "project" && row.node.parentId) await actions.rename(row.node.parentId, name);
+                        else await actions.rename(row.node.id, name);
                       }}
                       onCancelRename={() => store.startEdit(null)}
                       onDragOver={(event) => onRowDragOver(event, row.node)}
@@ -437,6 +483,7 @@ export function FilesSidePanel() {
                 node={menuNode}
                 writable={writable(menuNode?.id ?? general?.id ?? null)}
                 onOpen={(node) => actions.open(node.id)}
+                onNewPage={(node) => void newPage(node?.id ?? null)}
                 onNewFile={(node) => startCreate("file", node?.id ?? null)}
                 onNewFolder={(node) => startCreate("folder", node?.id ?? null)}
                 onUpload={(node) => startUpload(node?.id ?? null)}
@@ -474,6 +521,7 @@ export function FilesSidePanel() {
 
       <DeleteDialog
         node={confirmDelete}
+        label={confirmDelete ? displayName(confirmDelete, state) : ""}
         teamName={confirmDelete ? (byRoot.get(confirmDelete.rootId)?.name ?? getNode(state, confirmDelete.rootId)?.name ?? "") : ""}
         onClose={() => setConfirmDelete(null)}
         onDelete={async (node) => {
@@ -487,6 +535,9 @@ export function FilesSidePanel() {
 
 function ExplorerNodeRow({
   node,
+  label,
+  role,
+  taskStatus,
   depth,
   team,
   expanded,
@@ -505,6 +556,10 @@ function ExplorerNodeRow({
   downloadLinks,
 }: {
   node: TreeNode;
+  /** The name shown (W74): pages without ".md", a project.md as its project. */
+  label: string;
+  role: ReturnType<typeof fileRole>;
+  taskStatus: TaskStatus | null;
   depth: number;
   team: Parameters<typeof TeamFolderSquare>[0]["team"];
   expanded: boolean | undefined;
@@ -540,8 +595,10 @@ function ExplorerNodeRow({
   ) : node.kind === "folder" ? (
     <FolderIcon />
   ) : (
-    <FileIcon name={node.name} mediaType={node.mediaType} />
+    <NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />
   );
+  // Renaming a page edits its name before ".md" (W74); a project.md row renames its project.
+  const rename = role === "project" ? { value: label, suffix: null } : renameParts(node.name);
 
   return (
     <TreeRow
@@ -554,7 +611,7 @@ function ExplorerNodeRow({
       dropTarget={dropTarget}
       icon={icon}
       trailing={trailing}
-      title={node.name}
+      title={label}
       draggable={!isRoot && !renaming}
       onToggle={onToggle}
       onClick={onActivate}
@@ -584,22 +641,37 @@ function ExplorerNodeRow({
       onDragEnd={onDragEnd}
     >
       {renaming ? (
-        <NameField initial={node.name} label="New name" onCommit={(name) => (name ? onRename(name) : Promise.resolve(onCancelRename()))} onCancel={onCancelRename} />
+        <NameField
+          initial={rename.value}
+          suffix={rename.suffix}
+          label="New name"
+          onCommit={(typed) => {
+            const name = rename.suffix ? renamedName(node.name, typed) : typed;
+            return name ? onRename(name) : Promise.resolve(onCancelRename());
+          }}
+          onCancel={onCancelRename}
+        />
       ) : (
-        <span className="truncate">{node.name}</span>
+        <span className="truncate">{label}</span>
       )}
     </TreeRow>
   );
 }
 
-/** Naming in place: Enter or leaving the field saves, Esc cancels. The name before the extension starts selected. */
+/**
+ * Naming in place: Enter or leaving the field saves, Esc cancels. The name before the extension
+ * starts selected. A page's field holds its name without ".md", shown small and grey after it
+ * (W74): the extension stays on commit.
+ */
 function NameField({
   initial,
+  suffix = null,
   label,
   onCommit,
   onCancel,
 }: {
   initial: string;
+  suffix?: string | null;
   label: string;
   onCommit: (name: string) => Promise<void> | void;
   onCancel: () => void;
@@ -611,14 +683,15 @@ function NameField({
     if (value === null) onCancel();
     else void onCommit(value.trim());
   };
-  return (
+  const input = (
     <TreeRowInput
       aria-label={label}
       defaultValue={initial}
       autoFocus
+      className={suffix ? "ml-0 h-full flex-1 rounded-[3px] border-0 bg-transparent pr-0" : undefined}
       onClick={(event) => event.stopPropagation()}
       onFocus={(event) => {
-        const dot = initial.lastIndexOf(".");
+        const dot = suffix ? -1 : initial.lastIndexOf(".");
         event.currentTarget.setSelectionRange(0, dot > 0 ? dot : initial.length);
       }}
       onKeyDown={(event) => {
@@ -634,12 +707,32 @@ function NameField({
       onBlur={(event) => finish(event.currentTarget.value === "" ? null : event.currentTarget.value)}
     />
   );
+  if (!suffix) return input;
+  return (
+    <span className="-ml-1 flex h-5 w-full min-w-0 items-center rounded-[4px] border border-border-focus bg-background pr-1.5">
+      {input}
+      <span aria-hidden className="shrink-0 pl-1 text-2xs text-muted-foreground/70">
+        {suffix.toLowerCase()}
+      </span>
+    </span>
+  );
+}
+
+/** A project.md row's progress: done of all but canceled (W74's "8/14"). */
+function ProjectProgress({ progress }: { progress: { done: number; total: number } | undefined }) {
+  if (!progress || progress.total === 0) return null;
+  return (
+    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+      {progress.done}/{progress.total}
+    </span>
+  );
 }
 
 function ExplorerMenu({
   node,
   writable,
   onOpen,
+  onNewPage,
   onNewFile,
   onNewFolder,
   onUpload,
@@ -652,6 +745,7 @@ function ExplorerMenu({
   node: TreeNode | null;
   writable: boolean;
   onOpen: (node: TreeNode) => void;
+  onNewPage: (node: TreeNode | null) => void;
   onNewFile: (node: TreeNode | null) => void;
   onNewFolder: (node: TreeNode | null) => void;
   onUpload: (node: TreeNode | null) => void;
@@ -698,6 +792,10 @@ function ExplorerMenu({
   const isRoot = node?.parentId === null;
   return (
     <>
+      <DropdownMenuItem disabled={!writable} onClick={() => onNewPage(node)}>
+        <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />
+        New page
+      </DropdownMenuItem>
       <DropdownMenuItem disabled={!writable} onClick={() => onNewFile(node)}>
         <HugeiconsIcon icon={FileAddIcon} strokeWidth={1.5} />
         New file
@@ -732,19 +830,22 @@ function ExplorerMenu({
 
 function DeleteDialog({
   node,
+  label,
   teamName,
   onClose,
   onDelete,
 }: {
   node: TreeNode | null;
+  /** The name shown for it (W74). */
+  label: string;
   teamName: string;
   onClose: () => void;
   onDelete: (node: TreeNode) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  const shown = useRef<TreeNode | null>(null);
-  if (node) shown.current = node;
-  const current = node ?? shown.current;
+  const shown = useRef<{ node: TreeNode; label: string } | null>(null);
+  if (node) shown.current = { node, label };
+  const current = node ?? shown.current?.node ?? null;
   return (
     <AlertDialog open={node !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
@@ -752,7 +853,7 @@ function DeleteDialog({
           <AlertDialogMedia className="text-destructive">
             <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
           </AlertDialogMedia>
-          <AlertDialogTitle>Delete “{current?.name}”?</AlertDialogTitle>
+          <AlertDialogTitle>Delete “{node ? label : shown.current?.label}”?</AlertDialogTitle>
           <AlertDialogDescription>
             {current?.kind === "folder"
               ? `The folder and everything in it go away for everyone in ${teamName}.`

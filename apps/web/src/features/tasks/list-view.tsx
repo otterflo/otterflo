@@ -2,10 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { Fragment, useMemo, useState } from "react";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } from "@otterflo/ui/components/task-list";
+import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
-import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES } from "./board";
+import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES, needsFixing, taskKey, unplacedTasks } from "./board";
 import { firstName, formatDay, todayIso } from "./format";
+import { NeedsFixingGroupHeader, ProblemListRow } from "./needs-fixing";
 import { useNow, useTaskTeams } from "./task-bits";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runWaiting } from "./task-display";
@@ -14,7 +16,8 @@ import type { Approval, Project, TaskSummary } from "./types";
 
 /**
  * The list view (W14): groups by status in order of attention, 34-high rows with fixed lanes.
- * Done and Canceled start folded.
+ * Done and Canceled start folded. Files that never read as a task come first, under "Needs
+ * fixing" (W72b); a broken task keeps its row in its last good group, with the chip.
  */
 export function ListView({
   tasks,
@@ -31,6 +34,7 @@ export function ListView({
   lane?: "folder" | "team" | "none";
 }) {
   const groups = useMemo(() => groupByStatus(tasks), [tasks]);
+  const unplaced = useMemo(() => unplacedTasks(tasks), [tasks]);
   const [folded, setFolded] = useState<ReadonlySet<TaskStatus>>(FOLDED_STATUSES);
   const now = useNow();
   const visibleGroups = LIST_STATUSES.filter((status) => (groups.get(status)?.length ?? 0) > 0);
@@ -47,6 +51,14 @@ export function ListView({
 
   return (
     <TaskList className="rounded-none border-0" aria-label="Tasks">
+      {unplaced.length > 0 ? (
+        <>
+          <NeedsFixingGroupHeader count={unplaced.length} />
+          {unplaced.map((task) => (
+            <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} />
+          ))}
+        </>
+      ) : null}
       {visibleGroups.map((status) => {
         const rows = groups.get(status) ?? [];
         const isFolded = folded.has(status);
@@ -68,7 +80,7 @@ export function ListView({
                 });
               }}
             />
-            {isFolded ? null : rows.map((task) => <ListRow key={task.id} task={task} projects={projects} lane={lane} now={now} />)}
+            {isFolded ? null : rows.map((task) => <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} />)}
           </Fragment>
         );
       })}
@@ -129,6 +141,17 @@ export function ListRow({
         ...(waiting ? { waiting: true, label: `Waiting for you · ${waiting.title}` } : runWaiting(task) ? { waiting: true } : {}),
       }
     : null;
+
+  // A task that needs fixing (W72b), or a file that never read as one: the chip, and a link that still opens it.
+  if (needsFixing(task) || !task.id || !task.status) {
+    const lanePlace = place ? (
+      <>
+        {place.icon ?? <TeamSquare color={place.teamColor} icon={place.teamIcon} size={12} />}
+        <span className="truncate text-xs text-muted-foreground">{place.name}</span>
+      </>
+    ) : null;
+    return <ProblemListRow task={task} now={now} place={lanePlace} />;
+  }
 
   const today = todayIso(now);
   return (

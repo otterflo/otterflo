@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
@@ -38,10 +38,14 @@ import { ancestorsOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
+import { useTaskFiles } from "@/features/tasks/task-files";
+import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
-import { FileIcon, TeamFolderSquare } from "../file-icon";
-import { fileKind, isSheetKind, isTextKind, MAX_EDITABLE_BYTES, type FileKind } from "../file-kinds";
+import { currentPath, displayName, fileRole, isTaskFilePath } from "../display-name";
+import { TeamFolderSquare } from "../file-icon";
+import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
+import { NodeIcon } from "../node-icon";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
 import { useFileActions, type SaveOutcome } from "../use-file-actions";
@@ -52,6 +56,7 @@ import { MarkdownBody, MarkdownTrailing } from "./markdown-body";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
 import { SheetBody, SheetTrailing } from "./sheet-body";
 import { SheetView } from "./sheet-view";
+import { TaskFileBody } from "./task-file-body";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
 import { ViewingVersion } from "./viewing-version";
@@ -90,6 +95,7 @@ export function EditorPanel({
   const files = useFilesState(workspace.id);
   const store = filesStore(workspace.id);
   const agents = useAgentActivity();
+  const taskFiles = useTaskFiles();
   const [closing, setClosing] = useState<string[] | null>(null);
 
   const activeId = files.tabs.active;
@@ -144,17 +150,28 @@ export function EditorPanel({
           ) : showsAgentEdit(tab, files.kept[id] ?? null) ? (
             <FileTabDot variant="agent" />
           ) : null;
+          // W74: pages without ".md", tasks with their status, project.md as its project.
+          const role = fileRole(tab, state);
+          const label = displayName(tab, state);
           return (
             <FileTab
               key={id}
               active={id === activeId}
-              icon={<FileIcon name={tab.name} mediaType={tab.mediaType} strokeWidth={1.5} />}
-              label={tab.name}
+              icon={
+                <NodeIcon
+                  name={tab.name}
+                  mediaType={tab.mediaType}
+                  role={role}
+                  status={role === "task" ? taskFiles.taskOf(tab)?.status : null}
+                  strokeWidth={1.5}
+                />
+              }
+              label={label}
               title={tab.path}
               signal={signal}
               onSelect={() => store.activate(id)}
               onClose={() => requestClose([id])}
-              closeLabel={`Close ${tab.name}`}
+              closeLabel={`Close ${label}`}
             />
           );
         })}
@@ -179,7 +196,7 @@ export function EditorPanel({
 
       <UnsavedDialog
         ids={closing}
-        names={(closing ?? []).map((id) => getNode(state, id)?.name ?? "file")}
+        names={(closing ?? []).map((id) => { const closed = getNode(state, id); return closed ? displayName(closed, state) : "file"; })}
         onCancel={() => setClosing(null)}
         onDiscard={() => {
           for (const id of closing ?? []) store.closeFile(id);
@@ -224,6 +241,7 @@ function HistoryPanel({
 }) {
   const store = filesStore(workspaceId);
   const actions = useFileActions();
+  const tree = useTreeState();
   const [rewinding, setRewinding] = useState<number | null>(null);
   return (
     <HistoryDrawer
@@ -237,7 +255,7 @@ function HistoryPanel({
         setRewinding(version);
         const ok = await actions.restore(node.id, version);
         setRewinding(null);
-        if (ok) toast.success(`Rewound ${node.name} to version ${version}`);
+        if (ok) toast.success(`Rewound ${displayName(node, tree)} to version ${version}`);
       }}
       onClose={() => store.setHistoryOpen(false)}
     />
@@ -272,13 +290,20 @@ function FileEditor({
   const draft = files.drafts[node.id];
   const review = useAgentReview(storage, workspaceId, viewing === null ? node : undefined, kind, kept);
   const reviewing = Boolean(review) && !draft;
-  const tooLarge = (node.size ?? 0) > MAX_EDITABLE_BYTES;
+  const tooLarge = (node.size ?? 0) > maxEditableBytes(kind);
   const canWrite = useCanWrite();
   const editable = isTextKind(kind) && viewing === null && !tooLarge && canWrite(node.rootId);
   const mode = editable ? (files.modes[node.id] ?? defaultMode(kind, Boolean(review))) : "preview";
   const editing = mode === "edit";
   const bodyMode: BodyMode = editing ? "source" : "rich";
   const setBodyMode = (next: BodyMode) => store.setMode(node.id, next === "source" ? "edit" : "preview");
+
+  // A task file (W71): its own view, and a check before its raw text is saved (W71c).
+  const tree = useTreeState();
+  const taskPath = kind === "markdown" && viewing === null && isTaskFilePath(currentPath(node, tree)) ? currentPath(node, tree) : null;
+  const beforeSave = useTaskSaveGuard(workspaceId, taskPath);
+  const [held, setHeld] = useState<TaskSaveHold | null>(null);
+  const hold = draft ? held : null;
 
   const [conflict, setConflict] = useState<ConflictError | null>(null);
   const [saving, setSaving] = useState(false);
@@ -290,7 +315,15 @@ function FileEditor({
   const bodyRef = useRef<HTMLDivElement>(null);
   const hunkIndex = useRef(-1);
 
-  const text = useQuery({ ...fileTextQuery(storage, workspaceId, node.id, version), enabled: isTextKind(kind) && !waitingForType });
+  // While a newer version loads (someone else's save), the body keeps the text it has instead of
+  // unmounting, so an editor keeps its selection and history and just reloads.
+  const text = useQuery({
+    ...fileTextQuery(storage, workspaceId, node.id, version),
+    enabled: isTextKind(kind) && !waitingForType,
+    placeholderData: keepPreviousData,
+  });
+  // A textarea's value always uses LF: a CRLF file keeps its CRLF when edited as raw text.
+  const crlf = (text.data?.text ?? "").includes("\r\n");
   // CSV and TSV are text, read by their body; XLSX is read here, as rows, and stays read-only.
   const rows = useQuery({
     ...sheetRowsQuery(storage, workspaceId, node.id, version, kind),
@@ -326,6 +359,15 @@ function FileEditor({
   async function save(force = false) {
     if (!draft || saving) return;
     setSaving(true);
+    // A task file's text that wouldn't read as a task is held: the draft stays, the bar says "Not saved".
+    if (beforeSave) {
+      const stopped = await beforeSave(draft.text, text.data?.text);
+      setHeld(stopped);
+      if (stopped) {
+        setSaving(false);
+        return;
+      }
+    }
     const base = force && conflict ? conflict.current.version : draft.baseVersion;
     const outcome = await persist(draft, base, failures > 0);
     setSaving(false);
@@ -344,19 +386,24 @@ function FileEditor({
   // Autosave: a moment after the last change, then backing off after failures. A conflict waits
   // for the person (Show theirs / Keep mine).
   useEffect(() => {
-    if (!draft || saving || conflict) return;
+    if (!draft || saving || conflict || held?.text === draft.text) return;
     const timer = setTimeout(() => void save(), retryDelay(failures));
     return () => clearTimeout(timer);
-  }, [draft, saving, conflict, failures]);
+  }, [draft, saving, conflict, failures, held]);
 
   // Leaving the file (another tab, closing the panel) saves what's left, unless a save is on its
   // way or a conflict is waiting.
-  const latest = useRef({ draft, saving, conflict });
-  latest.current = { draft, saving, conflict };
+  const latest = useRef({ draft, saving, conflict, beforeSave, saved: text.data?.text });
+  latest.current = { draft, saving, conflict, beforeSave, saved: text.data?.text };
   useEffect(
     () => () => {
-      const { draft: left, saving: busy, conflict: waiting } = latest.current;
-      if (left && !busy && !waiting) void persist(left, left.baseVersion, true);
+      const { draft: left, saving: busy, conflict: waiting, beforeSave: guard, saved } = latest.current;
+      if (!left || busy || waiting) return;
+      void (async () => {
+        // A task file's held text stays a draft.
+        if (guard && (await guard(left.text, saved))) return;
+        await persist(left, left.baseVersion, true);
+      })();
     },
     [],
   );
@@ -402,6 +449,7 @@ function FileEditor({
     }
   }
 
+  const saveState = conflict || failures > 0 || hold ? "unsaved" : draft || saving ? "saving" : "saved";
   const textValue = draft?.text ?? text.data?.text ?? "";
   const hunks = reviewing ? (review?.hunks ?? []) : [];
 
@@ -420,7 +468,8 @@ function FileEditor({
   else if (isTextKind(kind)) {
     if (text.isPending) body = <ContentSkeleton />;
     else if (text.isError) body = <LoadError onRetry={() => void text.refetch()} />;
-    else if (editing) body = <TextEditor label={`Edit ${node.name}`} value={textValue} onSave={() => void save()} onChange={setDraftText} />;
+    else if (taskPath) body = <TaskFileBody {...bodyProps} mode={bodyMode} workspaceId={workspaceId} saveState={saveState} hold={hold} />;
+    else if (editing) body = <TextEditor label={`Edit ${displayName(node, tree)}`} value={textValue} onSave={() => void save()} onChange={(next) => setDraftText(crlf ? next.replace(/\r?\n/g, "\r\n") : next)} />;
     else if (kind === "markdown") body = <MarkdownBody {...bodyProps} />;
     else if (kind === "csv" || kind === "tsv") body = <SheetBody {...bodyProps} />;
     else body = <CodeView text={textValue} hunks={hunks} />;
@@ -472,10 +521,7 @@ function FileEditor({
         trailing={
           <>
             {editable ? (
-              <SaveStatus
-                status={conflict || failures > 0 ? "unsaved" : draft || saving ? "saving" : "saved"}
-                onRetry={conflict ? undefined : () => void save()}
-              />
+              <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} />
             ) : null}
             {kind === "markdown" ? (
               <MarkdownTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
@@ -495,7 +541,7 @@ function FileEditor({
           onBack={() => store.view(node.id, null)}
           onRewind={async () => {
             const ok = await actions.restore(node.id, viewing);
-            if (ok) toast.success(`Rewound ${node.name} to version ${viewing}`);
+            if (ok) toast.success(`Rewound ${displayName(node, tree)} to version ${viewing}`);
           }}
         />
       ) : null}
@@ -540,7 +586,7 @@ function FileEditor({
       <AlertDialog open={confirmDiscardNew} onOpenChange={setConfirmDiscardNew}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Rewind “{node.name}”?</AlertDialogTitle>
+            <AlertDialogTitle>Rewind “{displayName(node, tree)}”?</AlertDialogTitle>
             <AlertDialogDescription>
               {review ? authorLabel({ name: review.changes.userName, agent: review.changes.agent }) : "The agent"} made this
               file, so rewinding deletes it.
@@ -570,7 +616,7 @@ function SaveStatus({ status, onRetry }: { status: "saved" | "saving" | "unsaved
   if (status === "saving")
     return (
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
-        <Spinner className="size-3" />
+        <Spinner variant="current" className="size-3" aria-hidden />
         Saving…
       </span>
     );
@@ -608,7 +654,7 @@ function Breadcrumb({ node, trailing, className }: { node: TreeNode; trailing?: 
             <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           </Fragment>
         ))}
-        <span className="truncate text-xs font-medium text-foreground">{node.name}</span>
+        <span className="truncate text-xs font-medium text-foreground">{displayName(node, state)}</span>
       </nav>
       <div className="flex shrink-0 items-center gap-2">{trailing}</div>
     </div>

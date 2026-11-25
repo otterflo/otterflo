@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -22,7 +22,18 @@ import {
 } from "@otterflo/ui/components/property-pill";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons";
+import {
+  Calendar03Icon,
+  DashedLineCircleIcon,
+  Flag02Icon,
+  HashtagIcon,
+  HugeiconsIcon,
+  Tag01Icon,
+  UserIcon,
+  type IconSvgElement,
+} from "@otterflo/ui/lib/icons";
 import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels } from "@otterflo/ui/lib/tasks";
+import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { formatDay, lateBy, todayIso } from "./format";
@@ -30,23 +41,31 @@ import { tasksQuery } from "./queries";
 import { AgentTile, PersonMark } from "./task-bits";
 import { assigneeOf } from "./task-display";
 import { isOverdue } from "./board";
-import type { Task, TaskPriority, TaskStatus, UpdateTaskInput } from "./types";
+import type { TaskPriority, TaskStatus, TaskSummary, UpdateTaskInput } from "./types";
 
 /*
  * A task's properties as pills (W16): status, priority, assignee, labels and due date. Each
- * opens its menu and saves on pick, with the version the page shows.
+ * opens its menu and saves on pick, with the version the page shows. A task file opened from
+ * Files shows the same pills as rows under its title (W71a), or in one line above its raw text
+ * (W71b).
  */
 export function TaskProperties({
   task,
   onChange,
   disabled,
+  className,
+  leading,
 }: {
-  task: Task;
+  task: TaskSummary;
   onChange: (input: UpdateTaskInput) => void;
   disabled?: boolean;
+  className?: string;
+  /** Before the pills, such as the task's ID (W71b). */
+  leading?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
+      {leading}
       <StatusMenu status={task.status ?? "todo"} disabled={disabled} onPick={(status) => onChange({ status })} />
       <PriorityMenu priority={task.priority ?? "none"} disabled={disabled} onPick={(priority) => onChange({ priority })} />
       <AssigneeMenu task={task} disabled={disabled} onPick={(assignee) => onChange({ assignee })} />
@@ -56,7 +75,55 @@ export function TaskProperties({
   );
 }
 
-function StatusMenu({ status, disabled, onPick }: { status: TaskStatus; disabled?: boolean; onPick: (status: TaskStatus) => void }) {
+/** W71a: one row per property, its name and icon at the left, the pill at the right. */
+export function TaskPropertyRows({
+  task,
+  onChange,
+  disabled,
+  className,
+}: {
+  task: TaskSummary;
+  onChange: (input: UpdateTaskInput) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex flex-col", className)}>
+      <PropertyRow icon={HashtagIcon} label="ID">
+        <span className="text-sm font-medium text-muted-foreground">{task.id ?? "No ID yet"}</span>
+      </PropertyRow>
+      <PropertyRow icon={DashedLineCircleIcon} label="Status">
+        <StatusMenu status={task.status ?? "todo"} disabled={disabled} onPick={(status) => onChange({ status })} />
+      </PropertyRow>
+      <PropertyRow icon={Flag02Icon} label="Priority">
+        <PriorityMenu priority={task.priority ?? "none"} disabled={disabled} onPick={(priority) => onChange({ priority })} />
+      </PropertyRow>
+      <PropertyRow icon={UserIcon} label="Assignee">
+        <AssigneeMenu task={task} disabled={disabled} onPick={(assignee) => onChange({ assignee })} />
+      </PropertyRow>
+      <PropertyRow icon={Tag01Icon} label="Labels">
+        <LabelsMenu task={task} disabled={disabled} onPick={(labels) => onChange({ labels })} />
+      </PropertyRow>
+      <PropertyRow icon={Calendar03Icon} label="Due">
+        <DueMenu task={task} disabled={disabled} onPick={(due) => onChange({ due })} />
+      </PropertyRow>
+    </div>
+  );
+}
+
+function PropertyRow({ icon, label, children }: { icon: IconSvgElement; label: string; children: ReactNode }) {
+  return (
+    <div className="flex h-[34px] shrink-0 items-center">
+      <span className="flex w-28 shrink-0 items-center gap-2 text-sm text-muted-foreground">
+        <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+export function StatusMenu({ status, disabled, onPick }: { status: TaskStatus; disabled?: boolean; onPick: (status: TaskStatus) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger disabled={disabled} render={<TaskStatusPill status={status} aria-label={`Status: ${taskStatusLabels[status]}`} />} />
@@ -97,7 +164,7 @@ function PriorityMenu({ priority, disabled, onPick }: { priority: TaskPriority; 
 
 const NOBODY = "none";
 
-function AssigneeMenu({ task, disabled, onPick }: { task: Task; disabled?: boolean; onPick: (assignee: string | null) => void }) {
+function AssigneeMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: boolean; onPick: (assignee: string | null) => void }) {
   const { me, workspace } = useActiveWorkspace();
   const members = useQuery(membersQuery(workspace.id));
   const assignee = assigneeOf(task);
@@ -143,7 +210,7 @@ function AssigneeMenu({ task, disabled, onPick }: { task: Task; disabled?: boole
   );
 }
 
-function LabelsMenu({ task, disabled, onPick }: { task: Task; disabled?: boolean; onPick: (labels: string[]) => void }) {
+function LabelsMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: boolean; onPick: (labels: string[]) => void }) {
   const { workspace } = useActiveWorkspace();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -211,7 +278,7 @@ function nextMonday(): string {
   return todayIso(date);
 }
 
-function DueMenu({ task, disabled, onPick }: { task: Task; disabled?: boolean; onPick: (due: string | null) => void }) {
+function DueMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: boolean; onPick: (due: string | null) => void }) {
   const [open, setOpen] = useState(false);
   const overdue = isOverdue(task, todayIso());
   const pick = (due: string | null) => {

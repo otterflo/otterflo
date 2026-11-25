@@ -32,7 +32,8 @@ import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-stora
 import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
 import { fileTextQuery } from "@/features/files/content";
 import { useAgentReview } from "@/features/files/editor/use-review";
-import { FileIcon } from "@/features/files/file-icon";
+import { displayNameAt, displayNameOfPath, fileRoleAt } from "@/features/files/display-name";
+import { NodeIcon } from "@/features/files/node-icon";
 import { fileKind, isTextKind } from "@/features/files/file-kinds";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import type { AgentChanges } from "@/features/files/review";
@@ -83,7 +84,7 @@ export function ReviewSection({
   async function keep() {
     setBusy("keep");
     for (const file of waiting) store.keep(file.node.id, file.changes.latestVersion);
-    if (waiting.length > 0) toast.success(waiting.length === 1 ? `Kept ${baseName(waiting[0]!.path)}` : `Kept ${waiting.length} files`);
+    if (waiting.length > 0) toast.success(waiting.length === 1 ? `Kept ${displayNameOfPath(waiting[0]!.path)}` : `Kept ${waiting.length} files`);
     if (markDone) await onMarkDone();
     setBusy(null);
   }
@@ -102,7 +103,7 @@ export function ReviewSection({
       if (ok) rewound += 1;
     }
     setBusy(null);
-    if (rewound > 0) toast(rewound === 1 ? `Rewound ${baseName(waiting[0]!.path)}` : `Rewound ${rewound} files`);
+    if (rewound > 0) toast(rewound === 1 ? `Rewound ${displayNameOfPath(waiting[0]!.path)}` : `Rewound ${rewound} files`);
   }
 
   const allReviewed = files.length > 0 && files.every((path) => pending[path] === null);
@@ -168,7 +169,7 @@ export function ReviewSection({
             <AlertDialogTitle>Rewind the agent's changes?</AlertDialogTitle>
             <AlertDialogDescription>
               {confirmDelete && confirmDelete.length === 1
-                ? `${baseName(confirmDelete[0]!.path)} is new, so rewinding deletes it. The other files go back to their versions from before the run.`
+                ? `${displayNameOfPath(confirmDelete[0]!.path)} is new, so rewinding deletes it. The other files go back to their versions from before the run.`
                 : `${plural(confirmDelete?.length ?? 0, "file is", "files are")} new, so rewinding deletes them. The other files go back to their versions from before the run.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -205,8 +206,10 @@ function ChangedFileRow({
   const session = useWorkspaceStorage();
   const files = useFilesState(workspace.id);
   const navigate = useNavigate();
-  const name = node?.name ?? baseName(path);
-  const kind = fileKind(name, node?.mediaType);
+  const fileName = node?.name ?? baseName(path);
+  // The name Files shows (W74); the kind still comes from the real name.
+  const name = displayNameAt(fileName, path);
+  const kind = fileKind(fileName, node?.mediaType);
   const review = useAgentReview(session?.storage ?? null, workspace.id, node, kind, node ? (files.kept[node.id] ?? null) : null);
 
   useEffect(() => {
@@ -230,7 +233,7 @@ function ChangedFileRow({
           onClick={onToggle}
         >
           <span className="flex size-6 shrink-0 items-center justify-center rounded-sm border border-border bg-muted text-foreground">
-            <FileIcon name={name} mediaType={node?.mediaType} strokeWidth={1.75} className="size-3.5" />
+            <NodeIcon name={fileName} mediaType={node?.mediaType} role={fileRoleAt(fileName, path)} strokeWidth={1.75} className="size-3.5" />
           </span>
           <span className="truncate text-sm font-medium text-foreground">{name}</span>
           {isNew ? <span className="shrink-0 text-xs text-muted-foreground">New</span> : null}

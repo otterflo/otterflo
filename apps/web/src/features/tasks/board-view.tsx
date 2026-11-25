@@ -6,8 +6,9 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { BOARD_STATUSES, groupByStatus, planDrop } from "./board";
+import { BOARD_STATUSES, groupByStatus, needsFixing, planDrop, taskKey, unplacedTasks } from "./board";
 import { formatDay } from "./format";
+import { BrokenTaskCard, NeedsFixingColumn, UnplacedCard } from "./needs-fixing";
 import { useMoveTask } from "./queries";
 import { useNow } from "./task-bits";
 import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runningOf } from "./task-display";
@@ -28,7 +29,9 @@ interface DropTarget {
 /**
  * The team board (W13): a column per status. Cards drag between and within columns; a drop sends
  * the new rank (and status) with the version the card was based on. A running agent shows the
- * orange strip, a task waiting for review the indigo one.
+ * orange strip, a task waiting for review the indigo one. A task file that doesn't read cleanly
+ * never leaves the board (W72a): it keeps its last good column with a "Needs fixing" chip, or
+ * waits in the "Needs fixing" column first when it never read as a task.
  */
 export function BoardView({
   tasks,
@@ -42,6 +45,7 @@ export function BoardView({
   const { workspace } = useActiveWorkspace();
   const move = useMoveTask(workspace.id);
   const groups = useMemo(() => groupByStatus(tasks), [tasks]);
+  const unplaced = useMemo(() => unplacedTasks(tasks), [tasks]);
   const [dragging, setDragging] = useState<TaskSummary | null>(null);
   const [target, setTarget] = useState<DropTarget | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
@@ -86,6 +90,13 @@ export function BoardView({
 
   return (
     <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto p-3" aria-busy={loading || undefined}>
+      {!loading && unplaced.length > 0 ? (
+        <NeedsFixingColumn count={unplaced.length}>
+          {unplaced.map((task) => (
+            <UnplacedCard key={taskKey(task)} task={task} now={now} />
+          ))}
+        </NeedsFixingColumn>
+      ) : null}
       {BOARD_STATUSES.map((status) => {
         const all = groups.get(status) ?? [];
         const visible = status === "done" && !showAllDone ? all.slice(0, DONE_VISIBLE) : all;
@@ -102,7 +113,9 @@ export function BoardView({
             count={loading ? undefined : all.length}
             onAdd={() => onAdd(status)}
             className={cn(
-              "w-auto min-w-[196px] flex-1 basis-0 overflow-y-auto transition-colors",
+              // Six columns fit at 1440 when "Needs fixing" shows (W72a).
+              "w-auto flex-1 basis-0 overflow-y-auto transition-colors",
+              unplaced.length > 0 && !loading ? "min-w-[172px]" : "min-w-[196px]",
               target?.status === status && "border-border-focus/50",
             )}
             footer={
@@ -132,8 +145,17 @@ export function BoardView({
               const isDragged = task.id === dragging?.id;
               const indicator = !isDragged && target?.status === status && target.index === position;
               if (!isDragged) position += 1;
+              if (needsFixing(task)) {
+                // A broken task can't be dragged: its status can't be changed until it's fixed.
+                return (
+                  <div key={taskKey(task)} className="contents">
+                    {indicator ? <DropLine /> : null}
+                    <BrokenTaskCard task={task} now={now} />
+                  </div>
+                );
+              }
               return (
-                <div key={task.id} className="contents">
+                <div key={taskKey(task)} className="contents">
                   {indicator ? <DropLine /> : null}
                   <BoardCard
                     task={task}

@@ -57,8 +57,19 @@ export interface TaskSummary {
   /** Workspace path of the task file. */
   path: string;
   updatedAt: string;
-  /** Why the file is not a valid task, or null. */
+  /** Why the file is not a valid task, in plain words, or null. */
   error: string | null;
+  /**
+   * The task file's node. Optional, like the three fields after it, only while servers from
+   * before "Files that don't read cleanly" (contracts/tasks-api.md) may answer.
+   */
+  nodeId?: string | null;
+  /** The file had slips the API read past (a colon in a title, `status: Doing`); it reads as valid. */
+  recovered?: boolean;
+  /** The file version the fields in `unreadFields` come from; null when the file never read cleanly. */
+  lastGoodVersion?: number | null;
+  /** Fields shown from `lastGoodVersion` because the file's own can't be read now, such as `["status"]`. */
+  unreadFields?: string[];
   running: TaskRunning | null;
   /** The newest agent run on the task, or null when it has none. Only the file that owns the ID has one. */
   lastRun: TaskLastRun | null;
@@ -168,6 +179,26 @@ export interface Approval {
   message?: string | null;
   decidedAt?: string | null;
   run?: { kind: "chat" | "task"; chatId: string | null; taskId: string | null; agent: RunAgent };
+}
+
+/** What `POST /v1/workspaces/:id/tasks/check` read from a task file's text (contracts/tasks-api.md). */
+export interface TaskCheckFields {
+  id: string | null;
+  title: string | null;
+  status: TaskStatus | null;
+  priority: TaskPriority | null;
+  /** As written in the file: `user:<id>` or `agent:<id>`. */
+  assignee: string | null;
+  labels: string[] | null;
+  due: string | null;
+}
+
+/** `task` is false for a path that isn't a task file; then the rest is null. */
+export interface TaskCheck {
+  task: boolean;
+  error: string | null;
+  recovered: boolean | null;
+  fields: TaskCheckFields | null;
 }
 
 // Requests ---------------------------------------------------------------------------------

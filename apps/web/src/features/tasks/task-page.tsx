@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -42,6 +41,7 @@ import { useRunEvents } from "./run-events";
 import { AgentTile, Breadcrumb, EmptyState, PageHeader, useNow, useTaskTeams } from "./task-bits";
 import { ActivityPanel } from "./task-activity";
 import { TaskDescription, type SaveResult } from "./task-description";
+import { TaskProblemBanner } from "./task-problem";
 import { latestRun } from "./task-display";
 import { taskPaths } from "./task-paths";
 import { TaskProperties } from "./task-properties";
@@ -187,15 +187,11 @@ function TaskView({ task }: { task: Task }) {
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto">
           <div className="flex flex-col gap-4 px-10 pt-7 pb-6">
-            {task.error ? (
-              <Alert variant="warning" className="max-w-[640px]">
-                <AlertTitle>This file isn't a valid task yet</AlertTitle>
-                <AlertDescription>{task.error}</AlertDescription>
-              </Alert>
-            ) : null}
+            {task.error ? <TaskProblemBanner task={task} updatedBy={task.updatedBy} onOpenFile={() => openFile(task.nodeId)} /> : null}
             <div className="flex flex-col gap-3">
-              <TaskTitle title={task.title} disabled={Boolean(task.error)} onSave={(title) => change({ title })} />
-              <TaskProperties task={task} onChange={change} disabled={Boolean(task.error) || update.isPending} />
+              {/* A change to a file that needs fixing rewrites it cleanly (contracts/tasks-api.md), so nothing locks. */}
+              <TaskTitle title={task.title} onSave={(title) => change({ title })} />
+              <TaskProperties task={task} onChange={change} disabled={update.isPending} />
             </div>
 
             {reviewRun ? (
@@ -215,7 +211,7 @@ function TaskView({ task }: { task: Task }) {
               </>
             ) : (
               <div className="flex max-w-[600px] flex-col gap-2.5">
-                <TaskDescription text={task.description} version={task.version} onSave={saveDescription} readOnly={Boolean(task.error)} />
+                <TaskDescription text={task.description} version={task.version} onSave={saveDescription} />
               </div>
             )}
 

@@ -136,6 +136,10 @@ describe("how results read", () => {
     expect(folderLabel(null)).toBe("");
     expect(resultTitle(result("chat", { title: null }))).toBe("New chat");
     expect(resultTitle(result("file", { title: null, path: "/Sales/deck.pdf" }))).toBe("deck.pdf");
+    // Pages without ".md", a project.md as its project (W74).
+    expect(resultTitle(result("file", { title: "plan.md", path: "/Marketing/plan.md" }))).toBe("plan");
+    expect(resultTitle(result("file", { title: null, path: "/Marketing/notes.MD" }))).toBe("notes");
+    expect(resultTitle(result("file", { title: "project.md", path: "/Marketing/Spring launch/project.md" }))).toBe("Spring launch");
     expect(showsSnippet(result("file", { matchedIn: "name", snippet: [{ text: "plan.md", hit: true }] }))).toBe(false);
     expect(showsSnippet(result("file", { matchedIn: "content", snippet: [{ text: "…plan", hit: true }] }))).toBe(true);
     expect(showsSnippet(result("file", { matchedIn: "content", snippet: [] }))).toBe(false);

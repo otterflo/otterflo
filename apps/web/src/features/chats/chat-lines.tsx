@@ -8,7 +8,8 @@ import type { Message } from "@/lib/api/types";
 import { initials } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
-import { FileIcon } from "@/features/files/file-icon";
+import { displayName, fileRole } from "@/features/files/display-name";
+import { NodeIcon } from "@/features/files/node-icon";
 import { clockTime, firstName, isToday } from "./format";
 import { PlaceChip } from "./hidden-line";
 
@@ -80,7 +81,8 @@ export function LineAttachments({ attachments, onOpen }: { attachments: readonly
       {attachments.map((attachment, index) => {
         if (attachment.hidden || !attachment.nodeId) return <HiddenFileChip key={index} folder={attachment.name ?? null} />;
         const node = getNode(tree, attachment.nodeId);
-        const name = node?.name ?? "File";
+        // Files by the names Files shows (W74).
+        const name = node ? displayName(node, tree) : "File";
         const gone = tree.loaded && !node;
         return (
           <button
@@ -90,7 +92,7 @@ export function LineAttachments({ attachments, onOpen }: { attachments: readonly
             onClick={() => onOpen(attachment.nodeId!)}
             className="flex h-5.5 max-w-60 items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground outline-none hover:bg-accent focus-visible:bg-accent disabled:text-muted-foreground"
           >
-            <FileIcon name={name} mediaType={node?.mediaType} strokeWidth={1.75} className="size-3.5 shrink-0" />
+            <NodeIcon name={node?.name ?? name} mediaType={node?.mediaType} role={node ? fileRole(node, tree) : "file"} strokeWidth={1.75} className="size-3.5 shrink-0" />
             <span className="truncate">{gone ? "Deleted file" : name}</span>
           </button>
         );
