@@ -36,7 +36,7 @@ import type { Project } from "./types";
 const OPEN = new Set<string>(OPEN_STATUSES);
 
 /**
- * The Tasks side panel (W13): My tasks, then each team with its board and projects, then the
+ * The Work side panel (W13; the activity was "Tasks"): My tasks, then each team with its board and projects, then the
  * person's projects. Teams open and close like folders, remembered on this device.
  */
 export function TasksSidePanel() {
@@ -75,7 +75,7 @@ export function TasksSidePanel() {
     <>
       <SidebarHeader>
         <SidebarTitle>
-          Tasks
+          Work
           <Tooltip>
             <TooltipTrigger
               render={

@@ -1,5 +1,5 @@
 import { createRoute, lazyRouteComponent, Outlet, type AnyRoute } from "@tanstack/react-router";
-import { CheckmarkSquare02Icon } from "@otterflo/ui/lib/icons";
+import { KanbanIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { defineActivity } from "@/shell/activity";
 import { useTaskFileUpdates } from "./queries";
@@ -17,13 +17,13 @@ function TasksLayout() {
 }
 
 /**
- * Tasks (W13–W21): My tasks at `/tasks`, each team's board and list, its projects, a project's
+ * Work (W13–W21; named "Work" since it holds projects too, not only tasks): My tasks at `/tasks`, each team's board and list, its projects, a project's
  * page and a task's page (`/tasks/MKT-12`). Each page loads when it's first opened.
  */
 export const tasksActivity = defineActivity({
   id: "tasks",
-  label: "Tasks",
-  icon: CheckmarkSquare02Icon,
+  label: "Work",
+  icon: KanbanIcon,
   path: "/tasks",
   sidePanel: TasksSidePanel,
   routes: (parent: AnyRoute) => {
