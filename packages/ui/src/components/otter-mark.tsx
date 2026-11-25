@@ -13,7 +13,8 @@ import { cn } from "cn"
  *   - 16 px and below: that cut without the whiskers too.
  * - "tile": the app icon, the mark in white on the brand blend, for where an icon needs its own
  *   background (the first run, the built-in agent beside other agents' tiles). The mark fills 70%
- *   of the tile, 80% below 48 px, and 86% without whiskers below 24 px (the favicon cut).
+ *   of the tile, 80% below 48 px, and 86% without whiskers below 24 px (the favicon cut). The
+ *   blend is the one token in globals.css (`otterflo-blend`); tiles above 32 px add the grain.
  */
 
 /** The mark's own box: 29.46 × 16.2 units. */
@@ -45,13 +46,19 @@ export function otterCut(variant: "glyph" | "tile", size: number): OtterCut {
   return size <= 16 ? "small" : size < 24 ? "title-bar" : "full"
 }
 
-/** The mark's scale on a 32-unit tile, centered at (16, 15.8): 70%, 80% or 86% of the tile. */
+/**
+ * The mark's scale on a 32-unit tile, centered at (16, 15.8), as in otterflo-app-icon.svg and
+ * its PNGs: 70% (1024 to 64 px), 80% (32 px) or the favicon cut (16 px).
+ */
 const TILE_SCALE: Record<"tile-70" | "tile-80" | "tile-favicon", number> = {
-  "tile-70": 0.76,
-  "tile-80": 0.8686,
+  "tile-70": 0.7604,
+  "tile-80": 0.869,
   // Ears to ears (26 units) at 86% of the tile.
   "tile-favicon": 1.0585,
 }
+
+/** Tiles at this size and below get no grain. */
+const GRAIN_ABOVE = 32
 
 /**
  * The title-bar cut on its own 20 × 11 grid (L-IO-10, "In the app"): eyes 2 px and the nose on
@@ -88,6 +95,7 @@ function OtterMark({
   size = 20,
   variant = "glyph",
   className,
+  style,
   title,
   ...props
 }: Omit<React.ComponentProps<"svg">, "children"> & {
@@ -124,6 +132,7 @@ function OtterMark({
         data-variant="glyph"
         data-cut={cut}
         className={cn("shrink-0 text-foreground", className)}
+        style={style}
         {...props}
       >
         {cut === "full" ? (
@@ -135,8 +144,8 @@ function OtterMark({
     )
   }
 
-  const gradientId = `otter-blend-${id}`
   const scale = TILE_SCALE[cut as keyof typeof TILE_SCALE]
+  const grain = size > GRAIN_ABOVE
   return (
     <svg
       viewBox="0 0 32 32"
@@ -146,18 +155,12 @@ function OtterMark({
       data-slot="otter-mark"
       data-variant="tile"
       data-cut={cut}
-      className={cn("shrink-0", className)}
+      data-grain={grain ? "" : undefined}
+      // The blend is the CSS token, drawn as the tile's background; the corner is 7.36 of 32.
+      className={cn("shrink-0", grain ? "otterflo-blend-grain" : "otterflo-blend", className)}
+      style={{ borderRadius: "23%", ...style }}
       {...props}
     >
-      <defs>
-        <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="1.6" y1="30.4" x2="30.4" y2="1.6">
-          <stop offset="0.05" stopColor="#4A12E0" />
-          <stop offset="0.43" stopColor="#FF2E8A" />
-          <stop offset="0.56" stopColor="#FF4A2A" />
-          <stop offset="0.84" stopColor="#FFD24D" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="7.36" fill={`url(#${gradientId})`} />
       {/* The mark's center (14.73, 8.1) on the tile's (16, 15.8); the cut-outs show the blend. */}
       <path
         d={cut === "tile-favicon" ? NO_WHISKERS_PATH : OTTER_MARK_PATH}

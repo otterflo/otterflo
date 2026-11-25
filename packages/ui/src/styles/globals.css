@@ -188,8 +188,18 @@
   --team-orange: linear-gradient(in oklab 135deg, #ff7a30, #ff9636);
   --team-saffron: linear-gradient(in oklab 135deg, #ffc23d, #ffd24d);
 
-  /* Brand moments only (app icon, posters, sign-in art), with a grain overlay at 0.26–0.32. */
-  --brand-blend: linear-gradient(in oklab 135deg, #4a12e0 4%, #ff2e8a 43%, #ff4a2a 56%, #ffd24d 85%);
+  /*
+   * The brand blend, for brand moments only (the app icon, posters, sign-in art): one 45° gradient,
+   * bottom-left to top-right, from indigo through magenta, pink-coral and red-orange to a short
+   * saffron end. This is the only definition in the app; it is copied, by script, from the brand
+   * files (mark-v2/brand-blend.css). Large sizes lay the grain over it (overlay, about 36%);
+   * app tiles at 32 px and below have none. Use the `otterflo-blend` and `otterflo-blend-grain`
+   * utilities below.
+   */
+  --otterflo-blend: linear-gradient(45deg, #4411DC 0%, #4511DB 1.7%, #4612DB 3.3%, #4812DB 5%, #4913DB 6.7%, #4B13DA 8.3%, #4D14DA 10%, #4F14DA 11.7%, #5215D9 13.3%, #5615D9 15%, #5A16D8 16.7%, #5E17D8 18.3%, #6418D7 20%, #6A19D6 21.7%, #701AD4 23.3%, #771CD2 25%, #7F1ED0 26.7%, #871FCD 28.3%, #8F21C9 30%, #9723C5 31.7%, #9F25C1 33.3%, #A727BD 35%, #AE29B8 36.7%, #B52BB3 38.3%, #BB2DAE 40%, #C12FA9 41.7%, #C630A5 43.3%, #CB32A1 45%, #CF349D 46.7%, #D33599 48.3%, #D63695 50%, #D93791 51.7%, #DC388D 53.3%, #DF3988 55%, #E23A83 56.7%, #E53A7E 58.3%, #E83C78 60%, #EB3D72 61.7%, #ED3F6C 63.3%, #EF4266 65%, #F14560 66.7%, #F3485A 68.3%, #F44D55 70%, #F6514F 71.7%, #F7574B 73.3%, #F85D46 75%, #F96342 76.7%, #FA6A3E 78.3%, #FB723A 80%, #FC7A36 81.7%, #FD8234 83.3%, #FD8A33 85%, #FE9333 86.7%, #FE9B35 88.3%, #FDA338 90%, #FDAA3C 91.7%, #FCB041 93.3%, #FBB646 95%, #FBBB4A 96.7%, #FABE4E 98.3%, #F9C151 100%);
+  --otterflo-blend-fallback: #D63695;
+  /* The grain: gray fractal noise at 36%, tiled at 160 px, laid on with overlay. Matched to the app icon PNGs. */
+  --otterflo-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g' x='0' y='0' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.36'/%3E%3C/svg%3E");
 }
 
 .dark {
@@ -252,6 +262,17 @@
   --toast-shadow: 0 12px 32px #00000073, 0 0 0 1px rgb(255 255 255 / 10%);
   --sheet-shadow: -16px 0 40px #00000073;
   --segment-shadow: 0 1px 2px #00000066, 0 0 0 1px rgb(255 255 255 / 6%);
+}
+
+@utility otterflo-blend {
+  background-color: var(--otterflo-blend-fallback);
+  background-image: var(--otterflo-blend);
+}
+
+@utility otterflo-blend-grain {
+  background-color: var(--otterflo-blend-fallback);
+  background-image: var(--otterflo-grain), var(--otterflo-blend);
+  background-blend-mode: overlay, normal;
 }
 
 @layer base {

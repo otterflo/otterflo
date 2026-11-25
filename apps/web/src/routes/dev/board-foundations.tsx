@@ -222,7 +222,7 @@ export function FoundationsBoard() {
       </Group>
 
       <Group title="Brand blend" note="Brand moments only: the app icon, posters, sign-in art. Never inside product screens.">
-        <div className="flex h-24 items-end rounded-xl p-4 text-white" style={{ backgroundImage: "var(--brand-blend)" }}>
+        <div className="otterflo-blend-grain flex h-24 items-end rounded-xl p-4 text-white">
           <OtterLockup capHeight={24} className="text-white" />
         </div>
       </Group>

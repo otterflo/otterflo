@@ -50,17 +50,31 @@ describe("the otter (L-IO-10)", () => {
   it("fills a tile 70%, 80% below 48 px, and 86% without whiskers below 24 px", () => {
     const large = mark({ size: 64, variant: "tile" });
     expect(large).toContain('data-cut="tile-70"');
-    expect(large).toContain("scale(0.76)");
+    expect(large).toContain("scale(0.7604)");
     expect(large).toContain(WHISKER);
-    expect(large).toContain("linearGradient");
 
-    expect(mark({ size: 32, variant: "tile" })).toContain("scale(0.8686)");
+    expect(mark({ size: 32, variant: "tile" })).toContain("scale(0.869)");
 
     const small = mark({ size: 16, variant: "tile" });
     expect(small).toContain('data-cut="tile-favicon"');
     expect(small).toContain("scale(1.0585)");
     expect(small).not.toContain(WHISKER);
     expect(small).toContain(MOUTH);
+  });
+
+  it("draws tiles on the one brand blend token, with grain only above 32 px", () => {
+    const large = mark({ size: 64, variant: "tile", className: "rounded-2xl" });
+    expect(large).toContain("otterflo-blend-grain");
+    expect(large).toContain("data-grain");
+    expect(large).toContain("border-radius:23%");
+    expect(large).not.toContain("linearGradient");
+
+    for (const size of [32, 16]) {
+      const html = mark({ size, variant: "tile" });
+      expect(html).toMatch(/class="[^"]*\botterflo-blend\b/);
+      expect(html).not.toContain("otterflo-blend-grain");
+      expect(html).not.toContain("data-grain");
+    }
   });
 
   it("picks the cut by size", () => {
@@ -86,7 +100,7 @@ describe("the otter (L-IO-10)", () => {
   it("keeps the tile for the built-in agent beside other agents' tiles", () => {
     const html = renderToStaticMarkup(createElement(AgentLogo, { agent: { id: "otterflo", name: "Otterflo", harness: "otterflo" } as never }));
     expect(html).toContain('data-variant="tile"');
-    expect(html).toContain("linearGradient");
+    expect(html).toContain("otterflo-blend");
   });
 });
 
@@ -95,9 +109,12 @@ describe("the lockup", () => {
     const html = renderToStaticMarkup(createElement(OtterLockup, { capHeight: 24 }));
     expect(html).toContain('data-slot="otter-lockup"');
     expect(html).toContain('aria-label="Otterflo"');
-    expect(html).toContain('viewBox="0 0 343.526 53.091"');
-    expect(html).toContain('width="171.76"');
-    expect(html).toContain(WHISKER);
+    // The head is 1.35 × the cap height (64.8 at the files' cap height of 48).
+    expect(html).toContain('viewBox="0 0 370.339 64.8"');
+    expect(html).toContain('width="185.17"');
+    expect(html).toContain('height="32.4"');
+    // The head in the 32-unit tile space, as in the app icon.
+    expect(html).toContain("M1.846 20.573");
     expect(html.match(/fill="currentColor"/g)).toHaveLength(2);
     expect(html).not.toContain("<text");
   });

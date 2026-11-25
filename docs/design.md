@@ -50,11 +50,7 @@ Each team folder shows a small rounded square with its colour as a gradient (`li
 
 ### The brand blend
 
-Brand moments use one smooth blend of the four Spectrum colours, roughly equal in share:
-
-`linear-gradient(in oklab 135deg, #4A12E0 4%, #FF2E8A 43%, #FF4A2A 56%, #FFD24D 85%)`
-
-with a fine grain overlay (`mix-blend-mode: overlay`, opacity 0.26–0.32).
+Brand moments use one 45° linear gradient, bottom-left to top-right: indigo, then magenta, pink-coral and red-orange, with a short saffron end. It is baked into 61 sRGB stops so every renderer draws the same thing, and it is defined once, as `--otterflo-blend` (with `--otterflo-blend-fallback`, `#D63695`) in `packages/ui/src/styles/globals.css`, copied from the brand files. Use the `otterflo-blend` utility, or `otterflo-blend-grain` on large sizes, which lays a gray grain over it (overlay, about 36%). App tiles at 32px and below have no grain.
 
 ## The otter
 
@@ -67,7 +63,7 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 | 16px and below | Whole-pixel cut, no mouth, no whiskers |
 | App icon tile | White mark on the brand blend: 70% of the tile, 80% below 48px, 86% without whiskers below 24px (the favicon) |
 | macOS menu bar | Template image, 16pt tall |
-| Mark with the word | The outlined lockup, never the mark beside live text |
+| Mark with the word | The outlined lockup, never the mark beside live text: the head is 1.35× the cap height, centered on the cap band, 0.2× the cap height from the O |
 
 ## Type
 
