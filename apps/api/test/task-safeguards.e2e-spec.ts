@@ -1,6 +1,6 @@
 // Task files that don't read cleanly (contracts/tasks-api.md, "Files that don't read cleanly"):
 // forgiving reading, the last good read, repair, check, the MCP file tools' taskProblem, and no
-// made-up status changes for automations.
+// made-up status changes for routines.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -241,25 +241,25 @@ describe('task files that do not read cleanly (e2e)', () => {
     expect(await eventually(async () => await listed((task) => task.id === 'MKT-40' && task.recovered === true))).toMatchObject({ title: 'From: an agent', error: null });
   });
 
-  describe('automations', () => {
+  describe('routines', () => {
     let sales: Json;
-    let automation: Json;
-    const pending = async () => (await t.db.query(`SELECT * FROM automation_pending WHERE automation_id = $1`, [automation.id])).rows[0] as Json | undefined;
+    let routine: Json;
+    const pending = async () => (await t.db.query(`SELECT * FROM routine_pending WHERE routine_id = $1`, [routine.id])).rows[0] as Json | undefined;
 
     beforeAll(async () => {
       sales = (await priya.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'orange' }).expect(201)).body;
-      const res = await priya.agent.post(`/v1/workspaces/${ws}/automations`).send({
+      const res = await priya.agent.post(`/v1/workspaces/${ws}/routines`).send({
         name: 'Status changes',
         folder: { teamId: sales.id },
         instruction: 'Note what moved.',
         triggers: [{ kind: 'event', on: ['task.status_changed'] }],
       });
       expect(res.status, JSON.stringify(res.body)).toBe(201);
-      automation = res.body;
+      routine = res.body;
     });
-    // Suites share the database: an automation left with an open window would fire in another suite's scheduler tick.
+    // Suites share the database: a routine left with an open window would fire in another suite's scheduler tick.
     afterAll(async () => {
-      if (automation) await priya.agent.delete(`/v1/automations/${automation.id}`).expect(204);
+      if (routine) await priya.agent.delete(`/v1/routines/${routine.id}`).expect(204);
     });
 
     it('sees no status change when a file breaks, reads only with recovery, or is shown from its last good read', async () => {

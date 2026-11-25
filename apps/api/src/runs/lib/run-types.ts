@@ -24,7 +24,7 @@ export type SandboxKind = (typeof SANDBOX_KINDS)[number];
 export type RunWhere = SandboxKind | `runner:${string}`;
 export const RUN_WHERE_PATTERN = /^(docker|runner|desktop|hosted|runner:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const NAMED_RUNNER = /^runner:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-/** A `where` that names a remote runner, and nothing else (chat messages and automations take only these). */
+/** A `where` that names a remote runner, and nothing else (chat messages and routines take only these). */
 export const REMOTE_RUNNER_WHERE = NAMED_RUNNER;
 
 /** The remote runner a `where` names, or null. */

@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import type { Trigger } from '../routine-types.js';
+import { hasWebhook, nextRunOf, normalizeTriggers, TriggerError, withNextSlots } from '../triggers.js';
+
+const now = new Date('2026-11-23T08:00:00Z');
+
+describe('triggers', () => {
+  it('fills in ids, tidy schedules with their next slot, and tidy event filters', () => {
+    const [schedule, event, webhook] = normalizeTriggers(
+      [
+        { kind: 'schedule', cron: '0  9 * * 1' },
+        { kind: 'event', on: ['file.updated', 'file.updated', 'task.status_changed'], path: '/reports/*.csv', status: ['done'] },
+        { kind: 'webhook' },
+      ],
+      [],
+      now,
+    );
+    expect(schedule).toEqual({ id: expect.any(String), kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC', nextAt: '2026-11-23T09:00:00.000Z' });
+    expect(event).toEqual({ id: expect.any(String), kind: 'event', on: ['file.updated', 'task.status_changed'], path: 'reports/*.csv', status: ['done'] });
+    expect(webhook).toEqual({ id: expect.any(String), kind: 'webhook' });
+    expect(new Set([schedule!.id, event!.id, webhook!.id]).size).toBe(3);
+  });
+
+  it('keeps the id of an existing trigger of the same kind, and only then', () => {
+    const existing: Trigger[] = [{ id: 'keep-me', kind: 'webhook' }];
+    expect(normalizeTriggers([{ id: 'keep-me', kind: 'webhook' }], existing, now)[0]!.id).toBe('keep-me');
+    expect(normalizeTriggers([{ id: 'keep-me', kind: 'schedule', cron: '0 9 * * *' }], existing, now)[0]!.id).not.toBe('keep-me');
+    expect(normalizeTriggers([{ id: 'made-up', kind: 'webhook' }], existing, now)[0]!.id).not.toBe('made-up');
+  });
+
+  it('refuses none, more than five, two webhooks, missing fields and fields of another kind', () => {
+    const refuse = (inputs: Parameters<typeof normalizeTriggers>[0], message: RegExp) =>
+      expect(() => normalizeTriggers(inputs, [], now)).toThrow(message);
+    refuse([], /at least one trigger/);
+    refuse(Array.from({ length: 6 }, () => ({ kind: 'webhook' as const })), /at most 5/);
+    refuse([{ kind: 'webhook' }, { kind: 'webhook' }], /at most one webhook/);
+    refuse([{ kind: 'schedule' }], /needs cron/);
+    refuse([{ kind: 'schedule', cron: '* * * * *' }], /at most every 5 minutes/);
+    refuse([{ kind: 'schedule', cron: '0 9 * * 1', on: ['file.created'] }], /on isn't for schedule triggers/);
+    refuse([{ kind: 'event', on: [] }], /needs on/);
+    refuse([{ kind: 'event', on: ['file.created'], status: ['done'] }], /status filters task events/);
+    refuse([{ kind: 'event', on: ['file.created'], path: '../x' }], /"\." or "\.\."/);
+    refuse([{ kind: 'webhook', cron: '0 9 * * 1', timeZone: 'UTC' }], /cron, timeZone aren't for webhook triggers/);
+    expect(() => normalizeTriggers([{ kind: 'webhook' }, { kind: 'webhook' }], [], now)).toThrow(TriggerError);
+  });
+
+  it('works out the next run, and moves schedules on from now', () => {
+    const triggers = normalizeTriggers([{ kind: 'schedule', cron: '0 9 * * 1' }, { kind: 'schedule', cron: '30 8 * * *' }, { kind: 'webhook' }], [], now);
+    expect(nextRunOf(triggers)?.toISOString()).toBe('2026-11-23T08:30:00.000Z');
+    expect(nextRunOf([{ id: 'w', kind: 'webhook' }])).toBeNull();
+    expect(hasWebhook(triggers)).toBe(true);
+    const later = withNextSlots(triggers, new Date('2026-11-23T10:00:00Z'));
+    expect(nextRunOf(later)?.toISOString()).toBe('2026-11-24T08:30:00.000Z');
+  });
+});

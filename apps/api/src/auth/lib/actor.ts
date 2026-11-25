@@ -36,7 +36,7 @@ export interface Actor {
   apiKey: ApiKeyContext | null;
   /**
    * The session's active workspace (cookie sessions), or the key's workspace; for an actor built
-   * for a run or an automation, the workspace it acts in. For sessions it is informational only:
+   * for a run or a routine, the workspace it acts in. For sessions it is informational only:
    * requests never act in it (contracts/product-api.md, "One workspace per request").
    */
   activeWorkspaceId: string | null;

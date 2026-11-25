@@ -2,12 +2,15 @@ import { useId, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Alert02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { approvalInputText, inputWasCut, previewLines } from "./approval-text";
+import { RoutineProposalCard } from "@/features/routines/proposal-card";
+import { PROPOSAL_TOOLS, readProposal } from "@/features/routines/proposal";
+import { approvalInputText, inputWasCut, previewLines, toolName } from "./approval-text";
 import type { Approval } from "./run-types";
 
 /*
  * The request an approval holds (the chat's card, the Inbox): its first lines in a mono box, and
- * all of it on "Show full input". When the API had to cut the input short the card says so: the
+ * all of it on "Show full input". A routine an agent asks to create shows as the routine it
+ * would make (features/routines/proposal-card.tsx). When the API had to cut the input short the card says so: the
  * person can't check all of it, so Allow is off and only Deny works.
  */
 export function ApprovalInput({
@@ -16,7 +19,7 @@ export function ApprovalInput({
   mine,
   className,
 }: {
-  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated">;
+  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "requestedFor">>;
   agentName: string;
   /** The viewer answers this one: the note says what they can do. */
   mine: boolean;
@@ -27,6 +30,9 @@ export function ApprovalInput({
   const id = useId();
   const text = approvalInputText(approval);
   const preview = text ? previewLines(text) : null;
+  // A routine an agent asks to create (W53): what it would make, not its raw input.
+  const proposal = PROPOSAL_TOOLS.has(toolName(approval.tool)) && !inputWasCut(approval) ? readProposal(approval.input) : null;
+  if (proposal && approval.requestedFor) return <RoutineProposalCard proposal={proposal} input={approval.input} requestedFor={approval.requestedFor} />;
   return (
     <>
       {text && preview ? (

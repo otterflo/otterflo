@@ -1,7 +1,7 @@
 // Included models without a price (contracts/agent-runs.md, "Model resolution and included models";
 // contracts/spend.md, "Included AI"): the spend caps only hold when every included run is priced, so
 // an included model the runner's table doesn't price and the operator didn't price never starts,
-// whatever starts it: onboarding, a chat message, a task run or an automation. Invented names only.
+// whatever starts it: onboarding, a chat message, a task run or a routine. Invented names only.
 import type request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
@@ -64,17 +64,17 @@ describe('included models without a price (e2e)', () => {
     unpriced((await agent.post(`/v1/tasks/${task}/runs`).send({ agent: 'otterflo' }).expect(400)).body);
   });
 
-  it('refuses an automation’s run: its firing fails to start', async () => {
+  it('refuses a routine’s run: its firing fails to start', async () => {
     const general = ((await agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!.id as string;
-    const automation = (
+    const routine = (
       await agent
-        .post(`/v1/workspaces/${ws}/automations`)
+        .post(`/v1/workspaces/${ws}/routines`)
         .send({ name: 'Morning note', folder: { teamId: general }, instruction: 'Write a morning note.', triggers: [{ kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC' }] })
         .expect(201)
     ).body as Json;
-    const fired = await agent.post(`/v1/automations/${automation.id}/run`);
+    const fired = await agent.post(`/v1/routines/${routine.id}/run`);
     const firing = (await eventually(async () => {
-      const list = (await agent.get(`/v1/automations/${automation.id}/firings`).expect(200)).body as Json[];
+      const list = (await agent.get(`/v1/routines/${routine.id}/firings`).expect(200)).body as Json[];
       return list[0] && list[0].status !== 'pending' ? list[0] : undefined;
     })) as Json;
     expect([fired.status, firing.status]).toEqual([202, 'failed_to_start']);

@@ -22,6 +22,8 @@ Where each page of the web app lives, so links built by the web app, the API (em
 | A project | `/w/{ws}/projects/{name}-{id}` |
 | Search | `/w/{ws}/search?q=&kind=&team=` |
 | Inbox | `/w/{ws}/inbox` |
+| Routines: the person's own, the paused ones, a team folder's | `/w/{ws}/routines`, `/w/{ws}/routines/paused`, `/w/{ws}/routines/teams/{name}-{id}` |
+| A routine, its editor, a new one | `/w/{ws}/routines/{name}-{id}`, `/w/{ws}/routines/{name}-{id}/edit`, `/w/{ws}/routines/new?team={id}` |
 | Connections, one data source | `/w/{ws}/connections`, `/w/{ws}/connections/{name}-{id}` |
 | Settings | `/w/{ws}/settings/{page}`: `account`, `workspace`, `members`, `teams`, `api-keys`, `connections`, `models`, `agent-rules`, `usage`, `budgets` |
 
@@ -42,7 +44,7 @@ One function, `readableSlug(text)`, in the web app (`apps/web/src/lib/links.ts`)
 | A file | Its name without a final `.md` | `Launch plan.md` → `launch-plan-4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b` |
 | A chat | Its title | `Q4 renewals` → `q4-renewals-…` |
 | A task | Its title | `/tasks/MKT-12/draft-launch-emails` |
-| A project, a team, a data source | Its name | `spring-launch-…` |
+| A project, a team, a data source, a routine | Its name | `spring-launch-…` |
 
 - A text that leaves nothing (no title yet, only symbols, a script without Latin letters) gives the id alone: `/w/fernway/chats/4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b`. A task without one is `/tasks/MKT-12`.
 - **A slug never says more than its reader may see.** A link with a name is built only for someone who can see the item, from what they see. Opening it checks access as always: someone who can't see the item learns nothing from the address but what the link already said.
@@ -72,6 +74,7 @@ These stay at the top, outside any workspace: `/sign-in`, `/sign-up`, `/forgot-p
 | `/tasks/{taskId}` | `/w/{ws}/tasks/{taskId}` |
 | `/tasks/teams/{uuid}`, `/tasks/projects/{uuid}` | `/w/{ws}/tasks/teams/{id}`, `/w/{ws}/projects/{id}` |
 | `/connections/{uuid}` | `/w/{ws}/connections/{id}` |
+| `/monitors` (the placeholder Routines replaced) | `/w/{ws}/routines` |
 | `/search`, `/inbox`, `/settings/…`, any other workspace page | The same path under `/w/{ws}` |
 
 The readable part is filled in once the page has loaded the item (above).

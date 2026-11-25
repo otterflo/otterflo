@@ -8,6 +8,7 @@ import {
   fileSlugText,
   idFromSlug,
   legacyTarget,
+  onRoutinesPage,
   pathIn,
   readableSlug,
   safePath,
@@ -91,6 +92,9 @@ describe("targets", () => {
     expect(pathIn("fernway", at.settings())).toBe("/w/fernway/settings");
     expect(pathIn("fernway", at.activity("/"))).toBe("/w/fernway");
     expect(pathIn("fernway", at.activity("/inbox"))).toBe("/w/fernway/inbox");
+    expect(pathIn("fernway", at.routines())).toBe("/w/fernway/routines");
+    expect(pathIn("fernway", at.routine({ id: ID, name: "Morning brief" }))).toBe(`/w/fernway/routines/morning-brief-${HEX}`);
+    expect(pathIn("fernway", at.teamRoutines({ id: ID, name: "Sales" }))).toBe(`/w/fernway/routines/teams/sales-${HEX}`);
   });
 
   it("encodes what it puts in", () => {
@@ -107,6 +111,10 @@ describe("targets", () => {
     expect(workspaceSlugOf("/sign-in")).toBeNull();
     expect(workspaceRelativePath("/w/fernway/tasks/MKT-1")).toBe("/tasks/MKT-1");
     expect(workspaceRelativePath("/w/fernway")).toBe("/");
+    expect(onRoutinesPage("/w/fernway/routines")).toBe(true);
+    expect(onRoutinesPage(`/w/fernway/routines/morning-brief-${HEX}`)).toBe(true);
+    expect(onRoutinesPage("/w/fernway/routines-old")).toBe(false);
+    expect(onRoutinesPage("/w/fernway/tasks")).toBe(false);
   });
 });
 
@@ -128,6 +136,9 @@ describe("old links", () => {
     expect(legacyTarget("/search", "?q=launch")).toBe("/search?q=launch");
     expect(legacyTarget("/inbox", "")).toBe("/inbox");
     expect(legacyTarget("/settings/members", "")).toBe("/settings/members");
+    // Monitors was the placeholder Routines replaced.
+    expect(legacyTarget("/monitors", "")).toBe("/routines");
+    expect(legacyTarget("/routines/paused", "")).toBe("/routines/paused");
   });
 
   it("leaves other paths alone", () => {

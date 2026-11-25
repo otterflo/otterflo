@@ -16,7 +16,7 @@ export const TOOL_GROUPS = [
   { id: 'restore', title: 'Restore old versions' },
   { id: 'tasks', title: 'Create and update tasks' },
   { id: 'data', title: 'Query data sources' },
-  { id: 'automations', title: 'Automations' },
+  { id: 'routines', title: 'Routines' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
   { id: 'web', title: 'Fetch web pages' },
@@ -89,13 +89,13 @@ export const SOURCE_TOOLS: readonly ToolInfo[] = [
 ];
 
 /**
- * The automations tools (src/automations/lib/automation-tools.ts, contracts/automations.md), served
- * by the same MCP server. Listing only reads; making and changing an automation asks by default.
+ * The routines tools (src/routines/lib/routine-tools.ts, contracts/routines.md), served
+ * by the same MCP server. Listing only reads; making and changing a routine asks by default.
  */
-export const AUTOMATION_TOOLS: readonly ToolInfo[] = [
-  { tool: 'list_automations', title: 'List automations', source: 'otterflo', readOnly: true, group: 'automations' },
-  { tool: 'create_automation', title: 'Create an automation', source: 'otterflo', readOnly: false, group: 'automations' },
-  { tool: 'update_automation', title: 'Update an automation', source: 'otterflo', readOnly: false, group: 'automations' },
+export const ROUTINE_TOOLS: readonly ToolInfo[] = [
+  { tool: 'list_routines', title: 'List routines', source: 'otterflo', readOnly: true, group: 'routines' },
+  { tool: 'create_routine', title: 'Create a routine', source: 'otterflo', readOnly: false, group: 'routines' },
+  { tool: 'update_routine', title: 'Update a routine', source: 'otterflo', readOnly: false, group: 'routines' },
 ];
 
 /**
@@ -105,7 +105,7 @@ export const AUTOMATION_TOOLS: readonly ToolInfo[] = [
  */
 export const POST_TOOLS: readonly ToolInfo[] = [{ tool: 'post_message', title: 'Post a message', source: 'otterflo', readOnly: false, group: 'post' }];
 
-export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SOURCE_TOOLS, ...AUTOMATION_TOOLS, ...SANDBOX_TOOLS, ...POST_TOOLS];
+export const TOOL_CATALOG: readonly ToolInfo[] = [...OTTERFLO_TOOLS, ...SOURCE_TOOLS, ...ROUTINE_TOOLS, ...SANDBOX_TOOLS, ...POST_TOOLS];
 
 /**
  * Tools that change something but run when no rule is set: post_message writes only to the run's

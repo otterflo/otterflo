@@ -7,7 +7,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'restore', 'tasks', 'data', 'automations', 'shell', 'code', 'web', 'post']);
+    expect(groups).toEqual(['read', 'write', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -29,9 +29,9 @@ describe('tool groups for the agent rules page', () => {
       ['list_sources', 'Query data sources'],
       ['describe_source', 'Query data sources'],
       ['query_source', 'Query data sources'],
-      ['list_automations', 'Automations'],
-      ['create_automation', 'Automations'],
-      ['update_automation', 'Automations'],
+      ['list_routines', 'Routines'],
+      ['create_routine', 'Routines'],
+      ['update_routine', 'Routines'],
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
       ['webfetch', 'Fetch web pages'],
@@ -47,7 +47,7 @@ describe('tool groups for the agent rules page', () => {
       'Restore old versions',
       'Create and update tasks',
       'Query data sources',
-      'Automations',
+      'Routines',
       'Run shell commands',
       'Edit code',
       'Fetch web pages',
@@ -55,7 +55,7 @@ describe('tool groups for the agent rules page', () => {
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'move', 'restore', 'tasks', 'data', 'automations', 'shell', 'code', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'move', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -77,8 +77,8 @@ describe('tool groups for the agent rules page', () => {
     // Search only reads: Allowed unless a rule says otherwise.
     expect(shown.search).toEqual(['allowed', 'allowed/ask/off']);
     expect(shown.grep_files).toEqual(['allowed', 'allowed/ask/off']);
-    // Automations: listing reads; making and changing one asks (contracts/automations.md).
-    expect([shown.list_automations, shown.create_automation, shown.update_automation]).toEqual([
+    // Routines: listing reads; making and changing one asks (contracts/routines.md).
+    expect([shown.list_routines, shown.create_routine, shown.update_routine]).toEqual([
       ['allowed', 'allowed/ask/off'],
       ['ask', 'allowed/ask/off'],
       ['ask', 'allowed/ask/off'],

@@ -1,0 +1,297 @@
+import { formatCents, parseDollars } from "@/features/spend/money";
+import type { TemplateId } from "./paths";
+import {
+  MAX_TRIGGERS,
+  newTrigger,
+  triggerDraft,
+  triggerInput,
+  triggerProblem,
+  triggersProblem,
+  type EventTriggerDraft,
+  type ScheduleTriggerDraft,
+  type TriggerDraft,
+} from "./triggers";
+import type { CreateRoutineInput, Routine, RoutineActionInput, RunMode, TriggerInput, UpdateRoutineInput } from "./types";
+
+/*
+ * The new routine and edit form (W49) as plain state: what the person filled in, what it sends
+ * (a create, or a change with only what changed), why it can't be saved yet, and the day's cost
+ * cap it adds up to. Tested on its own (__tests__/form.test.ts).
+ */
+
+export const LIMITS = {
+  name: 100,
+  description: 2_000,
+  instruction: 8_000,
+  title: 200,
+  taskDescription: 20_000,
+  maxRunsPerDay: 288,
+  defaultRunsPerDay: 24,
+} as const;
+
+export interface RoutineDraft {
+  name: string;
+  description: string;
+  teamId: string | null;
+  projectId: string | null;
+  instruction: string;
+  /** null: the workspace's default agent, saved as it is at creation. */
+  agentId: string | null;
+  /** `provider/id`; null: the agent's default model. */
+  modelKey: string | null;
+  triggers: TriggerDraft[];
+  action: "chat" | "task";
+  taskTitle: string;
+  taskDescription: string;
+  taskStatus: string;
+  mode: RunMode;
+  /** Dollars a run as typed; empty: the workspace's default. */
+  budget: string;
+  /** Kept as it was: the form doesn't change it. */
+  maxMinutes: number | null;
+  maxRunsPerDay: number;
+}
+
+export function emptyDraft(options: { teamId?: string | null; projectId?: string | null; timeZone?: string } = {}): RoutineDraft {
+  return {
+    name: "",
+    description: "",
+    teamId: options.teamId ?? null,
+    projectId: options.projectId ?? null,
+    instruction: "",
+    agentId: null,
+    modelKey: null,
+    triggers: [newTrigger("schedule", options.timeZone)],
+    action: "chat",
+    taskTitle: "{{routine}} {{date}}",
+    taskDescription: "",
+    taskStatus: "todo",
+    mode: "ask_before_changes",
+    budget: "",
+    maxMinutes: null,
+    maxRunsPerDay: LIMITS.defaultRunsPerDay,
+  };
+}
+
+const dollarsText = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(2));
+
+/** A saved routine in the form, for its owner to change. */
+export function draftFromRoutine(routine: Routine): RoutineDraft {
+  return {
+    name: routine.name,
+    description: routine.description,
+    teamId: routine.folder.teamId,
+    projectId: routine.folder.projectId,
+    instruction: routine.instruction,
+    agentId: routine.agent.id,
+    modelKey: `${routine.agent.model.provider}/${routine.agent.model.id}`,
+    triggers: routine.triggers.map(triggerDraft),
+    action: routine.action.kind,
+    taskTitle: routine.action.kind === "task" ? routine.action.title : "{{routine}} {{date}}",
+    taskDescription: routine.action.kind === "task" ? routine.action.description : "",
+    taskStatus: routine.action.kind === "task" ? routine.action.status : "todo",
+    mode: routine.mode,
+    budget: dollarsText(routine.budget.maxCostCents),
+    maxMinutes: routine.budget.maxMinutes,
+    maxRunsPerDay: routine.limits.maxRunsPerDay,
+  };
+}
+
+// Templates (W48's empty state) ---------------------------------------------------------------
+
+export interface Template {
+  id: TemplateId;
+  name: string;
+  /** Three steps, as the card draws them. */
+  steps: readonly [string, string, string];
+}
+
+/** The empty state's three cards, in a folder named `folder`. */
+export function templates(folder: string): Template[] {
+  return [
+    { id: "morning-brief", name: "Morning brief", steps: ["Weekdays at 8:00", "Reads deals, tasks, chats", "Posts a brief in its chat"] },
+    { id: "watch-folder", name: "Watch a folder", steps: [`File added in ${folder}/inbox`, "Reads the new file", "Posts a summary in its chat"] },
+    { id: "webhook-task", name: "Webhook to task", steps: ["A form or CRM calls a URL", "Makes a task and starts it", "Lands In review for you"] },
+  ];
+}
+
+/** A template's routine in the form, in its folder. */
+export function draftFromTemplate(id: TemplateId, base: RoutineDraft, folderName: string): RoutineDraft {
+  switch (id) {
+    case "morning-brief": {
+      const zone = base.triggers.find((trigger): trigger is ScheduleTriggerDraft => trigger.kind === "schedule")?.schedule.timeZone;
+      const schedule = newTrigger("schedule", zone) as ScheduleTriggerDraft;
+      schedule.schedule = { ...schedule.schedule, repeat: "weekdays", days: [1, 2, 3, 4, 5], time: "08:00" };
+      return {
+        ...base,
+        name: "Morning brief",
+        instruction: `Summarise yesterday for ${folderName}: what changed in its files, tasks that moved, and anything waiting In review. Keep it under 12 lines, link everything, and flag anything blocked for more than a day.`,
+        triggers: [schedule],
+        action: "chat",
+      };
+    }
+    case "watch-folder": {
+      const event = { ...(newTrigger("event") as EventTriggerDraft), on: ["file.created"], path: "inbox/**" } satisfies EventTriggerDraft;
+      return {
+        ...base,
+        name: "Watch a folder",
+        instruction: "Read each new file in inbox/ and post a short summary: what it is, who it's from, and what needs doing.",
+        triggers: [event],
+        action: "chat",
+      };
+    }
+    case "webhook-task":
+      return {
+        ...base,
+        name: "Webhook to task",
+        instruction: "Read the webhook's body. Do what it asks within this folder, and say in the task what you did.",
+        triggers: [newTrigger("webhook")],
+        action: "task",
+        taskTitle: "{{routine}} {{date}} {{time}}",
+        taskStatus: "todo",
+      };
+  }
+}
+
+// Checks --------------------------------------------------------------------------------------
+
+export type DraftField = "name" | "folder" | "instruction" | "triggers" | "taskTitle" | "budget" | "maxRunsPerDay" | "description" | "taskDescription";
+
+export interface DraftProblem {
+  field: DraftField;
+  /** For a trigger's own problem. */
+  triggerKey?: string;
+  message: string;
+}
+
+const ONE_LINE = /^[^\r\n]*$/;
+
+/** Why the form can't be saved yet; empty when it can. */
+export function draftProblems(draft: RoutineDraft): DraftProblem[] {
+  const problems: DraftProblem[] = [];
+  const name = draft.name.trim();
+  if (!name) problems.push({ field: "name", message: "Give it a name." });
+  else if (name.length > LIMITS.name) problems.push({ field: "name", message: `A name is at most ${LIMITS.name} characters.` });
+  else if (!ONE_LINE.test(name)) problems.push({ field: "name", message: "A name is one line." });
+  if (draft.description.length > LIMITS.description) problems.push({ field: "description", message: `A description is at most ${LIMITS.description.toLocaleString("en-US")} characters.` });
+  if (!draft.teamId) problems.push({ field: "folder", message: "Pick a folder." });
+  if (!draft.instruction.trim()) problems.push({ field: "instruction", message: "Say what to do each time." });
+  else if (draft.instruction.length > LIMITS.instruction) problems.push({ field: "instruction", message: `An instruction is at most ${LIMITS.instruction.toLocaleString("en-US")} characters.` });
+  const listProblem = triggersProblem(draft.triggers);
+  if (listProblem) problems.push({ field: "triggers", message: listProblem });
+  for (const trigger of draft.triggers) {
+    const problem = triggerProblem(trigger);
+    if (problem) problems.push({ field: "triggers", triggerKey: trigger.key, message: problem });
+  }
+  if (draft.action === "task") {
+    const title = draft.taskTitle.trim();
+    if (!title) problems.push({ field: "taskTitle", message: "Give its tasks a title." });
+    else if (title.length > LIMITS.title || !ONE_LINE.test(title)) problems.push({ field: "taskTitle", message: `A title is one line of at most ${LIMITS.title} characters.` });
+    if (draft.taskDescription.length > LIMITS.taskDescription) problems.push({ field: "taskDescription", message: "That description is too long." });
+  }
+  if (draft.budget.trim() && (parseDollars(draft.budget) === null || parseDollars(draft.budget)! < 1)) {
+    problems.push({ field: "budget", message: "Enter an amount, such as 2.00." });
+  }
+  if (!Number.isInteger(draft.maxRunsPerDay) || draft.maxRunsPerDay < 1 || draft.maxRunsPerDay > LIMITS.maxRunsPerDay) {
+    problems.push({ field: "maxRunsPerDay", message: `From 1 to ${LIMITS.maxRunsPerDay} runs a day.` });
+  }
+  return problems;
+}
+
+export const canAddTrigger = (draft: Pick<RoutineDraft, "triggers">) => draft.triggers.length < MAX_TRIGGERS;
+export const hasWebhook = (draft: Pick<RoutineDraft, "triggers">) => draft.triggers.some((trigger) => trigger.kind === "webhook");
+
+// What it sends -------------------------------------------------------------------------------
+
+function modelOf(key: string | null): { provider: string; id: string } | undefined {
+  if (!key) return undefined;
+  const slash = key.indexOf("/");
+  return slash > 0 ? { provider: key.slice(0, slash), id: key.slice(slash + 1) } : undefined;
+}
+
+function actionInput(draft: RoutineDraft): RoutineActionInput {
+  if (draft.action === "chat") return { kind: "chat" };
+  return { kind: "task", title: draft.taskTitle.trim(), description: draft.taskDescription, status: draft.taskStatus };
+}
+
+function budgetInput(draft: RoutineDraft): { maxCostCents: number | null; maxMinutes: number | null } {
+  return { maxCostCents: draft.budget.trim() ? parseDollars(draft.budget) : null, maxMinutes: draft.maxMinutes };
+}
+
+/** `POST /v1/workspaces/:id/routines`. Call once `draftProblems` is empty. */
+export function createInput(draft: RoutineDraft): CreateRoutineInput {
+  const model = modelOf(draft.modelKey);
+  const description = draft.description.trim();
+  const budget = budgetInput(draft);
+  return {
+    name: draft.name.trim(),
+    ...(description ? { description } : {}),
+    folder: { teamId: draft.teamId!, ...(draft.projectId ? { projectId: draft.projectId } : {}) },
+    ...(draft.agentId ? { agent: { id: draft.agentId, ...(model ? { model } : {}) } } : {}),
+    mode: draft.mode,
+    ...(budget.maxCostCents !== null || budget.maxMinutes !== null ? { budget } : {}),
+    instruction: draft.instruction,
+    action: actionInput(draft),
+    triggers: draft.triggers.map(triggerInput),
+    limits: { maxRunsPerDay: draft.maxRunsPerDay },
+  };
+}
+
+/** A saved trigger as the editor would send it back, to compare. */
+function savedTriggerInput(trigger: Routine["triggers"][number]): TriggerInput {
+  return triggerInput(triggerDraft(trigger));
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** `PATCH /v1/routines/:id`: only the fields that changed. Empty when nothing did. */
+export function updateInput(draft: RoutineDraft, routine: Routine): UpdateRoutineInput {
+  const input: UpdateRoutineInput = {};
+  const name = draft.name.trim();
+  if (name !== routine.name) input.name = name;
+  const description = draft.description.trim();
+  if (description !== routine.description) input.description = description || null;
+  if (draft.teamId && (draft.teamId !== routine.folder.teamId || (draft.projectId ?? null) !== (routine.folder.projectId ?? null))) {
+    input.folder = { teamId: draft.teamId, projectId: draft.projectId ?? null };
+  }
+  const model = modelOf(draft.modelKey);
+  if (draft.agentId && (draft.agentId !== routine.agent.id || (model && !same(model, { provider: routine.agent.model.provider, id: routine.agent.model.id })))) {
+    input.agent = { id: draft.agentId, ...(model ? { model } : {}) };
+  }
+  if (draft.mode !== routine.mode) input.mode = draft.mode;
+  const budget = budgetInput(draft);
+  if (budget.maxCostCents !== routine.budget.maxCostCents || budget.maxMinutes !== routine.budget.maxMinutes) input.budget = budget;
+  if (draft.instruction !== routine.instruction) input.instruction = draft.instruction;
+  const action = actionInput(draft);
+  const savedAction: RoutineActionInput =
+    routine.action.kind === "chat" ? { kind: "chat" } : { kind: "task", title: routine.action.title, description: routine.action.description, status: routine.action.status };
+  if (!same(action, savedAction)) input.action = action;
+  const triggers = draft.triggers.map(triggerInput);
+  if (!same(triggers, routine.triggers.map(savedTriggerInput))) input.triggers = triggers;
+  if (draft.maxRunsPerDay !== routine.limits.maxRunsPerDay) input.limits = { maxRunsPerDay: draft.maxRunsPerDay };
+  return input;
+}
+
+// Cost cap ------------------------------------------------------------------------------------
+
+/** What one run may spend: the budget typed, else the workspace's default, cut to the role's cap. */
+export function perRunCents(draft: Pick<RoutineDraft, "budget">, defaultCents: number | null, roleCapCents?: number | null): number | null {
+  const typed = draft.budget.trim() ? parseDollars(draft.budget) : null;
+  const cents = typed ?? defaultCents;
+  if (cents === null) return null;
+  return roleCapCents ? Math.min(cents, roleCapCents) : cents;
+}
+
+/** The most a day of runs can cost: a run's budget times the runs a day. */
+export function dailyCap(draft: Pick<RoutineDraft, "budget" | "maxRunsPerDay">, defaultCents: number | null, roleCapCents?: number | null): number | null {
+  const perRun = perRunCents(draft, defaultCents, roleCapCents);
+  return perRun === null ? null : perRun * draft.maxRunsPerDay;
+}
+
+/** Whether a typed budget is above what the person's role may give one run (the API answers `403`). */
+export function overRoleCap(draft: Pick<RoutineDraft, "budget">, roleCapCents: number | null | undefined): boolean {
+  const typed = draft.budget.trim() ? parseDollars(draft.budget) : null;
+  return Boolean(typed && roleCapCents && typed > roleCapCents);
+}
+
+export { formatCents };

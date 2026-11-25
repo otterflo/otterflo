@@ -1,6 +1,6 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { LIMITS } from './automations/lib/automation-types.js';
-import { hookBodyParser } from './automations/lib/hook-body.js';
+import { LIMITS } from './routines/lib/routine-types.js';
+import { hookBodyParser } from './routines/lib/hook-body.js';
 import { clientIpMiddleware } from './auth/lib/client-ip.js';
 import { ErrorFilter } from './common/filters/error.filter.js';
 import { createValidationPipe } from './common/lib/validation.js';
@@ -16,7 +16,7 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
   app.set('trust proxy', trustProxySetting(env.TRUST_PROXY));
   app.disable('x-powered-by');
   app.use(clientIpMiddleware);
-  // Webhooks are signed over their exact bytes (contracts/automations.md, "Webhook"): read them raw,
+  // Webhooks are signed over their exact bytes (contracts/routines.md, "Webhook"): read them raw,
   // whatever their type, before the JSON parser could, and refuse more than 256 KB (413).
   app.use('/v1/hooks', hookBodyParser(LIMITS.hookBodyBytes));
   app.enableCors({

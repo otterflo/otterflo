@@ -36,6 +36,8 @@ import { budgetNotes } from "@/features/spend/budget-notes";
 import { chatHistory, chatQuery, messagePagesQuery } from "./api";
 import { canAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
+import { RoutineMessage } from "@/features/routines/chat-message";
+import { isRoutineMessage } from "@/features/routines/messages";
 import { LoadEarlier, PersonMessage, QueuedPersonMessage, StartOfHistory } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
 import { HiddenAnswer } from "./hidden-line";
@@ -289,6 +291,8 @@ export function ChatPanel({
               ) : null}
               {chatTimeline(history).map((item) => {
                 if (item.kind === "user") {
+                  // A routine's own message (its instruction and what fired it), posted for its owner.
+                  if (isRoutineMessage(item.message.author)) return <RoutineMessage key={item.key} message={item.message} viewerId={me.user.id} />;
                   // W28: in a shared chat each person's message shows who sent it.
                   return chatSharing.shared ? (
                     <PersonMessage key={item.key} message={item.message} onOpen={openFile} />

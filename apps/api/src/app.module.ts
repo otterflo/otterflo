@@ -3,7 +3,7 @@ import { ActivityModule } from './activity/activity.module.js';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
 import { ApiKeysModule } from './api-keys/api-keys.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
-import { AutomationsModule } from './automations/automations.module.js';
+import { RoutinesModule } from './routines/routines.module.js';
 import { AuthModule, AuthProvidersModule, AuthRoutesModule } from './auth/auth.module.js';
 import { ChatsModule } from './chats/chats.module.js';
 import { AppConfigModule } from './config/config.module.js';
@@ -81,8 +81,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     SourcesModule,
     // Remote runners on customers' own machines, dialling out with a token (contracts/remote-runners.md).
     RunnersModule,
-    // Automations: runs that start on a schedule, a change or a webhook (contracts/automations.md).
-    AutomationsModule,
+    // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
+    RoutinesModule,
     // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
     OnboardingModule,
     HealthModule,

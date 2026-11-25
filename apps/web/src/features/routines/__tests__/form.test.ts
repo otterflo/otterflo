@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import {
+  createInput,
+  dailyCap,
+  draftFromRoutine,
+  draftFromTemplate,
+  draftProblems,
+  emptyDraft,
+  overRoleCap,
+  perRunCents,
+  updateInput,
+  type RoutineDraft,
+} from "../form";
+import { newTrigger } from "../triggers";
+import type { Routine } from "../types";
+
+const TEAM = "11111111-1111-4111-8111-111111111111";
+
+const routine: Routine = {
+  id: "22222222-2222-4222-8222-222222222222",
+  workspaceId: "ws",
+  name: "Morning brief",
+  description: "",
+  folder: { teamId: TEAM, projectId: null, name: "Development", path: "/Development" },
+  owner: { userId: "u1", name: "Priya Shah" },
+  agent: { id: "claude-code", name: "Claude Code", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
+  mode: "ask_before_changes",
+  budget: { maxCostCents: 200, maxMinutes: null },
+  instruction: "Summarise yesterday.",
+  action: { kind: "chat", chatId: "c1" },
+  triggers: [
+    { id: "s1", kind: "schedule", cron: "0 8 * * 1-5", timeZone: "Europe/London", nextAt: "2026-11-24T08:00:00.000Z" },
+    { id: "w1", kind: "webhook", hookId: "ofh_1", url: "http://api.otterflo.localhost:4300/v1/hooks/ofh_1" },
+  ],
+  limits: { maxRunsPerDay: 24 },
+  state: "active",
+  pausedReason: null,
+  pausedAt: null,
+  pausedBy: null,
+  runsToday: 3,
+  nextRunAt: "2026-11-24T08:00:00.000Z",
+  lastFiring: null,
+  canEdit: true,
+  canManage: true,
+  createdAt: "2026-11-02T09:00:00.000Z",
+  updatedAt: "2026-11-02T09:00:00.000Z",
+};
+
+const filled = (patch: Partial<RoutineDraft> = {}): RoutineDraft => ({
+  ...emptyDraft({ teamId: TEAM, timeZone: "Europe/London" }),
+  name: "  Weekly report ",
+  instruction: "Summarise the week.",
+  ...patch,
+});
+
+describe("the form", () => {
+  it("starts with a schedule in the reader's zone, posting in its chat", () => {
+    const draft = emptyDraft({ teamId: TEAM, timeZone: "Europe/London" });
+    expect(draft).toMatchObject({ action: "chat", mode: "ask_before_changes", maxRunsPerDay: 24, budget: "" });
+    expect(draft.triggers).toHaveLength(1);
+    expect(draft.triggers[0]).toMatchObject({ kind: "schedule", schedule: { timeZone: "Europe/London", repeat: "weekdays" } });
+  });
+
+  it("says what's missing", () => {
+    const problems = draftProblems(emptyDraft()).map((problem) => problem.field);
+    expect(problems).toEqual(["name", "folder", "instruction"]);
+    expect(draftProblems(filled())).toEqual([]);
+    expect(draftProblems(filled({ budget: "two" })).map((problem) => problem.message)).toEqual(["Enter an amount, such as 2.00."]);
+    expect(draftProblems(filled({ maxRunsPerDay: 289 })).map((problem) => problem.field)).toEqual(["maxRunsPerDay"]);
+    expect(draftProblems(filled({ action: "task", taskTitle: " " })).map((problem) => problem.field)).toEqual(["taskTitle"]);
+    expect(draftProblems(filled({ triggers: [] })).map((problem) => problem.field)).toEqual(["triggers"]);
+    expect(draftProblems(filled({ name: "a\nb" })).map((problem) => problem.message)).toEqual(["A name is one line."]);
+  });
+
+  it("creates with what was filled in", () => {
+    const input = createInput(filled({ agentId: "claude-code", modelKey: "anthropic/claude-haiku-5-5", budget: "2", maxRunsPerDay: 12 }));
+    expect(input).toEqual({
+      name: "Weekly report",
+      folder: { teamId: TEAM },
+      agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
+      mode: "ask_before_changes",
+      budget: { maxCostCents: 200, maxMinutes: null },
+      instruction: "Summarise the week.",
+      action: { kind: "chat" },
+      triggers: [{ kind: "schedule", cron: "0 9 * * 1-5", timeZone: "Europe/London" }],
+      limits: { maxRunsPerDay: 12 },
+    });
+    // Left out: the workspace's defaults.
+    expect(createInput(filled())).not.toHaveProperty("agent");
+    expect(createInput(filled())).not.toHaveProperty("budget");
+    expect(createInput(filled({ action: "task", taskTitle: " {{routine}} {{date}} ", taskStatus: "backlog" })).action).toEqual({
+      kind: "task",
+      title: "{{routine}} {{date}}",
+      description: "",
+      status: "backlog",
+    });
+  });
+
+  it("changes only what changed", () => {
+    const draft = draftFromRoutine(routine);
+    expect(updateInput(draft, routine)).toEqual({});
+    expect(updateInput({ ...draft, name: "Daily brief" }, routine)).toEqual({ name: "Daily brief" });
+    expect(updateInput({ ...draft, budget: "" }, routine)).toEqual({ budget: { maxCostCents: null, maxMinutes: null } });
+    expect(updateInput({ ...draft, mode: "accept_edits", maxRunsPerDay: 10 }, routine)).toEqual({ mode: "accept_edits", limits: { maxRunsPerDay: 10 } });
+    // A trigger added keeps the others' ids, so the webhook keeps its URL and secret.
+    const added = updateInput({ ...draft, triggers: [...draft.triggers, newTrigger("event")] }, routine);
+    expect(added.triggers?.map((trigger) => [trigger.kind, trigger.id])).toEqual([
+      ["schedule", "s1"],
+      ["webhook", "w1"],
+      ["event", undefined],
+    ]);
+    expect(updateInput({ ...draft, description: "" }, { ...routine, description: "Old" })).toEqual({ description: null });
+    expect(updateInput({ ...draft, modelKey: "anthropic/claude-sonnet-5-5" }, routine)).toEqual({
+      agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-sonnet-5-5" } },
+    });
+  });
+
+  it("adds up the day's cost cap", () => {
+    expect(perRunCents({ budget: "2.00" }, 500)).toBe(200);
+    expect(perRunCents({ budget: "" }, 500)).toBe(500);
+    expect(perRunCents({ budget: "" }, null)).toBeNull();
+    expect(perRunCents({ budget: "20" }, 500, 1000)).toBe(1000);
+    expect(dailyCap({ budget: "2", maxRunsPerDay: 24 }, 500)).toBe(4800);
+    expect(overRoleCap({ budget: "20" }, 1000)).toBe(true);
+    expect(overRoleCap({ budget: "5" }, 1000)).toBe(false);
+  });
+
+  it("starts from templates", () => {
+    const base = filled({ name: "", instruction: "" });
+    const brief = draftFromTemplate("morning-brief", base, "Sales");
+    expect(createInput(brief)).toMatchObject({ name: "Morning brief", triggers: [{ kind: "schedule", cron: "0 8 * * 1-5", timeZone: "Europe/London" }], action: { kind: "chat" } });
+    expect(brief.instruction).toContain("Sales");
+    const watch = draftFromTemplate("watch-folder", base, "Sales");
+    expect(createInput(watch).triggers).toEqual([{ kind: "event", on: ["file.created"], path: "inbox/**", status: null }]);
+    const hook = draftFromTemplate("webhook-task", base, "Sales");
+    expect(createInput(hook)).toMatchObject({ triggers: [{ kind: "webhook" }], action: { kind: "task", status: "todo" } });
+    for (const draft of [brief, watch, hook]) expect(draftProblems(draft)).toEqual([]);
+  });
+});

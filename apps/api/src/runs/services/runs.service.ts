@@ -85,8 +85,8 @@ export interface RunView {
 export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   create_task: 'off',
   update_task: 'off',
-  create_automation: 'off',
-  update_automation: 'off',
+  create_routine: 'off',
+  update_routine: 'off',
   webfetch: 'off',
 };
 
@@ -121,15 +121,15 @@ export interface StartRunInput {
    * remote runner, `runner:<id>`, which every agent may take (contracts/remote-runners.md).
    */
   where?: RunWhere | null;
-  /** The automation and firing that start the run (contracts/automations.md), if any. */
-  automation?: { automationId: string; firingId: string } | null;
+  /** The routine and firing that start the run (contracts/routines.md), if any. */
+  routine?: { routineId: string; firingId: string } | null;
   /**
    * The one folder the run may change (onboarding's company knowledge run): its storage token
    * writes that share root only, and the MCP server keeps its writes in the folder.
    */
   writeScope?: RunWriteScope | null;
   /**
-   * The team a task run will charge before its task exists: an automation checks a run can start
+   * The team a task run will charge before its task exists: a routine checks a run can start
    * (prepare, saving nothing) before it makes the task. Ignored once `taskId` is given.
    */
   chargeTeamId?: string | null;
@@ -151,7 +151,7 @@ export type PreparedRun = Pick<
   | 'instruction'
   | 'startedBy'
   | 'status'
-  | 'automationId'
+  | 'routineId'
   | 'firingId'
   | 'posts'
   | 'runnerId'
@@ -341,8 +341,8 @@ export class RunsService {
       instruction,
       startedBy: input.startedBy.userId,
       status: 'queued',
-      automationId: input.automation?.automationId ?? null,
-      firingId: input.automation?.firingId ?? null,
+      routineId: input.routine?.routineId ?? null,
+      firingId: input.routine?.firingId ?? null,
       // Posts and the session (contracts/agent-runs.md): runs created while the workspace has it on.
       posts: settings.agentPosts,
       writeScope: input.writeScope ?? null,

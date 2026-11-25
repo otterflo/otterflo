@@ -42,6 +42,7 @@ The **storage service** (Rust) owns bytes, the file tree and its history. The **
 | Share roots (the permission unit, below) | Records which root each node is under | Owns who can access each root |
 | People, workspaces, teams, roles | No | Owns them |
 | Chats, approvals, inbox | No | Owns them |
+| Routines: runs that start on a schedule, a change or a webhook ([contracts/routines.md](../contracts/routines.md)) | Emits the changes they hear | Owns them |
 | Connections, runners, mounted tools | No | Owns them |
 | Search index, audit log | Emits events | Builds them from events |
 

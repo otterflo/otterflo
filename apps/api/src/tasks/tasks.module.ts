@@ -37,7 +37,7 @@ import { TasksService } from './services/tasks.service.js';
     TaskToolsFactory,
     TaskChangeHooks,
   ],
-  // TaskChangeHooks: the index's writes, for automations' task triggers (contracts/automations.md).
+  // TaskChangeHooks: the index's writes, for routines' task triggers (contracts/routines.md).
   exports: [TasksService, TaskToolsFactory, TaskChangeHooks],
 })
 export class TasksModule {}

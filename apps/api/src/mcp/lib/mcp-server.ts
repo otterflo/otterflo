@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { type AutomationToolset, registerAutomationTools } from '../../automations/lib/automation-tools.js';
+import { type RoutineToolset, registerRoutineTools } from '../../routines/lib/routine-tools.js';
 import { type PostToolset, registerPostTools } from '../../chats/lib/post-tools.js';
 import { AppError } from '../../common/lib/errors.js';
 import { registerSearchTools, type SearchToolset } from '../../search/lib/mcp-tools.js';
@@ -26,7 +26,7 @@ export const MCP_INSTRUCTIONS = [
   'update_task and next_task to work with them.',
   'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
   'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
-  'Automations start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_automations, create_automation, update_automation.',
+  'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
 ].join(' ');
 
 const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });
@@ -58,7 +58,7 @@ export function createMcpServer(
   gate?: ToolGate,
   search?: () => SearchToolset,
   sources?: () => SourceToolset,
-  automations?: () => AutomationToolset,
+  routines?: () => RoutineToolset,
   posts?: () => PostToolset,
 ): McpServer {
   const server = new McpServer(
@@ -161,8 +161,8 @@ export function createMcpServer(
   if (tasks) registerTaskTools(server, tasks, tools);
   // list_sources, describe_source and query_source (contracts/data-sources.md).
   if (sources) registerSourceTools(server, sources, tools);
-  // list_automations, create_automation and update_automation (contracts/automations.md).
-  if (automations) registerAutomationTools(server, automations, tools);
+  // list_routines, create_routine and update_routine (contracts/routines.md).
+  if (routines) registerRoutineTools(server, routines, tools);
   // post_message, for run tokens of runs with posts only (contracts/agent-runs.md, "Posts and the session").
   registerPostTools(server, tools, posts);
   if (gate) applyGate(tools, gate);

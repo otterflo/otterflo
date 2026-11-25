@@ -9,7 +9,7 @@ import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { markAllReviewsDone } from "./mark-done";
-import { useRegisteredInboxCount } from "./row-registry";
+import { useRegisteredRows, type RegisteredRow } from "./row-registry";
 import type { InboxFilter, InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 
@@ -22,8 +22,21 @@ export function InboxSidePanel() {
   const { workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
   const inbox = useInboxItems({ handled: "today" });
-  // Rows other features register (./row-registry.ts) count under All.
-  const registered = useRegisteredInboxCount();
+  // Rows other features register (./row-registry.ts) count under All, and under their own
+  // "From" entry when their kind has one (Routines).
+  const registeredRows = useRegisteredRows({ handled: null }).needsYou;
+  const registered = registeredRows.length;
+  const senders = useMemo(() => {
+    const byKind = new Map<string, { id: string; label: string; icon: NonNullable<RegisteredRow["kind"]["from"]>["icon"]; count: number }>();
+    for (const row of registeredRows) {
+      const from = row.kind.from;
+      if (!from) continue;
+      const entry = byKind.get(from.id) ?? { ...from, count: 0 };
+      entry.count++;
+      byKind.set(from.id, entry);
+    }
+    return [...byKind.values()];
+  }, [registeredRows]);
   const filter: InboxFilter = search.show ?? "all";
   const [marking, setMarking] = useState(false);
   const markAll = () => {
@@ -89,7 +102,7 @@ export function InboxSidePanel() {
           {inbox.reviewsAvailable ? row("review", "To review", FileValidationIcon, reviews) : null}
           {inbox.historyAvailable ? row("done", "Done", CheckmarkCircle02Icon, null) : null}
         </SidebarMenu>
-        {agents.length > 0 ? (
+        {agents.length > 0 || senders.length > 0 ? (
           <>
             <SidebarGroupLabel>From</SidebarGroupLabel>
             <SidebarMenu aria-label="From">
@@ -99,6 +112,15 @@ export function InboxSidePanel() {
                     <AgentLogo agent={agent.agent} size={16} builtInMark="wand" />
                     <span className="min-w-0 flex-1 truncate">{agent.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{agent.count}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+              {senders.map((sender) => (
+                <SidebarMenuItem key={sender.id}>
+                  <SidebarMenuButton isActive={search.from === sender.id} render={<Link {...at.inbox()} search={{ from: sender.id }} />}>
+                    <HugeiconsIcon icon={sender.icon} strokeWidth={1.5} />
+                    <span className="min-w-0 flex-1 truncate">{sender.label}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{sender.count}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}

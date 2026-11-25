@@ -1,6 +1,6 @@
 import { createRoute, type AnyRoute } from "@tanstack/react-router";
 import { SidebarHeader, SidebarTitle } from "@otterflo/ui/components/sidebar";
-import { AlarmClockIcon, ConnectIcon, HugeiconsIcon, Search01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { ConnectIcon, HugeiconsIcon, Search01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { defineActivity } from "@/shell/activity";
 
 /*
@@ -55,8 +55,6 @@ function placeholderActivity(options: {
 }
 
 export const searchActivity = placeholderActivity({ id: "search", label: "Search", icon: Search01Icon, path: "/search" });
-
-export const monitorsActivity = placeholderActivity({ id: "monitors", label: "Monitors", icon: AlarmClockIcon, path: "/monitors" });
 
 export const connectionsActivity = placeholderActivity({
   id: "connections",

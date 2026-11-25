@@ -129,7 +129,7 @@ pub const OTTERFLO_READ_ONLY: [&str; 9] = [
     "grep_files",
     "list_sources",
     "describe_source",
-    "list_automations",
+    "list_routines",
 ];
 
 /// The MCP server's name for the run's tools, in step events (`tool.server`).

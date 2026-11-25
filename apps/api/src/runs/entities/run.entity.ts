@@ -52,8 +52,8 @@ export interface RunWriteScope {
 @Index('idx_runs_queued_created_at', { synchronize: false })
 @Index('idx_runs_stopped_updated_at', { synchronize: false })
 @Index('idx_runs_ended_hook_next_at', { synchronize: false })
-// An automation's runs, for its daily limit, "still running" and the loop guard (created by a migration).
-@Index('idx_runs_automation_id_created_at', { synchronize: false })
+// A routine's runs, for its daily limit, "still running" and the loop guard (created by a migration).
+@Index('idx_runs_routine_id_created_at', { synchronize: false })
 // A remote runner's runs, for its work poll and the runners' sweeps (created by a migration).
 @Index('idx_runs_runner_id_status', { synchronize: false })
 @Check(`"kind" IN (${list(RUN_KINDS)})`)
@@ -107,7 +107,7 @@ export class Run {
   /**
    * The one folder the run may change, or null for no such limit: onboarding's company knowledge
    * run (contracts/onboarding.md). Its storage token writes `rootId` only, and the MCP server keeps
-   * its writes under `path` and its task, automation and web tools Off.
+   * its writes under `path` and its task, routine and web tools Off.
    */
   @Column({ type: 'jsonb', nullable: true })
   writeScope: RunWriteScope | null;
@@ -184,11 +184,11 @@ export class Run {
   updatedAt: Date;
 
   /**
-   * The automation that started the run, and its firing (contracts/automations.md). No foreign
-   * keys: a run keeps them after the automation is deleted, so its changes still fire nothing.
+   * The routine that started the run, and its firing (contracts/routines.md). No foreign
+   * keys: a run keeps them after the routine is deleted, so its changes still fire nothing.
    */
   @Column({ type: 'uuid', nullable: true })
-  automationId: string | null;
+  routineId: string | null;
 
   @Column({ type: 'uuid', nullable: true })
   firingId: string | null;

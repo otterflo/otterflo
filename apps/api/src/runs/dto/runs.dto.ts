@@ -136,10 +136,10 @@ export class RunDto {
   })
   contentHidden: boolean;
 
-  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'The automation that started the run (contracts/automations.md), or null.' })
-  automationId: string | null;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'The routine that started the run (contracts/routines.md), or null.' })
+  routineId: string | null;
 
-  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The automation's firing that started the run, or null." })
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The routine's firing that started the run, or null." })
   firingId: string | null;
 
   @ApiProperty({

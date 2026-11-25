@@ -252,11 +252,11 @@ The compose profile `remote-runner` runs the runner in remote mode (`contracts/r
 
 ## Webhooks
 
-Automations can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (`contracts/automations.md`, "Webhook"). It is the one public route that takes requests from outside any session, so each layer lets it through on purpose:
+Routines can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (`contracts/routines.md`, "Webhook"). It is the one public route that takes requests from outside any session, so each layer lets it through on purpose:
 
 - **The API.** The route is `@Public()`: no session or API key, only its HMAC signature (`Otterflo-Signature`). `configureApp` (`apps/api/src/app.setup.ts`) reads its body raw, whatever its content type, before any other parser, so the signature covers exactly the bytes sent; more than 256 KB answers `413`.
 - **nginx.** `.docker/nginx/default.conf` sends `location /v1/hooks/` on `api.otterflo.localhost` to the API with `client_max_body_size 256k`, so a big body is cut off before it reaches the API. A production proxy must do the same: route `/v1/hooks/` with no auth in front of it, keep the body and its `Content-Type` as they are (no rewriting, no decompressing), pass `Otterflo-Signature` on, and cap the body at 256 KB. Try it locally with `curl -X POST http://api.otterflo.localhost:4300/v1/hooks/<hookId> -H 'content-type: application/json' -H "otterflo-signature: t=$(date +%s),v1=<hex>" -d '{}'`.
-- **The scheduler.** Every API instance runs the automations' scheduler every 15 seconds and reads `otterflo:changes` with the group `api-automations`; they share the work through Postgres (`FOR UPDATE SKIP LOCKED`) and Redis, so add instances freely.
+- **The scheduler.** Every API instance runs the routines' scheduler every 15 seconds and reads `otterflo:changes` with the group `api-routines`; they share the work through Postgres (`FOR UPDATE SKIP LOCKED`) and Redis, so add instances freely.
 
 ## Database
 

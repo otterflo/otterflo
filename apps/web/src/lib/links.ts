@@ -139,7 +139,16 @@ export const at = {
   project: (project: NamedRef) => page("/projects/$project", { project: namedParam(project) }),
   search: () => page("/search"),
   inbox: () => page("/inbox"),
-  monitors: () => page("/monitors"),
+  /** Routines (W48): the person's own, across teams. */
+  routines: () => page("/routines"),
+  /** Every paused routine the person can see. */
+  pausedRoutines: () => page("/routines/paused"),
+  /** A team folder's routines, its projects' included. */
+  teamRoutines: (team: NamedRef) => page("/routines/teams/$team", { team: namedParam(team) }),
+  /** A new routine (W49); `search` says where it goes and what it starts from (features/routines/paths.ts). */
+  newRoutine: () => page("/routines/new"),
+  routine: (routine: NamedRef) => page("/routines/$routine", { routine: namedParam(routine) }),
+  editRoutine: (routine: NamedRef) => page("/routines/$routine/edit", { routine: namedParam(routine) }),
   connections: () => page("/connections"),
   connection: (source: NamedRef) => page("/connections/$source", { source: namedParam(source) }),
   settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),
@@ -181,6 +190,12 @@ export function workspaceRelativePath(pathname: string): string {
   return pathname.replace(/^\/w\/[^/?#]+/, "") || "/";
 }
 
+/** Whether a path shows a Routines page: its C key makes a routine, not a task. */
+export function onRoutinesPage(pathname: string): boolean {
+  const rest = workspaceRelativePath(pathname);
+  return pathname.startsWith("/w/") && (rest === "/routines" || rest.startsWith("/routines/"));
+}
+
 /** Whether a path shows the Files workbench: the workspace's home, a file or a table. */
 export function onFilesPage(pathname: string): boolean {
   const rest = workspaceRelativePath(pathname);
@@ -190,7 +205,7 @@ export function onFilesPage(pathname: string): boolean {
 // Old links -----------------------------------------------------------------------------------
 
 /** Where the paths of workspace pages used to start, before `/w/{slug}`. */
-const OLD_PREFIXES = ["chats", "tasks", "search", "inbox", "connections", "settings", "monitors"];
+const OLD_PREFIXES = ["chats", "tasks", "search", "inbox", "connections", "settings", "monitors", "routines"];
 
 /**
  * Where an old link without `/w/` goes, as a path inside the workspace with its query
@@ -221,6 +236,8 @@ export function legacyTarget(pathname: string, searchStr: string): string | null
   }
   const [first, second, third, fourth] = parts as [string, ...string[]];
   if (!OLD_PREFIXES.includes(first)) return null;
+  // Monitors was the placeholder Routines replaced.
+  if (first === "monitors") return withQuery("/routines");
   if (first === "chats" && second) return withQuery(`/${encode(["chats", compactId(second)])}`);
   if (first === "connections" && second) return withQuery(`/${encode(["connections", compactId(second)])}`);
   if (first === "tasks" && second === "projects" && third) return withQuery(`/${encode(["projects", compactId(third)])}`);

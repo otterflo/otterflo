@@ -26,7 +26,7 @@ A run is one agent working for one person, on a chat message or a task.
 | `conflicts` | Workspace paths someone else saved during the run, so the agent's version was not saved. Set when the run ends |
 | `contentHidden` | True for an owner or admin looking at someone else's chat run: `summary`, `error`, `changedFiles` and `conflicts` are left out (null or empty), and its events can't be read. See "Who can see runs" |
 | `posts` | True when the workspace's `agentPosts` was on as the run was created: the agent talks to people with `post_message`, and its events are its session ("Posts and the session"). It never changes after |
-| `automationId`, `firingId` | The automation and its firing that started the run (`contracts/automations.md`), or null. An automation's run is an ordinary chat or task run acting for the automation's owner |
+| `routineId`, `firingId` | The routine and its firing that started the run (`contracts/routines.md`), or null. A routine's run is an ordinary chat or task run acting for the routine's owner |
 | `createdAt`, `startedAt`, `finishedAt` | `finishedAt` is set with the run's last event |
 
 ## Endpoints (product API)
@@ -120,7 +120,7 @@ Which model a run uses, and whose key pays for it:
 - The key is read from the environment. It is never stored in the database, never returned, and never logged; it reaches only a server runner, in the run's context, as a workspace's key does. A remote runner never gets it: a run on an included model sent to a remote runner answers `400` ("…one of this deployment's included models, which run only on its own runners…").
 - Only people whose email address is verified run included models: anyone else gets `403` `email_unverified`.
 - `GET /v1/workspaces/:id/model-providers` lists them as one read-only row: `{ id: "included", provider, label: "Included", baseUrl: null, models, isDefault, hasKey: true, addedBy: null, createdAt: null, included: true }`. `isDefault` is true while the workspace has no provider of its own. It can't be deleted (`404`). The agents list's `models` and the agent settings' `defaultModel` include them the same way.
-- Their fast model is `INCLUDED_FAST_MODEL`, else the run's model. Their prices come from the runner's table, else `INCLUDED_PRICE_INPUT_USD_PER_MTOK` and `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` (`0` is a price), carried in the context's `model.prices`, which the runner's model proxy prices every call with. **Every included run is priced:** an included model with neither price doesn't start, whatever starts it (a chat message, a task run, an automation's firing, onboarding), with `400` `model_unpriced` ("…one of this deployment's included models but has no price…"); onboarding then counts the workspace as having no model.
+- Their fast model is `INCLUDED_FAST_MODEL`, else the run's model. Their prices come from the runner's table, else `INCLUDED_PRICE_INPUT_USD_PER_MTOK` and `INCLUDED_PRICE_OUTPUT_USD_PER_MTOK` (`0` is a price), carried in the context's `model.prices`, which the runner's model proxy prices every call with. **Every included run is priced:** an included model with neither price doesn't start, whatever starts it (a chat message, a task run, a routine's firing, onboarding), with `400` `model_unpriced` ("…one of this deployment's included models but has no price…"); onboarding then counts the workspace as having no model.
 - They cost the workspace its monthly included allowance and count toward the deployment's daily cap, on top of every monthly budget (`contracts/spend.md`, "Included AI").
 
 ## Fast model
@@ -197,7 +197,7 @@ A run picks a mode on top of the tool rules. The context's `rules` already have 
 - When the workspace's `*` rule is Off, a mode changes nothing: it can't open what the workspace did not allow itself.
 - The workspace's `maxRunMode` caps the mode. A start above it answers `403`, saying how far the workspace goes. A run already going when an owner or admin lowers the cap follows the lower mode from its next context and its next MCP call.
 - The runner applies the context's `rules`, which already have the mode applied, to a coding agent's own tools.
-- Chat runs use the default mode, except an automation's, which use the automation's `mode` (`contracts/automations.md`).
+- Chat runs use the default mode, except a routine's, which use the routine's `mode` (`contracts/routines.md`).
 
 ## Rule keys
 
@@ -205,10 +205,10 @@ One set of rules, in the same settings, covers every tool a run can use:
 
 | Key | Tool | Enforced by | With no rule |
 |---|---|---|---|
-| `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `list_tasks`, `get_task`, `next_task`, `list_sources`, `describe_source`, `list_automations` | Otterflo MCP tools that only read (`readOnlyHint`) | The MCP server | Allowed |
+| `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `list_tasks`, `get_task`, `next_task`, `list_sources`, `describe_source`, `list_routines` | Otterflo MCP tools that only read (`readOnlyHint`) | The MCP server | Allowed |
 | `query_source` | A read-only query on a data source (`contracts/data-sources.md`). It only reads, but its rows go to the agent's model provider | The MCP server | Ask |
 | `write_file`, `restore_version`, `create_task`, `update_task` | Otterflo MCP tools that change something | The MCP server | Ask |
-| `create_automation`, `update_automation` | Make or change an automation, which acts for the run's person (`contracts/automations.md`, "MCP tools"). A run an automation started gets a tool error instead | The MCP server | Ask |
+| `create_routine`, `update_routine` | Make or change a routine, which acts for the run's person (`contracts/routines.md`, "MCP tools"). A run a routine started gets a tool error instead | The MCP server | Ask |
 | `post_message` | Posting to people: the run's own chat, or a comment on a task run's own task ("Posts and the session"). Offered to runs with `posts` only | The MCP server | Allowed: it writes only where the run already works |
 | `shell` | A coding agent's commands in its sandbox | The runner | Ask |
 | `edit` | Writing, editing and patching files in the sandbox's copy (saved as versions when the run ends) | The runner | Ask |
@@ -230,7 +230,7 @@ One set of rules, in the same settings, covers every tool a run can use:
 | `restore` | Restore old versions | `restore_version` |
 | `tasks` | Create and update tasks | `create_task`, `update_task` |
 | `data` | Query data sources | `list_sources`, `describe_source`, `query_source` |
-| `automations` | Automations | `list_automations`, `create_automation`, `update_automation` |
+| `routines` | Routines | `list_routines`, `create_routine`, `update_routine` |
 | `shell` | Run shell commands | `shell` |
 | `code` | Edit code | `edit` |
 | `web` | Fetch web pages | `webfetch`: Allowed or Off only |
@@ -411,15 +411,15 @@ The built-in agent's run differs: nothing is copied in or saved back (it works o
 ## What changed for remote runners (2026-11-24)
 
 - Remote runners (`contracts/remote-runners.md`): runner tokens (`ofrn_`), run leases (`ofrl_`), the channel under `/v1/runner`, and a run's runner calls at `/v1/runner/runs/:runId/…`.
-- `where` takes `runner:<id>` on task runs, chat messages (`agent.where`) and automations (`agent.where`); such a run's `sandbox` is `{ kind: "runner", runnerId }`, the built-in agent's too. It never goes on `otterflo:runs`, and `GET /internal/runs/:runId/context` answers `404` for it.
+- `where` takes `runner:<id>` on task runs, chat messages (`agent.where`) and routines (`agent.where`); such a run's `sandbox` is `{ kind: "runner", runnerId }`, the built-in agent's too. It never goes on `otterflo:runs`, and `GET /internal/runs/:runId/context` answers `404` for it.
 - The MCP server also answers on `/v1/runner/mcp`, for remote runners' sandboxes: a run token there needs its own run's lease (`Otterflo-Run-Lease`).
 - Migration `1795380001400` adds `runners`, `runner_leases`, `runs.runner_id` and `sources.runner_id`, and lets `sources.connection` be null.
 
-## What changed for automations (2026-11-23)
+## What changed for routines (2026-11-23)
 
-- Runs gain `automationId` and `firingId`: the automation and firing that started a run (`contracts/automations.md`). Every rule for runs applies to them; they act for the automation's owner.
-- The MCP tools `list_automations` (read-only, Allowed), `create_automation` and `update_automation` (Ask), in the rules group `automations`. The runner counts `list_automations` among the Otterflo tools that only read. A run an automation started can't create or change automations.
-- Migration `1795380000500` adds `runs.automation_id` and `runs.firing_id`.
+- Runs gain `routineId` and `firingId`: the routine and firing that started a run (`contracts/routines.md`). Every rule for runs applies to them; they act for the routine's owner.
+- The MCP tools `list_routines` (read-only, Allowed), `create_routine` and `update_routine` (Ask), in the rules group `routines`. The runner counts `list_routines` among the Otterflo tools that only read. A run a routine started can't create or change routines.
+- Migration `1795380000500` added `runs.automation_id` and `runs.firing_id`; `1795400000100` renamed the first to `runs.routine_id` (with the tables, when automations became routines).
 
 ## What changed for posts (2026-11-23)
 

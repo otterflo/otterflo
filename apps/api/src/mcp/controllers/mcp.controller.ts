@@ -7,7 +7,7 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { mcpCredentialFromHeaders } from '../../auth/lib/api-key-header.js';
 import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
 import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js';
-import { AutomationToolsService } from '../../automations/services/automation-tools.service.js';
+import { RoutineToolsService } from '../../routines/services/routine-tools.service.js';
 import { ChatPostsService } from '../../chats/services/chat-posts.service.js';
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, unauthorized } from '../../common/lib/errors.js';
@@ -122,7 +122,7 @@ export class McpController {
     private readonly keyUsage: ApiKeyUsageService,
     private readonly searchTools: SearchToolsFactory,
     private readonly sourceTools: SourceToolsService,
-    private readonly automationTools: AutomationToolsService,
+    private readonly routineTools: RoutineToolsService,
     private readonly posts: ChatPostsService,
     private readonly runners: RunnersService,
   ) {}
@@ -178,8 +178,8 @@ export class McpController {
         const scope = await team();
         return scope ? { rootId: scope.rootId, name: scope.name } : null;
       }),
-      // A run an automation started can't create or change automations; a task run keeps to its team.
-      () => this.automationTools.for(actor, run, async () => {
+      // A run a routine started can't create or change routines; a task run keeps to its team.
+      () => this.routineTools.for(actor, run, async () => {
         const scope = await team();
         return scope ? { id: scope.id, name: scope.name } : null;
       }),

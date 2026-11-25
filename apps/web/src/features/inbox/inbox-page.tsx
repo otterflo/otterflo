@@ -62,9 +62,10 @@ export function InboxPage() {
   // Rows other features register (./row-registry.ts): they come from no agent, so they show
   // under All and Done, never under a filter of agents' items or an agent.
   const registered = useRegisteredRows({ handled: filter === "done" ? "all" : "today", live: true });
-  const registeredNeedsYou = filter === "all" && !search.from ? registered.needsYou : [];
-  const registeredHandled =
-    (filter === "all" || filter === "done") && !search.from ? registered.handled.filter((row) => filter === "done" || isToday(row.at)) : [];
+  // A kind with a "From" entry of its own (Routines) shows there too.
+  const fromKind = (row: RegisteredRow) => !search.from || row.kind.from?.id === search.from;
+  const registeredNeedsYou = filter === "all" ? registered.needsYou.filter(fromKind) : [];
+  const registeredHandled = filter === "all" || filter === "done" ? registered.handled.filter((row) => fromKind(row) && (filter === "done" || isToday(row.at))) : [];
 
   const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from));
   const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));

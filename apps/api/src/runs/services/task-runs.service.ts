@@ -69,10 +69,10 @@ export class TaskRunsService implements OnModuleInit {
     input: StartTaskRunDto,
     workspaceId?: string,
     /**
-     * For an automation's run (contracts/automations.md): the automation and firing it records,
+     * For a routine's run (contracts/routines.md): the routine and firing it records,
      * and what to tell the agent after the task's own instruction.
      */
-    options: { automation?: { automationId: string; firingId: string }; extraInstruction?: string } = {},
+    options: { routine?: { routineId: string; firingId: string }; extraInstruction?: string } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
     const { task } = target;
@@ -102,7 +102,7 @@ export class TaskRunsService implements OnModuleInit {
       mode: input.mode ?? null,
       where: input.where ?? null,
       taskId: task.id,
-      automation: options.automation ?? null,
+      routine: options.routine ?? null,
     });
 
     // Starts on one task take turns, so two at once can't both pass the check.

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect } from "react";
 import { isEditableTarget } from "@otterflo/ui/lib/shortcuts";
+import { onRoutinesPage } from "@/lib/links";
 import { taskKeys } from "./queries";
 import { parseTasksPath } from "./task-paths";
 import { tasksUi, type ComposerDefaults } from "./tasks-ui";
@@ -40,18 +41,23 @@ function somethingOpen(): boolean {
   return Boolean(document.querySelector('[data-shortcut-scope="modal"][data-open], [role="dialog"], [role="menu"], [role="listbox"]'));
 }
 
-/** C opens the composer on every screen, unless the person is typing or a dialog, menu or the palette is open. */
+/**
+ * C opens the composer on every screen, unless the person is typing or a dialog, menu or the
+ * palette is open. On Routines pages C makes a routine instead (features/routines/activity.tsx).
+ */
 export function useQuickCreateKey(workspaceId: string): void {
   const defaults = useComposerDefaults(workspaceId);
+  const router = useRouter();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
       if (event.key.toLowerCase() !== "c" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (isEditableTarget(event.target) || somethingOpen()) return;
+      if (onRoutinesPage(router.state.location.pathname)) return;
       event.preventDefault();
       tasksUi.openQuickCreate(defaults());
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [defaults]);
+  }, [defaults, router]);
 }

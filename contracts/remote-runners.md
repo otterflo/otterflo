@@ -107,7 +107,7 @@ A run names a runner with `where: "runner:<runnerId>"`. Its `sandbox` is then `{
 |---|---|
 | `POST /v1/tasks/:taskId/runs` | `where`: `docker`, `runner`, `desktop`, `hosted` as before, or `runner:<id>` |
 | `POST /v1/chats/:chatId/messages` | `agent.where`: `runner:<id>`, for that message's run. The chat keeps the agent, not where |
-| `POST` and `PATCH /v1/workspaces/:id/automations` | `agent.where`: `runner:<id>`, kept with the automation's agent and used by each firing |
+| `POST` and `PATCH /v1/workspaces/:id/routines` | `agent.where`: `runner:<id>`, kept with the routine's agent and used by each firing |
 
 The built-in agent may run on a named runner too (its image on that machine); it still takes no other `where`.
 

@@ -159,6 +159,12 @@ export interface Run {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /**
+   * The routine and its firing that started the run (contracts/routines.md), or null. A routine's
+   * run is an ordinary chat or task run acting for the routine's owner. Older servers leave them out.
+   */
+  routineId?: string | null;
+  firingId?: string | null;
 }
 
 export type ApprovalDecision = "allow_once" | "always_allow" | "deny";

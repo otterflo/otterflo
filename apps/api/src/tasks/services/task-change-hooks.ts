@@ -3,7 +3,7 @@ import type { Author } from '../../storage/lib/storage.types.js';
 
 /**
  * A task file the index stored: new to it (`created`), or a newer version of a row it had. The
- * automations' task triggers listen to these (contracts/automations.md, "Event").
+ * routines' task triggers listen to these (contracts/routines.md, "Event").
  */
 export interface TaskChange {
   workspaceId: string;

@@ -72,7 +72,7 @@ Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it re
 
 ### One workspace per request
 
-Every request that acts in a workspace names it: in its path (`/v1/workspaces/:id/…`), by the item it names (a chat, a run, an automation, a source belongs to one workspace), or with `?workspaceId=` (task routes, by readable ID). A session's active workspace never decides, so two tabs on two workspaces each act in their own. An API key and a run token act in their own workspace.
+Every request that acts in a workspace names it: in its path (`/v1/workspaces/:id/…`), by the item it names (a chat, a run, a routine, a source belongs to one workspace), or with `?workspaceId=` (task routes, by readable ID). A session's active workspace never decides, so two tabs on two workspaces each act in their own. An API key and a run token act in their own workspace.
 
 - `/v1/tasks/:taskId…` (`contracts/tasks-api.md`): a signed-in person in more than one workspace must pass `?workspaceId=` (`400` `invalid` otherwise); someone in one workspace may leave it out.
 - `lastActiveAt` counts a session request for the workspace in its path or its `?workspaceId=` ("Members").
@@ -353,7 +353,7 @@ Each kind of item comes from its own list, and the web app puts them together:
 | `budget_spent` | A monthly budget reached 100%, or refused a run or a slice. Owners and admins | Marked done | `GET /v1/workspaces/:id/inbox/budgets` |
 | `spend_request` | Someone asks to go over a monthly budget that refused their run. Owners and admins, never the asker (`contracts/spend.md`, "Asking to go over") | It is allowed, raised, denied or expires | `GET /v1/workspaces/:id/inbox/spend-requests` |
 | `spend_outcome` | A request of the caller's to go over a budget was allowed, raised, denied or expired | Marked done | `GET /v1/workspaces/:id/inbox/spend-requests` |
-| `automation_paused` | Otterflo paused an automation (`failures`, `lost_access`, `taken_over`): for its owner. One whose owner left (`owner_left`): for the owners and admins (`contracts/automations.md`, "Pausing") | Marked done | `GET /v1/workspaces/:id/inbox/automations` |
+| `routine_paused` | Otterflo paused a routine (`failures`, `lost_access`, `taken_over`): for its owner. One whose owner left (`owner_left`): for the owners and admins (`contracts/routines.md`, "Pausing") | Marked done | `GET /v1/workspaces/:id/inbox/routines` |
 | `join_request` | Someone who isn't in the workspace asks to join (W89). Owners and admins ("Asking to join") | It is approved, denied or expires | `GET /v1/workspaces/:id/inbox/join-requests` |
 
 | Method and path | Body | Returns |
@@ -367,8 +367,8 @@ Each kind of item comes from its own list, and the web app puts them together:
 | `POST /v1/workspaces/:id/inbox/access-requests/done` | `{ "requestIds"?: string[] }` or `{ "all": true }` | `200` `{ requestIds }`: the `access_denied` items this marked done. Requests that aren't the caller's, weren't denied, or are done already are left out. `400` with neither |
 | `GET /v1/workspaces/:id/inbox/spend-requests?status=&since=&limit=` | | `200` SpendRequest[] (`contracts/spend.md`, "Asking to go over"), newest first: with `role: "approver"`, others' requests the caller can answer (open) or answered (handled); with `role: "asker"`, the caller's own, open until marked done (pending ones included, which wait on others). `status`: `open`, `handled`, or `all` (the default). `limit` 1–200, default 100 |
 | `POST /v1/workspaces/:id/inbox/spend-requests/done` | `{ "requestIds"?: string[] }` or `{ "all": true }` | `200` `{ requestIds }`: the caller's answered or expired requests this marked done. `400` with neither |
-| `GET /v1/workspaces/:id/inbox/automations?status=&since=&limit=` | | `200` InboxAutomationNotice[], the caller's `automation_paused` items, newest first. `status`: `open`, `handled`, or `all` (the default). `since`: only items created (handled ones: marked done) at or after it. `limit` 1–200, default 100. The shape is in `contracts/automations.md`, "Endpoints" |
-| `POST /v1/workspaces/:id/inbox/automations/done` | `{ "noticeIds"?: string[] }` or `{ "all": true }` | `200` `{ noticeIds }`: the items this marked done, for the caller. `400` with neither |
+| `GET /v1/workspaces/:id/inbox/routines?status=&since=&limit=` | | `200` InboxRoutineNotice[], the caller's `routine_paused` items, newest first. `status`: `open`, `handled`, or `all` (the default). `since`: only items created (handled ones: marked done) at or after it. `limit` 1–200, default 100. The shape is in `contracts/routines.md`, "Endpoints" |
+| `POST /v1/workspaces/:id/inbox/routines/done` | `{ "noticeIds"?: string[] }` or `{ "all": true }` | `200` `{ noticeIds }`: the items this marked done, for the caller. `400` with neither |
 | `GET /v1/workspaces/:id/inbox/join-requests?status=&since=&limit=` | | `200` InboxJoinRequest[] ("Asking to join"), for owners and admins (members get `[]`), newest first. Answered with `POST /v1/workspaces/:id/join-requests/:requestId/approve` or `/deny` |
 
 - A review is one of the caller's runs that ended having changed files, or a task run that finished (it put its task in review). They come from the caller's newest 500 such runs.
@@ -386,9 +386,9 @@ Each kind of item comes from its own list, and the web app puts them together:
   - `chat.title` is shown to the chat's creator only. Owners and admins answering for a creator who left, and requesters, get null: they can't read the chat.
   - Who answers is worked out each time the list is read, so a request waiting on a creator who leaves the workspace moves to the owners and admins at once.
 
-## Automations
+## Routines
 
-Runs that start by themselves, on a schedule, a change in a folder or a task, or a webhook, acting for their owner: `GET`, `POST /v1/workspaces/:id/automations`; `GET`, `PATCH`, `DELETE /v1/automations/:automationId` and its `pause`, `resume`, `run`, `take-over`, `webhook-secret` and `firings`; and the public `POST /v1/hooks/:hookId`, signed with the automation's secret. All in `contracts/automations.md`.
+Runs that start by themselves, on a schedule, a change in a folder or a task, or a webhook, acting for their owner: `GET`, `POST /v1/workspaces/:id/routines`; `GET`, `PATCH`, `DELETE /v1/routines/:routineId` and its `pause`, `resume`, `run`, `take-over`, `webhook-secret` and `firings`; and the public `POST /v1/hooks/:hookId`, signed with the routine's secret. All in `contracts/routines.md`.
 
 ## Spend
 
@@ -453,7 +453,7 @@ Tools. Paths are workspace paths; the first segment is the team folder, as in `/
 | `grep_files` | `{ pattern, path?, ignoreCase?, maxMatches? }` | Lines matching a regular expression in the text files under a folder, from the storage service (`contracts/search.md`) |
 | `post_message` | `{ text, attachments?: [path] }` | Only for a run token whose run has `posts`. Posts to the people in the run's own chat (a task run: a comment on its own task). At most 20 a run. `contracts/agent-runs.md`, "Posts and the session" |
 | `list_sources`, `describe_source`, `query_source` | See `contracts/data-sources.md` | The data sources the run's person can query, their tables and columns as that person's audience sees them, and read-only query results with masking applied. `query_source` asks by default |
-| `list_automations`, `create_automation`, `update_automation` | See `contracts/automations.md`, "MCP tools" | The automations the person can see; a new one that acts for the run's person (or the key's owner); changes, pause and resume. Making and changing ask by default, and a run an automation started can't do either. No webhook secret is ever returned |
+| `list_routines`, `create_routine`, `update_routine` | See `contracts/routines.md`, "MCP tools" | The routines the person can see; a new one that acts for the run's person (or the key's owner); changes, pause and resume. Making and changing ask by default, and a run a routine started can't do either. No webhook secret is ever returned |
 
 To connect Claude Code:
 

@@ -62,7 +62,7 @@ Every storage token the API mints for an agent run carries the run's id in `run`
 - **The storage service takes a change's run from the token alone.** A run id in a request body, header or query string is ignored: `POST /v1/nodes` with `{ "runId": … }`, `?runId=`, or a `by.runId` sent to the internal routes all record no run (or the token's run).
 - **`run` needs `act`.** On a token without an agent in `act`, the storage service ignores `run`: a run's changes are its agent's.
 - **A `run` that isn't a UUID makes the token invalid** (`401`), never a change recorded under some other run.
-- **Tokens without `run` stay valid.** A token minted before the claim existed (they live 10 minutes) works as before, and its changes have `runId: null`. Consumers that need a change's run fall back to their old rule for those (`contracts/automations.md`, "Loop guard"; `contracts/product-api.md`, "Inbox").
+- **Tokens without `run` stay valid.** A token minted before the claim existed (they live 10 minutes) works as before, and its changes have `runId: null`. Consumers that need a change's run fall back to their old rule for those (`contracts/routines.md`, "Loop guard"; `contracts/product-api.md`, "Inbox").
 - The claim grants nothing: what a token may do is still `roots`.
 
 ## Move tickets

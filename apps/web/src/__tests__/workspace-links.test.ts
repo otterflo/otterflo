@@ -19,7 +19,7 @@ function sources(dir: URL, prefix = ""): Array<{ name: string; text: string }> {
 
 // Workspace pages live under /w/{slug} (contracts/web-addresses.md); their links come from lib/links.ts.
 const OLD = [
-  /\bto(?:=|: )"\/(?:chats|tasks|search|inbox|connections|settings|monitors|files)\b/,
+  /\bto(?:=|: )"\/(?:chats|tasks|search|inbox|connections|settings|routines|files)\b/,
   /\bto(?:=|: )"\/"(?![^\n]*search=\{\{\}\})/,
   /search: \{ file:/,
   /\/\?file=/,

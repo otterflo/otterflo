@@ -1,5 +1,6 @@
 import type { useNavigate } from "@tanstack/react-router";
 import type { ComponentType } from "react";
+import type { IconSvgElement } from "@otterflo/ui/lib/icons";
 
 /*
  * Rows other features put in the Inbox (W24): budgets, requests to go over them, and whatever
@@ -48,11 +49,17 @@ export interface InboxRowProps<T extends InboxRow> {
 
 /**
  * A kind of row another feature adds to the Inbox. Its rows come from no agent, so they show
- * under All and Done, never under Approvals, To review or an agent.
+ * under All and Done (and its own "From" entry, if it has one), never under Approvals, To review
+ * or an agent.
  */
 export interface InboxRowKind<T extends InboxRow = InboxRow> {
   /** Stable id, such as `spend`. */
   id: string;
+  /**
+   * Where the side panel lists the kind under "From", beside the agents (`?from=<id>`), for
+   * kinds that come from something people think of as a sender, such as Routines (W51).
+   */
+  from?: { id: string; label: string; icon: IconSvgElement };
   /** The kind's rows, as a hook. The registry calls every kind's hook on every render, in order. */
   useRows: (options: InboxRowsOptions) => InboxRows<T>;
   /** One row. It renders `role="listitem"` with `data-inbox-key` set to the row's key. */
