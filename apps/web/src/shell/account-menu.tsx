@@ -95,17 +95,12 @@ export function AccountMenu() {
           render={
             <DropdownMenuTrigger
               aria-label={`${workspace.name}: workspaces and account`}
-              className="group/account flex size-8 items-center justify-center rounded-md outline-none"
+              className="flex size-8 items-center justify-center rounded-md transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
             />
           }
         >
-          <WorkspaceAvatar
-            name={workspace.name}
-            logo={workspace.logo}
-            color={workspace.color}
-            size={32}
-            className="transition-[filter] group-hover/account:brightness-90 group-focus-visible/account:brightness-90 group-aria-expanded/account:brightness-90"
-          />
+          {/* 24px in the bar's 32px slot, like its 18px icons, with the same grey on hover. */}
+          <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
         </TooltipTrigger>
         <TooltipContent side="right">{workspace.name}</TooltipContent>
       </Tooltip>
