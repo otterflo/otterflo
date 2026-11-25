@@ -6,7 +6,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
- * The activity bar (W04): 44 wide on the sidebar grey, 32px items with 22px muted icons, 4px
+ * The activity bar (W04): 44 wide on the sidebar grey, 32px items with 22px muted icons, 8px
  * apart. The open activity is tinted with an indigo icon. Clicking the open activity again hides
  * or shows its side panel. At the bottom, `footer`: help and the workspace square (W75), whose
  * menu holds Settings, so bottom activities don't get a button of their own.
@@ -36,8 +36,8 @@ export function ActivityBar({
       aria-label="Activities"
       className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
     >
-      <div className="flex flex-col items-center gap-1">{top.map(item)}</div>
-      <div className="flex flex-col items-center gap-1.5">{footer}</div>
+      <div className="flex flex-col items-center gap-2">{top.map(item)}</div>
+      <div className="flex flex-col items-center gap-2">{footer}</div>
     </nav>
   );
 }
