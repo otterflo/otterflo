@@ -1,0 +1,460 @@
+@import "tailwindcss";
+
+/* Tokens from the Paper file "Otterflo — Design" (docs/design.md). */
+@theme {
+  --breakpoint-*: initial;
+  --breakpoint-sm: 32.5rem; /* 520px: the 1440 board's pictures fit from here */
+  --breakpoint-md: 48rem; /* 768px: the desktop header */
+  --breakpoint-lg: 75rem; /* 1200px: the 1440 board's layout */
+  --breakpoint-xl: 90rem; /* 1440px: the 1440 board's 80px margins */
+
+  --color-background: #ffffff;
+  --color-foreground: #0e0f12;
+  --color-muted: #f5f5f7;
+  --color-muted-foreground: #6b6b74;
+  --color-border: #e8e8ec;
+  --color-border-focus: #8e8e96;
+  --color-sidebar: #fafafa;
+  --color-accent: #f0f0f3;
+  --color-primary: #4a12e0;
+  --color-primary-hover: #3f00cb;
+  --color-primary-foreground: #ffffff;
+  --color-tint: #f0ecfe;
+  --color-agent: #ea580c;
+  --color-agent-tint: #fff3ea;
+  --color-agent-text: #c2410c;
+  --color-lavender: #f4f1ff;
+  --color-lavender-line: #e6e0fb;
+  --color-peach: #fff5ec;
+  --color-cream: #fffaeb;
+
+  --color-dark-background: #191a1b;
+  --color-dark-sidebar: #121314;
+  --color-dark-card: #202123;
+  --color-dark-muted: #2b2c2e;
+  --color-dark-accent: #2e2f32;
+  --color-dark-foreground: #f5f5f6;
+  --color-dark-muted-foreground: #a3a3a8;
+  --color-dark-border: rgb(255 255 255 / 10%);
+  --color-dark-input: rgb(255 255 255 / 15%);
+  --color-dark-border-focus: rgb(255 255 255 / 40%);
+  --color-dark-primary: #5437eb;
+  --color-dark-primary-hover: #685ef7;
+  --color-dark-success: #4ade80;
+
+  --font-sans: var(--font-inter), "Inter", system-ui, sans-serif;
+  --font-display: var(--font-bricolage), "Bricolage Grotesque", system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-wrap: anywhere;
+    overflow-x: clip;
+  }
+
+  /* Sections that a header link points at clear the top of the window. */
+  [id] {
+    scroll-margin-top: 24px;
+  }
+
+  /* No focus rings: what has focus turns one shade darker instead (docs/design.md). */
+  :focus-visible {
+    outline: none;
+  }
+
+  summary {
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@layer components {
+  /* The brand blend (docs/design.md, "The brand blend"). */
+  .blend {
+    background-image: linear-gradient(in oklab 135deg, #4a12e0 4%, #ff2e8a 43%, #ff4a2a 56%, #ffd24d 85%);
+  }
+
+  /* The fine grain laid over the blend and the top wash. */
+  .grain {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background-image: url("/grain.webp");
+    background-position: 50%;
+    background-repeat: repeat;
+    background-size: 330px 330px;
+    mix-blend-mode: overlay;
+  }
+
+  /* The soft wash of the four colors at the top of every page (1440 board). */
+  .wash {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(in oklab 180deg, #ffffff00 0%, #ffffff00 46%, #ffffff 94%),
+      radial-gradient(ellipse 48% 74% at 6% 10% in oklab, #4a12e02e 0%, #4a12e000 100%),
+      radial-gradient(ellipse 40% 64% at 38% 0% in oklab, #ff2e8a24 0%, #ff2e8a00 100%),
+      radial-gradient(ellipse 42% 66% at 72% 2% in oklab, #ff4a2a21 0%, #ff4a2a00 100%),
+      radial-gradient(ellipse 44% 64% at 100% 12% in oklab, #ffd24d4d 0%, #ffd24d00 100%);
+  }
+
+  /* The same wash, drawn for the phone board. */
+  @media (width < 48rem) {
+    .wash {
+      background-image:
+        linear-gradient(in oklab 180deg, #ffffff00 0%, #ffffff00 44%, #ffffff 90%),
+        radial-gradient(ellipse 90% 46% at 0% 6% in oklab, #4a12e02e 0%, #4a12e000 100%),
+        radial-gradient(ellipse 70% 40% at 52% 0% in oklab, #ff2e8a24 0%, #ff2e8a00 100%),
+        radial-gradient(ellipse 70% 40% at 100% 4% in oklab, #ff4a2a21 0%, #ff4a2a00 100%),
+        radial-gradient(ellipse 80% 40% at 100% 26% in oklab, #ffd24d4d 0%, #ffd24d00 100%);
+    }
+  }
+
+  /* Buttons. Hover and focus both go one shade darker. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-radius: var(--radius-lg);
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .btn-primary {
+    background-color: var(--color-primary);
+    color: var(--color-primary-foreground);
+  }
+
+  .btn-primary:hover,
+  .btn-primary:focus-visible {
+    background-color: var(--color-primary-hover);
+  }
+
+  .btn-outline {
+    background-color: var(--color-background);
+    border: 1px solid var(--color-border);
+    color: var(--color-foreground);
+  }
+
+  .btn-outline:hover,
+  .btn-outline:focus-visible {
+    background-color: var(--color-accent);
+    border-color: var(--color-border-focus);
+  }
+
+  .btn-ghost {
+    color: var(--color-foreground);
+  }
+
+  .btn-ghost:hover,
+  .btn-ghost:focus-visible {
+    background-color: var(--color-accent);
+  }
+
+  .btn-dark-primary {
+    background-color: var(--color-dark-primary);
+    color: #ffffff;
+  }
+
+  .btn-dark-primary:hover,
+  .btn-dark-primary:focus-visible {
+    background-color: var(--color-dark-primary-hover);
+  }
+
+  .btn-dark-outline {
+    border: 1px solid var(--color-dark-input);
+    color: var(--color-dark-foreground);
+  }
+
+  .btn-dark-outline:hover,
+  .btn-dark-outline:focus-visible {
+    border-color: var(--color-dark-border-focus);
+    background-color: var(--color-dark-muted);
+  }
+
+  /* Plain text links in the header and footer. */
+  .nav-link {
+    border-radius: var(--radius-sm);
+    transition: color 120ms ease;
+  }
+
+  .nav-link:hover,
+  .nav-link:focus-visible {
+    color: var(--color-primary-hover);
+  }
+
+  .nav-link-dark:hover,
+  .nav-link-dark:focus-visible {
+    color: var(--color-dark-muted-foreground);
+  }
+
+  /* FAQ: the icon shows plus when closed and minus when open. */
+  .faq-item[open] .faq-plus {
+    display: none;
+  }
+
+  .faq-item:not([open]) .faq-minus {
+    display: none;
+  }
+
+  .faq-item summary:hover .faq-question,
+  .faq-item summary:focus-visible .faq-question {
+    color: var(--color-primary-hover);
+  }
+}
+
+/* The legal pages' Markdown (board L03). */
+@layer components {
+  .legal-prose {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    font-size: 16px;
+    line-height: 26px;
+    color: var(--color-foreground);
+  }
+
+  .legal-prose > h2 {
+    margin-top: 24px;
+    font-size: 22px;
+    line-height: 28px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .legal-prose > h2:first-child {
+    margin-top: 0;
+  }
+
+  @media (width >= 48rem) {
+    .legal-prose > h2 {
+      margin-top: 32px;
+      font-size: 24px;
+      line-height: 32px;
+    }
+  }
+
+  .legal-prose > h3 {
+    margin-top: 8px;
+    font-size: 18px;
+    line-height: 28px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .legal-prose strong {
+    font-weight: 600;
+  }
+
+  .legal-prose a {
+    color: var(--color-primary);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-position: from-font;
+    border-radius: 2px;
+  }
+
+  .legal-prose a:hover,
+  .legal-prose a:focus-visible {
+    color: var(--color-primary-hover);
+  }
+
+  .legal-prose code {
+    font-family: var(--font-mono);
+    font-size: 0.875em;
+    background-color: var(--color-muted);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+
+  .legal-prose pre {
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xl);
+    background-color: var(--color-sidebar);
+    padding: 14px 18px;
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .legal-prose pre code {
+    background: none;
+    padding: 0;
+    font-size: inherit;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .legal-prose ul,
+  .legal-prose ol {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .legal-prose ul > li {
+    position: relative;
+    padding-left: 18px;
+  }
+
+  .legal-prose ul > li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 10px;
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background-color: var(--color-border-focus);
+  }
+
+  .legal-prose ol {
+    list-style: decimal;
+    padding-left: 22px;
+  }
+
+  .legal-prose ol > li::marker {
+    color: var(--color-muted-foreground);
+  }
+
+  .legal-prose li > ul,
+  .legal-prose li > ol {
+    margin-top: 10px;
+  }
+
+  /* A quoted paragraph is drawn as the board's callout card, with a shield icon. */
+  .legal-prose blockquote {
+    position: relative;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xl);
+    background-color: #ffffff;
+    padding: 18px 20px 18px 66px;
+  }
+
+  .legal-prose blockquote::before {
+    content: "";
+    position: absolute;
+    left: 20px;
+    top: 18px;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-md);
+    background-color: var(--color-tint);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.75L19.5 5.75V11.5C19.5 16.1 16.3 19.9 12 21.25C7.7 19.9 4.5 16.1 4.5 11.5V5.75L12 2.75Z' fill='none' stroke='%234A12E0' stroke-width='1.75' stroke-linejoin='round'/%3E%3Cpath d='M8.75 12L11 14.25L15.5 9.75' fill='none' stroke='%234A12E0' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+
+  .legal-prose blockquote > * + * {
+    margin-top: 12px;
+  }
+
+  @media (width < 48rem) {
+    .legal-prose blockquote {
+      padding: 16px 16px 16px 60px;
+    }
+
+    .legal-prose blockquote::before {
+      left: 16px;
+      top: 16px;
+    }
+  }
+
+  /* Tables are drawn as the board's rows: a label, then its value, with a line under each. */
+  .legal-prose .table-wrap {
+    overflow-x: auto;
+  }
+
+  .legal-prose table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .legal-prose th {
+    padding: 0 24px 8px 0;
+    text-align: left;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--color-muted-foreground);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .legal-prose td {
+    padding: 12px 24px 12px 0;
+    vertical-align: top;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .legal-prose th:last-child,
+  .legal-prose td:last-child {
+    padding-right: 0;
+  }
+
+  .legal-prose td:last-child {
+    font-weight: 500;
+  }
+
+  .legal-prose table.cols-2 th:last-child,
+  .legal-prose table.cols-2 td:last-child {
+    text-align: right;
+  }
+
+  @media (width < 48rem) {
+    .legal-prose table.cols-2 thead {
+      display: none;
+    }
+
+    .legal-prose table.cols-2 tr {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--color-border);
+    }
+
+    .legal-prose table.cols-2 td {
+      padding: 0;
+      border: 0;
+      text-align: left !important;
+    }
+
+    .legal-prose table.cols-2 td:first-child {
+      font-size: 14px;
+      line-height: 20px;
+      color: var(--color-muted-foreground);
+    }
+  }
+}

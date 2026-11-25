@@ -13,7 +13,7 @@ CLAUDE_CODE_VERSION ?= $(call sandbox_version,CLAUDE_CODE_VERSION)
 CODEX_VERSION ?= $(call sandbox_version,CODEX_VERSION)
 OTTERFLO_AGENT_VERSION ?= $(call sandbox_version,OTTERFLO_AGENT_VERSION)
 
-.PHONY: up infra down logs ps restart sh deps migrate test smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-otterflo-agent
+.PHONY: up infra website down logs ps restart sh deps migrate test smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-otterflo-agent
 
 ## Build and start the whole stack, the runner (apps/runner) included.
 up:
@@ -22,6 +22,10 @@ up:
 ## Start only Postgres, Redis, object storage and Mailpit (for running apps on the host).
 infra:
 	$(COMPOSE) up -d --wait postgres redis objects mailpit
+
+## Start only the public website (apps/website) and what it needs: http://otterflo.localhost:4300.
+website:
+	$(COMPOSE) up -d --wait website nginx
 
 down:
 	$(COMPOSE) down --remove-orphans
