@@ -155,7 +155,7 @@ describe('task files that do not read cleanly (e2e)', () => {
     expect(textAt(PATH)).toBe(
       '---\nid: MKT-1\ntitle: Draft launch emails\nstatus: in_progress\npriority: high\nrank: a0\n# title Draft launch emails, second pass\n---\n\nThree emails.\n',
     );
-    expect(nodeAt(PATH)!.versions.at(-1)!.createdBy).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: null, runId: null });
+    expect(nodeAt(PATH)!.versions.at(-1)!.createdBy).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: null, runId: null, device: null });
     expect(await listed((task) => task.id === 'MKT-1')).toMatchObject({ error: null, unreadFields: [], lastGoodVersion: 3, recovered: false });
     // Back as they were in the last good read: nothing changed.
     const activity = (await priya.agent.get('/v1/tasks/MKT-1/activity').expect(200)).body as Json[];

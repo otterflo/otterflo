@@ -154,7 +154,7 @@ describe('agents working on tasks (e2e)', () => {
     });
     // The storage service recorded the change as the agent for the person.
     // Written by the API as the run starts, not with the run's token: no run id.
-    expect(nodeAt(started.path)!.versions.at(-1)!.createdBy).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: OTTERFLO, runId: null });
+    expect(nodeAt(started.path)!.versions.at(-1)!.createdBy).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: OTTERFLO, runId: null, device: null });
     expect(nodeAt(started.path)!.versions.at(-1)!.content.toString('utf8')).toContain(`started_by: user:${priya.userId}\n`);
 
     // The board shows the run on its task only, and so does a teammate's.

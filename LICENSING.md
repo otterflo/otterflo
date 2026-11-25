@@ -6,6 +6,7 @@ Copyright © 2026 The Otterflo Authors.
 |---|---|---|
 | Everything in this repository, unless a folder has its own licence | GNU Affero General Public License v3.0 only (`AGPL-3.0-only`) | [LICENSE](LICENSE) |
 | `crates/otterflo-chunk`: chunking and hashing, shared by every client | MIT | [crates/otterflo-chunk/LICENSE](crates/otterflo-chunk/LICENSE) |
+| `crates/otterflo-sync`: the sync engine, used by the desktop app and the CLI | MIT | [crates/otterflo-sync/LICENSE](crates/otterflo-sync/LICENSE) |
 | `ee/`: enterprise features, once there are any | Source-available under a commercial licence; production use needs a subscription | `ee/LICENSE`, added with the first feature |
 
 Code that runs on people's machines and is meant to be embedded in other software will be MIT-licensed: the sync engine, the client core, the CLI and the SDKs. Each of those folders gets its own LICENSE file when its code is added.

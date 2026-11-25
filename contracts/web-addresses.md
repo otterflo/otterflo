@@ -25,7 +25,8 @@ Where each page of the web app lives, so links built by the web app, the API (em
 | Routines: the person's own, the paused ones, a team folder's | `/w/{ws}/routines`, `/w/{ws}/routines/paused`, `/w/{ws}/routines/teams/{name}-{id}` |
 | A routine, its editor, a new one | `/w/{ws}/routines/{name}-{id}`, `/w/{ws}/routines/{name}-{id}/edit`, `/w/{ws}/routines/new?team={id}` |
 | Connections, one data source | `/w/{ws}/connections`, `/w/{ws}/connections/{name}-{id}` |
-| Settings | `/w/{ws}/settings/{page}`: `account`, `workspace`, `members`, `teams`, `api-keys`, `connections`, `models`, `agent-rules`, `usage`, `budgets` |
+| Settings | `/w/{ws}/settings/{page}`: `account`, `workspace`, `members`, `teams`, `api-keys`, `connections`, `models`, `agent-rules`, `usage`, `budgets`; in the Otterflo app only, `this-mac`, `this-mac/drives`, `this-mac/claude-code` (`contracts/desktop.md`) |
+| The Otterflo app's own pages | `/desktop/setup` (first run, D10), `/desktop/menu-bar` (the menu bar extra's panel, D12): in the app only; a browser goes to `/`. `/desktop/sign-in` is the browser's side of signing in (`contracts/desktop.md`, "Signing in") |
 
 - `{id}` is the item's UUID without its dashes: 32 lowercase hex digits. `{taskId}` is the task's readable ID (`MKT-12`).
 - `{name}` and `{title}` are the item's readable slug (below). They are only for people: **lookup is always by the id**, and the readable part is ignored. When it is out of date (the item was renamed or moved) or missing, the web app corrects the address in place, replacing the history entry rather than adding one.

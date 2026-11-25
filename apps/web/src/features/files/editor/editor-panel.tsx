@@ -590,7 +590,7 @@ function FileEditor({
           <AlertDialogHeader>
             <AlertDialogTitle>Rewind “{displayName(node, tree)}”?</AlertDialogTitle>
             <AlertDialogDescription>
-              {review ? authorLabel({ name: review.changes.userName, agent: review.changes.agent }) : "The agent"} made this
+              {review ? authorLabel({ name: review.changes.userName, agent: review.changes.agent, device: review.changes.device }) : "The agent"} made this
               file, so rewinding deletes it.
             </AlertDialogDescription>
           </AlertDialogHeader>

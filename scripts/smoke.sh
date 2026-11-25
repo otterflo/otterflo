@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end smoke test against the running dev stack (`make up`), through nginx.
 # Signs up a new person, creates a workspace and a team folder, uploads and edits
-# files, hits a save conflict, rewinds, drives the MCP server like Claude Code, and
-# hands chat messages and a task to the runner.
+# files, hits a save conflict, rewinds, drives the MCP server like Claude Code, signs the
+# desktop app in and commits with its labeled token, and hands chat messages and a task to the
+# runner.
 set -euo pipefail
 
 PORT="${NGINX_PORT:-4300}"
@@ -145,6 +146,58 @@ setTimeout(() => { console.log(kinds.join(",")); process.exit(0); }, 2000);
 count=$(printf '%s' "$feed" | tr ',' '\n' | grep -c . || true)
 [ "$count" -ge 7 ] || { STATUS="feed"; echo "$feed" > "$work/body"; fail "live feed replays every change"; }
 ok "live feed replays $count changes in order ($feed)"
+
+# --- The desktop app: sign-in through the browser, bearer sessions, agent and device labels ------
+# contracts/desktop.md, "Signing in" and "Agent and device labels". The app's side is played here
+# with curl: the page's Continue is the grant, otterflo://signed-in is where the code goes.
+DEVICE="Priya's Mac"
+VERIFIER=$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(48))')
+CHALLENGE=$(python3 -I -c 'import base64, hashlib, sys; print(base64.urlsafe_b64encode(hashlib.sha256(sys.argv[1].encode()).digest()).decode().rstrip("="))' "$VERIFIER")
+api POST /v1/desktop/grants "{\"challenge\":\"$CHALLENGE\",\"device\":\"$DEVICE\"}"
+[ "$STATUS" = 201 ] || fail "desktop grant"; CODE=$(get 'd["code"]'); ok "the browser says yes to $DEVICE: a single-use code"
+desktop_app() { STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'User-Agent: Otterflo/0.0.0-smoke (macOS)' --data "$2" "$API$1"); }
+desktop_app /v1/desktop/token "{\"code\":\"$CODE\",\"verifier\":\"$VERIFIER\"}"
+[ "$STATUS" = 200 ] && [ "$(get 'd["token"][:4]')" = ofd_ ] || fail "desktop token"; DESKTOP=$(get 'd["token"]'); ok "the app trades the code and its verifier for a session of its own"
+desktop_app /v1/desktop/token "{\"code\":\"$CODE\",\"verifier\":\"$VERIFIER\"}"
+[ "$STATUS" = 400 ] && [ "$(get 'd["error"]["code"]')" = invalid_grant ] || fail "a used code"; ok "a used code answers 400 invalid_grant"
+# The app's calls carry its bearer token and no cookies.
+desk() {
+  local args=(-sS -o "$work/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $DESKTOP")
+  if [ "$#" -ge 3 ]; then args+=(-H 'Content-Type: application/json' --data "$3"); fi
+  STATUS=$(curl "${args[@]}" "$API$2")
+}
+desk GET /v1/me
+[ "$STATUS" = 200 ] && [ "$(get 'd["user"]["email"]')" = "$email" ] || fail "the desktop session as a bearer token"; ok "the desktop session works as a bearer token"
+api GET /v1/me/devices
+[ "$(get "\"the Otterflo app on $DEVICE\" in [x[\"name\"] for x in d[\"devices\"]]")" = True ] || fail "devices list the app"; ok "Devices lists \"the Otterflo app on $DEVICE\""
+api POST "/v1/workspaces/$WS/storage-token" '{"agent":"claude-code"}'
+[ "$STATUS" = 400 ] || fail "labels from a browser session should be refused"; ok "a browser session can't label a storage token (400)"
+desk POST "/v1/workspaces/$WS/storage-token" "{\"agent\":\"claude-code\",\"device\":\"$DEVICE\"}"
+[ "$STATUS" = 200 ] || fail "labeled storage token"; LABELED=$(get 'd["token"]'); ok "the app gets a storage token labeled Claude Code on $DEVICE"
+SAVED_TOKEN=$TOKEN; TOKEN=$LABELED
+st GET /v1/tree; DESK_CURSOR=$(get 'd["cursor"]')
+printf '# Notes from Claude Code\n' > "$work/claude.md"
+CT=text/markdown st POST "/v1/files?parentId=$ROOT&name=claude.md" "$work/claude.md"
+[ "$STATUS" = 201 ] || fail "commit with the labeled token"; CLAUDE_FILE=$(get 'd["node"]["id"]')
+st GET "/v1/nodes/$CLAUDE_FILE/versions"
+by=$(get '(d["versions"][0]["createdBy"]["agent"] or {}).get("name", "") + " on " + str(d["versions"][0]["createdBy"]["device"])')
+[ "$by" = "Claude Code on $DEVICE" ] || fail "the version says $by"; ok "the version says: $by"
+st GET "/v1/tree?since=$DESK_CURSOR"
+[ "$(get '[n["updatedBy"]["device"] for n in d["nodes"] if n["name"] == "claude.md"][0]')" = "$DEVICE" ] || fail "tree since cursor carries the device"
+TOKEN=$SAVED_TOKEN
+feed=$($compose exec -T app node -e '
+const ws = new WebSocket(`ws://storage:4303/v1/feed?since=${process.argv[2]}`, ["otterflo.feed", `bearer.${process.argv[1]}`]);
+const by = [];
+ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.type === "event") by.push(`${d.event.by.agent ? d.event.by.agent.name : d.event.by.name} on ${d.event.by.device}`); };
+setTimeout(() => { console.log(by.join(",")); process.exit(0); }, 2000);
+' "$LABELED" "$DESK_CURSOR")
+[ "$feed" = "Claude Code on $DEVICE" ] || { STATUS="feed"; echo "$feed" > "$work/body"; fail "the change feed carries the device"; }
+ok "the change feed says it too: $feed"
+STATUS=$(curl -sS -o "$work/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $DESKTOP" -H 'Content-Type: application/json' --data '{}' "$API/api/auth/sign-out")
+[ "$STATUS" = 200 ] || fail "desktop sign-out"
+desk GET /v1/me
+[ "$STATUS" = 401 ] || fail "a signed-out desktop token"; api GET /v1/me
+[ "$STATUS" = 200 ] || fail "the browser stays signed in"; ok "signing the app out ends its session only"
 
 # --- Tasks: projects and tasks are Markdown files; the board is an index of them ---------------
 urlpath() { python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$1"; }

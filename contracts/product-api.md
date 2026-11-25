@@ -4,8 +4,8 @@ What `apps/api` serves to the web app, the desktop app and MCP clients.
 
 - **Base URL:** `API_PUBLIC_URL` (development: http://api.otterflo.localhost:4300).
 - **Format:** JSON. The OpenAPI document is served at `/docs/openapi.json` and browsable at `/docs`.
-- **Auth:** Better Auth cookie sessions for the web app (cookie prefix `otterflo`). Workspace API keys (`Authorization: Bearer ofk_…`) for MCP clients and scripts.
-- **Errors:** `{ "error": { "code": "not_found", "message": "…" } }` with the matching HTTP status. Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `conflict`, `last_owner` (409: the change would leave a workspace without an owner), `storage_unavailable`, `unavailable` (503: something the API needs, such as the agent queue, is down for a moment; try again), `rate_limited` (429), `internal` (500).
+- **Auth:** Better Auth cookie sessions for the web app (cookie prefix `otterflo`). The desktop app's sessions as bearer tokens (`Authorization: Bearer ofd_…`, "Desktop sign-in"). Workspace API keys (`Authorization: Bearer ofk_…`) for MCP clients and scripts.
+- **Errors:** `{ "error": { "code": "not_found", "message": "…" } }` with the matching HTTP status. Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `conflict`, `last_owner` (409: the change would leave a workspace without an owner), `storage_unavailable`, `unavailable` (503: something the API needs, such as the agent queue, is down for a moment; try again), `rate_limited` (429), `invalid_grant` (400: a desktop sign-in code that is wrong, used or expired, or a wrong verifier), `internal` (500).
 - **Calls made with an API key** act as the key's owner. Storage tokens and chat messages record them as `<key name> for <person>` (agent id `api-key`).
 - **IDs:** Better Auth ids are strings. Workspace ids are UUIDs, because the storage service keys on them.
 
@@ -18,6 +18,7 @@ Better Auth, mounted at `/api/auth`. The web app uses the Better Auth React clie
 | Email and password | Sign up, sign in, sign out. Email verification is off in development |
 | Google | Enabled when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set |
 | Session | `GET /api/auth/get-session` |
+| Desktop app | Desktop sign-in ("Desktop sign-in", below) makes a session per device, used as a bearer token (`Authorization: Bearer ofd_…`) on the product API and on Better Auth's routes. Only those sessions work as bearer tokens; Better Auth's `bearer` plugin is not used |
 | Active workspace | `organization.setActive` (the session's `activeOrganizationId`). The web app keeps it in step with the workspace in the URL; requests never depend on it ("One workspace per request", below) |
 
 Browsers may call only the Better Auth routes the web app uses. Every other route answers `404`, naming the product API route to use where there is one: workspaces, members, teams, invitations and API keys go through the product API. The routes:
@@ -37,6 +38,21 @@ The fields people set themselves are checked before Better Auth sees them, on `/
 - The active workspace and the invitation page: `/organization/set-active`, `/organization/get-invitation`, `/organization/accept-invitation`, `/organization/reject-invitation`.
 
 The API calls Better Auth's other routes itself, from the server.
+
+### Desktop sign-in
+
+The desktop app signs in through the browser with PKCE (`contracts/desktop.md`, "Signing in", which has the whole flow and the rules).
+
+| Method and path | Auth | Body | Returns |
+|---|---|---|---|
+| `POST /v1/desktop/grants` | A browser's cookie session only | `{ "challenge", "device" }` | `201` `{ "code", "expiresAt" }`. The code is single-use and works for 2 minutes |
+| `POST /v1/desktop/token` | None | `{ "code", "verifier" }` | `200` `{ "token", "expiresAt", "user": { "id", "name", "email" } }`: a new session for the device, `token` its bearer token (`ofd_…`) |
+
+- `challenge`: the PKCE S256 challenge, 43 base64url characters. `device`: the device name, trimmed, 1 to 64 characters, without control characters or characters that reorder text. Otherwise `400` `invalid`.
+- Grants: `403` for an API key, a run token or a desktop session; `409` `conflict` when the challenge was granted before (the link was used).
+- Token: `400` `invalid_grant` for a wrong, used or expired code or a wrong verifier; the first try spends the code.
+- Each route takes 3 requests every 10 seconds from one address (`429` `rate_limited` with `Retry-After`).
+- A desktop session is listed in Devices as "the Otterflo app on <device>", and only it may label storage tokens ("Storage access tokens").
 
 `GET /v1/auth/providers` (public, no session needed) says which sign-in methods there are besides email and password, so the sign-in page can show them: `{ "google": boolean }`.
 
@@ -108,7 +124,7 @@ Every request that acts in a workspace names it: in its path (`/v1/workspaces/:i
 ```
 
 - Their live sessions, one device per user agent: two sessions in one browser are one device. `count` is how many devices, this one included.
-- `name` comes from the user agent: "Chrome on macOS", "Safari on iPhone", "Edge on Windows". Otterflo's desktop app (a user agent that names Otterflo) is "the Otterflo app"; one that says nothing useful is "Unknown device".
+- `name` comes from the user agent: "Chrome on macOS", "Safari on iPhone", "Edge on Windows". A session made by desktop sign-in is "the Otterflo app on Priya's Mac", after the device it was made for, and its sessions are one device per device name. Another user agent that names Otterflo is "the Otterflo app"; one that says nothing useful is "Unknown device".
 - `lastActiveAt` is when one of its sessions last signed in or refreshed, to within a day (sessions refresh once a day). `current` marks the device of this request; it comes first, then the most recently active.
 - Only the caller's own sessions, and no tokens, session ids or addresses, so it needs no fresh sign-in. Signed-in people only: an API key gets `403`.
 - Signing out the other devices is Better Auth's `POST /api/auth/revoke-other-sessions`.
@@ -300,10 +316,10 @@ New icons need no migration: the API checks the list (`src/teams/lib/team-icons.
 
 ## Storage access tokens
 
-| Method and path | Returns |
-|---|---|
-| `POST /v1/workspaces/:id/storage-token` | `200` `{ "token", "expiresAt", "storageUrl" }` |
-| `GET /.well-known/jwks.json` (public) | JWK Set |
+| Method and path | Body | Returns |
+|---|---|---|
+| `POST /v1/workspaces/:id/storage-token` | Optional: `{ "agent"?: "claude-code", "device"?: string }`, desktop sessions only | `200` `{ "token", "expiresAt", "storageUrl" }` |
+| `GET /.well-known/jwks.json` (public) | | JWK Set |
 
 The token format is in `contracts/access-token.md`. Roots granted:
 
@@ -313,6 +329,8 @@ The token format is in `contracts/access-token.md`. Roots granted:
 | member | General plus each team they belong to: `["list", "read", "write"]` |
 
 Clients refresh the token a minute before `expiresAt`.
+
+The desktop app labels its tokens (`contracts/desktop.md`, "Agent and device labels"): `agent: "claude-code"` puts Claude Code in `act`, and `device` puts the device in the `dev` claim (`contracts/access-token.md`, "Devices"), recorded on the versions and change events the token makes. Only a session made by desktop sign-in may send them: a browser session, an API key or a run gets `400` `invalid`, as does another agent or a device name that doesn't fit. A label grants nothing; the roots are the person's either way.
 
 ## Chats
 
@@ -443,7 +461,7 @@ ApiKey: `{ id, name, start, createdAt, lastUsedAt, lastUsedBy, createdBy: { user
 - `start` is the key's first characters (`ofk_3f9a`), so people can tell keys apart.
 - `createdBy` is the person who made the key, whom it acts as.
 - `lastUsedBy` is `{ id, name }` of the agent that last used the key, from the MCP client's `clientInfo` (`{ "id": "claude-code", "name": "Claude Code" }`). It is `null` when the key was last used over plain REST, or never.
-- Keys are created and deleted by a signed-in person, not with an API key.
+- Keys are created and deleted by a signed-in person (a browser session or the desktop app's), not with an API key. The desktop app names the key it makes for Claude Code "Claude Code on <device>" (`contracts/desktop.md`, "Claude Code").
 - A person's keys for a workspace are deleted when they leave it or are removed from it. Keys left behind by removals before that were deleted by a migration (`1795370000201`).
 
 ## MCP server

@@ -45,7 +45,7 @@ curl -X POST localhost:4303/internal/v1/workspaces -H 'authorization: Bearer loc
 cargo run -p otterflo-storage -- dev-token --ws 0b9c6c1e-0000-4000-8000-000000000001
 ```
 
-`dev-token` takes `--sub`, `--name`, `--agent <id>=<name>`, `--run <run id>` (with `--agent`), `--ttl <seconds>` and repeatable `--root <rootId or *>=list,read,write` (default: every root, every action). `cargo run -p otterflo-storage -- help` lists them. Remove the two lines from `.env` to use the API's keys again.
+`dev-token` takes `--sub`, `--name`, `--agent <id>=<name>`, `--run <run id>` (with `--agent`), `--device <name>` (the `dev` claim, at most 64 characters), `--ttl <seconds>` and repeatable `--root <rootId or *>=list,read,write` (default: every root, every action). `cargo run -p otterflo-storage -- help` lists them. Remove the two lines from `.env` to use the API's keys again.
 
 The dev commands and `DEV_JWKS_JSON` exist only in debug builds.
 

@@ -1,0 +1,11 @@
+// Copy to Signing.local.xcconfig (never committed) and fill in both lines for the Apple Developer
+// team that signs the app and its drive extension. Without them everything still builds, signed
+// to run locally, but macOS won't load the extension.
+//
+// DEVELOPMENT_TEAM: the Team ID, from developer.apple.com › Account › Membership.
+// OTTERFLO_SIGNING_IDENTITY: the SHA-1 of that team's signing certificate, the 40 hex digits
+// `security find-identity -v -p codesigning` lists before its name. Always the SHA-1: a Mac with
+// identities of several teams has more than one "Apple Development: <name>", and a name picks the
+// first. The build scripts refuse an identity whose certificate is another team's.
+DEVELOPMENT_TEAM = ABCDE12345
+OTTERFLO_SIGNING_IDENTITY = 0123456789ABCDEF0123456789ABCDEF01234567

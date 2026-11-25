@@ -220,7 +220,7 @@ export function OnboardingSignUpPage() {
 }
 
 /** Six boxes over one real input, so paste, autofill and the keyboard all work. */
-function CodeField({ value, onChange, error, onResend }: { value: string; onChange: (value: string) => void; error?: string; onResend: () => void }) {
+export function CodeField({ value, onChange, error, onResend }: { value: string; onChange: (value: string) => void; error?: string; onResend: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
   return (

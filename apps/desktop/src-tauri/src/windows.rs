@@ -1,0 +1,174 @@
+//! The workbench window (D10, D11) and the menu bar extra's panel (D12). Both load the web app
+//! from the configured address and never leave it: links elsewhere open in the default browser.
+
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, LogicalPosition, Manager, Runtime, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use url::Url;
+
+use crate::bridge;
+use crate::config::Config;
+
+pub const MAIN: &str = "main";
+pub const MENU_BAR: &str = "menu-bar";
+
+/// The menu bar extra's panel, in points (D12: 360 wide; the page sizes its height).
+pub const MENU_BAR_SIZE: (f64, f64) = (360.0, 420.0);
+
+/// Opens a link in the person's default browser.
+///
+/// Debug builds only: `OTTERFLO_OPEN_WITH=<program>` runs that program with the link instead, so
+/// a test can sign in with a browser of its own rather than the person's.
+pub fn open_external(url: &str) -> anyhow::Result<()> {
+    let parsed = Url::parse(url)?;
+    anyhow::ensure!(matches!(parsed.scheme(), "http" | "https" | "mailto"), "Only web links open in the browser.");
+    #[cfg(debug_assertions)]
+    if let Some(program) = std::env::var_os("OTTERFLO_OPEN_WITH").filter(|program| !program.is_empty()) {
+        std::process::Command::new(program).arg(parsed.as_str()).spawn()?;
+        return Ok(());
+    }
+    std::process::Command::new("/usr/bin/open").arg(parsed.as_str()).spawn()?;
+    Ok(())
+}
+
+/// Whether a page may load in the app's windows: the web app's own origin only.
+pub fn allowed(config: &Config, url: &Url) -> bool {
+    url.origin() == config.web_url.origin() || url.scheme() == "about" || url.scheme() == "tauri"
+}
+
+fn guarded<'a, R: Runtime>(builder: WebviewWindowBuilder<'a, R, AppHandle<R>>, config: &Config) -> WebviewWindowBuilder<'a, R, AppHandle<R>> {
+    let nav_config = config.clone();
+    builder
+        .initialization_script(bridge::script(&config.web_origin()))
+        .on_navigation(move |url| {
+            if allowed(&nav_config, url) {
+                return true;
+            }
+            let _ = open_external(url.as_str());
+            false
+        })
+        .on_new_window(|url, _features| {
+            let _ = open_external(url.as_str());
+            NewWindowResponse::Deny
+        })
+        // The web app takes dropped files itself (uploads), as it does in a browser.
+        .disable_drag_drop_handler()
+        .on_page_load(|window, payload| {
+            tracing::debug!(window = window.label(), url = %payload.url(), event = ?payload.event(), "page load");
+        })
+}
+
+/// The workbench: the web app with the Mac's traffic lights over its 38 px title bar (D11).
+pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) -> tauri::Result<WebviewWindow<R>> {
+    let url = config.web_page(path);
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
+        .title("Otterflo")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(960.0, 600.0)
+        .center()
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        // Centred on the 38 px title bar, 14 px from the left edge (D11).
+        .traffic_light_position(LogicalPosition::new(14.0, 21.0));
+    guarded(builder, config).build()
+}
+
+/// The menu bar extra's panel (D12): no frame, above other windows, hidden until the otter is clicked.
+pub fn create_menu_bar<R: Runtime>(app: &AppHandle<R>, config: &Config) -> tauri::Result<WebviewWindow<R>> {
+    let builder = WebviewWindowBuilder::new(app, MENU_BAR, WebviewUrl::External(config.web_page("/desktop/menu-bar")))
+        .title("Otterflo")
+        .inner_size(MENU_BAR_SIZE.0, MENU_BAR_SIZE.1)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        // macOS draws the shadow around the panel's rounded shape.
+        .shadow(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .focused(false);
+    guarded(builder, config).build()
+}
+
+pub fn focus_main<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else if let Some(state) = app.try_state::<crate::state::AppState>() {
+        let path = if state.has_accounts() { "/" } else { "/desktop/setup" };
+        if let Ok(window) = create_main(app, &state.config, path) {
+            let _ = window.set_focus();
+        }
+    }
+}
+
+/// Loads a page of the web app in the workbench window.
+pub fn show_page<R: Runtime>(app: &AppHandle<R>, path: &str) {
+    let Some(state) = app.try_state::<crate::state::AppState>() else { return };
+    match app.get_webview_window(MAIN) {
+        Some(window) => {
+            let _ = window.navigate(state.config.web_page(path));
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        None => {
+            let _ = create_main(app, &state.config, path);
+        }
+    }
+}
+
+/// Fits the panel's window to its content (the page measures itself), within reason.
+pub fn resize_menu_bar<R: Runtime>(app: &AppHandle<R>, height: f64) {
+    if let Some(window) = app.get_webview_window(MENU_BAR)
+        && height.is_finite()
+    {
+        let _ = window.set_size(tauri::LogicalSize::new(MENU_BAR_SIZE.0, height.clamp(120.0, 720.0)));
+    }
+}
+
+pub fn hide_menu_bar<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(MENU_BAR) {
+        let _ = window.hide();
+    }
+}
+
+/// Shows the panel under the otter in the menu bar, or hides it when it's showing.
+pub fn toggle_menu_bar<R: Runtime>(app: &AppHandle<R>, icon: tauri::Rect) {
+    let Some(window) = app.get_webview_window(MENU_BAR) else { return };
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.hide();
+        return;
+    }
+    let scale = window.scale_factor().unwrap_or(2.0);
+    let icon_position = icon.position.to_logical::<f64>(scale);
+    let icon_size = icon.size.to_logical::<f64>(scale);
+    let width = MENU_BAR_SIZE.0;
+    let mut x = icon_position.x + icon_size.width / 2.0 - width / 2.0;
+    // Keep it on the screen the icon is on.
+    if let Ok(Some(monitor)) = window.current_monitor().or_else(|_| window.primary_monitor()) {
+        let origin = monitor.position().to_logical::<f64>(monitor.scale_factor());
+        let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+        x = x.clamp(origin.x + 8.0, origin.x + size.width - width - 8.0);
+    }
+    let y = icon_position.y + icon_size.height + 4.0;
+    let _ = window.set_position(LogicalPosition::new(x, y));
+    let _ = window.show();
+    let _ = window.set_focus();
+    // Fresh numbers each time it opens.
+    let _ = window.eval(bridge::event_script(&crate::state::Change::Sync));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_web_app_s_origin_loads() {
+        let mut config = Config::load().unwrap();
+        config.web_url = Url::parse("http://app.otterflo.localhost:4300").unwrap();
+        assert!(allowed(&config, &Url::parse("http://app.otterflo.localhost:4300/w/fernway").unwrap()));
+        assert!(!allowed(&config, &Url::parse("http://api.otterflo.localhost:4300/").unwrap()));
+        assert!(!allowed(&config, &Url::parse("https://app.otterflo.localhost:4300/").unwrap()));
+        assert!(!allowed(&config, &Url::parse("https://claude.com/").unwrap()));
+    }
+}

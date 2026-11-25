@@ -64,6 +64,8 @@ export interface FeedEvent {
     name: string;
     /** `null` when the person acted directly. */
     agent: AgentRef | null;
+    /** The device it was made on, from the desktop app ("Priya's Mac"); `null` otherwise. Older servers leave it out. */
+    device?: string | null;
   };
   at: string;
 }

@@ -1,0 +1,10 @@
+// A small stand-in for the Tauri app, for trying the extension in Finder during development: it
+// embeds the extension, registers drives backed by the dev engine and edits their "server".
+// It has the app's bundle id, so quit it and delete its build before running the real app.
+#include "Base.xcconfig"
+
+PRODUCT_NAME = OtterfloDriveDev
+PRODUCT_BUNDLE_IDENTIFIER = $(OTTERFLO_BUNDLE_PREFIX)
+INFOPLIST_FILE = Config/DevHost-Info.plist
+CODE_SIGN_ENTITLEMENTS = Config/DevHost.entitlements
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks

@@ -42,6 +42,11 @@ export interface Actor {
   activeWorkspaceId: string | null;
   /** Set when an agent run calls with its run token. */
   run?: RunContext | null;
+  /**
+   * Set when the request's session was made by desktop sign-in (contracts/desktop.md): the
+   * device it is for. Only such a session may label storage tokens with an agent and a device.
+   */
+  desktop?: { device: string } | null;
 }
 
 export interface RequestWithActor extends Request {

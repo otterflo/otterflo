@@ -8,6 +8,9 @@
  * - `statusItems`: the status bar, left and right.
  */
 import { chatsActivity } from "@/features/chats/activity";
+import { withChangesFromThisMac } from "@/features/desktop/changes-panel";
+import { DesktopOverlay } from "@/features/desktop/overlay";
+import { DesktopStatus } from "@/features/desktop/status-item";
 import { ChatPanel } from "@/features/chats/chat-panel";
 import { chatCommands } from "@/features/chats/commands";
 import { filesActivity } from "@/features/files/activity";
@@ -42,14 +45,16 @@ export const activities: readonly ActivityDefinition[] = [
 ];
 
 export const slots: ShellSlots = {
-  chatPanel: ChatPanel,
-  overlays: [TasksOverlay, SearchHotkey],
+  // In the Otterflo app the chat column can show "Changes from this Mac" (D14) instead.
+  chatPanel: withChangesFromThisMac(ChatPanel),
+  overlays: [TasksOverlay, SearchHotkey, DesktopOverlay],
   asides: [FirstResultAside],
 };
 
 export const commandSources: readonly CommandSource[] = [fileCommands, chatCommands, taskCommands, searchCommands, sourceCommands, navigationCommands(activities), accountCommands];
 
 export const statusItems = {
-  start: [SyncStatus, RunnerStatus],
+  // DesktopStatus: the drive's folder, conflicts and Claude Code's changes, in the Otterflo app only.
+  start: [SyncStatus, DesktopStatus, RunnerStatus],
   end: [AgentStatus, PresenceStatus],
 } as const;

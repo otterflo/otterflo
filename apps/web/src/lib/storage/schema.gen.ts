@@ -1316,6 +1316,8 @@ export interface components {
              * @description The agent run whose storage token made the change (the token's `run` claim, contracts/access-token.md); null otherwise, and on records from before runs were recorded. Taken from the token only: a `runId` in a request (the internal routes' `by` included) is ignored.
              */
             runId?: string | null;
+            /** @description The device the change was made on, such as "Priya's Mac": the token's `dev` claim (contracts/access-token.md), which the product API sets only for the desktop app. Null otherwise, and on records from before devices were recorded. Taken from the token only: a `device` in a request (the internal routes' `by` included) is ignored. The web app shows "Claude Code on <device>" for a change with an agent and a device, and "<person> on <device>" for one with only a device. */
+            device?: string | null;
         };
         Node: {
             /** Format: uuid */

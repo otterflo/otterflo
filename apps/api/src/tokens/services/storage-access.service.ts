@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
+import { invalid } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
+import { normalizeDevice } from '../../desktop/lib/desktop-sign-in.js';
 import type { Env } from '../../config/lib/env.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { type ActingAgent, type RootGrants, rootGrants } from '../lib/access-token.js';
+import { type ActingAgent, LABEL_AGENTS, type RootGrants, rootGrants } from '../lib/access-token.js';
 import { AccessTokensService } from './access-tokens.service.js';
 
 export interface StorageAccess {
@@ -42,6 +44,37 @@ export function limitWrites(grants: RootGrants, writeRoots: string[]): RootGrant
   return limited;
 }
 
+/** What the desktop app may ask a storage token to say (contracts/desktop.md, "Agent and device labels"). */
+export interface StorageTokenLabels {
+  agent?: string;
+  device?: string;
+}
+
+/**
+ * The agent and device a storage token is labeled with. Only a session made by desktop sign-in
+ * may ask for labels (`400` otherwise); `agent` may only be `claude-code`. A label grants nothing:
+ * the token's roots stay the person's.
+ */
+export function storageTokenLabels(actor: Actor, labels: StorageTokenLabels | undefined): { agent?: ActingAgent; device?: string } {
+  const asked = labels ?? {};
+  if (asked.agent === undefined && asked.device === undefined) return {};
+  if (!actor.desktop || actor.apiKey || actor.run) {
+    throw invalid('Agent and device labels are only for the Otterflo app, signed in with desktop sign-in.');
+  }
+  const result: { agent?: ActingAgent; device?: string } = {};
+  if (asked.agent !== undefined) {
+    const agent = LABEL_AGENTS[asked.agent];
+    if (!agent) throw invalid(`agent must be one of: ${Object.keys(LABEL_AGENTS).join(', ')}.`);
+    result.agent = agent;
+  }
+  if (asked.device !== undefined) {
+    const device = normalizeDevice(asked.device);
+    if (!device) throw invalid('device must be 1 to 64 characters, without control characters.');
+    result.device = device;
+  }
+  return result;
+}
+
 /** Issues storage access tokens with the roots the caller's role allows. */
 @Injectable()
 export class StorageAccessService {
@@ -62,12 +95,13 @@ export class StorageAccessService {
    * token to those share roots, of the ones the person can reach (an agent run's folder).
    * `runId` is the agent run the token is for, so the storage service records it on every change
    * made with it (contracts/access-token.md, `run`); a run token's actor gives its run without it.
+   * `device` is the desktop app's device label (`dev`), from storageTokenLabels only.
    */
   async issue(
     actor: Actor,
     workspaceId: string,
     agent?: ActingAgent,
-    options: { onlyRoots?: string[]; runId?: string; writeRoots?: string[] } = {},
+    options: { onlyRoots?: string[]; runId?: string; writeRoots?: string[]; device?: string } = {},
   ): Promise<StorageAccess> {
     const { role } = await this.access.membership(actor, workspaceId);
     const rootIds = role === 'member' ? await this.teams.memberRootIds(workspaceId, actor.userId) : [];
@@ -80,6 +114,7 @@ export class StorageAccessService {
       roots,
       agent: agent ?? actorAgent(actor),
       runId: options.runId ?? actor.run?.id ?? null,
+      device: options.device ?? null,
     });
     return { token, expiresAt, storageUrl: this.storageUrl, roots };
   }

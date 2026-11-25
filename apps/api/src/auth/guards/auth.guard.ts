@@ -12,12 +12,13 @@ import { ApiKeyUsageService } from '../services/api-key-usage.service.js';
 import type { Auth } from '../lib/auth.options.js';
 import { AUTH } from '../lib/auth.tokens.js';
 import { activityWorkspaceId, MemberActivityService } from '../../members/services/member-activity.service.js';
+import { desktopBearerFrom } from '../../desktop/lib/desktop-bearer.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
- * Global guard: every route needs a Better Auth session cookie or a workspace API key,
- * unless it is marked @Public(). It also notes the person's activity in the workspace the
+ * Global guard: every route needs a Better Auth session (a cookie, or a desktop sign-in's bearer
+ * token) or a workspace API key, unless it is marked @Public(). It also notes the person's activity in the workspace the
  * request counts for, and that a key was last used over plain REST.
  */
 @Injectable()
@@ -65,16 +66,24 @@ export class AuthGuard implements CanActivate {
       throw forbidden(`Requests from ${origin} are not allowed.`);
     }
     // No session is null; a database failure throws and answers 500, not "signed out".
+    // A desktop bearer token (`ofd_…`) becomes the session cookie inside Better Auth
+    // (desktop/lib/desktop-bearer.ts); a bad one leaves the request signed out.
     const session = await this.auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
     if (!session) throw unauthorized();
-    const activeWorkspaceId = (session.session as { activeOrganizationId?: string | null }).activeOrganizationId;
+    const { activeOrganizationId, desktopDevice } = session.session as {
+      activeOrganizationId?: string | null;
+      desktopDevice?: string | null;
+    };
+    // Only desktop sessions work as bearer tokens; the token's MAC already ensures it.
+    if (desktopBearerFrom(req.headers.authorization) && !desktopDevice) throw unauthorized();
     return {
       userId: session.user.id,
       name: session.user.name,
       email: session.user.email,
       image: session.user.image ?? null,
       apiKey: null,
-      activeWorkspaceId: activeWorkspaceId ?? null,
+      activeWorkspaceId: activeOrganizationId ?? null,
+      desktop: desktopDevice ? { device: desktopDevice } : null,
     };
   }
 }

@@ -1,0 +1,55 @@
+# The drive extension
+
+Every Otterflo workspace as a drive in Finder: a File Provider extension (`NSFileProviderReplicatedExtension`), bundled in the Tauri app at `Contents/PlugIns/OtterfloDrive.appex`. The contract is `contracts/desktop.md` ("Drives", "The sync engine", "Signing the app"). The app's side, which adds and removes drives, is `apps/desktop/src-tauri/src/drives`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `OtterfloDriveKit/` | A Swift package with the logic, so `swift test` runs it: the engine protocol, items, badges, Finder's actions, links, the files shared with the app, storage tokens, the enumerators, and `DevEngine` |
+| `Extension/` | The extension's target: the `NSFileProviderReplicatedExtension` class, `UniFFIEngine` (the sync engine, `crates/otterflo-sync`, behind the package's protocol) and the system services |
+| `DevHost/` | Otterflo Drive Dev: a stand-in for the app while developing (below) |
+| `Config/` | Build settings, Info.plists and entitlements. `App-Info.plist` is merged into the Tauri app's |
+| `Generated/` | The sync engine's Swift bindings (build output, not committed) |
+| `scripts/build-extension.sh` | Builds everything the Tauri app bundles; `tauri build` runs it |
+
+## Building
+
+On the Mac, not in Docker. One command, also from a fresh clone:
+
+```sh
+apps/desktop/macos/scripts/build-extension.sh Debug
+```
+
+It builds the sync engine and its bindings (`crates/otterflo-sync/scripts/swift-bindings.sh`), then the extension with `xcodebuild`, into `macos/build/AppContents`, and writes the app's entitlements. After that, Xcode can open `OtterfloDrive.xcodeproj` too. `tauri build` runs it with `Release` (`Debug` for `--debug`).
+
+Tests: `cd apps/desktop/macos/OtterfloDriveKit && swift test`.
+
+## Signing
+
+The extension only loads when the app and the extension are signed by the same team.
+
+1. Copy `Signing.local.xcconfig.example` to `Signing.local.xcconfig` and fill in `DEVELOPMENT_TEAM` (developer.apple.com › Account › Membership) and `OTTERFLO_SIGNING_IDENTITY`: the SHA-1 that `security find-identity -v -p codesigning` lists for that team's certificate. Never a name: a Mac with several teams has more than one "Apple Development: <name>". `scripts/signing-identity.sh` refuses an identity of another team. The file is never committed.
+2. Sign in to Xcode with that team (Xcode › Settings › Accounts).
+3. Build once. Xcode's automatic signing registers the bundle ids, the App Group, the Keychain group and this Mac, and makes development profiles.
+4. Sign the app with the same identity, by its SHA-1: `APPLE_SIGNING_IDENTITY=<OTTERFLO_SIGNING_IDENTITY> pnpm --filter @otterflo/desktop tauri:build:debug`. The build refuses any other.
+5. The first time a drive is added, turn it on in System Settings › General › Login Items & Extensions, under File Providers (or answer macOS's prompt).
+
+For Developer ID builds, make a Developer ID provisioning profile for `com.otterflo.desktop` on developer.apple.com, with App Groups and Keychain Sharing, and pass its path in `OTTERFLO_APP_PROFILE`. Archive the extension with its own Developer ID profile from Xcode.
+
+## Trying it in Finder without the app
+
+Debug builds include a dev engine: a folder on this Mac plays the server, so the drive works without the stack. The dev host adds drives that use it, and edits their "server":
+
+```sh
+dev=apps/desktop/macos/build/DerivedData/Build/Products/Debug/OtterfloDriveDev.app/Contents/MacOS/OtterfloDriveDev
+$dev add u7Qm2Kx9 4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b "Fernway Software"
+$dev write u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b Sales/pricing-faq.md "Changed in Otterflo"
+$dev keep u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b Marketing on
+$dev list
+$dev remove u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b
+```
+
+`add` makes a drive with sample team folders and files. `write` changes a file as if in Otterflo. `keep` is Keep on this Mac, the way the app does it. `DevHost/DevHost.swift` lists every command.
+
+The dev host has the app's bundle id: remove its drives and delete its build before running the real app. The Tauri app makes dev drives too, with `OTTERFLO_DRIVE_ENGINE=dev`.

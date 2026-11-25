@@ -1,0 +1,14 @@
+// The sync engine (crates/otterflo-sync), linked into the extension as a static library, with the
+// Swift bindings UniFFI generates into Generated/ (not committed). scripts/build-extension.sh makes
+// both, through the crate's scripts/swift-bindings.sh; run it once after a fresh clone before
+// building in Xcode.
+//
+// The library is built for Apple silicon only (aarch64-apple-darwin), so the extension is too.
+
+OTTERFLO_ENGINE_LIB = $(SRCROOT)/../../../target/aarch64-apple-darwin/release/libotterflo_sync.a
+ARCHS = arm64
+// The generated C module, for `import OtterfloSyncFFI` in Generated/OtterfloSync.swift.
+OTHER_SWIFT_FLAGS = $(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Generated/OtterfloSyncFFI.modulemap
+SWIFT_INCLUDE_PATHS = $(inherited) $(SRCROOT)/Generated
+// The archive by its path, so the linker never picks the crate's .dylib beside it.
+OTHER_LDFLAGS = $(inherited) $(OTTERFLO_ENGINE_LIB) -framework CoreFoundation -framework CoreServices -framework Security -framework SystemConfiguration

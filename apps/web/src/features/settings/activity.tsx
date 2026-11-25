@@ -3,6 +3,7 @@ import { Settings01Icon } from "@otterflo/ui/lib/icons";
 import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { validateUsageSearch } from "@/features/spend/usage";
+import { desktopSettingsRoutes } from "@/features/desktop/routes";
 import { SettingsLayout } from "./settings-layout";
 
 /** `/settings/teams?team=<id>`: the team open on the right. */
@@ -61,6 +62,8 @@ export const settingsActivity = defineActivity({
           component: lazyRouteComponent(() => import("@/features/spend/usage-page"), "UsagePage"),
         }),
         page("budgets", lazyRouteComponent(() => import("@/features/spend/budgets-page"), "BudgetsPage")),
+        // This Mac (D16, D17, D13): the Otterflo app only (features/desktop).
+        ...desktopSettingsRoutes(settings),
       ]),
     ];
   },

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@otterflo/ui/components/alert";
 import { Button } from "@otterflo/ui/components/button";
 import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
@@ -60,7 +60,7 @@ export function GoogleButton({ redirect }: { redirect?: string }) {
   );
 }
 
-function FormAlert({ message }: { message?: string }) {
+export function FormAlert({ message }: { message?: string }) {
   if (!message) return null;
   return (
     <Alert variant="destructive" icon={<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.5} aria-hidden />}>
@@ -75,6 +75,39 @@ export function SignInPage() {
   // Accounts made with an email code have no password: they sign in with a code (contracts/onboarding.md).
   const codes = useQuery(capabilitiesQuery());
   const navigate = useNavigate();
+
+  return (
+    <AuthLayout
+      title="Sign in to Otterflo"
+      footer={
+        <>
+          {codes.data?.emailCodes ? "New, or no password?" : "New to Otterflo?"}{" "}
+          <Link to="/sign-up" search={{ redirect: search.redirect }} className="font-medium text-link hover:underline">
+            {codes.data?.emailCodes ? "Use an email code" : "Create an account"}
+          </Link>
+        </>
+      }
+    >
+      <ShortcutScope page className="w-full">
+        <PasswordSignInForm redirect={search.redirect} onSignedIn={() => void navigate({ href: search.redirect ?? "/" })} />
+      </ShortcutScope>
+    </AuthLayout>
+  );
+}
+
+/**
+ * W01's card: Google, then email and password. `redirect` is where Google comes back to (a path in
+ * the app); `header` goes first in the card (the desktop sign-in's "For Priya's Mac" chip and title).
+ */
+export function PasswordSignInForm({
+  redirect,
+  header,
+  onSignedIn,
+}: {
+  redirect?: string;
+  header?: ReactNode;
+  onSignedIn: () => void;
+}) {
   const signIn = useSignIn();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -90,70 +123,57 @@ export function SignInPage() {
     signIn.mutate(
       { email: email.trim(), password },
       {
-        onSuccess: () => void navigate({ href: search.redirect ?? "/" }),
+        onSuccess: () => onSignedIn(),
         onError: (error) => setErrors(errorsFrom(error)),
       },
     );
   }
 
   return (
-    <AuthLayout
-      title="Sign in to Otterflo"
-      footer={
-        <>
-          {codes.data?.emailCodes ? "New, or no password?" : "New to Otterflo?"}{" "}
-          <Link to="/sign-up" search={{ redirect: search.redirect }} className="font-medium text-link hover:underline">
-            {codes.data?.emailCodes ? "Use an email code" : "Create an account"}
-          </Link>
-        </>
-      }
-    >
-      <ShortcutScope page className="w-full">
-        <form noValidate onSubmit={submit}>
-          <AuthCard>
-            <GoogleButton redirect={search.redirect} />
-            <FormAlert message={errors.form} />
-            <Field className="gap-1.5" data-invalid={errors.email ? true : undefined}>
-              <FieldLabel htmlFor="email">Email</FieldLabel>
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                autoFocus
-                value={email}
-                aria-invalid={errors.email ? true : undefined}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-              <FieldError>{errors.email}</FieldError>
-            </Field>
-            <Field className="gap-1.5">
-              <div className="flex items-center justify-between">
-                <FieldLabel htmlFor="password">Password</FieldLabel>
-                <Link
-                  to="/forgot-password"
-                  search={{ email: email.trim() || undefined }}
-                  className="text-sm font-medium text-link hover:underline focus-visible:underline focus-visible:outline-none"
-                >
-                  Forgot password?
-                </Link>
-              </div>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                aria-invalid={errors.password ? true : undefined}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-              <FieldError>{errors.password}</FieldError>
-            </Field>
-            <Button type="submit" size="lg" shortcut="mod+enter" className="mt-1 w-full" loading={signIn.isPending}>
-              Sign in
-            </Button>
-          </AuthCard>
-        </form>
-      </ShortcutScope>
-    </AuthLayout>
+    <form noValidate onSubmit={submit}>
+      <AuthCard>
+        {header}
+        <GoogleButton redirect={redirect} />
+        <FormAlert message={errors.form} />
+        <Field className="gap-1.5" data-invalid={errors.email ? true : undefined}>
+          <FieldLabel htmlFor="email">Email</FieldLabel>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            autoFocus
+            value={email}
+            aria-invalid={errors.email ? true : undefined}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+          <FieldError>{errors.email}</FieldError>
+        </Field>
+        <Field className="gap-1.5">
+          <div className="flex items-center justify-between">
+            <FieldLabel htmlFor="password">Password</FieldLabel>
+            <Link
+              to="/forgot-password"
+              search={{ email: email.trim() || undefined }}
+              className="text-sm font-medium text-link hover:underline focus-visible:underline focus-visible:outline-none"
+            >
+              Forgot password?
+            </Link>
+          </div>
+          <Input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            aria-invalid={errors.password ? true : undefined}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          <FieldError>{errors.password}</FieldError>
+        </Field>
+        <Button type="submit" size="lg" shortcut="mod+enter" className="mt-1 w-full" loading={signIn.isPending}>
+          Sign in
+        </Button>
+      </AuthCard>
+    </form>
   );
 }
 

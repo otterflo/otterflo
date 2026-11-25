@@ -37,6 +37,28 @@ describe("version history groups", () => {
     expect(sections[2]!.groups[0]!.summary).toBe("created the file");
   });
 
+  it("labels the desktop app's versions with the device, one row per device", () => {
+    const onMac = { ...claude, device: "Priya's Mac" };
+    const priyaOnMac = { userId: "u_priya", name: "Priya Shah", agent: null, device: "Priya's Mac" };
+    const priya = { userId: "u_priya", name: "Priya Shah", agent: null, device: null };
+    const sections = groupVersions(
+      [
+        version(5, at(21, 14, 50), onMac),
+        version(4, at(21, 14, 45), onMac),
+        version(3, at(21, 14, 40), claude),
+        version(2, at(21, 14, 30), priyaOnMac),
+        version(1, at(21, 14, 20), priya),
+      ],
+      now,
+    );
+    expect(sections[0]!.groups.map((group) => [group.author, group.versions.length, group.agent])).toEqual([
+      ["Claude Code on Priya's Mac", 2, true],
+      ["Claude Code for Priya", 1, true],
+      ["Priya Shah on Priya's Mac", 1, false],
+      ["Priya Shah", 1, false],
+    ]);
+  });
+
   it("starts a new row after a long pause and around a rewind", () => {
     const sections = groupVersions(
       [

@@ -20,7 +20,8 @@ import { fileKind } from "@/features/files/file-kinds";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { showsAgentEdit } from "@/features/files/review";
 import { Markdown } from "@/lib/markdown";
-import { firstName, folderLabel, formatDay } from "./format";
+import { authorLabel } from "@/lib/storage/authors";
+import { folderLabel, formatDay } from "./format";
 import type { Project, TaskSummary } from "./types";
 
 /*
@@ -244,7 +245,7 @@ function FilePreview({ node, onEdit }: { node: TreeNode; onEdit: () => void }) {
       <div className="flex h-8 items-center gap-2">
         <span className="truncate text-sm font-medium text-foreground">{node.name}</span>
         <span className="truncate text-xs text-muted-foreground">
-          {by.agent ? `${by.agent.name} for ${firstName(by.name)}` : by.name} · {formatDay(node.updatedAt.slice(0, 10))}
+          {authorLabel(by)} · {formatDay(node.updatedAt.slice(0, 10))}
         </span>
         <span className="flex-1" />
         <Button size="sm" variant="outline" onClick={onEdit}>

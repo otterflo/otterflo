@@ -1,0 +1,54 @@
+//! `otterflo-hook`: Claude Code's `PostToolUse` hook for its file tools (contracts/desktop.md,
+//! "Labeling Claude Code's edits").
+//!
+//! It reads the hook's JSON from stdin, and when the file Claude Code changed is in an Otterflo
+//! drive, tells the app over its local socket. It never blocks Claude Code: whatever happens
+//! (no app running, no drives, bad input, a slow pipe), it prints nothing and exits 0 within a
+//! fraction of a second.
+
+use std::io::{Read, Write};
+use otterflo_hook as hook_protocol;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// Hook inputs are small; anything bigger is cut off rather than read.
+const MAX_INPUT: u64 = 4 * 1024 * 1024;
+const READ_FOR: Duration = Duration::from_millis(800);
+const SEND_FOR: Duration = Duration::from_millis(300);
+
+fn main() {
+    // Every failure ends the same way.
+    let _ = run();
+    std::process::exit(0);
+}
+
+fn run() -> Option<()> {
+    let input = read_stdin()?;
+    let value: serde_json::Value = serde_json::from_slice(&input).ok()?;
+    let edit = hook_protocol::edit_from_hook_input(&value)?;
+
+    let data_dir = std::env::home_dir()?.join(hook_protocol::HOOK_DIR);
+    let roots = hook_protocol::parse_roots(&std::fs::read_to_string(data_dir.join(hook_protocol::ROOTS_NAME)).ok()?);
+    if !hook_protocol::inside_a_drive(&PathBuf::from(&edit.path), &roots) {
+        return None;
+    }
+
+    let mut stream = UnixStream::connect(data_dir.join(hook_protocol::SOCKET_NAME)).ok()?;
+    stream.set_write_timeout(Some(SEND_FOR)).ok()?;
+    let mut line = serde_json::to_vec(&edit).ok()?;
+    line.push(b'\n');
+    stream.write_all(&line).ok()
+}
+
+/// Stdin, read on a thread so a pipe that never closes can't hold Claude Code up.
+fn read_stdin() -> Option<Vec<u8>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let result = std::io::stdin().take(MAX_INPUT).read_to_end(&mut buffer).map(|_| buffer);
+        let _ = send.send(result.ok());
+    });
+    receive.recv_timeout(READ_FOR).ok().flatten()
+}

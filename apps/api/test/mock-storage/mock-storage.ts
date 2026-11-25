@@ -15,6 +15,8 @@ interface Author {
   agent: { id: string; name: string } | null;
   /** From the access token's `run` claim only (contracts/access-token.md). */
   runId: string | null;
+  /** From the access token's `dev` claim only: the desktop app's device label. */
+  device: string | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -217,6 +219,11 @@ export class MockStorage {
     if (claims.run !== undefined && !(typeof claims.run === 'string' && UUID.test(claims.run))) {
       throw new HttpError(401, 'unauthorized', 'Invalid access token: unexpected claims');
     }
+    // `dev`, like the storage service: a string of 1 to 64 characters without control characters.
+    const dev = claims.dev;
+    if (dev !== undefined && !(typeof dev === 'string' && [...dev].length >= 1 && [...dev].length <= 64 && !/\p{Cc}/u.test(dev))) {
+      throw new HttpError(401, 'unauthorized', 'Invalid access token: unexpected claims');
+    }
     const agent = act?.type === 'agent' && act.id && act.name ? { id: act.id, name: act.name } : null;
     const access: Access = {
       workspaceId: String(claims.ws),
@@ -225,6 +232,7 @@ export class MockStorage {
         name: String(claims.name),
         agent,
         runId: agent && typeof claims.run === 'string' ? claims.run : null,
+        device: typeof dev === 'string' ? dev : null,
       },
       roots: (claims.roots ?? {}) as Record<string, Action[]>,
     };
@@ -285,7 +293,7 @@ export class MockStorage {
       rootId,
       kind: 'folder',
       name,
-      by: { userId: String(by.userId), name: String(by.name), agent: by.agent ?? null, runId: null },
+      by: { userId: String(by.userId), name: String(by.name), agent: by.agent ?? null, runId: null, device: null },
     });
     await this.emit(root, 'create', root.updatedBy);
     return [201, this.view(root)];

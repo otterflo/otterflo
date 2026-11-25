@@ -1,0 +1,69 @@
+# The Otterflo desktop app (contracts/desktop.md): a Tauri 2 shell around the web app, with
+# accounts, the menu bar extra, the bridge to the web UI and Claude Code.
+#
+# It is a workspace of its own, outside the repository's: it builds on the host Mac only
+# (docs/development.md, "The desktop app"), while `make test` builds the root workspace on Linux
+# in Docker. Versions are exact, and none is newer than the repository's package age allows.
+[package]
+name = "otterflo-desktop"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "AGPL-3.0-only"
+
+# The hook helper is a crate of its own (../hook), built and bundled beside the app.
+[workspace]
+members = [".", "../hook"]
+
+[lib]
+name = "otterflo_desktop"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "otterflo-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = ["tray-icon", "macos-private-api", "image-png"] }
+tauri-plugin-deep-link = "=2.6.3"
+otterflo-hook = { path = "../hook" }
+anyhow = "=1.0.104"
+async-trait = "=0.1.92"
+base64 = "=0.23.1"
+# Claude Code's settings keep their key order when the hook is added or removed.
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+sha2 = "=0.11.1"
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.1", features = ["macros", "net", "io-util", "process", "rt", "sync", "time"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "native-tls"] }
+url = "=2.5.8"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "=3.7.0", features = ["OSX_10_15"] }
+# The drives module (src/drives): NSFileProviderManager. The same objc2 versions Tauri locks.
+objc2 = "=0.6.5"
+block2 = "=0.6.2"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSError", "NSString", "NSURL"] }
+objc2-file-provider = { version = "=0.3.2", default-features = false, features = ["std", "block2", "Extension", "NSFileProviderDomain", "NSFileProviderItem"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+# The hook helper is small and starts on every Claude Code edit.
+[profile.release.package.otterflo-hook]
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

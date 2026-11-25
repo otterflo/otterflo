@@ -101,7 +101,7 @@ describe('MCP server (e2e)', () => {
     // The storage service saw the agent in the token, and recorded it.
     const access = t.storage.seenAccess.at(-1)!;
     // An assistant over MCP with a workspace key works in no run.
-    expect(access.author).toEqual({ userId: ownerId, name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null });
+    expect(access.author).toEqual({ userId: ownerId, name: 'Priya Shah', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null, device: null });
     expect(access.roots).toEqual({ '*': ['list', 'read', 'write'] });
 
     const updated = json(await call('write_file', { path: '/General/notes/plan.md', content: '# Plan\nShip it.\n', baseVersion: 1 }));

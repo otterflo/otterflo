@@ -175,6 +175,16 @@ impl Access {
     }
 }
 
+/// The longest device name a token's `dev` claim may carry, in characters.
+pub const DEVICE_MAX_CHARS: usize = 64;
+
+/// Whether `name` may be recorded as a device: 1 to [`DEVICE_MAX_CHARS`] characters, none of them
+/// control characters.
+pub fn valid_device(name: &str) -> bool {
+    let count = name.chars().count();
+    (1..=DEVICE_MAX_CHARS).contains(&count) && !name.chars().any(char::is_control)
+}
+
 #[derive(Debug, Deserialize)]
 struct Claims {
     sub: String,
@@ -186,6 +196,11 @@ struct Claims {
     /// a UUID makes the token invalid.
     #[serde(default)]
     run: Option<Uuid>,
+    /// The device the token was minted for, such as "Priya's Mac". Only the product API sets it,
+    /// for the desktop app; a value that isn't a string of 1 to [`DEVICE_MAX_CHARS`] characters
+    /// without control characters makes the token invalid.
+    #[serde(default)]
+    dev: Option<String>,
     #[serde(default)]
     roots: HashMap<String, Vec<String>>,
     exp: u64,
@@ -455,6 +470,11 @@ impl TokenVerifier {
         // A run's changes are its agent's: `run` without an agent in `act` is ignored. This claim
         // is the only place a change's run comes from (`contracts/access-token.md`).
         let run_id = claims.run.filter(|_| agent.is_some());
+        // The device is recorded for a person as for an agent. A bad one is never cut down or
+        // cleaned up: the token is refused.
+        if claims.dev.as_deref().is_some_and(|dev| !valid_device(dev)) {
+            return Err(TokenError::Invalid("invalid dev claim".into()));
+        }
         Ok(Access {
             workspace_id: claims.ws,
             author: Author {
@@ -462,6 +482,7 @@ impl TokenVerifier {
                 name: claims.name,
                 agent,
                 run_id,
+                device: claims.dev,
             },
             grants: Grants::from_claim(&claims.roots),
             expires_at: claims.exp,
@@ -741,6 +762,77 @@ mod tests {
                 .unwrap_err(),
             TokenError::Invalid("unexpected claims".into())
         );
+    }
+
+    #[tokio::test]
+    async fn dev_claim() {
+        use crate::dev::{DevSigner, TokenSpec};
+
+        let signer = DevSigner::generate().unwrap();
+        let verifier =
+            TokenVerifier::fixed(&signer.jwks_json(), "otterflo-api", "otterflo-storage").unwrap();
+        let mut spec = TokenSpec::new(Uuid::new_v4());
+        spec.agent = Some(Agent {
+            id: "claude-code".into(),
+            name: "Claude Code".into(),
+        });
+
+        // An agent on a device: both are recorded.
+        spec.device = Some("Priya's Mac".into());
+        let access = verifier.verify(&signer.mint(&spec).unwrap()).await.unwrap();
+        assert_eq!(access.author.device.as_deref(), Some("Priya's Mac"));
+        assert_eq!(access.author.agent.unwrap().id, "claude-code");
+
+        // A person on a device, with no agent: the device is still recorded.
+        let mut person = TokenSpec::new(spec.workspace_id);
+        person.device = Some("Priya’s MacBook Pro (2)".into());
+        let access = verifier
+            .verify(&signer.mint(&person).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            (access.author.agent, access.author.device.as_deref()),
+            (None, Some("Priya’s MacBook Pro (2)"))
+        );
+
+        // 64 characters is the most, counted as characters, not bytes.
+        person.device = Some("é".repeat(64));
+        let access = verifier
+            .verify(&signer.mint(&person).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(access.author.device.unwrap().chars().count(), 64);
+
+        // No claim: still valid, no device.
+        person.device = None;
+        let access = verifier
+            .verify(&signer.mint(&person).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(access.author.device, None);
+
+        // Too long, empty, with a control character, or not a string: the token is refused.
+        for dev in [
+            serde_json::json!("x".repeat(65)),
+            serde_json::json!(""),
+            serde_json::json!("Priya's\nMac"),
+            serde_json::json!("Mac\u{7}"),
+            serde_json::json!(42),
+            serde_json::json!({ "name": "Priya's Mac" }),
+        ] {
+            let mut claims = spec.claims();
+            claims["dev"] = dev.clone();
+            let err = verifier
+                .verify(&signer.sign(&claims).unwrap())
+                .await
+                .unwrap_err();
+            assert!(matches!(err, TokenError::Invalid(_)), "{dev}: {err:?}");
+            assert_eq!(
+                ApiError::from(err).status,
+                axum::http::StatusCode::UNAUTHORIZED,
+                "{dev}"
+            );
+        }
     }
 
     #[test]

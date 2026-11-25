@@ -13,6 +13,7 @@ import { DesignModule } from './design/design.module.js';
 import { DesignReviewModule } from './design-review/design-review.module.js';
 import { DesignDataModule } from './design-data/design-data.module.js';
 import { DesignExportModule } from './design-export/design-export.module.js';
+import { DesktopModule } from './desktop/desktop.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
@@ -52,6 +53,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     AuthModule,
     AuthRoutesModule,
     AuthProvidersModule,
+    // The desktop app's sign-in through the browser, and its bearer sessions (contracts/desktop.md).
+    DesktopModule,
     UsersModule,
     WorkspacesModule,
     // Workspace addresses: checking and resolving slugs, and asking to join (contracts/product-api.md).

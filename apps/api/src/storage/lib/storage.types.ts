@@ -8,13 +8,15 @@ export interface AgentAuthor {
 /**
  * Who made a change. `agent` is set when an agent acted for the person; `runId` when the agent
  * acted in a run, with a storage token minted for it (contracts/change-events.md). Changes
- * recorded before runs were have none.
+ * recorded before runs were have none. `device` is the desktop app's device label, from the
+ * token's `dev` claim (contracts/access-token.md); null otherwise.
  */
 export interface Author {
   userId: string;
   name: string;
   agent?: AgentAuthor | null;
   runId?: string | null;
+  device?: string | null;
 }
 
 export interface StorageNode {

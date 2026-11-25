@@ -1,7 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 export class DeviceDto {
-  @ApiProperty({ example: 'Chrome on macOS', description: 'From its user agent. "the Otterflo app" for Otterflo\'s desktop app.' })
+  @ApiProperty({
+    example: 'Chrome on macOS',
+    description: 'From its user agent; "the Otterflo app on Priya\'s Mac" for a session made by desktop sign-in.',
+  })
   name: string;
 
   @ApiProperty({

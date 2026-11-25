@@ -1,4 +1,4 @@
-import { authorLabel } from "@/lib/storage/authors";
+import { authorDevice, authorLabel } from "@/lib/storage/authors";
 import type { Version } from "@/lib/storage/types";
 
 /**
@@ -38,8 +38,13 @@ function sectionLabel(createdAt: Date, now: Date): string {
   return "Earlier";
 }
 
+/** The same person, agent and device: one label ("Claude Code on Priya's Mac"), so one row. */
 function sameAuthor(a: Version, b: Version): boolean {
-  return a.createdBy.userId === b.createdBy.userId && (a.createdBy.agent?.id ?? null) === (b.createdBy.agent?.id ?? null);
+  return (
+    a.createdBy.userId === b.createdBy.userId &&
+    (a.createdBy.agent?.id ?? null) === (b.createdBy.agent?.id ?? null) &&
+    authorDevice(a.createdBy) === authorDevice(b.createdBy)
+  );
 }
 
 function summarize(versions: readonly Version[]): string | null {

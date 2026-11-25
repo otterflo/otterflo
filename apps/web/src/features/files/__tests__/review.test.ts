@@ -52,6 +52,18 @@ describe("an agent's changes waiting for review", () => {
     expect(pendingAgentChanges([version(2, claude), version(1, claude)], null)?.baseVersion).toBeNull();
   });
 
+  it("count Claude Code's changes from the desktop app as the agent's, whatever the device", () => {
+    const onMac = { ...claude, device: "Priya's Mac" };
+    const changes = pendingAgentChanges([version(4, onMac), version(3, claude), version(2, onMac), version(1, priya)], null);
+    expect(changes?.agent.id).toBe("claude-code");
+    expect(changes?.versions.map((v) => v.version)).toEqual([4, 3, 2]);
+    expect(changes?.baseVersion).toBe(1);
+    expect(changes?.device).toBe("Priya's Mac");
+    expect(pendingAgentChanges([version(2, claude), version(1, priya)], null)?.device).toBeNull();
+    // A person's own change on the Mac is still theirs: nothing to review.
+    expect(pendingAgentChanges([version(2, { ...priya, device: "Priya's Mac" }), version(1, onMac)], null)).toBeNull();
+  });
+
   it("sort versions themselves", () => {
     expect(pendingAgentChanges([version(1, priya), version(2, claude)], null)?.baseVersion).toBe(1);
   });

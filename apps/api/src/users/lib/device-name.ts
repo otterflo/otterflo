@@ -24,17 +24,23 @@ const SYSTEMS: Array<[RegExp, string]> = [
   [/\bLinux\b/, 'Linux'],
 ];
 
-/** One device per user agent: sessions from one browser on one machine are one device. */
-export function deviceKey(userAgent: string | null | undefined): string {
+/**
+ * One device per user agent: sessions from one browser on one machine are one device. Desktop
+ * sign-in's sessions are one device per device name, whatever version of the app made them.
+ */
+export function deviceKey(userAgent: string | null | undefined, desktopDevice?: string | null): string {
+  if (desktopDevice) return `desktop:${desktopDevice}`;
   return (userAgent ?? '').trim();
 }
 
 /**
- * A device's name from its user agent: "Chrome on macOS", or "the Otterflo app" for Otterflo's
- * own desktop app (its user agent names Otterflo). "Unknown device" when it says nothing useful.
+ * A device's name: "the Otterflo app on Priya's Mac" for a session made by desktop sign-in
+ * (contracts/desktop.md), else from its user agent: "Chrome on macOS", or "the Otterflo app" for
+ * another user agent that names Otterflo. "Unknown device" when it says nothing useful.
  */
-export function deviceName(userAgent: string | null | undefined): string {
-  const ua = deviceKey(userAgent);
+export function deviceName(userAgent: string | null | undefined, desktopDevice?: string | null): string {
+  if (desktopDevice) return `the Otterflo app on ${desktopDevice}`;
+  const ua = (userAgent ?? '').trim();
   if (!ua) return 'Unknown device';
   if (/otterflo/i.test(ua)) return 'the Otterflo app';
   const browser = BROWSERS.find(([pattern]) => pattern.test(ua))?.[1];

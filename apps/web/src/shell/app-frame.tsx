@@ -14,6 +14,8 @@ import { authClient } from "@/lib/auth/auth-client";
 import { at } from "@/lib/links";
 import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
 import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
+import { DesktopAccountMenu } from "@/features/desktop/account-menu";
+import { isDesktop } from "@/features/desktop/bridge";
 import { AccountMenu } from "./account-menu";
 import { activeActivityId } from "./activity";
 import { ActivityBar } from "./activity-bar";
@@ -166,7 +168,8 @@ export function ShellLayout() {
           footer={
             <>
               <HelpMenu />
-              <AccountMenu />
+              {/* In the Otterflo app: every signed-in account (D11). */}
+              {isDesktop() ? <DesktopAccountMenu /> : <AccountMenu />}
             </>
           }
         />

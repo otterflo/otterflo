@@ -118,7 +118,8 @@ export function useDesignReview(files: DesignFiles, order: readonly string[]): D
     },
     rewind: async () => {
       setRewinding(true);
-      const name = review.agent ? authorLabel({ name: review.items[0]!.changes.userName, agent: review.agent }) : "the agent";
+      const first = review.items[0]!.changes;
+      const name = review.agent ? authorLabel({ name: first.userName, agent: review.agent, device: first.device }) : "the agent";
       let failed = 0;
       try {
         // One file at a time: a failure leaves the rest unreviewed, and they stay on the bar.

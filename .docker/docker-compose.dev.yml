@@ -64,6 +64,9 @@ x-node: &node
     - node-modules-design:/repo/packages/design/node_modules
     - node-modules-otterflo-agent:/repo/apps/otterflo-agent/node_modules
     - node-modules-design-renderer:/repo/apps/design-renderer/node_modules
+    # The desktop app builds on the host (docs/development.md, "The desktop app"); its Tauri CLI
+    # still installs here, so it stays out of the host's folder.
+    - node-modules-desktop:/repo/apps/desktop/node_modules
     - api-dist:/repo/apps/api/dist
 
 # Each run's sandbox gets an internal network of its own (no route out), made and removed with
@@ -420,6 +423,7 @@ volumes:
   node-modules-design:
   node-modules-otterflo-agent:
   node-modules-design-renderer:
+  node-modules-desktop:
   api-dist:
   cargo-registry:
   cargo-target:

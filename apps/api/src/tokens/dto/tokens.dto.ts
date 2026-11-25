@@ -1,5 +1,29 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsUUID } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+
+/**
+ * Labels for the desktop app's storage tokens (contracts/desktop.md, "Agent and device labels").
+ * Only a session made by desktop sign-in may send them; others get `400`.
+ */
+export class StorageTokenRequestDto {
+  @ApiPropertyOptional({
+    enum: ['claude-code'],
+    description: 'The agent whose changes these are: puts `act` (Claude Code) in the token. Desktop sign-in sessions only.',
+  })
+  @IsOptional()
+  @IsString()
+  agent?: string;
+
+  @ApiPropertyOptional({
+    example: 'Priya’s Mac',
+    description: 'The device the changes are made on (the `dev` claim): trimmed, 1 to 64 characters. Desktop sign-in sessions only.',
+  })
+  @IsOptional()
+  @IsString()
+  // Checked properly (trimmed length, characters) by storageTokenLabels; this only bounds the input.
+  @MaxLength(256)
+  device?: string;
+}
 
 export class StorageTokenDto {
   @ApiProperty({ description: 'Ed25519 JWT for the storage service (contracts/access-token.md).' })

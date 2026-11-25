@@ -206,6 +206,20 @@ export interface AuthProviders {
   google: boolean;
 }
 
+/** The desktop app's sign-in (contracts/desktop.md, "Signing in"): what Continue sends. */
+export interface CreateDesktopGrantInput {
+  /** The app's PKCE challenge (S256). */
+  challenge: string;
+  /** The Mac's name, as the app sent it. */
+  device: string;
+}
+
+/** A single-use code for the app, valid for 2 minutes. */
+export interface DesktopGrant {
+  code: string;
+  expiresAt: string;
+}
+
 /** An API key as listed (no secret). */
 export interface ApiKeySummary {
   id: string;

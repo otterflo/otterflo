@@ -1,3 +1,4 @@
+import { authorDevice } from "@/lib/storage/authors";
 import type { AgentRef, Version } from "@/lib/storage/types";
 
 /**
@@ -8,6 +9,11 @@ export interface AgentChanges {
   agent: AgentRef;
   userId: string;
   userName: string;
+  /**
+   * The device the newest of them was made on ("Priya's Mac"), for Claude Code in the desktop
+   * app; null otherwise. Only a label: the changes are grouped by agent and person alone.
+   */
+  device?: string | null;
   /** The agent's versions, newest first. */
   versions: Version[];
   /** The version before them: Rewind restores it. Null when the agent created the file. */
@@ -40,6 +46,7 @@ export function pendingAgentChanges(versions: readonly Version[], keptVersion: n
     agent,
     userId: latest.createdBy.userId,
     userName: latest.createdBy.name,
+    device: authorDevice(latest.createdBy),
     versions: run,
     baseVersion: sorted[run.length]?.version ?? null,
     latestVersion: latest.version,

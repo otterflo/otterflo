@@ -1,0 +1,5 @@
+# Names of the Swift bindings (scripts/swift-bindings.sh): `import OtterfloSync`, backed by the C
+# module OtterfloSyncFFI (OtterfloSyncFFI.h and OtterfloSyncFFI.modulemap).
+[bindings.swift]
+module_name = "OtterfloSync"
+ffi_module_name = "OtterfloSyncFFI"

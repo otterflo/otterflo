@@ -134,6 +134,8 @@ pub struct TokenSpec {
     pub agent: Option<Agent>,
     /// The agent run the token is for (the `run` claim); kept only with `agent`.
     pub run_id: Option<Uuid>,
+    /// The device the token is for (the `dev` claim), such as "Priya's Mac".
+    pub device: Option<String>,
     /// Share root id (or `"*"`) → actions.
     pub roots: BTreeMap<String, Vec<String>>,
     pub ttl_secs: u64,
@@ -151,6 +153,7 @@ impl TokenSpec {
             name: "Dev User".into(),
             agent: None,
             run_id: None,
+            device: None,
             roots: [("*".to_string(), all_actions())].into(),
             ttl_secs: 600,
             issued_at: None,
@@ -178,6 +181,9 @@ impl TokenSpec {
         }
         if let Some(run_id) = self.run_id {
             claims["run"] = serde_json::json!(run_id);
+        }
+        if let Some(device) = &self.device {
+            claims["dev"] = serde_json::json!(device);
         }
         claims
     }
@@ -210,6 +216,7 @@ DEVELOPMENT ONLY (debug builds):
                                         Without --root the token gets every root (*)
         --agent <id>[=<name>]           act as an agent for the user
         --run <run id>                  the agent run the token is for (needs --agent)
+        --device <name>                 the device the token is for, at most 64 characters
         --ttl <seconds>                 default 600
 ";
 
@@ -280,6 +287,13 @@ fn parse_token_args(args: &[String]) -> anyhow::Result<TokenSpec> {
             "--ttl" => spec.ttl_secs = value()?.parse().context("--ttl must be seconds")?,
             "--run" => {
                 spec.run_id = Some(value()?.parse::<Uuid>().context("--run must be a uuid")?)
+            }
+            "--device" => {
+                let device = value()?;
+                if !crate::auth::valid_device(&device) {
+                    bail!("--device must be 1 to 64 characters, without control characters");
+                }
+                spec.device = Some(device);
             }
             "--agent" => {
                 let value = value()?;
@@ -395,6 +409,8 @@ mod tests {
             "codex=Codex",
             "--run",
             &root.to_string(),
+            "--device",
+            "Priya's Mac",
             "--ttl",
             "60",
         ]
@@ -404,8 +420,10 @@ mod tests {
         let spec = parse_token_args(&args).unwrap();
         assert_eq!(spec.workspace_id, ws);
         assert_eq!(spec.roots[&root.to_string()], ["list", "read"]);
-        assert_eq!(spec.agent.unwrap().name, "Codex");
+        assert_eq!(spec.agent.as_ref().unwrap().name, "Codex");
         assert_eq!(spec.run_id, Some(root));
+        assert_eq!(spec.device.as_deref(), Some("Priya's Mac"));
+        assert_eq!(spec.claims()["dev"], "Priya's Mac");
         assert_eq!(spec.ttl_secs, 60);
         assert!(parse_token_args(&["--sub".to_string()]).is_err());
         assert!(
@@ -417,6 +435,17 @@ mod tests {
             ])
             .is_err()
         );
+        for device in ["".to_string(), "x".repeat(65)] {
+            assert!(
+                parse_token_args(&[
+                    "--ws".to_string(),
+                    ws.to_string(),
+                    "--device".to_string(),
+                    device
+                ])
+                .is_err()
+            );
+        }
         assert!(parse_token_args(&[]).is_err());
     }
 }

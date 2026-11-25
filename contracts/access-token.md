@@ -15,6 +15,7 @@ A JWT signed with Ed25519: header `{ "alg": "EdDSA", "typ": "JWT", "kid": "<key 
 | `name` | string | The person's display name, recorded on versions and events |
 | `act` | object, optional | Set when an agent acts for `sub`: `{ "type": "agent", "id": "claude-code", "name": "Claude Code" }` |
 | `run` | string (uuid), optional | Set only in a token the API mints for an agent run, always with `act`: the run's id. The storage service records it on every change made with the token (`by.runId` in change events, `runId` in `Author`). See "Agent runs" |
+| `dev` | string, optional | Set only in a token the desktop app asked to label: the device the changes are made on, such as "Priya's Mac", 1 to 64 characters. The storage service records it on every change made with the token (`by.device` in change events, `device` in `Author`). See "Devices" |
 | `roots` | object | Share root id → allowed actions, for example `{ "6f1c…": ["list", "read", "write"] }`. The key `"*"` means every root in the workspace |
 | `fork` | string, optional | Reserved for agent sandboxes (forks). Not used yet |
 | `iat`, `exp` | number | Seconds since the epoch. Tokens live 10 minutes |
@@ -50,7 +51,7 @@ The `/internal/v1/*` routes take `Authorization: Bearer <service token>`: a shar
 
 ## Agents
 
-An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya", and the run too when the token has `run`.
+An agent acting for a person gets a token with `act` set, and where possible fewer roots than the person has. It never gets more. The storage service records both the person and the agent on every version and event, so the UI can show "Claude Code for Priya", the run too when the token has `run`, and the device when it has `dev` ("Claude Code on Priya's Mac").
 
 A task run's agent gets the root of its task's team folder only, as the task is now, from the runner (`POST /internal/runs/:runId/storage-token`) and from the MCP server alike. When the person can no longer reach that root, it gets no token.
 
@@ -63,6 +64,17 @@ Every storage token the API mints for an agent run carries the run's id in `run`
 - **`run` needs `act`.** On a token without an agent in `act`, the storage service ignores `run`: a run's changes are its agent's.
 - **A `run` that isn't a UUID makes the token invalid** (`401`), never a change recorded under some other run.
 - **Tokens without `run` stay valid.** A token minted before the claim existed (they live 10 minutes) works as before, and its changes have `runId: null`. Consumers that need a change's run fall back to their old rule for those (`contracts/routines.md`, "Loop guard"; `contracts/product-api.md`, "Inbox").
+- The claim grants nothing: what a token may do is still `roots`.
+
+## Devices
+
+The desktop app labels the storage tokens it asks for with the device they are used on, so a change says where it was made: "Claude Code on Priya's Mac", "Priya Shah on Priya's Mac" (`contracts/desktop.md`, "Agent and device labels").
+
+- **Only the API sets it, only for a session made by desktop sign-in** that asks with `{ device }` on `POST /v1/workspaces/:id/storage-token`. Every other token has none: a browser's, an API key's, a run's.
+- **With or without `act`.** `dev` alone is the person on that device; with `act` (Claude Code), the agent on that device.
+- **The storage service takes a change's device from the token alone.** A `device` in a request body, header or query string, or in the internal routes' `by`, is ignored.
+- **A `dev` that isn't a string of 1 to 64 characters (counted as characters, not bytes), or that holds a control character, makes the token invalid** (`401`), never a change recorded with some other device.
+- **Tokens without `dev` stay valid**, and their changes have `device: null`, as do changes from before the claim existed.
 - The claim grants nothing: what a token may do is still `roots`.
 
 ## Move tickets

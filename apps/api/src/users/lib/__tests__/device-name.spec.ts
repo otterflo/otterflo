@@ -54,4 +54,13 @@ describe('device names', () => {
     expect(deviceKey(` ${UA.chromeMac} `)).toBe(UA.chromeMac);
     expect(deviceKey(null)).toBe('');
   });
+
+  it('names a desktop sign-in session after its device, one device per name', () => {
+    const ua = "Otterflo/0.4.0 (macOS; Priya's Mac)";
+    expect(deviceName(ua, "Priya's Mac")).toBe("the Otterflo app on Priya's Mac");
+    expect(deviceKey(ua, "Priya's Mac")).toBe(deviceKey("Otterflo/0.5.0 (macOS; Priya's Mac)", "Priya's Mac"));
+    expect(deviceKey(ua, "Priya's Mac")).not.toBe(deviceKey(ua, null));
+    // Without the session's device, the user agent alone says only that it is the app.
+    expect(deviceName(ua, null)).toBe('the Otterflo app');
+  });
 });

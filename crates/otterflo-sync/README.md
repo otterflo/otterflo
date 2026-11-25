@@ -1,0 +1,149 @@
+# otterflo-sync
+
+Otterflo's sync engine. It shows every workspace as a drive in Finder (macOS File Provider, through UniFFI), and the `otterflo` CLI will use it too. It works over the storage API (`contracts/storage-api.yaml`) with storage tokens it asks the app for, and keeps its state in SQLite, one file per drive. The contract is `contracts/desktop.md`, "The sync engine".
+
+License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
+
+## Layout
+
+| File | What |
+|---|---|
+| `src/engine.rs` | `Engine`: one drive. Items, enumeration, downloads, uploads, conflicts |
+| `src/ffi.rs` | `DriveEngine`: the engine for Swift, on its own Tokio runtime, and the free functions |
+| `src/token.rs` | `Credentials` (the callback that mints tokens), the token cache |
+| `src/api_credentials.rs` | `ApiCredentials`: `Credentials` for Rust callers, with an API key or a desktop session token |
+| `src/client.rs` | The storage API over HTTP: retries, `401` refresh, error mapping |
+| `src/state.rs` | The SQLite state: items, versions held, the cursor, the chunk index, conflicts, agent edits |
+| `src/cache.rs` | The chunk cache, 2 GB by default, least recently used first |
+| `src/feed.rs` | The live feed (`/v1/feed`) as a "changes available" signal |
+| `src/never_synced.rs` | The "Never synced" list, the only place it lives |
+| `src/names.rs` | Name rules, conflict copy names, media types |
+| `src/mirror.rs` | `Mirror`: a two-way mirror into a plain folder (the demo, the CLI's start) |
+| `src/bin/otterflo-sync-demo.rs` | The demo |
+| `scripts/swift-bindings.sh` | Builds for the Mac and writes the Swift bindings |
+| `tests/` | Integration tests against the dev stack |
+
+## The model
+
+- **One engine per drive.** A drive is a File Provider domain, `<userId>.<workspaceId>`. Give each its own `state_dir`, such as `<App Group>/Sync/<userId>.<workspaceId>`.
+- **Item ids** are node ids. The drive's root is `"root"` (`rootItemId()`): map `NSFileProviderItemIdentifier.rootContainer` to it and back. The root's children are the team folders, whose `parent_id` is `"root"`.
+- **Versions** (`ItemVersion`, two strings; store them as UTF-8 `Data` in `NSFileProviderItemVersion`):
+  - `content`: a file's storage version (`"3"`); a folder's change counter, bumped when something directly in it comes, goes or is renamed.
+  - `metadata`: bumped when the item's name, folder or media type changes.
+  - `modify_item` commits content against `base_version.content`, so pass back what the system gives you.
+- **Anchors** are `t1:<tree cursor>`. Store them as UTF-8 `Data` in `NSFileProviderSyncAnchor`.
+- **Team folders** can't be created, renamed, moved or deleted from a drive (`capabilities` says so; the engine answers `NotPermitted`).
+
+## API
+
+The Swift names are what UniFFI generates (`import OtterfloSync`). Every `async` call runs on the engine's runtime: await it from any task. A cancelled Swift task stops the work.
+
+| Swift (`DriveEngine`) | File Provider | What it does |
+|---|---|---|
+| `init(config:credentials:)` | domain setup | Opens the drive's state. Nothing is fetched yet |
+| `rootItem()` | `item(for: .rootContainer)` | The workspace, named `config.displayName` |
+| `item(id:)` | `item(for:)` | One item, fresh from the server; the stored one while offline |
+| `enumerateItems(containerId:page:)` | `enumerateItems` of a folder | A page of a folder's children (`"root"`: the team folders). The first page (`page: nil`) lists the folder from the server; pass `nextPage` back for more |
+| `enumerateWorkingSet(page:)` | `enumerateItems` of `.workingSet` | Every item of the drive. The first page reads the whole tree and sets the cursor to match |
+| `currentAnchor()` | `currentSyncAnchor` | The stored cursor, or the server's position now |
+| `enumerateChanges(anchor:)` | `enumerateChanges(from:)` | `ChangeSet`: `updated` (parents first), `deleted` ids, the next `anchor`. `moreComing` is always false; report `updated` in batches if you like |
+| `fetchContents(id:version:progress:)` | `fetchContents(for:version:)` | Downloads into a new file in `config.tempDir` (`FetchedContents.path`, yours to move) and returns the item at that version |
+| `createItem(parentId:name:kind:contentsPath:agent:progress:)` | `createItem(basedOn:...)` | A folder, or a file from `contentsPath` (empty when nil) |
+| `modifyItem(id:baseVersion:changes:agent:progress:)` | `modifyItem(...)` | Rename (`changes.name`), move (`changes.parentId`) and/or new content (`changes.contentsPath`). Other changed fields (dates, tags, xattrs) aren't stored: pass none and the item comes back as is |
+| `deleteItem(id:baseVersion:)` | `deleteItem(identifier:baseVersion:...)` | A soft delete in Otterflo (restorable from version history), with everything in a folder |
+| `startFeed(listener:)`, `stopFeed()` | `signalEnumerator(for: .workingSet)` | `listener.changesAvailable()` when the workspace changed (debounced); `feedStatus` reports `connecting`, `live`, `offline(message)`, `stopped` |
+| `neverSyncs(parentId:name:)` | before `createItem` | Whether that name in that folder is on the "Never synced" list |
+| `conflicts()`, `dismissConflict(id:)` | | Conflicts "Keep both" resolved, newest first |
+| `noteAgentEdit(path:agent:)` | | Claude Code changed the file at `path` (a storage path): its next commit within 2 minutes is labeled for the agent |
+| `status()` | | Cursor, items, conflicts, cache bytes and cap |
+
+`WriteOutcome` (from create and modify): `item`, `shouldFetchContent` and `conflict`. Pass `shouldFetchContent` to the completion handler's `shouldFetchContent`.
+
+Free functions: `rootItemId()`, `isNeverSynced(path:)`, `neverSyncedList()`, `conflictCopyName(name:device:)`, and two for the app, which opens the same state file as the extension: `recordAgentEdit(stateDir:path:agent:)` and `readConflicts(stateDir:)`.
+
+`EngineConfig`: `workspaceId`; `stateDir`; `tempDir` (use `NSFileProviderManager.temporaryDirectoryURL()`; `<stateDir>/tmp` when nil); `deviceName` ("Priya's Mac", at most 64 characters used); `cacheMaxBytes` (2 GB when nil); `displayName` (the workspace's name).
+
+In Rust, `Engine` has the same methods (`Engine::open(config, credentials)`), plus `refresh()` (bring the state up to date from the stored cursor) and `held(id)`. `start_feed(engine, listener)` returns a `FeedHandle`.
+
+### Callbacks Swift implements
+
+- **`Credentials`** (async):
+  - `storageToken(request:)`: `POST /v1/workspaces/:id/storage-token` with the account's session token (`Authorization: Bearer ofd_…`) and the body `{ agent?, device? }` from `TokenRequest`. Return the answer's `token` and `storageUrl`. The engine reads `exp` and `roots` from the token, keeps it until a minute before it expires, asks again after a `401`, and refuses a token for another workspace. Throw `CredentialsError.NotSignedIn` when the session is gone.
+  - `moveTicket(nodeId:parentId:)`: `POST /v1/workspaces/:id/move-tickets` `{ nodeId, parentId }`, returning `ticket`. Only moves into another team folder ask.
+- **`ProgressListener`** (sync, optional per call): `progress(completed:total:)` in bytes. Return `false` to cancel; the call fails with `Cancelled`.
+- **`ChangeListener`**: see `startFeed`.
+
+### Labels
+
+Every token request carries `device: config.deviceName`. A commit of a file Claude Code changed asks for `{ agent: "claude-code", device }` (`contracts/desktop.md`, "Agent and device labels"), either because the call passed `agent: "claude-code"` or because the app recorded the edit (`recordAgentEdit`, or `noteAgentEdit` on the engine) less than 2 minutes before. The mark is used once. Only desktop sessions may send labels; `ApiCredentials` leaves them out for API keys.
+
+## Behavior
+
+- **Downloads** read the version's manifest and take chunks from the cache or the server (4 at a time), checking each chunk's hash and the whole file's. A damaged cached chunk is dropped and downloaded again.
+- **Uploads** chunk the file with `otterflo-chunk` (64 KiB or less goes inline), ask which chunks are missing (`/v1/uploads`), upload those (4 at a time), then commit with `baseVersion`. A file that changes while it uploads fails with `Local` ("try again"). Content the same as the base version is not committed again. If the server lost uploaded chunks (`422 missing_chunks`), they are uploaded once more.
+- **Conflicts, "Keep both".** A `409` on a content commit: Otterflo's version stays the item (`shouldFetchContent`), and this device's content is saved next to it as `<name> (<device>).<ext>` (`<name> (<device> 2).<ext>` when taken), then reported in `conflict` and kept in `conflicts()`. If both sides saved the same content, there is no conflict. Creating a file whose name is taken: the same content uses the existing file, different content is kept both ways (the outcome's item is the copy, so the system renames its file). Creating a folder whose name is taken uses the existing folder.
+- **Moves, renames and deletes** go through `PATCH` and `DELETE /v1/nodes/:id`; a move into another team folder gets a move ticket first. A delete based on an older version than Otterflo's fails with `DeletionRejected`, and the file stays. An item already gone counts as deleted.
+- **Never synced** (`src/never_synced.rs`): `.DS_Store`, `._*`, `Icon\r`, `.localized`, `.Trashes`, `.claude/settings.local.json`, `*.swp`, `*~`, `.#*`, compared without regard to ASCII case. Anything inside a listed folder stays too. Creating or renaming to such a name fails with `NeverSynced`; such files in Otterflo (put there some other way) never show in enumerations or changes.
+- **The chunk cache** lives in `<stateDir>/chunks`, capped at `cacheMaxBytes`, least recently used first.
+- **State** is `<stateDir>/state.sqlite3` (WAL, busy timeout 5 s), schema version in `PRAGMA user_version`. Tables: `meta` (the cursor), `items`, `versions` (what this device holds), `chunks`, `conflicts`, `agent_edits`.
+- **The feed** connects to `/v1/feed?since=<cursor>` with the token as the `bearer.<token>` subprotocol, reconnects after `4401` with a fresh token and after `4410` from the server's position now, and retries with a growing pause (at most 30 s) while offline.
+
+## Errors
+
+`SyncError` cases, and the `NSFileProviderError` each one maps to:
+
+| `SyncError` | Swift | When |
+|---|---|---|
+| `NotSignedIn` | `.notAuthenticated` | No token: signed out, or the session ended |
+| `Offline` | `.serverUnreachable` | No answer, or the service asked to try later |
+| `NotFound` | `.noSuchItem` | The item isn't in Otterflo (or never syncs) |
+| `NotPermitted` | `CocoaError(.fileWriteNoPermission)` | Team folders, the root, a read-only team folder |
+| `NameTaken` | `.filenameCollision` | A rename or move into a taken name |
+| `NeverSynced` | `.excludedFromSync` | A name on the "Never synced" list |
+| `DeletionRejected` | `.deletionRejected` | The file changed in Otterflo after the base version |
+| `AnchorExpired` | `.syncAnchorExpired` | The anchor can't be used: enumerate the working set again |
+| `Cancelled` | `CocoaError(.userCancelled)` | A progress listener returned false |
+| `TooLarge` | `.insufficientQuota` | Over 16 GiB |
+| `Invalid`, `Server`, `Local` | `.cannotSynchronize` | Anything else |
+
+## Swift bindings
+
+```sh
+crates/otterflo-sync/scripts/swift-bindings.sh
+```
+
+It builds the crate for `aarch64-apple-darwin` (release; `PROFILE=debug` for debug) and writes `OtterfloSync.swift`, `OtterfloSyncFFI.h` and `OtterfloSyncFFI.modulemap` into `apps/desktop/macos/Generated/`. To use them in Xcode:
+
+- Compile `OtterfloSync.swift` in the extension's target, in Swift 5 mode (UniFFI 0.32's async callback helpers don't pass Swift 6's strict data-race checks).
+- Point the C module at the modulemap: `OTHER_SWIFT_FLAGS = -Xcc -fmodule-map-file=$(SRCROOT)/Generated/OtterfloSyncFFI.modulemap` and `SWIFT_INCLUDE_PATHS = $(SRCROOT)/Generated`.
+- Link `target/aarch64-apple-darwin/release/libotterflo_sync.a` and the frameworks `CoreFoundation`, `CoreServices`, `Security` and `SystemConfiguration`.
+- `MACOSX_DEPLOYMENT_TARGET` defaults to 13.0 in the script; set it to the extension's.
+
+Run the script again after changing the engine's API. The generated files are build output.
+
+## The demo
+
+`otterflo-sync-demo` mirrors one workspace into a plain folder, both ways, and keeps watching: local changes (`notify`), the change feed, and a pass every 30 seconds.
+
+```sh
+OTTERFLO_API_KEY=ofk_... cargo run -p otterflo-sync --bin otterflo-sync-demo -- --workspace <workspace id> ~/Otterflo-demo
+```
+
+Options: `--api <url>` (default `http://api.otterflo.localhost:4300`), `--device <name>`, `--cache-mb <n>`, `--once` (one pass, then print what it did). `OTTERFLO_SESSION_TOKEN` works instead of an API key. The engine's state goes in `<folder>/.otterflo-sync`.
+
+The folder holds the team folders, as a drive does. A new folder at the top stays local (team folders are made in Otterflo). A rename here is a delete and a create, so the file starts a new history; renames in Otterflo move the local file. Both sides changing one file keeps both, as in the drive.
+
+## Tests
+
+```sh
+cargo test -p otterflo-sync
+```
+
+- Unit tests in each module: the "Never synced" list, conflict names, the token cache, the state, the chunk cache's eviction, anchors, error mapping.
+- `tests/engine.rs` and `tests/mirror.rs` run against the dev stack (`make up`), through nginx: each test signs up a new person with a workspace and two team folders. They cover downloads (and the cache), uploads of new and changed files, renames, moves (across team folders too) and deletes, two writers (keep both), the "Never synced" list, the cursor across a restart, the feed, Claude Code's labels (end to end once the API has desktop sign-in), the UniFFI object from a non-Tokio executor, and the mirror both ways, after a restart and unattended. Without the stack they say so and pass. `OTTERFLO_API_URL` and `OTTERFLO_WEB_URL` point them elsewhere.
+
+## Not yet
+
+- Per-item sync state (uploading, downloading) for Finder badges: File Provider tracks transfers itself; conflicts are in `conflicts()`.
+- Choosing which team folders sync.
+- Windows and Linux file systems: the mirror works there, File Provider is macOS only.

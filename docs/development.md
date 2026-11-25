@@ -277,6 +277,32 @@ The compose profile `remote-runner` runs the runner in remote mode (`contracts/r
 
 `apps/api/test/remote-runners.e2e-spec.ts` plays the runner over HTTP, and its last block starts `otterflo-runner remote` in the `runner` container against demo-db (skipped, saying why, without them).
 
+## The desktop app
+
+The Otterflo app for macOS (`apps/desktop`, `contracts/desktop.md`) is the one part that builds and runs on the host Mac, not in Docker: it is a Mac app, signed with the Mac's keys, with a File Provider extension. It needs Xcode, the Rust toolchain in `rust-toolchain.toml` and the Node and pnpm above. Its Rust code is a cargo workspace of its own (`apps/desktop/src-tauri`, with `apps/desktop/hook`), outside the repository's, so `make test` in Docker never builds it.
+
+| What | Command, in `apps/desktop` |
+|---|---|
+| A debug app, `src-tauri/target/debug/bundle/macos/Otterflo.app` | `pnpm tauri:build:debug` |
+| A release build | `pnpm tauri:build` |
+| Unit tests (the app and the hook helper) | `cargo test --workspace --manifest-path src-tauri/Cargo.toml` |
+| Lints | `cargo clippy --workspace --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings` |
+
+- **Which Otterflo.** The windows load the web app from its address, and the app calls the API at `api.` beside it: `OTTERFLO_WEB_URL` and `OTTERFLO_API_URL`, read when the app starts or, failing that, when it is built. Debug builds default to the dev stack (`http://app.otterflo.localhost:4300`), release builds to `https://app.otterflo.com`. The web app isn't bundled; whatever serves it must be built for the same API (`VITE_API_URL`, `VITE_STORAGE_URL`). App Transport Security allows plain HTTP to `*.otterflo.localhost` only (`src-tauri/Info.plist`).
+- **Signing.** Builds sign with the one identity `macos/scripts/signing-identity.sh` allows: the SHA-1 in `macos/Signing.local.xcconfig` (`OTTERFLO_SIGNING_IDENTITY`), whose certificate must belong to `DEVELOPMENT_TEAM`. Never a name such as "Apple Development": a Mac can hold several teams' identities. Without a team, the app is signed to run locally, accounts go in the login keychain, and the drive extension can't load (`contracts/desktop.md`, "Signing the app").
+- **Signing in** goes through the browser and comes back on `otterflo://signed-in`, so it needs the bundled app, registered with Launch Services (opening it once does that; `lsregister -f <app>` does it without opening).
+- **Logs** go to stderr: run `Otterflo.app/Contents/MacOS/otterflo-desktop` from a terminal, with `OTTERFLO_LOG=info,otterflo_desktop=debug`. Debug builds also log the pages' errors and every bridge call.
+- **Debug builds only:**
+
+| Variable | What |
+|---|---|
+| `OTTERFLO_OPEN_WITH=<program>` | Opens links (the sign-in page) with that program instead of the default browser, which may hold your own session. Tests capture the sign-in address this way and open it in a browser of their own |
+| `OTTERFLO_DRIVES=folders` | Drives as plain folders under `~/Otterflo`, without the File Provider extension |
+| `OTTERFLO_OPEN_MENU_BAR=1` | Opens the menu bar extra's panel once, a few seconds after start, the way a click does |
+
+- **Claude Code.** The app only ever runs `claude --version` and `claude mcp add|remove`. To try Connect without touching your own Claude Code, start the app with `CLAUDE_CONFIG_DIR` set to an empty folder: `claude mcp …` and the hook's `settings.json` then go there, and `CLAUDE_CONFIG_DIR=<that folder> claude mcp list`, run in the drive's folder, shows the connection.
+- **The web pages** for the app (`apps/web/src/features/desktop`) run in the dev server like the rest of the web app, and show only when `window.otterfloDesktop` is there.
+
 ## Webhooks
 
 Routines can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (`contracts/routines.md`, "Webhook"). It is the one public route that takes requests from outside any session, so each layer lets it through on purpose:

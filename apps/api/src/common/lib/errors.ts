@@ -21,6 +21,7 @@ export type ErrorCode =
   | 'email_unverified'
   | 'no_model'
   | 'included_spent'
+  | 'invalid_grant'
   | 'internal';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
@@ -56,6 +57,13 @@ export const lastOwner = (message = 'A workspace needs an owner. Make someone el
 
 export const rateLimited = (message = 'Too many requests. Slow down and try again.') =>
   new AppError('rate_limited', message, 429);
+
+/**
+ * 400: a desktop sign-in code that is wrong, used, expired, or doesn't match its verifier
+ * (contracts/desktop.md, "Signing in"). One answer for all of them, as OAuth's `invalid_grant`.
+ */
+export const invalidGrant = (message = 'This sign-in code is not valid. Sign in from the app again.') =>
+  new AppError('invalid_grant', message, 400);
 
 export const storageUnavailable = (message = 'The storage service is unavailable. Try again shortly.') =>
   new AppError('storage_unavailable', message, 503);

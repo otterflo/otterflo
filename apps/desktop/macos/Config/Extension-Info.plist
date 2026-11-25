@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Otterflo</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>otterflo.localhost</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
+	<key>OtterfloAppGroup</key>
+	<string>$(OTTERFLO_APP_GROUP)</string>
+	<key>OtterfloKeychainGroup</key>
+	<string>$(OTTERFLO_KEYCHAIN_GROUP)</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.fileprovider-nonui</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).FileProviderExtension</string>
+		<key>NSExtensionFileProviderDocumentGroup</key>
+		<string>$(OTTERFLO_APP_GROUP)</string>
+		<key>NSExtensionFileProviderSupportsEnumeration</key>
+		<true/>
+		<key>NSExtensionFileProviderAllowsContextualMenuDownloadEntry</key>
+		<false/>
+		<key>NSExtensionFileProviderActions</key>
+		<array>
+			<dict>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).action.open-in-otterflo</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Open in Otterflo</string>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>fileproviderItems.@count == 1</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).action.open-in-claude-code</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Open in Claude Code</string>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>fileproviderItems.@count == 1</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).action.keep-on-this-mac</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Keep on this Mac</string>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>SUBQUERY(fileproviderItems, $i, NOT ('kept.inherited' IN $i.resolvedUserInfo.@allKeys)).@count &gt; 0</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).action.remove-download</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Remove download</string>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>SUBQUERY(fileproviderItems, $i, $i.userInfo.kept == YES OR ($i.isDownloaded == YES AND NOT ('kept.inherited' IN $i.resolvedUserInfo.@allKeys))).@count &gt; 0</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).action.copy-link</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Copy Otterflo link</string>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>fileproviderItems.@count &gt; 0</string>
+			</dict>
+		</array>
+		<key>NSFileProviderDecorations</key>
+		<array>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).conflict</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>BadgeImageType</key>
+				<string>com.apple.icon-decoration.badge.warning</string>
+				<key>Label</key>
+				<string>Conflict</string>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).conflictLabel</string>
+				<key>Category</key>
+				<string>Sharing</string>
+				<key>Label</key>
+				<string>Changed here and in Otterflo</string>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).syncing</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>BadgeImageType</key>
+				<string>com.apple.icon-decoration.badge.syncing</string>
+				<key>Label</key>
+				<string>Syncing</string>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).onThisMac</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>BadgeImageType</key>
+				<string>com.apple.icon-decoration.badge.checkmark</string>
+				<key>Label</key>
+				<string>On this Mac</string>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).keptLabel</string>
+				<key>Category</key>
+				<string>Sharing</string>
+				<key>Label</key>
+				<string>Kept on this Mac</string>
+			</dict>
+		</array>
+	</dict>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.otterflo.design</string>
+			<key>UTTypeDescription</key>
+			<string>Otterflo design</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+				<string>public.composite-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>design</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

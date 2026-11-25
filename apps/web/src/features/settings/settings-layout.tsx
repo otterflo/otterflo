@@ -1,4 +1,5 @@
 import { Link, Outlet } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import {
   ArrowLeft01Icon,
   ChartColumnIcon,
@@ -18,17 +19,22 @@ import {
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, type SettingsPage } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
+import { useDesktopSettingsNav } from "@/features/desktop/settings-nav";
 import { canManageWorkspace } from "./permissions";
 
-interface NavItem {
+export interface NavItem {
   page: SettingsPage;
   label: string;
   icon: IconSvgElement;
+  /** A logo in place of the icon (This Mac › Claude Code). */
+  logo?: ReactNode;
+  /** Shown as open on this page only, not on the pages under it (This Mac › Overview). */
+  exact?: boolean;
   /** Shown to owners and admins only (W99: members don't see runners). */
   admins?: boolean;
 }
 
-interface NavGroup {
+export interface NavGroup {
   label: string | null;
   items: NavItem[];
 }
@@ -73,7 +79,10 @@ export function SettingsLayout() {
   const admin = canManageWorkspace(workspace.role);
   // The Runners row counts the workspace's runners (W99); members never ask.
   const runners = useRunners(workspace.id, workspace.role);
-  const counts: Partial<Record<SettingsPage, number>> = { runners: runners.query.data?.length };
+  // This Mac (D16), after Account, in the Otterflo app only (features/desktop).
+  const desktop = useDesktopSettingsNav();
+  const nav = desktop ? [SETTINGS_NAV[0]!, desktop.group, ...SETTINGS_NAV.slice(1)] : SETTINGS_NAV;
+  const counts: Partial<Record<SettingsPage, number>> = { runners: runners.query.data?.length, ...desktop?.counts };
   return (
     <div className="flex min-h-0 flex-1">
       <nav
@@ -88,7 +97,7 @@ export function SettingsLayout() {
           <span className="truncate">Back to {workspace.name}</span>
         </Link>
         <div aria-hidden className="h-2.5 shrink-0" />
-        {SETTINGS_NAV.map((group) => (
+        {nav.map((group) => (
           <div
             key={group.label ?? "top"}
             role={group.label ? "group" : undefined}
@@ -120,14 +129,17 @@ function NavLink({ item, count }: { item: NavItem; count?: number }) {
   return (
     <Link
       {...at.settings(item.page)}
+      activeOptions={item.exact ? { exact: true } : undefined}
       className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:font-medium data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover"
     >
-      <HugeiconsIcon
-        icon={item.icon}
-        strokeWidth={1.5}
-        aria-hidden
-        className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-tint-foreground"
-      />
+      {item.logo ?? (
+        <HugeiconsIcon
+          icon={item.icon}
+          strokeWidth={1.5}
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-tint-foreground"
+        />
+      )}
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
       {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-tint-foreground">{count}</span> : null}
     </Link>

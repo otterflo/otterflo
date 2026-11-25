@@ -20,6 +20,8 @@ import { queryKeys } from "@/lib/api/queries";
 import type { Me } from "@/lib/api/types";
 import { legacyTarget, safePath } from "@/lib/links";
 import { ShellLayout } from "@/shell/app-frame";
+import { desktopBridge } from "@/features/desktop/bridge";
+import { desktopRoutes } from "@/features/desktop/routes";
 import { activities } from "@/shell/registry";
 import { activityRoutes } from "@/shell/routes";
 import { loadMe, safeRedirect } from "./routes/guards";
@@ -56,6 +58,8 @@ const validateAuthSearch = (search: Record<string, unknown>): AuthSearch => ({
 
 /** People who are already signed in skip the sign-in and sign-up pages. */
 async function skipIfSignedIn(queryClient: QueryClient, search: AuthSearch): Promise<void> {
+  // The Otterflo app signs in through the browser (contracts/desktop.md), on its first-run page.
+  if (desktopBridge()) throw redirect({ to: "/desktop/setup" });
   const me = await loadMe(queryClient).catch(() => null);
   if (!me) return;
   if (me.workspaces.length === 0) throw redirect({ to: "/onboarding" });
@@ -129,6 +133,14 @@ const inviteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/invite/$invitationId",
   component: lazyRouteComponent(() => import("@/features/settings/invite-page"), "InvitePage"),
+});
+
+// The desktop app's sign-in (D10c, contracts/desktop.md): signed in or out, no workspace needed.
+// The page reads its query string itself, exactly as the app sent it.
+const desktopSignInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/desktop/sign-in",
+  component: lazyRouteComponent(() => import("@/features/auth/desktop-sign-in"), "DesktopSignInPage"),
 });
 
 // `/` and the picker (W90) ------------------------------------------------------------------
@@ -240,6 +252,9 @@ const routeTree = rootRoute.addChildren([
   onboardingRoute,
   newWorkspaceRoute,
   inviteRoute,
+  desktopSignInRoute,
+  // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
+  ...desktopRoutes(rootRoute),
   workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),
   ...devRoutes,
   legacyRoute,

@@ -7,6 +7,7 @@ import { emailOTP, organization } from 'better-auth/plugins';
 import type { Pool } from 'pg';
 import { inviteUrl } from '../../common/lib/app-links.js';
 import { type Env, trustedOrigins } from '../../config/lib/env.js';
+import { desktopBearer } from '../../desktop/lib/desktop-bearer.js';
 import { GENERAL_TEAM_COLOR, GENERAL_TEAM_NAME, TEAM_COLORS } from '../../teams/lib/team-colors.js';
 import { GENERAL_TEAM_ICON } from '../../teams/lib/team-icons.js';
 import { GENERAL_TEAM_KEY } from '../../teams/lib/team-key.js';
@@ -227,7 +228,15 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
     trustedOrigins: trustedOrigins(env),
 
     user: { modelName: AUTH_TABLES.user, fields: columns.user },
-    session: { modelName: AUTH_TABLES.session, fields: columns.session },
+    session: {
+      modelName: AUTH_TABLES.session,
+      fields: columns.session,
+      additionalFields: {
+        // Set only by desktop sign-in (POST /v1/desktop/token): the device the session is for.
+        // Such a session works as a bearer token (desktopBearer); no one can set it otherwise.
+        desktopDevice: { type: 'string', required: false, input: false, fieldName: 'desktop_device' },
+      },
+    },
     account: {
       modelName: AUTH_TABLES.account,
       fields: columns.account,
@@ -311,6 +320,9 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
     hooks: { before: guardrails },
 
     plugins: [
+      // Desktop sign-in's sessions as bearer tokens, and only those (contracts/desktop.md).
+      desktopBearer(),
+
       // Email codes (contracts/onboarding.md, "Sign up"). Signing in with a code proves the inbox,
       // so a new account starts verified and a known one becomes verified. Codes are stored hashed.
       emailOTP({

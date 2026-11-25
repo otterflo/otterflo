@@ -142,7 +142,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     await priya.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
     const result = await held;
     expect(result.isError).toBeFalsy();
-    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: { id: 'otterflo', name: 'Otterflo' }, runId });
+    expect(t.storage.seenAccess.at(-1)!.author).toEqual({ userId: priya.userId, name: 'Priya Shah', agent: { id: 'otterflo', name: 'Otterflo' }, runId, device: null });
     expect((await approvalRow(card.id)).used_at).not.toBeNull();
     await eventually(async () => ((await run(runId)).status === 'running' ? true : undefined));
     expect((await controls(runId)).map((control) => control.type)).toEqual(['hold', 'release']);

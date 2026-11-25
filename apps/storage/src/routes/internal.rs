@@ -61,9 +61,9 @@ pub async fn roots(
     Ok(Json(json!({ "roots": roots })))
 }
 
-/// Who the product API says changed a share root: a person, and an agent if any. Never a run:
-/// a change's run comes from an access token's `run` claim only, so a `runId` sent here is
-/// ignored.
+/// Who the product API says changed a share root: a person, and an agent if any. Never a run or
+/// a device: those come from an access token's `run` and `dev` claims only, so a `runId` or
+/// `device` sent here is ignored.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct By {
@@ -80,6 +80,7 @@ impl From<By> for Author {
             name: by.name,
             agent: by.agent,
             run_id: None,
+            device: None,
         }
     }
 }

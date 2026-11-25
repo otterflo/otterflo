@@ -1,0 +1,157 @@
+//! Finding the person's own Claude Code (contracts/desktop.md, "Claude Code"): `claude` on the
+//! login shell's `PATH`, then the usual install places, and its version from `claude --version`.
+//! Nothing else ever runs `claude` here except its `mcp` subcommands (./mcp.rs).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::process::Command;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Installed {
+    pub installed: bool,
+    /// `2.1.323`, from `claude --version`.
+    pub version: Option<String>,
+    /// Where it is: `/Users/priya/.local/bin/claude`.
+    pub path: Option<String>,
+}
+
+const PATH_START: &str = "__OTTERFLO_PATH_START__";
+const PATH_END: &str = "__OTTERFLO_PATH_END__";
+
+/// Where Claude Code's installers put it, beside whatever the login shell's `PATH` says.
+pub fn usual_places(home: &Path) -> Vec<PathBuf> {
+    vec![
+        home.join(".local/bin/claude"),
+        home.join(".claude/local/claude"),
+        PathBuf::from("/opt/homebrew/bin/claude"),
+        PathBuf::from("/usr/local/bin/claude"),
+        home.join(".npm-global/bin/claude"),
+        home.join(".bun/bin/claude"),
+        home.join(".volta/bin/claude"),
+    ]
+}
+
+/// The `PATH` a login shell printed between our markers, ignoring whatever else its profile printed.
+pub fn path_from_shell_output(output: &str) -> Option<String> {
+    let start = output.rfind(PATH_START)? + PATH_START.len();
+    let end = start + output[start..].find(PATH_END)?;
+    let path = output[start..end].trim();
+    (!path.is_empty()).then(|| path.to_string())
+}
+
+/// `2.1.323 (Claude Code)` → `2.1.323`. The first word that starts with a digit and has a dot.
+pub fn parse_version(output: &str) -> Option<String> {
+    output
+        .split_whitespace()
+        .map(|word| word.trim_start_matches('v').trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.'))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.'))
+        .map(str::to_string)
+}
+
+/// The first `claude` that is a file and executable: each `PATH` folder in order, then the usual places.
+pub fn find_in(path_var: Option<&str>, usual: &[PathBuf], is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    path_var
+        .into_iter()
+        .flat_map(|path| path.split(':'))
+        .filter(|dir| !dir.is_empty() && dir.starts_with('/'))
+        .map(|dir| Path::new(dir).join("claude"))
+        .chain(usual.iter().cloned())
+        .find(|candidate| is_executable(candidate))
+}
+
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
+}
+
+/// The login shell's `PATH`, the way a terminal would see it. Profiles that print, prompt or hang
+/// are cut off after a few seconds.
+pub async fn login_shell_path() -> Option<String> {
+    let shell = std::env::var("SHELL").ok().filter(|shell| shell.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
+    let script = format!("printf '\\n{PATH_START}%s{PATH_END}\\n' \"$PATH\"");
+    // Interactive too, as Terminal starts it, so a PATH set in ~/.zshrc counts.
+    for flags in [["-i", "-l", "-c"].as_slice(), ["-l", "-c"].as_slice()] {
+        let mut command = Command::new(&shell);
+        command.args(flags).arg(&script).stdin(std::process::Stdio::null()).kill_on_drop(true);
+        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(8), command.output()).await
+            && let Some(path) = path_from_shell_output(&String::from_utf8_lossy(&output.stdout))
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Finds Claude Code and asks it its version (`claude --version` only).
+pub async fn detect(home: &Path) -> Installed {
+    let path_var = login_shell_path().await.or_else(|| std::env::var("PATH").ok());
+    let Some(found) = find_in(path_var.as_deref(), &usual_places(home), executable) else {
+        return Installed::default();
+    };
+    let mut command = Command::new(&found);
+    command.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    if let Some(path) = &path_var {
+        command.env("PATH", path);
+    }
+    let version = match tokio::time::timeout(Duration::from_secs(10), command.output()).await {
+        Ok(Ok(output)) if output.status.success() => parse_version(&String::from_utf8_lossy(&output.stdout)),
+        _ => None,
+    };
+    Installed { installed: true, version, path: Some(found.display().to_string()) }
+}
+
+/// The login shell's `PATH`, for running `claude mcp …` the way a terminal would.
+pub async fn shell_path_or_default() -> String {
+    login_shell_path()
+        .await
+        .or_else(|| std::env::var("PATH").ok())
+        .unwrap_or_else(|| "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_version_line() {
+        assert_eq!(parse_version("2.1.323 (Claude Code)\n").as_deref(), Some("2.1.323"));
+        assert_eq!(parse_version("claude v2.0.1").as_deref(), Some("2.0.1"));
+        assert_eq!(parse_version("Claude Code 1.0.98 (build abc)").as_deref(), Some("1.0.98"));
+        assert_eq!(parse_version("command not found"), None);
+        assert_eq!(parse_version(""), None);
+    }
+
+    #[test]
+    fn finds_the_path_between_the_markers() {
+        let noisy = format!("Welcome back!\nnvm is loaded\n{PATH_START}/opt/homebrew/bin:/usr/bin{PATH_END}\nbye\n");
+        assert_eq!(path_from_shell_output(&noisy).as_deref(), Some("/opt/homebrew/bin:/usr/bin"));
+        assert_eq!(path_from_shell_output("no markers"), None);
+        assert_eq!(path_from_shell_output(&format!("{PATH_START}{PATH_END}")), None);
+        // A profile that echoes the marker itself: the last one wins.
+        let twice = format!("{PATH_START}junk\n{PATH_START}/bin{PATH_END}");
+        assert_eq!(path_from_shell_output(&twice).as_deref(), Some("/bin"));
+    }
+
+    #[test]
+    fn path_folders_come_before_the_usual_places() {
+        let usual = usual_places(Path::new("/Users/priya"));
+        let exists = |found: &[&str]| {
+            let found: Vec<PathBuf> = found.iter().map(PathBuf::from).collect();
+            move |path: &Path| found.iter().any(|f| f == path)
+        };
+        assert_eq!(
+            find_in(Some("/usr/bin:/opt/homebrew/bin"), &usual, exists(&["/opt/homebrew/bin/claude", "/Users/priya/.local/bin/claude"])),
+            Some(PathBuf::from("/opt/homebrew/bin/claude"))
+        );
+        assert_eq!(
+            find_in(Some("/usr/bin"), &usual, exists(&["/Users/priya/.local/bin/claude"])),
+            Some(PathBuf::from("/Users/priya/.local/bin/claude"))
+        );
+        // Relative PATH entries are skipped: they depend on where the app was started.
+        assert_eq!(find_in(Some("bin:"), &usual, exists(&["bin/claude"])), None);
+        assert_eq!(find_in(None, &usual, exists(&[])), None);
+    }
+}

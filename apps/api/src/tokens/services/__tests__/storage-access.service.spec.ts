@@ -4,7 +4,7 @@ import type { Env } from '../../../config/lib/env.js';
 import type { TeamsService } from '../../../teams/services/teams.service.js';
 import type { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
 import type { AccessTokensService } from '../access-tokens.service.js';
-import { StorageAccessService } from '../storage-access.service.js';
+import { StorageAccessService, storageTokenLabels } from '../storage-access.service.js';
 
 const workspaceId = '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41';
 const runId = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
@@ -57,5 +57,52 @@ describe('storage tokens for runs', () => {
     await service.issue({ ...person, apiKey: { id: 'key-1', name: 'Scripts', workspaceId } }, workspaceId);
     await service.issue(person, workspaceId, { id: 'claude-code', name: 'Claude Code' });
     expect(minted.map((input) => input.runId)).toEqual([null, null, null]);
+  });
+});
+
+describe('agent and device labels (contracts/desktop.md)', () => {
+  const desktop: Actor = { ...person, desktop: { device: "Priya's Mac" } };
+  const claude = { id: 'claude-code', name: 'Claude Code' };
+
+  it('lets a desktop sign-in session label its token with Claude Code and the device', async () => {
+    expect(storageTokenLabels(desktop, { agent: 'claude-code', device: "  Priya's Mac " })).toEqual({ agent: claude, device: "Priya's Mac" });
+    expect(storageTokenLabels(desktop, { device: "Priya's Mac" })).toEqual({ device: "Priya's Mac" });
+    expect(storageTokenLabels(desktop, { agent: 'claude-code' })).toEqual({ agent: claude });
+    expect(storageTokenLabels(desktop, {})).toEqual({});
+
+    const { service, minted } = setup();
+    const { agent, device } = storageTokenLabels(desktop, { agent: 'claude-code', device: "Priya's Mac" });
+    await service.issue(desktop, workspaceId, agent, { device });
+    expect(minted[0]).toMatchObject({ agent: claude, device: "Priya's Mac", runId: null });
+  });
+
+  it('asks nothing of anyone who sends no labels', () => {
+    for (const actor of [person, desktop, { ...person, apiKey: { id: 'key-1', name: 'Scripts', workspaceId } }]) {
+      expect(storageTokenLabels(actor, undefined)).toEqual({});
+      expect(storageTokenLabels(actor, {})).toEqual({});
+    }
+  });
+
+  it('refuses labels from browser sessions, API keys and runs', () => {
+    const run: Actor = {
+      ...desktop,
+      apiKey: { id: `run:${runId}`, name: 'OpenCode', workspaceId },
+      run: { id: runId, agent: opencode, expiresAt: new Date() },
+    };
+    const key: Actor = { ...desktop, apiKey: { id: 'key-1', name: 'Scripts', workspaceId } };
+    for (const actor of [person, { ...person, desktop: null }, key, run]) {
+      for (const labels of [{ agent: 'claude-code' }, { device: "Priya's Mac" }]) {
+        expect(() => storageTokenLabels(actor, labels)).toThrow(/only for the Otterflo app/);
+      }
+    }
+  });
+
+  it('takes only Claude Code, and device names that fit', () => {
+    for (const agent of ['codex', 'opencode', 'otterflo', 'api-key', '', 'Claude Code']) {
+      expect(() => storageTokenLabels(desktop, { agent })).toThrow(/agent must be one of: claude-code/);
+    }
+    for (const device of ['', '   ', 'M'.repeat(65), 'Priya\nMac']) {
+      expect(() => storageTokenLabels(desktop, { device })).toThrow(/device must be 1 to 64 characters/);
+    }
   });
 });

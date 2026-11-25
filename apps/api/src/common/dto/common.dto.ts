@@ -6,7 +6,7 @@ export const Trim = () => Transform(({ value }) => (typeof value === 'string' ? 
 
 class ErrorDetail {
   @ApiProperty({
-    enum: ['unauthorized', 'forbidden', 'not_found', 'invalid', 'conflict', 'last_owner', 'storage_unavailable', 'rate_limited', 'internal'],
+    enum: ['unauthorized', 'forbidden', 'not_found', 'invalid', 'conflict', 'last_owner', 'storage_unavailable', 'rate_limited', 'invalid_grant', 'internal'],
     example: 'not_found',
   })
   code: string;

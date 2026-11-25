@@ -30,6 +30,11 @@ export interface AccessTokenClaims {
   act?: { type: 'agent'; id: string; name: string };
   /** The agent run the token is for: set only with `act`, when the API mints a run's token. */
   run?: string;
+  /**
+   * The device the changes are made on, such as "Priya's Mac": set only for the desktop app's
+   * labeled tokens (contracts/access-token.md, `dev`). At most 64 characters.
+   */
+  dev?: string;
   roots: RootGrants;
   iat: number;
   exp: number;
@@ -53,6 +58,8 @@ export function accessTokenClaims(input: {
   agent?: ActingAgent | null;
   /** The run the agent works in. Ignored without `agent`: a run's changes are its agent's. */
   runId?: string | null;
+  /** The device (the `dev` claim), for the desktop app's labeled tokens. */
+  device?: string | null;
   jti: string;
   now?: number;
 }): AccessTokenClaims {
@@ -65,9 +72,18 @@ export function accessTokenClaims(input: {
     name: input.name,
     ...(input.agent ? { act: { type: 'agent' as const, id: input.agent.id, name: input.agent.name } } : {}),
     ...(input.agent && input.runId ? { run: input.runId } : {}),
+    ...(input.device ? { dev: input.device } : {}),
     roots: input.roots,
     iat,
     exp: iat + TOKEN_TTL_SECONDS,
     jti: input.jti,
   };
 }
+
+/**
+ * The agents the desktop app may label a storage token with (contracts/desktop.md, "Agent and
+ * device labels"): Claude Code, the person's own, for now.
+ */
+export const LABEL_AGENTS: Readonly<Record<string, ActingAgent>> = {
+  'claude-code': { id: 'claude-code', name: 'Claude Code' },
+};

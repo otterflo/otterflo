@@ -92,3 +92,18 @@ describe('signing key encryption', () => {
     expect(sealPrivateKey(plaintext, kek, 'kid-1')).not.toBe(sealed);
   });
 });
+
+describe('access token claims', () => {
+  const base = { userId: 'u-1', name: 'Priya Shah', workspaceId: 'ws-1', roots: rootGrants('owner', []), jti: 'j-1', now: 1_800_000_000 };
+
+  it('puts the device in `dev`, with or without an agent, and only when there is one', () => {
+    expect(accessTokenClaims({ ...base, device: "Priya's Mac" }).dev).toBe("Priya's Mac");
+    expect(accessTokenClaims({ ...base, agent: { id: 'claude-code', name: 'Claude Code' }, device: "Priya's Mac" })).toMatchObject({
+      act: { type: 'agent', id: 'claude-code', name: 'Claude Code' },
+      dev: "Priya's Mac",
+    });
+    expect('dev' in accessTokenClaims(base)).toBe(false);
+    expect('dev' in accessTokenClaims({ ...base, device: null })).toBe(false);
+    expect('dev' in accessTokenClaims({ ...base, device: '' })).toBe(false);
+  });
+});

@@ -5,11 +5,13 @@ import type {
   Chat,
   CreateApiKeyInput,
   CreateChatInput,
+  CreateDesktopGrantInput,
   CreatedApiKey,
   CreateInvitationInput,
   CreateTeamInput,
   CreateWorkspaceInput,
   ApiKeySummary,
+  DesktopGrant,
   Invitation,
   Me,
   Member,
@@ -69,6 +71,9 @@ export function createApiClient({ baseUrl, fetch: fetchImpl }: ApiClientOptions)
 
     /** Sign-in methods besides email and password (proposed endpoint; 404 means none). */
     authProviders: () => request<AuthProviders>("GET", "/v1/auth/providers"),
+
+    /** Lets the desktop app sign in as the browser's person (contracts/desktop.md, "Signing in"). */
+    createDesktopGrant: (input: CreateDesktopGrantInput) => request<DesktopGrant>("POST", "/v1/desktop/grants", input),
 
     // Workspaces. Creating one also creates its storage side and the General team,
     // and makes it the active workspace.

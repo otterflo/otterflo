@@ -22,6 +22,8 @@ export class AccessTokensService {
     agent?: ActingAgent | null;
     /** The agent run the token is for (the `run` claim). */
     runId?: string | null;
+    /** The device (the `dev` claim): the desktop app's labeled tokens only. */
+    device?: string | null;
   }): Promise<MintedToken> {
     const key = await this.keys.signingKey();
     const claims = accessTokenClaims({ ...input, jti: randomUUID() });
