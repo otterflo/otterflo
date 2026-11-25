@@ -11,7 +11,7 @@ import { useCommandPalette } from "./command-palette-state";
  */
 export function TitleBar() {
   return (
-    <header className="flex h-[38px] shrink-0 items-center border-b border-border bg-sidebar pr-2.5 pl-3.5">
+    <header className="flex h-[38px] shrink-0 items-center border-b border-border bg-sidebar pr-2.5 pl-3">
       <div className="flex min-w-0 flex-1 items-center">
         <OtterMark size={20} title="Otterflo" />
       </div>

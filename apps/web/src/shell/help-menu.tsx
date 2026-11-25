@@ -81,11 +81,11 @@ export function HelpMenu() {
             render={
               <DropdownMenuTrigger
                 aria-label="Help"
-                className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground aria-expanded:bg-sidebar-accent aria-expanded:text-foreground"
+                className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground aria-expanded:bg-sidebar-accent aria-expanded:text-foreground"
               />
             }
           >
-            <HugeiconsIcon icon={HelpCircleIcon} strokeWidth={1.5} aria-hidden className="size-5" />
+            <HugeiconsIcon icon={HelpCircleIcon} strokeWidth={1.5} aria-hidden className="size-[22px]" />
           </TooltipTrigger>
           <TooltipContent side="right">Help</TooltipContent>
         </Tooltip>

@@ -6,7 +6,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
- * The activity bar (W04): 48 wide on the sidebar grey, 36px items with 20px muted icons, 4px
+ * The activity bar (W04): 44 wide on the sidebar grey, 32px items with 22px muted icons, 4px
  * apart. The open activity is tinted with an indigo icon. Clicking the open activity again hides
  * or shows its side panel. At the bottom, `footer`: help and the workspace square (W75), whose
  * menu holds Settings, so bottom activities don't get a button of their own.
@@ -34,7 +34,7 @@ export function ActivityBar({
   return (
     <nav
       aria-label="Activities"
-      className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
+      className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
     >
       <div className="flex flex-col items-center gap-1">{top.map(item)}</div>
       <div className="flex flex-col items-center gap-1.5">{footer}</div>
@@ -66,13 +66,13 @@ function ActivityBarItem({
               onToggleSidePanel();
             }}
             className={cn(
-              "relative flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
+              "relative flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
               "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
             )}
           />
         }
       >
-        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-5" />
+        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-[22px]" />
         {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} /> : null}
       </TooltipTrigger>
       <TooltipContent side="right">{activity.label}</TooltipContent>
@@ -87,7 +87,7 @@ function ActivityBadge({ useBadge }: { useBadge: () => number | null | undefined
   return (
     <span
       aria-label={`${count} new`}
-      className="absolute top-0.5 left-[19px] flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 border-sidebar bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums"
+      className="absolute -top-0.5 left-[18px] flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 border-sidebar bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums"
     >
       {count > 99 ? "99+" : count}
     </span>
