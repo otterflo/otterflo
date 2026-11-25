@@ -4,6 +4,7 @@ import { Input } from "@otterflo/ui/components/input";
 import { Switch } from "@otterflo/ui/components/switch";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { OtterLockup } from "@otterflo/ui/components/otter-lockup";
 import {
   AlarmClockIcon,
   ArrowTurnBackwardIcon,
@@ -123,10 +124,10 @@ export function FoundationsBoard() {
         </div>
       </Group>
 
-      <Group title="Type" note="Inter for all UI text, dense like a code editor: 13 is the body size. Bricolage only for the wordmark, Geist Mono only for code.">
+      <Group title="Type" note="Inter for all UI text, dense like a code editor: 13 is the body size. Geist Mono only for code. The word Otterflo is never typed: it is the outlined lockup.">
         <div className="flex flex-col">
-          <TypeRow name="Wordmark" spec="Bricolage Grotesque 800">
-            <span className="font-wordmark text-2xl font-extrabold">Otterflo</span>
+          <TypeRow name="Lockup" spec="Outlined, L-IO-10 · cap height 24">
+            <OtterLockup capHeight={24} />
           </TypeRow>
           <TypeRow name="Sign-in heading" spec="22/28 · 600">
             <span className="text-[22px]/7 font-semibold tracking-[-0.01em]">Welcome to Northwind</span>
@@ -221,11 +222,8 @@ export function FoundationsBoard() {
       </Group>
 
       <Group title="Brand blend" note="Brand moments only: the app icon, posters, sign-in art. Never inside product screens.">
-        <div
-          className="flex h-24 items-end rounded-xl p-4 font-wordmark text-2xl font-extrabold text-white"
-          style={{ backgroundImage: "var(--brand-blend)" }}
-        >
-          Otterflo
+        <div className="flex h-24 items-end rounded-xl p-4 text-white" style={{ backgroundImage: "var(--brand-blend)" }}>
+          <OtterLockup capHeight={24} className="text-white" />
         </div>
       </Group>
     </BoardBody>

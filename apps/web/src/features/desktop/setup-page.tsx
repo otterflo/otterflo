@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { OtterLockup } from "@otterflo/ui/components/otter-lockup";
 import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Switch } from "@otterflo/ui/components/switch";
@@ -73,10 +74,8 @@ export function SetupPage() {
       <WindowTitleBar title="Set up Otterflo" />
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[440px] shrink-0 flex-col gap-7 overflow-y-auto border-r border-border bg-sidebar px-9 py-10">
-          <div className="flex items-center gap-2.5">
-            <OtterMark variant="tile" size={28} />
-            <span className="font-display text-[22px] leading-7 font-extrabold tracking-[-0.02em]">Otterflo</span>
-          </div>
+          {/* The outlined lockup (L-IO-10), never the mark beside live text. */}
+          <OtterLockup capHeight={24} />
           <div className="flex flex-col gap-1.5 pt-1">
             <h1 className="text-[22px] leading-7 font-semibold tracking-[-0.015em]">Set up this Mac</h1>
             <p className="text-sm leading-5 text-muted-foreground">Three steps. You can change all of them later.</p>

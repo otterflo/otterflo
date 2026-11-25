@@ -21,7 +21,6 @@
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
   --font-heading: var(--font-sans);
-  --font-wordmark: var(--font-wordmark);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -115,10 +114,9 @@
 .light {
   color-scheme: light;
 
-  /* Inter for all UI text, Bricolage Grotesque 800 for the wordmark only, Geist Mono for code. */
+  /* Inter for all UI text, Geist Mono for code. The word "Otterflo" is the outlined lockup. */
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-wordmark: "Bricolage Grotesque", "Inter Variable", ui-sans-serif, sans-serif;
 
   --radius: 0.625rem;
 

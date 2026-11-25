@@ -56,12 +56,24 @@ Brand moments use one smooth blend of the four Spectrum colours, roughly equal i
 
 with a fine grain overlay (`mix-blend-mode: overlay`, opacity 0.26–0.32).
 
+## The otter
+
+The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo · icon only", board L-IO-10). The approved files are in the brand folder `mark-v2`; the code draws them with `OtterMark` and `OtterLockup` in `@otterflo/ui`.
+
+| Where | Drawing |
+|---|---|
+| 24px wide and up | The whole mark |
+| Title bar, 17–23px | Whole-pixel cut, no mouth |
+| 16px and below | Whole-pixel cut, no mouth, no whiskers |
+| App icon tile | White mark on the brand blend: 70% of the tile, 80% below 48px, 86% without whiskers below 24px (the favicon) |
+| macOS menu bar | Template image, 16pt tall |
+| Mark with the word | The outlined lockup, never the mark beside live text |
+
 ## Type
 
 | Font | Use |
 |---|---|
 | Inter | All UI text. Weights 400, 500, 600 and 700 |
-| Bricolage Grotesque 800 | The "Otterflo" wordmark only |
 | Geist Mono | Code, terminal output, API keys and file contents shown as code. Nothing else |
 
 Labels are sentence case in Inter. No uppercase, letter-spaced or monospace labels.

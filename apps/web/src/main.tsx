@@ -1,7 +1,6 @@
-// Self-hosted fonts (docs/design.md): Inter for the UI, Bricolage Grotesque 800 for the
-// wordmark, Geist Mono for code.
+// Self-hosted fonts (docs/design.md): Inter for the UI, Geist Mono for code. The word "Otterflo"
+// is the outlined lockup (OtterLockup), not a font.
 import "@fontsource-variable/inter";
-import "@fontsource/bricolage-grotesque/800.css";
 import "@fontsource-variable/geist-mono";
 import "./styles.css";
 

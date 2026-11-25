@@ -14,8 +14,10 @@ pub fn create(app: &App) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Drives and settings…", true, Some("CmdOrCtrl+,"))?;
     let quit = MenuItem::with_id(app, "quit", "Quit Otterflo", true, Some("CmdOrCtrl+Q"))?;
     let menu = Menu::with_items(app, &[&open, &settings, &PredefinedMenuItem::separator(app)?, &quit])?;
-    // A template image: macOS tints it for the menu bar, light or dark.
-    let icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+    // A template image (L-IO-10's menu bar template): black, the shape in alpha, so macOS tints it
+    // for light, dark and highlighted menu bars. The mark is 16 pt tall with 1 pt above and below,
+    // since the menu bar draws the image 18 pt tall; the @2x file, which macOS scales for 1x screens.
+    let icon = Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
     TrayIconBuilder::with_id("otterflo")
         .icon(icon)
         .icon_as_template(true)
