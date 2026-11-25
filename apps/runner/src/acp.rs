@@ -2120,10 +2120,7 @@ mod tests {
                 let mut authenticated = false;
                 let mut turn = 0;
                 let mut chunk = [0u8; 4096];
-                loop {
-                    let Ok(n) = stdin_reader.read(&mut chunk).await else {
-                        break;
-                    };
+                while let Ok(n) = stdin_reader.read(&mut chunk).await {
                     if n == 0 {
                         break;
                     }

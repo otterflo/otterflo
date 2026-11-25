@@ -61,7 +61,7 @@ export class McpSessionsService implements OnModuleInit {
         .zadd(index, Date.now(), record.id)
         .expire(index, ttl)
         // The ones beyond the newest MAX_SESSIONS.
-        .zrange(index, 0, -(MAX_SESSIONS + 1))
+        .zrange(index, 0, String(-(MAX_SESSIONS + 1)))
         .exec();
       const overflow = (results?.[3]?.[1] as string[] | undefined) ?? [];
       if (overflow.length) {
@@ -117,7 +117,7 @@ export class McpSessionsService implements OnModuleInit {
   async endRun(runId: string): Promise<void> {
     const index = indexKey(`run:${runId}`);
     try {
-      const ids = await this.redis.client.zrange(index, 0, -1);
+      const ids = await this.redis.client.zrange(index, 0, '-1');
       await this.redis.client
         .multi()
         .del(index, ...ids.map(key))

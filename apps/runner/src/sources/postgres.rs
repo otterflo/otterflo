@@ -22,7 +22,8 @@ use sqlx::postgres::{
 };
 use sqlx::query::Query;
 use sqlx::{
-    Column, ConnectOptions, Decode, Executor, Postgres as Pg, Row, Type, TypeInfo, ValueRef,
+    AssertSqlSafe, Column, ConnectOptions, Decode, Executor, Postgres as Pg, Row, Type, TypeInfo,
+    ValueRef,
 };
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -114,7 +115,7 @@ fn db(error: sqlx::Error) -> ReplyError {
 // --- calls to the database ------------------------------------------------------------------
 
 async fn execute(c: &mut PgConnection, sql: &str) -> Result<(), ReplyError> {
-    Executor::execute(&mut *c, sqlx::raw_sql(sql))
+    Executor::execute(&mut *c, sqlx::raw_sql(AssertSqlSafe(sql)))
         .await
         .map(|_| ())
         .map_err(db)
@@ -122,7 +123,7 @@ async fn execute(c: &mut PgConnection, sql: &str) -> Result<(), ReplyError> {
 
 /// Rows in text format (the simple protocol): values as Postgres prints them.
 async fn text_rows(c: &mut PgConnection, sql: &str) -> Result<Vec<PgRow>, ReplyError> {
-    Executor::fetch_all(&mut *c, sqlx::raw_sql(sql))
+    Executor::fetch_all(&mut *c, sqlx::raw_sql(AssertSqlSafe(sql)))
         .await
         .map_err(db)
 }
@@ -582,9 +583,12 @@ async fn query_body(c: &mut PgConnection, work: QueryWork) -> Result<Value, Repl
 
     // One statement over the extended protocol, which takes no more than one.
     let declare = format!("DECLARE {CURSOR} NO SCROLL CURSOR FOR {text}");
-    Executor::execute(&mut *c, sqlx::query(&declare).persistent(false))
-        .await
-        .map_err(db)?;
+    Executor::execute(
+        &mut *c,
+        sqlx::query(AssertSqlSafe(declare)).persistent(false),
+    )
+    .await
+    .map_err(db)?;
     read_rows(c, &checked.masks, max_rows, started).await
 }
 

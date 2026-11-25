@@ -19,5 +19,6 @@ export default defineConfig({
     // The data layer is plain TypeScript; tests inject fakes for fetch, timers and WebSocket.
     environment: "node",
     include: ["src/**/*.test.ts"],
+    setupFiles: ["./vitest.setup.ts"],
   },
 });

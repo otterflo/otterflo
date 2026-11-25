@@ -10,16 +10,21 @@
 # browser matches playwright-core's version: keep PLAYWRIGHT_VERSION and apps/design-renderer's
 # playwright-core pin the same.
 
-ARG NODE_IMAGE=node:24.22.1-trixie-slim
-ARG PLAYWRIGHT_VERSION=1.65.0
+ARG NODE_IMAGE=node:26.13.1-trixie-slim
+ARG PLAYWRIGHT_VERSION=1.65.1
 
 # ---------------------------------------------------------------------------------------
 # Build: install the renderer's packages from the lockfile, compile, and keep the production ones
 # ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS build
 WORKDIR /repo
-RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# pnpm at the version package.json names (packageManager). Node 26 no longer ships Corepack, so it
+# comes from npm.
+# Its install script puts pnpm's native binary in place: allowed by name, as npm asks.
+RUN npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier \
+      "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")" \
+ && npm cache clean --force
 COPY packages/typescript-config packages/typescript-config
 COPY packages/design/package.json packages/design/
 COPY apps/design-renderer/package.json apps/design-renderer/

@@ -5,7 +5,7 @@ members = ["crates/*", "apps/storage", "apps/runner"]
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
@@ -30,17 +30,17 @@ http-body-util = "0.1.5"
 # TLS and crypto use aws-lc-rs throughout: object_store requires it, so nothing pulls in a second provider.
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
-mime = "0.3.17"
+mime = "0.3.18"
 mime_guess = "2.0.5"
 object_store = { version = "0.14.2", default-features = false, features = ["aws"] }
 redis = { version = "1.8.2", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "connection-manager", "streams"] }
 # `POST /v1/grep`: finite automata only, so a search runs in time linear in the text (no ReDoS).
 regex = "1.11"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
-tokio-tungstenite = "0.29.0"
+tokio-tungstenite = "0.30.0"
 tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["cors", "trace"] }
@@ -57,7 +57,7 @@ tar = { version = "0.4.46", default-features = false }
 # Runner data sources (contracts/data-sources.md): the read-only SQL check parses with the
 # PostgreSQL dialect (the visitor finds the tables a query names). Its parser keeps its own
 # recursion limit, so recursive-protection is off.
-sqlparser = { version = "=0.59.0", default-features = false, features = ["std", "visitor"] }
+sqlparser = { version = "=0.64.0", default-features = false, features = ["std", "visitor"] }
 
 # Dependencies build faster than they would at opt-level 0, and our own code stays debuggable.
 [profile.dev.package."*"]

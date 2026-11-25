@@ -366,8 +366,8 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
             }
             return { data: { ...workspace, id: job.workspaceId } };
           },
-          // Better Auth checks the owner role in a list like "member, owner" without trimming it,
-          // so only one plain role gets through.
+          // Only one plain role gets through. Better Auth takes a list of roles such as
+          // "admin, member" (and before 1.7.19 missed the owner in "member, owner", untrimmed).
           beforeCreateInvitation: async ({ invitation }) => {
             if (!INVITABLE_ROLES.has(invitation.role)) {
               throw new APIError('BAD_REQUEST', { code: 'INVALID_ROLE', message: 'Invite people as admin or member.' });

@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use regex::{Regex, RegexBuilder};
 use serde::Serialize;
-use sqlx::{FromRow, PgConnection};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection};
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
@@ -270,7 +270,7 @@ pub async fn files_under(
          WHERE NOT sub.looped AND n.kind = 'file' AND n.workspace_id = $6 \
          ORDER BY sub.depth, n.name_key, n.id LIMIT $5"
     );
-    let query = sqlx::query_as(&sql);
+    let query = sqlx::query_as(AssertSqlSafe(sql));
     let query = match start {
         Start::Folder(id, path) => query.bind(id).bind(path).bind(workspace_id),
         Start::Roots(roots) => query

@@ -15,16 +15,20 @@
 # stderr. Its home and /etc/otterflo/run are empty tmpfs volumes at run time, so nothing the agent
 # needs lives there.
 
-ARG NODE_IMAGE=node:24.22.1-trixie-slim
+ARG NODE_IMAGE=node:26.13.1-trixie-slim
 
 # ---------------------------------------------------------------------------------------
 # Build: install the app's packages from the lockfile, compile, and keep the production ones
 # ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS build
 WORKDIR /repo
-# pnpm at the version package.json names (packageManager).
-RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# pnpm at the version package.json names (packageManager). Node 26 no longer ships Corepack, so it
+# comes from npm.
+# Its install script puts pnpm's native binary in place: allowed by name, as npm asks.
+RUN npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier \
+      "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")" \
+ && npm cache clean --force
 COPY packages/typescript-config packages/typescript-config
 COPY apps/otterflo-agent/package.json apps/otterflo-agent/
 RUN pnpm install --frozen-lockfile --filter @otterflo/otterflo-agent...

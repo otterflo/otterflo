@@ -133,7 +133,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
         .post('/internal/mcp')
         .set({ accept: ACCEPT, authorization: `Bearer ${token}`, 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18' })
         .send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    expect(await t.redis.zrange(`otterflo:mcp:sessions:run:${runId}`, 0, -1)).toEqual([sessionId]);
+    expect(await t.redis.zrange(`otterflo:mcp:sessions:run:${runId}`, 0, '-1')).toEqual([sessionId]);
     // No longer than the token: a day plus the run's 30 minutes of budget, as for every run.
     const ttl = await t.redis.ttl(`otterflo:mcp:session:${sessionId}`);
     expect(ttl).toBeGreaterThan(24 * 3600);

@@ -16,12 +16,12 @@
     "@noble/hashes": "2.4.0",
     "@otterflo/design": "workspace:*",
     "pdf-lib": "1.17.1",
-    "playwright-core": "1.65.0"
+    "playwright-core": "1.65.1"
   },
   "devDependencies": {
     "@otterflo/typescript-config": "workspace:*",
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.6",
     "typescript": "6.0.3",
-    "vitest": "5.0.1"
+    "vitest": "5.1.1"
   }
 }

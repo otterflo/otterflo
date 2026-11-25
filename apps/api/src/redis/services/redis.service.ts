@@ -14,6 +14,9 @@ export class RedisService implements OnApplicationShutdown {
 
   constructor(@InjectEnv() env: Env) {
     this.client = new Redis(env.REDIS_URL, {
+      // RESP2, as before ioredis 6 (which defaults to RESP3). `duplicate()` keeps it, so every
+      // connection the API opens, its subscribers included, speaks the same protocol.
+      protocol: 2,
       // Fail commands quickly while Redis is down instead of queueing them forever.
       maxRetriesPerRequest: 2,
       lazyConnect: false,

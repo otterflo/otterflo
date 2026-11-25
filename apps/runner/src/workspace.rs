@@ -590,6 +590,8 @@ struct Change {
 /// while they are read. A file that can't be read or saved is reported in `skipped` with the
 /// reason, and the others are still saved; so are files past the run's limits. When the
 /// storage service or Docker stays out of reach, it returns what it did so far in the error.
+// The error carries that partial result, as large as the success value.
+#[allow(clippy::result_large_err)]
 pub async fn save_back(
     storage: &StorageClient,
     sandbox: &dyn Sandbox,

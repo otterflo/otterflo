@@ -136,9 +136,11 @@ describe('invitations (e2e)', () => {
     const auth = t.app.get<Auth>(AUTH);
     const create = (role: string) =>
       auth.api.createInvitation({ headers: new Headers({ cookie }), body: { email: fresh('x'), role: role as 'member', organizationId: id } });
-    // Better Auth's own check misses "member, owner" (it doesn't trim); the role hook stops it.
-    await expect(create('member, owner')).rejects.toMatchObject({ statusCode: 400, body: { message: 'Invite people as admin or member.' } });
+    // Better Auth finds the owner in "member, owner" itself (it trims each role since 1.7.19).
+    await expect(create('member, owner')).rejects.toMatchObject({ statusCode: 403 });
     await expect(create('owner')).rejects.toMatchObject({ statusCode: 403 });
+    // A list without the owner gets past Better Auth; the role hook stops it.
+    await expect(create('admin, member')).rejects.toMatchObject({ statusCode: 400, body: { message: 'Invite people as admin or member.' } });
     expect((await t.db.query(`SELECT role FROM workspace_invitations WHERE workspace_id = $1`, [id])).rows).toEqual([]);
 
     // Members could read invitations and the whole workspace through Better Auth: closed too.

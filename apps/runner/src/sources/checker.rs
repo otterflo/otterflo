@@ -15,10 +15,11 @@
 use super::mask::Mask;
 use sqlparser::ast::{
     BinaryOperator, CastKind, Distinct, Expr, Function, FunctionArg, FunctionArgExpr,
-    FunctionArgumentClause, FunctionArguments, GroupByExpr, Ident, JoinConstraint, JoinOperator,
-    LimitClause, NamedWindowExpr, ObjectName, ObjectNamePart, OrderBy, OrderByKind, Query, Select,
-    SelectFlavor, SelectItem, SetExpr, SetOperator, SetQuantifier, Statement, TableAlias,
-    TableFactor, TableWithJoins, UnaryOperator, Value, WindowFrameBound, WindowSpec, WindowType,
+    FunctionArgumentClause, FunctionArguments, GroupByExpr, Ident, InTarget, JoinConstraint,
+    JoinOperator, LimitClause, NamedWindowExpr, ObjectName, ObjectNamePart, OrderBy, OrderByExpr,
+    OrderByKind, OrderBySort, Query, Select, SelectFlavor, SelectItem, SetExpr, SetOperator,
+    SetQuantifier, Statement, TableAlias, TableFactor, TableWithJoins, UnaryOperator, Value,
+    WindowFrameBound, WindowSpec, WindowType,
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
@@ -595,7 +596,10 @@ impl<'c> Checker<'c> {
         if s.into.is_some() {
             return reject("SELECT … INTO creates a table: this source is read-only.");
         }
+        // `s.optimizer_hints` (`SELECT /*+ … */`) are comments to Postgres: the query text goes to
+        // the server as written, comments and all, so they pass as any comment does.
         if s.top.is_some()
+            || s.select_modifiers.is_some()
             || s.exclude.is_some()
             || !s.lateral_views.is_empty()
             || s.prewhere.is_some()
@@ -604,7 +608,7 @@ impl<'c> Checker<'c> {
             || !s.sort_by.is_empty()
             || s.qualify.is_some()
             || s.value_table_mode.is_some()
-            || s.connect_by.is_some()
+            || !s.connect_by.is_empty()
             || !matches!(s.flavor, SelectFlavor::Standard)
         {
             return Err(unsupported("This SELECT syntax"));
@@ -622,6 +626,9 @@ impl<'c> Checker<'c> {
             let (expr, alias) = match item {
                 SelectItem::UnnamedExpr(expr) => (expr, None),
                 SelectItem::ExprWithAlias { expr, alias } => (expr, Some(ident(alias))),
+                SelectItem::ExprWithAliases { .. } => {
+                    return Err(unsupported("More than one alias for a column"));
+                }
                 SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => {
                     return Err(name_the_columns());
                 }
@@ -640,7 +647,8 @@ impl<'c> Checker<'c> {
         }
         let masked = outputs.iter().find(|output| output.level != Level::Visible);
         match &s.distinct {
-            None => {}
+            // SELECT ALL is a plain SELECT: it keeps every row.
+            None | Some(Distinct::All) => {}
             Some(distinct) => {
                 if let Distinct::On(exprs) = distinct {
                     for expr in exprs {
@@ -733,6 +741,7 @@ impl<'c> Checker<'c> {
             if item.with_fill.is_some() {
                 return Err(unsupported("ORDER BY … WITH FILL"));
             }
+            sort_order(item)?;
             if let Some(position) = position(&item.expr) {
                 output_at(outputs, position).and_then(visible_output)?;
                 continue;
@@ -835,6 +844,9 @@ impl<'c> Checker<'c> {
                         scope.merged.push((column, Level::Visible));
                     }
                 }
+                JoinConstraint::UsingAlias(..) => {
+                    return Err(unsupported("An alias on USING (…)"));
+                }
                 JoinConstraint::Natural => {
                     return reject(
                         "NATURAL JOIN matches columns by their names, so name them: JOIN … ON … or USING (…).",
@@ -863,20 +875,23 @@ impl<'c> Checker<'c> {
                 partitions,
                 json_path,
                 sample,
-                index_hints,
+                index_directives,
+                inheritance,
             } => {
                 if args.is_some() {
                     return reject(
                         "Functions can't be used as tables in FROM: select from tables, views and subqueries.",
                     );
                 }
+                // `inheritance`: ONLY t, or t *.
                 if !with_hints.is_empty()
                     || version.is_some()
                     || *with_ordinality
                     || !partitions.is_empty()
                     || json_path.is_some()
                     || sample.is_some()
-                    || !index_hints.is_empty()
+                    || !index_directives.is_empty()
+                    || inheritance.is_some()
                 {
                     return Err(unsupported("This table option"));
                 }
@@ -886,7 +901,11 @@ impl<'c> Checker<'c> {
                 lateral,
                 subquery,
                 alias,
+                sample,
             } => {
+                if sample.is_some() {
+                    return Err(unsupported("This table option"));
+                }
                 let outputs = if *lateral {
                     let snapshot = scope.clone();
                     let inner = Env {
@@ -1161,15 +1180,27 @@ impl<'c> Checker<'c> {
                 self.expr(a, env, ctes)?;
                 self.expr(b, env, ctes)?;
             }
-            Expr::InList { expr, list, .. } => {
-                self.expr(expr, env, ctes)?;
-                for item in list {
-                    self.expr(item, env, ctes)?;
+            Expr::In {
+                expr,
+                target,
+                global,
+                ..
+            } => {
+                if *global {
+                    return Err(unsupported("GLOBAL IN"));
                 }
-            }
-            Expr::InSubquery { expr, subquery, .. } => {
                 self.expr(expr, env, ctes)?;
-                self.subquery(subquery, env, ctes)?;
+                match target {
+                    InTarget::List(list) => {
+                        for item in list {
+                            self.expr(item, env, ctes)?;
+                        }
+                    }
+                    InTarget::Subquery(subquery) => self.subquery(subquery, env, ctes)?,
+                    InTarget::Unnest(_) | InTarget::Table { .. } => {
+                        return Err(unsupported("This expression"));
+                    }
+                }
             }
             Expr::Between {
                 expr, low, high, ..
@@ -1185,11 +1216,34 @@ impl<'c> Checker<'c> {
                 self.expr(left, env, ctes)?;
                 self.expr(right, env, ctes)?;
             }
-            Expr::Like { expr, pattern, .. }
-            | Expr::ILike { expr, pattern, .. }
-            | Expr::SimilarTo { expr, pattern, .. } => {
+            Expr::Like {
+                expr,
+                pattern,
+                escape_char,
+                ..
+            }
+            | Expr::ILike {
+                expr,
+                pattern,
+                escape_char,
+                ..
+            }
+            | Expr::SimilarTo {
+                expr,
+                pattern,
+                escape_char,
+                ..
+            } => {
                 self.expr(expr, env, ctes)?;
                 self.expr(pattern, env, ctes)?;
+                // The parser takes any expression after ESCAPE, columns and subqueries included.
+                // A literal is all the check allows there.
+                if let Some(escape) = escape_char {
+                    if !matches!(**escape, Expr::Value(_)) {
+                        return Err(unsupported("ESCAPE with anything but a literal"));
+                    }
+                    self.expr(escape, env, ctes)?;
+                }
             }
             Expr::AnyOp {
                 left,
@@ -1214,7 +1268,7 @@ impl<'c> Checker<'c> {
                     UnaryOperator::Plus
                         | UnaryOperator::Minus
                         | UnaryOperator::Not
-                        | UnaryOperator::PGBitwiseNot
+                        | UnaryOperator::BitwiseNot
                         | UnaryOperator::PGSquareRoot
                         | UnaryOperator::PGCubeRoot
                         | UnaryOperator::PGAbs
@@ -1389,7 +1443,9 @@ impl<'c> Checker<'c> {
                     match arg {
                         FunctionArgExpr::Expr(expr) => self.expr(expr, env, ctes)?,
                         FunctionArgExpr::Wildcard if name == "count" => {}
-                        FunctionArgExpr::Wildcard | FunctionArgExpr::QualifiedWildcard(_) => {
+                        FunctionArgExpr::Wildcard
+                        | FunctionArgExpr::WildcardWithOptions(_)
+                        | FunctionArgExpr::QualifiedWildcard(_) => {
                             return Err(name_the_columns());
                         }
                     }
@@ -1398,6 +1454,7 @@ impl<'c> Checker<'c> {
                     match clause {
                         FunctionArgumentClause::OrderBy(items) => {
                             for item in items {
+                                sort_order(item)?;
                                 self.expr(&item.expr, env, ctes)?;
                             }
                         }
@@ -1414,6 +1471,7 @@ impl<'c> Checker<'c> {
             self.window(spec, env, ctes)?;
         }
         for item in &f.within_group {
+            sort_order(item)?;
             self.expr(&item.expr, env, ctes)?;
         }
         Ok(())
@@ -1424,6 +1482,7 @@ impl<'c> Checker<'c> {
             self.expr(expr, env, ctes)?;
         }
         for item in &spec.order_by {
+            sort_order(item)?;
             self.expr(&item.expr, env, ctes)?;
         }
         if let Some(frame) = &spec.window_frame {
@@ -1587,7 +1646,18 @@ fn table_rel(table: &CatalogTable, name: &str) -> Option<Rel> {
     })
 }
 
+/// ORDER BY … USING sorts with an operator the query picks, which the operator allowlist never sees.
+fn sort_order(item: &OrderByExpr) -> Result<()> {
+    if let Some(OrderBySort::Using(_)) = &item.options.sort {
+        return Err(unsupported("ORDER BY … USING"));
+    }
+    Ok(())
+}
+
 fn rename(mut outputs: Vec<Out>, alias: &TableAlias) -> Result<Vec<Out>> {
+    if alias.at.is_some() {
+        return Err(unsupported("AT in an alias"));
+    }
     if alias.columns.len() > outputs.len() {
         return reject(format!(
             "{} names more columns than its query has.",
@@ -1604,6 +1674,9 @@ fn rename(mut outputs: Vec<Out>, alias: &TableAlias) -> Result<Vec<Out>> {
 }
 
 fn aliased(mut rel: Rel, alias: &TableAlias) -> Result<Rel> {
+    if alias.at.is_some() {
+        return Err(unsupported("AT in an alias"));
+    }
     if alias.columns.len() > rel.columns.len() {
         return reject(format!(
             "{} names more columns than its table has.",
@@ -1830,6 +1903,13 @@ mod tests {
             ),
             ("SELECT email, id FROM contacts WHERE id = 1;", &[e, None]),
             ("select EMAIL from CONTACTS", &[e]),
+            ("SELECT ALL id, email FROM contacts", &[None, e]),
+            (
+                "SELECT id FROM contacts WHERE first_name LIKE 'a!%' ESCAPE '!'",
+                &[None],
+            ),
+            ("SELECT ~seats FROM accounts", &[None]),
+            ("SELECT id FROM accounts WHERE id NOT IN (1, 2)", &[None]),
         ];
         for (sql, expected) in cases {
             assert_eq!(masks(sql), *expected, "{sql}");
@@ -2071,6 +2151,34 @@ mod tests {
             ("SELECT nothing FROM accounts", "Unknown column nothing"),
             ("SELECT id FROM nowhere", "Unknown table nowhere"),
             ("", "Write a query"),
+            // Syntax the parser reads since sqlparser 0.60.
+            (
+                "SELECT id FROM contacts WHERE first_name LIKE 'a%' ESCAPE email",
+                "ESCAPE",
+            ),
+            (
+                "SELECT id FROM contacts WHERE first_name ILIKE 'a%' ESCAPE (SELECT email FROM contacts LIMIT 1)",
+                "ESCAPE",
+            ),
+            ("SELECT id FROM accounts ORDER BY id USING <", "USING"),
+            (
+                "SELECT string_agg(name, ',' ORDER BY name USING >) FROM accounts",
+                "USING",
+            ),
+            (
+                "SELECT id, row_number() OVER (ORDER BY id USING <) FROM accounts",
+                "USING",
+            ),
+            ("SELECT id FROM ONLY accounts", "table option"),
+            ("SELECT id FROM accounts *", "table option"),
+            (
+                "SELECT a.id FROM accounts a JOIN invoices i USING (id) AS j",
+                "USING",
+            ),
+            (
+                "SELECT id FROM accounts WHERE id IN UNNEST(ARRAY[1])",
+                "expression",
+            ),
         ];
         for (sql, word) in cases {
             match run(sql) {

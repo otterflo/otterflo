@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use otterflo_chunk::{CHUNKER, Content, Hash, Layout, ManifestChunk};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::types::Json;
-use sqlx::{Connection, FromRow, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::auth::RootFilter;
@@ -265,9 +265,9 @@ pub async fn live_node(
     workspace_id: Uuid,
     id: Uuid,
 ) -> sqlx::Result<Option<NodeRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL"
-    ))
+    )))
     .bind(id)
     .bind(workspace_id)
     .fetch_optional(conn)
@@ -276,9 +276,9 @@ pub async fn live_node(
 
 /// A node, deleted or not.
 pub async fn any_node(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<Option<NodeRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes WHERE id = $1"
-    ))
+    )))
     .bind(id)
     .fetch_optional(conn)
     .await
@@ -290,9 +290,9 @@ pub async fn child_by_key(
     parent_id: Uuid,
     name_key: &str,
 ) -> sqlx::Result<Option<NodeRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes WHERE parent_id = $1 AND name_key = $2 AND deleted_at IS NULL"
-    ))
+    )))
     .bind(parent_id)
     .bind(name_key)
     .fetch_optional(conn)
@@ -305,10 +305,10 @@ pub async fn root_by_key(
     workspace_id: Uuid,
     name_key: &str,
 ) -> sqlx::Result<Option<NodeRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
          WHERE workspace_id = $1 AND parent_id IS NULL AND name_key = $2 AND deleted_at IS NULL"
-    ))
+    )))
     .bind(workspace_id)
     .bind(name_key)
     .fetch_optional(conn)
@@ -316,10 +316,10 @@ pub async fn root_by_key(
 }
 
 pub async fn live_roots(conn: &mut PgConnection, workspace_id: Uuid) -> sqlx::Result<Vec<NodeRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
          WHERE workspace_id = $1 AND parent_id IS NULL AND deleted_at IS NULL ORDER BY name_key, id"
-    ))
+    )))
     .bind(workspace_id)
     .fetch_all(conn)
     .await
@@ -331,10 +331,10 @@ pub async fn tree_nodes(
     workspace_id: Uuid,
     roots: &RootFilter,
 ) -> sqlx::Result<Vec<NodeRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
          WHERE workspace_id = $1 AND deleted_at IS NULL AND ($2 OR root_id = ANY($3))"
-    ))
+    )))
     .bind(workspace_id)
     .bind(roots.is_all())
     .bind(roots.ids())
@@ -349,10 +349,10 @@ pub async fn changed_nodes(
     since: i64,
     roots: &RootFilter,
 ) -> sqlx::Result<Vec<NodeRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
          WHERE workspace_id = $1 AND change_seq > $2 AND ($3 OR root_id = ANY($4))"
-    ))
+    )))
     .bind(workspace_id)
     .bind(since)
     .bind(roots.is_all())
@@ -523,7 +523,7 @@ pub async fn listing(
          WHERE NOT sub.looped AND sub.depth >= 1 AND ($5::text IS NULL OR strpos(n.name_key, $5) > 0) \
          ORDER BY sub.depth, n.name_key, n.id LIMIT $6"
     );
-    let rows = sqlx::query_as(&sql);
+    let rows = sqlx::query_as(AssertSqlSafe(sql));
     let rows = match query.under {
         Some((id, path)) => rows.bind(id).bind(path).bind(workspace_id),
         None => rows
@@ -574,12 +574,12 @@ pub async fn insert_node(
 ) -> ApiResult<NodeRow> {
     let root_id = node.parent.map_or(node.id, |p| p.root_id);
     let file = node.file;
-    let row = sqlx::query_as(&format!(
+    let row = sqlx::query_as(AssertSqlSafe(format!(
         "INSERT INTO storage.nodes (id, workspace_id, root_id, parent_id, kind, name, name_key, version, size, \
              media_type, content_hash, created_at, updated_at, updated_by, change_seq) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13, $14) \
          RETURNING {NODE_COLUMNS}"
-    ))
+    )))
     .bind(node.id)
     .bind(node.workspace_id)
     .bind(root_id)
@@ -608,11 +608,11 @@ pub async fn rename_node(
     name_key: &str,
     stamp: Stamp<'_>,
 ) -> ApiResult<NodeRow> {
-    let row = sqlx::query_as(&format!(
+    let row = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE storage.nodes SET parent_id = $2, name = $3, name_key = $4, updated_at = $5, updated_by = $6, \
              change_seq = $7 \
          WHERE id = $1 RETURNING {NODE_COLUMNS}"
-    ))
+    )))
     .bind(id)
     .bind(parent_id)
     .bind(name)
@@ -658,11 +658,11 @@ pub async fn set_latest_version(
     file: FileState<'_>,
     stamp: Stamp<'_>,
 ) -> ApiResult<NodeRow> {
-    let row = sqlx::query_as(&format!(
+    let row = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE storage.nodes SET version = $2, size = $3, content_hash = $4, media_type = $5, updated_at = $6, \
              updated_by = $7, change_seq = $8 \
          WHERE id = $1 RETURNING {NODE_COLUMNS}"
-    ))
+    )))
     .bind(id)
     .bind(file.version)
     .bind(file.size)
@@ -743,11 +743,11 @@ pub async fn insert_version(
         Layout::Inline(data) => (Some(data.as_slice()), None),
         Layout::Chunks(_) => (None, Some(CHUNKER)),
     };
-    let row: VersionRow = sqlx::query_as(&format!(
+    let row: VersionRow = sqlx::query_as(AssertSqlSafe(format!(
         "INSERT INTO storage.versions (node_id, workspace_id, version, size, content_hash, media_type, \
              inline_data, chunker, restored_from, created_at, created_by) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING {VERSION_COLUMNS}"
-    ))
+    )))
     .bind(new.node_id)
     .bind(new.workspace_id)
     .bind(new.version)
@@ -800,9 +800,9 @@ pub async fn version(
     node_id: Uuid,
     version: i32,
 ) -> sqlx::Result<Option<VersionRow>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {VERSION_COLUMNS} FROM storage.versions WHERE node_id = $1 AND version = $2"
-    ))
+    )))
     .bind(node_id)
     .bind(version)
     .fetch_optional(conn)
@@ -1237,9 +1237,9 @@ pub async fn changes_after(
     seq: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Event>> {
-    let rows: Vec<ChangeRow> = sqlx::query_as(&format!(
+    let rows: Vec<ChangeRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {CHANGE_COLUMNS} FROM storage.changes WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT $3"
-    ))
+    )))
     .bind(workspace_id)
     .bind(seq)
     .bind(limit)
@@ -1256,7 +1256,7 @@ pub async fn outbox_batch(conn: &mut PgConnection, limit: i64) -> sqlx::Result<V
         #[sqlx(flatten)]
         change: ChangeRow,
     }
-    let rows: Vec<Row> = sqlx::query_as(&format!(
+    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT c.id, {} FROM storage.redis_outbox o JOIN storage.changes c ON c.id = o.change_id \
          ORDER BY o.change_id LIMIT $1",
         CHANGE_COLUMNS
@@ -1264,7 +1264,7 @@ pub async fn outbox_batch(conn: &mut PgConnection, limit: i64) -> sqlx::Result<V
             .map(|c| format!("c.{c}"))
             .collect::<Vec<_>>()
             .join(", ")
-    ))
+    )))
     .bind(limit)
     .fetch_all(conn)
     .await?;

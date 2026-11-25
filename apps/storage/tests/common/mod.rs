@@ -28,7 +28,7 @@ use otterflo_storage::dev::{DevSigner, TokenSpec, all_actions};
 use otterflo_storage::gates::{CommitGates, CommitLimits};
 use otterflo_storage::{AppState, Timeouts, db, feed, router};
 use serde_json::{Value, json};
-use sqlx::{Connection, Executor, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, Connection, Executor, PgConnection, PgPool};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -70,7 +70,7 @@ impl TestDb {
             });
         let name = format!("otterflo_storage_test_{}", Uuid::new_v4().simple());
         admin
-            .execute(format!("CREATE DATABASE \"{name}\"").as_str())
+            .execute(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
             .await
             .expect("create the test database");
         let _ = admin.close().await;
@@ -100,9 +100,9 @@ impl Drop for TestDb {
             runtime.block_on(async move {
                 if let Ok(mut admin) = PgConnection::connect(&url).await {
                     let _ = admin
-                        .execute(
-                            format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)").as_str(),
-                        )
+                        .execute(AssertSqlSafe(format!(
+                            "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
+                        )))
                         .await;
                 }
             });

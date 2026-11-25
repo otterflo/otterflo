@@ -41,6 +41,21 @@ nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/do
 
 Each app reads a `.env` file next to it. Its `.env.example` holds working host values; copy it to `.env`.
 
+### Tools on the host
+
+Apps on the host, the checks in `AGENTS.md` and `scripts/pnpm-locked.sh` need:
+
+- **Node 26.** `.nvmrc` says `26`, so `nvm install` and `nvm use` pick it; `engines` in `package.json` asks for `>=26`. The Docker images use 26.13.1.
+- **pnpm 12.** pnpm runs the exact version that `packageManager` in `package.json` names (12.22.0), and downloads it the first time, so any pnpm 12 on the host works, `scripts/pnpm-locked.sh` included. Node 26 no longer ships Corepack, so `corepack enable` is gone: install pnpm with `npm install -g pnpm@12.22.0` or pnpm's standalone installer. The Docker images install it from npm at the version `packageManager` names, so to change pnpm, change `packageManager` only.
+
+### Package age
+
+pnpm installs no package version published less than 7 days ago: `minimumReleaseAge: 10080` (minutes) in `pnpm-workspace.yaml`. A hijacked release is usually caught and pulled within days, so this keeps one out of the lockfile. pnpm applies it when it resolves a version and when it checks the lockfile on every install, `--frozen-lockfile` and the Docker builds included. When upgrading, take the newest version that is at least 7 days old.
+
+- **An urgent security fix** that can't wait: add its exact version to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, such as `- 'some-package@1.2.4'`, install, and remove the entry once that version is 7 days old. Entries name exact versions (`name@1.2.3 || 1.2.4`), never a whole package, so nothing else gets in with them. Never turn the rule off.
+- The list also holds the versions that were already locked when the rule came in (2026-11-25). All of them are 7 days old by 2026-12-01, after which their entries can go.
+- The sandbox images' agent CLIs (`sandbox/versions.ts`) are installed with npm, outside pnpm: give them the same 7 days by hand when raising them.
+
 ## Environment variables
 
 ### Product API (`apps/api`)
@@ -223,7 +238,7 @@ The values above are for local development only. Production secrets never go in 
 
 ## Design renderer
 
-`design-renderer` (`apps/design-renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"). It runs `playwright-core` 1.65.0 in Playwright's image `mcr.microsoft.com/playwright:v1.65.0-noble`, whose browser matches it: change both together (`apps/design-renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
+`design-renderer` (`apps/design-renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"). It runs `playwright-core` 1.65.1 in Playwright's image `mcr.microsoft.com/playwright:v1.65.1-noble`, whose browser matches it: change both together (`apps/design-renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
 
 - **Reach.** It is on the compose network `renderer` (`internal: true`), with the `app` container and nothing else, so it has no way out. It publishes no port and nginx has no route to it. The API reaches it at `DESIGN_RENDERER_URL`.
 - **Its key.** The API signs each call with a short-lived token, keyed by BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", STORAGE_SERVICE_TOKEN)`, the way download links derive theirs. The renderer gets that key as `RENDERER_KEY` (64 hex characters) and never the service token. For another token: `printf %s "$STORAGE_SERVICE_TOKEN" | docker run --rm -i otterflo-design-renderer:local node dist/derive-key.js`.
@@ -349,4 +364,5 @@ src/users/
 - This repository will be public. Never commit secrets, real customer names or internal business notes. Sample data uses invented names.
 - Format only the files you changed. Never run a formatter across the whole repository.
 - Install packages through `scripts/pnpm-locked.sh` when more than one person or agent is working at once. It holds a lock so installs never race on the lockfile.
+- New package versions wait 7 days before they come in ("Package age").
 - When the dev server runs in Docker, create a new file before adding the import that uses it. Docker on macOS can miss "file created" events, and the dev server then caches "module not found".

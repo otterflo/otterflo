@@ -17,7 +17,7 @@
 # installed from npm at build time under their own licenses: build those images on your
 # own machine and never publish them. This file does not include them.
 
-ARG NODE_IMAGE=node:24.22.1-trixie-slim
+ARG NODE_IMAGE=node:26.13.1-trixie-slim
 
 # ---------------------------------------------------------------------------------------
 # Shared base: tools agents use, and the agent user
@@ -81,9 +81,9 @@ FROM base AS opencode
 ARG OPENCODE_VERSION
 RUN test -n "$OPENCODE_VERSION" || { echo 'Build with make sandbox-image, which passes the version.' >&2; exit 1; }
 # The npm package links the native binary for the platform into bin/ in a postinstall
-# script. npm also installs the other libc variant, so the platform packages are removed
-# once the binary is in place (about 240 MB).
-RUN npm install --global --no-fund --no-audit --no-update-notifier "@opencode/cli@${OPENCODE_VERSION}" \
+# script (allowed by name, as npm asks). npm also installs the other libc variant, so the
+# platform packages are removed once the binary is in place (about 240 MB).
+RUN npm install --global --allow-scripts=@opencode/cli --no-fund --no-audit --no-update-notifier "@opencode/cli@${OPENCODE_VERSION}" \
  && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules \
  && npm cache clean --force \
  && opencode --version
