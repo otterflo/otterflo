@@ -31,7 +31,7 @@ export function Hero() {
             {/* The drawn "Self-host on GitHub" button is left out while the repository is private. */}
             <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
               <a
-                href={site.signUpUrl}
+                href={site.earlyAccessUrl}
                 className="btn btn-primary h-12 w-full text-[16px]/5 sm:h-11 sm:w-auto sm:px-[18px] sm:text-[15px]/5"
               >
                 Get early access

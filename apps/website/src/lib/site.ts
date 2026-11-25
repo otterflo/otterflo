@@ -1,6 +1,5 @@
 /** Site-wide settings for otterflo.com. */
 
-const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "https://app.otterflo.com").replace(/\/+$/, "");
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://otterflo.com").replace(/\/+$/, "");
 
 export const site = {
@@ -9,9 +8,11 @@ export const site = {
   description:
     "A shared workspace for your team and every agent. Agents work with your access, and every change can be undone.",
   url: siteUrl,
-  appUrl,
-  signUpUrl: `${appUrl}/sign-up`,
-  signInUrl: `${appUrl}/sign-in`,
+  /**
+   * Where "Get early access" and "Join the waitlist" go. Only the website is hosted for now, so
+   * nothing links to the app: these open an email to us instead.
+   */
+  earlyAccessUrl: "mailto:support@otterflo.com?subject=Otterflo%20early%20access",
   /** Where "Talk to us" on the Enterprise tier goes. */
   contactUrl: "mailto:support@otterflo.com",
   /**

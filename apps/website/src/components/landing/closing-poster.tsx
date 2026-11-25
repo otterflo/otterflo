@@ -20,7 +20,7 @@ export function ClosingPoster() {
         <div className="relative flex flex-col items-start gap-6 md:flex-row md:items-end md:justify-between">
           <OtterMark id="poster" className="h-12 w-20 shrink-0 lg:h-[72px] lg:w-[120px]" />
           <a
-            href={site.signUpUrl}
+            href={site.earlyAccessUrl}
             className="btn btn-primary h-12 w-full text-[16px]/5 md:h-[52px] md:w-auto md:rounded-xl md:px-[22px]"
           >
             Get early access

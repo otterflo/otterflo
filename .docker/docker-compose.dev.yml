@@ -408,7 +408,6 @@ services:
       NODE_ENV: development
       NEXT_TELEMETRY_DISABLED: "1"
       NEXT_PUBLIC_SITE_URL: http://otterflo.localhost:${NGINX_PORT:-4300}
-      NEXT_PUBLIC_APP_URL: http://app.otterflo.localhost:${NGINX_PORT:-4300}
     volumes:
       - ..:/repo
       - pnpm-store:/pnpm/store

@@ -9,9 +9,9 @@ type MenuLink = { label: string; href: string };
 
 /**
  * The phone header's menu (board L02 draws the button, not the open menu): a sheet over the page
- * with the header's links and the sign-up button.
+ * with the header's links and the early access button.
  */
-export function MobileMenu({ links, signUpUrl }: { links: MenuLink[]; signUpUrl: string }) {
+export function MobileMenu({ links, earlyAccessUrl }: { links: MenuLink[]; earlyAccessUrl: string }) {
   const [open, setOpen] = useState(false);
   const openButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -86,7 +86,7 @@ export function MobileMenu({ links, signUpUrl }: { links: MenuLink[]; signUpUrl:
             ))}
           </nav>
           <div className="px-4 pt-6">
-            <a href={signUpUrl} className="btn btn-primary h-12 w-full text-[16px]/5">
+            <a href={earlyAccessUrl} className="btn btn-primary h-12 w-full text-[16px]/5">
               Get early access
             </a>
           </div>

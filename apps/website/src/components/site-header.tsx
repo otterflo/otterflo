@@ -16,15 +16,10 @@ const links = [
 export function SiteHeader() {
   return (
     <header className="relative z-20">
-      {/* Phone (L02): logo, Sign in and the menu. */}
+      {/* Phone (L02): logo and the menu. Sign in is left out while only the website is hosted. */}
       <div className="flex h-16 items-center justify-between pr-3 pl-4 md:hidden">
         <Logo id="header-phone" />
-        <div className="flex items-center gap-1">
-          <a href={site.signInUrl} className="btn btn-outline h-9 px-3 text-[14px]/5">
-            Sign in
-          </a>
-          <MobileMenu links={links} signUpUrl={site.signUpUrl} />
-        </div>
+        <MobileMenu links={links} earlyAccessUrl={site.earlyAccessUrl} />
       </div>
 
       {/* 1440 board (L01). */}
@@ -40,10 +35,7 @@ export function SiteHeader() {
           </nav>
         </div>
         <div className="flex items-center gap-2">
-          <a href={site.signInUrl} className="btn btn-ghost h-9 px-2.5 text-[14px]/5">
-            Sign in
-          </a>
-          <a href={site.signUpUrl} className="btn btn-primary h-9 px-2.5 text-[14px]/5">
+          <a href={site.earlyAccessUrl} className="btn btn-primary h-9 px-2.5 text-[14px]/5">
             Get early access
           </a>
         </div>

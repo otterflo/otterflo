@@ -214,7 +214,6 @@ Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.e
 
 | Variable | Docker value | Host value |
 |---|---|---|
-| `NEXT_PUBLIC_APP_URL` | `http://app.otterflo.localhost:4300` | unset (`https://app.otterflo.com`). Where Sign in (`/sign-in`) and Get early access (`/sign-up`) go |
 | `NEXT_PUBLIC_SITE_URL` | `http://otterflo.localhost:4300` | unset (`https://otterflo.com`). The site's own address, for canonical links, link previews, `sitemap.xml` and `robots.txt` |
 
 Both are read at build time. The website needs no secrets and reads no `.env` file in Docker.

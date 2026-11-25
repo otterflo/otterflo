@@ -28,7 +28,7 @@ const tiers: Tier[] = [
     label: "Cloud",
     price: "Early access",
     body: "We run it for you. Join the waitlist.",
-    cta: { label: "Join the waitlist", href: site.signUpUrl, primary: true },
+    cta: { label: "Join the waitlist", href: site.earlyAccessUrl, primary: true },
     features: [
       "Everything in Community",
       "Hosted, updated and backed up",
