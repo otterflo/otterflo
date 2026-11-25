@@ -142,7 +142,7 @@ export async function readCompany(
   if (logo && logoBytes) {
     const fromLogo =
       logoBytes.mediaType === 'image/svg+xml' ? svgColors(logoBytes.bytes.toString('utf8')) : logoBytes.mediaType === 'image/png' ? pngColors(logoBytes.bytes) : [];
-    for (const hex of fromLogo) colorSources.push({ hex, source: { kind: 'logo', url: logo.url, signal: logoBytes.mediaType === 'image/png' ? 'logo pixels' : 'logo fill colours' } });
+    for (const hex of fromLogo) colorSources.push({ hex, source: { kind: 'logo', url: logo.url, signal: logoBytes.mediaType === 'image/png' ? 'logo pixels' : 'logo fill colors' } });
   }
   const colors = pickColors(colorSources);
   set('colors', colors.length > 0);

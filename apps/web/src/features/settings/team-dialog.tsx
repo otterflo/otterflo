@@ -165,7 +165,7 @@ function TeamDialogContent({
 
         <div className="grid grid-cols-[minmax(0,1fr)_128px] gap-4">
           <Field>
-            <FieldLabel id="team-colour-label">Colour</FieldLabel>
+            <FieldLabel id="team-colour-label">Color</FieldLabel>
             <RadioGroup
               aria-labelledby="team-colour-label"
               value={color}

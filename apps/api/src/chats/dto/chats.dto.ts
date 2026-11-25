@@ -82,7 +82,7 @@ export class MessageAgentDto {
 }
 
 export class CreateMessageDto {
-  @ApiProperty({ example: 'Summarise /Marketing/plan.md', maxLength: 100_000 })
+  @ApiProperty({ example: 'Summarize /Marketing/plan.md', maxLength: 100_000 })
   @IsString()
   @MaxLength(100_000)
   @Matches(/\S/, { message: 'content must not be empty' })

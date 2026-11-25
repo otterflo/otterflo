@@ -42,7 +42,7 @@ export class TeamsController {
   }
 
   @Patch(':teamId')
-  @ApiOperation({ summary: 'Rename, recolour or re-icon a team', description: 'Owners and admins. Renaming renames its folder.' })
+  @ApiOperation({ summary: 'Rename, recolor or re-icon a team', description: 'Owners and admins. Renaming renames its folder.' })
   @ApiOkResponse({ type: TeamDto })
   @ApiForbiddenResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse })

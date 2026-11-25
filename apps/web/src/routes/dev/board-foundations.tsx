@@ -90,7 +90,7 @@ const TEAM_ICONS = {
 export function FoundationsBoard() {
   return (
     <BoardBody>
-      <Group title="Colour" note="Indigo is the only brand colour in the UI. Orange marks agent activity and nothing else.">
+      <Group title="Color" note="Indigo is the only brand color in the UI. Orange marks agent activity and nothing else.">
         <Caption>Brand and agent</Caption>
         <div className="flex flex-wrap gap-3">
           <Swatch token="--primary" text="--primary-foreground" name="Primary" use="Actions, selection" />

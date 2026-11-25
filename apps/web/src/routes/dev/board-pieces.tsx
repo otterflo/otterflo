@@ -277,7 +277,7 @@ export function PiecesBoard() {
       <Group title="Command palette" note="⌘K searches file names first, then chats. The last row hands the query to an agent.">
         <Palette />
       </Group>
-      <Group title="Tool tiles, app icon, resize handle" note="Real logos on a tile in the brand's colour. The handle shows its grip on hover or focus.">
+      <Group title="Tool tiles, app icon, resize handle" note="Real logos on a tile in the brand's color. The handle shows its grip on hover or focus.">
         <div className="flex flex-wrap items-center gap-6">
           <div className="flex items-center gap-1">
             <ToolTile tool="github" size={28} />

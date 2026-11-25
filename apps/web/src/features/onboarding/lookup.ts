@@ -7,7 +7,7 @@ const LABELS: Record<CheckId, string> = {
   homepage: "Homepage",
   name: "Name",
   logo: "Logo",
-  colors: "Colours",
+  colors: "Colors",
   businessType: "Business type",
   description: "What you do",
   tools: "Tools you use",

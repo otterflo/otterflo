@@ -138,8 +138,8 @@ export function PlainCompanyStep({
             />
           </label>
         </Row>
-        <Row label="Accent colour">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Accent colour">
+        <Row label="Accent color">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Accent color">
             {ACCENT_CHOICES.map((colour) => {
               const selected = normalizeHex(form.accent) === colour;
               return (
@@ -164,7 +164,7 @@ export function PlainCompanyStep({
             <label className="flex h-7.5 w-27.5 shrink-0 items-center gap-1.5 rounded-md border border-border px-2 has-[input:focus-visible]:border-border-focus">
               <span aria-hidden className="size-3 shrink-0 rounded-[3px]" style={{ backgroundColor: normalizeHex(hex) ?? "transparent" }} />
               <input
-                aria-label="Accent colour, hex"
+                aria-label="Accent color, hex"
                 value={hex}
                 onChange={(event) => {
                   setHex(event.target.value);

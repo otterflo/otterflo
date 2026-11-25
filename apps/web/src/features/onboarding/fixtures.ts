@@ -80,7 +80,7 @@ export function fixtureState(overrides: Partial<OnboardingState> = {}): Onboardi
       blank: false,
       lookupId: "lookup-1",
       folder: "/General/Company",
-      files: ["/General/Company/company.md", "/General/Company/brand/logo.png", "/General/Company/brand/colours.md"],
+      files: ["/General/Company/company.md", "/General/Company/brand/logo.png", "/General/Company/brand/colors.md"],
     },
     knowledge: { status: "running", runId: "run-1", chatId: "chat-knowledge" },
     teams: { created: [] },

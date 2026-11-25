@@ -112,7 +112,7 @@ export class ConfirmCompanyDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(6)
-  @Matches(/^#[0-9a-fA-F]{6}$/, { each: true, message: 'each colour must be #RRGGBB' })
+  @Matches(/^#[0-9a-fA-F]{6}$/, { each: true, message: 'each color must be #RRGGBB' })
   colors?: string[];
 
   @ApiPropertyOptional({ type: LogoInputDto, nullable: true })

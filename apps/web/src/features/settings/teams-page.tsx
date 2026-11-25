@@ -172,7 +172,7 @@ function TeamCard({
     if (color === team.color) return;
     update.mutate(
       { teamId: team.id, color },
-      { onError: (error) => toast.error(`Couldn't recolour ${team.name}`, { description: error.message }) },
+      { onError: (error) => toast.error(`Couldn't change the color of ${team.name}`, { description: error.message }) },
     );
   }
 

@@ -44,8 +44,8 @@ export function plainCompanyMd(company: ConfirmedCompany): string {
 
 /** brand/colours.md: the brand colours, the accent first. */
 export function coloursMd(company: Pick<ConfirmedCompany, 'name' | 'colors'>): string {
-  const lines = [`# ${company.name} colours`, ''];
-  if (!company.colors.length) lines.push('_No colours yet._');
+  const lines = [`# ${company.name} colors`, ''];
+  if (!company.colors.length) lines.push('_No colors yet._');
   company.colors.forEach((hex, index) => lines.push(`- ${hex}${index === 0 ? ' (accent)' : ''}`));
   lines.push('');
   return lines.join('\n');

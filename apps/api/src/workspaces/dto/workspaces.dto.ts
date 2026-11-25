@@ -7,7 +7,7 @@ export const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const;
 
 const PLAN_DESCRIPTION = "The workspace's billing plan. Always null until billing exists.";
 const LOGO_DESCRIPTION = "The workspace's avatar, served to members by GET /v1/workspaces/{id}/avatar (contracts/onboarding.md). Null when it has none.";
-const COLOR_DESCRIPTION = "The workspace's brand colour (#RRGGBB), set in onboarding. Null when unset.";
+const COLOR_DESCRIPTION = "The workspace's brand color (#RRGGBB), set in onboarding. Null when unset.";
 
 export class CreateWorkspaceDto {
   @ApiProperty({ example: 'Northwind', minLength: 1, maxLength: 64 })

@@ -141,8 +141,8 @@ export class CompanySetupService {
         } else {
           await this.branding.upsert({ workspaceId: workspace.id, avatarNodeId: null, avatarMediaType: null, colors: company.colors }, ['workspaceId']);
         }
-        await files.write(`${folder}/${BRAND_FOLDER}/colours.md`, Buffer.from(coloursMd(company)), MARKDOWN);
-        company.files.push(`${folder}/${BRAND_FOLDER}/colours.md`);
+        await files.write(`${folder}/${BRAND_FOLDER}/colors.md`, Buffer.from(coloursMd(company)), MARKDOWN);
+        company.files.push(`${folder}/${BRAND_FOLDER}/colors.md`);
       });
       record.company = company;
       await this.records.save(record);

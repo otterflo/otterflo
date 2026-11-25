@@ -49,7 +49,7 @@ import type { BusinessType, Finding, FindingKind, FindingSource, FindingValue, L
 const CARDS: Record<FindingKind, { label: string; icon: IconSvgElement; wide: boolean }> = {
   name: { label: "Name", icon: TextIcon, wide: false },
   logo: { label: "Logo", icon: Image01Icon, wide: false },
-  colours: { label: "Brand colours", icon: PaintBoardIcon, wide: false },
+  colours: { label: "Brand colors", icon: PaintBoardIcon, wide: false },
   business_type: { label: "Business type", icon: Briefcase01Icon, wide: false },
   description: { label: "What you do", icon: TextAlignLeftIcon, wide: true },
   enrichment: { label: "Size and place", icon: Building03Icon, wide: true },
@@ -547,7 +547,7 @@ function ColoursBody({ value, editing, onEdit }: { value: Extract<FindingValue, 
         <div className="flex items-center gap-2">
           <span aria-hidden className="size-3 shrink-0 rounded-[3px] border border-border" style={{ backgroundColor: normalizeHex(hex) ?? "transparent" }} />
           <Input
-            aria-label="Accent colour"
+            aria-label="Accent color"
             value={hex}
             className="w-28"
             onChange={(event) => {
