@@ -146,7 +146,7 @@ function TreeRowInput({ className, ...props }: React.ComponentProps<"input">) {
       spellCheck={false}
       autoComplete="off"
       className={cn(
-        "-ml-1 h-5 w-full min-w-0 rounded-[4px] border border-border-focus bg-background px-1 text-sm font-normal text-foreground outline-none selection:bg-primary/25",
+        "-ml-1 h-5 w-full min-w-0 rounded-[4px] border border-border-focus bg-background px-1 text-sm font-normal text-foreground outline-none selection:bg-primary/25 dark:selection:bg-primary/60",
         className
       )}
       {...props}
