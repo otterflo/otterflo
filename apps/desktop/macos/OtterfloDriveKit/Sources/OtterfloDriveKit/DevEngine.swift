@@ -192,7 +192,7 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         }
     }
 
-    public func download(id: String, to destination: URL) async throws -> EngineItem {
+    public func download(id: String, to destination: URL, progress: EngineProgress?) async throws -> EngineItem {
         try withIndex { index in
             let item = try item(id: id, in: index)
             guard item.kind == .file else { throw EngineError.other("dev engine: folders have no content") }
@@ -201,7 +201,8 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         }
     }
 
-    public func create(parentId: String, name: String, kind: EngineItem.Kind, contents: URL?, modified: Date?) async throws -> EngineWriteResult {
+    public func create(parentId: String, name: String, kind: EngineItem.Kind, contents: URL?, modified: Date?,
+                       progress: EngineProgress?) async throws -> EngineWriteResult {
         try withIndex { index in
             let parentPath = try path(of: parentId, in: index)
             let path = parentPath.isEmpty ? name : "\(parentPath)/\(name)"
@@ -222,7 +223,7 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         }
     }
 
-    public func modify(id: String, baseVersion: EngineVersion, change: EngineChange) async throws -> EngineWriteResult {
+    public func modify(id: String, baseVersion: EngineVersion, change: EngineChange, progress: EngineProgress?) async throws -> EngineWriteResult {
         try withIndex { index in
             var path = try path(of: id, in: index)
             guard var node = index.nodes[id] else { throw EngineError.notFound }

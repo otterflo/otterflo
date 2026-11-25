@@ -7,10 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0F0D00000000000000000074 /* OtterfloSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0D00000000000000000049 /* OtterfloSync.swift */; };
+		0F0D00000000000000000075 /* OtterfloDriveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0F0D00000000000000000053 /* OtterfloDriveKit */; };
 		0F0D00000000000000000073 /* OtterfloSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0D00000000000000000049 /* OtterfloSync.swift */; };
 		0F0D00000000000000000070 /* OtterfloDriveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0F0D00000000000000000051 /* OtterfloDriveKit */; };
 		0F0D00000000000000000071 /* OtterfloDriveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0F0D00000000000000000052 /* OtterfloDriveKit */; };
-		0F0D00000000000000000072 /* OtterfloDrive.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0F0D00000000000000000010 /* OtterfloDrive.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0F0D00000000000000000072 /* OtterfloDevDrive.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0F0D00000000000000000012 /* OtterfloDevDrive.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,8 +20,8 @@
 			isa = PBXContainerItemProxy;
 			containerPortal = 0F0D00000000000000000001 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 0F0D00000000000000000020;
-			remoteInfo = OtterfloDrive;
+			remoteGlobalIDString = 0F0D00000000000000000022;
+			remoteInfo = OtterfloDevDrive;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -30,7 +32,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				0F0D00000000000000000072 /* OtterfloDrive.appex in Embed Foundation Extensions */,
+				0F0D00000000000000000072 /* OtterfloDevDrive.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -50,6 +52,12 @@
 		0F0D00000000000000000047 /* Engine.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Engine.xcconfig; sourceTree = "<group>"; };
 		0F0D00000000000000000048 /* App-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "App-Info.plist"; sourceTree = "<group>"; };
 		0F0D00000000000000000049 /* OtterfloSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtterfloSync.swift; sourceTree = "<group>"; };
+		0F0D00000000000000000012 /* OtterfloDevDrive.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OtterfloDevDrive.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		0F0D00000000000000000013 /* OtterfloAppProfile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OtterfloAppProfile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0F0D0000000000000000004A /* DevExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = DevExtension.xcconfig; sourceTree = "<group>"; };
+		0F0D0000000000000000004B /* AppProfile.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppProfile.xcconfig; sourceTree = "<group>"; };
+		0F0D0000000000000000004C /* AppProfile-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AppProfile-Info.plist"; sourceTree = "<group>"; };
+		0F0D0000000000000000004D /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -61,6 +69,11 @@
 		0F0D00000000000000000006 /* DevHost */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = DevHost;
+			sourceTree = "<group>";
+		};
+		0F0D00000000000000000008 /* AppProfile */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AppProfile;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -82,6 +95,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0F0D00000000000000000068 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0F0D00000000000000000075 /* OtterfloDriveKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0F0D0000000000000000006B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -90,6 +118,7 @@
 			children = (
 				0F0D00000000000000000005 /* Extension */,
 				0F0D00000000000000000006 /* DevHost */,
+				0F0D00000000000000000008 /* AppProfile */,
 				0F0D00000000000000000004 /* Config */,
 				0F0D00000000000000000007 /* Generated */,
 				0F0D00000000000000000003 /* Products */,
@@ -109,6 +138,8 @@
 			children = (
 				0F0D00000000000000000010 /* OtterfloDrive.appex */,
 				0F0D00000000000000000011 /* OtterfloDriveDev.app */,
+				0F0D00000000000000000012 /* OtterfloDevDrive.appex */,
+				0F0D00000000000000000013 /* OtterfloAppProfile.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -125,6 +156,10 @@
 				0F0D00000000000000000045 /* DevHost-Info.plist */,
 				0F0D00000000000000000046 /* DevHost.entitlements */,
 				0F0D00000000000000000048 /* App-Info.plist */,
+				0F0D0000000000000000004A /* DevExtension.xcconfig */,
+				0F0D0000000000000000004B /* AppProfile.xcconfig */,
+				0F0D0000000000000000004C /* AppProfile-Info.plist */,
+				0F0D0000000000000000004D /* App.entitlements */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -180,6 +215,49 @@
 			productReference = 0F0D00000000000000000011 /* OtterfloDriveDev.app */;
 			productType = "com.apple.product-type.application";
 		};
+		0F0D00000000000000000022 /* OtterfloDevDrive */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0F0D00000000000000000039 /* Build configuration list for PBXNativeTarget "OtterfloDevDrive" */;
+			buildPhases = (
+				0F0D00000000000000000067 /* Sources */,
+				0F0D00000000000000000068 /* Frameworks */,
+				0F0D00000000000000000069 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0F0D00000000000000000005 /* Extension */,
+			);
+			name = OtterfloDevDrive;
+			packageProductDependencies = (
+				0F0D00000000000000000053 /* OtterfloDriveKit */,
+			);
+			productName = OtterfloDevDrive;
+			productReference = 0F0D00000000000000000012 /* OtterfloDevDrive.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		0F0D00000000000000000023 /* OtterfloAppProfile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0F0D0000000000000000003C /* Build configuration list for PBXNativeTarget "OtterfloAppProfile" */;
+			buildPhases = (
+				0F0D0000000000000000006A /* Sources */,
+				0F0D0000000000000000006B /* Frameworks */,
+				0F0D0000000000000000006C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0F0D00000000000000000008 /* AppProfile */,
+			);
+			name = OtterfloAppProfile;
+			productName = OtterfloAppProfile;
+			productReference = 0F0D00000000000000000013 /* OtterfloAppProfile.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -209,6 +287,8 @@
 			targets = (
 				0F0D00000000000000000020 /* OtterfloDrive */,
 				0F0D00000000000000000021 /* OtterfloDriveDev */,
+				0F0D00000000000000000022 /* OtterfloDevDrive */,
+				0F0D00000000000000000023 /* OtterfloAppProfile */,
 			);
 		};
 /* End PBXProject section */
@@ -222,6 +302,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		0F0D00000000000000000065 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0F0D00000000000000000069 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0F0D0000000000000000006C /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -246,12 +340,27 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0F0D00000000000000000067 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0F0D00000000000000000074 /* OtterfloSync.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0F0D0000000000000000006A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
 		0F0D00000000000000000080 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 0F0D00000000000000000020 /* OtterfloDrive */;
+			target = 0F0D00000000000000000022 /* OtterfloDevDrive */;
 			targetProxy = 0F0D00000000000000000081 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -307,6 +416,34 @@
 			};
 			name = Release;
 		};
+		0F0D0000000000000000003A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0F0D0000000000000000004A /* DevExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		0F0D0000000000000000003B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0F0D0000000000000000004A /* DevExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		0F0D0000000000000000003D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0F0D0000000000000000004B /* AppProfile.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		0F0D0000000000000000003E /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0F0D0000000000000000004B /* AppProfile.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -337,6 +474,24 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		0F0D00000000000000000039 /* Build configuration list for PBXNativeTarget "OtterfloDevDrive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0F0D0000000000000000003A /* Debug */,
+				0F0D0000000000000000003B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0F0D0000000000000000003C /* Build configuration list for PBXNativeTarget "OtterfloAppProfile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0F0D0000000000000000003D /* Debug */,
+				0F0D0000000000000000003E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -353,6 +508,11 @@
 			productName = OtterfloDriveKit;
 		};
 		0F0D00000000000000000052 /* OtterfloDriveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0F0D00000000000000000050 /* XCLocalSwiftPackageReference "OtterfloDriveKit" */;
+			productName = OtterfloDriveKit;
+		};
+		0F0D00000000000000000053 /* OtterfloDriveKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0F0D00000000000000000050 /* XCLocalSwiftPackageReference "OtterfloDriveKit" */;
 			productName = OtterfloDriveKit;

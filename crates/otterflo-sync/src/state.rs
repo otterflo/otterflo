@@ -16,7 +16,9 @@ use crate::error::{Result, SyncError};
 use crate::model::{Author, ItemKind, Node, NodeKind, SyncConflict};
 use crate::token::now_ms;
 
-const SCHEMA_VERSION: i64 = 1;
+/// 1: the first. 2: Claude Code's labels move to `agent-edits.json` (`labels.rs`); the state
+/// keeps only the labels already used.
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (
@@ -70,12 +72,14 @@ CREATE TABLE IF NOT EXISTS conflicts (
     at_ms INTEGER NOT NULL,
     dismissed INTEGER NOT NULL DEFAULT 0
 );
--- Files Claude Code changed (from the app's hook), keyed by lowercased storage path.
-CREATE TABLE IF NOT EXISTS agent_edits (
-    path_key TEXT PRIMARY KEY,
-    agent TEXT NOT NULL,
-    expires_ms INTEGER NOT NULL
+-- Claude Code's labels (agent-edits.json) already used for a commit, so a label the app writes
+-- again isn't used twice. Kept 10 minutes.
+CREATE TABLE IF NOT EXISTS used_labels (
+    path_key TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (path_key, at)
 );
+DROP TABLE IF EXISTS agent_edits;
 ";
 
 /// An item as stored.
@@ -284,6 +288,7 @@ impl State {
         for id in current.iter().filter(|id| !listed.contains(id.as_str())) {
             tx.execute("DELETE FROM items WHERE id = ?1", [id])?;
             forget_fetched_in(&tx, id)?;
+            drop_conflicts_in(&tx, id)?;
         }
         tx.commit()?;
         Ok(())
@@ -508,19 +513,22 @@ impl State {
              FROM conflicts WHERE dismissed = 0 ORDER BY id DESC",
         )?;
         let rows = stmt
-            .query_map([], |row| {
-                Ok(SyncConflict {
-                    id: row.get(0)?,
-                    item_id: row.get(1)?,
-                    item_path: row.get(2)?,
-                    copy_id: row.get(3)?,
-                    copy_path: row.get(4)?,
-                    server_version: row.get::<_, i64>(5)? as u64,
-                    at_ms: row.get(6)?,
-                })
-            })?
+            .query_map([], conflict_from_row)?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
+    }
+
+    /// One conflict not dismissed.
+    pub fn conflict(&self, id: i64) -> Result<Option<SyncConflict>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, item_id, item_path, copy_id, copy_path, server_version, at_ms \
+                 FROM conflicts WHERE dismissed = 0 AND id = ?1",
+                [id],
+                conflict_from_row,
+            )
+            .optional()?)
     }
 
     pub fn dismiss_conflict(&self, id: i64) -> Result<()> {
@@ -529,33 +537,32 @@ impl State {
         Ok(())
     }
 
-    // ---- Claude Code's edits ----
+    // ---- Claude Code's labels used ----
 
-    pub fn note_agent_edit(&self, path: &str, agent: &str, ttl_ms: i64) -> Result<()> {
-        let conn = self.conn();
-        conn.execute("DELETE FROM agent_edits WHERE expires_ms < ?1", [now_ms()])?;
-        conn.execute(
-            "INSERT INTO agent_edits (path_key, agent, expires_ms) VALUES (?1, ?2, ?3) \
-             ON CONFLICT (path_key) DO UPDATE SET agent = excluded.agent, \
-                 expires_ms = excluded.expires_ms",
-            params![path_key(path), agent, now_ms() + ttl_ms],
-        )?;
-        Ok(())
+    /// Whether the label for an edit at `at` (Unix seconds) of the file `path_key` was used.
+    pub fn label_used(&self, path_key: &str, at: i64) -> Result<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM used_labels WHERE path_key = ?1 AND at = ?2",
+                params![path_key, at],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
-    /// The agent that changed the file at `path`, if it did so recently; the mark is used up.
-    pub fn take_agent_edit(&self, path: &str) -> Result<Option<String>> {
+    pub fn use_label(&self, path_key: &str, at: i64) -> Result<()> {
         let conn = self.conn();
-        let key = path_key(path);
-        let agent: Option<String> = conn
-            .query_row(
-                "SELECT agent FROM agent_edits WHERE path_key = ?1 AND expires_ms >= ?2",
-                params![key, now_ms()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        conn.execute("DELETE FROM agent_edits WHERE path_key = ?1", [&key])?;
-        Ok(agent)
+        conn.execute(
+            "DELETE FROM used_labels WHERE at < ?1",
+            [now_ms() / 1000 - 600],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO used_labels (path_key, at) VALUES (?1, ?2)",
+            params![path_key, at],
+        )?;
+        Ok(())
     }
 }
 
@@ -577,9 +584,16 @@ fn open_connection(dir: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-fn path_key(path: &str) -> String {
-    let trimmed = path.trim_matches('/');
-    format!("/{}", trimmed.to_lowercase())
+fn conflict_from_row(row: &Row<'_>) -> rusqlite::Result<SyncConflict> {
+    Ok(SyncConflict {
+        id: row.get(0)?,
+        item_id: row.get(1)?,
+        item_path: row.get(2)?,
+        copy_id: row.get(3)?,
+        copy_path: row.get(4)?,
+        server_version: row.get::<_, i64>(5)? as u64,
+        at_ms: row.get(6)?,
+    })
 }
 
 fn held_from_row(row: &Row<'_>) -> rusqlite::Result<Held> {
@@ -723,10 +737,22 @@ fn remove_subtree_in(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
     for id in &ids {
         tx.execute("DELETE FROM items WHERE id = ?1", [id])?;
         forget_fetched_in(tx, id)?;
+        drop_conflicts_in(tx, id)?;
     }
     if let Some(parent) = parent {
         bump_children(tx, parent.as_deref())?;
     }
+    Ok(())
+}
+
+/// A conflict ends when its copy is gone (D15: "Use Otterflo's" deletes it, "Use this Mac's"
+/// saves it as the file's next version and deletes it, or the person deletes it), or when the
+/// file itself is.
+fn drop_conflicts_in(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE conflicts SET dismissed = 1 WHERE dismissed = 0 AND (copy_id = ?1 OR item_id = ?1)",
+        [id],
+    )?;
     Ok(())
 }
 
@@ -784,21 +810,19 @@ pub(crate) fn paths_of(items: &[StoredItem]) -> HashMap<String, String> {
     paths
 }
 
-/// Records that `agent` (such as `"claude-code"`) changed the file at `path` (a storage path,
+/// Records that `agent` (`"claude-code"`) changed the file at `path` (inside the drive,
 /// `/Marketing/plan.md`), so the engine of the drive whose state is in `state_dir` commits that
-/// file's next change within 2 minutes with a token labeled for the agent. For the app, which
-/// gets Claude Code's hook while the File Provider extension runs the engine.
+/// file's next change within 2 minutes with a token labeled for the agent. It goes in
+/// `<state_dir>/agent-edits.json` (`labels.rs`). For the app, which gets Claude Code's hook while
+/// the File Provider extension runs the engine; `state_dir` is the drive's `engine` folder.
 pub fn record_agent_edit(state_dir: &Path, path: &str, agent: &str) -> Result<()> {
-    State::open(state_dir)?.note_agent_edit(path, agent, AGENT_EDIT_TTL_MS)
+    crate::labels::record(state_dir, path, agent)
 }
 
 /// The conflicts not dismissed in the drive whose state is in `state_dir`, for the app.
 pub fn read_conflicts(state_dir: &Path) -> Result<Vec<SyncConflict>> {
     State::open(state_dir)?.conflicts()
 }
-
-/// How long a mark from Claude Code's hook waits for the commit it labels.
-pub(crate) const AGENT_EDIT_TTL_MS: i64 = 2 * 60 * 1000;
 
 #[cfg(test)]
 mod tests {
@@ -940,21 +964,37 @@ mod tests {
     }
 
     #[test]
-    fn agent_edits_are_used_once_and_shared_between_processes() {
-        let dir = temp_dir("agents");
+    fn used_labels_and_the_move_from_schema_1() {
+        let dir = temp_dir("labels");
+        {
+            // A state from schema 1, with its table of marks.
+            let conn = Connection::open(dir.join("state.sqlite3")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE agent_edits (path_key TEXT PRIMARY KEY, agent TEXT NOT NULL, \
+                 expires_ms INTEGER NOT NULL); PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
         let state = State::open(&dir).unwrap();
-        // The app records through its own connection, as another process would.
-        record_agent_edit(&dir, "/Marketing/Plan.md", "claude-code").unwrap();
-        assert_eq!(
-            state
-                .take_agent_edit("Marketing/plan.md")
-                .unwrap()
-                .as_deref(),
-            Some("claude-code")
-        );
-        assert_eq!(state.take_agent_edit("/Marketing/plan.md").unwrap(), None);
-        state.note_agent_edit("/old.md", "claude-code", -1).unwrap();
-        assert_eq!(state.take_agent_edit("/old.md").unwrap(), None);
+        let old_table: i64 = state
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'agent_edits'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_table, 0);
+        let now = now_ms() / 1000;
+        assert!(!state.label_used("/m/a.md", now).unwrap());
+        state.use_label("/m/a.md", now).unwrap();
+        state.use_label("/m/a.md", now).unwrap();
+        assert!(state.label_used("/m/a.md", now).unwrap());
+        assert!(!state.label_used("/m/a.md", now - 1).unwrap());
+        // Ten minutes on, a used label is forgotten.
+        state.use_label("/m/old.md", now - 700).unwrap();
+        state.use_label("/m/b.md", now).unwrap();
+        assert!(!state.label_used("/m/old.md", now - 700).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -975,7 +1015,50 @@ mod tests {
             .unwrap();
         assert!(saved.id > 0);
         assert_eq!(read_conflicts(&dir).unwrap(), vec![saved.clone()]);
+        assert_eq!(state.conflict(saved.id).unwrap(), Some(saved.clone()));
         state.dismiss_conflict(saved.id).unwrap();
+        assert!(state.conflicts().unwrap().is_empty());
+        assert_eq!(state.conflict(saved.id).unwrap(), None);
+
+        // A conflict ends when its copy is gone, or the file is.
+        let conflict = |item: &str, copy: &str| SyncConflict {
+            id: 0,
+            item_id: item.into(),
+            item_path: format!("/M/{item}"),
+            copy_id: copy.into(),
+            copy_path: format!("/M/{copy}"),
+            server_version: 2,
+            at_ms: 1,
+        };
+        state
+            .upsert(&[
+                node("m", None, "M", NodeKind::Folder),
+                node("f1", Some("m"), "f1", NodeKind::File),
+                node("c1", Some("m"), "c1", NodeKind::File),
+                node("f2", Some("m"), "f2", NodeKind::File),
+                node("c2", Some("m"), "c2", NodeKind::File),
+                node("f3", Some("m"), "f3", NodeKind::File),
+                node("c3", Some("m"), "c3", NodeKind::File),
+            ])
+            .unwrap();
+        for (item, copy) in [("f1", "c1"), ("f2", "c2"), ("f3", "c3")] {
+            state.add_conflict(&conflict(item, copy)).unwrap();
+        }
+        state.remove_subtree("c1").unwrap();
+        state.remove_subtree("f2").unwrap();
+        let left: Vec<String> = state
+            .conflicts()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.copy_id)
+            .collect();
+        assert_eq!(left, ["c3"]);
+        state
+            .replace_all(&[
+                node("m", None, "M", NodeKind::Folder),
+                node("f3", Some("m"), "f3", NodeKind::File),
+            ])
+            .unwrap();
         assert!(state.conflicts().unwrap().is_empty());
 
         let held = Held {

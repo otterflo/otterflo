@@ -13,7 +13,8 @@ License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
 | `src/token.rs` | `Credentials` (the callback that mints tokens), the token cache |
 | `src/api_credentials.rs` | `ApiCredentials`: `Credentials` for Rust callers, with an API key or a desktop session token |
 | `src/client.rs` | The storage API over HTTP: retries, `401` refresh, error mapping |
-| `src/state.rs` | The SQLite state: items, versions held, the cursor, the chunk index, conflicts, agent edits |
+| `src/state.rs` | The SQLite state: items, versions held, the cursor, the chunk index, conflicts, labels used |
+| `src/labels.rs` | Claude Code's labels: `agent-edits.json`, read before each commit |
 | `src/cache.rs` | The chunk cache, 2 GB by default, least recently used first |
 | `src/feed.rs` | The live feed (`/v1/feed`) as a "changes available" signal |
 | `src/never_synced.rs` | The "Never synced" list, the only place it lives |
@@ -53,7 +54,8 @@ The Swift names are what UniFFI generates (`import OtterfloSync`). Every `async`
 | `deleteItem(id:baseVersion:)` | `deleteItem(identifier:baseVersion:...)` | A soft delete in Otterflo (restorable from version history), with everything in a folder |
 | `startFeed(listener:)`, `stopFeed()` | `signalEnumerator(for: .workingSet)` | `listener.changesAvailable()` when the workspace changed (debounced); `feedStatus` reports `connecting`, `live`, `offline(message)`, `stopped` |
 | `neverSyncs(parentId:name:)` | before `createItem` | Whether that name in that folder is on the "Never synced" list |
-| `conflicts()`, `dismissConflict(id:)` | | Conflicts "Keep both" resolved, newest first |
+| `conflicts()`, `dismissConflict(id:)` | | Conflicts "Keep both" resolved, newest first. A conflict leaves the list once its copy (or the file) is deleted, however that happens |
+| `resolveConflict(id:choice:)` | D15 | `useOtterflo`: deletes the copy. `useThisMac`: saves the copy's content as the file's next version (any file type: the commit names the copy's chunks, nothing is downloaded), then deletes the copy. `keepBoth`: leaves both and stops listing it |
 | `noteAgentEdit(path:agent:)` | | Claude Code changed the file at `path` (a storage path): its next commit within 2 minutes is labeled for the agent |
 | `status()` | | Cursor, items, conflicts, cache bytes and cap |
 
@@ -75,17 +77,24 @@ In Rust, `Engine` has the same methods (`Engine::open(config, credentials)`), pl
 
 ### Labels
 
-Every token request carries `device: config.deviceName`. A commit of a file Claude Code changed asks for `{ agent: "claude-code", device }` (`contracts/desktop.md`, "Agent and device labels"), either because the call passed `agent: "claude-code"` or because the app recorded the edit (`recordAgentEdit`, or `noteAgentEdit` on the engine) less than 2 minutes before. The mark is used once. Only desktop sessions may send labels; `ApiCredentials` leaves them out for API keys.
+Every token request carries `device: config.deviceName`. A content commit of a file Claude Code changed asks for `{ agent: "claude-code", device }` (`contracts/desktop.md`, "Agent and device labels"): when the call passed `agent: "claude-code"`, or when the app recorded Claude Code's edit of that path less than 2 minutes before. The extension passes `agent: nil`; the engine looks the label up itself, right before the commit (after the chunks upload, so a label the hook writes meanwhile still counts). Each label is used once.
+
+The labels are JSON, `[{ "domainId", "path", "agent": "claude-code", "at" }]` (`path` inside the drive, `at` in Unix seconds), and the engine reads two files:
+
+- `<stateDir>/agent-edits.json`, the drive's own: `recordAgentEdit(stateDir:path:agent:)` (or `record_agent_edit` in Rust, or `noteAgentEdit` on the engine) appends to it, under a lock. The app calls it with the drive's engine folder (`engine_state_dir(id)`). Labels used are removed from it.
+- `agent-edits.json` at the top of the App Group container, which the app writes whole with every drive's labels. The engine finds it from the contract's layout (its `stateDir` is `<container>/Drives/<domainId>/engine`) and takes its own drive's entries. It never writes that file: labels used from it are remembered in the state (10 minutes), so a rewrite doesn't label a second commit.
+
+Paths compare Unicode-normalized and without regard to case. Only `claude-code` is taken from the files (the API refuses other agents). Only desktop sessions may send labels; `ApiCredentials` leaves them out for API keys.
 
 ## Behavior
 
 - **Downloads** read the version's manifest and take chunks from the cache or the server (4 at a time), checking each chunk's hash and the whole file's. A damaged cached chunk is dropped and downloaded again.
 - **Uploads** chunk the file with `otterflo-chunk` (64 KiB or less goes inline), ask which chunks are missing (`/v1/uploads`), upload those (4 at a time), then commit with `baseVersion`. A file that changes while it uploads fails with `Local` ("try again"). Content the same as the base version is not committed again. If the server lost uploaded chunks (`422 missing_chunks`), they are uploaded once more.
-- **Conflicts, "Keep both".** A `409` on a content commit: Otterflo's version stays the item (`shouldFetchContent`), and this device's content is saved next to it as `<name> (<device>).<ext>` (`<name> (<device> 2).<ext>` when taken), then reported in `conflict` and kept in `conflicts()`. If both sides saved the same content, there is no conflict. Creating a file whose name is taken: the same content uses the existing file, different content is kept both ways (the outcome's item is the copy, so the system renames its file). Creating a folder whose name is taken uses the existing folder.
+- **Conflicts, "Keep both".** A `409` on a content commit: Otterflo's version stays the item (`shouldFetchContent`), and this device's content is saved next to it as `<name> (<device>).<ext>` (`<name> (<device> 2).<ext>` when taken), then reported in `conflict` and kept in `conflicts()`. If both sides saved the same content, there is no conflict. A conflict ends when its copy is deleted (D15's "Use Otterflo's" and "Use this Mac's" both delete it, whether through `resolveConflict` or the web app's own calls) or the file is: the engine drops it as soon as it sees the delete, so `conflicts()` and `readConflicts(stateDir:)` stop listing it. Creating a file whose name is taken: the same content uses the existing file, different content is kept both ways (the outcome's item is the copy, so the system renames its file). Creating a folder whose name is taken uses the existing folder.
 - **Moves, renames and deletes** go through `PATCH` and `DELETE /v1/nodes/:id`; a move into another team folder gets a move ticket first. A delete based on an older version than Otterflo's fails with `DeletionRejected`, and the file stays. An item already gone counts as deleted.
 - **Never synced** (`src/never_synced.rs`): `.DS_Store`, `._*`, `Icon\r`, `.localized`, `.Trashes`, `.claude/settings.local.json`, `*.swp`, `*~`, `.#*`, compared without regard to ASCII case. Anything inside a listed folder stays too. Creating or renaming to such a name fails with `NeverSynced`; such files in Otterflo (put there some other way) never show in enumerations or changes.
 - **The chunk cache** lives in `<stateDir>/chunks`, capped at `cacheMaxBytes`, least recently used first.
-- **State** is `<stateDir>/state.sqlite3` (WAL, busy timeout 5 s), schema version in `PRAGMA user_version`. Tables: `meta` (the cursor), `items`, `versions` (what this device holds), `chunks`, `conflicts`, `agent_edits`.
+- **State** is `<stateDir>/state.sqlite3` (WAL, busy timeout 5 s), schema version in `PRAGMA user_version` (2). Tables: `meta` (the cursor), `items`, `versions` (what this device holds), `chunks`, `conflicts`, `used_labels`.
 - **The feed** connects to `/v1/feed?since=<cursor>` with the token as the `bearer.<token>` subprotocol, reconnects after `4401` with a fresh token and after `4410` from the server's position now, and retries with a growing pause (at most 30 s) while offline.
 
 ## Errors

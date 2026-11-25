@@ -20,6 +20,8 @@ ALWAYS_SEARCH_USER_PATHS = NO
 
 // Every bundle id starts with this; the App Group and the Keychain group are named after it
 // (contracts/desktop.md, "Signing the app"). The team prefix makes both the team's own.
+// The dev host and its extension override the prefix (com.otterflo.desktop.dev), so they never
+// share an id, an App Group or a Keychain group with the real app.
 OTTERFLO_BUNDLE_PREFIX = com.otterflo.desktop
 OTTERFLO_APP_GROUP = $(DEVELOPMENT_TEAM).$(OTTERFLO_BUNDLE_PREFIX)
 OTTERFLO_KEYCHAIN_GROUP = $(DEVELOPMENT_TEAM).$(OTTERFLO_BUNDLE_PREFIX)

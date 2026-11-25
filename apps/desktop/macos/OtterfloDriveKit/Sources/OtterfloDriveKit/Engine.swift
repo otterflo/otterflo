@@ -226,6 +226,9 @@ public struct StorageToken: Equatable, Sendable {
     }
 }
 
+/// Bytes done of a download or upload, and the total. Returning false cancels it.
+public typealias EngineProgress = @Sendable (_ completed: Int64, _ total: Int64) -> Bool
+
 /// The live feed (`/v1/feed`): called when something in the workspace changed.
 public protocol EngineFeedListener: AnyObject, Sendable {
     func engineDidChange()
@@ -243,10 +246,11 @@ public protocol SyncEngine: AnyObject, Sendable {
     func changes(since cursor: String) async throws -> EngineChanges
 
     /// Downloads the item's current version to `destination` (a file, or a folder's package root).
-    func download(id: String, to destination: URL) async throws -> EngineItem
-    func create(parentId: String, name: String, kind: EngineItem.Kind, contents: URL?, modified: Date?) async throws -> EngineWriteResult
+    func download(id: String, to destination: URL, progress: EngineProgress?) async throws -> EngineItem
+    func create(parentId: String, name: String, kind: EngineItem.Kind, contents: URL?, modified: Date?,
+                progress: EngineProgress?) async throws -> EngineWriteResult
     /// `baseVersion` is the version the change was made on; a newer one in Otterflo is a conflict.
-    func modify(id: String, baseVersion: EngineVersion, change: EngineChange) async throws -> EngineWriteResult
+    func modify(id: String, baseVersion: EngineVersion, change: EngineChange, progress: EngineProgress?) async throws -> EngineWriteResult
     /// A soft delete in Otterflo, restorable from version history.
     func delete(id: String, baseVersion: EngineVersion) async throws
 

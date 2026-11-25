@@ -43,6 +43,8 @@ tokio = { workspace = true, features = ["fs", "io-util"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# Claude Code's labels: paths compare Unicode-normalized, like names in storage.
+unicode-normalization.workspace = true
 uuid.workspace = true
 # Not in the workspace yet. Versions are at least 7 days old (docs/development.md, "Package age").
 # rusqlite 0.43.0 (2026-11-15) uses libsqlite3-sys 0.40, the one sqlx-sqlite already locks.

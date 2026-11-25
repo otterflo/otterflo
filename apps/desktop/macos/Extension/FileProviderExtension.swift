@@ -39,7 +39,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         for identifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) -> Progress {
-        run(completion: { completionHandler(nil, $0) }) { core in
+        run(completion: { completionHandler(nil, $0) }) { core, _ in
             completionHandler(try await core.item(for: identifier), nil)
         }
     }
@@ -48,10 +48,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         for itemIdentifier: NSFileProviderItemIdentifier, version requestedVersion: NSFileProviderItemVersion?,
         request: NSFileProviderRequest, completionHandler: @escaping (URL?, NSFileProviderItem?, Error?) -> Void
     ) -> Progress {
-        run(completion: { completionHandler(nil, nil, $0) }) { [domain] core in
+        run(completion: { completionHandler(nil, nil, $0) }) { [domain] core, progress in
             guard let manager = NSFileProviderManager(for: domain) else { throw EngineError.other("no manager") }
             let directory = try manager.temporaryDirectoryURL()
-            let (url, item) = try await core.fetchContents(for: itemIdentifier, into: directory)
+            let (url, item) = try await core.fetchContents(for: itemIdentifier, into: directory, progress: progress)
             completionHandler(url, item, nil)
         }
     }
@@ -61,8 +61,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         options: NSFileProviderCreateItemOptions = [], request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void
     ) -> Progress {
-        run(completion: { completionHandler(nil, [], false, $0) }) { core in
-            let outcome = try await core.create(template: itemTemplate, fields: fields, contents: url, options: options)
+        run(completion: { completionHandler(nil, [], false, $0) }) { core, progress in
+            let outcome = try await core.create(template: itemTemplate, fields: fields, contents: url, options: options, progress: progress)
             completionHandler(outcome.item, outcome.stillPending, outcome.shouldFetchContent, nil)
         }
     }
@@ -73,8 +73,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         options: NSFileProviderModifyItemOptions = [], request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void
     ) -> Progress {
-        run(completion: { completionHandler(nil, [], false, $0) }) { core in
-            let outcome = try await core.modify(item: item, baseVersion: version, changedFields: changedFields, contents: newContents)
+        run(completion: { completionHandler(nil, [], false, $0) }) { core, progress in
+            let outcome = try await core.modify(
+                item: item, baseVersion: version, changedFields: changedFields, contents: newContents, progress: progress
+            )
             completionHandler(outcome.item, outcome.stillPending, outcome.shouldFetchContent, nil)
         }
     }
@@ -84,7 +86,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         options: NSFileProviderDeleteItemOptions = [], request: NSFileProviderRequest,
         completionHandler: @escaping (Error?) -> Void
     ) -> Progress {
-        run(completion: completionHandler) { core in
+        run(completion: completionHandler) { core, _ in
             try await core.delete(identifier: identifier, baseVersion: version)
             completionHandler(nil)
         }
@@ -132,7 +134,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         completionHandler: @escaping (Error?) -> Void
     ) -> Progress {
         log.info("action \(actionIdentifier.rawValue, privacy: .public) on \(itemIdentifiers.count) items")
-        return run(completion: completionHandler) { [prefix] core in
+        return run(completion: completionHandler) { [prefix] core, _ in
             guard let action = DriveAction(identifier: actionIdentifier, prefix: prefix) else {
                 throw NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError)
             }
@@ -145,7 +147,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
 
     /// Runs `body` with the core, reporting a missing core or a thrown error through `completion`,
     /// and cancels it when the system cancels the returned progress.
-    private func run(completion: @escaping (NSError) -> Void, _ body: @escaping (DriveCore) async throws -> Void) -> Progress {
+    private func run(completion: @escaping (NSError) -> Void, _ body: @escaping (DriveCore, Progress) async throws -> Void) -> Progress {
         let progress = Progress(totalUnitCount: 1)
         guard let core else {
             completion(setupError ?? FileProviderErrors.map(EngineError.notAuthenticated))
@@ -153,13 +155,13 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
         let task = Task {
             do {
-                try await body(core)
+                try await body(core, progress)
             } catch {
                 let mapped = FileProviderErrors.map(error)
                 log.error("\(String(describing: error), privacy: .public) → \(mapped.domain, privacy: .public) \(mapped.code)")
                 completion(mapped)
             }
-            progress.completedUnitCount = 1
+            progress.completedUnitCount = progress.totalUnitCount
         }
         progress.cancellationHandler = { task.cancel() }
         return progress

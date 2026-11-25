@@ -7,7 +7,9 @@
 #
 #   1. crates/otterflo-sync/scripts/swift-bindings.sh: the sync engine's static library (release)
 #      and its Swift bindings in macos/Generated, which the extension compiles and links;
-#   2. xcodebuild: the extension (and, for signed builds, the dev host, for the app's profile).
+#   2. xcodebuild: the extension, and OtterfloAppProfile, a target that is never run, so Xcode
+#      makes the app's provisioning profile. The dev host is never built here
+#      (scripts/build-dev-host.sh).
 #
 # The Claude Code hook helper is apps/desktop/scripts/build-hook.sh's (Contents/Helpers).
 #
@@ -23,7 +25,7 @@
 # other identity, or one of another team. The app needs a provisioning profile, because it shares
 # the Keychain group with the extension:
 #   - by default Xcode makes a development profile for com.otterflo.desktop (this Mac only), by
-#     building OtterfloDriveDev, which has the app's bundle id;
+#     building OtterfloAppProfile, which has the app's bundle id and entitlements;
 #   - for Developer ID builds, set OTTERFLO_APP_PROFILE to a Developer ID profile for
 #     com.otterflo.desktop made on developer.apple.com.
 # Without a team, everything is signed to run locally and macOS won't load the extension.
@@ -47,13 +49,12 @@ if [[ -n "$team" && -n "${TAURI_ENV_PLATFORM:-}" && -z "${APPLE_SIGNING_IDENTITY
   exit 1
 fi
 
+scheme=OtterfloDrive
 if [[ -n "$team" ]]; then
   signing=(-allowProvisioningUpdates)
-  scheme=OtterfloDriveDev
   echo "build-extension: $configuration, signed by team $team"
 else
   signing=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=)
-  scheme=OtterfloDrive
   echo "build-extension: $configuration, signed to run locally (no team in Signing.local.xcconfig)"
 fi
 
@@ -80,7 +81,7 @@ xcodebuild \
 products="$out/DerivedData/Build/Products/$configuration"
 # Xcode's automatic signing picks the team's identity; check that it did.
 if [[ -n "$team" ]]; then
-  for bundle in "$products/OtterfloDrive.appex" "$products/OtterfloDriveDev.app"; do
+  for bundle in "$products/OtterfloDrive.appex" "$products/OtterfloAppProfile.app"; do
     [[ -e "$bundle" ]] || continue
     signed_by="$(codesign -dv "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
     if [[ "$signed_by" != "$team" ]]; then
@@ -122,9 +123,11 @@ if [[ -n "$team" && -n "${OTTERFLO_APP_PROFILE:-}" ]]; then
 EOF
 elif [[ -n "$team" ]]; then
   # Development: the profile Xcode made for com.otterflo.desktop, and what it signed with.
-  host="$products/OtterfloDriveDev.app"
+  host="$products/OtterfloAppProfile.app"
   cp "$host/Contents/embedded.provisionprofile" "$contents/embedded.provisionprofile"
   codesign -d --entitlements - --xml "$host" 2>/dev/null | plutil -convert xml1 -o "$entitlements" -
+  # Nothing else with the app's bundle id stays around for Launch Services to find.
+  rm -rf "$host"
 else
   cat > "$entitlements" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -39,10 +39,11 @@ For Developer ID builds, make a Developer ID provisioning profile for `com.otter
 
 ## Trying it in Finder without the app
 
-Debug builds include a dev engine: a folder on this Mac plays the server, so the drive works without the stack. The dev host adds drives that use it, and edits their "server":
+Otterflo Drive Dev (`DevHost/`) stands in for the app. It has ids and groups of its own (`com.otterflo.desktop.dev`, its extension `com.otterflo.desktop.dev.drive`, App Group and Keychain group `<team>.com.otterflo.desktop.dev`), so it never takes the real app's place with File Provider. Only `scripts/build-dev-host.sh` builds it, into `macos/build/DevDerivedData`; `tauri build` never does. Debug builds include a dev engine: a folder on this Mac plays the server, so a drive works without the stack.
 
 ```sh
-dev=apps/desktop/macos/build/DerivedData/Build/Products/Debug/OtterfloDriveDev.app/Contents/MacOS/OtterfloDriveDev
+apps/desktop/macos/scripts/build-dev-host.sh
+dev=apps/desktop/macos/build/DevDerivedData/Build/Products/Debug/OtterfloDriveDev.app/Contents/MacOS/OtterfloDriveDev
 $dev add u7Qm2Kx9 4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b "Fernway Software"
 $dev write u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b Sales/pricing-faq.md "Changed in Otterflo"
 $dev keep u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b Marketing on
@@ -50,6 +51,4 @@ $dev list
 $dev remove u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b
 ```
 
-`add` makes a drive with sample team folders and files. `write` changes a file as if in Otterflo. `keep` is Keep on this Mac, the way the app does it. `DevHost/DevHost.swift` lists every command.
-
-The dev host has the app's bundle id: remove its drives and delete its build before running the real app. The Tauri app makes dev drives too, with `OTTERFLO_DRIVE_ENGINE=dev`.
+`add` makes a drive with sample team folders and files. `write` changes a file as if in Otterflo. `keep` is Keep on this Mac, the way the app does it. `add-real` and `session` try the sync engine against the dev stack. `DevHost/DevHost.swift` lists every command. Its drives are a provider of their own: turn it on once in System Settings › General › Login Items & Extensions. The Tauri app makes dev drives too, with `OTTERFLO_DRIVE_ENGINE=dev`.

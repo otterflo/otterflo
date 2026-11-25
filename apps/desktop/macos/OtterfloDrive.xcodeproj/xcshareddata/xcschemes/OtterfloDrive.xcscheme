@@ -20,6 +20,20 @@
                ReferencedContainer = "container:OtterfloDrive.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "0F0D00000000000000000023"
+               BuildableName = "OtterfloAppProfile.app"
+               BlueprintName = "OtterfloAppProfile"
+               ReferencedContainer = "container:OtterfloDrive.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

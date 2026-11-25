@@ -33,6 +33,18 @@ final class SignalsTests: XCTestCase {
         XCTAssertTrue(set.contains("c"))
     }
 
+    func testTransfersReportOnTheSystemsProgress() {
+        let progress = Progress(totalUnitCount: 1)
+        let report = DriveCore.reporter(progress)!
+        XCTAssertTrue(report(0, 2_000))
+        XCTAssertEqual(progress.totalUnitCount, 2_000)
+        XCTAssertTrue(report(1_500, 2_000))
+        XCTAssertEqual(progress.completedUnitCount, 1_500)
+        progress.cancel()
+        XCTAssertFalse(report(1_600, 2_000), "cancelled in Finder: the engine stops")
+        XCTAssertNil(DriveCore.reporter(nil))
+    }
+
     func testEngineErrorsBecomeFileProviderErrors() {
         XCTAssertEqual(FileProviderErrors.map(EngineError.notAuthenticated).code, -1000)
         XCTAssertEqual(FileProviderErrors.map(EngineError.cursorExpired).code, -1002)

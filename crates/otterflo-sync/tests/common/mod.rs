@@ -39,10 +39,18 @@ macro_rules! account_or_skip {
     };
 }
 
-pub async fn account(test: &str) -> Option<Account> {
+/// One person per test binary, signed up once: each test makes its own workspace. Signing up
+/// many people at once can exhaust the API's database pool (its session hook takes a second
+/// connection inside the sign-up's transaction), so the tests don't.
+static PERSON: tokio::sync::OnceCell<Option<(String, String, String)>> =
+    tokio::sync::OnceCell::const_new();
+/// Setup calls to the API at once.
+static SETUP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+async fn sign_up(test: &str) -> Option<(String, String, String)> {
     let api = std::env::var("OTTERFLO_API_URL").unwrap_or_else(|_| DEFAULT_API.into());
     let web = std::env::var("OTTERFLO_WEB_URL").unwrap_or_else(|_| DEFAULT_WEB.into());
-    let http = reqwest::Client::new();
+    let http = client();
     let healthy = http
         .get(format!("{api}/health"))
         .timeout(Duration::from_secs(3))
@@ -75,6 +83,12 @@ pub async fn account(test: &str) -> Option<Account> {
         .and_then(|v| v.split(';').next())
         .expect("a session cookie")
         .to_string();
+    Some((api, web, cookie))
+}
+
+pub async fn account(test: &str) -> Option<Account> {
+    let (api, web, cookie) = PERSON.get_or_init(|| sign_up(test)).await.clone()?;
+    let _setup = SETUP.acquire().await.unwrap();
     let mut account = Account {
         api,
         web,
@@ -116,7 +130,7 @@ pub async fn account(test: &str) -> Option<Account> {
 impl Account {
     /// The product API with the session cookie.
     pub async fn api_post(&self, path: &str, body: Value) -> Value {
-        let response = reqwest::Client::new()
+        let response = client()
             .post(format!("{}{path}", self.api))
             .header(ORIGIN, &self.web)
             .header(COOKIE, &self.cookie)
@@ -173,7 +187,7 @@ impl Account {
         );
         let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes());
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest.as_ref());
-        let http = reqwest::Client::new();
+        let http = client();
         let grant = http
             .post(format!("{}/v1/desktop/grants", self.api))
             .header(ORIGIN, &self.web)
@@ -224,7 +238,7 @@ impl Account {
             .await
             .expect("a storage token");
         Storage {
-            http: reqwest::Client::new(),
+            http: client(),
             url: token.storage_url,
             token: token.token,
         }
@@ -377,6 +391,16 @@ fn enc(value: &str) -> String {
         }
     }
     out
+}
+
+/// An HTTP client that gives up instead of hanging (the dev stack's services restart while
+/// people work on them).
+pub fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .unwrap()
 }
 
 /// A new folder for one test, in the workspace's `target/tmp`.

@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use common::{eventually, random_bytes, temp_dir};
 use otterflo_sync::{
-    ApiCredentials, ChangeListener, Credentials, CredentialsError, DriveEngine, FeedStatus,
-    ItemChanges, ItemKind, ItemVersion, ProgressListener, ROOT_ITEM_ID, StorageToken, SyncError,
-    TokenRequest, start_feed,
+    ApiCredentials, ChangeListener, ConflictChoice, Credentials, CredentialsError, DriveEngine,
+    FeedStatus, ItemChanges, ItemKind, ItemVersion, ProgressListener, ROOT_ITEM_ID, StorageToken,
+    SyncError, TokenRequest, start_feed,
 };
 
 fn version(content: impl ToString) -> ItemVersion {
@@ -582,6 +582,104 @@ async fn two_writers_keep_both() {
 }
 
 #[tokio::test]
+async fn conflicts_end_when_their_copy_goes() {
+    let account = account_or_skip!("conflict-endings");
+    let storage = account.storage().await;
+    let dir = temp_dir("conflict-endings");
+    let a = account.engine(&dir.join("a"), "Device A");
+    let state_b = dir.join("b");
+    let b = account.engine(&state_b, "Device B");
+    let original = write(&dir, "v1.md", b"v1");
+    let file = a
+        .create_item(
+            &account.marketing,
+            "faq.md",
+            ItemKind::File,
+            Some(&original),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .item;
+    let mut round = 0;
+    // A saves over Otterflo's latest; B saves on version 1: a conflict, with B's content as
+    // the copy.
+    let mut conflict = |b_content: Vec<u8>| {
+        round += 1;
+        let (a, b, dir, id) = (a.clone(), b.clone(), dir.clone(), file.id.clone());
+        async move {
+            let latest = a.item(&id).await.unwrap();
+            let a_edit = write(
+                &dir,
+                &format!("a{round}.md"),
+                format!("A, round {round}").as_bytes(),
+            );
+            a.modify_item(&id, &latest.version, &contents(&a_edit), None, None)
+                .await
+                .unwrap();
+            let b_edit = write(&dir, &format!("b{round}.bin"), &b_content);
+            b.modify_item(&id, &version(1), &contents(&b_edit), None, None)
+                .await
+                .unwrap()
+                .conflict
+                .expect("a conflict")
+        }
+    };
+
+    // The web app's "Use Otterflo's": it deletes the copy. Once the engine sees that, the
+    // conflict is over, for the extension and for the app reading the state.
+    let first = conflict(b"B, round 1".to_vec()).await;
+    let anchor = b.current_anchor().await.unwrap();
+    assert_eq!(b.conflicts().unwrap(), vec![first.clone()]);
+    storage.delete(&first.copy_id).await;
+    b.enumerate_changes(&anchor).await.unwrap();
+    assert!(b.conflicts().unwrap().is_empty());
+    assert!(otterflo_sync::read_conflicts(&state_b).unwrap().is_empty());
+
+    // Deleting the copy in Finder ends it too.
+    let second = conflict(b"B, round 2".to_vec()).await;
+    let copy = b.item(&second.copy_id).await.unwrap();
+    b.delete_item(&second.copy_id, &copy.version).await.unwrap();
+    assert!(b.conflicts().unwrap().is_empty());
+
+    // The engine's "Use this Mac's": the copy's content becomes the next version, chunks and
+    // all, without downloading it; then the copy goes.
+    let big = random_bytes(11, 3 * 1024 * 1024 + 3);
+    let third = conflict(big.clone()).await;
+    let before = storage.versions(&file.id).await.len();
+    b.resolve_conflict(third.id, ConflictChoice::UseThisMac)
+        .await
+        .unwrap();
+    assert_eq!(storage.read(&file.id).await, big);
+    assert_eq!(storage.versions(&file.id).await.len(), before + 1);
+    assert!(storage.resolve(&third.copy_path).await.is_none());
+    assert!(b.conflicts().unwrap().is_empty());
+
+    // "Use Otterflo's": the copy goes, the file stays as it is.
+    let fourth = conflict(b"B, round 4".to_vec()).await;
+    b.resolve_conflict(fourth.id, ConflictChoice::UseOtterflo)
+        .await
+        .unwrap();
+    assert_eq!(storage.read(&file.id).await, b"A, round 4");
+    assert!(storage.resolve(&fourth.copy_path).await.is_none());
+    assert!(b.conflicts().unwrap().is_empty());
+
+    // "Keep both": both stay, and the conflict isn't listed any more.
+    let fifth = conflict(b"B, round 5".to_vec()).await;
+    b.resolve_conflict(fifth.id, ConflictChoice::KeepBoth)
+        .await
+        .unwrap();
+    assert_eq!(storage.read(&fifth.copy_id).await, b"B, round 5");
+    assert!(b.conflicts().unwrap().is_empty());
+    assert!(matches!(
+        b.resolve_conflict(fifth.id, ConflictChoice::UseThisMac)
+            .await,
+        Err(SyncError::NotFound { .. })
+    ));
+}
+
+#[tokio::test]
 async fn the_never_synced_list_stays_local() {
     let account = account_or_skip!("never-synced");
     let storage = account.storage().await;
@@ -875,7 +973,6 @@ impl Credentials for Recording {
 #[tokio::test]
 async fn claude_codes_edits_ask_for_a_labeled_token() {
     let account = account_or_skip!("labels");
-    let storage = account.storage().await;
     let dir = temp_dir("labels");
     let recording = Arc::new(Recording {
         inner: ApiCredentials::new(&account.api, &account.workspace_id, &account.api_key),
@@ -930,49 +1027,124 @@ async fn claude_codes_edits_ask_for_a_labeled_token() {
         count,
         "the person's token is reused"
     );
+}
 
-    // End to end with a desktop session, the only kind the API labels tokens for: the
-    // versions say who made each change, and on which Mac.
+/// The version history's authors, newest first: (agent id, device).
+async fn authors(storage: &common::Storage, node: &str) -> Vec<(Option<String>, Option<String>)> {
+    storage
+        .versions(node)
+        .await
+        .iter()
+        .map(|version| {
+            let by = &version["createdBy"];
+            (
+                by["agent"]["id"].as_str().map(str::to_string),
+                by["device"].as_str().map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn claude_codes_edits_are_labeled_in_a_real_drive() {
+    let account = account_or_skip!("labels-in-a-drive");
     let Some(desktop) = account.desktop_token("Priya's Mac").await else {
         eprintln!("note: labels not checked end to end: the API has no desktop sign-in yet");
         return;
     };
-    let mac = account.engine_with(
-        &dir.join("desktop"),
-        "Priya's Mac",
+    let storage = account.storage().await;
+    // The App Group container as the app and the extension lay it out: the drive's engine
+    // state in `Drives/<domain id>/engine`, the app's labels at the top.
+    let container = temp_dir("labels-in-a-drive");
+    let domain = format!("u-test.{}", account.workspace_id);
+    let state_dir = container.join("Drives").join(&domain).join("engine");
+    // What the File Provider extension does: the UniFFI object, with a desktop session's
+    // tokens, and `agent: nil` on every call.
+    let drive = DriveEngine::new(
+        account.config(&state_dir, "Priya's Mac"),
         Arc::new(ApiCredentials::new(
             &account.api,
             &account.workspace_id,
             &desktop,
         )),
-    );
-    let typed = write(&dir, "desk-1.md", b"typed on the Mac");
-    let desk = mac
+    )
+    .unwrap();
+    let dir = temp_dir("labels-in-a-drive-files");
+    let save = |name: &str, text: &str| write(&dir, name, text.as_bytes());
+    let made = drive
         .create_item(
-            &account.marketing,
-            "desk.md",
+            account.marketing.clone(),
+            "desk.md".into(),
             ItemKind::File,
-            Some(&typed),
+            Some(
+                save("1.md", "typed on the Mac")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             None,
             None,
         )
         .await
         .unwrap()
         .item;
-    mac.note_agent_edit("/Marketing/desk.md", "claude-code")
-        .unwrap();
-    let by_agent = write(&dir, "desk-2.md", b"written by Claude Code");
-    mac.modify_item(&desk.id, &desk.version, &contents(&by_agent), None, None)
-        .await
-        .unwrap();
-    let versions = storage.versions(&desk.id).await;
-    assert_eq!(versions[0]["createdBy"]["agent"]["id"], "claude-code");
-    assert_eq!(versions[0]["createdBy"]["device"], "Priya's Mac");
-    assert!(versions[1]["createdBy"]["agent"].is_null());
-    assert_eq!(versions[1]["createdBy"]["device"], "Priya's Mac");
-    let item = mac.item(&desk.id).await.unwrap();
-    assert_eq!(item.updated_by_agent.as_deref(), Some("Claude Code"));
-    assert_eq!(item.updated_on_device.as_deref(), Some("Priya's Mac"));
+    let mut current = made.version.clone();
+    let modify = |text: &'static str, name: &'static str, base: ItemVersion| {
+        let drive = &drive;
+        let id = made.id.clone();
+        let path = save(name, text);
+        async move {
+            drive
+                .modify_item(id, base, contents(&path), None, None)
+                .await
+                .unwrap()
+                .item
+                .version
+        }
+    };
+
+    // 1. The app records the edit in the drive's own file (`recordAgentEdit` with the drive's
+    //    engine folder): the next commit is Claude Code's, on this Mac.
+    otterflo_sync::record_agent_edit(&state_dir, "/Marketing/desk.md", "claude-code").unwrap();
+    current = modify("by Claude Code", "2.md", current).await;
+    // The label is used up and cleared from the file: the next change is the person's.
+    let left = std::fs::read_to_string(state_dir.join(otterflo_sync::LABELS_FILE)).unwrap();
+    assert!(!left.contains("desk.md"), "{left}");
+    current = modify("by hand", "3.md", current).await;
+
+    // 2. The app's file at the top of the container, every drive's labels in one: this
+    //    drive's entry labels the next commit, once, even while the file still lists it.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    std::fs::write(
+        container.join(otterflo_sync::LABELS_FILE),
+        serde_json::json!([
+            { "domainId": "u-test.another-drive", "path": "/Marketing/desk.md", "agent": "claude-code", "at": now },
+            { "domainId": domain, "path": "/Marketing/desk.md", "agent": "claude-code", "at": now },
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    current = modify("by Claude Code again", "4.md", current).await;
+    modify("by hand again", "5.md", current).await;
+
+    let mac = Some("Priya's Mac".to_string());
+    let claude = Some("claude-code".to_string());
+    assert_eq!(
+        authors(&storage, &made.id).await,
+        [
+            (None, mac.clone()),
+            (claude.clone(), mac.clone()),
+            (None, mac.clone()),
+            (claude.clone(), mac.clone()),
+            (None, mac.clone()),
+        ]
+    );
+    let item = drive.item(made.id.clone()).await.unwrap();
+    assert_eq!(item.updated_by_agent, None);
+    assert_eq!(item.updated_on_device, mac);
 }
 
 #[test]

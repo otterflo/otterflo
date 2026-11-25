@@ -167,7 +167,7 @@ Any web page or app can open these, so the app reads them strictly: a known targ
 
 File Provider extensions only load in a signed app. The team id comes from a local, uncommitted file (`apps/desktop/macos/Signing.local.xcconfig`, with `DEVELOPMENT_TEAM = …`). The App Group and Keychain access group are named after the bundle id prefix `com.otterflo.desktop`. Without a team id, everything still builds, and the extension just can't be loaded.
 
-- **Bundle ids:** the app `com.otterflo.desktop`, the extension `com.otterflo.desktop.drive` (in `Contents/PlugIns/OtterfloDrive.appex`). Both are signed by the same team.
+- **Bundle ids:** the app `com.otterflo.desktop`, the extension `com.otterflo.desktop.drive` (in `Contents/PlugIns/OtterfloDrive.appex`). Both are signed by the same team. The dev host (`apps/desktop/macos/DevHost`) uses `com.otterflo.desktop.dev` and `com.otterflo.desktop.dev.drive`, with groups of its own, so it never stands in for the app with File Provider.
 - **The app needs a provisioning profile.** Sharing the Keychain group takes `keychain-access-groups` and an application identifier, which macOS allows only with a profile (with the App Group alone, Keychain calls fail with `errSecMissingEntitlement`). `apps/desktop/macos/scripts/build-extension.sh` puts the profile and the matching entitlements in the bundle: a development profile Xcode makes, or a Developer ID profile from `OTTERFLO_APP_PROFILE`.
 - **Helpers are signed without the app's entitlements.** Tauri signs every binary in `Contents/MacOS` with them, and a helper can't hold them, so `otterflo-hook` ships in `Contents/Helpers`, signed on its own.
 

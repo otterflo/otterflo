@@ -16,6 +16,7 @@ use tokio::io::AsyncWriteExt;
 use crate::cache::{ChunkCache, DEFAULT_CACHE_MAX_BYTES};
 use crate::client::{Client, CommitRequest, CommitTarget, Failure};
 use crate::error::{Result, SyncError};
+use crate::labels::Labels;
 use crate::model::{
     ChangeSet, CommitResult, EngineStatus, FetchedContents, ItemCapabilities, ItemChanges,
     ItemKind, ItemPage, ItemVersion, Node, NodeKind, ROOT_ITEM_ID, SyncConflict, SyncItem,
@@ -23,7 +24,7 @@ use crate::model::{
 };
 use crate::names::{conflict_copy_name, is_valid_name, media_type_for};
 use crate::never_synced::{is_never_synced, is_never_synced_name, join};
-use crate::state::{AGENT_EDIT_TTL_MS, Held, State, StoredItem};
+use crate::state::{Held, State, StoredItem};
 use crate::token::{Credentials, Tokens, now_ms};
 
 /// How a drive's engine is set up.
@@ -44,6 +45,17 @@ pub struct EngineConfig {
     pub cache_max_bytes: Option<u64>,
     /// The root item's name, the workspace's name; "Otterflo" when `None`.
     pub display_name: Option<String>,
+}
+
+/// How to settle a conflict (D15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConflictChoice {
+    /// Keep Otterflo's version: this device's copy is deleted (it stays in history).
+    UseOtterflo,
+    /// Keep this device's: the copy becomes the file's next version, then is deleted.
+    UseThisMac,
+    /// Keep both files as they are.
+    KeepBoth,
 }
 
 /// Progress of one download or upload. Return `false` to cancel it.
@@ -108,10 +120,12 @@ impl From<io::Error> for DownloadError {
 
 pub struct Engine {
     workspace_id: String,
+    state_dir: PathBuf,
     device_name: Option<String>,
     display_name: String,
     temp_dir: PathBuf,
     state: State,
+    labels: Labels,
     cache: ChunkCache,
     client: Client,
     tokens: Arc<Tokens>,
@@ -150,6 +164,8 @@ impl Engine {
         );
         Ok(Arc::new(Self {
             workspace_id: config.workspace_id,
+            labels: Labels::for_state_dir(&state_dir),
+            state_dir,
             device_name,
             display_name: config.display_name.unwrap_or_else(|| "Otterflo".into()),
             temp_dir,
@@ -856,11 +872,15 @@ impl Engine {
         })
     }
 
+    /// The agent a content commit of the file at `path` is labeled for: the one the caller
+    /// named, else Claude Code when the app recorded its edit of the file in the last 2 minutes
+    /// (`labels.rs`; the label is used up). Asked right before the commit, so a label the hook
+    /// writes while the file uploads still counts.
     fn agent_for(&self, explicit: Option<&str>, path: &str) -> Result<Option<String>> {
         if let Some(agent) = explicit {
             return Ok(Some(agent.to_string()));
         }
-        self.state.take_agent_edit(path)
+        self.labels.take(&self.state, path)
     }
 
     /// Creates a folder, or a file from `contents` (an empty file when `None`).
@@ -892,8 +912,6 @@ impl Engine {
                 name: name.to_string(),
             });
         }
-        let agent = self.agent_for(agent, &path)?;
-        let agent = agent.as_deref();
         if kind == ItemKind::Folder {
             return match self.client.create_folder(parent_id, name, agent).await {
                 Ok(node) => Ok(written(self.node_item(&node)?)),
@@ -909,9 +927,11 @@ impl Engine {
             };
         }
         let prepared = match contents {
-            Some(path) => self.prepare(path, agent, progress).await?,
+            Some(path) => self.prepare(path, None, progress).await?,
             None => Prepared::empty(),
         };
+        let agent = self.agent_for(agent, &path)?;
+        let agent = agent.as_deref();
         let target = CommitTarget::New {
             parent_id: parent_id.to_string(),
             name: name.to_string(),
@@ -1010,9 +1030,7 @@ impl Engine {
                 SyncError::invalid(format!("{:?} is not a file version", base_version.content))
             })?;
             let contents = Path::new(contents);
-            let agent = self.agent_for(agent, &node.path)?;
-            let agent = agent.as_deref();
-            let prepared = self.prepare(contents, agent, progress).await?;
+            let prepared = self.prepare(contents, None, progress).await?;
             if node.version == Some(base)
                 && node.content_hash.as_deref() == Some(prepared.hash.to_hex().as_str())
             {
@@ -1020,6 +1038,8 @@ impl Engine {
                 self.record_held(&node, &prepared)?;
                 return Ok(written(self.node_item(&node)?));
             }
+            let agent = self.agent_for(agent, &node.path)?;
+            let agent = agent.as_deref();
             let target = CommitTarget::Existing {
                 node_id: id.to_string(),
                 base_version: base,
@@ -1227,10 +1247,79 @@ impl Engine {
         }
     }
 
-    /// Claude Code (or another agent) changed the file at `path` (a storage path): its next
-    /// commit within 2 minutes is labeled for the agent.
+    /// Claude Code changed the file at `path` (a storage path): its next commit within 2
+    /// minutes is labeled for `agent`. The same as the app's `record_agent_edit` with this
+    /// engine's state folder.
     pub fn note_agent_edit(&self, path: &str, agent: &str) -> Result<()> {
-        self.state.note_agent_edit(path, agent, AGENT_EDIT_TTL_MS)
+        crate::labels::record(&self.state_dir, path, agent)
+    }
+
+    /// Settles a conflict "Keep both" made (D15):
+    ///
+    /// - [`ConflictChoice::UseOtterflo`]: deletes this device's copy (a soft delete, so it stays
+    ///   in history).
+    /// - [`ConflictChoice::UseThisMac`]: saves the copy's content as the file's next version,
+    ///   then deletes the copy. The content isn't downloaded or uploaded again: the commit
+    ///   names the copy's chunks.
+    /// - [`ConflictChoice::KeepBoth`]: leaves both files, and the conflict is no longer listed.
+    ///
+    /// Either way the conflict leaves [`Self::conflicts`], as it does whenever its copy is
+    /// deleted some other way (the web app's dialog does these same steps itself).
+    pub async fn resolve_conflict(&self, conflict_id: i64, choice: ConflictChoice) -> Result<()> {
+        let conflict = self
+            .state
+            .conflict(conflict_id)?
+            .ok_or_else(|| SyncError::not_found(format!("no conflict {conflict_id}")))?;
+        match choice {
+            ConflictChoice::KeepBoth => {}
+            ConflictChoice::UseOtterflo => self.delete_copy(&conflict.copy_id).await?,
+            ConflictChoice::UseThisMac => {
+                let copy = match self.client.node(&conflict.copy_id).await {
+                    Ok(copy) => copy,
+                    Err(failure) if failure.status() == Some(404) => {
+                        self.state.remove_subtree(&conflict.copy_id)?;
+                        return Err(SyncError::not_found(format!(
+                            "{} is gone, so there is nothing to use",
+                            conflict.copy_path
+                        )));
+                    }
+                    Err(failure) => return Err(failure.into()),
+                };
+                let item = self.client.node(&conflict.item_id).await?;
+                let manifest = self.client.manifest(&copy.id, copy.version).await?;
+                let content = manifest.to_content();
+                let prepared = Prepared {
+                    size: content.size,
+                    hash: content.hash,
+                    inline: manifest.inline.clone(),
+                    chunks: match &content.layout {
+                        Layout::Inline(_) => Vec::new(),
+                        Layout::Chunks(chunks) => chunks.clone(),
+                    },
+                };
+                if item.content_hash.as_deref() != Some(prepared.hash.to_hex().as_str()) {
+                    let target = CommitTarget::Existing {
+                        node_id: item.id.clone(),
+                        base_version: item.version.unwrap_or(0),
+                    };
+                    let saved = self
+                        .commit(target, &item.name, &prepared, None, None)
+                        .await?;
+                    self.state.upsert(std::slice::from_ref(&saved.node))?;
+                }
+                self.delete_copy(&conflict.copy_id).await?;
+            }
+        }
+        self.state.dismiss_conflict(conflict_id)
+    }
+
+    async fn delete_copy(&self, copy_id: &str) -> Result<()> {
+        match self.client.delete(copy_id, None).await {
+            Ok(()) => {}
+            Err(failure) if failure.status() == Some(404) => {}
+            Err(failure) => return Err(failure.into()),
+        }
+        self.state.remove_subtree(copy_id)
     }
 
     /// The version of an item this device holds (fetched, uploaded or mirrored), if any.

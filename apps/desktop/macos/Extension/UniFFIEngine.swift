@@ -56,29 +56,30 @@ final class UniFFIEngine: SyncEngine, @unchecked Sendable {
     // MARK: Content and changes
 
     /// The engine downloads into its temporary folder; the file moves to where the system wants it.
-    func download(id: String, to destination: URL) async throws -> EngineItem {
-        let fetched = try await Self.mapping { try await engine.fetchContents(id: id, version: nil, progress: nil) }
+    func download(id: String, to destination: URL, progress: EngineProgress?) async throws -> EngineItem {
+        let fetched = try await Self.mapping { try await engine.fetchContents(id: id, version: nil, progress: ProgressBridge.make(progress)) }
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: URL(fileURLWithPath: fetched.path), to: destination)
         return map(fetched.item)
     }
 
-    func create(parentId: String, name: String, kind: EngineItem.Kind, contents: URL?, modified: Date?) async throws -> EngineWriteResult {
+    func create(parentId: String, name: String, kind: EngineItem.Kind, contents: URL?, modified: Date?,
+                progress: EngineProgress?) async throws -> EngineWriteResult {
         let outcome = try await Self.mapping {
             try await engine.createItem(
                 parentId: parentId, name: name, kind: kind == .folder ? .folder : .file, contentsPath: contents?.path,
-                agent: nil, progress: nil
+                agent: nil, progress: ProgressBridge.make(progress)
             )
         }
         return written(outcome)
     }
 
-    func modify(id: String, baseVersion: EngineVersion, change: EngineChange) async throws -> EngineWriteResult {
+    func modify(id: String, baseVersion: EngineVersion, change: EngineChange, progress: EngineProgress?) async throws -> EngineWriteResult {
         let outcome = try await Self.mapping {
             try await engine.modifyItem(
                 id: id, baseVersion: ItemVersion(content: baseVersion.content, metadata: baseVersion.metadata),
                 changes: ItemChanges(name: change.newName, parentId: change.newParentId, contentsPath: change.contents?.path),
-                agent: nil, progress: nil
+                agent: nil, progress: ProgressBridge.make(progress)
             )
         }
         return written(outcome)
@@ -206,6 +207,18 @@ final class UniFFIEngine: SyncEngine, @unchecked Sendable {
         case .Invalid(let message), .Local(let message): return .other(message)
         case .Server(_, _, let message): return .other(message)
         }
+    }
+}
+
+/// The engine's byte counts, passed on to the core's reporter.
+private final class ProgressBridge: ProgressListener, @unchecked Sendable {
+    private let report: EngineProgress
+    private init(_ report: @escaping EngineProgress) { self.report = report }
+
+    static func make(_ report: EngineProgress?) -> ProgressListener? { report.map(ProgressBridge.init) }
+
+    func progress(completed: UInt64, total: UInt64) -> Bool {
+        report(Int64(clamping: completed), Int64(clamping: total))
     }
 }
 

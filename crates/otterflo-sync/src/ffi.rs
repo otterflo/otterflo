@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
-use crate::engine::{Engine, EngineConfig, ProgressListener};
+use crate::engine::{ConflictChoice, Engine, EngineConfig, ProgressListener};
 use crate::error::SyncError;
 use crate::feed::{ChangeListener, FeedHandle, start_feed};
 use crate::model::{
@@ -220,6 +220,14 @@ impl DriveEngine {
 
     pub fn dismiss_conflict(&self, id: i64) -> Result<(), SyncError> {
         self.engine.dismiss_conflict(id)
+    }
+
+    /// Settles a conflict: `UseOtterflo` deletes the copy, `UseThisMac` saves the copy as the
+    /// file's next version and deletes it, `KeepBoth` leaves both. Any file type: the content
+    /// isn't downloaded. Conflicts also end on their own when the copy is deleted elsewhere.
+    pub async fn resolve_conflict(&self, id: i64, choice: ConflictChoice) -> Result<(), SyncError> {
+        let engine = self.engine.clone();
+        on_runtime(async move { engine.resolve_conflict(id, choice).await }).await
     }
 
     /// Whether a new item `name` in the folder `parent_id` is on the "Never synced" list. File

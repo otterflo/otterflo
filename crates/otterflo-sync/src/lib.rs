@@ -23,6 +23,7 @@ mod engine;
 mod error;
 mod feed;
 mod ffi;
+mod labels;
 pub mod mirror;
 mod model;
 pub mod names;
@@ -32,10 +33,11 @@ mod token;
 
 pub use api_credentials::ApiCredentials;
 pub use cache::DEFAULT_CACHE_MAX_BYTES;
-pub use engine::{Engine, EngineConfig, ProgressListener};
+pub use engine::{ConflictChoice, Engine, EngineConfig, ProgressListener};
 pub use error::SyncError;
 pub use feed::{ChangeListener, FeedHandle, FeedStatus, start_feed};
 pub use ffi::DriveEngine;
+pub use labels::{LABEL_SECS, LABELS_FILE};
 pub use mirror::{Mirror, MirrorReport};
 pub use model::{
     AgentRef, Author, ChangeSet, EngineStatus, FetchedContents, ItemCapabilities, ItemChanges,

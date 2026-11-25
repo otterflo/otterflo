@@ -32,6 +32,8 @@
 //! - `reveal_in_finder(path)`: opens a drive's folder, or shows a file selected in Finder.
 //! - `sync_status()`: per drive, from the extension's `status.json`: state, pending changes and
 //!   conflicts (each with the file and this Mac's copy beside it).
+//! - `item_path(id, node)`: where a drive's item is on this Mac (under its link), for "Open in
+//!   Claude Code" on a file; None when macOS doesn't know it.
 //! - `engine_state_dir(id)`: the sync engine's state for a drive, for `otterflo_sync`'s
 //!   `record_agent_edit` and `read_conflicts`, which the app calls itself.
 //! - `pause_sync(on)`: disconnects every drive (Finder shows "Syncing is paused in Otterflo.")
@@ -62,6 +64,8 @@ use self::shared::{DriveRecord, SharedContainer};
 
 /// The extension inside the app bundle, relative to `Contents`.
 pub const EXTENSION_PATH: &str = "PlugIns/OtterfloDrive.appex";
+/// The sync engine's id for a drive's root (`rootItemId()` in crates/otterflo-sync).
+const ENGINE_ROOT: &str = "root";
 /// What Finder shows on a drive while syncing is paused.
 pub const PAUSED_REASON: &str = "Syncing is paused in Otterflo.";
 /// How long a drive's downloaded size is reused before it is counted again.
@@ -427,6 +431,21 @@ impl DriveHost for FileProviderDrives {
         }
         Ok(())
     }
+
+    async fn item_path(&self, domain_id: &str, node_id: &str) -> anyhow::Result<Option<PathBuf>> {
+        let Some((record, _)) = self.ours().await?.into_iter().find(|(record, _)| record.domain_id == domain_id) else {
+            return Ok(None);
+        };
+        // The engine calls the root "root"; File Provider calls it NSFileProviderRootContainerItemIdentifier.
+        let item = if node_id.is_empty() || node_id == ENGINE_ROOT { ROOT_ITEM.to_string() } else { node_id.to_string() };
+        let domain = domain_id.to_string();
+        let Ok(Ok(at)) = self.system(move |provider| provider.user_visible_path(&domain, &item)).await else {
+            return Ok(None);
+        };
+        let cloud = self.cloud_folder(domain_id).await.ok();
+        let shown = Self::shown_path(&record, cloud.as_deref());
+        Ok(Some(cloud.as_deref().and_then(|cloud| links::translate(&at, cloud, &shown)).unwrap_or(at)))
+    }
 }
 
 #[cfg(test)]
@@ -624,6 +643,15 @@ mod tests {
         assert_eq!(first.path, s.link("Sandbox"));
         assert_eq!(second.path, s.link("Sandbox 2"));
         assert_eq!(s.shared().read_drives().unwrap().drives[1].workspace_slug, "kestrel-sandbox");
+    }
+
+    #[tokio::test]
+    async fn item_paths_are_under_the_drives_link() {
+        let s = Setup::new(None);
+        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        assert_eq!(s.drives.item_path("u1.w1", "Marketing/plan.md").await.unwrap(), Some(drive.path.join("Marketing/plan.md")));
+        assert_eq!(s.drives.item_path("u1.w1", "root").await.unwrap(), Some(drive.path.clone()));
+        assert_eq!(s.drives.item_path("u2.w3", "anything").await.unwrap(), None, "not a drive on this Mac");
     }
 
     #[tokio::test]

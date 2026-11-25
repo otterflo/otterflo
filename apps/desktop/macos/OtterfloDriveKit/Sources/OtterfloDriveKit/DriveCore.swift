@@ -61,10 +61,12 @@ public final class DriveCore: @unchecked Sendable {
     }
 
     /// Downloads the current version into `directory` (the domain's temporary directory).
-    public func fetchContents(for identifier: NSFileProviderItemIdentifier, into directory: URL) async throws -> (URL, DriveItem) {
+    public func fetchContents(
+        for identifier: NSFileProviderItemIdentifier, into directory: URL, progress: Progress? = nil
+    ) async throws -> (URL, DriveItem) {
         let id = try engineId(identifier)
         let destination = directory.appendingPathComponent(UUID().uuidString)
-        let item = try await engine.download(id: id, to: destination)
+        let item = try await engine.download(id: id, to: destination, progress: Self.reporter(progress))
         return (destination, driveItem(item))
     }
 
@@ -78,7 +80,7 @@ public final class DriveCore: @unchecked Sendable {
 
     public func create(
         template: NSFileProviderItem, fields: NSFileProviderItemFields, contents: URL?,
-        options: NSFileProviderCreateItemOptions
+        options: NSFileProviderCreateItemOptions, progress: Progress? = nil
     ) async throws -> WriteOutcome {
         let parentId = try engineId(template.parentItemIdentifier)
         let name = template.filename
@@ -86,14 +88,16 @@ public final class DriveCore: @unchecked Sendable {
         if await engine.isNeverSynced(parentId: parentId, name: name) { throw EngineError.neverSynced }
         let kind: EngineItem.Kind = Self.isFolder(template) ? .folder : .file
         let modified = fields.contains(.contentModificationDate) ? template.contentModificationDate ?? nil : nil
-        let result = try await engine.create(parentId: parentId, name: name, kind: kind, contents: contents, modified: modified)
+        let result = try await engine.create(
+            parentId: parentId, name: name, kind: kind, contents: contents, modified: modified, progress: Self.reporter(progress)
+        )
         afterWrite(result)
         return WriteOutcome(item: driveItem(result.item), stillPending: [], shouldFetchContent: result.refetchContent)
     }
 
     public func modify(
         item: NSFileProviderItem, baseVersion: NSFileProviderItemVersion, changedFields: NSFileProviderItemFields,
-        contents: URL?
+        contents: URL?, progress: Progress? = nil
     ) async throws -> WriteOutcome {
         let id = try engineId(item.itemIdentifier)
         var change = EngineChange()
@@ -110,7 +114,7 @@ public final class DriveCore: @unchecked Sendable {
         }
         let result: EngineWriteResult
         do {
-            result = try await engine.modify(id: id, baseVersion: Self.version(baseVersion), change: change)
+            result = try await engine.modify(id: id, baseVersion: Self.version(baseVersion), change: change, progress: Self.reporter(progress))
         } catch EngineError.notFound where change.contents != nil {
             try await recreate(item, change: change)
         }
@@ -127,13 +131,26 @@ public final class DriveCore: @unchecked Sendable {
         let name = change.newName ?? item.filename
         let created: EngineWriteResult
         do {
-            created = try await engine.create(parentId: parentId, name: name, kind: .file, contents: change.contents, modified: change.modified)
+            created = try await engine.create(
+                parentId: parentId, name: name, kind: .file, contents: change.contents, modified: change.modified, progress: nil
+            )
         } catch {
             throw EngineError.other("“\(name)” was deleted in Otterflo and couldn't be put back: \(error)")
         }
         reports.add([created.item.id] + (created.conflictCopyId.map { [$0] } ?? []))
         await system.signalWorkingSet()
         throw EngineError.notFound
+    }
+
+    /// The engine's byte counts on the `Progress` File Provider shows for the item; cancelling it
+    /// there stops the transfer.
+    static func reporter(_ progress: Progress?) -> EngineProgress? {
+        guard let progress else { return nil }
+        return { completed, total in
+            if total > 0, progress.totalUnitCount != total { progress.totalUnitCount = total }
+            progress.completedUnitCount = completed
+            return !progress.isCancelled
+        }
     }
 
     static func version(_ version: NSFileProviderItemVersion) -> EngineVersion {
