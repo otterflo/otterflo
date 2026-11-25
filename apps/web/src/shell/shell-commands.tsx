@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useTheme } from "next-themes";
 import { HugeiconsIcon, Logout01Icon, Moon02Icon, Sun03Icon } from "@otterflo/ui/lib/icons";
 import { useSignOut } from "@/lib/api/queries";
+import { at } from "@/lib/links";
 import type { ActivityDefinition } from "./activity";
 import { rankByMatch, type CommandEntry, type CommandSource } from "./commands";
 
@@ -18,7 +19,7 @@ export function navigationCommands(activities: readonly ActivityDefinition[]): C
           label: item.label,
           highlight: match.ranges,
           icon: <HugeiconsIcon icon={item.icon} strokeWidth={1.5} />,
-          run: () => void navigate({ to: item.path }),
+          run: () => void navigate(at.activity(item.path)),
         }),
       );
       return [{ heading: "Go to", entries }];

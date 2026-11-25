@@ -22,13 +22,15 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, idFromSlug } from "@/lib/links";
 import { rulesQuery, schemaQuery, sourcesQuery, type Source } from "./api";
 import { isQueryable } from "./connect";
 import { maskedCount } from "./rules";
 import { DatabaseTile, MaskedIcon, StatusDot } from "./source-bits";
 import { tableId } from "./table-query";
 
-export const CONNECT_PATH = "/settings/connections/postgres";
+/** Connect Postgres (W37), in Settings. */
+export const CONNECT = () => at.settings("connections/postgres");
 
 /** The tables of a source as a list for the tree: every table for its managers, the caller's view for others. */
 export function useSourceTables(source: Source, enabled: boolean, manage: boolean) {
@@ -86,16 +88,17 @@ export function SourcesSidePanel() {
   const manage = workspace.role !== "member";
   const sources = useQuery(sourcesQuery(workspace.id));
   const navigate = useNavigate();
-  const params = useParams({ strict: false }) as { sourceId?: string };
+  const params = useParams({ strict: false }) as { source?: string };
+  const openSourceId = idFromSlug(params.source);
   const search = useSearch({ strict: false }) as { table?: string };
   const [expanded, setExpanded] = useStoredState<string[]>(`otterflo.${workspace.id}.sources.expanded`, [], isStringArray);
   const open = new Set(expanded);
 
   // The source open on the right opens in the tree, once, as it is opened.
   useEffect(() => {
-    const id = params.sourceId;
+    const id = openSourceId;
     if (id) setExpanded((previous) => (previous.includes(id) ? previous : [...previous, id]));
-  }, [params.sourceId, setExpanded]);
+  }, [openSourceId, setExpanded]);
 
   return (
     <>
@@ -106,7 +109,7 @@ export function SourcesSidePanel() {
             {manage ? (
               <Tooltip>
                 <TooltipTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label="Connect a database" onClick={() => void navigate({ to: CONNECT_PATH })} />}
+                  render={<Button variant="ghost" size="icon-sm" aria-label="Connect a database" onClick={() => void navigate(CONNECT())} />}
                 >
                   <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
                 </TooltipTrigger>
@@ -146,7 +149,7 @@ export function SourcesSidePanel() {
           <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
             {manage ? "No databases yet." : "No databases in your folders yet."}
             {manage ? (
-              <Button size="sm" variant="outline" onClick={() => void navigate({ to: CONNECT_PATH })}>
+              <Button size="sm" variant="outline" onClick={() => void navigate(CONNECT())}>
                 <HugeiconsIcon icon={DatabaseAddIcon} strokeWidth={1.5} data-icon="inline-start" />
                 Connect Postgres
               </Button>
@@ -161,17 +164,17 @@ export function SourcesSidePanel() {
                 depth={0}
                 manage={manage}
                 expanded={open.has(source.id)}
-                selected={params.sourceId === source.id && !search.table}
-                selectedTable={params.sourceId === source.id ? (search.table ?? null) : null}
-                focusable={params.sourceId ? params.sourceId === source.id : index === 0}
+                selected={openSourceId === source.id && !search.table}
+                selectedTable={openSourceId === source.id ? (search.table ?? null) : null}
+                focusable={openSourceId ? openSourceId === source.id : index === 0}
                 onToggle={() =>
                   setExpanded((previous) =>
                     previous.includes(source.id) ? previous.filter((item) => item !== source.id) : [...previous, source.id],
                   )
                 }
-                onOpen={() => void navigate({ to: "/connections/$sourceId", params: { sourceId: source.id }, search: {} })}
+                onOpen={() => void navigate({ ...at.connection(source), search: {} })}
                 onOpenTable={(table) =>
-                  void navigate({ to: "/connections/$sourceId", params: { sourceId: source.id }, search: (previous: { tab?: string }) => ({ tab: previous.tab, table }) })
+                  void navigate({ ...at.connection(source), search: (previous: { tab?: string }) => ({ tab: previous.tab, table }) })
                 }
               />
             ))}

@@ -15,7 +15,8 @@ import {
   Tick02Icon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { pendingApprovalsQuery, queryKeys } from "@/lib/api/queries";
+import { meQuery, pendingApprovalsQuery, queryKeys } from "@/lib/api/queries";
+import { at, pathIn } from "@/lib/links";
 import { Markdown } from "@/lib/markdown";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { IncludedSpentNote, includedSpentMessage } from "@/features/spend/included";
@@ -238,6 +239,10 @@ export function CompanyFilesStep({ state }: { state: OnboardingState }) {
 /** W63's card, on W56: the files wait for a model; once one is added, "Write them". */
 function NeedsModel({ state, onWrite, writing }: { state: OnboardingState; onWrite: () => void; writing: boolean }) {
   const canWrite = state.model.usable && Boolean(state.company.website);
+  // Settings · Models of the workspace onboarding is making, in a new tab.
+  const me = useQuery(meQuery());
+  const slug = me.data?.workspaces.find((workspace) => workspace.id === state.workspaceId)?.slug;
+  const modelsHref = slug ? pathIn(slug, at.settings("models")) : "/settings/models";
   return (
     <div className="flex items-center gap-3 rounded-xl border border-dashed border-border-focus px-3.5 py-3">
       <div aria-hidden className="flex gap-1.5">
@@ -261,7 +266,7 @@ function NeedsModel({ state, onWrite, writing }: { state: OnboardingState; onWri
           Write them
         </Button>
       ) : state.company.website ? (
-        <a href="/settings/models" target="_blank" rel="noreferrer" className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
+        <a href={modelsHref} target="_blank" rel="noreferrer" className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
           Add a model
         </a>
       ) : null}

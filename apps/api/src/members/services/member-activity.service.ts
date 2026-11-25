@@ -48,16 +48,31 @@ export class ActivityThrottle {
 
 const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/?#]+)/i;
 
+/** A request's `?workspaceId=`, or null. */
+function queryWorkspaceId(url: string): string | null {
+  const at = url.indexOf('?');
+  if (at < 0) return null;
+  try {
+    return new URLSearchParams(url.slice(at + 1).split('#')[0]).get('workspaceId');
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The workspace a request counts for: an API key's own workspace; for a session, the `:id` of
- * /v1/workspaces/:id/…, else the session's active workspace. Run tokens never count.
+ * The workspace a request counts for (contracts/product-api.md, "Members"): an API key's own
+ * workspace; for a session, the `:id` of /v1/workspaces/:id/…, else a `?workspaceId=` UUID, else
+ * none. The session's active workspace never decides ("One workspace per request"). Run tokens
+ * never count. `url` is the request's URL, with its query.
  */
-export function activityWorkspaceId(path: string, actor: Actor): string | null {
+export function activityWorkspaceId(url: string, actor: Actor): string | null {
   if (actor.run) return null;
   if (actor.apiKey) return actor.apiKey.workspaceId;
+  const path = url.split(/[?#]/)[0]!;
   const fromPath = WORKSPACE_PATH.exec(path)?.[1];
   if (fromPath) return isUuid(fromPath) ? fromPath.toLowerCase() : null;
-  return actor.activeWorkspaceId;
+  const fromQuery = queryWorkspaceId(url);
+  return isUuid(fromQuery) ? fromQuery.toLowerCase() : null;
 }
 
 /**

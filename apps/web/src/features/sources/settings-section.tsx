@@ -5,9 +5,10 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { ArrowRight01Icon, DatabaseAddIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { sourcesQuery } from "./api";
 import { statusLabel } from "./connect";
-import { CONNECT_PATH } from "./side-panel";
+import { CONNECT } from "./side-panel";
 import { DatabaseTile, StatusDot } from "./source-bits";
 
 /** "Connect Postgres" at the top of Settings › Connections (W12, W37), for owners and admins. */
@@ -15,7 +16,7 @@ export function ConnectDatabaseButton() {
   const { workspace } = useActiveWorkspace();
   if (workspace.role === "member") return null;
   return (
-    <Link to={CONNECT_PATH} className={buttonVariants({ size: "default" })}>
+    <Link {...CONNECT()} className={buttonVariants({ size: "default" })}>
       <HugeiconsIcon icon={DatabaseAddIcon} strokeWidth={1.5} data-icon="inline-start" />
       Connect Postgres
     </Link>
@@ -38,8 +39,7 @@ export function DatabasesSection() {
         {sources.data.map((source) => (
           <li key={source.id} className="border-b border-border last:border-b-0">
             <Link
-              to="/connections/$sourceId"
-              params={{ sourceId: source.id }}
+              {...at.connection(source)}
               search={{}}
               className={cn("flex h-12 items-center gap-3 px-3.5 outline-none hover:bg-accent focus-visible:bg-accent")}
             >

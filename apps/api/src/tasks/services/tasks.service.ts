@@ -35,6 +35,7 @@ import {
   updateTaskFile,
 } from '../lib/task-file.js';
 import { commentTimeAfter } from '../lib/comment-time.js';
+import { namedTaskWorkspace, onlyWorkspace } from '../lib/task-workspace.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
 import { basename, dirname, isTaskPath, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
@@ -242,7 +243,7 @@ export class TasksService {
 
   /** One task, read from its file. */
   async get(actor: Actor, taskId: string, workspaceId?: string): Promise<TaskDto> {
-    const scope = await this.access.scope(actor, this.workspaceOf(actor, workspaceId));
+    const scope = await this.access.scope(actor, await this.workspaceOf(actor, workspaceId));
     const row = await this.findRow(scope, taskId);
     const storage = await this.files.as(actor, scope.workspaceId);
     try {
@@ -260,7 +261,7 @@ export class TasksService {
    * and only their versions are compared.
    */
   async activity(actor: Actor, taskId: string, workspaceId?: string, options: { limit?: number } = {}): Promise<ActivityItemDto[]> {
-    const scope = await this.access.scope(actor, this.workspaceOf(actor, workspaceId));
+    const scope = await this.access.scope(actor, await this.workspaceOf(actor, workspaceId));
     const row = await this.findRow(scope, taskId);
     const storage = await this.files.as(actor, scope.workspaceId);
     try {
@@ -379,7 +380,7 @@ export class TasksService {
    */
   async update(acting: Acting, taskId: string, input: UpdateTaskDto, workspaceId?: string): Promise<TaskDto> {
     const { baseVersion, ...change } = input;
-    return this.change(acting, this.workspaceOf(acting.actor, workspaceId), taskId, change, { baseVersion });
+    return this.change(acting, await this.workspaceOf(acting.actor, workspaceId), taskId, change, { baseVersion });
   }
 
   /**
@@ -393,7 +394,7 @@ export class TasksService {
     workspaceId?: string,
     options: { after?: Date | null } = {},
   ): Promise<CommentDto> {
-    const scope = await this.access.scope(acting.actor, this.workspaceOf(acting.actor, workspaceId));
+    const scope = await this.access.scope(acting.actor, await this.workspaceOf(acting.actor, workspaceId));
     const row = await this.findRow(scope, taskId);
     // Comments belong to the file that owns the ID: a copy elsewhere would write on that task.
     const claim = idClaimProblem(row);
@@ -547,7 +548,7 @@ export class TasksService {
     taskId: string,
     workspaceId?: string,
   ): Promise<{ workspaceId: string; task: TaskDto & { id: string }; folder: TaskFolder }> {
-    const scope = await this.access.scope(actor, this.workspaceOf(actor, workspaceId));
+    const scope = await this.access.scope(actor, await this.workspaceOf(actor, workspaceId));
     const row = await this.findRow(scope, taskId);
     const claim = idClaimProblem(row);
     if (claim) throw invalid(`${claim} Give this file another id, then start the agent again.`);
@@ -851,11 +852,13 @@ export class TasksService {
     return row;
   }
 
-  /** Tasks are addressed by readable ID, so the workspace comes from the query or the session. */
-  private workspaceOf(actor: Actor, workspaceId?: string): string {
-    const id = workspaceId ?? actor.activeWorkspaceId;
-    if (!id) throw notFound('Task not found. Pass workspaceId, or choose an active workspace.');
-    return id;
+  /**
+   * Tasks are addressed by readable ID, so the workspace comes from the query, an API key's or run
+   * token's own workspace, or a person's only workspace; never the session's active workspace
+   * (lib/task-workspace.ts).
+   */
+  private async workspaceOf(actor: Actor, workspaceId?: string): Promise<string> {
+    return namedTaskWorkspace(actor, workspaceId) ?? onlyWorkspace(await this.workspaces.workspaceIdsOf(actor.userId, 2));
   }
 
   private async projectIn(scope: TaskScope, projectId: string, team: TeamRef | null): Promise<ProjectRow> {

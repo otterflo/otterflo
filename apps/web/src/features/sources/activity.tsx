@@ -22,7 +22,8 @@ export const sourcesActivity = defineActivity({
     }),
     createRoute({
       getParentRoute: () => parent,
-      path: "/connections/$sourceId",
+      // `{name}-{id}` (contracts/web-addresses.md).
+      path: "/connections/$source",
       validateSearch: validateSourceSearch,
       component: lazyRouteComponent(() => import("./source-page"), "SourcePage"),
     }),

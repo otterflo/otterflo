@@ -4,6 +4,7 @@ import {
   createRoute,
   createRouter,
   lazyRouteComponent,
+  notFound,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
@@ -11,8 +12,14 @@ import { ForgotPasswordPage, ResetPasswordPage } from "@/features/auth/reset-pas
 import { SignInPage } from "@/features/auth/sign-in";
 import { CreateWorkspacePage } from "@/features/onboarding/create-workspace";
 import { onboardingResume } from "@/features/onboarding/api";
-import { activeWorkspace } from "@/lib/api/queries";
-import { AppFrame, ShellLayout } from "@/shell/app-frame";
+import { addressQuery } from "@/features/workspaces/api";
+import { WorkspaceGateView, type WorkspaceGate } from "@/features/workspaces/gate";
+import { WorkspacePicker } from "@/features/workspaces/picker-page";
+import { homeDecision, workspaceDecision } from "@/features/workspaces/routing";
+import { queryKeys } from "@/lib/api/queries";
+import type { Me } from "@/lib/api/types";
+import { legacyTarget, safePath } from "@/lib/links";
+import { ShellLayout } from "@/shell/app-frame";
 import { activities } from "@/shell/registry";
 import { activityRoutes } from "@/shell/routes";
 import { loadMe, safeRedirect } from "./routes/guards";
@@ -27,6 +34,14 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: () => <Placeholder title="Page not found" />,
   errorComponent: () => <Placeholder title="Something went wrong" />,
 });
+
+/** Signed in with a workspace, or off to sign in (back here after) or onboarding. */
+async function requireWorkspaces(queryClient: QueryClient, href: string): Promise<Me> {
+  const me = await loadMe(queryClient);
+  if (!me) throw redirect({ to: "/sign-in", search: { redirect: href } });
+  if (me.workspaces.length === 0) throw redirect({ to: "/onboarding" });
+  return me;
+}
 
 // Signed out ----------------------------------------------------------------------------
 
@@ -116,29 +131,93 @@ const inviteRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/settings/invite-page"), "InvitePage"),
 });
 
-// Signed in with a workspace: the frame, the shell and every activity --------------------
+// `/` and the picker (W90) ------------------------------------------------------------------
 
-const appRoute = createRoute({
+/**
+ * `/`: the last workspace this browser used, or the only one, at its home; old `/?file=` links
+ * open their file there. Otherwise the picker, here (W90), or at `/workspaces` for an old link.
+ */
+const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
-  id: "app",
+  path: "/",
   beforeLoad: async ({ context, location }) => {
-    const me = await loadMe(context.queryClient);
-    if (!me) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
-    const workspace = activeWorkspace(me);
-    if (!workspace) throw redirect({ to: "/onboarding" });
-    return { me, workspace };
+    const me = await requireWorkspaces(context.queryClient, location.href);
+    const decision = homeDecision(me, "/", location.searchStr);
+    if (decision && "go" in decision) throw redirect({ href: decision.go, replace: true });
+    if (decision && decision.pick) throw redirect({ to: "/workspaces", search: { next: decision.pick }, replace: true });
   },
-  component: AppFrame,
+  component: WorkspacePicker,
 });
 
+const pickerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/workspaces",
+  validateSearch: (search: Record<string, unknown>): { next?: string } => ({ next: safePath(search.next) }),
+  beforeLoad: async ({ context, location }) => {
+    await requireWorkspaces(context.queryClient, location.href);
+  },
+  component: WorkspacePicker,
+});
+
+/** Old links without `/w/` (`/tasks/MKT-12`, `/chats/…`): the same page in the last workspace. */
+const legacyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "$",
+  beforeLoad: async ({ context, location }) => {
+    if (legacyTarget(location.pathname, location.searchStr) === null) throw notFound();
+    const me = await requireWorkspaces(context.queryClient, location.href);
+    const decision = homeDecision(me, location.pathname, location.searchStr);
+    if (decision && "go" in decision) throw redirect({ href: decision.go, replace: true });
+    throw redirect({ to: "/workspaces", search: { next: decision?.pick || undefined }, replace: true });
+  },
+});
+
+// A workspace: /w/{slug}, the frame, the shell and every activity --------------------------
+
+/**
+ * Which workspace `/w/{slug}` means, for this person (features/workspaces/routing.ts). Membership
+ * is still checked by the API on every request; the slug only names the workspace.
+ */
+async function resolveWorkspace(queryClient: QueryClient, slug: string, href: string): Promise<WorkspaceGate> {
+  const me = await loadMe(queryClient);
+  if (!me) throw redirect({ to: "/sign-in", search: { redirect: href } });
+  const decision = await workspaceDecision(
+    me,
+    slug,
+    href,
+    (asked) => queryClient.fetchQuery(addressQuery(asked)),
+    async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      return loadMe(queryClient);
+    },
+  );
+  if ("go" in decision) throw redirect({ href: decision.go, replace: true });
+  if ("pick" in decision) throw redirect({ to: "/workspaces", search: { next: decision.pick } });
+  return decision;
+}
+
+const workspaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/w/$workspace",
+  beforeLoad: async ({ context, params, location }) => ({
+    gate: await resolveWorkspace(context.queryClient, params.workspace, location.href),
+  }),
+  component: WorkspaceGateRoute,
+});
+
+function WorkspaceGateRoute() {
+  const { gate } = workspaceRoute.useRouteContext();
+  return <WorkspaceGateView gate={gate} />;
+}
+
 const shellRoute = createRoute({
-  getParentRoute: () => appRoute,
+  getParentRoute: () => workspaceRoute,
   id: "shell",
   component: ShellLayout,
 });
 
 // Activities come from shell/registry.ts: shell ones sit in the shell, page ones fill the frame.
-const activityTree = activityRoutes(activities, { shell: shellRoute, page: appRoute });
+const activityTree = activityRoutes(activities, { shell: shellRoute, page: workspaceRoute });
 
 // Dev only: the component gallery for packages/ui. Production builds leave it out.
 const devRoutes = import.meta.env.DEV
@@ -152,6 +231,8 @@ const devRoutes = import.meta.env.DEV
   : [];
 
 const routeTree = rootRoute.addChildren([
+  homeRoute,
+  pickerRoute,
   signInRoute,
   signUpRoute,
   forgotPasswordRoute,
@@ -159,8 +240,9 @@ const routeTree = rootRoute.addChildren([
   onboardingRoute,
   newWorkspaceRoute,
   inviteRoute,
-  appRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),
+  workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),
   ...devRoutes,
+  legacyRoute,
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {

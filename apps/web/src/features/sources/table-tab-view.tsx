@@ -5,6 +5,7 @@ import { ArrowRight01Icon, HugeiconsIcon, SquareLock02Icon } from "@otterflo/ui/
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
+import { at } from "@/lib/links";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { sourceQuery, sourcesQuery } from "./api";
 import { DatabaseTile } from "./source-bits";
@@ -76,7 +77,7 @@ export function TableTabView({ id }: { id: string }) {
       manage={workspace.role !== "member"}
       crumbs={crumbs}
       onManage={(next) =>
-        void navigate({ to: "/connections/$sourceId", params: { sourceId: data.id }, search: { table: tab.tableId, ...(next === "tables" ? {} : { tab: next }) } })
+        void navigate({ ...at.connection(data), search: { table: tab.tableId, ...(next === "tables" ? {} : { tab: next }) } })
       }
     />
   );

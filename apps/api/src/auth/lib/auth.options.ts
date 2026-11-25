@@ -5,6 +5,7 @@ import { type BetterAuthOptions, betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { emailOTP, organization } from 'better-auth/plugins';
 import type { Pool } from 'pg';
+import { inviteUrl } from '../../common/lib/app-links.js';
 import { type Env, trustedOrigins } from '../../config/lib/env.js';
 import { GENERAL_TEAM_COLOR, GENERAL_TEAM_NAME, TEAM_COLORS } from '../../teams/lib/team-colors.js';
 import { GENERAL_TEAM_ICON } from '../../teams/lib/team-icons.js';
@@ -332,7 +333,7 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
             inviterName: inviter.user.name || inviter.user.email,
             workspaceName: workspace.name,
             role,
-            url: `${env.WEB_URL}/invite/${id}`,
+            url: inviteUrl(env.WEB_URL, id),
           });
         },
         organizationHooks: {

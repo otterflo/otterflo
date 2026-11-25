@@ -24,7 +24,8 @@ export interface SetupRow {
   label: string;
   state: "done" | "running" | "open";
   detail?: string;
-  link?: { to: "/settings/models" | "/settings/connections" | "/settings/members" | "/settings/teams" | "/onboarding"; label: string };
+  /** A settings page of the workspace, or back to setup (`/onboarding`). */
+  link?: { page: "models" | "connections" | "members" | "teams" | "onboarding"; label: string };
 }
 
 const RUNNING = new Set(["queued", "running", "waiting_approval"]);
@@ -32,7 +33,7 @@ const RUNNING = new Set(["queued", "running", "waiting_approval"]);
 export function setupRows(state: OnboardingState): SetupRow[] {
   const rows: SetupRow[] = [];
   // Before setup ends, a step not done yet is finished in setup, not in Settings.
-  const later = (link: NonNullable<SetupRow["link"]>): NonNullable<SetupRow["link"]> => (state.finishedAt ? link : { to: "/onboarding", label: "Set up" });
+  const later = (link: NonNullable<SetupRow["link"]>): NonNullable<SetupRow["link"]> => (state.finishedAt ? link : { page: "onboarding", label: "Set up" });
   const companyFiles = state.company.files.filter((path) => path.startsWith(`${state.company.folder}/`)).length;
   rows.push(
     RUNNING.has(state.knowledge.status)
@@ -42,21 +43,21 @@ export function setupRows(state: OnboardingState): SetupRow[] {
   rows.push(
     state.steps.teams === "done"
       ? { key: "teams", label: "Teams", state: "done", detail: String(state.teams.created.length) }
-      : { key: "teams", label: "Teams", state: "open", link: later({ to: "/settings/teams", label: "Add" }) },
+      : { key: "teams", label: "Teams", state: "open", link: later({ page: "teams", label: "Add" }) },
   );
   rows.push(
     state.steps.people === "done"
       ? { key: "people", label: "People", state: "done", detail: state.people.domainJoin && state.people.domain ? `${state.people.domain} can join` : "Invited" }
-      : { key: "people", label: "People", state: "open", link: later({ to: "/settings/members", label: "Invite" }) },
+      : { key: "people", label: "People", state: "open", link: later({ page: "members", label: "Invite" }) },
   );
   const data = [state.tools.sourceId ? "database" : null, state.tools.uploads ? "files" : null].filter(Boolean);
   rows.push(
     data.length > 0
       ? { key: "data", label: data.length === 2 ? "Database and files" : data[0] === "database" ? "Database" : "Files", state: "done", detail: state.tools.sourceId ? "Masked" : "Uploads" }
-      : { key: "data", label: "Database, files", state: "open", link: later({ to: "/settings/connections", label: "Add" }) },
+      : { key: "data", label: "Database, files", state: "open", link: later({ page: "connections", label: "Add" }) },
   );
   if (state.firstResult.status === "skipped" || state.firstResult.status === "needs_model") {
-    rows.push({ key: "answer", label: "First answer needs a model", state: "open", link: { to: "/settings/models", label: "Add" } });
+    rows.push({ key: "answer", label: "First answer needs a model", state: "open", link: { page: "models", label: "Add" } });
   } else if (RUNNING.has(state.firstResult.status)) {
     rows.push({ key: "answer", label: "Otterflo agent", state: "running", detail: state.firstResult.status === "waiting_approval" ? "Waiting for you" : "Answering" });
   } else if (state.firstResult.status === "finished") {

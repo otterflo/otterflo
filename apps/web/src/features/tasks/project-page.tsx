@@ -24,6 +24,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { Calendar03Icon, Folder01Icon, HugeiconsIcon, Link01Icon, MoreHorizontalIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, idFromSlug, namedParam, urlIn } from "@/lib/links";
+import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
 import { fileTextQuery } from "@/features/files/content";
@@ -35,7 +37,7 @@ import { ListView } from "./list-view";
 import { bodyAfterBlurb, projectBlurb, ProjectFiles, splitFrontMatter } from "./project-files";
 import { projectsQuery, tasksQuery, useUpdateProject } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, useTaskTeams } from "./task-bits";
-import { taskPaths, type ProjectSearch, type ProjectTab } from "./task-paths";
+import type { ProjectSearch, ProjectTab } from "./task-paths";
 import { NewTaskButton } from "./team-tasks-page";
 import { tasksUi } from "./tasks-ui";
 import type { Project, ProjectStatus } from "./types";
@@ -52,9 +54,11 @@ const projectStatusLabels: Record<ProjectStatus, string> = {
 /** A project (W15): its header with lead, target and progress, then Overview, Tasks and Files. */
 export function ProjectPage() {
   const { workspace } = useActiveWorkspace();
-  const { projectId } = useParams({ strict: false }) as { projectId: string };
+  const params = useParams({ strict: false }) as { project: string };
+  const projectId = idFromSlug(params.project);
   const projects = useQuery(projectsQuery(workspace.id));
   const project = projects.data?.find((item) => item.id === projectId);
+  useCanonicalAddress(project ? at.project(project) : null, project ? params.project === namedParam(project) : true);
 
   if (projects.isPending) {
     return (
@@ -113,18 +117,18 @@ function ProjectView({ project }: { project: Project }) {
   const projectsById = useMemo(() => new Map((projects.data ?? []).map((item) => [item.id, item])), [projects.data]);
 
   const setTab = (next: ProjectTab, file?: string) =>
-    void navigate({ to: taskPaths.project(project.id), search: { tab: next === "overview" ? undefined : next, file }, replace: true });
+    void navigate({ ...at.project(project), search: { tab: next === "overview" ? undefined : next, file }, replace: true });
 
   const openInFiles = (nodeId: string, kind: "file" | "folder") => {
     const store = filesStore(workspace.id);
     const reveal = ancestorsOf(tree, nodeId).map((ancestor) => ancestor.id);
     if (kind === "file") {
       store.openFile(nodeId, { reveal });
-      void navigate({ to: "/", search: { file: nodeId } });
+      void navigate(at.file(tree.nodes.get(nodeId) ?? { id: nodeId }));
     } else {
       store.expand([...reveal, nodeId]);
       store.select(nodeId);
-      void navigate({ to: "/" });
+      void navigate(at.home());
     }
   };
 
@@ -177,7 +181,7 @@ function ProjectView({ project }: { project: Project }) {
                 <DropdownMenuItem
                   onClick={() => {
                     void navigator.clipboard
-                      .writeText(`${window.location.origin}${taskPaths.project(project.id)}`)
+                      .writeText(urlIn(workspace.slug, at.project(project)))
                       .then(() => toast.success("Link copied"))
                       .catch(() => toast.error("Couldn't copy the link"));
                   }}
@@ -194,8 +198,8 @@ function ProjectView({ project }: { project: Project }) {
         <Breadcrumb
           team={team}
           crumbs={[
-            { label: team?.name ?? "Team", to: project.teamId ? taskPaths.team(project.teamId) : undefined },
-            { label: "Projects", to: project.teamId ? taskPaths.teamProjects(project.teamId) : undefined },
+            { label: team?.name ?? "Team", ...(project.teamId ? at.team(team ?? { id: project.teamId }) : {}) },
+            { label: "Projects", ...(project.teamId ? at.teamProjects(team ?? { id: project.teamId }) : {}) },
             { label: project.name },
           ]}
         />

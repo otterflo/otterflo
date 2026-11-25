@@ -13,7 +13,6 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { useKbdPlatform } from "@otterflo/ui/components/kbd";
-import { toast } from "@otterflo/ui/components/sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Add01Icon,
@@ -28,8 +27,10 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
-import { useSetActiveWorkspace, useSignOut } from "@/lib/api/queries";
+import { useSignOut } from "@/lib/api/queries";
+import type { WorkspaceSummary } from "@/lib/api/types";
 import { initials, roleLabel, useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, pathIn, workspaceUrlPrefix } from "@/lib/links";
 import { WorkspaceAvatar } from "./workspace-avatar";
 
 /*
@@ -60,17 +61,15 @@ export function workspaceShortcutIndex(
 export function AccountMenu() {
   const { me, workspace } = useActiveWorkspace();
   const navigate = useNavigate();
-  const setActive = useSetActiveWorkspace();
   const signOut = useSignOut();
   const { theme = "system", setTheme } = useTheme();
   const platform = useKbdPlatform();
 
-  function switchTo(workspaceId: string) {
-    if (workspaceId === workspace.id) return;
-    setActive.mutate(workspaceId, {
-      onSuccess: () => void navigate({ to: "/" }),
-      onError: (error) => toast.error("Couldn't switch workspaces", { description: error.message }),
-    });
+  // Each workspace is its own address (contracts/web-addresses.md): switching opens its home, in
+  // this tab. The frame keeps Better Auth's active workspace in step.
+  function switchTo(target: WorkspaceSummary) {
+    if (target.id === workspace.id) return;
+    void navigate({ to: pathIn(target.slug, at.home()), search: {} });
   }
 
   // ⌃1–⌃9 switch workspaces, in the menu's order.
@@ -81,7 +80,7 @@ export function AccountMenu() {
       const target = index === null ? undefined : me.workspaces[index];
       if (!target) return;
       event.preventDefault();
-      switchTo(target.id);
+      switchTo(target);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -111,29 +110,36 @@ export function AccountMenu() {
           {me.workspaces.map((item, index) => {
             const current = item.id === workspace.id;
             return (
-              <DropdownMenuItem key={item.id} onClick={() => switchTo(item.id)}>
-                <WorkspaceAvatar name={item.name} logo={item.logo} color={item.color} size={16} />
-                <span className={cn("min-w-0 truncate", current && "font-medium")}>{item.name}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{roleLabel(item.role)}</span>
-                {current ? (
-                  <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="ml-auto text-foreground" />
-                ) : platform === "mac" && index < 9 ? (
-                  <DropdownMenuShortcut>⌃{index + 1}</DropdownMenuShortcut>
-                ) : null}
-              </DropdownMenuItem>
+              // The address is in the row's tooltip (W91b), so the rows stay 26px and on one line.
+              <Tooltip key={item.id}>
+                <TooltipTrigger render={<DropdownMenuItem onClick={() => switchTo(item)} />}>
+                  <WorkspaceAvatar name={item.name} logo={item.logo} color={item.color} size={16} />
+                  <span className={cn("min-w-0 truncate", current && "font-medium")}>{item.name}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{roleLabel(item.role)}</span>
+                  {current ? (
+                    <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="ml-auto text-foreground" />
+                  ) : platform === "mac" && index < 9 ? (
+                    <DropdownMenuShortcut>⌃{index + 1}</DropdownMenuShortcut>
+                  ) : null}
+                </TooltipTrigger>
+                <TooltipContent side="right">
+                  {workspaceUrlPrefix()}
+                  {item.slug}
+                </TooltipContent>
+              </Tooltip>
             );
           })}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void navigate({ to: "/workspaces/new" })}>
+        <DropdownMenuItem onClick={() => void navigate({ to: "/workspaces/new", search: {} })}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
           New workspace
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void navigate({ to: "/settings/workspace" })}>
+        <DropdownMenuItem onClick={() => void navigate(at.settings("workspace"))}>
           <HugeiconsIcon icon={PreferenceHorizontalIcon} strokeWidth={1.5} />
           Workspace settings
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void navigate({ to: "/settings/members" })}>
+        <DropdownMenuItem onClick={() => void navigate(at.settings("members"))}>
           <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} />
           Invite people
         </DropdownMenuItem>
@@ -146,11 +152,11 @@ export function AccountMenu() {
           <span className="min-w-0 shrink-0 truncate font-medium">{me.user.name || me.user.email}</span>
           {me.user.name ? <span className="min-w-0 truncate text-xs text-muted-foreground">{me.user.email}</span> : null}
         </div>
-        <DropdownMenuItem onClick={() => void navigate({ to: "/settings/account" })}>
+        <DropdownMenuItem onClick={() => void navigate(at.settings("account"))}>
           <HugeiconsIcon icon={UserCircleIcon} strokeWidth={1.5} />
           Account and profile
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void navigate({ to: "/settings" })}>
+        <DropdownMenuItem onClick={() => void navigate(at.settings())}>
           <HugeiconsIcon icon={Settings01Icon} strokeWidth={1.5} />
           Settings
           <DropdownMenuShortcut>{formatShortcut("mod+,", platform)}</DropdownMenuShortcut>

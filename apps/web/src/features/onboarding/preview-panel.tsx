@@ -1,9 +1,11 @@
-import { Link } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { ArrowDown01Icon, Folder01Icon, HugeiconsIcon, MagicWand01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { openWorkspace } from "@/features/workspaces/open-workspace";
 import { initials } from "@/lib/api/use-workspace";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { BrandAvatar } from "./brand";
@@ -16,6 +18,8 @@ import type { PreviewModel } from "./preview";
  * shows here as they change it.
  */
 export function PreviewPanel({ model }: { model: PreviewModel }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
   return (
     <>
       <div className="flex items-baseline gap-2">
@@ -153,10 +157,11 @@ export function PreviewPanel({ model }: { model: PreviewModel }) {
       </div>
 
       {model.firstAnswer ? (
-        <Link
-          to="/"
-          search={{ chat: model.firstAnswer.chatId }}
+        <button
+          type="button"
+          onClick={() => void openWorkspace(queryClient, navigate, model.firstAnswer!.workspaceId, { chat: model.firstAnswer!.chatId })}
           className={cn(
+            "text-left",
             "flex items-center gap-2 rounded-lg border px-3 py-2.5 outline-none transition-colors",
             model.firstAnswer.ready ? "border-border bg-background hover:bg-accent focus-visible:bg-accent" : "border-agent/30 bg-agent-tint",
           )}
@@ -171,7 +176,7 @@ export function PreviewPanel({ model }: { model: PreviewModel }) {
             <span className="text-muted-foreground">What I learned about {model.name || "you"}</span>
           </span>
           <span className="shrink-0 text-xs font-medium text-link">Open</span>
-        </Link>
+        </button>
       ) : null}
 
       <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2.5">

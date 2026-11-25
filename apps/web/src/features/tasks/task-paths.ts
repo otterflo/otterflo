@@ -1,15 +1,11 @@
-/*
- * Where the task screens live. Task IDs are readable (`/tasks/MKT-12`); teams and projects go
- * by id.
- */
+import { idFromSlug, workspaceRelativePath } from "@/lib/links";
 
-export const taskPaths = {
-  myTasks: () => "/tasks",
-  team: (teamId: string) => `/tasks/teams/${encodeURIComponent(teamId)}`,
-  teamProjects: (teamId: string) => `/tasks/teams/${encodeURIComponent(teamId)}/projects`,
-  project: (projectId: string) => `/tasks/projects/${encodeURIComponent(projectId)}`,
-  task: (taskId: string) => `/tasks/${encodeURIComponent(taskId)}`,
-};
+/*
+ * Which task screen an address shows (contracts/web-addresses.md): `/w/{ws}/tasks` (My tasks),
+ * a team's board and projects (`/tasks/teams/{name}-{id}`), a project (`/projects/{name}-{id}`)
+ * and a task by its readable ID (`/tasks/MKT-12/draft-launch-emails`). Links come from
+ * `at` in lib/links.ts.
+ */
 
 export type TasksLocation =
   | { view: "my-tasks" }
@@ -19,15 +15,35 @@ export type TasksLocation =
   | { view: "task"; taskId: string }
   | { view: "elsewhere" };
 
-/** Which task screen a path shows. */
+/** Which task screen a path shows. Teams and projects come back as their ids. */
 export function parseTasksPath(pathname: string): TasksLocation {
-  const parts = pathname.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
+  if (!pathname.startsWith("/w/")) return { view: "elsewhere" };
+  const parts = workspaceRelativePath(pathname)
+    .split("/")
+    .filter(Boolean)
+    .map((part) => safeDecode(part));
+  if (parts[0] === "projects" && parts.length === 2) {
+    const projectId = idFromSlug(parts[1]);
+    return projectId ? { view: "project", projectId } : { view: "elsewhere" };
+  }
   if (parts[0] !== "tasks") return { view: "elsewhere" };
   if (parts.length === 1) return { view: "my-tasks" };
-  if (parts[1] === "teams" && parts[2]) return parts[3] === "projects" ? { view: "team-projects", teamId: parts[2] } : { view: "team", teamId: parts[2] };
-  if (parts[1] === "projects" && parts[2]) return { view: "project", projectId: parts[2] };
-  if (parts.length === 2 && parts[1]) return { view: "task", taskId: parts[1] };
+  if (parts[1] === "teams") {
+    const teamId = idFromSlug(parts[2]);
+    if (!teamId || parts.length > 4 || (parts[3] !== undefined && parts[3] !== "projects")) return { view: "elsewhere" };
+    return parts[3] === "projects" ? { view: "team-projects", teamId } : { view: "team", teamId };
+  }
+  // `/tasks/MKT-12`, with or without its title.
+  if (parts.length <= 3 && parts[1]) return { view: "task", taskId: parts[1] };
   return { view: "elsewhere" };
+}
+
+function safeDecode(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
 }
 
 // Search params ----------------------------------------------------------------------------
@@ -35,7 +51,7 @@ export function parseTasksPath(pathname: string): TasksLocation {
 /** A team's tasks as a board or a list (W13, W14). */
 export type TaskView = "board" | "list";
 
-/** `/tasks/teams/:teamId?view=list`. */
+/** `/w/{ws}/tasks/teams/{name}-{id}?view=list`. */
 export interface TeamTasksSearch {
   view?: TaskView;
 }
@@ -46,7 +62,7 @@ export function validateTeamTasksSearch(search: Record<string, unknown>): TeamTa
 
 export type ProjectTab = "overview" | "tasks" | "files";
 
-/** `/tasks/projects/:projectId?tab=files&file=<node id>`. */
+/** `/w/{ws}/projects/{name}-{id}?tab=files&file=<node id>`. */
 export interface ProjectSearch {
   tab?: ProjectTab;
   file?: string;

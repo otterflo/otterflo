@@ -8,6 +8,7 @@ import { Cancel01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isBoolean, useStoredState } from "@/lib/local-storage";
+import { at, idFromSlug } from "@/lib/links";
 import { onboardingStateQuery } from "./api";
 import { DoneDisc, WaitingDisc } from "./frame";
 import { setupRows, timerLabel, type SetupRow } from "./first-result-rows";
@@ -19,14 +20,14 @@ import { setupRows, timerLabel, type SetupRow } from "./first-result-rows";
 export function FirstResultAside() {
   const { workspace } = useActiveWorkspace();
   const search = useSearch({ strict: false }) as { chat?: string };
-  const params = useParams({ strict: false }) as { chatId?: string };
+  const params = useParams({ strict: false }) as { chat?: string };
   // Onboarding is the owners' and admins' (members get 403), and only theirs to see.
   const state = useQuery({ ...onboardingStateQuery(workspace.role === "member" ? null : workspace.id), retry: false, staleTime: 10_000 });
   const [closed, setClosed] = useStoredState(`otterflo.onboarding.first-result.${workspace.id}.closed`, false, isBoolean);
   const now = useNow(Boolean(state.data && !state.data.timer.firstAnswerAt && state.data.firstResult.chatId));
 
   const data = state.data;
-  const chatId = search.chat ?? params.chatId ?? null;
+  const chatId = search.chat ?? idFromSlug(params.chat);
   if (!data || closed) return null;
   const firstChat = data.firstResult.chatId;
   // Beside the first answer's chat, which can open before setup ends; without one (no model),
@@ -88,7 +89,7 @@ function Row({ row }: { row: SetupRow }) {
         {row.label}
       </span>
       {row.link ? (
-        <Link to={row.link.to} className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
+        <Link {...(row.link.page === "onboarding" ? { to: "/onboarding" } : at.settings(row.link.page))} className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
           {row.link.label}
         </Link>
       ) : row.detail ? (

@@ -48,8 +48,7 @@ export class AuthGuard implements CanActivate {
 
   /** `lastActiveAt` for the person, and `lastUsedBy: null` for a key. Never fails the request. */
   private async noteUse(req: RequestWithActor, actor: Actor): Promise<void> {
-    const path = (req.originalUrl ?? req.url ?? '').split('?')[0]!;
-    const workspaceId = activityWorkspaceId(path, actor);
+    const workspaceId = activityWorkspaceId(req.originalUrl ?? req.url ?? '', actor);
     await Promise.all([
       workspaceId ? this.activity.touch(workspaceId, actor.userId) : undefined,
       actor.apiKey && !actor.run ? this.keyUsage.record(actor.apiKey.id, null) : undefined,

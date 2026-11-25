@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { isApiError } from "@/lib/http/errors";
+import { at } from "@/lib/links";
 
 /*
  * Included AI (contracts/spend.md, "Included AI"): a run on the deployment's included models is
@@ -17,7 +18,7 @@ export function includedSpentMessage(error: unknown): string | null {
 /** The link to the model providers, under an `included_spent` sentence. */
 export function ModelProvidersLink({ className }: { className?: string }) {
   return (
-    <Link to="/settings/models" className={className ?? "font-medium text-link outline-none hover:underline focus-visible:underline"}>
+    <Link {...at.settings("models")} className={className ?? "font-medium text-link outline-none hover:underline focus-visible:underline"}>
       Settings › Model providers
     </Link>
   );

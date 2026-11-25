@@ -21,6 +21,7 @@ import { LEVELS, type Level, MASKS, type Mask } from '../../sources/lib/source-t
 import { TEAM_NAME_REGEX } from '../../teams/dto/teams.dto.js';
 import { TEAM_COLORS, type TeamColor } from '../../teams/lib/team-colors.js';
 import { TEAM_ICONS, type TeamIcon } from '../../teams/lib/team-icons.js';
+import { SLUG_PATTERN, SLUG_REGEX, SLUG_RULES_MESSAGE } from '../../workspaces/lib/slug.js';
 import { BUSINESS_TYPES, type BusinessType, STEPS, type Step } from '../lib/onboarding-types.js';
 import { STARTER_PATTERN } from '../lib/team-suggestions.js';
 
@@ -133,6 +134,19 @@ export class ConfirmCompanyDto {
   @IsOptional()
   @IsBoolean()
   enrichment?: boolean;
+
+  @ApiPropertyOptional({
+    example: 'fernway',
+    pattern: SLUG_PATTERN,
+    description:
+      "The workspace's address, WEB_URL/w/{slug}, with the rules of PATCH /v1/workspaces/{id}: 400 when it breaks them or is reserved, " +
+      '409 when another workspace has or had it. Made from the name when omitted.',
+  })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @Matches(SLUG_REGEX, { message: SLUG_RULES_MESSAGE })
+  slug?: string;
 }
 
 // --- steps ---------------------------------------------------------------------------------

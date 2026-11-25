@@ -45,7 +45,7 @@ describe('settings screens (e2e)', () => {
     expect((await priya.agent.get(`/v1/workspaces/${id}`).expect(200)).body.plan).toBeNull();
     expect((await priya.agent.patch(`/v1/workspaces/${id}`).send({ name: 'Planned too' }).expect(200)).body.plan).toBeNull();
     const me = await priya.agent.get('/v1/me').expect(200);
-    expect(me.body.workspaces).toEqual([{ id, name: 'Planned too', slug: created.body.slug, role: 'owner', plan: null, logo: null, color: null }]);
+    expect(me.body.workspaces).toEqual([{ id, name: 'Planned too', slug: created.body.slug, role: 'owner', plan: null, logo: null, color: null, lastActiveAt: expect.any(String) }]);
   });
 
   it('says when each invitation was sent', async () => {

@@ -5,6 +5,7 @@ import { useCallback, useMemo } from "react";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
+import { at } from "@/lib/links";
 import { currentPath, isProjectFilePath, isTaskFilePath } from "@/features/files/display-name";
 import { fileTextQuery } from "@/features/files/content";
 import { filesStore } from "@/features/files/files-store";
@@ -113,7 +114,7 @@ export function useOpenTaskFile(): (task: Pick<TaskSummary, "nodeId" | "path">) 
         return;
       }
       filesStore(workspace.id).openFile(node.id, { reveal: ancestorsOf(tree, node.id).map((ancestor) => ancestor.id) });
-      void navigate({ to: "/", search: { file: node.id } });
+      void navigate(at.file(node));
     },
     [navigate, tree, workspace.id],
   );

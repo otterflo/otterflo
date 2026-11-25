@@ -26,6 +26,7 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
 import { agentDisplayName } from "@/lib/agents";
+import { at } from "@/lib/links";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
@@ -199,7 +200,7 @@ export function ChatPanel({
       // runs. The text goes back into the composer; once asked, it leaves it (`release`).
       if (chatId && noteBudgetRefusal(error, { workspaceId, input: { chat: { chatId, ...input } } })) throw error;
       // The deployment's included AI is used up: only a model provider of their own helps.
-      if (toastIncludedSpent(error, () => void navigate({ to: "/settings/models" }))) throw error;
+      if (toastIncludedSpent(error, () => void navigate(at.settings("models")))) throw error;
       toast.error("Couldn't send the message", { description: errorText(error) });
       throw error;
     }

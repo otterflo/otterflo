@@ -15,6 +15,7 @@ import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, FilterIcon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { at } from "@/lib/links";
 import { chatsApi, chatsListQuery } from "@/features/chats/api";
 import { shortTimeAgo } from "@/features/chats/format";
 import { queryKeys } from "@/lib/api/queries";
@@ -199,7 +200,7 @@ export function FilesChatsSection() {
               ))}
               {chats.length > shown.length ? (
                 <li>
-                  <Link to="/chats" className="flex h-[26px] items-center gap-1 rounded-sm pl-[30px] text-xs text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent">
+                  <Link {...at.chats()} className="flex h-[26px] items-center gap-1 rounded-sm pl-[30px] text-xs text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent">
                     Show all {chats.length} in Chats
                     <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
                   </Link>

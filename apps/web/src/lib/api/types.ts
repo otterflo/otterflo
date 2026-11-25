@@ -21,6 +21,8 @@ export interface WorkspaceSummary {
   logo?: string | null;
   /** The brand colour, `#RRGGBB`; null when unset. */
   color?: string | null;
+  /** When the person last made a request in the workspace, for the picker (W90). Older servers leave it out. */
+  lastActiveAt?: string | null;
 }
 
 export interface Me {

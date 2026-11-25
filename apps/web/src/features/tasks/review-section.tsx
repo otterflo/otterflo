@@ -30,6 +30,7 @@ import { isBoolean, useStoredState } from "@/lib/local-storage";
 import type { StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
+import { at } from "@/lib/links";
 import { fileTextQuery } from "@/features/files/content";
 import { useAgentReview } from "@/features/files/editor/use-review";
 import { displayNameAt, displayNameOfPath, fileRoleAt } from "@/features/files/display-name";
@@ -263,7 +264,7 @@ function ChangedFileRow({
                   size="icon-sm"
                   aria-label={`Open ${name}`}
                   className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-                  onClick={() => void navigate({ to: "/", search: { file: node.id } })}
+                  onClick={() => void navigate(at.file(node))}
                 />
               }
             >

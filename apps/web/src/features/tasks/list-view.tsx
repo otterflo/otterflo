@@ -5,13 +5,13 @@ import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } f
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
+import { at } from "@/lib/links";
 import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES, needsFixing, taskKey, unplacedTasks } from "./board";
 import { firstName, formatDay, todayIso } from "./format";
 import { NeedsFixingGroupHeader, ProblemListRow } from "./needs-fixing";
 import { useNow, useTaskTeams } from "./task-bits";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runWaiting } from "./task-display";
-import { taskPaths } from "./task-paths";
 import type { Approval, Project, TaskSummary } from "./types";
 
 /**
@@ -156,7 +156,7 @@ export function ListRow({
   const today = todayIso(now);
   return (
     <TaskListRow
-      render={<Link to={taskPaths.task(task.id!)} />}
+      render={<Link {...at.task({ id: task.id!, title: task.title })} />}
       className="px-4 last:border-b"
       title={task.title}
       taskId={task.id!}

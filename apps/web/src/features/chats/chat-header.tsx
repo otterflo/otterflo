@@ -28,7 +28,8 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Chat } from "@/lib/api/types";
-import { initials } from "@/lib/api/use-workspace";
+import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { chatMembersQuery, chatsListQuery, renameChange } from "./api";
 import { firstName, timeAgo } from "./format";
 import { copyChatLink } from "./share-dialog";
@@ -71,6 +72,8 @@ export function ChatHeader({
   onOpenChat: (chatId: string) => void;
 }) {
   const navigate = useNavigate();
+  const { workspace } = useActiveWorkspace();
+  const workspaceSlug = workspace.slug;
   const [editing, setEditing] = useState(false);
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
@@ -101,12 +104,12 @@ export function ChatHeader({
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-56">
             {where === "files" ? (
-              <DropdownMenuItem onClick={() => void navigate({ to: "/chats/$chatId", params: { chatId } })}>
+              <DropdownMenuItem onClick={() => void navigate(at.chat({ id: chatId, title: storedTitle }))}>
                 <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
                 Open in Chats
               </DropdownMenuItem>
             ) : (
-              <DropdownMenuItem onClick={() => void navigate({ to: "/", search: { chat: chatId } })}>
+              <DropdownMenuItem onClick={() => void navigate({ ...at.home(), search: { chat: chatId } })}>
                 <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={1.5} />
                 Open beside the files
               </DropdownMenuItem>
@@ -117,7 +120,7 @@ export function ChatHeader({
                 Rename
               </DropdownMenuItem>
             ) : null}
-            <DropdownMenuItem onClick={() => copyChatLink(chatId)}>
+            <DropdownMenuItem onClick={() => copyChatLink(workspaceSlug, { id: chatId, title: storedTitle })}>
               <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
               Copy link
             </DropdownMenuItem>
@@ -276,7 +279,7 @@ function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: str
           )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void navigate({ to: "/chats" })}>
+        <DropdownMenuItem onClick={() => void navigate(at.chats())}>
           <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
           All chats
         </DropdownMenuItem>

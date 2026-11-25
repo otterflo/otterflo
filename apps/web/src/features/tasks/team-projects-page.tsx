@@ -5,11 +5,12 @@ import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Add01Icon, Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, idFromSlug, namedParam } from "@/lib/links";
+import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { errorMessage } from "./api";
 import { formatDay } from "./format";
 import { projectsQuery } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, useTaskTeams } from "./task-bits";
-import { taskPaths } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 import type { ProjectStatus } from "./types";
 
@@ -25,9 +26,11 @@ const statusLabels: Record<ProjectStatus, string> = {
 /** A team's projects: each is a folder in the team folder with its own tasks. */
 export function TeamProjectsPage() {
   const { workspace } = useActiveWorkspace();
-  const { teamId } = useParams({ strict: false }) as { teamId: string };
+  const params = useParams({ strict: false }) as { team: string };
+  const teamId = idFromSlug(params.team) ?? "";
   const { byId } = useTaskTeams();
   const team = byId.get(teamId);
+  useCanonicalAddress(team ? at.teamProjects(team) : null, team ? params.team === namedParam(team) : true);
   const projects = useQuery(projectsQuery(workspace.id));
   const list = useMemo(
     () =>
@@ -47,7 +50,7 @@ export function TeamProjectsPage() {
           </Button>
         }
       >
-        <Breadcrumb team={team} crumbs={[{ label: team?.name ?? "Team", to: taskPaths.team(teamId) }, { label: "Projects" }]} />
+        <Breadcrumb team={team} crumbs={[{ label: team?.name ?? "Team", ...at.team(team ?? { id: teamId }) }, { label: "Projects" }]} />
       </PageHeader>
       {projects.isError ? (
         <EmptyState title="Can't show the projects" note={errorMessage(projects.error)} />
@@ -75,7 +78,7 @@ export function TeamProjectsPage() {
               <Link
                 key={project.id}
                 role="listitem"
-                to={taskPaths.project(project.id)}
+                {...at.project(project)}
                 className="flex h-[38px] items-center gap-3 border-b border-border px-4 text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
               >
                 <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />

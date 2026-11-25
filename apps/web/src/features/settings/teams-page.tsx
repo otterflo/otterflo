@@ -31,6 +31,7 @@ import {
 import { TEAM_COLORS, teamGradient, type TeamColor } from "@otterflo/ui/lib/team-colors";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import {
   settingsMembersQuery,
@@ -107,7 +108,7 @@ export function TeamsPage() {
           workspaceId={workspace.id}
           teams={list}
           onClose={() => setDialog(null)}
-          onCreated={(team) => void navigate({ to: "/settings/teams", search: { team: team.id }, replace: true })}
+          onCreated={(team) => void navigate({ ...at.settings("teams"), search: { team: team.id }, replace: true })}
         />
       ) : null}
     </SettingsPage>
@@ -118,7 +119,7 @@ export function TeamsPage() {
 function TeamListRow({ team, selected }: { team: SettingsTeam; selected: boolean }) {
   return (
     <Link
-      to="/settings/teams"
+      {...at.settings("teams")}
       search={{ team: team.id }}
       replace
       aria-current={selected ? "true" : undefined}

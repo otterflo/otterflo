@@ -27,6 +27,8 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { isApiError } from "@/lib/http/errors";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, taskTitleParam, urlIn } from "@/lib/links";
+import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
 import { FileIcon } from "@/features/files/file-icon";
@@ -43,7 +45,6 @@ import { ActivityPanel } from "./task-activity";
 import { TaskDescription, type SaveResult } from "./task-description";
 import { TaskProblemBanner } from "./task-problem";
 import { latestRun } from "./task-display";
-import { taskPaths } from "./task-paths";
 import { TaskProperties } from "./task-properties";
 import type { Run, Task, UpdateTaskInput } from "./types";
 
@@ -52,9 +53,13 @@ import type { Run, Task, UpdateTaskInput } from "./types";
  * left (title, properties, description, where agents write), the activity at the right.
  */
 export function TaskPage() {
-  const { taskId } = useParams({ strict: false }) as { taskId: string };
+  const params = useParams({ strict: false }) as { taskId: string; title?: string };
+  const { taskId } = params;
   const { workspace } = useActiveWorkspace();
   const task = useQuery(taskQuery(workspace.id, taskId));
+  // `/tasks/MKT-12/{title}`: a missing or old title is put right once the task loads.
+  const loaded = task.data?.id ? { id: task.data.id, title: task.data.title } : null;
+  useCanonicalAddress(loaded ? at.task(loaded) : null, loaded ? params.title === taskTitleParam(loaded) && taskId === loaded.id : true);
 
   if (task.isPending) return <TaskSkeleton />;
   if (task.isError || !task.data) {
@@ -133,19 +138,19 @@ function TaskView({ task }: { task: Task }) {
     !task.running && status === "in_progress" && task.assignee?.type === "agent" && (latest?.status === "failed" || latest?.status === "stopped");
   const place = project?.name ?? team?.name ?? "this team";
 
-  const openFile = (nodeId: string) => void navigate({ to: "/", search: { file: nodeId } });
+  const openFile = (nodeId: string) => void navigate(at.file(tree.nodes.get(nodeId) ?? { id: nodeId }));
   const openFolder = (path: string) => {
     const node = nodeAtPath(tree, path);
     if (!node) return;
     const store = filesStore(workspace.id);
     store.expand([...ancestorsOf(tree, node.id).map((ancestor) => ancestor.id), node.id]);
     store.select(node.id);
-    void navigate({ to: "/" });
+    void navigate(at.home());
   };
 
   const crumbs = [
-    { label: team?.name ?? "Team", to: task.teamId ? taskPaths.team(task.teamId) : undefined },
-    ...(project ? [{ label: project.name, to: taskPaths.project(project.id) }] : []),
+    { label: team?.name ?? "Team", ...(task.teamId ? at.team(team ?? { id: task.teamId }) : {}) },
+    ...(project ? [{ label: project.name, ...at.project(project) }] : []),
     { label: task.id! },
   ];
 
@@ -346,6 +351,7 @@ function WritesTo({ path, onOpen }: { path: string; onOpen: () => void }) {
 }
 
 function TaskMenu({ task, onOpenFile, onMoveBack }: { task: Task; onOpenFile: () => void; onMoveBack?: () => void }) {
+  const { workspace } = useActiveWorkspace();
   return (
     <DropdownMenu>
       <Tooltip>
@@ -358,7 +364,7 @@ function TaskMenu({ task, onOpenFile, onMoveBack }: { task: Task; onOpenFile: ()
         <DropdownMenuItem
           onClick={() => {
             void navigator.clipboard
-              .writeText(`${window.location.origin}${taskPaths.task(task.id!)}`)
+              .writeText(urlIn(workspace.slug, at.task({ id: task.id!, title: task.title })))
               .then(() => toast.success("Link copied"))
               .catch(() => toast.error("Couldn't copy the link"));
           }}

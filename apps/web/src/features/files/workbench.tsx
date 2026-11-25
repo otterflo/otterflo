@@ -1,12 +1,15 @@
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { ChatStopKey } from "@/features/chats/chat-stop-key";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useStoredState } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
-import { isTableTab } from "@/features/sources/table-tab";
+import { sourcesQuery } from "@/features/sources/api";
+import { isTableTab, parseTableTab, tableTabId } from "@/features/sources/table-tab";
+import { at, idFromSlug, type Target } from "@/lib/links";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import type { ChatPanelFile } from "@/shell/slots";
 import { useRegisterLayout, type LayoutPreset, type PanelControl } from "@/shell/layout-store";
@@ -18,17 +21,43 @@ import { FirstRun } from "./first-run";
 import { useFileActions } from "./use-file-actions";
 import { useTeamsByRoot } from "./use-teams";
 
-/** The files route's search: `?file=` is the file in view, `?chat=` the chat beside it. */
+/** The files routes' search: `?chat=` is the chat beside the file. The file is in the path. */
 export interface FilesSearch {
-  file?: string;
   chat?: string;
 }
 
 export function validateFilesSearch(search: Record<string, unknown>): FilesSearch {
-  return {
-    file: typeof search.file === "string" && search.file ? search.file : undefined,
-    chat: typeof search.chat === "string" && search.chat ? search.chat : undefined,
-  };
+  return { chat: typeof search.chat === "string" && search.chat ? search.chat : undefined };
+}
+
+/** The files routes' params: a file (`{name}-{id}`), or a table (`{source}-{id}` and `schema.table`). */
+export interface FilesParams {
+  file?: string;
+  source?: string;
+  table?: string;
+}
+
+/** The tab an address opens: the file's node id, or the table's tab id. */
+export function linkedTab(params: FilesParams): string | undefined {
+  if (params.file) return idFromSlug(params.file) ?? undefined;
+  const sourceId = idFromSlug(params.source);
+  return sourceId && params.table ? tableTabId(sourceId, params.table) : undefined;
+}
+
+/** Where a tab lives: its file, its table, or the workspace's home with no tab open. */
+export function tabTarget(tabId: string | null | undefined, names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined }): Target {
+  if (!tabId) return at.home();
+  const table = parseTableTab(tabId);
+  if (table) return at.table({ id: table.sourceId, name: names.source(table.sourceId) }, table.tableId);
+  return at.file({ id: tabId, name: names.file(tabId) });
+}
+
+/** Whether the address in the bar is already where `target` points. */
+export function showsTarget(params: FilesParams, target: Target): boolean {
+  const want = target.params ?? {};
+  if (want.file) return params.file === want.file;
+  if (want.source) return params.source === want.source && params.table === want.table;
+  return !params.file && !params.source;
 }
 
 /**
@@ -67,7 +96,7 @@ const FILE_KEY = "alt+mod+b";
 /**
  * The files workbench (W04): the chat column and the editor side by side, with a handle to
  * resize them. An empty folder shows the first-run state (W03) instead. The URL follows the file
- * in view, so links to `/?file=<id>` open it.
+ * in view (`/w/{ws}/files/{name}-{id}`, its name kept up to date), so links to it open it.
  */
 export function FilesWorkbench() {
   const { workspace } = useActiveWorkspace();
@@ -77,6 +106,8 @@ export function FilesWorkbench() {
   const { byRoot } = useTeamsByRoot();
   const ChatPanel = useShellSlot("chatPanel");
   const search = useSearch({ strict: false }) as FilesSearch;
+  const params = useParams({ strict: false }) as FilesParams;
+  const linked = linkedTab(params);
   const navigate = useNavigate();
   const [layout, setLayout] = useStoredState<Layout>("otterflo.files.layout", { swapped: false, maximized: false }, isLayout);
 
@@ -84,26 +115,26 @@ export function FilesWorkbench() {
   const linkHandled = useRef(false);
   useEffect(() => {
     if (!state.loaded) return;
-    if (!linkHandled.current) {
-      linkHandled.current = true;
-      if (search.file && state.nodes.get(search.file)?.kind === "file") actions.open(search.file);
-      else if (isTableTab(search.file)) filesStore(workspace.id).openFile(search.file!);
-      return;
-    }
-    if (search.file && search.file !== files.tabs.active && state.nodes.get(search.file)?.kind === "file") {
-      actions.open(search.file);
-    } else if (search.file && search.file !== files.tabs.active && isTableTab(search.file)) {
-      filesStore(workspace.id).openFile(search.file);
-    }
+    const first = !linkHandled.current;
+    linkHandled.current = true;
+    if (!linked || (!first && linked === files.tabs.active)) return;
+    if (state.nodes.get(linked)?.kind === "file") actions.open(linked);
+    else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
-  }, [state.loaded, search.file]);
+  }, [state.loaded, linked]);
 
+  // The address of the open tab, with the name the reader sees now (a rename puts it right).
+  const tableOpen = isTableTab(files.tabs.active);
+  const sources = useQuery({ ...sourcesQuery(workspace.id), enabled: tableOpen });
+  const activeNode = files.tabs.active ? state.nodes.get(files.tabs.active) : undefined;
+  const sourceName = tableOpen ? sources.data?.find((source) => source.id === parseTableTab(files.tabs.active)?.sourceId)?.name : undefined;
+  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName });
+  const targetKey = target.params ? `${target.to}|${target.params.file ?? ""}|${target.params.source ?? ""}|${target.params.table ?? ""}` : target.to;
+  const showing = showsTarget(params, target);
   useEffect(() => {
-    if (!linkHandled.current) return;
-    const active = files.tabs.active ?? undefined;
-    if (active === search.file) return;
-    void navigate({ to: ".", search: (previous: FilesSearch) => ({ ...previous, file: active }), replace: true });
-  }, [files.tabs.active, search.file, navigate]);
+    if (!linkHandled.current || showing) return;
+    void navigate({ ...target, search: (previous: FilesSearch) => previous, replace: true });
+  }, [targetKey, showing, navigate]);
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
   const activeFile = useMemo<ChatPanelFile | null>(

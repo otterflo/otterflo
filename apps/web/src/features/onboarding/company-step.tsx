@@ -70,7 +70,12 @@ export function CompanyStep({
   onOtherWebsite,
   busy,
   error,
+  address,
+  addressBlocked = false,
 }: {
+  /** The workspace's address field (W91c). */
+  address?: ReactNode;
+  addressBlocked?: boolean;
   lookup: Lookup;
   findings: readonly Finding[];
   draft: FindingsDraft;
@@ -142,6 +147,15 @@ export function CompanyStep({
         <LookupChecklist lookup={lookup} domain={domain} />
       )}
 
+      {ready && address ? (
+        <div className="flex items-center gap-4 rounded-xl border border-border px-3.5 py-3 max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
+          <label htmlFor="workspace-address" className="w-30 shrink-0 text-sm font-medium">
+            Address
+          </label>
+          {address}
+        </div>
+      ) : null}
+
       {otherSite !== null ? (
         <OtherWebsite
           value={otherSite}
@@ -170,7 +184,7 @@ export function CompanyStep({
         <Button variant="ghost" size="lg" shortcut="escape" disabled={busy} onClick={onStartBlank}>
           Start blank
         </Button>
-        <Button size="lg" shortcut="mod+enter" disabled={!ready} loading={busy} onClick={onConfirm}>
+        <Button size="lg" shortcut="mod+enter" disabled={!ready || addressBlocked} loading={busy} onClick={onConfirm}>
           {confirmLabel(findings, draft)}
         </Button>
       </StepFooter>

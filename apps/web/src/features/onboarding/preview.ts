@@ -30,7 +30,8 @@ export interface PreviewModel {
   /** The part the current step is changing, tinted. */
   highlight: "teams" | "people" | "connections" | null;
   /** With a model, the first answer starts at Company confirm and can be opened early (W61). */
-  firstAnswer: { chatId: string; ready: boolean } | null;
+  /** The first answer's chat, in the workspace onboarding made. */
+  firstAnswer: { chatId: string; workspaceId: string; ready: boolean } | null;
 }
 
 /** What the current step adds before it is saved. */
@@ -128,7 +129,7 @@ export function previewModel(
       people,
       connections: connections.length ? connections : null,
       connectionsPlaceholder: "Database and files · step 5",
-      firstAnswer: state?.firstResult.chatId ? { chatId: state.firstResult.chatId, ready: state.timer.firstAnswerAt !== null || state.firstResult.status === "finished" } : null,
+      firstAnswer: state?.firstResult.chatId ? { chatId: state.firstResult.chatId, workspaceId: state.workspaceId, ready: state.timer.firstAnswerAt !== null || state.firstResult.status === "finished" } : null,
       highlight:
         position === "teams" && draft.teams
           ? "teams"

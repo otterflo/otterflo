@@ -5,9 +5,9 @@ import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { CheckmarkSquare02Icon, FolderAddIcon, HugeiconsIcon, TaskAdd01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
+import { at } from "@/lib/links";
 import { tasksQuery } from "./queries";
 import { useComposerDefaults } from "./quick-create";
-import { taskPaths } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 
 const MAX_TASKS = 6;
@@ -61,7 +61,7 @@ export const taskCommands: CommandSource = {
         id: "task:mine",
         label: "My tasks",
         icon: <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.5} />,
-        run: () => void navigate({ to: taskPaths.myTasks() }),
+        run: () => void navigate(at.tasks()),
       },
     ];
     const matchedActions = rankByMatch(actions, trimmed, (action) => action.label).map(({ item, match }) => ({
@@ -79,7 +79,7 @@ export const taskCommands: CommandSource = {
             highlight: matchText(trimmed, task.title)?.ranges ?? [],
             icon: <TaskStatusIcon status={task.status!} className="size-3.5" />,
             meta: task.id!,
-            run: () => void navigate({ to: taskPaths.task(task.id!) }),
+            run: () => void navigate(at.task({ id: task.id!, title: task.title })),
           }))
       : [];
 

@@ -17,6 +17,7 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import type { TreeNode } from "@/lib/tree/tree-state";
+import { at } from "@/lib/links";
 import { FolderIcon, TeamFolderSquare } from "./file-icon";
 import { useFileActions } from "./use-file-actions";
 
@@ -106,7 +107,7 @@ export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | unde
           }
           text="Mount a database, repo or drive"
           action={
-            <Button variant="outline" onClick={() => void navigate({ to: "/settings/connections" })}>
+            <Button variant="outline" onClick={() => void navigate(at.settings("connections"))}>
               Connect a tool
             </Button>
           }
@@ -128,7 +129,7 @@ export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | unde
           }
           text="Claude Code works in these files"
           action={
-            <Button variant="outline" onClick={() => void navigate({ to: "/settings/api-keys" })}>
+            <Button variant="outline" onClick={() => void navigate(at.settings("api-keys"))}>
               Connect Claude Code
             </Button>
           }

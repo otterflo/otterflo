@@ -11,6 +11,7 @@ import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, childrenOf, getNode, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
+import { at } from "@/lib/links";
 import { fileTextQuery } from "@/features/files/content";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { FolderIcon } from "@/features/files/file-icon";
@@ -110,11 +111,11 @@ export function ProjectFiles({
     const store = filesStore(workspace.id);
     if (node.kind === "file") {
       store.openFile(node.id, { reveal: ancestorsOf(tree, node.id).map((ancestor) => ancestor.id) });
-      void navigate({ to: "/", search: { file: node.id } });
+      void navigate(at.file(node));
     } else {
       store.expand([...ancestorsOf(tree, node.id).map((ancestor) => ancestor.id), node.id]);
       store.select(node.id);
-      void navigate({ to: "/" });
+      void navigate(at.home());
     }
   };
 

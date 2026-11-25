@@ -15,9 +15,10 @@ import {
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, type SettingsPage } from "@/lib/links";
 
 interface NavItem {
-  to: string;
+  page: SettingsPage;
   label: string;
   icon: IconSvgElement;
 }
@@ -29,30 +30,30 @@ interface NavGroup {
 
 /** The settings pages, in the order of the side navigation (W09, with W22 and W23 under Access). */
 export const SETTINGS_NAV: readonly NavGroup[] = [
-  { label: null, items: [{ to: "/settings/account", label: "Account", icon: UserCircleIcon }] },
+  { label: null, items: [{ page: "account", label: "Account", icon: UserCircleIcon }] },
   {
     label: "Workspace",
     items: [
-      { to: "/settings/workspace", label: "General", icon: FilterHorizontalIcon },
-      { to: "/settings/members", label: "Members", icon: UserMultipleIcon },
-      { to: "/settings/teams", label: "Teams", icon: Folder01Icon },
+      { page: "workspace", label: "General", icon: FilterHorizontalIcon },
+      { page: "members", label: "Members", icon: UserMultipleIcon },
+      { page: "teams", label: "Teams", icon: Folder01Icon },
     ],
   },
   {
     label: "Access",
     items: [
-      { to: "/settings/api-keys", label: "API keys and agents", icon: Key01Icon },
-      { to: "/settings/connections", label: "Connections", icon: ConnectIcon },
-      { to: "/settings/models", label: "Models", icon: CpuIcon },
-      { to: "/settings/agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
+      { page: "api-keys", label: "API keys and agents", icon: Key01Icon },
+      { page: "connections", label: "Connections", icon: ConnectIcon },
+      { page: "models", label: "Models", icon: CpuIcon },
+      { page: "agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
     ],
   },
   // W42 and W43 (features/spend).
   {
     label: "Spend",
     items: [
-      { to: "/settings/usage", label: "Usage", icon: ChartColumnIcon },
-      { to: "/settings/budgets", label: "Budgets", icon: Wallet01Icon },
+      { page: "usage", label: "Usage", icon: ChartColumnIcon },
+      { page: "budgets", label: "Budgets", icon: Wallet01Icon },
     ],
   },
 ];
@@ -70,7 +71,7 @@ export function SettingsLayout() {
         className="flex w-60 shrink-0 flex-col gap-px overflow-y-auto border-r border-border bg-sidebar px-2 pt-2.5 pb-4 text-sidebar-foreground"
       >
         <Link
-          to="/"
+          {...at.home()}
           className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
         >
           <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
@@ -90,7 +91,7 @@ export function SettingsLayout() {
               </div>
             ) : null}
             {group.items.map((item) => (
-              <NavLink key={item.to} item={item} />
+              <NavLink key={item.page} item={item} />
             ))}
           </div>
         ))}
@@ -106,7 +107,7 @@ export function SettingsLayout() {
 function NavLink({ item }: { item: NavItem }) {
   return (
     <Link
-      to={item.to}
+      {...at.settings(item.page)}
       className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:font-medium data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover"
     >
       <HugeiconsIcon

@@ -3,8 +3,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { DatabaseAddIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
+import { at } from "@/lib/links";
 import { sourcesQuery } from "./api";
-import { CONNECT_PATH } from "./side-panel";
+import { CONNECT } from "./side-panel";
 import { DatabaseTile } from "./source-bits";
 
 /**
@@ -27,7 +28,7 @@ export const sourceCommands: CommandSource = {
       highlight: match.ranges,
       icon: <DatabaseTile size={16} />,
       meta: item.folder.name,
-      run: () => void navigate({ to: "/connections/$sourceId", params: { sourceId: item.id }, search: {} }),
+      run: () => void navigate({ ...at.connection(item), search: {} }),
     }));
 
     // In the same group: the palette keys groups by heading, and Files has "Actions" already.
@@ -38,7 +39,7 @@ export const sourceCommands: CommandSource = {
         label: "Connect a database",
         highlight: connect.ranges,
         icon: <HugeiconsIcon icon={DatabaseAddIcon} strokeWidth={1.5} />,
-        run: () => void navigate({ to: CONNECT_PATH }),
+        run: () => void navigate(CONNECT()),
       });
     }
     return [{ heading: "Databases", entries }];

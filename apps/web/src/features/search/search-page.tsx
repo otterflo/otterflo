@@ -16,6 +16,7 @@ import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { SEARCH_KINDS, type SearchKind, type SearchResult, type TextPart } from "./api";
 import { KIND_ICONS, ResultIcon } from "./kind-icon";
 import { useOpenResult } from "./open-result";
@@ -78,7 +79,7 @@ export function SearchPage() {
     if (next === written.current) return;
     const timer = setTimeout(() => {
       written.current = next;
-      void navigate({ to: "/search", search: (previous: SearchAddress) => ({ ...previous, q: next || undefined }), replace: true });
+      void navigate({ ...at.search(), search: (previous: SearchAddress) => ({ ...previous, q: next || undefined }), replace: true });
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [draft, navigate]);
@@ -96,7 +97,7 @@ export function SearchPage() {
     listRef.current?.querySelector(`#${CSS.escape(rowId(selected))}`)?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  const go = (next: SearchAddress) => void navigate({ to: "/search", search: { q: urlQ || undefined, ...next } });
+  const go = (next: SearchAddress) => void navigate({ ...at.search(), search: { q: urlQ || undefined, ...next } });
   const setKind = (next: SearchKind | null) => go({ kind: next ?? undefined, team: team ?? undefined });
   const setTeam = (next: string | null) => go({ kind: kind ?? undefined, team: next ?? undefined });
 

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Req, Res } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
@@ -33,7 +34,8 @@ export class WorkspacesController {
       "session's active workspace. Needs a signed-in session (not an API key).",
   })
   @ApiCreatedResponse({ type: WorkspaceDto })
-  @ApiConflictResponse({ type: ErrorResponse, description: 'The slug is taken.' })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'The slug breaks the rules or is reserved.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'Another workspace has or had the slug.' })
   @ApiServiceUnavailableResponse({ type: ErrorResponse, description: 'The storage service is unavailable.' })
   create(
     @Req() req: Request,
@@ -53,10 +55,16 @@ export class WorkspacesController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Rename a workspace or change its slug', description: 'Owners and admins.' })
+  @ApiOperation({
+    summary: 'Rename a workspace or change its slug',
+    description:
+      "Owners and admins. The old slug stays the workspace's: it keeps opening the workspace, no other workspace can take it, " +
+      'and the workspace can take it back (contracts/product-api.md, "Workspace addresses").',
+  })
   @ApiOkResponse({ type: WorkspaceDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'The slug breaks the rules or is reserved.' })
   @ApiForbiddenResponse({ type: ErrorResponse })
-  @ApiConflictResponse({ type: ErrorResponse, description: 'The slug is taken.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'Another workspace has or had the slug.' })
   update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: UpdateWorkspaceDto): Promise<WorkspaceDto> {
     return this.workspaces.update(actor, id, body);
   }

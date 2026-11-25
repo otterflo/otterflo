@@ -241,7 +241,13 @@ export class CheckTaskDto {
 }
 
 export class TaskWorkspaceQueryDto {
-  @ApiPropertyOptional({ format: 'uuid', description: "The task's workspace. Defaults to the active workspace (an API key's workspace)." })
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      "The task's workspace: task IDs are unique within a workspace only. A signed-in person in more than one workspace must pass it " +
+      "(400 otherwise); one in a single workspace may leave it out. An API key or a run token uses its own workspace. The session's " +
+      'active workspace never decides.',
+  })
   @IsOptional()
   @IsUUID()
   workspaceId?: string;

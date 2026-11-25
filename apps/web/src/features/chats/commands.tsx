@@ -4,6 +4,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, MagicWand01Icon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, onFilesPage, type ChatRef } from "@/lib/links";
 import { rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
 import { agentSettingsQuery, workspaceAgentsQuery } from "@/features/settings/api";
 import { chatsListQuery } from "./api";
@@ -32,9 +33,10 @@ export const chatCommands: CommandSource = {
     const settings = useQuery({ ...agentSettingsQuery(workspace.id), staleTime: 60_000 });
     const agents = useQuery({ ...workspaceAgentsQuery(workspace.id), staleTime: 60_000, retry: false });
 
-    const open = (chatId: string, beside: boolean) => {
-      if (beside || pathname === "/") void navigate({ to: "/", search: (previous: Record<string, unknown>) => ({ ...previous, chat: chatId }) });
-      else void navigate({ to: "/chats/$chatId", params: { chatId } });
+    const open = (chat: ChatRef, beside: boolean) => {
+      if (onFilesPage(pathname)) void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, chat: chat.id }) });
+      else if (beside) void navigate({ ...at.home(), search: { chat: chat.id } });
+      else void navigate(at.chat(chat));
     };
 
     const trimmed = query.trim();
@@ -48,7 +50,7 @@ export const chatCommands: CommandSource = {
       highlight: match.ranges,
       icon: <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} />,
       meta: shortTimeAgo(item.updatedAt),
-      run: (event) => open(item.id, event.altKey),
+      run: (event) => open(item, event.altKey),
     }));
 
     if (trimmed) {
@@ -67,7 +69,7 @@ export const chatCommands: CommandSource = {
               null,
               { content: trimmed, agent: { id: agent.id } },
             )
-              .then(({ chatId }) => open(chatId, false))
+              .then(({ chatId }) => open({ id: chatId }, false))
               .catch((error: unknown) =>
                 toast.error("Couldn't start the chat", { description: error instanceof Error ? error.message : undefined }),
               );

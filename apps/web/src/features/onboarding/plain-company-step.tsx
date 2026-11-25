@@ -33,7 +33,12 @@ export function PlainCompanyStep({
   reason,
   busy,
   error,
+  address,
+  addressBlocked = false,
 }: {
+  /** The workspace's address field (W91c). */
+  address?: ReactNode;
+  addressBlocked?: boolean;
   form: PlainForm;
   onChange: (form: PlainForm) => void;
   onSubmit: (input: CompanyInput) => void;
@@ -86,6 +91,7 @@ export function PlainCompanyStep({
             {nameProblem ? <FieldError>{nameProblem}</FieldError> : null}
           </div>
         </Row>
+        {address ? <Row label="Address" htmlFor="workspace-address">{address}</Row> : null}
         <Row label="Logo">
           <label
             onDragOver={(event) => {
@@ -217,7 +223,7 @@ export function PlainCompanyStep({
             Use the findings
           </Button>
         ) : null}
-        <Button size="lg" shortcut="mod+enter" loading={busy} onClick={submit}>
+        <Button size="lg" shortcut="mod+enter" loading={busy} disabled={addressBlocked} onClick={submit}>
           Create workspace
         </Button>
       </StepFooter>

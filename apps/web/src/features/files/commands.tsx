@@ -4,6 +4,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, shareRoots, type FileEntry } from "@/lib/tree/tree-state";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
+import { at, onFilesPage } from "@/lib/links";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { displayName, fileRole } from "./display-name";
 import { filesStore, useFilesState } from "./files-store";
@@ -39,12 +40,12 @@ export const fileCommands: CommandSource = {
 
     const open = (nodeId: string, background: boolean) => {
       const reveal = ancestorsOf(state, nodeId).map((ancestor) => ancestor.id);
-      if (background && pathname === "/") {
+      if (background && onFilesPage(pathname)) {
         store.openFile(nodeId, { background: true, reveal });
         return;
       }
       store.openFile(nodeId, { reveal });
-      void navigate({ to: "/", search: { file: nodeId } });
+      void navigate(at.file(state.nodes.get(nodeId) ?? { id: nodeId }));
     };
 
     const entry = (item: FileEntry, highlight: Array<[number, number]>): CommandEntry => {
@@ -109,7 +110,7 @@ export const fileCommands: CommandSource = {
           icon: <HugeiconsIcon icon={icon} strokeWidth={1.5} />,
           run: () => {
             store.startEdit({ mode: "create", parentId: target, kind });
-            if (pathname !== "/") void navigate({ to: "/" });
+            if (!onFilesPage(pathname)) void navigate(at.home());
           },
         });
       }

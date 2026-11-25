@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, Length, Matches } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
-import { SLUG_PATTERN, SLUG_REGEX } from '../lib/slug.js';
+import { SLUG_PATTERN, SLUG_REGEX, SLUG_RULES_MESSAGE } from '../lib/slug.js';
 
 export const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const;
 
@@ -19,14 +19,13 @@ export class CreateWorkspaceDto {
   @ApiPropertyOptional({
     example: 'northwind',
     pattern: SLUG_PATTERN,
-    description: 'Made from the name when omitted.',
+    description:
+      "The workspace's address, WEB_URL/w/{slug}. Made from the name when omitted. Reserved slugs answer 400; one another workspace has or had answers 409.",
   })
   @IsOptional()
   @Trim()
   @IsString()
-  @Matches(SLUG_REGEX, {
-    message: 'slug must be 1–48 lowercase letters, digits and dashes, starting and ending with a letter or digit',
-  })
+  @Matches(SLUG_REGEX, { message: SLUG_RULES_MESSAGE })
   slug?: string;
 }
 
@@ -38,13 +37,16 @@ export class UpdateWorkspaceDto {
   @Length(1, 64)
   name?: string;
 
-  @ApiPropertyOptional({ example: 'northwind-studio', pattern: SLUG_PATTERN })
+  @ApiPropertyOptional({
+    example: 'northwind-studio',
+    pattern: SLUG_PATTERN,
+    description:
+      'The new address. The old one keeps opening the workspace, and no other workspace can take it; the workspace can take an old slug of its own back. Reserved slugs answer 400; one another workspace has or had answers 409.',
+  })
   @IsOptional()
   @Trim()
   @IsString()
-  @Matches(SLUG_REGEX, {
-    message: 'slug must be 1–48 lowercase letters, digits and dashes, starting and ending with a letter or digit',
-  })
+  @Matches(SLUG_REGEX, { message: SLUG_RULES_MESSAGE })
   slug?: string;
 }
 
@@ -95,4 +97,12 @@ export class WorkspaceSummaryDto {
 
   @ApiProperty({ type: String, nullable: true, example: '#1F7A4D', description: COLOR_DESCRIPTION })
   color: string | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description: 'When the caller last made a request in the workspace, as Member.lastActiveAt (up to 5 minutes behind), or null.',
+  })
+  lastActiveAt: Date | null;
 }

@@ -42,13 +42,24 @@ describe('ActivityThrottle', () => {
 });
 
 describe('activityWorkspaceId', () => {
-  it("counts a session request for the path's workspace, else the active one", () => {
+  it("counts a session request for the path's workspace, else its ?workspaceId=, never the active one", () => {
     expect(activityWorkspaceId(`/v1/workspaces/${WS}/members`, person())).toBe(WS);
     expect(activityWorkspaceId(`/v1/workspaces/${WS.toUpperCase()}`, person())).toBe(WS);
-    expect(activityWorkspaceId('/v1/chats/abc/messages', person())).toBe(OTHER);
-    expect(activityWorkspaceId('/v1/workspaces', person())).toBe(OTHER);
+    // The path wins over the query.
+    expect(activityWorkspaceId(`/v1/workspaces/${WS}/teams?workspaceId=${OTHER}`, person())).toBe(WS);
     expect(activityWorkspaceId('/v1/workspaces/not-a-workspace', person())).toBeNull();
+    expect(activityWorkspaceId(`/v1/workspaces/not-a-workspace?workspaceId=${OTHER}`, person())).toBeNull();
+    // Task routes name theirs in the query.
+    expect(activityWorkspaceId(`/v1/tasks/MKT-1?workspaceId=${WS}`, person())).toBe(WS);
+    expect(activityWorkspaceId(`/v1/tasks/MKT-1?limit=5&workspaceId=${WS.toUpperCase()}`, person())).toBe(WS);
+    expect(activityWorkspaceId('/v1/tasks/MKT-1?workspaceId=not-a-workspace', person())).toBeNull();
+    expect(activityWorkspaceId('/v1/tasks/MKT-1?workspaceId=', person())).toBeNull();
+    // Nothing named: nothing counts, whatever the session's active workspace.
+    expect(activityWorkspaceId('/v1/chats/abc/messages', person())).toBeNull();
+    expect(activityWorkspaceId('/v1/workspaces', person())).toBeNull();
+    expect(activityWorkspaceId('/v1/me', person())).toBeNull();
     expect(activityWorkspaceId('/v1/me', person({ activeWorkspaceId: null }))).toBeNull();
+    expect(activityWorkspaceId(`/v1/me#workspaceId=${WS}`, person())).toBeNull();
   });
 
   it("counts an API key for its own workspace, and never a run token", () => {

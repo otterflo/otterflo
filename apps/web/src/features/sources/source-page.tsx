@@ -15,10 +15,12 @@ import { isQueryable, statusLabel } from "./connect";
 import { AccessTab } from "./access-tab";
 import { MaskingActions, MaskingTab } from "./masking-tab";
 import { emptyDraft, type RulesDraft } from "./rules";
-import { CONNECT_PATH } from "./side-panel";
+import { CONNECT } from "./side-panel";
 import { DatabaseTile, ReadOnlyChip, StatusDot } from "./source-bits";
 import type { SourceSearch, SourceTab } from "./search";
 import { TablesTab } from "./tables-tab";
+import { at, idFromSlug, namedParam } from "@/lib/links";
+import { useCanonicalAddress } from "@/lib/use-canonical-address";
 
 const TAB_LABELS: Record<SourceTab, string> = { tables: "Tables", masking: "Masking", access: "Access" };
 
@@ -29,7 +31,7 @@ export function ConnectionsHome() {
   const navigate = useNavigate();
   const first = sources.data?.[0];
   useEffect(() => {
-    if (first) void navigate({ to: "/connections/$sourceId", params: { sourceId: first.id }, search: {}, replace: true });
+    if (first) void navigate({ ...at.connection(first), search: {}, replace: true });
   }, [first, navigate]);
   if (sources.isPending || first) return <div className="flex-1 bg-background" />;
   const manage = workspace.role !== "member";
@@ -47,7 +49,7 @@ export function ConnectionsHome() {
         </p>
       </div>
       {manage && !sources.isError ? (
-        <Button onClick={() => void navigate({ to: CONNECT_PATH })}>
+        <Button onClick={() => void navigate(CONNECT())}>
           <HugeiconsIcon icon={DatabaseAddIcon} strokeWidth={1.5} data-icon="inline-start" />
           Connect Postgres
         </Button>
@@ -61,7 +63,8 @@ export function ConnectionsHome() {
  * Masking and Access. Browse pages fill the width; Access is a settings column.
  */
 export function SourcePage() {
-  const { sourceId } = useParams({ strict: false }) as { sourceId: string };
+  const params = useParams({ strict: false }) as { source: string };
+  const sourceId = idFromSlug(params.source) ?? "";
   const search = useSearch({ strict: false }) as SourceSearch;
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
@@ -79,9 +82,10 @@ export function SourcePage() {
 
   const tab: SourceTab = manage && search.tab ? search.tab : "tables";
   const setTab = (next: SourceTab) =>
-    void navigate({ to: "/connections/$sourceId", params: { sourceId }, search: (previous: SourceSearch) => ({ ...previous, tab: next === "tables" ? undefined : next }) });
+    void navigate({ to: ".", search: (previous: SourceSearch) => ({ ...previous, tab: next === "tables" ? undefined : next }) });
 
   const team = useMemo(() => teams.data?.find((item) => item.id === source.data?.teamId), [teams.data, source.data?.teamId]);
+  useCanonicalAddress(source.data ? at.connection(source.data) : null, source.data ? params.source === namedParam(source.data) : true);
 
   if (source.isPending) return <SourcePageSkeleton />;
   if (source.isError) {

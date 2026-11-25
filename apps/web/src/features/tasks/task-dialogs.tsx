@@ -26,11 +26,11 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
+import { at } from "@/lib/links";
 import { errorMessage } from "./api";
 import { taskNumber } from "./board";
 import { projectsQuery, tasksQuery, useCreateProject, useCreateTask } from "./queries";
 import { PersonMark, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
-import { taskPaths } from "./task-paths";
 import { tasksUi, useTasksUi } from "./tasks-ui";
 import type { TaskPriority, TaskStatus } from "./types";
 
@@ -235,14 +235,14 @@ function QuickCreateDialog({
       remember(team.id);
       if (openAfter && task.id) {
         onClose();
-        void navigate({ to: taskPaths.task(task.id) });
+        void navigate(at.task({ id: task.id, title: task.title }));
         return;
       }
       setTitle("");
       setDescription("");
       toast.success(`Created ${task.id ?? name}`, {
         description: name,
-        action: task.id ? { label: "Open", onClick: () => void navigate({ to: taskPaths.task(task.id!) }) } : undefined,
+        action: task.id ? { label: "Open", onClick: () => void navigate(at.task({ id: task.id!, title: task.title })) } : undefined,
       });
     } catch (cause) {
       setError(errorMessage(cause, "Couldn't create the task. Try again."));
@@ -432,7 +432,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
       }
       onClose();
       toast.success(`Created ${project.name}`, { description: `The folder ${project.path} is ready.` });
-      void navigate({ to: taskPaths.project(project.id), search: pending.length ? { tab: "tasks" } : {} });
+      void navigate({ ...at.project(project), search: pending.length ? { tab: "tasks" } : {} });
     } catch (cause) {
       setError(errorMessage(cause, "Couldn't create the project. Try again."));
     } finally {

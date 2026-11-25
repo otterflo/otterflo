@@ -6,13 +6,13 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { BOARD_STATUSES, groupByStatus, needsFixing, planDrop, taskKey, unplacedTasks } from "./board";
 import { formatDay } from "./format";
 import { BrokenTaskCard, NeedsFixingColumn, UnplacedCard } from "./needs-fixing";
 import { useMoveTask } from "./queries";
 import { useNow } from "./task-bits";
 import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runningOf } from "./task-display";
-import { taskPaths } from "./task-paths";
 import type { TaskSummary } from "./types";
 
 const TASK_DRAG_TYPE = "application/x-otterflo-task";
@@ -202,7 +202,7 @@ function BoardCard({
   return (
     <TaskCard
       data-task-card={task.id}
-      render={<Link to={taskPaths.task(task.id!)} draggable onDragStart={onDragStart} onDragEnd={onDragEnd} />}
+      render={<Link {...at.task({ id: task.id!, title: task.title })} draggable onDragStart={onDragStart} onDragEnd={onDragEnd} />}
       title={task.title}
       taskId={task.id!}
       status={task.status ?? undefined}

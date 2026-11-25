@@ -30,6 +30,7 @@ import { TeamsModule } from './teams/teams.module.js';
 import { TokensModule } from './tokens/tokens.module.js';
 import { ToolRulesModule } from './tool-rules/tool-rules.module.js';
 import { UsersModule } from './users/users.module.js';
+import { WorkspaceAddressesModule } from './workspace-addresses/workspace-addresses.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
 
 /**
@@ -47,6 +48,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     AuthProvidersModule,
     UsersModule,
     WorkspacesModule,
+    // Workspace addresses: checking and resolving slugs, and asking to join (contracts/product-api.md).
+    WorkspaceAddressesModule,
     // Members: their list, role changes and removal (which stops their runs).
     MembersModule,
     InvitationsModule,

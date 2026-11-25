@@ -19,8 +19,9 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { CommandHighlight } from "@otterflo/ui/components/command";
 import type { Member } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, urlIn, type ChatRef } from "@/lib/links";
 import { rankByMatch } from "@/shell/commands";
-import { chatKeys, chatMembersQuery, chatsApi, membersQuery, type ChatAccess, type ChatMember, type ChatMembers } from "./api";
+import { chatKeys, chatMembersQuery, chatQuery, chatsApi, membersQuery, type ChatAccess, type ChatMember, type ChatMembers } from "./api";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { firstName, plural } from "./format";
 import { PeopleWithAccess } from "./people-list";
@@ -51,13 +52,14 @@ export function personForEmail<T extends { email: string }>(people: readonly T[]
   return people.find((person) => person.email.toLowerCase() === wanted) ?? null;
 }
 
-export function chatLink(chatId: string): string {
-  return `${window.location.origin}/chats/${encodeURIComponent(chatId)}`;
+/** The chat's address for people it's shared with (contracts/web-addresses.md): `/w/{ws}/chats/{title}-{id}`. */
+export function chatLink(workspaceSlug: string, chat: ChatRef): string {
+  return urlIn(workspaceSlug, at.chat(chat));
 }
 
-export function copyChatLink(chatId: string): void {
+export function copyChatLink(workspaceSlug: string, chat: ChatRef): void {
   void navigator.clipboard
-    .writeText(chatLink(chatId))
+    .writeText(chatLink(workspaceSlug, chat))
     .then(() => toast.success("Link copied"))
     .catch(() => toast.error("Couldn't copy the link"));
 }
@@ -340,7 +342,7 @@ function ShareForm({
               <span className="text-muted-foreground">
                 Chats are shared inside the workspace only.{" "}
                 {canInvite ? (
-                  <Link to="/settings/members" className="font-medium text-link outline-none hover:underline focus-visible:underline">
+                  <Link {...at.settings("members")} className="font-medium text-link outline-none hover:underline focus-visible:underline">
                     Invite to {workspace.name}
                   </Link>
                 ) : (
@@ -394,7 +396,7 @@ function ShareForm({
       </div>
 
       <DialogFooter className="mx-0 mb-0 gap-2 rounded-b-xl bg-sidebar px-3.5 py-2.5 sm:justify-start">
-        <Button variant="link" className="px-1" onClick={() => copyChatLink(chatId)}>
+        <Button variant="link" className="px-1" onClick={() => copyChatLink(workspace.slug, { id: chatId, title: queryClient.getQueryData(chatQuery(chatId).queryKey)?.title })}>
           <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} data-icon="inline-start" />
           Copy link
         </Button>

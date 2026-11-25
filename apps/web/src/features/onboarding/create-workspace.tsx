@@ -10,7 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "@otterflo/ui/components/sonner";
 import { AlertCircleIcon, Cancel01Icon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { activeWorkspace, meQuery, useCreateWorkspace, useInvite } from "@/lib/api/queries";
+import { meQuery, useCreateWorkspace, useInvite } from "@/lib/api/queries";
+import { homeWorkspace } from "@/features/workspaces/last-workspace";
+import { at, pathIn } from "@/lib/links";
 import type { InvitationRole } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { AuthLayout } from "@/features/auth/auth-layout";
@@ -29,7 +31,7 @@ export function CreateWorkspacePage() {
   const me = useQuery(meQuery());
   const create = useCreateWorkspace();
   const invite = useInvite();
-  const current = me.data ? activeWorkspace(me.data) : null;
+  const current = me.data ? homeWorkspace(me.data) : null;
 
   const [name, setName] = useState("");
   const [customSlug, setCustomSlug] = useState<string | null>(null);
@@ -84,7 +86,7 @@ export function CreateWorkspacePage() {
           toast.success(invitees.length === 1 ? `Invited ${invitees[0]}` : `Invited ${invitees.length} people`);
         }
       }
-      void navigate({ to: "/", search: {} });
+      void navigate({ to: pathIn(workspace.slug, at.home()), search: {} });
     } catch (error) {
       if (isApiError(error, "conflict")) {
         setEditingSlug(true);
@@ -103,7 +105,7 @@ export function CreateWorkspacePage() {
       top={168}
       footer={
         current ? (
-          <Link to="/" search={{}} className="font-medium text-link hover:underline">
+          <Link to={pathIn(current.slug, at.home())} search={{}} className="font-medium text-link hover:underline">
             Back to {current.name}
           </Link>
         ) : null

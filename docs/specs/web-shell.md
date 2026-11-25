@@ -39,7 +39,8 @@ Activities with `placement: "page"` (Settings, W09) fill the window under the ti
      useBadge: undefined, // or a hook returning a count, as the Inbox does
      routes: (parent: AnyRoute) => {
        const chats = createRoute({ getParentRoute: () => parent, path: "/chats", component: ChatsHome });
-       const chat = createRoute({ getParentRoute: () => chats, path: "$chatId", component: ChatView });
+       // `{title}-{id}`: read it with idFromSlug (lib/links.ts).
+       const chat = createRoute({ getParentRoute: () => chats, path: "$chat", component: ChatView });
        return [chats.addChildren([chat])];
      },
    });
@@ -47,7 +48,11 @@ Activities with `placement: "page"` (Settings, W09) fill the window under the ti
 
 2. Put it in the `activities` list in `shell/registry.ts`. The list order is the activity bar order; `position: "bottom"` sends an item to the bottom (only Settings).
 
-The shell gives each activity a pathless layout route tagged with its id, and makes your routes its children. That is how it knows which activity is open: no path matching. Chats, tasks, search, inbox, monitors, connections and settings start as placeholders in `src/features/placeholders/activities.tsx`; replace an entry in the registry with your own activity, and delete its placeholder when nothing uses it.
+The shell gives each activity a pathless layout route tagged with its id, and makes your routes its children. That is how it knows which activity is open: no path matching. Every activity sits under the workspace's route, `/w/$workspace` (contracts/web-addresses.md), so `path: "/chats"` is `/w/{slug}/chats`, and the workspace in the URL is the one the page acts in.
+
+### Links
+
+Build every link with `lib/links.ts`, never as a fixed path: `navigate(at.chat(chat))`, `<Link {...at.settings("members")} />`, `urlIn(workspace.slug, at.file(node))` for a link people copy. A target is a route template (`/w/$workspace/chats/$chat`) and its params; the workspace comes from the current address. Items with a name (files, chats, tasks, projects, teams, data sources) have a readable part and their id (`launch-plan-4f0e…`): read the id with `idFromSlug`, never the name, and put an old name right with `useCanonicalAddress` (`lib/use-canonical-address.ts`). `src/__tests__/workspace-links.test.ts` fails on a fixed path. Chats, tasks, search, inbox, monitors, connections and settings start as placeholders in `src/features/placeholders/activities.tsx`; replace an entry in the registry with your own activity, and delete its placeholder when nothing uses it.
 
 ### Side panels
 
@@ -92,9 +97,9 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 | Need | Use |
 |---|---|
-| The person and workspace | `useActiveWorkspace()` (`lib/api/use-workspace.ts`). It returns the frame's choice, which always matches the storage session, even mid-switch. Don't take the workspace from the `me` query in a screen. |
+| The person and workspace | `useActiveWorkspace()` (`lib/api/use-workspace.ts`): the workspace in the URL, as the frame chose it, which always matches the storage session, even mid-switch. Don't take the workspace from the `me` query, or the session's active workspace, in a screen. |
 | The file tree, live | `useTreeState()`, `useTreeSyncStatus()`, `useWorkspaceStorage()` (`lib/storage/workspace-storage.tsx`) |
-| Opening a file | Navigate to `/?file=<nodeId>`, or `useFileActions().open(nodeId)` in the files feature |
+| Opening a file | `navigate(at.file(node))` (`lib/links.ts`): `/w/{ws}/files/{name}-{id}`, or `useFileActions().open(nodeId)` in the files feature |
 | Agents at work, writes in flight | `useAgentActivity()`, `useSyncActivity()` (`shell/runtime/workspace-runtime.tsx`); report run activity with `useWorkspaceRuntime().agentActivity.report(...)` |
 | Opening the palette | `useCommandPalette().open(query)` |
 

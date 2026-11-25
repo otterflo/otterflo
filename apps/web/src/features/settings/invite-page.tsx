@@ -11,6 +11,7 @@ import { teamGradient } from "@otterflo/ui/lib/team-colors";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
 import { api } from "@/lib/api";
+import { openWorkspace as openWorkspaceAt } from "@/features/workspaces/open-workspace";
 import { meQuery, queryKeys } from "@/lib/api/queries";
 import { authClient, authErrorMessage } from "@/lib/auth/auth-client";
 import { isApiError } from "@/lib/http/errors";
@@ -69,11 +70,7 @@ export function InvitePage() {
   const here = `/invite/${invitationId}`;
 
   const openWorkspace = useMutation({
-    mutationFn: (workspaceId: string) => unwrap(authClient.organization.setActive({ organizationId: workspaceId })),
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.me });
-      void navigate({ to: "/", search: {} });
-    },
+    mutationFn: (workspaceId: string) => openWorkspaceAt(queryClient, navigate, workspaceId),
   });
 
   // Already in the workspace: go straight to it.
@@ -84,12 +81,14 @@ export function InvitePage() {
   const accept = useMutation({
     mutationFn: async () => {
       await unwrap(authClient.organization.acceptInvitation({ invitationId }));
-      const workspaceId = invite.data?.preview?.workspace?.id;
-      if (workspaceId) await unwrap(authClient.organization.setActive({ organizationId: workspaceId }));
+      return invite.data?.preview?.workspace?.id ?? null;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.me });
-      void navigate({ to: "/", search: {} });
+    onSuccess: async (workspaceId) => {
+      if (workspaceId) await openWorkspaceAt(queryClient, navigate, workspaceId);
+      else {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.me });
+        void navigate({ to: "/", search: {} });
+      }
     },
     onError: (error) => toast.error("Couldn't join", { description: error.message }),
   });

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import {
@@ -14,16 +14,17 @@ import {
 } from "@otterflo/ui/components/alert-dialog";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Copy01Icon, HugeiconsIcon, InformationCircleIcon, Logout03Icon } from "@otterflo/ui/lib/icons";
-import { useSetActiveWorkspace } from "@/lib/api/queries";
+import { Copy01Icon, HugeiconsIcon, InformationCircleIcon, Logout03Icon, Shield01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { isApiError } from "@/lib/http/errors";
-import { slugProblem } from "@/features/onboarding/workspace-form";
+import { WorkspaceUrlField } from "@/features/workspaces/address-field";
+import { openWorkspace } from "@/features/workspaces/open-workspace";
 import { settingsMembersQuery, useRemoveMember, useUpdateWorkspace } from "./api";
 import { canManageWorkspace } from "./permissions";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "./settings-page";
 
-/** W26, General: the workspace's name, short name and ID, and leaving it. */
+/** W26 and W88, General: the workspace's name, its URL and ID, and leaving it. */
 export function GeneralPage() {
   const { workspace } = useActiveWorkspace();
   // A fresh page for each workspace, so switching never carries one's edits to another.
@@ -60,29 +61,20 @@ function GeneralForm() {
             />
           </SettingsRow>
           <SettingsRow
-            label="Short name"
-            description="Lowercase letters, numbers and dashes"
-            htmlFor="workspace-slug"
-            height={52}
+            label="Workspace URL"
+            htmlFor={manage ? "workspace-url" : undefined}
+            controlWidth="auto"
+            description={
+              <span className="flex flex-col gap-1">
+                <span>Every link to a file, chat, task or invite carries it.</span>
+                <span className="flex items-center gap-1">
+                  <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3" />
+                  Owners and admins
+                </span>
+              </span>
+            }
           >
-            <InlineTextField
-              id="workspace-slug"
-              value={workspace.slug}
-              disabled={!manage}
-              mono
-              maxLength={48}
-              normalize={(draft) => draft.trim().toLowerCase()}
-              validate={slugProblem}
-              onSave={async (slug) => {
-                try {
-                  await update.mutateAsync({ slug });
-                  toast.success("Short name saved");
-                } catch (error) {
-                  if (isApiError(error, "conflict")) throw new Error(`“${slug}” is taken. Try another.`);
-                  throw error;
-                }
-              }}
-            />
+            <WorkspaceUrlField workspace={workspace} manage={manage} save={(slug) => update.mutateAsync({ slug })} />
           </SettingsRow>
           <SettingsRow label="Workspace ID" description="For scripts and API calls" height={52}>
             <div className="flex h-7 items-center justify-between gap-2 rounded-md bg-muted pr-1 pl-2.5">
@@ -155,14 +147,14 @@ export function LastOwnerNote({ message }: { message?: string | null }) {
       {message ? (
         <span>
           {message}{" "}
-          <Link to="/settings/members" className={membersLink}>
+          <Link {...at.settings("members")} className={membersLink}>
             Open Members
           </Link>
         </span>
       ) : (
         <span>
           You're the only owner. Make someone else an owner on{" "}
-          <Link to="/settings/members" className={membersLink}>
+          <Link {...at.settings("members")} className={membersLink}>
             Members
           </Link>{" "}
           before you leave.
@@ -195,9 +187,10 @@ function LeaveDialog({
   otherWorkspaceIds: string[];
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const leave = useRemoveMember(workspaceId);
-  const setActive = useSetActiveWorkspace();
-  const busy = leave.isPending || setActive.isPending;
+  const [moving, setMoving] = useState(false);
+  const busy = leave.isPending || moving;
 
   async function confirm() {
     try {
@@ -214,12 +207,9 @@ function LeaveDialog({
       window.location.assign("/onboarding");
       return;
     }
-    try {
-      await setActive.mutateAsync(next);
-    } finally {
-      toast.success(`You left ${workspaceName}`);
-      void navigate({ to: "/", search: {} });
-    }
+    setMoving(true);
+    toast.success(`You left ${workspaceName}`);
+    await openWorkspace(queryClient, navigate, next).finally(() => setMoving(false));
   }
 
   return (

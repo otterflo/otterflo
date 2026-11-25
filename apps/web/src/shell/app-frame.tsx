@@ -1,10 +1,17 @@
-import { Outlet, useMatches, useNavigate } from "@tanstack/react-router";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Navigate, Outlet, useMatches, useNavigate, useParams } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { SidebarProvider } from "@otterflo/ui/components/sidebar";
 import { StatusBar, StatusBarGroup } from "@otterflo/ui/components/status-bar";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
-import { ActiveWorkspaceContext, useActiveWorkspaceQuery, type ActiveWorkspace } from "@/lib/api/use-workspace";
+import { rememberWorkspace } from "@/features/workspaces/last-workspace";
+import { useWorkspaceTab } from "@/features/workspaces/tab-identity";
+import { meQuery, queryKeys } from "@/lib/api/queries";
+import type { Me, WorkspaceSummary } from "@/lib/api/types";
+import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
+import { authClient } from "@/lib/auth/auth-client";
+import { at } from "@/lib/links";
 import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
 import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
 import { AccountMenu } from "./account-menu";
@@ -21,13 +28,59 @@ import { clampSidePanelWidth, SIDE_PANEL_WIDTH } from "./split-view";
 import { TitleBar } from "./title-bar";
 
 /**
- * The signed-in frame (every board from W03 on): the title bar over the page, the workspace's
- * storage session and live state, and the ⌘K palette. ⌘K opens the palette and ⌘, settings.
+ * The signed-in frame of `/w/{slug}` (every board from W03 on): the title bar over the page, the
+ * workspace's storage session and live state, and the ⌘K palette. The workspace is the one in the
+ * URL (contracts/web-addresses.md), so each tab acts in its own. ⌘K opens the palette and ⌘, settings.
  */
-export function AppFrame() {
-  const { me, workspace } = useActiveWorkspaceQuery();
+export function AppFrame({ workspaceId }: { workspaceId: string }) {
+  const { data: me } = useSuspenseQuery(meQuery());
+  const workspace = me.workspaces.find((item) => item.id === workspaceId);
+  // Left or removed meanwhile: `/` finds where to go.
+  if (!workspace) return <Navigate to="/" replace />;
+  return <WorkspaceFrame me={me} workspace={workspace} />;
+}
+
+/**
+ * Keeps the rest in step with the workspace in the URL: the tab's title and icon (W91a), where `/`
+ * goes next time, Better Auth's active workspace for anything that still reads it, and the
+ * address itself when the workspace's slug changes.
+ */
+function useWorkspaceInUrl(me: Me, workspace: WorkspaceSummary): void {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const params = useParams({ strict: false }) as { workspace?: string };
+  useWorkspaceTab(workspace);
+
+  useEffect(() => {
+    rememberWorkspace(workspace.id);
+  }, [workspace.id]);
+
+  useEffect(() => {
+    if (me.activeWorkspaceId === workspace.id) return;
+    // Requests name their workspace, so this is only for `/v1/me` and older clients.
+    void authClient.organization.setActive({ organizationId: workspace.id }).then((result) => {
+      if (result.error) return;
+      queryClient.setQueryData<Me>(queryKeys.me, (previous) => (previous ? { ...previous, activeWorkspaceId: workspace.id } : previous));
+    });
+  }, [workspace.id]);
+
+  // Renamed here or by someone else: the same page under the new address.
+  useEffect(() => {
+    if (!params.workspace || params.workspace === workspace.slug) return;
+    void navigate({
+      to: ".",
+      params: (previous: Record<string, string>) => ({ ...previous, workspace: workspace.slug }),
+      search: true,
+      hash: true,
+      replace: true,
+    });
+  }, [params.workspace, workspace.slug, navigate]);
+}
+
+function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary }) {
   // One choice of workspace per render, shared by the storage session and every screen.
   const active = useMemo<ActiveWorkspace>(() => ({ me, workspace }), [me, workspace]);
+  useWorkspaceInUrl(me, workspace);
   const navigate = useNavigate();
   const [palette, setPalette] = useState({ open: false, query: "" });
 
@@ -47,7 +100,7 @@ export function AppFrame() {
         setPalette((previous) => ({ open: !previous.open, query: "" }));
       } else if (matchesShortcut(event, "mod+,")) {
         event.preventDefault();
-        void navigate({ to: "/settings" });
+        void navigate(at.settings());
       }
     };
     window.addEventListener("keydown", onKeyDown);

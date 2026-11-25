@@ -5,11 +5,12 @@ import { TaskAssigneeMark } from "@otterflo/ui/components/task-card";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { Alert02Icon, File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, pathIn } from "@/lib/links";
 import { displayNameOfPath, pageStem } from "@/features/files/display-name";
 import { formatDay, timeAgo } from "./format";
 import { assigneeOf } from "./task-display";
 import { useOpenTaskFile } from "./task-files";
-import { taskPaths } from "./task-paths";
 import type { TaskSummary } from "./types";
 
 /*
@@ -51,7 +52,7 @@ type ProblemLinkProps = Omit<ComponentProps<"a">, "href"> & { task: TaskSummary;
 function ProblemLink({ task, className, children, ...props }: ProblemLinkProps) {
   if (task.id) {
     return (
-      <Link to={taskPaths.task(task.id)} className={className} {...props}>
+      <Link {...at.task({ id: task.id, title: task.title })} className={className} {...props}>
         {children}
       </Link>
     );
@@ -65,9 +66,10 @@ function ProblemLink({ task, className, children, ...props }: ProblemLinkProps) 
 
 function FileLink({ task, className, children, ...props }: ProblemLinkProps) {
   const openFile = useOpenTaskFile();
+  const { workspace } = useActiveWorkspace();
   return (
     <a
-      href={task.nodeId ? `/?file=${encodeURIComponent(task.nodeId)}` : undefined}
+      href={task.nodeId ? pathIn(workspace.slug, at.file({ id: task.nodeId, name: task.path.split("/").pop() })) : undefined}
       className={className}
       onClick={(event) => {
         event.preventDefault();

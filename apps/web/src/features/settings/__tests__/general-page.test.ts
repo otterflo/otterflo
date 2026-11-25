@@ -15,7 +15,7 @@ describe("LastOwnerNote", () => {
   it("says why the only owner can't leave, with a link to Members", () => {
     const html = renderToStaticMarkup(createElement(LastOwnerNote, {}));
     expect(html).toContain("You&#x27;re the only owner. Make someone else an owner on");
-    expect(html).toMatch(/<a href="\/settings\/members"[^>]*>Members<\/a>/);
+    expect(html).toMatch(/<a href="\/w\/[^/"]+\/settings\/members"[^>]*>Members<\/a>/);
   });
 
   it("shows the API's own words when it refused the leave, and still links to Members", () => {
@@ -23,6 +23,6 @@ describe("LastOwnerNote", () => {
     const html = renderToStaticMarkup(createElement(LastOwnerNote, { message }));
     expect(html).toContain(message);
     expect(html).not.toContain("You&#x27;re the only owner");
-    expect(html).toMatch(/<a href="\/settings\/members"[^>]*>Open Members<\/a>/);
+    expect(html).toMatch(/<a href="\/w\/[^/"]+\/settings\/members"[^>]*>Open Members<\/a>/);
   });
 });

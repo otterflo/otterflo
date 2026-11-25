@@ -17,6 +17,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { AiMagicIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { InlineTextField } from "@/features/settings/settings-page";
 import { useDeleteSource, useTestSource, useUpdateSource, type Source, type SourceCheck } from "./api";
 import { checkRows, checksSummary, connectionInput, formatConnection, parseConnectionString } from "./connect";
@@ -154,7 +155,7 @@ export function AccessTab({ source }: { source: Source }) {
             </span>
             <span>
               Agents query as the person they work for, with the same masks. They ask before each query, since rows go to the agent's model provider.{" "}
-              <Link to="/settings/agent-rules" className="text-link outline-none hover:underline focus-visible:underline">
+              <Link {...at.settings("agent-rules")} className="text-link outline-none hover:underline focus-visible:underline">
                 Agent rules
               </Link>{" "}
               can set Query data sources to Allowed.
@@ -189,7 +190,7 @@ export function AccessTab({ source }: { source: Source }) {
                   onSuccess: () => {
                     setConfirming(false);
                     toast.success(`Removed ${source.name}`);
-                    void navigate({ to: "/connections" });
+                    void navigate(at.connections());
                   },
                   onError: (error) => toast.error(queryErrorText(error)),
                 })

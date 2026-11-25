@@ -1,5 +1,6 @@
 import { createRoute, lazyRouteComponent, redirect, type AnyRoute, type RouteComponent } from "@tanstack/react-router";
 import { Settings01Icon } from "@otterflo/ui/lib/icons";
+import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { validateUsageSearch } from "@/features/spend/usage";
 import { SettingsLayout } from "./settings-layout";
@@ -29,8 +30,8 @@ export const settingsActivity = defineActivity({
         createRoute({
           getParentRoute: () => settings,
           path: "/",
-          beforeLoad: () => {
-            throw redirect({ to: "/settings/account" });
+          beforeLoad: ({ params }) => {
+            throw redirect({ ...at.settings("account"), params: { workspace: (params as { workspace: string }).workspace } });
           },
         }),
         page("account", lazyRouteComponent(() => import("./account-page"), "AccountPage")),

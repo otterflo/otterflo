@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { CheckmarkCircle02Icon, FileValidationIcon, HugeiconsIcon, InboxIcon, SecurityCheckIcon, TickDouble02Icon } from "@otterflo/ui/lib/icons";
 import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { markAllReviewsDone } from "./mark-done";
 import { useRegisteredInboxCount } from "./row-registry";
 import type { InboxFilter, InboxSearch } from "./search";
@@ -47,7 +48,7 @@ export function InboxSidePanel() {
     <SidebarMenuItem key={value}>
       <SidebarMenuButton
         isActive={filter === value && !search.from}
-        render={<Link to="/inbox" search={value === "all" ? {} : { show: value }} />}
+        render={<Link {...at.inbox()} search={value === "all" ? {} : { show: value }} />}
       >
         <HugeiconsIcon icon={icon} strokeWidth={1.5} />
         <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -94,7 +95,7 @@ export function InboxSidePanel() {
             <SidebarMenu aria-label="From">
               {agents.map((agent) => (
                 <SidebarMenuItem key={agent.id}>
-                  <SidebarMenuButton isActive={search.from === agent.id} render={<Link to="/inbox" search={{ from: agent.id }} />}>
+                  <SidebarMenuButton isActive={search.from === agent.id} render={<Link {...at.inbox()} search={{ from: agent.id }} />}>
                     <AgentLogo agent={agent.agent} size={16} builtInMark="wand" />
                     <span className="min-w-0 flex-1 truncate">{agent.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{agent.count}</span>

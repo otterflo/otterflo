@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
@@ -56,7 +57,7 @@ function ActivityBarItem({
       <TooltipTrigger
         render={
           <Link
-            to={activity.path}
+            {...at.activity(activity.path)}
             aria-label={activity.label}
             aria-current={active ? "page" : undefined}
             data-active={active ? "" : undefined}

@@ -126,10 +126,13 @@ describe('workspace members (e2e)', () => {
     await sam.agent.get(`/v1/workspaces/${id}/teams`).expect(200);
     expect((await lastActive(id, sam))!.getTime()).toBeGreaterThan(minuteAgo!.getTime());
 
-    // Other routes count for the session's active workspace.
+    // Other routes count for the workspace in their ?workspaceId=, and never for the session's
+    // active workspace: two tabs on two workspaces each count for their own.
     await sam.agent.post('/api/auth/organization/set-active').send({ organizationId: id }).expect(200);
     await setLastActive(id, sam, null);
     await sam.agent.get('/v1/me').expect(200);
+    expect(await lastActive(id, sam)).toBeNull();
+    await sam.agent.get(`/v1/tasks/GEN-404?workspaceId=${id}`).expect(404);
     expect(await lastActive(id, sam)).toBeInstanceOf(Date);
 
     // An API key counts for its workspace, over REST and over MCP.

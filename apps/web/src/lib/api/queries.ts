@@ -79,11 +79,6 @@ export const messagesQuery = (chatId: string) =>
 export const apiKeysQuery = (workspaceId: string) =>
   queryOptions({ queryKey: queryKeys.apiKeys(workspaceId), queryFn: () => api.listApiKeys(workspaceId) });
 
-/** The session's active workspace, or the first one when none is active yet. */
-export function activeWorkspace(me: Me): WorkspaceSummary | null {
-  return me.workspaces.find((workspace) => workspace.id === me.activeWorkspaceId) ?? me.workspaces[0] ?? null;
-}
-
 // Mutations -----------------------------------------------------------------------------
 
 /** Better Auth client calls return `{ data, error }`; this throws the error instead. */

@@ -192,7 +192,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       const inGeneral = await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: general.id, title: 'Order team lunch' }).expect(201);
       expect(inGeneral.body).toMatchObject({ id: 'GEN-1', path: '/General/tasks/GEN-1 Order team lunch.md' });
 
-      // Readable IDs, in the active workspace or the one named.
+      // Readable IDs, in the person's only workspace or the one named.
       expect((await owner.agent.get('/v1/tasks/MKT-1').expect(200)).body).toEqual({ ...first.body, updatedAt: expect.any(String) });
       expect((await owner.agent.get(`/v1/tasks/mkt-2?workspaceId=${workspaceId}`).expect(200)).body.title).toBe('Plan the webinar');
       expect((await owner.agent.get('/v1/tasks/MKT-99').expect(404)).body.error.code).toBe('not_found');

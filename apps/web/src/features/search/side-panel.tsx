@@ -10,6 +10,7 @@ import {
 } from "@otterflo/ui/components/sidebar";
 import { Clock01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { SEARCH_KINDS, type SearchKind } from "./api";
 import { KIND_ICONS } from "./kind-icon";
@@ -32,7 +33,7 @@ export function SearchSidePanel() {
     <SidebarMenuItem key={kind ?? "all"}>
       <SidebarMenuButton
         isActive={address.kind === kind}
-        render={<Link to="/search" search={{ q: address.q, team: address.team, kind }} />}
+        render={<Link {...at.search()} search={{ q: address.q, team: address.team, kind }} />}
       >
         <HugeiconsIcon icon={KIND_ICONS[kind ?? "all"]} strokeWidth={1.5} />
         <span className="min-w-0 flex-1 truncate">{kind ? KIND_LABELS[kind] : "Everything"}</span>
@@ -57,7 +58,7 @@ export function SearchSidePanel() {
             <SidebarGroupLabel>Team</SidebarGroupLabel>
             <SidebarMenu aria-label="Team">
               <SidebarMenuItem>
-                <SidebarMenuButton isActive={!address.team} render={<Link to="/search" search={{ q: address.q, kind: address.kind }} />}>
+                <SidebarMenuButton isActive={!address.team} render={<Link {...at.search()} search={{ q: address.q, kind: address.kind }} />}>
                   <TeamGrid teams={teams} />
                   <span className="min-w-0 flex-1 truncate">All your teams</span>
                 </SidebarMenuButton>
@@ -66,7 +67,7 @@ export function SearchSidePanel() {
                 <SidebarMenuItem key={team.id}>
                   <SidebarMenuButton
                     isActive={address.team === team.id}
-                    render={<Link to="/search" search={{ q: address.q, kind: address.kind, team: team.id }} />}
+                    render={<Link {...at.search()} search={{ q: address.q, kind: address.kind, team: team.id }} />}
                   >
                     <TeamFolderSquare team={team} size={16} />
                     <span className="min-w-0 flex-1 truncate">{team.name}</span>
@@ -83,7 +84,7 @@ export function SearchSidePanel() {
             <SidebarMenu aria-label="Recent searches">
               {recent.map((query) => (
                 <SidebarMenuItem key={query}>
-                  <SidebarMenuButton render={<Link to="/search" search={{ q: query, kind: address.kind, team: address.team }} />}>
+                  <SidebarMenuButton render={<Link {...at.search()} search={{ q: query, kind: address.kind, team: address.team }} />}>
                     <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{query}</span>
                   </SidebarMenuButton>

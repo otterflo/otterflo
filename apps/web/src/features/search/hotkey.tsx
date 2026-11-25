@@ -1,6 +1,7 @@
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { at, workspaceRelativePath } from "@/lib/links";
 import { SEARCH_HOTKEY, SEARCH_INPUT_ID } from "./search-state";
 
 /** A dialog, a menu or the palette is open: keys belong to it. */
@@ -21,7 +22,7 @@ export function SearchHotkey() {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
       if (!matchesShortcut(event, SEARCH_HOTKEY) || somethingOpen()) return;
       event.preventDefault();
-      if (router.state.location.pathname === "/search") {
+      if (workspaceRelativePath(router.state.location.pathname) === "/search") {
         const input = document.getElementById(SEARCH_INPUT_ID);
         if (input instanceof HTMLInputElement) {
           input.focus();
@@ -29,7 +30,7 @@ export function SearchHotkey() {
         }
         return;
       }
-      void navigate({ to: "/search" });
+      void navigate(at.search());
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

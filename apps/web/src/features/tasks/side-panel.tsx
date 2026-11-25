@@ -25,11 +25,12 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
+import { at } from "@/lib/links";
 import { OPEN_STATUSES } from "./board";
 import { useMyTasks } from "./my-tasks-data";
 import { projectsQuery, taskQuery, tasksQuery } from "./queries";
 import { BoardViewIcon, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
-import { parseTasksPath, taskPaths, type TasksLocation } from "./task-paths";
+import { parseTasksPath, type TasksLocation } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 import type { Project } from "./types";
 
@@ -98,7 +99,7 @@ export function TasksSidePanel() {
         <SidebarGroup>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton isActive={location.view === "my-tasks"} className="font-medium" render={<Link to={taskPaths.myTasks()} />}>
+              <SidebarMenuButton isActive={location.view === "my-tasks"} className="font-medium" render={<Link {...at.tasks()} />}>
                 <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.5} />
                 <span>My tasks</span>
               </SidebarMenuButton>
@@ -132,7 +133,7 @@ export function TasksSidePanel() {
                     <SidebarMenuButton
                       isActive={location.view === "project" && location.projectId === project.id}
                       className="font-medium"
-                      render={<Link to={taskPaths.project(project.id)} />}
+                      render={<Link {...at.project(project)} />}
                     >
                       <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
                       <span>{project.name}</span>
@@ -206,7 +207,7 @@ function TeamRows({
       {open ? (
         <>
           <SidebarMenuItem>
-            <SidebarMenuButton isActive={boardActive} className="pl-6.5 font-medium" render={<Link to={taskPaths.team(team.id)} />}>
+            <SidebarMenuButton isActive={boardActive} className="pl-6.5 font-medium" render={<Link {...at.team(team)} />}>
               <BoardViewIcon />
               <span>Tasks</span>
             </SidebarMenuButton>
@@ -216,7 +217,7 @@ function TeamRows({
             <SidebarMenuButton
               isActive={projectsActive}
               className="pl-6.5 font-medium"
-              render={<Link to={taskPaths.teamProjects(team.id)} />}
+              render={<Link {...at.teamProjects(team)} />}
             >
               <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
               <span>Projects</span>

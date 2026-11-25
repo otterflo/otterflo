@@ -97,6 +97,34 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     });
   }
 
+  /**
+   * Someone asks to join a workspace (contracts/product-api.md, "Asking to join"): to one of its
+   * owners and admins, with a link to its Inbox. Never throws: the request stands either way.
+   */
+  sendJoinRequest(
+    to: string,
+    { personName, personEmail, workspaceName, url }: { personName: string; personEmail: string; workspaceName: string; url: string },
+  ) {
+    const who = personName && personName !== personEmail ? `${personName} (${personEmail})` : personEmail;
+    return this.sendQuietly({
+      to,
+      subject: `${personName || personEmail} asked to join ${workspaceName} on Otterflo`,
+      ...render([`${who} asked to join ${workspaceName}.`, 'Approve or deny the request in your Inbox. Only approve people you know.'], {
+        label: 'Open the Inbox',
+        url,
+      }),
+    });
+  }
+
+  /** A request to join was approved: to the person, with a link to the workspace. Never throws. */
+  sendJoinApproved(to: string, { name, workspaceName, url }: { name: string; workspaceName: string; url: string }) {
+    return this.sendQuietly({
+      to,
+      subject: `You're in ${workspaceName} on Otterflo`,
+      ...render([`Hi ${name || 'there'},`, `Your request to join ${workspaceName} was approved.`], { label: `Open ${workspaceName}`, url }),
+    });
+  }
+
   /** The code that signs someone up or in (contracts/onboarding.md, "Sign up"). Never logged elsewhere. */
   sendSignInCode(to: string, { code, minutes }: { code: string; minutes: number }) {
     const lines = [`Your Otterflo code is ${code}.`, `Type it where you signed up. It works for ${minutes} minutes.`, "If you didn't ask for it, you can ignore this email."];

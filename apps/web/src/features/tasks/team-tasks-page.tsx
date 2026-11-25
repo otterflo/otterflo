@@ -6,13 +6,15 @@ import { Kbd } from "@otterflo/ui/components/kbd";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { Add01Icon, HugeiconsIcon, LeftToRightListBulletIcon, UserGroupIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, idFromSlug, namedParam } from "@/lib/links";
+import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { errorMessage } from "./api";
 import { BoardView } from "./board-view";
 import { ListView } from "./list-view";
 import { projectsQuery, tasksQuery } from "./queries";
 import { BoardViewIcon, Breadcrumb, EmptyState, PageHeader, useTaskTeams } from "./task-bits";
 import { applyFilter, NO_FILTER, TaskFilterMenu, type TaskFilter } from "./task-filter";
-import { taskPaths, type TaskView, type TeamTasksSearch } from "./task-paths";
+import type { TaskView, TeamTasksSearch } from "./task-paths";
 import { tasksUi, type ComposerDefaults } from "./tasks-ui";
 import type { TaskStatus } from "./types";
 
@@ -50,11 +52,13 @@ export function ViewSwitch({ view, onChange }: { view: TaskView; onChange: (view
 /** A team's tasks (W13 board, W14 list). */
 export function TeamTasksPage() {
   const { me, workspace } = useActiveWorkspace();
-  const { teamId } = useParams({ strict: false }) as { teamId: string };
+  const params = useParams({ strict: false }) as { team: string };
+  const teamId = idFromSlug(params.team) ?? "";
   const search = useSearch({ strict: false }) as TeamTasksSearch;
   const navigate = useNavigate();
   const { byId, loading: teamsLoading } = useTaskTeams();
   const team = byId.get(teamId);
+  useCanonicalAddress(team ? at.team(team) : null, team ? params.team === namedParam(team) : true);
   const tasks = useQuery(tasksQuery(workspace.id, { teamId }));
   const projects = useQuery(projectsQuery(workspace.id));
   const [filter, setFilter] = useState<TaskFilter>(NO_FILTER);
@@ -82,7 +86,7 @@ export function TeamTasksPage() {
           <>
             <ViewSwitch
               view={view}
-              onChange={(next) => void navigate({ to: taskPaths.team(teamId), search: { view: next === "board" ? undefined : next }, replace: true })}
+              onChange={(next) => void navigate({ to: ".", search: { view: next === "board" ? undefined : next }, replace: true })}
             />
             <TaskFilterMenu filter={filter} onChange={setFilter} projects={teamProjects} />
             <NewTaskButton defaults={{ teamId }} />

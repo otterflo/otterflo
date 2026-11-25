@@ -148,7 +148,7 @@ Added to the six file tools in `contracts/product-api.md`:
   - `assignee` also takes `none`, for unassigned tasks.
   - `startedBy` is the person who started the task's latest run: the file's `started_by`, which every run start sets. It takes `me` or `user:<id>`.
   - `q` matches the ID, title or description, regardless of case.
-- `/v1/tasks/:taskId` routes find the task in `?workspaceId=`, or else the active workspace (an API key's workspace). Task IDs are unique within a workspace, not across workspaces.
+- `/v1/tasks/:taskId` routes (and `POST /v1/tasks/:taskId/runs`) find the task in `?workspaceId=`. Task IDs are unique within a workspace, not across workspaces, so the session's active workspace never decides (`contracts/product-api.md`, "One workspace per request"): a signed-in person in more than one workspace must pass `workspaceId` (`400` `invalid` otherwise), and one in a single workspace may leave it out. An API key or a run token uses its own workspace.
 - A stale `baseVersion` answers `409` `{ "error": { "code": "conflict", "message", "current": Task } }`. Without `baseVersion`, a change applies to the latest version.
 - Members see the tasks and projects of General and of their teams. Owners and admins see every team's. A `teamId` the caller can't reach answers `403`.
 

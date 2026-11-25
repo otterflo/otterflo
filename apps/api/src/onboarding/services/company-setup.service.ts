@@ -75,6 +75,9 @@ export class CompanySetupService {
 
   async confirm(req: Request, res: Response, actor: Actor, input: ConfirmCompanyDto): Promise<OnboardingStateDto> {
     const viewer = await this.viewers.fromActor(actor);
+    // A slug the workspace can't have is refused before anything is fetched or made; creating it
+    // checks again, and the database has the last word.
+    if (input.slug) await this.workspaces.assertSlugFree(input.slug, null);
     const claimed = input.lookupId ? await this.lookups.claim(input.lookupId, viewer) : null;
     const findings = claimed?.profile.findings ?? null;
 
@@ -104,7 +107,7 @@ export class CompanySetupService {
         logoPath: null,
       };
 
-      const workspace = await this.workspaces.create(req, res, actor, { name: company.shortName });
+      const workspace = await this.workspaces.create(req, res, actor, { name: company.shortName, ...(input.slug ? { slug: input.slug } : {}) });
       if (claimed) await this.lookups.markUsed(claimed.lookup.id, workspace.id);
       const record = await this.records.save(
         this.records.create({

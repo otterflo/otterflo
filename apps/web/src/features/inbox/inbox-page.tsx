@@ -20,6 +20,7 @@ import { isEditableTarget, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
 import { approvalLabel, approvalOutcome, approvalPlace, canAllow } from "@/features/chats/approval-text";
@@ -110,12 +111,12 @@ export function InboxPage() {
     }
     const item = row.own;
     if (isAccessItem(item)) {
-      void navigate({ to: "/chats/$chatId", params: { chatId: item.entry.chat.id } });
+      void navigate(at.chat(item.entry.chat));
       return;
     }
     const from = item.kind === "review" ? item.review : item.approval.run;
-    if (from?.taskId) void navigate({ to: "/tasks/$taskId", params: { taskId: from.taskId } });
-    else if (from?.chatId) void navigate({ to: "/chats/$chatId", params: { chatId: from.chatId } });
+    if (from?.taskId) void navigate(at.task({ id: from.taskId }));
+    else if (from?.chatId) void navigate(at.chat({ id: from.chatId }));
   };
 
   const decide = async (approval: Approval, decision: ApprovalDecision, message?: string) => {

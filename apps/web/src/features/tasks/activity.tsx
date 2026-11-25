@@ -18,7 +18,7 @@ function TasksLayout() {
 
 /**
  * Work (W13–W21; named "Work" since it holds projects too, not only tasks): My tasks at `/tasks`, each team's board and list, its projects, a project's
- * page and a task's page (`/tasks/MKT-12`). Each page loads when it's first opened.
+ * page (`/projects/…`) and a task's page (`/tasks/MKT-12/…`). Each page loads when it's first opened.
  */
 export const tasksActivity = defineActivity({
   id: "tasks",
@@ -33,28 +33,33 @@ export const tasksActivity = defineActivity({
       path: "/",
       component: lazyRouteComponent(() => import("./my-tasks-page"), "MyTasksPage"),
     });
+    // Teams and projects by `{name}-{id}`, tasks by readable ID and title (contracts/web-addresses.md).
     const team = createRoute({
       getParentRoute: () => tasks,
-      path: "teams/$teamId",
+      path: "teams/$team",
       validateSearch: validateTeamTasksSearch,
       component: lazyRouteComponent(() => import("./team-tasks-page"), "TeamTasksPage"),
     });
     const teamProjects = createRoute({
       getParentRoute: () => tasks,
-      path: "teams/$teamId/projects",
+      path: "teams/$team/projects",
       component: lazyRouteComponent(() => import("./team-projects-page"), "TeamProjectsPage"),
     });
-    const project = createRoute({
-      getParentRoute: () => tasks,
-      path: "projects/$projectId",
-      validateSearch: validateProjectSearch,
-      component: lazyRouteComponent(() => import("./project-page"), "ProjectPage"),
-    });
+    // The title is a child with no view of its own, so putting it right doesn't remount the page.
     const task = createRoute({
       getParentRoute: () => tasks,
       path: "$taskId",
       component: lazyRouteComponent(() => import("./task-page"), "TaskPage"),
     });
-    return [tasks.addChildren([mine, team, teamProjects, project, task])];
+    const titledTask = createRoute({ getParentRoute: () => task, path: "$title" });
+    // A project is `/w/{ws}/projects/{name}-{id}`, still part of Work.
+    const projects = createRoute({ getParentRoute: () => parent, path: "/projects", component: TasksLayout });
+    const project = createRoute({
+      getParentRoute: () => projects,
+      path: "$project",
+      validateSearch: validateProjectSearch,
+      component: lazyRouteComponent(() => import("./project-page"), "ProjectPage"),
+    });
+    return [tasks.addChildren([mine, team, teamProjects, task.addChildren([titledTask])]), projects.addChildren([project])];
   },
 });

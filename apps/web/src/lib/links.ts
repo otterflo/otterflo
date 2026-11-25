@@ -1,0 +1,244 @@
+/*
+ * Every address in the web app (contracts/web-addresses.md), in one place: the readable slugs,
+ * the route templates screens navigate to, the absolute links people copy, and where old links
+ * without `/w/` go. A copied link, a search result, a ⌘K entry and the API's emails
+ * (apps/api/src/common/lib/app-links.ts, the same slugs) all agree.
+ *
+ * Workspace pages live under `/w/$workspace`. A target (`at.chat(chat)`) is a route template and
+ * its params; navigating to one from a workspace page keeps that page's workspace (TanStack Router
+ * fills in params the target leaves out from the current address). Outside a workspace, and for
+ * links that leave the app, `pathIn` and `urlIn` put a workspace's slug in.
+ */
+
+/** The workspace part of every workspace page. */
+export const WORKSPACE = "/w/$workspace";
+
+// Readable slugs ----------------------------------------------------------------------------
+
+/** The longest readable part of an address. */
+export const MAX_SLUG = 60;
+
+/**
+ * "Café Northwind!" → "cafe-northwind": accents dropped, lowercase, a dash for each run of other
+ * characters, at most 60 characters. Empty when nothing readable is left.
+ */
+export function readableSlug(text: string | null | undefined): string {
+  return (text ?? "")
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_SLUG)
+    .replace(/-+$/, "");
+}
+
+const UUID = /^([0-9a-f]{8})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{12})$/i;
+
+/** A UUID without its dashes: 32 lowercase hex digits. Anything else is left as it is. */
+export function compactId(id: string): string {
+  return UUID.test(id) ? id.replace(/-/g, "").toLowerCase() : id;
+}
+
+/** 32 hex digits (or a UUID) as a UUID with dashes; null for anything else. */
+export function expandId(value: string): string | null {
+  const match = UUID.exec(value);
+  return match ? match.slice(1, 6).join("-").toLowerCase() : null;
+}
+
+/** "Launch plan", id → "launch-plan-4f0e…"; the id alone when the text leaves nothing. */
+export function slugWithId(text: string | null | undefined, id: string): string {
+  const slug = readableSlug(text);
+  const compact = compactId(id);
+  return slug ? `${slug}-${compact}` : compact;
+}
+
+/**
+ * The id in an address part: its last 32 hex digits ("launch-plan-4f0e…" → the UUID), or a whole
+ * UUID with dashes (old links). Null when there is none. The readable part is never read.
+ */
+export function idFromSlug(part: string | null | undefined): string | null {
+  if (!part) return null;
+  const whole = expandId(part);
+  if (whole) return whole;
+  const match = /(?:^|-)([0-9a-f]{32})$/i.exec(part);
+  return match ? expandId(match[1]!) : null;
+}
+
+/** A file's readable text: its name without a final `.md` ("Launch plan.md" → "Launch plan"). */
+export function fileSlugText(name: string): string {
+  return name.replace(/\.md$/i, "");
+}
+
+// Address parts -------------------------------------------------------------------------------
+
+/** What a link needs of each item. Names are the ones the reader sees: they may see the item. */
+export interface FileRef {
+  id: string;
+  name?: string | null;
+}
+export interface ChatRef {
+  id: string;
+  title?: string | null;
+}
+export interface TaskRef {
+  /** The readable ID, `MKT-12`. */
+  id: string;
+  title?: string | null;
+}
+export interface NamedRef {
+  id: string;
+  name?: string | null;
+}
+
+export const fileParam = (file: FileRef) => slugWithId(file.name ? fileSlugText(file.name) : "", file.id);
+export const chatParam = (chat: ChatRef) => slugWithId(chat.title, chat.id);
+export const namedParam = (item: NamedRef) => slugWithId(item.name, item.id);
+/** A task's title part, or undefined when the title leaves nothing. */
+export const taskTitleParam = (task: TaskRef) => readableSlug(task.title) || undefined;
+
+// Targets -------------------------------------------------------------------------------------
+
+/** A page in the current workspace: a route template and its params, for navigate() and <Link>. */
+export interface Target {
+  to: string;
+  params?: Record<string, string>;
+}
+
+/** Settings pages (`/w/{ws}/settings/{page}`). */
+export type SettingsPage =
+  | "account"
+  | "workspace"
+  | "members"
+  | "teams"
+  | "api-keys"
+  | "connections"
+  | "connections/postgres"
+  | "models"
+  | "agent-rules"
+  | "usage"
+  | "budgets";
+
+const page = (path: string, params?: Record<string, string>): Target => ({ to: `${WORKSPACE}${path}`, ...(params ? { params } : {}) });
+
+export const at = {
+  /** Files: the workspace's home. */
+  home: () => page(""),
+  file: (file: FileRef) => page("/files/$file", { file: fileParam(file) }),
+  /** A data source's table, open in Files (`tableId`: `public.contacts`). */
+  table: (source: NamedRef, tableId: string) => page("/tables/$source/$table", { source: namedParam(source), table: tableId }),
+  chats: () => page("/chats"),
+  chat: (chat: ChatRef) => page("/chats/$chat", { chat: chatParam(chat) }),
+  tasks: () => page("/tasks"),
+  task: (task: TaskRef) => {
+    const title = taskTitleParam(task);
+    return title ? page("/tasks/$taskId/$title", { taskId: task.id, title }) : page("/tasks/$taskId", { taskId: task.id });
+  },
+  team: (team: NamedRef) => page("/tasks/teams/$team", { team: namedParam(team) }),
+  teamProjects: (team: NamedRef) => page("/tasks/teams/$team/projects", { team: namedParam(team) }),
+  project: (project: NamedRef) => page("/projects/$project", { project: namedParam(project) }),
+  search: () => page("/search"),
+  inbox: () => page("/inbox"),
+  monitors: () => page("/monitors"),
+  connections: () => page("/connections"),
+  connection: (source: NamedRef) => page("/connections/$source", { source: namedParam(source) }),
+  settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),
+  /** An activity's own page, from its registry path (`/tasks`; Files is `/`). */
+  activity: (path: string) => page(path === "/" ? "" : path),
+};
+
+/** The path of a target in a workspace: `/w/fernway/chats/q4-renewals-4f0e…`. */
+export function pathIn(workspaceSlug: string, target: Target): string {
+  const params: Record<string, string> = { ...target.params, workspace: workspaceSlug };
+  return target.to.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, name: string) =>
+    params[name] === undefined ? whole : encodeURIComponent(params[name]!),
+  );
+}
+
+/** The absolute address of a target, for links people copy and share. */
+export function urlIn(workspaceSlug: string, target: Target, origin = window.location.origin): string {
+  return `${origin}${pathIn(workspaceSlug, target)}`;
+}
+
+/** `app.otterflo.com/w/` for the Workspace URL field (W88): the app's real host. */
+export function workspaceUrlPrefix(origin = window.location.origin): string {
+  return `${origin.replace(/^https?:\/\//, "")}/w/`;
+}
+
+/** The same address in another workspace slug: `/w/old/tasks?x` → `/w/new/tasks?x`. */
+export function withWorkspaceSlug(href: string, slug: string): string {
+  return href.replace(/^\/w\/[^/?#]*/, `/w/${encodeURIComponent(slug)}`);
+}
+
+/** The workspace slug in a path, or null outside a workspace. */
+export function workspaceSlugOf(pathname: string): string | null {
+  const match = /^\/w\/([^/?#]+)/.exec(pathname);
+  return match ? decodeURIComponent(match[1]!) : null;
+}
+
+/** A path inside the workspace, without `/w/{slug}`: `/w/fernway/tasks/MKT-1` → `/tasks/MKT-1`. */
+export function workspaceRelativePath(pathname: string): string {
+  return pathname.replace(/^\/w\/[^/?#]+/, "") || "/";
+}
+
+/** Whether a path shows the Files workbench: the workspace's home, a file or a table. */
+export function onFilesPage(pathname: string): boolean {
+  const rest = workspaceRelativePath(pathname);
+  return pathname.startsWith("/w/") && (rest === "/" || rest.startsWith("/files/") || rest.startsWith("/tables/"));
+}
+
+// Old links -----------------------------------------------------------------------------------
+
+/** Where the paths of workspace pages used to start, before `/w/{slug}`. */
+const OLD_PREFIXES = ["chats", "tasks", "search", "inbox", "connections", "settings", "monitors"];
+
+/**
+ * Where an old link without `/w/` goes, as a path inside the workspace with its query
+ * (`/tasks/MKT-12`, `/files/4f0e…?chat=…`), or null when it isn't one. contracts/web-addresses.md,
+ * "Redirects".
+ */
+export function legacyTarget(pathname: string, searchStr: string): string | null {
+  const parts = pathname.split("/").filter(Boolean).map((part) => safeDecode(part));
+  const query = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
+  const withQuery = (path: string, drop: string[] = []) => {
+    for (const key of drop) query.delete(key);
+    const rest = query.toString();
+    return rest ? `${path}?${rest}` : path;
+  };
+  const encode = (values: string[]) => values.map((value) => encodeURIComponent(value)).join("/");
+
+  if (parts.length === 0) {
+    const file = query.get("file");
+    if (file?.startsWith("table:")) {
+      const at = file.indexOf(":", "table:".length);
+      const source = file.slice("table:".length, at);
+      const table = at > 0 ? file.slice(at + 1) : "";
+      if (source && table) return withQuery(`/${encode(["tables", compactId(source), table])}`, ["file"]);
+      return withQuery("", ["file"]);
+    }
+    if (file) return withQuery(`/files/${encodeURIComponent(compactId(file))}`, ["file"]);
+    return withQuery("");
+  }
+  const [first, second, third, fourth] = parts as [string, ...string[]];
+  if (!OLD_PREFIXES.includes(first)) return null;
+  if (first === "chats" && second) return withQuery(`/${encode(["chats", compactId(second)])}`);
+  if (first === "connections" && second) return withQuery(`/${encode(["connections", compactId(second)])}`);
+  if (first === "tasks" && second === "projects" && third) return withQuery(`/${encode(["projects", compactId(third)])}`);
+  if (first === "tasks" && second === "teams" && third) {
+    return withQuery(`/${encode(["tasks", "teams", compactId(third), ...(fourth ? [fourth] : [])])}`);
+  }
+  return withQuery(`/${encode(parts)}`);
+}
+
+function safeDecode(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/** Only paths inside the app, so `?next=` can't send anyone to another site. */
+export function safePath(value: unknown): string | undefined {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\") ? value : undefined;
+}

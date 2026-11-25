@@ -17,6 +17,7 @@ import {
 import { ArrowDown01Icon, HugeiconsIcon, Settings01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, canStartAgent, isBuiltInAgent, unavailableText, type AgentEntry } from "@/lib/agents";
+import { at } from "@/lib/links";
 import type { ModelChoice } from "./picker";
 
 /*
@@ -110,7 +111,7 @@ export function AgentMenu({
           </>
         ) : null}
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="h-7 gap-2" onClick={() => void navigate({ to: "/settings/api-keys" })}>
+        <DropdownMenuItem className="h-7 gap-2" onClick={() => void navigate(at.settings("api-keys"))}>
           <span className="flex w-4.5 shrink-0 justify-center">
             <HugeiconsIcon icon={Settings01Icon} strokeWidth={1.5} />
           </span>

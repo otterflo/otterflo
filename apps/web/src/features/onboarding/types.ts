@@ -169,6 +169,8 @@ export interface CompanyInput {
   logo?: LogoChoice | null;
   tools?: string[];
   enrichment?: boolean;
+  /** The workspace's address, `/w/{slug}` (W91c). Without it the API makes one from the name. */
+  slug?: string;
 }
 
 export interface SuggestedTeam {

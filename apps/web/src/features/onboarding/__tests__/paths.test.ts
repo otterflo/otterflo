@@ -118,7 +118,7 @@ describe("the first result (W61)", () => {
       model: { usable: false },
     });
     const rows = setupRows(state);
-    expect(rows.find((row) => row.key === "answer")).toMatchObject({ label: "First answer needs a model", link: { to: "/settings/models" } });
+    expect(rows.find((row) => row.key === "answer")).toMatchObject({ label: "First answer needs a model", link: { page: "models" } });
     expect(rows.find((row) => row.key === "teams")?.state).toBe("open");
   });
 

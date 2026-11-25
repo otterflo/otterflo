@@ -3,7 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Spinner } from "@otterflo/ui/components/spinner";
-import { activeWorkspace, meQuery, queryKeys, teamsQuery, useSetActiveWorkspace } from "@/lib/api/queries";
+import { meQuery, queryKeys, teamsQuery, useSetActiveWorkspace } from "@/lib/api/queries";
+import { openWorkspace } from "@/features/workspaces/open-workspace";
 import { lookupQuery, onboardingApi, onboardingStateQuery, resumeQuery, storeState } from "./api";
 import { BrandAvatar } from "./brand";
 import { companyInput, findingsFromLookup } from "./company";
@@ -25,6 +26,8 @@ import { TeamsStep } from "./teams-step";
 import { ToolsStep, type ToolsDraft } from "./tools-step";
 import type { CompanyInput, FindingValue, JoinableWorkspace, Lookup, OnboardingState, StepName } from "./types";
 import { emailDomain } from "./email";
+import { OnboardingAddressField, slugBlocks, slugToSend, suggestedSlug } from "@/features/workspaces/onboarding-address";
+import { useSlugCheck } from "@/features/workspaces/slug-check";
 
 /**
  * `/onboarding`, signed in: Company (W55, W56 or W63), Teams (W57), People (W58) and Tools (W59),
@@ -72,6 +75,17 @@ export function OnboardingPage() {
 
   const findings = useMemo(() => findingsFromLookup(lookup?.findings ?? null), [lookup?.findings]);
   const screen = resume.data ? screenFor({ lookup, onboarding: state }, { plain }) : null;
+
+  // The workspace's address (W91c): from the email domain, else the name, until they edit it.
+  const [typedSlug, setTypedSlug] = useState<string | null>(null);
+  const slugName = screen?.kind === "plain" ? plainForm.name : (lookup && screen ? companyInput(lookup, findings, draft).shortName : "") ?? "";
+  const address = { slug: typedSlug ?? suggestedSlug(me.data?.user.email ?? "", slugName), edited: typedSlug !== null };
+  const addressCheck = useSlugCheck(address.slug);
+  const addressField = <OnboardingAddressField email={me.data?.user.email ?? ""} value={address} check={addressCheck} onChange={setTypedSlug} />;
+  const withSlug = (input: CompanyInput): CompanyInput => {
+    const slug = slugToSend(address, addressCheck);
+    return slug ? { ...input, slug } : input;
+  };
   const position = screen ? screenStep(screen) : "company";
   const progress = { ...progressFromState(state), current: position };
   const goBack = (step: StepName) => {
@@ -91,7 +105,7 @@ export function OnboardingPage() {
     if (!screen || (screen.kind !== "finish" && screen.kind !== "finished")) return;
     if (screen.kind === "finished") {
       const chatId = screen.state.firstResult.chatId;
-      void navigate({ to: "/", search: chatId ? { chat: chatId } : {}, replace: true });
+      void openWorkspace(queryClient, navigate, screen.state.workspaceId, { chat: chatId, replace: true });
       return;
     }
     if (finishing.current) return;
@@ -157,7 +171,9 @@ export function OnboardingPage() {
           onDraftChange={setDraft}
           busy={busy}
           error={error}
-          onConfirm={() => void company(companyInput(screen.lookup, findings, draft))}
+          address={addressField}
+          addressBlocked={slugBlocks(address, addressCheck)}
+          onConfirm={() => void company(withSlug(companyInput(screen.lookup, findings, draft)))}
           onStartBlank={() => {
             const name = findings.find((finding) => finding.kind === "name");
             setPlainForm((form) => ({ ...form, name: name && name.value.kind === "name" ? name.value.name : form.name }));
@@ -207,7 +223,9 @@ export function OnboardingPage() {
               : "No website to read. Fill in the basics."
           }
           onBack={screen.lookup?.status === "done" && findings.length > 0 ? () => setPlain(false) : null}
-          onSubmit={(input) => void company(input)}
+          address={addressField}
+          addressBlocked={slugBlocks(address, addressCheck)}
+          onSubmit={(input) => void company(withSlug(input))}
         />
       );
       break;
@@ -324,11 +342,7 @@ function JoinBanner({ workspaces }: { workspaces: JoinableWorkspace[] }) {
               void onboardingApi
                 .join(workspace.id)
                 .then(() => setActive.mutateAsync(workspace.id))
-                .then(async () => {
-                  await queryClient.invalidateQueries({ queryKey: queryKeys.me });
-                  const me = queryClient.getQueryData<import("@/lib/api/types").Me>(queryKeys.me);
-                  if (!me || activeWorkspace(me)) void navigate({ to: "/" });
-                })
+                .then(() => openWorkspace(queryClient, navigate, workspace.id))
                 .catch((failure: unknown) => setProblem(failure instanceof Error ? failure.message : "Couldn't join."))
                 .finally(() => setJoining(null));
             }}

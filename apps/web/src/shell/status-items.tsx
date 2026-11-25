@@ -12,6 +12,7 @@ import {
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authorLabel, firstName } from "@/lib/storage/authors";
 import { useTreeSyncStatus } from "@/lib/storage/workspace-storage";
+import { at } from "@/lib/links";
 import { useAgentActivity, useSyncActivity } from "./runtime/workspace-runtime";
 
 /*
@@ -112,7 +113,7 @@ export function AgentStatus() {
     return (
       <Tooltip>
         <TooltipTrigger
-          render={<StatusItem tone="agent" render={<button type="button" />} onClick={() => void navigate({ to: "/inbox" })} />}
+          render={<StatusItem tone="agent" render={<button type="button" />} onClick={() => void navigate(at.inbox())} />}
         >
           <StatusDot tone="agent" />
           {waiting.agent.name} is waiting for you

@@ -19,6 +19,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { teamIconFor } from "@/lib/teams/team-icons";
+import { at } from "@/lib/links";
 import { chatsListQuery } from "@/features/chats/api";
 import { settingsTeamsQuery, workspaceAgentsQuery, type SettingsTeam } from "@/features/settings/api";
 import { canManageWorkspace } from "@/features/settings/permissions";
@@ -88,7 +89,7 @@ function MonthSwitcher({ month, latest }: { month: string; latest: string }) {
   const step = "flex h-6.5 w-7 shrink-0 items-center justify-center text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent";
   return (
     <nav aria-label="Month" className="flex h-7 items-center overflow-hidden rounded-md border border-border bg-background">
-      <Link to="/settings/usage" search={{ month: shiftMonth(month, -1) }} aria-label="Month before" className={cn(step, "border-r border-border")}>
+      <Link {...at.settings("usage")} search={{ month: shiftMonth(month, -1) }} aria-label="Month before" className={cn(step, "border-r border-border")}>
         <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
       </Link>
       <span className="flex items-center gap-1.5 px-2.5 text-sm font-medium tabular-nums">
@@ -101,7 +102,7 @@ function MonthSwitcher({ month, latest }: { month: string; latest: string }) {
         </span>
       ) : (
         <Link
-          to="/settings/usage"
+          {...at.settings("usage")}
           search={later === latest ? {} : { month: later }}
           aria-label="Month after"
           className={cn(step, "border-l border-border")}
@@ -218,7 +219,7 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
         <p className="flex items-center gap-1.5 px-4 pb-4 text-xs text-muted-foreground">
           The workspace has no monthly budget: each run stops at its own spending limit.
           {manager ? (
-            <Link to="/settings/budgets" className="font-medium text-link outline-none hover:underline focus-visible:underline">
+            <Link {...at.settings("budgets")} className="font-medium text-link outline-none hover:underline focus-visible:underline">
               Set one
             </Link>
           ) : null}
@@ -258,7 +259,7 @@ function IncludedCard({ included, month }: { included: NonNullable<Usage["includ
         {level === "spent" ? (
           <>
             <span className="grow" />
-            <Link to="/settings/models" className="font-medium text-link outline-none hover:underline focus-visible:underline">
+            <Link {...at.settings("models")} className="font-medium text-link outline-none hover:underline focus-visible:underline">
               Add your own key
             </Link>
           </>
@@ -317,7 +318,7 @@ function TeamsSection({ rows, teams, own, manager }: { rows: TeamRow[]; teams: r
         <span className="truncate text-xs text-muted-foreground">{own ? "your runs, and each team's budget" : "against each team's budget"}</span>
         <span className="grow" />
         {manager ? (
-          <Link to="/settings/budgets" className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
+          <Link {...at.settings("budgets")} className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
             Edit budgets
           </Link>
         ) : null}
@@ -521,7 +522,7 @@ function SetPrice({ manager }: { manager: boolean }) {
   );
   return manager ? (
     <Link
-      to="/settings/budgets"
+      {...at.settings("budgets")}
       hash="prices"
       className="flex shrink-0 items-center gap-1 text-xs font-medium text-warning outline-none hover:underline focus-visible:underline"
     >
@@ -551,8 +552,8 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
   if (!runs.length) return null;
 
   const open = (run: UsageRun) => {
-    if (run.taskId) void navigate({ to: "/tasks/$taskId", params: { taskId: run.taskId } });
-    else if (run.chatId) void navigate({ to: "/chats/$chatId", params: { chatId: run.chatId } });
+    if (run.taskId) void navigate(at.task({ id: run.taskId, title: taskInfo.get(run.taskId)?.title }));
+    else if (run.chatId) void navigate(at.chat({ id: run.chatId, title: chatTitles.get(run.chatId) }));
   };
 
   return (

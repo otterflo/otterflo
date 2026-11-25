@@ -8,16 +8,36 @@ import { callAuthAsCaller } from '../../auth/lib/auth-call.js';
 import type { Auth } from '../../auth/lib/auth.options.js';
 import { AUTH } from '../../auth/lib/auth.tokens.js';
 import { withWorkspaceProvisioning } from '../../auth/lib/provisioning.js';
-import { conflict, forbidden } from '../../common/lib/errors.js';
+import { conflict, forbidden, invalid } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
 import { GENERAL_TEAM_NAME } from '../../teams/lib/team-colors.js';
 import { Member } from '../../members/entities/member.entity.js';
 import { Workspace } from '../entities/workspace.entity.js';
+import { WorkspaceSlug } from '../entities/workspace-slug.entity.js';
 import { primaryRole, WorkspaceAccessService } from './workspace-access.service.js';
 import type { CreateWorkspaceDto, UpdateWorkspaceDto, WorkspaceDto, WorkspaceSummaryDto } from '../dto/workspaces.dto.js';
-import { slugify, withSuffix } from '../lib/slug.js';
+import { isReservedSlug, SLUG_RULES_MESSAGE, type SlugProblem, slugProblem, slugify, withSuffix } from '../lib/slug.js';
+
+/**
+ * Whether a database error is a unique violation (23505): a slug another workspace has or had,
+ * refused by the `workspaces_slug_history` trigger, or a current one taken at the same moment.
+ * TypeORM wraps the driver's error; Better Auth passes it on as it is, or as its cause.
+ */
+export function isUniqueViolation(error: unknown): boolean {
+  const codes = [error, (error as { driverError?: unknown })?.driverError, (error as { cause?: unknown })?.cause].map(
+    (value) => (value && typeof value === 'object' ? (value as { code?: unknown }).code : undefined),
+  );
+  return codes.includes('23505');
+}
+
+/** The contract's error for a slug a workspace can't take. */
+export function slugError(slug: string, problem: SlugProblem) {
+  if (problem === 'invalid') return invalid(SLUG_RULES_MESSAGE);
+  if (problem === 'reserved') return invalid(`That address is reserved: "${slug}" can't be a workspace's address.`);
+  return conflict(`The address "${slug}" is taken.`);
+}
 
 @Injectable()
 export class WorkspacesService {
@@ -27,6 +47,7 @@ export class WorkspacesService {
     @Inject(AUTH) private readonly auth: Auth,
     @InjectRepository(Workspace) private readonly workspaces: Repository<Workspace>,
     @InjectRepository(Member) private readonly members: Repository<Member>,
+    @InjectRepository(WorkspaceSlug) private readonly slugs: Repository<WorkspaceSlug>,
     private readonly access: WorkspaceAccessService,
     private readonly storage: StorageInternalClient,
     @InjectEnv() private readonly env: Env,
@@ -69,7 +90,7 @@ export class WorkspacesService {
     const name = input.name;
     let slug = input.slug;
     if (slug) {
-      if (await this.workspaces.existsBy({ slug })) throw conflict(`The slug "${slug}" is taken.`);
+      await this.assertSlugFree(slug, null);
     } else {
       slug = await this.availableSlug(name);
     }
@@ -93,6 +114,8 @@ export class WorkspacesService {
     } catch (error) {
       // The storage workspace stays behind, empty; creating it again is harmless.
       this.logger.warn(`Workspace ${workspaceId} was created in storage but not here: ${String(error)}`);
+      // Another workspace took the slug at the same moment, now or before (the database refuses it).
+      if (isUniqueViolation(error)) throw slugError(slug, 'taken');
       throw error;
     }
   }
@@ -107,18 +130,17 @@ export class WorkspacesService {
     const { workspace, role } = await this.access.requireAdmin(actor, workspaceId, 'change the workspace');
     const changes: Partial<Pick<Workspace, 'name' | 'slug'>> = {};
     if (input.name !== undefined && input.name !== workspace.name) changes.name = input.name;
+    // The old slug stays the workspace's (the `workspaces_slug_history` trigger keeps it), so its
+    // links keep working and it can be taken back.
     if (input.slug !== undefined && input.slug !== workspace.slug) {
-      const taken = await this.workspaces.findOneBy({ slug: input.slug });
-      if (taken && taken.id !== workspace.id) throw conflict(`The slug "${input.slug}" is taken.`);
+      await this.assertSlugFree(input.slug, workspace.id);
       changes.slug = input.slug;
     }
     if (Object.keys(changes).length) {
       try {
         await this.workspaces.update({ id: workspace.id }, changes);
       } catch (error) {
-        if ((error as { driverError?: { code?: string } }).driverError?.code === '23505') {
-          throw conflict(`The slug "${input.slug}" is taken.`);
-        }
+        if (changes.slug && isUniqueViolation(error)) throw slugError(changes.slug, 'taken');
         throw error;
       }
     }
@@ -133,6 +155,16 @@ export class WorkspacesService {
       relations: { workspace: true },
       order: { createdAt: 'ASC' },
     });
+    return this.summaries(rows);
+  }
+
+  /** One workspace as `GET /v1/me` lists it, for a member of it; null for anyone else. */
+  async summaryFor(userId: string, workspaceId: string): Promise<WorkspaceSummaryDto | null> {
+    const row = await this.members.findOne({ where: { userId, workspaceId }, relations: { workspace: true } });
+    return row ? ((await this.summaries([row]))[0] ?? null) : null;
+  }
+
+  private async summaries(rows: Member[]): Promise<WorkspaceSummaryDto[]> {
     const present = rows.filter((row) => row.workspace);
     const brands = await this.brands(present.map((row) => row.workspace!.id));
     return present.map((row) => ({
@@ -143,16 +175,40 @@ export class WorkspacesService {
       // No billing yet.
       plan: null,
       ...(brands.get(row.workspace!.id) ?? { logo: null, color: null }),
+      lastActiveAt: row.lastActiveAt ?? null,
     }));
   }
 
+  /** The workspace that has or had `slug` (`workspace_slugs`), or null. */
+  async slugHolder(slug: string): Promise<string | null> {
+    return (await this.slugs.findOneBy({ slug }))?.workspaceId ?? null;
+  }
+
+  /**
+   * Why workspace `workspaceId` (null: a new one) can't take `slug`, or null when it can
+   * (contracts/product-api.md, "Workspace addresses"): the rules, reserved slugs, and slugs
+   * another workspace has or had. Its own slugs, now or before, are its to take.
+   */
+  async slugProblemFor(slug: string, workspaceId: string | null): Promise<SlugProblem | null> {
+    const rules = slugProblem(slug, null, null);
+    if (rules === 'invalid') return rules;
+    return slugProblem(slug, await this.slugHolder(slug), workspaceId);
+  }
+
+  /** Throws the contract's error (400, 409) when workspace `workspaceId` (null: a new one) can't take `slug`. */
+  async assertSlugFree(slug: string, workspaceId: string | null): Promise<void> {
+    const problem = await this.slugProblemFor(slug, workspaceId);
+    if (problem) throw slugError(slug, problem);
+  }
+
+  /** A slug made from a name that no workspace has or had and that isn't reserved. */
   private async availableSlug(name: string): Promise<string> {
     const base = slugify(name);
-    if (!(await this.workspaces.existsBy({ slug: base }))) return base;
+    if (!isReservedSlug(base) && !(await this.slugHolder(base))) return base;
     for (let attempt = 0; attempt < 8; attempt++) {
       const candidate = withSuffix(base);
-      if (!(await this.workspaces.existsBy({ slug: candidate }))) return candidate;
+      if (!(await this.slugHolder(candidate))) return candidate;
     }
-    return `${base.slice(0, 39)}-${randomUUID().slice(0, 8)}`;
+    return `${base.slice(0, 39).replace(/-+$/, '')}-${randomUUID().slice(0, 8)}`;
   }
 }

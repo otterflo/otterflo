@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRoute, Link, useNavigate, useParams, type AnyRoute } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import {
@@ -17,8 +18,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { Add01Icon, HugeiconsIcon, MessageCircleIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import type { Chat } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, chatParam, idFromSlug } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
-import { chatsListQuery, membersQuery } from "./api";
+import { chatQuery, chatsListQuery, membersQuery } from "./api";
 import { ChatPanel } from "./chat-panel";
 import { shortTimeAgo } from "./format";
 
@@ -31,7 +33,8 @@ import { shortTimeAgo } from "./format";
 function ChatsSidePanel() {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
-  const params = useParams({ strict: false }) as { chatId?: string };
+  const params = useParams({ strict: false }) as { chat?: string };
+  const openId = idFromSlug(params.chat);
   const chats = useQuery(chatsListQuery(workspace.id));
   const members = useQuery(membersQuery(workspace.id));
   // W08's side panel: chats others shared with the person, then their own.
@@ -45,7 +48,7 @@ function ChatsSidePanel() {
           Chats
           <Tooltip>
             <TooltipTrigger
-              render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={() => void navigate({ to: "/chats" })} />}
+              render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={() => void navigate(at.chats())} />}
             >
               <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
             </TooltipTrigger>
@@ -67,7 +70,7 @@ function ChatsSidePanel() {
         ) : shared.length === 0 ? (
           <SidebarMenu aria-label="Chats">
             {own.map((chat) => (
-              <ChatRow key={chat.id} chat={chat} active={chat.id === params.chatId} />
+              <ChatRow key={chat.id} chat={chat} active={chat.id === openId} />
             ))}
           </SidebarMenu>
         ) : (
@@ -75,7 +78,7 @@ function ChatsSidePanel() {
             <SidebarGroupLabel>Shared with you</SidebarGroupLabel>
             <SidebarMenu aria-label="Shared with you">
               {shared.map((chat) => (
-                <ChatRow key={chat.id} chat={chat} active={chat.id === params.chatId} sharedBy={creatorName(chat)} />
+                <ChatRow key={chat.id} chat={chat} active={chat.id === openId} sharedBy={creatorName(chat)} />
               ))}
             </SidebarMenu>
             {own.length > 0 ? (
@@ -83,7 +86,7 @@ function ChatsSidePanel() {
                 <SidebarGroupLabel>Your chats</SidebarGroupLabel>
                 <SidebarMenu aria-label="Your chats">
                   {own.map((chat) => (
-                    <ChatRow key={chat.id} chat={chat} active={chat.id === params.chatId} />
+                    <ChatRow key={chat.id} chat={chat} active={chat.id === openId} />
                   ))}
                 </SidebarMenu>
               </>
@@ -100,7 +103,7 @@ function ChatRow({ chat, active, sharedBy }: { chat: Chat; active: boolean; shar
   const run = chat.activeRun;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={active} render={<Link to="/chats/$chatId" params={{ chatId: chat.id }} />}>
+      <SidebarMenuButton isActive={active} render={<Link {...at.chat(chat)} />}>
         {run?.status === "waiting_approval" ? (
           <span className="flex size-4 shrink-0 items-center justify-center" aria-label="An agent is waiting for you">
             <span className="size-1.5 rounded-full bg-agent" />
@@ -123,20 +126,29 @@ function ChatRow({ chat, active, sharedBy }: { chat: Chat; active: boolean; shar
   );
 }
 
-/** The chat on its own page. Files open beside the same chat in the workbench. */
+/**
+ * The chat on its own page, `/w/{ws}/chats/{title}-{id}`. Files open beside the same chat in the
+ * workbench. The address is read by its id; once the chat loads, an old or missing title in it is
+ * put right in place (contracts/web-addresses.md).
+ */
 function ChatsMain() {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
-  const params = useParams({ strict: false }) as { chatId?: string };
-  const chatId = params.chatId ?? null;
+  const params = useParams({ strict: false }) as { chat?: string };
+  const chatId = idFromSlug(params.chat);
+  const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId) });
+  const canonical = chat.data && chat.data.id === chatId ? chatParam(chat.data) : null;
+  useEffect(() => {
+    if (canonical && params.chat !== canonical) void navigate({ ...at.chat(chat.data!), search: true, replace: true });
+  }, [canonical, params.chat]);
   return (
     <ChatPanel
       where="chats"
       workspaceId={workspace.id}
       activeFile={null}
       chatId={chatId}
-      setChatId={(id) => void (id ? navigate({ to: "/chats/$chatId", params: { chatId: id } }) : navigate({ to: "/chats" }))}
-      openFile={(nodeId) => void navigate({ to: "/", search: { file: nodeId, ...(chatId ? { chat: chatId } : {}) } })}
+      setChatId={(id) => void (id ? navigate(at.chat({ id })) : navigate(at.chats()))}
+      openFile={(nodeId) => void navigate({ ...at.file({ id: nodeId }), search: chatId ? { chat: chatId } : {} })}
     />
   );
 }
@@ -152,7 +164,8 @@ export const chatsActivity = defineActivity({
     return [
       chats.addChildren([
         createRoute({ getParentRoute: () => chats, path: "/", component: ChatsMain }),
-        createRoute({ getParentRoute: () => chats, path: "$chatId", component: ChatsMain }),
+        // `{title}-{id}`, or the id alone (contracts/web-addresses.md).
+        createRoute({ getParentRoute: () => chats, path: "$chat", component: ChatsMain }),
       ]),
     ];
   },

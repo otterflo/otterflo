@@ -49,6 +49,7 @@ import {
 } from "@otterflo/ui/lib/icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, urlIn, type FileRef } from "@/lib/links";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
@@ -69,9 +70,9 @@ import { useCanWrite, useTeamsByRoot } from "./use-teams";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
 
-/** A link that opens a file in the workbench. */
-export function fileLink(nodeId: string): string {
-  return `${window.location.origin}/?file=${encodeURIComponent(nodeId)}`;
+/** A link that opens a file in the workbench: `/w/{ws}/files/{name}-{id}` (contracts/web-addresses.md). */
+export function fileLink(workspaceSlug: string, node: FileRef): string {
+  return urlIn(workspaceSlug, at.file(node));
 }
 
 /**
@@ -496,7 +497,7 @@ export function FilesSidePanel() {
                 onDownload={(node) => void actions.download(node.id)}
                 onCopyLink={(node) => {
                   void navigator.clipboard
-                    .writeText(fileLink(node.id))
+                    .writeText(fileLink(workspace.slug, node))
                     .then(() => toast.success("Link copied"))
                     .catch(() => toast.error("Couldn't copy the link"));
                 }}

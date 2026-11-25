@@ -34,7 +34,11 @@ export interface Actor {
   image: string | null;
   /** The key, or for a run token the run (`run:<id>`, named after its agent). */
   apiKey: ApiKeyContext | null;
-  /** The session's active workspace (cookie sessions), or the key's workspace. */
+  /**
+   * The session's active workspace (cookie sessions), or the key's workspace; for an actor built
+   * for a run or an automation, the workspace it acts in. For sessions it is informational only:
+   * requests never act in it (contracts/product-api.md, "One workspace per request").
+   */
   activeWorkspaceId: string | null;
   /** Set when an agent run calls with its run token. */
   run?: RunContext | null;

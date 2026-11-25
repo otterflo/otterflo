@@ -17,6 +17,7 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { useCreateSource, useDeleteSource, useTestSource, useUpdateSource, type Source, type SourceCheck } from "./api";
 import {
   checkRows,
@@ -130,13 +131,13 @@ export function ConnectSourcePage() {
       }
     }
     toast.success(`Connected ${shownName.trim()}`);
-    void navigate({ to: "/connections/$sourceId", params: { sourceId: result.source.id }, search: { tab: "masking" } });
+    void navigate({ ...at.connection({ id: result.source.id, name: shownName.trim() }), search: { tab: "masking" } });
   }
 
   async function cancel() {
     // A source made by Check and never finished goes away again.
     if (source) await remove.mutateAsync(source.id).catch(() => undefined);
-    void navigate({ to: "/settings/connections" });
+    void navigate(at.settings("connections"));
   }
 
   const rows = checkRows(stale ? null : check, {
@@ -153,7 +154,7 @@ export function ConnectSourcePage() {
       <header className="flex items-center gap-3">
         <DatabaseTile size={36} />
         <div className="flex min-w-0 flex-1 flex-col gap-px">
-          <Link to="/settings/connections" className="flex w-fit items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
+          <Link {...at.settings("connections")} className="flex w-fit items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
             Connections
             <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
           </Link>

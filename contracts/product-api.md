@@ -18,7 +18,7 @@ Better Auth, mounted at `/api/auth`. The web app uses the Better Auth React clie
 | Email and password | Sign up, sign in, sign out. Email verification is off in development |
 | Google | Enabled when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set |
 | Session | `GET /api/auth/get-session` |
-| Active workspace | `organization.setActive` (the session's `activeOrganizationId`) |
+| Active workspace | `organization.setActive` (the session's `activeOrganizationId`). The web app keeps it in step with the workspace in the URL; requests never depend on it ("One workspace per request", below) |
 
 Browsers may call only the Better Auth routes the web app uses. Every other route answers `404`, naming the product API route to use where there is one: workspaces, members, teams, invitations and API keys go through the product API. The routes:
 
@@ -61,12 +61,21 @@ Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it re
 ```json
 {
   "user": { "id": "u_…", "name": "Priya Shah", "email": "priya@example.com", "image": null },
-  "workspaces": [{ "id": "0b9c…", "name": "Northwind", "slug": "northwind", "role": "owner", "plan": null, "logo": "http://api.otterflo.localhost:4300/v1/workspaces/0b9c…/avatar?v=1795500000000", "color": "#1F7A4D" }],
+  "workspaces": [{ "id": "0b9c…", "name": "Northwind", "slug": "northwind", "role": "owner", "plan": null, "logo": "http://api.otterflo.localhost:4300/v1/workspaces/0b9c…/avatar?v=1795500000000", "color": "#1F7A4D", "lastActiveAt": "2026-11-24T09:12:00.000Z" }],
   "activeWorkspaceId": "0b9c…"
 }
 ```
 
-`plan`, `logo` and `color` are as on Workspace (below).
+- `slug`, `plan`, `logo` and `color` are as on Workspace (below). `slug` is the workspace's address in the web app, `WEB_URL/w/{slug}` (`contracts/web-addresses.md`).
+- `lastActiveAt`: when the caller last made a request in the workspace, as Member's `lastActiveAt` ("Members"), or null. The workspace picker (W90) shows it.
+- `activeWorkspaceId`: the session's active workspace. The web app keeps it in step with the workspace in the URL, for older clients, and never decides by it: each tab acts in the workspace in its URL.
+
+### One workspace per request
+
+Every request that acts in a workspace names it: in its path (`/v1/workspaces/:id/…`), by the item it names (a chat, a run, an automation, a source belongs to one workspace), or with `?workspaceId=` (task routes, by readable ID). A session's active workspace never decides, so two tabs on two workspaces each act in their own. An API key and a run token act in their own workspace.
+
+- `/v1/tasks/:taskId…` (`contracts/tasks-api.md`): a signed-in person in more than one workspace must pass `?workspaceId=` (`400` `invalid` otherwise); someone in one workspace may leave it out.
+- `lastActiveAt` counts a session request for the workspace in its path or its `?workspaceId=` ("Members").
 
 ### Devices
 
@@ -96,7 +105,10 @@ A workspace is a Better Auth organization. Creating one through this endpoint al
 |---|---|---|
 | `POST /v1/workspaces` | `{ "name": "Northwind", "slug"?: "northwind" }` | `201` Workspace |
 | `GET /v1/workspaces/:id` | | Workspace |
-| `PATCH /v1/workspaces/:id` | `{ "name"?, "slug"? }` (owner, admin) | Workspace |
+| `PATCH /v1/workspaces/:id` | `{ "name"?, "slug"? }` (owner, admin) | Workspace. A new `slug` follows "Workspace addresses" (below) |
+| `GET /v1/workspace-addresses/check?slug=&workspaceId=` | | `{ slug, available, reason }` ("Workspace addresses") |
+| `GET /v1/workspace-addresses/:slug` | | Address ("Workspace addresses") |
+| `POST /v1/workspace-addresses/:slug/join-requests` | | `201` JoinRequest ("Asking to join") |
 | `GET /v1/workspaces/:id/members` | | `Member[]`, oldest membership first |
 | `PATCH /v1/workspaces/:id/members/:userId` | `{ "role": "owner" \| "admin" \| "member" }` (owner, admin) | Member |
 | `DELETE /v1/workspaces/:id/members/:userId` | (owner, admin; anyone for themselves) | `204` |
@@ -107,12 +119,68 @@ Workspace: `{ id, name, slug, role, plan, logo, color, createdAt }`. Roles: `own
 - `color`: its brand colour, `#RRGGBB`, set in onboarding. Null when unset.
 - Onboarding (the company lookup, the workspace it sets up, teams, people, domain join and the first result) is in `contracts/onboarding.md`.
 
+### Workspace addresses
+
+A workspace's `slug` is its address in the web app, `WEB_URL/w/{slug}`; every workspace page and every link into one carries it (`contracts/web-addresses.md`). Owners and admins change it in Settings › General (W88) with `PATCH /v1/workspaces/:id` `{ slug }`; onboarding picks one (`contracts/onboarding.md`, "Company").
+
+- **The rules** (`400` `invalid`, with a message that says which): 1 to 48 lowercase letters, digits and dashes, starting and ending with a letter or digit. Some are reserved, for the app's own names and the public pages' domains to come: `admin`, `api`, `app`, `apps`, `assets`, `auth`, `billing`, `blog`, `docs`, `help`, `invite`, `login`, `mail`, `new`, `otterflo`, `settings`, `signin`, `signup`, `static`, `status`, `support`, `w`, `www`, `workspaces`, and `check` (the address check's own path, below). Workspaces that had one before keep it; nobody can take one now.
+- **Taken** (`409` `conflict`): another workspace's slug, now or before.
+- **Old slugs are kept forever** (`workspace_slugs`: every slug each workspace has had, its current one included; migration `1795390000100`). A changed slug's old one keeps opening the workspace (`/w/old` redirects to `/w/new`), and no other workspace can ever take it, by any path (the database refuses it). The workspace itself can take an old slug of its own back.
+- A slug made from a name (`POST /v1/workspaces` without one, onboarding) skips taken and reserved slugs, adding a suffix (`northwind-k3x9`).
+
+`GET /v1/workspace-addresses/check?slug=&workspaceId=` checks a slug as someone types it (W88c, W91c). Signed-in people (`403` for an API key).
+
+```json
+{ "slug": "fernway-hq", "available": false, "reason": "taken" }
+```
+
+- `reason` is null when it's available, else `invalid` (it breaks the rules), `reserved` or `taken`.
+- With `workspaceId` (a workspace the caller is in; `404` otherwise), that workspace's own slug, now or before, counts as available.
+- At most 60 checks and resolves together a minute per person; then `429` `rate_limited` with `Retry-After`.
+
+`GET /v1/workspace-addresses/:slug` resolves an address, for the web app's `/w/{slug}` pages. Signed-in people (`403` for an API key); the same budget as checks.
+
+```json
+{
+  "slug": "fernway",
+  "currentSlug": "fernway-hq",
+  "member": true,
+  "workspace": { "id": "0b9c…", "name": "Fernway Software", "slug": "fernway-hq", "role": "owner", "plan": null, "logo": null, "color": "#4A12E0", "lastActiveAt": null },
+  "joinRequest": null
+}
+```
+
+- `slug` is the one asked about, `currentSlug` the workspace's slug now: different when `slug` is an old one. The web app then opens the same page under `currentSlug`.
+- `member: true`: `workspace` is as in `GET /v1/me`.
+- `member: false`: `workspace` is null. A non-member learns only that the address exists and its current slug, never the workspace's name, logo, members or id. `joinRequest` is their newest request to join it, as JoinRequest ("Asking to join"), or null.
+- `404` `not_found` when no workspace has or had the slug, or it isn't one (W89c b).
+- The answer never opens anything: every request in the workspace checks membership as before.
+
+### Asking to join
+
+Someone signed in who opens a link to a workspace they aren't in can ask to join (W89). Owners and admins see the request in their Inbox (`join_request`, "Inbox") and approve or deny it; approving adds them as a member.
+
+| Method and path | Body | Who | Returns |
+|---|---|---|---|
+| `POST /v1/workspace-addresses/:slug/join-requests` | | Signed in, not a member | `201` JoinRequest; `200` with the one pending already |
+| `GET /v1/workspaces/:id/inbox/join-requests?status=&since=&limit=` | | Owners, admins (members get `[]`) | `200` InboxJoinRequest[], newest first |
+| `POST /v1/workspaces/:id/join-requests/:requestId/approve` | | Owners, admins, signed in | `200` InboxJoinRequest |
+| `POST /v1/workspaces/:id/join-requests/:requestId/deny` | | Owners, admins, signed in | `200` InboxJoinRequest |
+
+- JoinRequest, what the person asking sees: `{ id, status, createdAt, expiresAt, answeredAt }`. `status` is `pending`, `approved`, `denied` or `expired`. A request is `expired` 30 days after it was made, unanswered.
+- InboxJoinRequest, what owners and admins see: `{ kind: "join_request", request: { id, status, person: { userId, name, email, image, emailVerified }, createdAt, expiresAt, answeredAt, answeredBy: { userId, name } | null }, handledAt }`. `emailVerified` says whether the address is proven, so approvers know whom they let in.
+- **Asking:** one pending request per person and workspace: asking again answers the pending one (`200`). A member gets `409` `conflict`. After a denial they can ask again 7 days later (`409` before, with a message that says so). At most 10 new requests a day per person, across workspaces (`429` `rate_limited`). `404` for an address no workspace has or had. An API key gets `403`.
+- **Emails.** A new request emails each owner and admin (`SMTP_URL`) with a link to `WEB_URL/w/{slug}/inbox`. Approving emails the person a link to `WEB_URL/w/{slug}`.
+- **Inbox:** `status=open` lists pending requests (Needs you); `handled` the ones the caller answered (`handledAt` is when); `all` (the default) both. `since`: only items made (handled ones: answered) at or after it. `limit` 1–200, default 100. An answer by another owner or admin, or an expiry, takes a request out of Needs you.
+- **Approving** adds the person as `member`, in General only, as joining by domain does, and lifts a removal's domain join block (`workspace_join_blocks`), as an invitation does. Someone who became a member meanwhile stays as they are; the request is still marked approved.
+- **Answering** a request that isn't pending answers `409` `conflict` (`error.details.status` says which: `approved`, `denied` or `expired`); one that isn't this workspace's, `404`. Approving and denying need a signed-in person: an API key gets `403`.
+
 ### Members
 
 Member: `{ userId, name, email, image, role, teamIds, lastActiveAt }`.
 
 - `teamIds`: their teams besides General, among the teams the caller can see. As with folder access, owners and admins see every team's members, and a member sees only the teams they belong to.
-- `lastActiveAt`: when they last made a request in this workspace, or `null`. A session request counts for the workspace in its path (`/v1/workspaces/:id/…`), else for the session's active workspace. An API key counts for its own workspace, over REST and MCP. Run tokens (`ofr_…`) and Better Auth's routes don't count. It is written at most once per 5 minutes per member, so it can be up to 5 minutes behind.
+- `lastActiveAt`: when they last made a request in this workspace, or `null`. A session request counts for the workspace in its path (`/v1/workspaces/:id/…`), else for its `?workspaceId=`; other session requests don't count (the session's active workspace never decides: "One workspace per request"). An API key counts for its own workspace, over REST and MCP. Run tokens (`ofr_…`) and Better Auth's routes don't count. It is written at most once per 5 minutes per member, so it can be up to 5 minutes behind.
 
 Changing roles and removing people needs a signed-in person, not an API key.
 
@@ -286,6 +354,7 @@ Each kind of item comes from its own list, and the web app puts them together:
 | `spend_request` | Someone asks to go over a monthly budget that refused their run. Owners and admins, never the asker (`contracts/spend.md`, "Asking to go over") | It is allowed, raised, denied or expires | `GET /v1/workspaces/:id/inbox/spend-requests` |
 | `spend_outcome` | A request of the caller's to go over a budget was allowed, raised, denied or expired | Marked done | `GET /v1/workspaces/:id/inbox/spend-requests` |
 | `automation_paused` | Otterflo paused an automation (`failures`, `lost_access`, `taken_over`): for its owner. One whose owner left (`owner_left`): for the owners and admins (`contracts/automations.md`, "Pausing") | Marked done | `GET /v1/workspaces/:id/inbox/automations` |
+| `join_request` | Someone who isn't in the workspace asks to join (W89). Owners and admins ("Asking to join") | It is approved, denied or expires | `GET /v1/workspaces/:id/inbox/join-requests` |
 
 | Method and path | Body | Returns |
 |---|---|---|
@@ -300,6 +369,7 @@ Each kind of item comes from its own list, and the web app puts them together:
 | `POST /v1/workspaces/:id/inbox/spend-requests/done` | `{ "requestIds"?: string[] }` or `{ "all": true }` | `200` `{ requestIds }`: the caller's answered or expired requests this marked done. `400` with neither |
 | `GET /v1/workspaces/:id/inbox/automations?status=&since=&limit=` | | `200` InboxAutomationNotice[], the caller's `automation_paused` items, newest first. `status`: `open`, `handled`, or `all` (the default). `since`: only items created (handled ones: marked done) at or after it. `limit` 1–200, default 100. The shape is in `contracts/automations.md`, "Endpoints" |
 | `POST /v1/workspaces/:id/inbox/automations/done` | `{ "noticeIds"?: string[] }` or `{ "all": true }` | `200` `{ noticeIds }`: the items this marked done, for the caller. `400` with neither |
+| `GET /v1/workspaces/:id/inbox/join-requests?status=&since=&limit=` | | `200` InboxJoinRequest[] ("Asking to join"), for owners and admins (members get `[]`), newest first. Answered with `POST /v1/workspaces/:id/join-requests/:requestId/approve` or `/deny` |
 
 - A review is one of the caller's runs that ended having changed files, or a task run that finished (it put its task in review). They come from the caller's newest 500 such runs.
 - InboxReview: `{ runId, kind, taskId, chatId, agent: { id, name }, status, finishedAt, files, kept, rewound, lines: { added, removed } | null, doneAt, reviewedAt, handledAt }`.

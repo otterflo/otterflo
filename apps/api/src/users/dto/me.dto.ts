@@ -22,6 +22,11 @@ export class MeDto {
   @ApiProperty({ type: WorkspaceSummaryDto, isArray: true })
   workspaces: WorkspaceSummaryDto[];
 
-  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The session's active workspace." })
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: "The session's active workspace. Informational: requests never act in it; each names its workspace.",
+  })
   activeWorkspaceId: string | null;
 }

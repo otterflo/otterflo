@@ -86,6 +86,13 @@ export class WorkspaceAccessService {
     return membership;
   }
 
+  /** The workspaces a person is in, oldest membership first: at most `limit`. */
+  async workspaceIdsOf(userId: string, limit: number): Promise<string[]> {
+    if (!isUuid(userId)) return [];
+    const rows = await this.members.find({ select: { workspaceId: true }, where: { userId }, order: { createdAt: 'ASC' }, take: limit });
+    return rows.map((row) => row.workspaceId);
+  }
+
   /** Whether a person is a member of a workspace. */
   async isMember(workspaceId: string, userId: string): Promise<boolean> {
     if (!isUuid(workspaceId) || !isUuid(userId)) return false;

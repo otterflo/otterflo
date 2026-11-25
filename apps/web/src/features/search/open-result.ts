@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf } from "@/lib/tree/tree-state";
+import { at } from "@/lib/links";
 import { filesStore } from "@/features/files/files-store";
 import type { SearchResult } from "./api";
 import { resultTarget } from "./search-state";
@@ -16,12 +17,13 @@ export function useOpenResult(): (result: SearchResult) => void {
     (result: SearchResult) => {
       const target = resultTarget(result);
       if (!target) return;
-      if (target.to === "task") void navigate({ to: "/tasks/$taskId", params: { taskId: target.taskId } });
-      else if (target.to === "chat") void navigate({ to: "/chats/$chatId", params: { chatId: target.chatId } });
+      // Results are only what the person may open, so their titles may go in the address.
+      if (target.to === "task") void navigate(at.task({ id: target.taskId, title: result.title }));
+      else if (target.to === "chat") void navigate(at.chat({ id: target.chatId, title: result.title }));
       else {
         const reveal = ancestorsOf(tree, target.nodeId).map((ancestor) => ancestor.id);
         filesStore(workspace.id).openFile(target.nodeId, { reveal });
-        void navigate({ to: "/", search: { file: target.nodeId } });
+        void navigate(at.file(tree.nodes.get(target.nodeId) ?? { id: target.nodeId, name: result.title }));
       }
     },
     [navigate, tree, workspace.id],

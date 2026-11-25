@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
 import type { CommandSource } from "@/shell/commands";
+import { at } from "@/lib/links";
 import { isSearchable } from "./api";
 import { SEARCH_HOTKEY } from "./search-state";
 
@@ -24,7 +25,7 @@ export const searchCommands: CommandSource = {
             label: `Search for “${q}”`,
             icon: <HugeiconsIcon icon={Search01Icon} strokeWidth={1.5} />,
             shortcut: SEARCH_HOTKEY,
-            run: () => void navigate({ to: "/search", search: { q } }),
+            run: () => void navigate({ ...at.search(), search: { q } }),
           },
         ],
       },
