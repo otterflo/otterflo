@@ -1,5 +1,6 @@
 import type { DataSourceOptions } from 'typeorm';
 import { SnakeNamingStrategy } from './naming-strategy.js';
+import { POOL_ACQUIRE_TIMEOUT_MS } from './pg-pool.js';
 
 /**
  * Connection options shared by DatabaseModule (runtime) and data-source.ts (TypeORM CLI).
@@ -20,5 +21,10 @@ export function buildDataSourceOptions(url: string | undefined): DataSourceOptio
     namingStrategy: new SnakeNamingStrategy(),
     synchronize: false,
     migrationsTableName: 'migrations',
+    applicationName: 'otterflo-api',
+    // A full pool fails fast (503 `unavailable`) instead of hanging (pg-pool.ts). TypeORM listens
+    // for errors on its pool and on the connections it checks out, so a dropped one never
+    // crashes the process.
+    connectTimeoutMS: POOL_ACQUIRE_TIMEOUT_MS,
   };
 }

@@ -14,7 +14,9 @@ export class ErrorFilter implements ExceptionFilter {
     const body = toErrorBody(exception);
 
     // Deliberate 5xx answers (AppError, such as storage_unavailable) are logged where they arise.
-    if (body.status >= 500 && !(exception instanceof AppError)) {
+    if (body.code === 'unavailable' && !(exception instanceof AppError)) {
+      this.logger.warn(`${req.method} ${req.originalUrl ?? req.url}: no database connection came free in time (503).`);
+    } else if (body.status >= 500 && !(exception instanceof AppError)) {
       this.logger.error(
         `${req.method} ${req.originalUrl ?? req.url} failed`,
         exception instanceof Error ? exception.stack : String(exception),

@@ -1,4 +1,5 @@
 import { HttpException } from '@nestjs/common';
+import { isPoolTimeout } from '../../database/lib/pg-pool.js';
 
 /**
  * Error codes in `{ "error": { "code", "message" } }` (contracts/product-api.md).
@@ -89,6 +90,8 @@ const CODE_BY_STATUS: Record<number, ErrorCode> = {
   415: 'invalid',
   422: 'invalid',
   429: 'rate_limited',
+  // Better Auth's routes when the database pool is full (auth/lib/auth-pool.ts).
+  503: 'unavailable',
 };
 
 export function codeForStatus(status: number): ErrorCode {
@@ -119,7 +122,14 @@ function isBetterAuthError(error: unknown): error is { statusCode: number; messa
 }
 
 /** The status, code and message for anything a request can throw. */
+/** A full database pool: no connection came free in time (database/lib/pg-pool.ts). */
+function isDatabaseBusy(exception: unknown): boolean {
+  return isPoolTimeout(exception) || (!!exception && typeof exception === 'object' && isPoolTimeout((exception as { cause?: unknown }).cause));
+}
+
 export function toErrorBody(exception: unknown): ErrorBody {
+  // Worth trying again in a moment, not a failure of the request itself.
+  if (isDatabaseBusy(exception)) return { status: 503, code: 'unavailable', message: 'The database is busy. Try again in a moment.' };
   if (exception instanceof AppError) {
     return {
       status: exception.getStatus(),

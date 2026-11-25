@@ -11,6 +11,7 @@ import { AuthProvidersController } from './controllers/auth-providers.controller
 import { ApiKeyAuthService } from './services/api-key-auth.service.js';
 import { ApiKeyUsageService } from './services/api-key-usage.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
+import { createAuthPool } from './lib/auth-pool.js';
 import { type Auth, createAuth } from './lib/auth.options.js';
 import { AUTH, AUTH_PG_POOL } from './lib/auth.tokens.js';
 import { MemberActivityService } from '../members/services/member-activity.service.js';
@@ -32,7 +33,10 @@ import { Verification } from './entities/verification.entity.js';
     {
       provide: AUTH_PG_POOL,
       inject: [ENV],
-      useFactory: (env: Env) => new pg.Pool({ connectionString: env.DATABASE_URL, max: 10 }),
+      useFactory: (env: Env) => {
+        const logger = new Logger('AuthDatabase');
+        return createAuthPool(env.DATABASE_URL, (message) => logger.warn(message));
+      },
     },
     {
       provide: AUTH,

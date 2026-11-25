@@ -5,7 +5,7 @@ What `apps/api` serves to the web app, the desktop app and MCP clients.
 - **Base URL:** `API_PUBLIC_URL` (development: http://api.otterflo.localhost:4300).
 - **Format:** JSON. The OpenAPI document is served at `/docs/openapi.json` and browsable at `/docs`.
 - **Auth:** Better Auth cookie sessions for the web app (cookie prefix `otterflo`). The desktop app's sessions as bearer tokens (`Authorization: Bearer ofd_…`, "Desktop sign-in"). Workspace API keys (`Authorization: Bearer ofk_…`) for MCP clients and scripts.
-- **Errors:** `{ "error": { "code": "not_found", "message": "…" } }` with the matching HTTP status. Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `conflict`, `last_owner` (409: the change would leave a workspace without an owner), `storage_unavailable`, `unavailable` (503: something the API needs, such as the agent queue, is down for a moment; try again), `rate_limited` (429), `invalid_grant` (400: a desktop sign-in code that is wrong, used or expired, or a wrong verifier), `internal` (500).
+- **Errors:** `{ "error": { "code": "not_found", "message": "…" } }` with the matching HTTP status. Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `conflict`, `last_owner` (409: the change would leave a workspace without an owner), `storage_unavailable`, `unavailable` (503: something the API needs, such as the agent queue or a free database connection, is not there for a moment; try again), `rate_limited` (429), `invalid_grant` (400: a desktop sign-in code that is wrong, used or expired, or a wrong verifier), `internal` (500).
 - **Calls made with an API key** act as the key's owner. Storage tokens and chat messages record them as `<key name> for <person>` (agent id `api-key`).
 - **IDs:** Better Auth ids are strings. Workspace ids are UUIDs, because the storage service keys on them.
 
@@ -38,6 +38,8 @@ The fields people set themselves are checked before Better Auth sees them, on `/
 - The active workspace and the invitation page: `/organization/set-active`, `/organization/get-invitation`, `/organization/accept-invitation`, `/organization/reject-invitation`.
 
 The API calls Better Auth's other routes itself, from the server.
+
+**A busy database.** A request waits at most 5 seconds for a database connection. Past that it answers `503`: `unavailable` on the product API, and `{ "code": "UNAVAILABLE", "message" }` (Better Auth's own error shape) on `/api/auth`. Try again in a moment. A connection the database ends (a restart, a failover) fails only the request using it; the next one gets a new connection. The server also ends a session left idle inside a transaction for 60 seconds.
 
 ### Desktop sign-in
 

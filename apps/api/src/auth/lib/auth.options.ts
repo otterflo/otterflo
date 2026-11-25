@@ -1,7 +1,8 @@
 // Better Auth configuration. Framework-free (relative imports only), so tests can build it
 // without Nest.
 import { apiKey } from '@better-auth/api-key';
-import { type BetterAuthOptions, betterAuth } from 'better-auth';
+import { type BetterAuthOptions, betterAuth, getCurrentAdapter } from 'better-auth';
+import type { DBTransactionAdapter } from 'better-auth/types';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { emailOTP, organization } from 'better-auth/plugins';
 import type { Pool } from 'pg';
@@ -206,6 +207,35 @@ const guardrails = createAuthMiddleware(async (ctx) => {
   }
 });
 
+/**
+ * The workspace a person joined most recently, for a new session. Sign-up and sign-in make the
+ * session inside Better Auth's transaction, which holds a connection from the pool: the query
+ * runs on that same transaction (Better Auth's current adapter), never on a second connection,
+ * so a burst of sign-ups can't take every connection and wait on each other for good. Outside a
+ * transaction (desktop sign-in's session) it borrows one connection for the one query.
+ */
+export async function latestWorkspaceId(
+  pool: Pool,
+  userId: string,
+  ctx: { context?: { adapter?: DBTransactionAdapter } } | null | undefined,
+): Promise<string | null> {
+  const adapter = await getCurrentAdapter(ctx?.context?.adapter as DBTransactionAdapter);
+  if (adapter) {
+    const members = await adapter.findMany<{ organizationId: string }>({
+      model: 'member',
+      where: [{ field: 'userId', value: userId }],
+      sortBy: { field: 'createdAt', direction: 'desc' },
+      limit: 1,
+    });
+    return members[0]?.organizationId ?? null;
+  }
+  const { rows } = await pool.query<{ workspace_id: string }>(
+    `SELECT "workspace_id" FROM "${AUTH_TABLES.member}" WHERE "user_id" = $1 ORDER BY "created_at" DESC LIMIT 1`,
+    [userId],
+  );
+  return rows[0]?.workspace_id ?? null;
+}
+
 /** How long an email code works, and how many wrong tries spend it. */
 export const SIGN_IN_CODE = { length: 6, expiresInSeconds: 600, attempts: 5 } as const;
 
@@ -303,15 +333,10 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
       session: {
         create: {
           // Start each new session in the workspace the person joined most recently.
-          before: async (session) => {
+          before: async (session, ctx) => {
             const current = (session as { activeOrganizationId?: string | null }).activeOrganizationId;
             if (current) return;
-            const { rows } = await pool.query<{ workspace_id: string }>(
-              `SELECT "workspace_id" FROM "${AUTH_TABLES.member}" WHERE "user_id" = $1
-               ORDER BY "created_at" DESC LIMIT 1`,
-              [session.userId],
-            );
-            return { data: { ...session, activeOrganizationId: rows[0]?.workspace_id ?? null } };
+            return { data: { ...session, activeOrganizationId: await latestWorkspaceId(pool, session.userId, ctx) } };
           },
         },
       },
