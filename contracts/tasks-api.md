@@ -28,14 +28,17 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 | `GET /v1/tasks/:taskId/activity` | | Comments, runs and file versions, merged by time |
 | `POST /v1/tasks/:taskId/runs` | `{ agent, model?, where?, budget?, mode? }` | `201` Run (`contracts/agent-runs.md`, with `kind: "task"`). Moves the task to In progress, assigned to the agent; when the run finishes, it moves to In review, assigned back to the person. `409` while a run is on the task; `403` for a mode above the workspace's `maxRunMode`. See "Agent runs" below |
 | `POST /v1/workspaces/:id/tasks/reindex` | owner or admin | `202` `{ "status": "started" }`. Rebuilds the index from the files |
+| `POST /v1/workspaces/:id/tasks/repair` | `{ nodeId, baseVersion? }` | Task. Rewrites a task file that doesn't read cleanly. See "Files that don't read cleanly" |
+| `POST /v1/workspaces/:id/tasks/check` | `{ path, text }` | `{ task: boolean, error, recovered, fields }`. Reads `text` as the index would read a file at `path`, without saving. See "Files that don't read cleanly" |
 
 ## Shapes
 
 - **Project:** `{ id, teamId, name, status, lead, targetDate, path, nodeId, progress: { done, total }, error }`
   - `name`, `path` and `nodeId` are the project's folder. `lead` is `{ type: "user", id, name }` or null.
   - `progress`: `done` counts tasks in Done; `total` counts the project's tasks except canceled ones.
-- **TaskSummary:** `{ id, title, status, priority, assignee, labels, due, rank, teamId, projectId, path, updatedAt, error, running, lastRun }`
-  - `error` is null, or why the file is not a valid task. `id` is null only for a file without an ID.
+- **TaskSummary:** `{ id, title, status, priority, assignee, labels, due, rank, teamId, projectId, path, nodeId, updatedAt, error, recovered, lastGoodVersion, unreadFields, running, lastRun }`
+  - `error` is null, or why the file is not a valid task, in plain words for the person who has to fix it. `id` is null only for a file without an ID.
+  - `recovered`, `lastGoodVersion` and `unreadFields`: see "Files that don't read cleanly".
   - `assignee` is `{ type: "user" | "agent", id, name }`.
   - `running` is `{ runId, agentName, startedFor, startedAt }` while an agent run is on the task (queued, running or waiting for approval), and null otherwise. `startedFor` is the name of the person the run acts for, so the board shows "<agentName> for <startedFor>". `startedAt` is when that person started the run.
   - `lastRun` is `{ status, changedFiles }` for the task's newest agent run, of any status (`queued`, `running`, `waiting_approval`, `finished`, `failed` or `stopped`), and null when it has none. `changedFiles` is how many files the run changed (the Run's `changedFiles`), so In review cards don't read each task's activity. Like `running`, only the file that owns the ID has one.
@@ -68,6 +71,31 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 - A reindex goes on past a file it can't read: that file keeps its row, and the others are rebuilt.
 - `running` and `lastRun` come from the runs table in the list's own query, so the board needs one request and one query, however many tasks it shows.
 - **Task changes for automations.** When the index stores a task file it had no row for, or a newer version whose status differs, it tells the automations' task triggers (`task.created`, `task.status_changed`: `contracts/automations.md`, "Event"), in the background, so the index never waits for them. Whichever write stores a version first reports it: the API's own write or the change event. A reindex reports nothing.
+
+## Files that don't read cleanly
+
+People edit task files by hand, in Otterflo's Markdown view, in their own editor through sync, or through an agent, and a slip must never make a task disappear. So the API reads task files forgivingly, never hides one that doesn't read, and can put one right. (The web app hides the front matter from people altogether: `docs/specs/tasks-and-projects.md`.)
+
+**Forgiving reading.** Before a field counts as unreadable, the reader recovers these slips. The task then reads as valid, with `recovered: true`:
+- Front matter that isn't valid YAML, such as a colon in a value (`title: Fix: login page`), an unclosed quote or a tab: it is read line by line as `key: value`, split at the first colon. Matching quotes around a value are dropped, and `labels` may be `[a, b]` or `a, b`. A line that isn't `key: value` is a problem only when it holds a field Otterflo reads.
+- A missing closing `---`: the front matter ends at the first blank line, or at the first line that isn't `key: value`.
+- A missing opening `---`: a run of `key: value` lines at the top of the file is the front matter when it has `id:` and either `title:` or `status:`.
+- Status words in any case, with spaces, dashes or underscores, and common words for them: `doing`, `wip`, `started`, `active` are `in_progress`; `open`, `new`, `planned` are `todo`; `review`, `reviewing`, `qa` are `in_review`; `finished`, `complete`, `completed`, `closed`, `shipped` are `done`; `icebox`, `later`, `someday` are `backlog`; `cancelled`, `dropped`, `wontfix`, `won't do` are `canceled`. Priority: `p0` to `p3` are `urgent`, `high`, `medium`, `low`, and `normal` is `medium`.
+- The file itself isn't changed by reading it. The next change the API makes to it rewrites the whole front matter cleanly, since invalid YAML can't be edited in place.
+
+**Never hidden: the last good read.** When a field can't be read even so, the row keeps the value it had in the file's last version that read cleanly, and `error` says what's wrong in plain words, without YAML terms ("The status "doing!" isn't one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.").
+- `lastGoodVersion` is the file version those values come from, or null when the file never read cleanly.
+- `unreadFields` lists the fields shown from that version, such as `["status", "title"]`, or `[]`.
+- A file that never read cleanly has `lastGoodVersion: null`. Its title comes from the file name, and fields it can't read are null; a null `status` puts it in the board's "Needs fixing" group.
+- Recovered values are readable values: `unreadFields` never lists them.
+
+**Repair.** `POST /v1/workspaces/:id/tasks/repair` `{ nodeId, baseVersion? }` writes a clean file, as the person (a new version):
+- The front matter is rebuilt from the fields as the row shows them: what reads now, else the last good read, else defaults. A file with no ID gets the next ID from its team's counter, the title from its file name, and status `todo`.
+- The description is the text after the front matter, or the whole file when it had no front matter Otterflo could find. Nothing else in it changes.
+- It answers the Task. `409` with the current Task for a stale `baseVersion`; `400` for a file that isn't in a `tasks/` folder; `403` for a person who can't write the folder; `404` for a file they can't see. A file that already reads cleanly is rewritten only when it was `recovered`, else returned as it is.
+- Going back to the last good version instead is the storage service's restore (`POST /v1/nodes/{nodeId}/restore` with `lastGoodVersion`).
+
+**Checking before saving.** `POST /v1/workspaces/:id/tasks/check` `{ path, text }` reads `text` as the index would read a file at `path`, and saves nothing. It answers `{ task, error, recovered, fields }`: `task` is false for a path that isn't a task file (then the rest is null), and `fields` holds what was read (`id`, `title`, `status`, `priority`, `assignee`, `labels`, `due`). Any member of the workspace may call it; it reads no file. The web app calls it before saving a task file's raw Markdown. The MCP server's file tools run the same check after writing a task file and add `taskProblem` (the `error`) to their answer when it doesn't read cleanly, so an agent fixes its own slip in the same run.
 
 ## Inbox
 

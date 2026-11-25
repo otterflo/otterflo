@@ -189,7 +189,14 @@ export function useFileActions() {
     }
 
     /** Saves text. A save after someone else's comes back as a conflict, not an error. */
-    async function save(nodeId: string, text: string, baseVersion: number, mediaType?: string | null): Promise<SaveOutcome> {
+    /** Saves text. `quiet` leaves out the error toast, for autosave's retries after the first. */
+    async function save(
+      nodeId: string,
+      text: string,
+      baseVersion: number,
+      mediaType?: string | null,
+      options: { quiet?: boolean } = {},
+    ): Promise<SaveOutcome> {
       const state = tree();
       if (!session || !state) return {};
       const node = getNode(state, nodeId);
@@ -206,7 +213,7 @@ export function useFileActions() {
         return { result };
       } catch (error) {
         if (error instanceof ConflictError) return { conflict: error };
-        toast.error(`Couldn't save “${name}”`, { description: storageMessage(error) });
+        if (!options.quiet) toast.error(`Couldn't save “${name}”`, { description: storageMessage(error) });
         return {};
       }
     }

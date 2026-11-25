@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
   AlertDialog,
@@ -18,7 +18,6 @@ import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Spinner } from "@otterflo/ui/components/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   ArrowDataTransferHorizontalIcon,
@@ -28,6 +27,7 @@ import {
   Cancel01Icon,
   HistoryIcon,
   HugeiconsIcon,
+  Tick02Icon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -41,20 +41,28 @@ import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
 import { FileIcon, TeamFolderSquare } from "../file-icon";
 import { fileKind, isSheetKind, isTextKind, MAX_EDITABLE_BYTES, type FileKind } from "../file-kinds";
-import { filesStore, useFilesState, type FilesState } from "../files-store";
+import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
-import { useFileActions } from "../use-file-actions";
-import { useTeamsByRoot } from "../use-teams";
+import { useFileActions, type SaveOutcome } from "../use-file-actions";
+import { useCanWrite, useTeamsByRoot } from "../use-teams";
 import { HistoryDrawer } from "./history-drawer";
+import type { BodyMode, FileBodyProps } from "./file-body";
+import { MarkdownBody, MarkdownTrailing } from "./markdown-body";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
+import { SheetBody, SheetTrailing } from "./sheet-body";
 import { SheetView } from "./sheet-view";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
 import { ViewingVersion } from "./viewing-version";
 
-// Loaded on first use: it brings react-markdown, which the rest of the app doesn't need up front.
-const MarkdownPreview = lazy(() => import("./markdown-preview").then((module) => ({ default: module.MarkdownPreview })));
+/** Autosave waits this long after the last change (W64, the founder's default: save like Notion). */
+const AUTOSAVE_MS = 800;
+
+/** After a failed save, autosave tries again after 2, 4, 8… seconds, at most 30. */
+export function retryDelay(failures: number): number {
+  return failures <= 0 ? AUTOSAVE_MS : Math.min(30_000, 2000 * 2 ** (failures - 1));
+}
 
 /** How a file opens when nobody chose: documents and sheets as previews, other text in the editor. */
 function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
@@ -265,12 +273,17 @@ function FileEditor({
   const review = useAgentReview(storage, workspaceId, viewing === null ? node : undefined, kind, kept);
   const reviewing = Boolean(review) && !draft;
   const tooLarge = (node.size ?? 0) > MAX_EDITABLE_BYTES;
-  const editable = isTextKind(kind) && viewing === null && !tooLarge;
+  const canWrite = useCanWrite();
+  const editable = isTextKind(kind) && viewing === null && !tooLarge && canWrite(node.rootId);
   const mode = editable ? (files.modes[node.id] ?? defaultMode(kind, Boolean(review))) : "preview";
   const editing = mode === "edit";
+  const bodyMode: BodyMode = editing ? "source" : "rich";
+  const setBodyMode = (next: BodyMode) => store.setMode(node.id, next === "source" ? "edit" : "preview");
 
   const [conflict, setConflict] = useState<ConflictError | null>(null);
   const [saving, setSaving] = useState(false);
+  // Failed saves in a row (not conflicts): autosave backs off, and the bar says "Not saved".
+  const [failures, setFailures] = useState(0);
   const [keeping, setKeeping] = useState(false);
   const [rewinding, setRewinding] = useState(false);
   const [confirmDiscardNew, setConfirmDiscardNew] = useState(false);
@@ -278,9 +291,10 @@ function FileEditor({
   const hunkIndex = useRef(-1);
 
   const text = useQuery({ ...fileTextQuery(storage, workspaceId, node.id, version), enabled: isTextKind(kind) && !waitingForType });
+  // CSV and TSV are text, read by their body; XLSX is read here, as rows, and stays read-only.
   const rows = useQuery({
     ...sheetRowsQuery(storage, workspaceId, node.id, version, kind),
-    enabled: isSheetKind(kind) && !editing && !waitingForType,
+    enabled: kind === "xlsx" && !waitingForType,
   });
   const blob = useQuery({
     ...fileBlobQuery(storage, workspaceId, node.id, version),
@@ -288,27 +302,73 @@ function FileEditor({
   });
   const preview = useMemo(() => (blob.data ? blobPreview(node.name, blob.data) : null), [blob.data, node.name]);
 
+  /**
+   * Saves a draft and settles the store. Text typed while the save was on its way stays a draft,
+   * now based on the saved version, so autosave never drops a keystroke.
+   */
+  async function persist(saving: Draft, base: number, quiet: boolean): Promise<SaveOutcome> {
+    const outcome = await actions.save(node.id, saving.text, base, undefined, { quiet });
+    if (outcome.result) {
+      const saved = outcome.result.version;
+      queryClient.setQueryData(fileTextQuery(storage, workspaceId, node.id, saved.version).queryKey, {
+        text: saving.text,
+        version: saved.version,
+        mediaType: saved.mediaType ?? null,
+        contentHash: saved.contentHash,
+      });
+      const now = store.getSnapshot().drafts[node.id];
+      if (!now || now.text === saving.text) store.setDraft(node.id, null);
+      else store.setDraft(node.id, { text: now.text, baseVersion: saved.version });
+    }
+    return outcome;
+  }
+
   async function save(force = false) {
     if (!draft || saving) return;
     setSaving(true);
     const base = force && conflict ? conflict.current.version : draft.baseVersion;
-    const outcome = await actions.save(node.id, draft.text, base);
+    const outcome = await persist(draft, base, failures > 0);
     setSaving(false);
     if (outcome.conflict) {
       setConflict(outcome.conflict);
       return;
     }
     if (outcome.result) {
-      const saved = outcome.result.version;
-      queryClient.setQueryData(fileTextQuery(storage, workspaceId, node.id, saved.version).queryKey, {
-        text: draft.text,
-        version: saved.version,
-        mediaType: saved.mediaType ?? null,
-        contentHash: saved.contentHash,
-      });
-      store.setDraft(node.id, null);
       setConflict(null);
+      setFailures(0);
+    } else {
+      setFailures((count) => count + 1);
     }
+  }
+
+  // Autosave: a moment after the last change, then backing off after failures. A conflict waits
+  // for the person (Show theirs / Keep mine).
+  useEffect(() => {
+    if (!draft || saving || conflict) return;
+    const timer = setTimeout(() => void save(), retryDelay(failures));
+    return () => clearTimeout(timer);
+  }, [draft, saving, conflict, failures]);
+
+  // Leaving the file (another tab, closing the panel) saves what's left, unless a save is on its
+  // way or a conflict is waiting.
+  const latest = useRef({ draft, saving, conflict });
+  latest.current = { draft, saving, conflict };
+  useEffect(
+    () => () => {
+      const { draft: left, saving: busy, conflict: waiting } = latest.current;
+      if (left && !busy && !waiting) void persist(left, left.baseVersion, true);
+    },
+    [],
+  );
+
+  function setDraftText(next: string) {
+    // Back to the saved text: nothing to save.
+    if (!draft && next === text.data?.text) return;
+    if (draft && next === text.data?.text && draft.baseVersion === text.data?.version) {
+      store.setDraft(node.id, null);
+      return;
+    }
+    store.setDraft(node.id, { text: next, baseVersion: draft?.baseVersion ?? text.data?.version ?? node.version ?? 1 });
   }
 
   function step(direction: 1 | -1) {
@@ -345,30 +405,24 @@ function FileEditor({
   const textValue = draft?.text ?? text.data?.text ?? "";
   const hunks = reviewing ? (review?.hunks ?? []) : [];
 
+  const bodyProps: FileBodyProps = {
+    node,
+    value: textValue,
+    onChange: setDraftText,
+    onSaveNow: () => void save(),
+    editable,
+    review,
+    reviewing,
+  };
+
   let body: ReactNode;
   if (waitingForType) body = <ContentSkeleton />;
-  else if (isTextKind(kind) && (editing || (kind !== "csv" && kind !== "tsv"))) {
+  else if (isTextKind(kind)) {
     if (text.isPending) body = <ContentSkeleton />;
     else if (text.isError) body = <LoadError onRetry={() => void text.refetch()} />;
-    else if (editing)
-      body = (
-        <TextEditor
-          label={`Edit ${node.name}`}
-          value={textValue}
-          onSave={() => void save()}
-          onChange={(value) =>
-            store.setDraft(node.id, { text: value, baseVersion: draft?.baseVersion ?? text.data?.version ?? node.version ?? 1 })
-          }
-        />
-      );
-    else if (kind === "markdown")
-      body = (
-        <div className="min-h-0 flex-1 overflow-y-auto px-7 pt-2 pb-24">
-          <Suspense fallback={<div className="text-sm leading-[18px] whitespace-pre-wrap text-foreground">{textValue}</div>}>
-            <MarkdownPreview text={textValue} hunks={hunks} />
-          </Suspense>
-        </div>
-      );
+    else if (editing) body = <TextEditor label={`Edit ${node.name}`} value={textValue} onSave={() => void save()} onChange={setDraftText} />;
+    else if (kind === "markdown") body = <MarkdownBody {...bodyProps} />;
+    else if (kind === "csv" || kind === "tsv") body = <SheetBody {...bodyProps} />;
     else body = <CodeView text={textValue} hunks={hunks} />;
   } else if (isSheetKind(kind)) {
     if (rows.isPending) body = <ContentSkeleton />;
@@ -417,18 +471,16 @@ function FileEditor({
         className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
         trailing={
           <>
-            {draft ? (
-              <Button size="sm" shortcut="mod+enter" loading={saving} onClick={() => void save()}>
-                Save
-              </Button>
+            {editable ? (
+              <SaveStatus
+                status={conflict || failures > 0 ? "unsaved" : draft || saving ? "saving" : "saved"}
+                onRetry={conflict ? undefined : () => void save()}
+              />
             ) : null}
-            {editable && (kind === "markdown" || kind === "csv" || kind === "tsv") ? (
-              <Tabs value={mode} onValueChange={(value) => store.setMode(node.id, value as "preview" | "edit")}>
-                <TabsList>
-                  <TabsTrigger value="preview">Preview</TabsTrigger>
-                  <TabsTrigger value="edit">Edit</TabsTrigger>
-                </TabsList>
-              </Tabs>
+            {kind === "markdown" ? (
+              <MarkdownTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
+            ) : kind === "csv" || kind === "tsv" ? (
+              <SheetTrailing node={node} mode={bodyMode} setMode={setBodyMode} editable={editable} />
             ) : null}
           </>
         }
@@ -451,7 +503,7 @@ function FileEditor({
         <div className="px-4 pb-2">
           <Alert variant="warning" className="pr-56">
             <AlertTitle>{authorLabel(conflict.current.createdBy)} saved a newer version</AlertTitle>
-            <AlertDescription>Your changes aren't saved yet.</AlertDescription>
+            <AlertDescription>Your changes aren't saved.</AlertDescription>
             <AlertAction className="flex gap-1.5">
               <Button
                 size="sm"
@@ -461,10 +513,10 @@ function FileEditor({
                   setConflict(null);
                 }}
               >
-                Use theirs
+                Show theirs
               </Button>
               <Button size="sm" variant="outline" onClick={() => void save(true)}>
-                Save mine
+                Keep mine
               </Button>
             </AlertAction>
           </Alert>
@@ -510,6 +562,34 @@ function FileEditor({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+/** W64 and W67's save state: "Saved", "Saving…", or "Not saved" with a retry. */
+function SaveStatus({ status, onRetry }: { status: "saved" | "saving" | "unsaved"; onRetry?: () => void }) {
+  if (status === "saving")
+    return (
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+        <Spinner className="size-3" />
+        Saving…
+      </span>
+    );
+  if (status === "unsaved")
+    return (
+      <span className="flex items-center gap-1.5 text-xs text-warning" role="status">
+        Not saved
+        {onRetry ? (
+          <Button size="sm" variant="ghost" onClick={onRetry}>
+            Retry
+          </Button>
+        ) : null}
+      </span>
+    );
+  return (
+    <span className="flex items-center gap-1 text-xs text-muted-foreground" role="status">
+      <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+      Saved
+    </span>
   );
 }
 
