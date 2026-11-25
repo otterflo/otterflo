@@ -109,21 +109,22 @@ export function AccountMenu() {
         </TooltipTrigger>
         <TooltipContent side="right">{workspace.name}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-[272px]">
+      {/* One grid for every row: 26px high, a 16px slot for the icon, logo or avatar, and labels in one column. */}
+      <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-64">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
           {me.workspaces.map((item, index) => {
             const current = item.id === workspace.id;
             return (
-              <DropdownMenuItem key={item.id} onClick={() => switchTo(item.id)} className={cn(current && "py-1.5")}>
-                <WorkspaceAvatar name={item.name} logo={item.logo} color={item.color} size={current ? 24 : 20} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className={cn("truncate", current && "font-medium")}>{item.name}</span>
-                  {current ? <span className="truncate text-xs text-muted-foreground">{roleLabel(item.role)}</span> : null}
-                </span>
-                {current ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.5} className="text-foreground" /> : null}
-                {!current ? <span className="shrink-0 text-xs text-muted-foreground">{roleLabel(item.role)}</span> : null}
-                {platform === "mac" && index < 9 ? <DropdownMenuShortcut>⌃{index + 1}</DropdownMenuShortcut> : null}
+              <DropdownMenuItem key={item.id} onClick={() => switchTo(item.id)}>
+                <WorkspaceAvatar name={item.name} logo={item.logo} color={item.color} size={16} />
+                <span className={cn("min-w-0 truncate", current && "font-medium")}>{item.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{roleLabel(item.role)}</span>
+                {current ? (
+                  <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="ml-auto text-foreground" />
+                ) : platform === "mac" && index < 9 ? (
+                  <DropdownMenuShortcut>⌃{index + 1}</DropdownMenuShortcut>
+                ) : null}
               </DropdownMenuItem>
             );
           })}
@@ -142,15 +143,13 @@ export function AccountMenu() {
           Invite people
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <div className="flex items-center gap-2.5 px-1.5 pt-1.5 pb-1">
-          <Avatar size="sm">
+        <div className="flex h-[26px] items-center gap-2 pr-2 pl-1.5 text-sm">
+          <Avatar size="2xs">
             {me.user.image ? <AvatarImage src={me.user.image} alt="" /> : null}
             <AvatarFallback>{initials(name)}</AvatarFallback>
           </Avatar>
-          <div className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium">{me.user.name}</span>
-            <span className="truncate text-xs text-muted-foreground">{me.user.email}</span>
-          </div>
+          <span className="min-w-0 shrink-0 truncate font-medium">{me.user.name || me.user.email}</span>
+          {me.user.name ? <span className="min-w-0 truncate text-xs text-muted-foreground">{me.user.email}</span> : null}
         </div>
         <DropdownMenuItem onClick={() => void navigate({ to: "/settings/account" })}>
           <HugeiconsIcon icon={UserCircleIcon} strokeWidth={1.5} />
@@ -161,10 +160,10 @@ export function AccountMenu() {
           Settings
           <DropdownMenuShortcut>{formatShortcut("mod+,", platform)}</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <div className="flex h-8 items-center gap-2 px-1.5 text-sm">
+        <div className="flex h-[26px] items-center gap-2 pr-2 pl-1.5 text-sm">
           <HugeiconsIcon icon={Sun03Icon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
           <span className="flex-1">Theme</span>
-          <div role="radiogroup" aria-label="Theme" className="flex rounded-md bg-muted p-0.5">
+          <div role="radiogroup" aria-label="Theme" className="flex h-5 items-center rounded-[5px] bg-muted p-0.5">
             {THEMES.map((item) => (
               <button
                 key={item.value}
@@ -172,7 +171,7 @@ export function AccountMenu() {
                 role="radio"
                 aria-checked={theme === item.value}
                 onClick={() => setTheme(item.value)}
-                className="h-5.5 rounded-[5px] px-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs"
+                className="h-4 rounded-[3px] px-1.5 text-[11px] leading-4 text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs"
               >
                 {item.label}
               </button>
