@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
+import { useRegisterLayout } from "@/shell/layout-store";
 import { SplitView } from "@/shell/split-view";
 import { SessionPanel } from "./session-panel";
 
@@ -45,8 +46,11 @@ export function SessionSplit({
   workspaceId,
   viewerId,
   openPath,
+  layoutButton = false,
   children,
 }: {
+  /** On the Chats page: the title bar's session button (W78c). Not beside the files. */
+  layoutButton?: boolean;
   chatId: string | null;
   /** The chat's newest run, which ⌘⇧S opens. */
   latestRunId: string | null;
@@ -79,6 +83,28 @@ export function SessionSplit({
       close: () => setOpen(null),
     }),
     [runId, chatId],
+  );
+
+  // The title bar's session button opens the newest run's session, as ⌘⇧S does.
+  useRegisterLayout(
+    latestRunId || runId
+      ? [
+          {
+            // The newest run is in the id, so a new run re-registers the button with it.
+            id: `session:${latestRunId ?? runId}`,
+            label: "Session",
+            place: "right",
+            open: runId !== null,
+            shortcut: "mod+shift+s",
+            toggle: () => {
+              if (runId) controls.close();
+              else if (latestRunId) controls.open(latestRunId);
+            },
+          },
+        ]
+      : [],
+    [],
+    layoutButton,
   );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

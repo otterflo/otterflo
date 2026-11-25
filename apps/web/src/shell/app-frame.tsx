@@ -1,5 +1,5 @@
 import { Outlet, useMatches, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { SidebarProvider } from "@otterflo/ui/components/sidebar";
 import { StatusBar, StatusBarGroup } from "@otterflo/ui/components/status-bar";
@@ -13,6 +13,7 @@ import { ActivityBar } from "./activity-bar";
 import { CommandPalette } from "./command-palette";
 import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
 import { HelpMenu } from "./help-menu";
+import { useRegisterSidePanel } from "./layout-store";
 import { activities, commandSources, slots, statusItems } from "./registry";
 import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
 import { ShellSlotsContext } from "./slots";
@@ -96,6 +97,11 @@ export function ShellLayout() {
   const SidePanel = active?.sidePanel;
   const [storedWidth, setStoredWidth] = useStoredState("otterflo.shell.side-panel-width", SIDE_PANEL_WIDTH.default, isNumber);
   const sidePanelWidth = clampSidePanelWidth(storedWidth);
+  const toggleSidePanel = useCallback(() => setSidePanelOpen((open) => !open), [setSidePanelOpen]);
+  // The title bar's side panel button (W78), for activities with a side panel.
+  useRegisterSidePanel(
+    SidePanel ? { id: "side", label: "Side panel", place: "side", open: sidePanelOpen, toggle: toggleSidePanel, shortcut: "mod+b" } : null,
+  );
 
   return (
     <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">

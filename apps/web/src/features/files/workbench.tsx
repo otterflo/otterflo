@@ -1,6 +1,7 @@
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { ChatStopKey } from "@/features/chats/chat-stop-key";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useStoredState } from "@/lib/local-storage";
@@ -8,6 +9,7 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { isTableTab } from "@/features/sources/table-tab";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import type { ChatPanelFile } from "@/shell/slots";
+import { useRegisterLayout, type LayoutPreset, type PanelControl } from "@/shell/layout-store";
 import { useShellSlot } from "@/shell/slots";
 import { SplitView } from "@/shell/split-view";
 import { EditorPanel } from "./editor/editor-panel";
@@ -29,15 +31,38 @@ export function validateFilesSearch(search: Record<string, unknown>): FilesSearc
   };
 }
 
-interface Layout {
+/**
+ * How the chat and the file share the main area (W79): side by side (swapped puts the file at the
+ * left), the file alone (`maximized`), or the chat alone (`fileHidden`).
+ */
+export interface Layout {
   swapped: boolean;
   maximized: boolean;
+  fileHidden?: boolean;
 }
 
 const isLayout = (value: unknown): value is Layout =>
   Boolean(value) &&
   typeof (value as Layout).swapped === "boolean" &&
-  typeof (value as Layout).maximized === "boolean";
+  typeof (value as Layout).maximized === "boolean" &&
+  ["undefined", "boolean"].includes(typeof (value as Layout).fileHidden);
+
+export const DEFAULT_LAYOUT: Layout = { swapped: false, maximized: false, fileHidden: false };
+
+/** The chat's button (⌘J): hiding it shows the file alone; hiding the file shows the chat alone. */
+export function toggleChat(layout: Layout): Layout {
+  if (layout.maximized) return { ...layout, maximized: false };
+  return { ...layout, maximized: true, fileHidden: false };
+}
+
+/** The file panel's button (⌥⌘B); the two never hide each other's last panel. */
+export function toggleFile(layout: Layout): Layout {
+  if (layout.fileHidden) return { ...layout, fileHidden: false };
+  return { ...layout, fileHidden: true, maximized: false };
+}
+
+const CHAT_KEY = "mod+j";
+const FILE_KEY = "alt+mod+b";
 
 /**
  * The files workbench (W04): the chat column and the editor side by side, with a handle to
@@ -89,6 +114,55 @@ export function FilesWorkbench() {
     [active, state],
   );
 
+  // The title bar's layout buttons and menu (W78–W79), while a file is open beside the chat.
+  const hasFile = files.tabs.tabs.length > 0;
+  const panels: PanelControl[] = hasFile
+    ? [
+        { id: "chat", label: "Chat", place: "middle", open: !layout.maximized, toggle: () => setLayout(toggleChat), shortcut: CHAT_KEY },
+        { id: "file", label: "File panel", place: "right", open: !layout.fileHidden, toggle: () => setLayout(toggleFile), shortcut: FILE_KEY },
+      ]
+    : [];
+  const side = layout.swapped ? (["file", "chat"] as const) : (["chat", "file"] as const);
+  const presets: LayoutPreset[] = hasFile
+    ? [
+        {
+          id: "both",
+          label: "Chat and file",
+          panes: side,
+          active: !layout.maximized && !layout.fileHidden,
+          select: () => setLayout((previous) => ({ ...previous, maximized: false, fileHidden: false })),
+        },
+        { id: "file", label: "File only", panes: ["file"], active: layout.maximized, select: () => setLayout((previous) => ({ ...previous, maximized: true, fileHidden: false })) },
+        { id: "chat", label: "Chat only", panes: ["chat"], active: Boolean(layout.fileHidden), select: () => setLayout((previous) => ({ ...previous, fileHidden: true, maximized: false })) },
+        {
+          id: "swap",
+          label: "Swap sides",
+          panes: layout.swapped ? ["chat", "file"] : ["file", "chat"],
+          active: false,
+          select: () => setLayout((previous) => ({ ...previous, swapped: !previous.swapped, maximized: false, fileHidden: false })),
+        },
+        { id: "reset", label: "Reset layout", panes: ["chat", "file"], active: false, select: () => setLayout(DEFAULT_LAYOUT) },
+      ]
+    : [];
+  useRegisterLayout(panels, presets);
+
+  // ⌘J shows or hides the chat, ⌥⌘B the file panel.
+  useEffect(() => {
+    if (!hasFile) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (matchesShortcut(event, CHAT_KEY)) {
+        event.preventDefault();
+        setLayout(toggleChat);
+      } else if (matchesShortcut(event, FILE_KEY)) {
+        event.preventDefault();
+        setLayout(toggleFile);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasFile, setLayout]);
+
   const selected = files.selectedId ? getNode(state, files.selectedId) : undefined;
   const emptyFolder =
     state.loaded && files.tabs.tabs.length === 0 && selected?.kind === "folder" && childrenOf(state, selected.id).length === 0
@@ -125,6 +199,8 @@ export function FilesWorkbench() {
         <ChatStopKey chatId={search.chat ?? null} />
       </>
     );
+  } else if (editor && layout.fileHidden) {
+    content = chat;
   } else if (editor && layout.swapped) {
     content = (
       <SplitView

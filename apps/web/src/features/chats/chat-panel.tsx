@@ -421,7 +421,14 @@ export function ChatPanel({
   const className = "flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none";
   // A run's session opens beside the chat (session/session-split.tsx).
   const split = (
-    <SessionSplit chatId={missing ? null : chatId} latestRunId={latest} workspaceId={workspaceId} viewerId={me.user.id} openPath={openPath}>
+    <SessionSplit
+      chatId={missing ? null : chatId}
+      latestRunId={latest}
+      workspaceId={workspaceId}
+      viewerId={me.user.id}
+      openPath={openPath}
+      layoutButton={where === "chats"}
+    >
       <SharedChatContext.Provider value={chatSharing.context}>{content}</SharedChatContext.Provider>
     </SessionSplit>
   );
