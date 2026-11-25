@@ -10,7 +10,6 @@ Otterflo uses the local port block 4300.
 | 4301 | Web app (Vite dev server) | http://app.otterflo.localhost:4300 |
 | 4302 | Product API (NestJS) | http://api.otterflo.localhost:4300 |
 | 4303 | Storage service (Rust) | http://storage.otterflo.localhost:4300 |
-| 4305 | Website (Next.js dev server) | http://otterflo.localhost:4300 |
 | 4325, 4326 | Mailpit SMTP and inbox | http://localhost:4326 |
 | 4332 | Postgres | |
 | 4371 | Object storage (S3-compatible, versitygw) | |
@@ -29,7 +28,7 @@ nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/do
 
 ## Two ways to run
 
-**Everything in Docker** (the default): `make up`, then open http://app.otterflo.localhost:4300. The public website is at http://otterflo.localhost:4300; `make website` starts it (with nginx and what nginx waits for) without the rest.
+**Everything in Docker** (the default): `make up`, then open http://app.otterflo.localhost:4300.
 
 **Shared services in Docker, apps on the host** (fastest while changing one app): run `make infra`, then start the app you are working on with the host values below.
 
@@ -38,7 +37,6 @@ nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/do
 | Storage service | `cargo run -p otterflo-storage` | http://localhost:4303 |
 | Product API | `pnpm --filter @otterflo/api dev` | http://localhost:4302 |
 | Web app | `pnpm --filter @otterflo/web dev` | http://localhost:4301 |
-| Website | `pnpm --filter @otterflo/website dev` | http://localhost:4305 |
 | Runner | `cargo run -p otterflo-runner` (not tried yet: `apps/runner/README.md`, "On the host") | none (it reads Redis streams). Its model proxy listens on 4310 |
 
 Each app reads a `.env` file next to it. Its `.env.example` holds working host values; copy it to `.env`.
@@ -210,14 +208,6 @@ Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.e
 
 `VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
 
-### Website (`apps/website`)
-
-| Variable | Docker value | Host value |
-|---|---|---|
-| `NEXT_PUBLIC_SITE_URL` | `http://otterflo.localhost:4300` | unset (`https://otterflo.com`). The site's own address, for canonical links, link previews, `sitemap.xml` and `robots.txt` |
-
-Both are read at build time. The website needs no secrets and reads no `.env` file in Docker.
-
 The values above are for local development only. Production secrets never go in the repository.
 
 ## Demo database
@@ -336,18 +326,6 @@ src/users/
 - `main.ts`, `app.module.ts`, `app.setup.ts` and `openapi.ts` stay at the top of `src/`.
 - `src/database/` keeps `data-source.ts` and `migrations/` in place: the CLI's globs are relative to `data-source.ts`. Never rename a migration.
 - Imports are relative and end in `.js`. There are no path aliases.
-
-### Website (`apps/website`)
-
-The public site at otterflo.com: Next.js (App Router) with Tailwind v4, every page static. It is built from the Paper file "Otterflo — Design", page "Website": boards L01 and L02 for the landing page, L03 and L03b for the legal pages.
-
-- `src/app`: the routes. `/`, `/terms`, `/privacy` and `/bot` (the company lookup's crawler, which its User-Agent links to), the 404 page, `sitemap.xml`, `robots.txt` and the icons.
-- `content/legal/*.md`: the legal texts. Each starts with a title, a "Last updated" line and a summary paragraph, then H2 sections; "On this page" is built from the H2s, and a closing "Contact" list of `Label: address` lines becomes the contact card. Edit the Markdown, not the page.
-- `public/images`: the app pictures on the landing page, exported from the Paper boards at 2x as WebP (the 1440 board's, and the phone board's as `*-phone.webp`). Export them again when a board changes.
-- `src/lib/site.ts`: addresses and switches. `SHOW_OPEN_SOURCE` shows the "Open source, and yours to run" section; `githubUrl` (unset while the repository is private) brings back every GitHub link, button and icon.
-- No analytics, no third-party scripts and no cookies. `next/font` serves the fonts from the site itself.
-- **In Docker** the `website` service runs `next dev` on 4305, with its `node_modules` and `.next` in volumes. If it serves stale code after a new file or folder, clear its cache: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec website rm -rf .next/dev`, then `make restart SVC=website`.
-- Checks: `pnpm --filter @otterflo/website check-types` and `pnpm --filter @otterflo/website build`.
 
 ### Shared packages (`packages/`)
 

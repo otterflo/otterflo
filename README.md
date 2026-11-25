@@ -26,7 +26,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | `apps/ios` | iPhone and iPad app | SwiftUI | Planned |
 | `apps/android` | Android app | Kotlin, Jetpack Compose | Planned |
 | `apps/cli` | Command line: sign in, mount, sync and run agents | Rust | Planned |
-| `apps/website` | Website and documentation | Next.js | Planned |
+| `apps/website` | Website: its own repository, `otterflo/otterflo-website` | Next.js | Moved |
 | `sandbox` | The sandbox images agents run in, their versions, and the scripted models the smoke test uses | Docker | In progress |
 | `crates/otterflo-chunk` | Chunking, hashing and the version format, shared by every client and the server | Rust | In progress |
 | `crates/otterflo-sync` | Sync engine shared by the desktop app and the CLI | Rust | Planned |

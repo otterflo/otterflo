@@ -63,7 +63,6 @@ x-node: &node
     - node-modules-ui:/repo/packages/ui/node_modules
     - node-modules-design:/repo/packages/design/node_modules
     - node-modules-otterflo-agent:/repo/apps/otterflo-agent/node_modules
-    - node-modules-website:/repo/apps/website/node_modules
     - node-modules-design-renderer:/repo/apps/design-renderer/node_modules
     - api-dist:/repo/apps/api/dist
 
@@ -395,40 +394,6 @@ services:
       app:
         condition: service_healthy
 
-  # The public website (apps/website, Next.js) at http://otterflo.localhost:4300, through nginx.
-  # Its pages are static and need no secrets, so it reads no .env file. Its build output lives in
-  # a volume, like node_modules. To clear a stale dev cache:
-  # docker compose -p otterflo -f .docker/docker-compose.dev.yml exec website rm -rf .next/dev
-  website:
-    <<: *node
-    working_dir: /repo/apps/website
-    command: [node, node_modules/next/dist/bin/next, dev, --hostname, 0.0.0.0, --port, "4305"]
-    env_file: []
-    environment:
-      NODE_ENV: development
-      NEXT_TELEMETRY_DISABLED: "1"
-      NEXT_PUBLIC_SITE_URL: http://otterflo.localhost:${NGINX_PORT:-4300}
-    volumes:
-      - ..:/repo
-      - pnpm-store:/pnpm/store
-      - node-modules-root:/repo/node_modules
-      - node-modules-website:/repo/apps/website/node_modules
-      - website-next:/repo/apps/website/.next
-    healthcheck:
-      test:
-        - CMD
-        - node
-        - -e
-        - >-
-          fetch('http://127.0.0.1:4305/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
-      interval: 10s
-      timeout: 5s
-      start_period: 120s
-      retries: 10
-    depends_on:
-      deps:
-        condition: service_completed_successfully
-
   nginx:
     image: nginx:1.30.5-alpine
     ports:
@@ -453,9 +418,7 @@ volumes:
   node-modules-ui:
   node-modules-design:
   node-modules-otterflo-agent:
-  node-modules-website:
   node-modules-design-renderer:
-  website-next:
   api-dist:
   cargo-registry:
   cargo-target:
