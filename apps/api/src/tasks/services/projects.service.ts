@@ -8,7 +8,6 @@ import { type ProjectRow, TaskIndexService } from './task-index.service.js';
 import { type RefResolver, TaskAccessService, type TaskScope } from './task-access.service.js';
 import { basename, dirname, joinPath, MAX_TASK_FILE_BYTES, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
-import { readFrontMatter } from '../lib/front-matter.js';
 import {
   DEFAULT_PROJECT_STATUS,
   PROJECT_FILE_NAME,
@@ -140,8 +139,7 @@ export class ProjectsService {
         });
         const text = decodeText(content.bytes);
         if (text === null) throw invalid(`${file.path} is not a text file.`);
-        const problem = readFrontMatter(text).error;
-        if (problem) throw invalid(`${file.path} can't be changed until its front matter is fixed. ${problem}`);
+        // Reading is forgiving: front matter that isn't valid YAML is rewritten cleanly.
         const next = updateProjectFile(text, changes);
         const version = content.version ?? file.version ?? 1;
         if (next === text) {

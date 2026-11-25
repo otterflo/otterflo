@@ -36,7 +36,10 @@ Use the dates in ../Q4 roadmap.md.
 
 - IDs use the team's key (`MKT`, `SAL`, `DEV`) and a per-team counter kept by the API.
 - The UI changes a task by saving its file through the storage service as the person who acted. So every change is a version with a name on it, and can be rewound.
+- People never edit front matter in the web app: a task shows a properties block, and the app writes the file for them. Front matter is for agents, and for people who edit the file in their own editor.
 - Agents can update a task by editing its file, or through the MCP tools below.
+
+**A slip never makes a task disappear.** The API reads task files forgivingly: front matter that isn't valid YAML (a colon in the title, an unclosed quote, a tab) is read line by line, front matter that lost a `---` line is found anyway, and common words for a status or priority (`doing`, `shipped`, `p1`) are understood. A field it still can't read is shown as it was in the file's last version that read cleanly, with an error in plain words that says what to fix; a task whose status has never read goes in the board's "Needs fixing" group. Repair rewrites the file cleanly, as the person. The rules are in `contracts/tasks-api.md`, "Files that don't read cleanly".
 
 **Open decision: tasks as files or tasks in the database.**
 

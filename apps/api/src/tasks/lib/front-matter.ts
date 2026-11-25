@@ -1,40 +1,55 @@
 // YAML front matter in Markdown files (task files and project.md). Framework-free.
 //
+// Reading is forgiving (contracts/tasks-api.md, "Files that don't read cleanly"), because people
+// edit these files by hand: front matter that isn't valid YAML is read line by line, and front
+// matter missing its opening or closing "---" line is found anyway. Such front matter is
+// `recovered`. Reading never changes the file.
+//
 // Changing a field edits only that field's value in the YAML text, so comments, alignment,
 // key order and keys this API doesn't know stay as they were, and the body after the closing
-// "---" is never touched. Values that span lines fall back to re-printing the YAML.
+// "---" is never touched. Values that span lines fall back to re-printing the YAML. Recovered
+// front matter can't be edited in place, so a change rewrites it whole, cleanly.
 import { Document, isCollection, isMap, isScalar, isSeq, type Node, type Pair, parseDocument } from 'yaml';
 
 export interface FrontMatterParts {
-  /** The opening line ("---\n"), with a byte order mark if the file has one. Empty without front matter. */
+  /** The opening line ("---\n"), with a byte order mark if the file has one. Empty when the file has none. */
   open: string;
-  /** The YAML between the delimiters, or null when the file has no front matter. */
+  /** The front matter's lines, or null when the file has no front matter Otterflo could find. */
   yaml: string | null;
-  /** The closing line ("---\n"). */
+  /** The closing line ("---\n"). Empty when the file has none. */
   close: string;
-  /** Everything after the closing line, exactly as in the file. */
+  /** Everything after the front matter, exactly as in the file. */
   body: string;
 }
 
 const PRINT_OPTIONS = { lineWidth: 0, flowCollectionPadding: false } as const;
+const BOM = '﻿';
 
-/** Splits a file into front matter and body. A file that doesn't start with "---" has no front matter. */
+const linesOf = (text: string) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+const isDelimiter = (line: string) => line.replace(/^﻿/, '').trimEnd() === '---';
+const isEnd = (line: string) => {
+  const trimmed = line.trimEnd();
+  return trimmed === '---' || trimmed === '...';
+};
+const isBlank = (line: string) => line.trim() === '';
+
+/** "key: value", split at the first colon. The key is a word; a URL ("https://…") is not a key. */
+const KEY_VALUE = /^([A-Za-z_][\w-]*)[ \t]*:(?!\/\/)(.*)$/;
+/** A list item under a key with no value of its own ("labels:" then "  - email"). */
+const LIST_ITEM = /^-(?:[ \t]+(.*))?$/;
+
+const content = (line: string) => line.replace(/^﻿/, '').replace(/\r?\n$/, '');
+
+/** Splits a file into strict front matter (between two "---" lines) and body. */
 export function splitFrontMatter(text: string): FrontMatterParts {
-  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const lines = linesOf(text);
   const first = lines[0] ?? '';
-  if (first.replace(/^﻿/, '').trimEnd() !== '---') return { open: '', yaml: null, close: '', body: text };
+  if (!isDelimiter(first)) return { open: '', yaml: null, close: '', body: text };
   for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]!.trimEnd();
-    if (line === '---' || line === '...') {
-      return {
-        open: first,
-        yaml: lines.slice(1, i).join(''),
-        close: lines[i]!,
-        body: lines.slice(i + 1).join(''),
-      };
+    if (isEnd(lines[i]!)) {
+      return { open: first, yaml: lines.slice(1, i).join(''), close: lines[i]!, body: lines.slice(i + 1).join('') };
     }
   }
-  // An opening line without a closing one: not front matter.
   return { open: '', yaml: null, close: '', body: text };
 }
 
@@ -45,25 +60,202 @@ export function joinFrontMatter(parts: FrontMatterParts): string {
 
 export interface FrontMatter {
   parts: FrontMatterParts;
-  /** The front matter as plain values; empty when there is none or it doesn't parse. */
+  /** The front matter as plain values; empty when there is none. */
   data: Record<string, unknown>;
-  /** Why the front matter couldn't be read, or null. A file without front matter is not an error here. */
-  error: string | null;
+  /** The keys of `data`, in file order. */
+  keys: string[];
+  /**
+   * The front matter read only with recovery: it isn't valid YAML (read line by line), or an
+   * opening or closing "---" line is missing. It can't be edited in place.
+   */
+  recovered: boolean;
+  /** Lines of front matter read line by line that aren't "key: value", trimmed. */
+  strays: string[];
 }
 
-/** Reads a file's front matter. YAML 1.2, so `due: 2026-12-04` stays a string. */
-export function readFrontMatter(text: string): FrontMatter {
-  const parts = splitFrontMatter(text);
-  if (parts.yaml === null) return { parts, data: {}, error: null };
-  const doc = parseDocument(parts.yaml, { prettyErrors: true });
-  if (doc.errors.length) {
-    const message = doc.errors[0]!.message.split('\n')[0]!.trim();
-    return { parts, data: {}, error: `The front matter is not valid YAML: ${message}` };
+export interface ReadOptions {
+  /**
+   * Whether a run of "key: value" lines at the top of a file without an opening "---" is its
+   * front matter, by the keys it has. Task files need `id` and `title` or `status`.
+   */
+  unopened?: (keys: Set<string>) => boolean;
+}
+
+const TASK_KEYS = (keys: Set<string>) => keys.has('id') && (keys.has('title') || keys.has('status'));
+
+/**
+ * Reads a file's front matter, forgivingly. YAML 1.2, so `due: 2026-12-04` stays a string.
+ * Never throws, and never fails: what can't be read is left out of `data` (or kept in `strays`).
+ */
+export function readFrontMatter(text: string, options: ReadOptions = {}): FrontMatter {
+  const lines = linesOf(text);
+  const first = lines[0] ?? '';
+  if (isDelimiter(first)) {
+    const close = lines.findIndex((line, i) => i > 0 && isEnd(line));
+    if (close > 0) {
+      const block = lines.slice(1, close);
+      const strict = readYaml(block.join(''));
+      if (strict) {
+        const parts = { open: first, yaml: block.join(''), close: lines[close]!, body: lines.slice(close + 1).join('') };
+        return { parts, ...strict, recovered: false, strays: [] };
+      }
+      // Not valid YAML. A blank line followed by text that isn't "key: value" means the closing
+      // "---" went missing, and the one found is a rule in the description.
+      const end = earlyEnd(block);
+      if (end !== null) return recover(first, block.slice(0, end), '', lines.slice(1 + end).join(''));
+      return recover(first, block, lines[close]!, lines.slice(close + 1).join(''), { invalid: true });
+    }
+    // No closing "---": the front matter ends at the first blank line or line that isn't "key: value".
+    // An opening line with no such lines after it is a rule in the text, not front matter.
+    const end = runEnd(lines, 1);
+    if (end > 1) return recover(first, lines.slice(1, end), '', lines.slice(end).join(''));
+    return none(text);
   }
-  if (doc.contents === null) return { parts, data: {}, error: null };
-  if (!isMap(doc.contents)) return { parts, data: {}, error: 'The front matter must be "key: value" lines.' };
-  const data = doc.toJS({ maxAliasCount: 50 }) as Record<string, unknown>;
-  return { parts, data: data && typeof data === 'object' ? data : {}, error: null };
+
+  // No opening "---": a run of "key: value" lines at the top, with the keys a front matter has.
+  let start = 0;
+  while (start < lines.length && isBlank(lines[start]!)) start++;
+  const end = runEnd(lines, start);
+  if (end > start) {
+    const block = lines.slice(start, end);
+    const keys = new Set(block.flatMap((line) => KEY_VALUE.exec(content(line).trim())?.[1] ?? []));
+    if ((options.unopened ?? TASK_KEYS)(keys)) {
+      const closed = end < lines.length && isEnd(lines[end]!);
+      const open = first.startsWith(BOM) ? BOM : '';
+      return recover(open, block, closed ? lines[end]! : '', lines.slice(closed ? end + 1 : end).join(''));
+    }
+  }
+  return none(text);
+}
+
+const none = (text: string): FrontMatter => ({
+  parts: { open: '', yaml: null, close: '', body: text },
+  data: {},
+  keys: [],
+  recovered: false,
+  strays: [],
+});
+
+/** Valid YAML front matter: a mapping, or nothing. Null when it isn't. */
+function readYaml(yaml: string): { data: Record<string, unknown>; keys: string[] } | null {
+  const doc = parseDocument(yaml);
+  if (doc.errors.length) return null;
+  if (doc.contents === null) return { data: {}, keys: [] };
+  if (!isMap(doc.contents)) return null;
+  const data = doc.toJS({ maxAliasCount: 50 }) as Record<string, unknown> | null;
+  if (!data || typeof data !== 'object') return { data: {}, keys: [] };
+  const keys = (doc.contents.items as Pair[]).flatMap((pair) => (isScalar(pair.key) ? [String(pair.key.value)] : []));
+  return { data, keys: keys.filter((key) => key in data) };
+}
+
+/** Front matter found with recovery: read as YAML when it is valid (`invalid`: known not to be), else line by line. */
+function recover(open: string, block: string[], close: string, body: string, known: { invalid?: boolean } = {}): FrontMatter {
+  const yaml = block.join('');
+  const parts = { open, yaml, close, body };
+  const strict = known.invalid ? null : readYaml(yaml);
+  if (strict) return { parts, ...strict, recovered: true, strays: [] };
+  return { parts, ...readLines(block), recovered: true };
+}
+
+/** Where a run of front matter lines starting at `from` ends: a blank line, or a line that isn't "key: value". */
+function runEnd(lines: string[], from: number): number {
+  let list = false;
+  for (let i = from; i < lines.length; i++) {
+    const line = content(lines[i]!).trim();
+    if (!line) return i;
+    if (list && LIST_ITEM.test(line)) continue;
+    const pair = KEY_VALUE.exec(line);
+    if (!pair) return i;
+    list = pair[2]!.trim() === '';
+  }
+  return lines.length;
+}
+
+/**
+ * In front matter that isn't valid YAML: the blank line after which the block holds text that
+ * isn't front matter (the closing "---" is missing), or null.
+ */
+function earlyEnd(block: string[]): number | null {
+  const blank = block.findIndex(isBlank);
+  if (blank === -1) return null;
+  const after = block.slice(blank + 1).map((line) => content(line).trim());
+  const foreign = after.some((line) => line && !line.startsWith('#') && !KEY_VALUE.test(line) && !LIST_ITEM.test(line));
+  return foreign && runEnd(block, 0) === blank ? blank : null;
+}
+
+/**
+ * Front matter read line by line, each line as "key: value" split at the first colon. A value
+ * reads as YAML when it is valid on its own line (so `labels: [a, b]` is a list and quotes come
+ * off), else as text, without matching quotes around it or a comment after it. A later line
+ * with the same key wins. Comments and blank lines are skipped; other lines are `strays`.
+ */
+function readLines(block: string[]): { data: Record<string, unknown>; keys: string[]; strays: string[] } {
+  // No prototype: a key such as "__proto__" is only a key.
+  const data = Object.create(null) as Record<string, unknown>;
+  const keys: string[] = [];
+  const strays: string[] = [];
+  const looseValue = valueReader();
+  let list: string | null = null;
+  for (const raw of block) {
+    const line = content(raw).trim();
+    if (!line) {
+      list = null;
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    const item = list ? LIST_ITEM.exec(line) : null;
+    if (item && list) {
+      const items = Array.isArray(data[list]) ? (data[list] as unknown[]) : [];
+      items.push(looseValue(item[1] ?? ''));
+      data[list] = items;
+      continue;
+    }
+    const pair = KEY_VALUE.exec(line);
+    if (!pair) {
+      strays.push(line);
+      list = null;
+      continue;
+    }
+    const key = pair[1]!;
+    const value = pair[2]!.trim();
+    if (!(key in data)) keys.push(key);
+    data[key] = value === '' ? null : looseValue(value);
+    list = value === '' ? key : null;
+  }
+  return { data, keys, strays };
+}
+
+/** Values read as YAML at most, per file: past it, values are text (a file is anyone's input). */
+const MAX_VALUE_PARSES = 200;
+/** A value that may read as something other than its own text in YAML: quoted, a list, a number. */
+const YAML_LOOKING = /^[[{"'|>&*!%@`?~-]|^(?:[-+]?(?:\.?\d|\.inf|\.nan)[\w.+-]*|null|true|false)$/i;
+
+/**
+ * Reads values on their own: YAML when it reads as a plain value or a [list] there, else text,
+ * without matching quotes around it or a comment after it.
+ */
+function valueReader(): (raw: string) => unknown {
+  let parses = 0;
+  return (raw) => {
+    const value = raw.trim();
+    if (!value) return null;
+    const text = value.replace(/[ \t]+#.*$/, '').trim();
+    if (!YAML_LOOKING.test(text) || parses >= MAX_VALUE_PARSES) return unquote(text);
+    parses++;
+    const doc = parseDocument(value);
+    if (!doc.errors.length && doc.contents && (isScalar(doc.contents) || (isCollection(doc.contents) && doc.contents.flow))) {
+      return doc.toJS({ maxAliasCount: 0 });
+    }
+    return unquote(text);
+  };
+}
+
+/** A value without matching quotes around it, or without an opening quote that was never closed. */
+export function unquote(value: string): string {
+  const quote = value[0];
+  if (quote !== '"' && quote !== "'") return value;
+  if (value.length > 1 && value.endsWith(quote)) return value.slice(1, -1);
+  return value.includes(quote, 1) ? value : value.slice(1).trim();
 }
 
 /** A value as YAML in "key: value" position, on one line when it can be. */
@@ -73,7 +265,7 @@ export function yamlValue(value: unknown): string {
   return doc.toString(PRINT_OPTIONS).replace(/^k:[ ]?/, '').replace(/\n$/, '');
 }
 
-const lineEnding = (yaml: string) => (yaml.includes('\r\n') ? '\r\n' : '\n');
+const lineEnding = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 
 /** The top-level pair for `key`, from a parsed YAML text. */
 function findPair(yaml: string, key: string): { pairs: Pair[]; pair: Pair | undefined } | null {
@@ -141,12 +333,20 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
+export interface SetOptions extends ReadOptions {
+  /** Keys written first, in this order, when the front matter is rewritten whole. */
+  order?: readonly string[];
+}
+
 /**
  * Sets front matter keys in a file and returns the new text. `undefined` leaves a key alone and
- * null removes it. Adds a front matter block when the file has none. The body is kept as is.
+ * null removes it. Adds a front matter block when the file has none. Front matter that read
+ * only with recovery is rewritten whole (rebuildFrontMatter). The body is kept as is.
  */
-export function setFrontMatter(text: string, changes: Record<string, unknown>): string {
-  const parts = splitFrontMatter(text);
+export function setFrontMatter(text: string, changes: Record<string, unknown>, options: SetOptions = {}): string {
+  const read = readFrontMatter(text, options);
+  if (read.recovered) return rebuildFrontMatter(read, changes, options.order);
+  const { parts } = read;
   const entries = Object.entries(changes).filter(([, value]) => value !== undefined);
   if (parts.yaml === null) {
     if (!entries.some(([, value]) => value !== null)) return text;
@@ -167,6 +367,34 @@ export function setFrontMatter(text: string, changes: Record<string, unknown>): 
     yaml = edited !== null && after?.ok && sameValue(after.value, value) ? edited : reprint(yaml, key, value);
   }
   return joinFrontMatter({ ...parts, yaml });
+}
+
+/**
+ * Writes front matter whole, cleanly, between two "---" lines: the keys in `order` first, then
+ * the other keys as they were read, in file order. `changes` set values (undefined leaves a key
+ * as read, null leaves it out). Lines that weren't "key: value" are kept as comments, so
+ * nothing written by hand is lost. The body after the front matter is kept as it is; a file
+ * without front matter keeps all of its text as the body.
+ */
+export function rebuildFrontMatter(read: FrontMatter, changes: Record<string, unknown>, order: readonly string[] = []): string {
+  const eol = lineEnding(read.parts.yaml ?? read.parts.body);
+  const value = (key: string) => (changes[key] !== undefined ? changes[key] : read.data[key]);
+  const keys = [
+    ...order.filter((key) => key in read.data || (changes[key] !== undefined && changes[key] !== null)),
+    ...read.keys.filter((key) => !order.includes(key)),
+    ...Object.keys(changes).filter((key) => !order.includes(key) && !(key in read.data) && changes[key] !== undefined && changes[key] !== null),
+  ];
+  const lines = keys.flatMap((key) => {
+    if (changes[key] === null) return [];
+    const v = value(key);
+    return v === null || v === undefined ? [`${key}:`] : [`${key}: ${yamlValue(v)}`];
+  });
+  for (const stray of read.strays) lines.push(`# ${stray}`);
+  const yaml = lines.map((line) => line + eol).join('');
+  const open = `${read.parts.open.startsWith(BOM) ? BOM : ''}---${eol}`;
+  // Text that followed the front matter with no "---" line in between gets a blank line before it.
+  const joined = read.parts.close === '' && read.parts.body !== '' && !/^\r?\n/.test(read.parts.body);
+  return `${open}${yaml}---${eol}${joined ? eol : ''}${read.parts.body}`;
 }
 
 function readValue(yaml: string, key: string): { ok: boolean; value: unknown } {

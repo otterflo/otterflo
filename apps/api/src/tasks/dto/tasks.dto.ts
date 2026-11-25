@@ -20,7 +20,7 @@ import { RunDto } from '../../runs/dto/runs.dto.js';
 import { RUN_STATUSES, type RunStatus } from '../../runs/lib/run-types.js';
 import { isIsoDate } from '../lib/fields.js';
 import { isRank } from '../lib/rank.js';
-import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority, type TaskStatus } from '../lib/task-file.js';
+import { TASK_FIELDS, TASK_PRIORITIES, TASK_STATUSES, type TaskField, type TaskPriority, type TaskStatus } from '../lib/task-file.js';
 
 /** YYYY-MM-DD, a date that exists. */
 export const IsCalendarDate = () =>
@@ -216,6 +216,30 @@ export class ListTasksQueryDto {
   q?: string;
 }
 
+export class RepairTaskDto {
+  @ApiProperty({ format: 'uuid', description: 'The task file in the storage service (TaskSummary `nodeId`).' })
+  @IsUUID()
+  nodeId: string;
+
+  @ApiPropertyOptional({ minimum: 1, description: 'The version you based the repair on. If the file changed since, the answer is 409 with the current task.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  baseVersion?: number;
+}
+
+export class CheckTaskDto {
+  @ApiProperty({ example: '/Marketing/tasks/MKT-12 Draft launch emails.md', maxLength: 4096, description: 'Where the file would be.' })
+  @IsString()
+  @Length(1, 4096)
+  path: string;
+
+  @ApiProperty({ description: 'The whole file, as it would be saved.', maxLength: 2_000_000 })
+  @IsString()
+  @MaxLength(2_000_000)
+  text: string;
+}
+
 export class TaskWorkspaceQueryDto {
   @ApiPropertyOptional({ format: 'uuid', description: "The task's workspace. Defaults to the active workspace (an API key's workspace)." })
   @IsOptional()
@@ -285,7 +309,11 @@ export class TaskSummaryDto {
   @ApiProperty({ example: 'Draft launch emails' })
   title: string;
 
-  @ApiProperty({ enum: TASK_STATUSES, nullable: true, description: 'Null when the file has a status this API does not know (see error).' })
+  @ApiProperty({
+    enum: TASK_STATUSES,
+    nullable: true,
+    description: 'Null when the file\'s status can\'t be read and no earlier version read cleanly (see error): the board\'s "Needs fixing" group.',
+  })
   status: TaskStatus | null;
 
   @ApiProperty({ enum: TASK_PRIORITIES, nullable: true })
@@ -312,11 +340,39 @@ export class TaskSummaryDto {
   @ApiProperty({ example: '/Marketing/Spring launch/tasks/MKT-12 Draft launch emails.md' })
   path: string;
 
+  @ApiProperty({ format: 'uuid', description: 'The task file in the storage service.' })
+  nodeId: string;
+
   @ApiProperty({ type: String, format: 'date-time' })
   updatedAt: Date;
 
-  @ApiProperty({ type: String, nullable: true, description: 'Why the file is not a valid task. The other fields hold what could be read.' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Why the file is not a valid task, in plain words for the person who has to fix it. The fields it names are shown from the last good read (`unreadFields`).',
+  })
   error: string | null;
+
+  @ApiProperty({ description: 'The file reads only by recovering a slip (a colon in a value, a missing "---", a word such as "doing"). The next change rewrites it cleanly.' })
+  recovered: boolean;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 4,
+    description:
+      "The file version the fields come from when the file doesn't read cleanly: its last version that did (the current one, " +
+      'when it reads cleanly). Null when it never read cleanly.',
+  })
+  lastGoodVersion: number | null;
+
+  @ApiProperty({
+    enum: TASK_FIELDS,
+    isArray: true,
+    example: ['status', 'title'],
+    description: "The fields shown from `lastGoodVersion`, because the file can't give them now.",
+  })
+  unreadFields: TaskField[];
 
   @ApiProperty({ type: TaskRunningDto, nullable: true, description: 'The agent run working on the task, or null when none is.' })
   running: TaskRunningDto | null;
@@ -332,9 +388,6 @@ export class TaskSummaryDto {
 export class TaskDto extends TaskSummaryDto {
   @ApiProperty({ description: 'Markdown, from the body of the file.' })
   description: string;
-
-  @ApiProperty({ format: 'uuid', description: 'The task file in the storage service.' })
-  nodeId: string;
 
   @ApiProperty({ example: 3, description: 'The file version. Send it back as baseVersion.' })
   version: number;
@@ -409,6 +462,43 @@ export class ActivityItemDto {
     description: 'For versions: what changed. Null for versions too old to compare; empty for the first version.',
   })
   changes?: ChangeDto[] | null;
+}
+
+export class CheckedFieldsDto {
+  @ApiProperty({ type: String, nullable: true, example: 'MKT-12' })
+  id: string | null;
+
+  @ApiProperty({ example: 'Draft launch emails' })
+  title: string;
+
+  @ApiProperty({ enum: TASK_STATUSES, nullable: true })
+  status: TaskStatus | null;
+
+  @ApiProperty({ enum: TASK_PRIORITIES, nullable: true })
+  priority: TaskPriority | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'agent:claude-code', description: 'As written: "user:<id>" or "agent:<id>".' })
+  assignee: string | null;
+
+  @ApiProperty({ type: String, isArray: true })
+  labels: string[];
+
+  @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
+  due: string | null;
+}
+
+export class CheckTaskResultDto {
+  @ApiProperty({ description: 'Whether a file at the path is a task file. When it is not, the rest is null.' })
+  task: boolean;
+
+  @ApiProperty({ type: String, nullable: true, description: "Why the text wouldn't read as a valid task, in plain words, or null." })
+  error: string | null;
+
+  @ApiProperty({ type: Boolean, nullable: true, description: 'The text reads only by recovering a slip.' })
+  recovered: boolean | null;
+
+  @ApiProperty({ type: CheckedFieldsDto, nullable: true, description: 'What was read.' })
+  fields: CheckedFieldsDto | null;
 }
 
 export class ReindexDto {

@@ -14,33 +14,40 @@ import { TeamsService } from '../../teams/services/teams.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { TaskComment } from '../entities/task-comment.entity.js';
 import { parseRef } from '../lib/fields.js';
-import { readFrontMatter } from '../lib/front-matter.js';
+import { lastGoodFrom, showTask, type TaskView } from '../lib/last-good.js';
+import { checkTaskText, type TaskCheck } from '../lib/task-check.js';
 import { type RefResolver, TaskAccessService, type TaskScope, type TeamRef } from './task-access.service.js';
 import {
   DEFAULT_TASK_PRIORITY,
   DEFAULT_TASK_STATUS,
+  NOT_TEXT,
   type ParsedTaskFile,
   parseTaskFile,
   parseTaskId,
   readTaskFileName,
   renderTaskFile,
+  repairTaskFile,
   type TaskChanges,
+  type TaskField,
   taskFileName,
   type TaskStatus,
+  unreadableTask,
   updateTaskFile,
 } from '../lib/task-file.js';
 import { commentTimeAfter } from '../lib/comment-time.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
-import { dirname, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
+import { basename, dirname, isTaskPath, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
 import type {
   ActivityItemDto,
   AuthorDto,
   ChangeDto,
   CommentDto,
+  CheckTaskDto,
   CreateTaskDto,
   ListTasksQueryDto,
+  RepairTaskDto,
   TaskDto,
   TaskLastRunDto,
   TaskRunningDto,
@@ -159,12 +166,22 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
     teamId: row.team_id,
     projectId: row.project_id,
     path: row.path,
+    nodeId: row.node_id,
     updatedAt: row.updated_at,
     error: rowError(row),
+    recovered: !!row.recovered,
+    lastGoodVersion: row.last_good_version ?? null,
+    unreadFields: (row.unread_fields ?? []) as TaskField[],
     running: runningOf(row),
     lastRun: lastRunOf(row),
   };
 }
+
+/** A row's last good read, when the query read it (findTask, taskByNode). */
+const lastGoodOf = (row: Partial<TaskRow> | null | undefined) => (row ? lastGoodFrom(row.last_good, row.last_good_version) : null);
+
+/** The fields a row needs for a Task, when there is no row yet (a file the index hasn't seen). */
+const NO_ROW = { created_at: null, created_by: null, version: 0, path: '' } as const;
 
 /** A file read from storage, with the version its text belongs to. */
 interface ReadFile {
@@ -279,7 +296,7 @@ export class TasksService {
       items.sort((a, b) => a.at.getTime() - b.at.getTime() || (a.version ?? 0) - (b.version ?? 0));
       const shown = options.limit !== undefined ? items.slice(-options.limit) : items;
       const wanted = new Set(shown.flatMap((item) => (item.type === 'version' && item.version !== undefined ? [item.version] : [])));
-      const changes = await this.versionChanges(storage, row.node_id, versions, wanted);
+      const changes = await this.versionChanges(storage, row.node_id, versions, wanted, basename(row.path));
       for (const item of shown) if (item.type === 'version') item.changes = changes.get(item.version!) ?? null;
       return shown;
     } catch (error) {
@@ -405,6 +422,82 @@ export class TasksService {
     });
   }
 
+  /**
+   * Rewrites a task file that doesn't read cleanly, as the person (a new version): the front
+   * matter is rebuilt from the fields as its row shows them (what reads now, else the last good
+   * read, else defaults), and the rest of the file is kept as it is. A file with no ID gets the
+   * next one from its team's counter. A file that reads cleanly is rewritten only when it was
+   * recovered, else returned as it is. Contract: "Files that don't read cleanly", "Repair".
+   */
+  async repair(acting: Acting, workspaceId: string, input: RepairTaskDto): Promise<TaskDto> {
+    const scope = await this.access.scope(acting.actor, workspaceId);
+    const storage = await this.files.as(acting.actor, workspaceId, acting.agent);
+    let what = 'That file';
+    let newId: string | null = null;
+    try {
+      for (let attempt = 1; ; attempt++) {
+        const node = await storage.node(input.nodeId).catch((error: unknown) => {
+          if (error instanceof StorageError && error.status === 403) return null;
+          throw error;
+        });
+        if (!node || !this.access.canReach(scope, node.rootId)) throw notFound('That file was not found.');
+        what = node.path;
+        if (node.kind !== 'file' || !isTaskPath(node.path)) {
+          throw invalid(`${node.path} isn't a task file. Task files are Markdown files in a tasks/ folder.`);
+        }
+        const read = await this.readNode(storage, node);
+        if (read.text === null) {
+          throw invalid(read.tooLarge ? tooLargeMessage(node.path) : `${node.path} is not a text file, so it can't be repaired.`);
+        }
+        const row = await this.index.taskByNode(workspaceId, node.id);
+        const known = row ?? NO_ROW;
+        if (input.baseVersion !== undefined && input.baseVersion !== read.version) {
+          throw await this.stale(workspaceId, read, known, input.baseVersion);
+        }
+
+        const parsed = parseTaskFile(read.text, node.name);
+        if (!parsed.error && !parsed.recovered) return await this.taskFromFile(workspaceId, read, known);
+        const { view } = showTask(parsed, read.version, lastGoodOf(row));
+        const id = view.id ?? (newId ??= await this.newTaskId(workspaceId, await this.teamOf(scope, node.rootId, node.path)));
+        const next = repairTaskFile(read.text, {
+          ...view,
+          id,
+          status: view.status ?? DEFAULT_TASK_STATUS,
+          priority: view.priority ?? DEFAULT_TASK_PRIORITY,
+        });
+        if (next === read.text) return await this.taskFromFile(workspaceId, read, known);
+
+        let saved;
+        try {
+          saved = await storage.files.saveContent(node.id, read.version, Buffer.from(next), MARKDOWN);
+        } catch (error) {
+          if (error instanceof StorageError && error.status === 409) {
+            if (input.baseVersion !== undefined) throw await this.stale(workspaceId, await this.readNode(storage, node), known, input.baseVersion);
+            if (attempt < SAVE_ATTEMPTS) continue;
+          }
+          throw error;
+        }
+        // The row is behind now (or missing), so this brings it up to date.
+        return await this.taskFromFile(
+          workspaceId,
+          { node: { ...saved.node, updatedBy: saved.version.createdBy }, text: next, version: saved.version.version },
+          row ?? NO_ROW,
+        );
+      }
+    } catch (error) {
+      throw storageProblem(error, what);
+    }
+  }
+
+  /**
+   * Reads `text` as the index would read a task file at `path`, and saves nothing. Any member of
+   * the workspace may check; it reads no file.
+   */
+  async check(actor: Actor, workspaceId: string, input: CheckTaskDto): Promise<TaskCheck> {
+    await this.access.scope(actor, workspaceId);
+    return checkTaskText(input.path, input.text);
+  }
+
   // --- for agent runs --------------------------------------------------------------------------
 
   /**
@@ -517,11 +610,11 @@ export class TasksService {
       for (let attempt = 1; ; attempt++) {
         const read = await this.read(storage, row);
         if (read.text === null) throw invalid(read.tooLarge ? tooLargeMessage(read.node.path) : `${read.node.path} is not a text file.`);
-        const problem = readFrontMatter(read.text).error;
-        if (problem) throw invalid(`${row.task_id} can't be changed until its file is fixed. ${problem}`);
         if (baseVersion !== undefined && baseVersion !== read.version) throw await this.stale(workspaceId, read, row, baseVersion);
 
-        const current = parseTaskFile(read.text, read.node.name);
+        // The task as people see it: a field the file can't read is shown from its last good read.
+        // (Reading is forgiving, so a file that isn't valid YAML still changes: it is rewritten cleanly.)
+        const current = showTask(parseTaskFile(read.text, read.node.name), read.version, lastGoodOf(row)).view;
         // A person moved the task meanwhile: the status (and its rank) stays where they put it;
         // the rest of the change, such as an agent run handing the task back, still applies.
         const statusMoves = !input.onlyFrom || (current.status !== null && input.onlyFrom.includes(current.status));
@@ -544,7 +637,7 @@ export class TasksService {
         if (rank === undefined && status !== undefined && status !== current.status) {
           changes.rank = await this.index.rankAtEnd(workspaceId, read.node.rootId, status);
         }
-        const next = updateTaskFile(read.text, changes);
+        const next = updateTaskFile(read.text, changes, read.node.name);
         if (next === read.text) return await this.taskFromFile(workspaceId, read, row);
         if (options.guard && !(await options.guard())) return await this.taskFromFile(workspaceId, read, row);
 
@@ -569,10 +662,11 @@ export class TasksService {
   }
 
   /** 409 with the current task. */
-  private async stale(workspaceId: string, read: ReadFile, row: TaskRow, baseVersion: number) {
+  private async stale(workspaceId: string, read: ReadFile, row: TaskRow | typeof NO_ROW, baseVersion: number) {
     const current = await this.taskFromFile(workspaceId, read, row);
+    const name = ('task_id' in row ? row.task_id : null) ?? read.node.path;
     return conflict(
-      `${row.task_id} changed after version ${baseVersion}: it is now at version ${read.version}. Apply your change to the current task and send baseVersion ${read.version}.`,
+      `${name} changed after version ${baseVersion}: it is now at version ${read.version}. Apply your change to the current task and send baseVersion ${read.version}.`,
       { current },
     );
   }
@@ -595,13 +689,22 @@ export class TasksService {
   private async read(storage: TaskStorage, row: TaskRow): Promise<ReadFile> {
     const node = await storage.node(row.node_id);
     if (!node) throw this.missing(row);
+    try {
+      return await this.readNode(storage, node);
+    } catch (error) {
+      if (error instanceof StorageError && error.status === 404) throw this.missing(row);
+      throw error;
+    }
+  }
+
+  /** Reads a file's text. One over MAX_TASK_FILE_BYTES (by the node's size) is not read. */
+  private async readNode(storage: TaskStorage, node: StorageNode): Promise<ReadFile> {
     const unread: ReadFile = { node, text: null, version: node.version ?? 1, tooLarge: true };
     if ((node.size ?? 0) > MAX_TASK_FILE_BYTES) return unread;
     try {
-      const content = await storage.files.readContent(row.node_id, undefined, { maxBytes: MAX_TASK_FILE_BYTES });
+      const content = await storage.files.readContent(node.id, undefined, { maxBytes: MAX_TASK_FILE_BYTES });
       return { node, text: decodeText(content.bytes), version: content.version ?? node.version ?? 1 };
     } catch (error) {
-      if (error instanceof StorageError && error.status === 404) throw this.missing(row);
       if (error instanceof FileTooLargeError) return unread;
       throw error;
     }
@@ -614,44 +717,52 @@ export class TasksService {
   }
 
   /**
-   * The Task for a file just read, refreshing the index row when it is behind. `running` comes
-   * from the row, read in the same request.
+   * The Task for a file just read, refreshing the index row when it is behind. A field the file
+   * can't read is shown from its last good read, as the row shows it. `running` comes from the
+   * row, read in the same request.
    */
   private async taskFromFile(
     workspaceId: string,
     read: ReadFile,
     row: Pick<TaskRow, 'created_at' | 'created_by'> & Partial<TaskRow>,
   ): Promise<TaskDto> {
-    const unreadable = read.tooLarge ? tooLargeMessage('This task file') : 'Not a text file.';
-    const parsed = read.text === null ? { ...parseTaskFile('', read.node.name), error: unreadable } : parseTaskFile(read.text, read.node.name);
+    const parsed =
+      read.text === null
+        ? unreadableTask(read.node.name, read.tooLarge ? tooLargeMessage('This task file') : NOT_TEXT)
+        : parseTaskFile(read.text, read.node.name);
     const claim = idClaimProblem(row);
+    let view: TaskView | null = null;
     if (row.version !== undefined && (row.version < read.version || row.path !== read.node.path)) {
-      await this.index.writeTask({ ...fileRefOf(workspaceId, read.node), version: read.version }, parsed);
+      view = await this.index.writeTask({ ...fileRefOf(workspaceId, read.node), version: read.version }, parsed);
     }
+    view ??= showTask(parsed, read.version, lastGoodOf(row)).view;
     const [place, refs] = await Promise.all([
       this.index.placeOf(workspaceId, read.node.rootId, read.node.path),
-      this.access.refs([parsed.assignee, parsed.startedBy]),
+      this.access.refs([view.assignee, view.startedBy]),
     ]);
     return {
-      id: parsed.id,
-      title: parsed.title,
-      status: parsed.status,
-      priority: parsed.priority,
-      assignee: refs(parsed.assignee),
-      labels: parsed.labels,
-      due: parsed.due,
-      rank: parsed.rank,
+      id: view.id,
+      title: view.title,
+      status: view.status,
+      priority: view.priority,
+      assignee: refs(view.assignee),
+      labels: view.labels,
+      due: view.due,
+      rank: view.rank,
       teamId: place.teamId,
       projectId: place.projectId,
       path: read.node.path,
+      nodeId: read.node.id,
       updatedAt: new Date(read.node.updatedAt),
       error: [parsed.error, claim && `${claim} Give this file another id.`].filter(Boolean).join(' ') || null,
+      recovered: parsed.recovered,
+      lastGoodVersion: view.lastGoodVersion,
+      unreadFields: view.unreadFields,
       running: runningOf(row),
       lastRun: lastRunOf(row),
       description: parsed.description,
-      nodeId: read.node.id,
       version: read.version,
-      startedBy: refs(parsed.startedBy),
+      startedBy: refs(view.startedBy),
       createdAt: row.created_at ? new Date(row.created_at) : null,
       createdBy: toAuthorDto(row.created_by),
       updatedBy: toAuthorDto(read.node.updatedBy),
@@ -666,13 +777,16 @@ export class TasksService {
   /**
    * What changed in each of the newest versions in `wanted`, by comparing each with the one
    * before. Only those versions and the ones before them are read; a version over
-   * MAX_TASK_FILE_BYTES is not.
+   * MAX_TASK_FILE_BYTES is not. A field a version can't read is no change (the task shows it
+   * from its last good read); when it reads again, it is compared with the last version read
+   * that could read it.
    */
   private async versionChanges(
     storage: TaskStorage,
     nodeId: string,
     versions: StorageVersion[],
     wanted: Set<number>,
+    fileName: string,
   ): Promise<Map<number, ChangeDto[]>> {
     const ascending = [...versions].sort((a, b) => a.version - b.version);
     const window = ascending.slice(-(COMPARED_VERSIONS + 1));
@@ -689,7 +803,7 @@ export class TasksService {
         toRead.slice(i, i + 5).map(async (v) => {
           const content = await storage.files.readContent(nodeId, v.version, { maxBytes: MAX_TASK_FILE_BYTES }).catch(() => null);
           const text = content ? decodeText(content.bytes) : null;
-          if (text !== null) parsed.set(v.version, parseTaskFile(text, ''));
+          if (text !== null) parsed.set(v.version, parseTaskFile(text, fileName));
         }),
       );
     }
@@ -705,14 +819,20 @@ export class TasksService {
       }
       const before = i > 0 ? parsed.get(window[i - 1]!.version) : undefined;
       if (!before) continue;
+      /** The field as the last version read before this one that could read it had it. */
+      const earlier = <F extends (typeof DIFF_FIELDS)[number]>(field: F): ParsedTaskFile[F] | null => {
+        for (let j = i - 1; j >= 0; j--) {
+          const older = parsed.get(window[j]!.version);
+          if (older && !older.unreadable.includes(field)) return older[field];
+        }
+        return null;
+      };
       const list: ChangeDto[] = [];
       for (const field of DIFF_FIELDS) {
-        if (JSON.stringify(before[field]) === JSON.stringify(after[field])) continue;
-        list.push(
-          field === 'assignee'
-            ? { field, from: refs(before.assignee), to: refs(after.assignee) }
-            : { field, from: before[field], to: after[field] },
-        );
+        if (after.unreadable.includes(field)) continue;
+        const from = before.unreadable.includes(field) ? earlier(field) : before[field];
+        if (JSON.stringify(from) === JSON.stringify(after[field])) continue;
+        list.push(field === 'assignee' ? { field, from: refs(from as string | null), to: refs(after.assignee) } : { field, from, to: after[field] });
       }
       if (before.description !== after.description) list.push({ field: 'description' });
       changes.set(v.version, list);
@@ -779,6 +899,13 @@ export class TasksService {
       if (await this.index.claimTaskId(workspaceId, id, team.rootId)) return id;
     }
     throw conflict(`Could not find a free ID for a new ${team.name} task. Try again.`);
+  }
+
+  /** The team whose folder a file is in, for its counter. */
+  private async teamOf(scope: TaskScope, rootId: string, path: string): Promise<TeamRef> {
+    const team = (await this.access.reachableTeams(scope)).find((t) => t.rootId === rootId);
+    if (!team) throw invalid(`${path} isn't in a team folder, so no team can give it an id.`);
+    return team;
   }
 
   private async createFile(storage: TaskStorage, folder: StorageNode, id: string, title: string, text: string) {

@@ -11,7 +11,8 @@ import type { Author, StorageNode } from '../../storage/lib/storage.types.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
 import type { IndexedAuthor } from '../entities/task-index-row.entity.js';
 import { isRank, rankBetween } from '../lib/rank.js';
-import { type ParsedTaskFile, parseTaskFile, parseTaskId, TASK_PRIORITIES, TASK_STATUSES } from '../lib/task-file.js';
+import { lastGoodFrom, showTask, type TaskView } from '../lib/last-good.js';
+import { NOT_TEXT, type ParsedTaskFile, parseTaskFile, parseTaskId, TASK_PRIORITIES, TASK_STATUSES, unreadableTask } from '../lib/task-file.js';
 import {
   basename,
   dirname,
@@ -79,6 +80,14 @@ export interface TaskRow {
   due: string | null;
   rank: string | null;
   error: string | null;
+  /** The file read only by recovering a slip. */
+  recovered: boolean;
+  /** The version the last good read comes from, or null. */
+  last_good_version: number | null;
+  /** The fields shown from the last good read. */
+  unread_fields: string[];
+  /** The last good read's fields: with `findTask` and `taskByNode` only. */
+  last_good?: unknown;
   created_at: Date | null;
   created_by: IndexedAuthor | null;
   updated_at: Date;
@@ -153,8 +162,13 @@ export interface TaskQuery {
   withTotal?: boolean;
 }
 
+/** What a task row shows, as writeTask stored it. */
+export type StoredTask = TaskView & { recovered: boolean };
+
 /** Rows a list returns at most. */
 export const MAX_TASKS = 5000;
+/** Tries at storing a row with the last good read it was merged with (see writeTask). */
+const WRITE_ATTEMPTS = 3;
 const READ_CONCURRENCY = 8;
 
 const STATUS_ORDER = `array_position(ARRAY[${TASK_STATUSES.map((s) => `'${s}'`).join(',')}]::text[], t.status)`;
@@ -163,7 +177,7 @@ const PRIORITY_ORDER = `array_position(ARRAY[${TASK_PRIORITIES.map((p) => `'${p}
 // Lists leave the description out: it can be long, and no list shows it (`q` still searches it).
 const TASK_COLUMNS = `t.node_id, t.workspace_id, t.root_id, t.parent_id, t.path, t.version, t.task_id, t.task_number,
   t.title, t.status, t.priority, t.assignee, t.started_by, t.labels, t.due, t.rank, t.error,
-  t.created_at, t.created_by, t.updated_at, t.updated_by, tm.id AS team_id, p.id AS project_id,
+  t.recovered, t.last_good_version, t.unread_fields, t.created_at, t.created_by, t.updated_at, t.updated_by, tm.id AS team_id, p.id AS project_id,
   COALESCE(own.node_id = t.node_id, false) AS owns_id,
   CASE WHEN own.node_id IS DISTINCT FROM t.node_id AND ti.root_id = t.root_id THEN own.path END AS duplicate_of,
   ar.id AS running_run_id, ar.agent_name AS running_agent_name, ar.person_name AS running_person_name,
@@ -258,103 +272,134 @@ export class TaskIndexService {
   // --- writes --------------------------------------------------------------------------------
 
   /**
-   * Stores a parsed task file. Ignored when the row already holds a newer version. A new ID is
-   * bound to the team folder of the team whose key it has (else the file's own), and the file
-   * becomes its owner when it is there and the ID has none. Unless `notify` is false (a
-   * reindex), a row that is new, or a newer version whose status changed, is reported to the
-   * task change listeners (TaskChangeHooks).
+   * Stores a parsed task file, and returns what the row shows. Ignored (null) when the row
+   * already holds a newer version. A field the file can't read is shown from the file's last
+   * version that read cleanly (lib/last-good.ts); a version that reads cleanly becomes the last
+   * good read. A new ID is bound to the team folder of the team whose key it has (else the
+   * file's own), and the file becomes its owner when it is there and the ID has none. Unless
+   * `notify` is false (a reindex), a row that is new, or a newer version with another status
+   * that the file gives (not one shown from the last good read), is reported to the task change
+   * listeners (TaskChangeHooks).
    */
   async writeTask(
     file: FileRef & { version: number },
     parsed: ParsedTaskFile,
     seq: number | null = null,
     options: { notify?: boolean } = {},
-  ): Promise<void> {
-    const id = parsed.id ? parseTaskId(parsed.id) : null;
+  ): Promise<StoredTask | null> {
     const notify = options.notify !== false && this.changeHooks.listening;
-    const before: Array<{ version: number; status: string | null }> = notify
-      ? await this.dataSource.query(`SELECT version, status FROM task_index WHERE node_id = $1`, [file.nodeId])
-      : [];
-    const stored: unknown = await this.dataSource.query(
-      `WITH bound AS (
-         INSERT INTO task_ids (workspace_id, task_id, root_id, node_id)
-         SELECT $2::uuid, $8::text, b.root_id, CASE WHEN b.root_id = $3::uuid THEN $1::uuid END
-         FROM (SELECT COALESCE((SELECT root_id FROM teams WHERE workspace_id = $2::uuid AND key = $24::text), $3::uuid) AS root_id) b
-         WHERE $8::text IS NOT NULL
-         ON CONFLICT (workspace_id, task_id) DO UPDATE SET node_id = $1::uuid
-           WHERE task_ids.node_id IS NULL AND task_ids.root_id = $3::uuid
-       )
-       INSERT INTO task_index (node_id, workspace_id, root_id, parent_id, path, project_key, version, task_id, task_number,
-         title, status, priority, assignee, started_by, labels, due, rank, description, error,
-         created_at, created_by, updated_at, updated_by, indexed_at, id_claimed_at, event_seq)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(),
-         CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint)
-       ON CONFLICT (node_id) DO UPDATE SET
-         root_id = EXCLUDED.root_id, parent_id = EXCLUDED.parent_id, path = EXCLUDED.path,
-         project_key = EXCLUDED.project_key, version = EXCLUDED.version, task_id = EXCLUDED.task_id,
-         task_number = EXCLUDED.task_number, title = EXCLUDED.title, status = EXCLUDED.status,
-         priority = EXCLUDED.priority, assignee = EXCLUDED.assignee, started_by = EXCLUDED.started_by,
-         labels = EXCLUDED.labels, due = EXCLUDED.due, rank = EXCLUDED.rank, description = EXCLUDED.description,
-         error = EXCLUDED.error, created_at = COALESCE(task_index.created_at, EXCLUDED.created_at),
-         created_by = COALESCE(task_index.created_by, EXCLUDED.created_by),
-         updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by, indexed_at = now(),
-         id_claimed_at = CASE WHEN task_index.task_id IS NOT DISTINCT FROM EXCLUDED.task_id
-           THEN COALESCE(task_index.id_claimed_at, EXCLUDED.id_claimed_at) ELSE EXCLUDED.id_claimed_at END,
-         event_seq = GREATEST(task_index.event_seq, EXCLUDED.event_seq)
-       WHERE task_index.version <= EXCLUDED.version
-       RETURNING version`,
-      [
-        file.nodeId,
-        file.workspaceId,
-        file.rootId,
-        file.parentId,
-        file.path,
-        projectKeyOfTask(file.path),
-        file.version,
-        id?.id ?? null,
-        id?.number ?? null,
-        safeText(parsed.title),
-        clean(parsed.status),
-        clean(parsed.priority),
-        clean(parsed.assignee),
-        clean(parsed.startedBy),
-        parsed.labels.map((label) => safeText(label)),
-        clean(parsed.due),
-        clean(parsed.rank),
-        safeText(parsed.description),
-        clean(parsed.error),
-        file.createdAt ?? null,
-        authorJson(file.createdBy),
-        file.updatedAt,
-        authorJson(file.updatedBy),
-        id?.key ?? null,
-        seq,
-      ],
-    );
-    // A file numbered past the counter (written without the API) moves the counter on.
-    if (id) await this.teams.noteTaskNumber(file.rootId, id.key, id.number);
-    if (notify && Array.isArray(stored) && stored.length) {
-      // The row was stored (not an older version): new to the index, or a newer version whose status changed.
+    for (let attempt = 1; ; attempt++) {
+      const before: Array<{ version: number; status: string | null; last_good: unknown; last_good_version: number | null }> =
+        await this.dataSource.query(`SELECT version, status, last_good, last_good_version FROM task_index WHERE node_id = $1`, [file.nodeId]);
       const prev = before[0];
-      const status = clean(parsed.status);
-      const created = !prev;
-      if (created || (prev.version < file.version && prev.status !== status)) {
-        this.changeHooks.changed({
-          workspaceId: file.workspaceId,
-          nodeId: file.nodeId,
-          rootId: file.rootId,
-          path: file.path,
-          taskId: id?.id ?? null,
-          title: safeText(parsed.title),
-          from: prev?.status ?? null,
-          to: status,
-          created,
-          version: file.version,
-          by: (created ? file.createdBy : null) ?? file.updatedBy ?? null,
-          at: new Date(file.updatedAt).toISOString(),
-        });
+      const { view, lastGood } = showTask(parsed, file.version, prev ? lastGoodFrom(prev.last_good, prev.last_good_version) : null);
+      const id = view.id ? parseTaskId(view.id) : null;
+      // The last good read used here must still be the row's when it is stored: another write
+      // may have changed it meanwhile. The last attempt stores regardless.
+      const checked = attempt < WRITE_ATTEMPTS;
+      const stored: unknown = await this.dataSource.query(
+        `WITH bound AS (
+           INSERT INTO task_ids (workspace_id, task_id, root_id, node_id)
+           SELECT $2::uuid, $8::text, b.root_id, CASE WHEN b.root_id = $3::uuid THEN $1::uuid END
+           FROM (SELECT COALESCE((SELECT root_id FROM teams WHERE workspace_id = $2::uuid AND key = $24::text), $3::uuid) AS root_id) b
+           WHERE $8::text IS NOT NULL
+           ON CONFLICT (workspace_id, task_id) DO UPDATE SET node_id = $1::uuid
+             WHERE task_ids.node_id IS NULL AND task_ids.root_id = $3::uuid
+         )
+         INSERT INTO task_index (node_id, workspace_id, root_id, parent_id, path, project_key, version, task_id, task_number,
+           title, status, priority, assignee, started_by, labels, due, rank, description, error,
+           created_at, created_by, updated_at, updated_by, indexed_at, id_claimed_at, event_seq,
+           recovered, last_good, last_good_version, unread_fields)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(),
+           CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint, $26, $27::jsonb, $28::int, $29::text[])
+         ON CONFLICT (node_id) DO UPDATE SET
+           root_id = EXCLUDED.root_id, parent_id = EXCLUDED.parent_id, path = EXCLUDED.path,
+           project_key = EXCLUDED.project_key, version = EXCLUDED.version, task_id = EXCLUDED.task_id,
+           task_number = EXCLUDED.task_number, title = EXCLUDED.title, status = EXCLUDED.status,
+           priority = EXCLUDED.priority, assignee = EXCLUDED.assignee, started_by = EXCLUDED.started_by,
+           labels = EXCLUDED.labels, due = EXCLUDED.due, rank = EXCLUDED.rank, description = EXCLUDED.description,
+           error = EXCLUDED.error, created_at = COALESCE(task_index.created_at, EXCLUDED.created_at),
+           created_by = COALESCE(task_index.created_by, EXCLUDED.created_by),
+           updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by, indexed_at = now(),
+           id_claimed_at = CASE WHEN task_index.task_id IS NOT DISTINCT FROM EXCLUDED.task_id
+             THEN COALESCE(task_index.id_claimed_at, EXCLUDED.id_claimed_at) ELSE EXCLUDED.id_claimed_at END,
+           event_seq = GREATEST(task_index.event_seq, EXCLUDED.event_seq),
+           recovered = EXCLUDED.recovered, last_good = EXCLUDED.last_good, last_good_version = EXCLUDED.last_good_version,
+           unread_fields = EXCLUDED.unread_fields
+         WHERE task_index.version <= EXCLUDED.version
+           AND (NOT $31::boolean OR task_index.last_good_version IS NOT DISTINCT FROM $30::int)
+         RETURNING version`,
+        [
+          file.nodeId,
+          file.workspaceId,
+          file.rootId,
+          file.parentId,
+          file.path,
+          projectKeyOfTask(file.path),
+          file.version,
+          id?.id ?? null,
+          id?.number ?? null,
+          safeText(view.title),
+          clean(view.status),
+          clean(view.priority),
+          clean(view.assignee),
+          clean(view.startedBy),
+          view.labels.map((label) => safeText(label)),
+          clean(view.due),
+          clean(view.rank),
+          safeText(parsed.description),
+          clean(parsed.error),
+          file.createdAt ?? null,
+          authorJson(file.createdBy),
+          file.updatedAt,
+          authorJson(file.updatedBy),
+          id?.key ?? null,
+          seq,
+          parsed.recovered,
+          lastGood ? JSON.stringify(safeJson(lastGood.fields)) : null,
+          lastGood?.version ?? null,
+          view.unreadFields,
+          prev?.last_good_version ?? null,
+          checked,
+        ],
+      );
+      if (!(Array.isArray(stored) && stored.length)) {
+        // An older version than the row's: ignored. Else the last good read moved: read it again.
+        const now: Array<{ version: number }> = await this.dataSource.query(`SELECT version FROM task_index WHERE node_id = $1`, [file.nodeId]);
+        if (checked && !(now[0] && now[0].version > file.version)) continue;
+        return null;
       }
+      // A file numbered past the counter (written without the API) moves the counter on.
+      if (id) await this.teams.noteTaskNumber(file.rootId, id.key, id.number);
+      if (notify) this.reportChange(file, view, prev);
+      return { ...view, recovered: parsed.recovered };
     }
+  }
+
+  /**
+   * Tells the task change listeners about a stored row: new to the index, or a newer version
+   * whose status changed. A status shown from the last good read, or one that can't be read,
+   * is no change: a file that breaks, or that reads only with recovery, never moves a task.
+   */
+  private reportChange(file: FileRef & { version: number }, view: TaskView, prev: { version: number; status: string | null } | undefined): void {
+    const status = clean(view.status);
+    const created = !prev;
+    const fromFile = status !== null && !view.unreadFields.includes('status');
+    if (!created && !(prev.version < file.version && fromFile && prev.status !== status)) return;
+    this.changeHooks.changed({
+      workspaceId: file.workspaceId,
+      nodeId: file.nodeId,
+      rootId: file.rootId,
+      path: file.path,
+      taskId: view.id ? (parseTaskId(view.id)?.id ?? null) : null,
+      title: safeText(view.title),
+      from: prev?.status ?? null,
+      to: status,
+      created,
+      version: file.version,
+      by: (created ? file.createdBy : null) ?? file.updatedBy ?? null,
+      at: new Date(file.updatedAt).toISOString(),
+    });
   }
 
   /** Stores a parsed project.md and returns the project's id. */
@@ -504,7 +549,7 @@ export class TaskIndexService {
       if (!(error instanceof FileTooLargeError)) throw error;
       const unread = { ...file, version: file.version ?? 1 };
       if (task) {
-        await this.writeTask(unread, { ...parseTaskFile('', basename(file.path)), error: tooLargeMessage('This task file') }, seq, {
+        await this.writeTask(unread, unreadableTask(basename(file.path), tooLargeMessage('This task file')), seq, {
           notify: !options.force,
         });
       }
@@ -512,7 +557,7 @@ export class TaskIndexService {
       return;
     }
     if (task) {
-      const parsed = text === null ? binaryTask(basename(file.path)) : parseTaskFile(text, basename(file.path));
+      const parsed = text === null ? unreadableTask(basename(file.path), NOT_TEXT) : parseTaskFile(text, basename(file.path));
       const created = known === null && !file.createdBy ? await this.firstVersion(storage, file.nodeId) : null;
       await this.writeTask(
         { ...file, version, createdAt: created?.at ?? file.createdAt, createdBy: created?.by ?? file.createdBy },
@@ -771,11 +816,21 @@ export class TaskIndexService {
    */
   async findTask(workspaceId: string, taskId: string, rootIds: string[] | null, options: { owner?: boolean } = {}): Promise<TaskRow | null> {
     const rows: TaskRow[] = await this.dataSource.query(
-      `SELECT ${TASK_COLUMNS} FROM task_index t ${TASK_JOINS}
+      `SELECT ${TASK_COLUMNS}, t.last_good FROM task_index t ${TASK_JOINS}
        WHERE t.workspace_id = $1 AND t.task_id = $2 AND ($3::uuid[] IS NULL OR t.root_id = ANY($3::uuid[]))
          ${options.owner ? 'AND own.node_id = t.node_id' : ''}
        ORDER BY (own.node_id = t.node_id) DESC NULLS LAST, t.id_claimed_at NULLS LAST, t.node_id LIMIT 1`,
       [workspaceId, taskId, rootIds],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** A task file's row, by its node, with its last good read. */
+  async taskByNode(workspaceId: string, nodeId: string): Promise<TaskRow | null> {
+    if (!isUuid(nodeId)) return null;
+    const rows: TaskRow[] = await this.dataSource.query(
+      `SELECT ${TASK_COLUMNS}, t.last_good FROM task_index t ${TASK_JOINS} WHERE t.workspace_id = $1 AND t.node_id = $2`,
+      [workspaceId, nodeId],
     );
     return rows[0] ?? null;
   }
@@ -864,10 +919,6 @@ const PROJECT_SELECT = `SELECT p.id, p.workspace_id, p.root_id, p.file_node_id, 
     FROM task_index t WHERE t.workspace_id = p.workspace_id AND t.project_key = p.folder_key
   ) pr ON true`;
 
-function binaryTask(name: string): ParsedTaskFile {
-  return { ...parseTaskFile('', name), error: 'Not a text file. Task files are Markdown.' };
-}
-
 function binaryProject(): ParsedProjectFile {
-  return { name: null, status: null, lead: null, targetDate: null, error: 'project.md is not a text file.' };
+  return { name: null, status: null, lead: null, targetDate: null, error: "project.md isn't a text file, so Otterflo can't read it. Make it Markdown text." };
 }

@@ -31,10 +31,39 @@ export function normalizeWord(value: string): string {
 
 /** Reads an enum value leniently; null when it isn't one of `allowed`. */
 export function readEnum<T extends string>(value: unknown, allowed: readonly T[], aliases: Record<string, T> = {}): T | null {
-  if (typeof value !== 'string') return null;
+  return readWord(value, allowed, aliases).value;
+}
+
+/**
+ * Reads an enum value leniently: in any case, with spaces, dashes or underscores, or as one of
+ * `aliases` (with or without apostrophes: "won't do"). `recovered` when it wasn't written the
+ * way `allowed` spells it.
+ */
+export function readWord<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  aliases: Record<string, T> = {},
+): { value: T | null; recovered: boolean } {
+  if (typeof value !== 'string') return { value: null, recovered: false };
+  const list = allowed as readonly string[];
+  if (list.includes(value.trim())) return { value: value.trim() as T, recovered: false };
   const word = normalizeWord(value);
-  if ((allowed as readonly string[]).includes(word)) return word as T;
-  return aliases[word] ?? null;
+  const found = list.includes(word) ? (word as T) : (aliases[word] ?? aliases[word.replace(/['’]/g, '')] ?? null);
+  return { value: found, recovered: found !== null };
+}
+
+/** Whether a line that isn't "key: value" starts with `key` ("status doing" holds `status`). */
+export function holdsKey(line: string, key: string): boolean {
+  let pattern = KEY_PATTERNS.get(key);
+  if (!pattern) KEY_PATTERNS.set(key, (pattern = new RegExp(`^${key.replace(/_/g, '[ _-]?')}(?![A-Za-z0-9_])`, 'i')));
+  return pattern.test(line.trim());
+}
+const KEY_PATTERNS = new Map<string, RegExp>();
+
+/** A line as a person wrote it, short enough for a message. */
+export function quoteLine(line: string): string {
+  const trimmed = line.trim();
+  return trimmed.length > 60 ? `${trimmed.slice(0, 57).trimEnd()}…` : trimmed;
 }
 
 /** A front matter value as trimmed text, or null when it's empty or not text-like. */
@@ -44,12 +73,19 @@ export function readText(value: unknown): string | null {
   return null;
 }
 
-/** Collects problems with a file, for its error flag. */
+/**
+ * Collects problems with a file, for its error flag. Messages are for the person who has to fix
+ * the file, who may not be technical: they say which field and what to do, in plain words.
+ */
 export class Problems {
   private readonly list: string[] = [];
 
   add(message: string): void {
     this.list.push(message);
+  }
+
+  get count(): number {
+    return this.list.length;
   }
 
   get message(): string | null {

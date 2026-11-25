@@ -167,12 +167,15 @@ describe('team keys, projects and tasks (e2e)', () => {
         teamId: marketing.id,
         projectId: project.id,
         path: '/Marketing/Spring launch/tasks/MKT-1 Draft launch emails.md',
+        nodeId: expect.any(String),
         updatedAt: expect.any(String),
         error: null,
+        recovered: false,
+        lastGoodVersion: 1,
+        unreadFields: [],
         running: null,
         lastRun: null,
         description: 'Three emails.',
-        nodeId: expect.any(String),
         version: 1,
         startedBy: null,
         createdAt: expect.any(String),
@@ -222,7 +225,10 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(board[2]).toMatchObject({ assignee: { type: 'agent', id: 'claude-code', name: 'Claude Code' }, labels: ['design'], projectId: project.id });
       expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Priya Shah' });
       expect(Object.keys(board[0]!).sort()).toEqual(
-        ['assignee', 'due', 'error', 'id', 'labels', 'lastRun', 'path', 'priority', 'projectId', 'rank', 'running', 'status', 'teamId', 'title', 'updatedAt'].sort(),
+        [
+          'assignee', 'due', 'error', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'path', 'priority', 'projectId', 'rank',
+          'recovered', 'running', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
+        ].sort(),
       );
 
       // Every team ranks its own columns; across teams, equal ranks fall back to the path.
@@ -325,11 +331,11 @@ describe('team keys, projects and tasks (e2e)', () => {
       // The counter moved past the number the file uses.
       expect((await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: 'After the gap' }).expect(201)).body.id).toBe('MKT-51');
 
-      // A file that doesn't parse stays listed, with an error.
+      // A file that isn't a valid task stays listed, with an error (its title reads, line by line).
       const teamTasks = nodeAt(workspaceId, '/Marketing/tasks')!;
       await writeFile(token, teamTasks.id, 'Notes.md', '---\ntitle: [unclosed\n---\nIdeas');
       const broken = await eventually(async () => (await tasksOf()).find((task) => String(task.path).endsWith('/Notes.md')));
-      expect(broken).toMatchObject({ id: null, title: 'Notes', status: null, error: expect.stringMatching(/not valid YAML/) });
+      expect(broken).toMatchObject({ id: null, title: '[unclosed', status: 'todo', recovered: true, error: expect.stringMatching(/This task has no id/) });
       // A copy that claims an ID another file has is flagged.
       await writeFile(token, teamTasks.id, 'MKT-2 copy.md', '---\nid: MKT-2\ntitle: A copy\n---\n');
       const copy = await eventually(async () => (await tasksOf()).find((task) => String(task.path).endsWith('/MKT-2 copy.md')));

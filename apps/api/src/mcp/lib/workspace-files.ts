@@ -1,6 +1,9 @@
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import type { Author, StorageNode, StorageVersion } from '../../storage/lib/storage.types.js';
+import { checkTaskText } from '../../tasks/lib/task-check.js';
+import { NOT_TEXT } from '../../tasks/lib/task-file.js';
+import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/lib/task-paths.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
 
 /** Files larger than this are described, not returned. */
@@ -52,6 +55,16 @@ function explain(error: unknown, path: string): never {
     throw new ToolError(`${path}: ${error.message}`);
   }
   throw error;
+}
+
+/**
+ * `taskProblem` for a task file just written: why it doesn't read cleanly as a task (contracts/
+ * tasks-api.md, "Checking before saving"), so the agent fixes its slip in the same run.
+ */
+function taskProblem(path: string, text: string | null): { taskProblem?: string } {
+  if (text === null || !isTaskPath(path)) return {};
+  const { error } = checkTaskText(path, text);
+  return error ? { taskProblem: error } : {};
 }
 
 const tooLarge = (size: number | null) =>
@@ -135,7 +148,13 @@ export class WorkspaceFiles {
           bytes,
           existing.mediaType && existing.mediaType.startsWith('text/') ? existing.mediaType : mediaTypeFor(name),
         );
-        return { path: saved.node.path, version: saved.version.version, size: saved.version.size, created: false };
+        return {
+          path: saved.node.path,
+          version: saved.version.version,
+          size: saved.version.size,
+          created: false,
+          ...taskProblem(saved.node.path, input.content),
+        };
       } catch (error) {
         if (error instanceof StorageError && error.status === 409) throw this.conflict(existing.path, baseVersion, error.current);
         explain(error, path);
@@ -148,7 +167,13 @@ export class WorkspaceFiles {
     const folder = await this.folder(parent);
     try {
       const created = await this.storage.createFile(folder.id, name, bytes, mediaTypeFor(name));
-      return { path: created.node.path, version: created.version.version, size: created.version.size, created: true };
+      return {
+        path: created.node.path,
+        version: created.version.version,
+        size: created.version.size,
+        created: true,
+        ...taskProblem(created.node.path, input.content),
+      };
     } catch (error) {
       if (error instanceof StorageError && error.status === 409) {
         throw new ToolError(`${path} was created by someone else just now. Read it, then write again with its version as baseVersion.`);
@@ -186,7 +211,22 @@ export class WorkspaceFiles {
     const path = normalizePath(input.path);
     const node = await this.file(path);
     const restored = await this.storage.restore(node.id, input.version).catch((error) => explain(error, path));
-    return { path: restored.node.path, version: restored.version.version, restoredFrom: input.version };
+    return {
+      path: restored.node.path,
+      version: restored.version.version,
+      restoredFrom: input.version,
+      ...(await this.restoredProblem(restored.node, restored.version)),
+    };
+  }
+
+  /** `taskProblem` for the version a task file was rewound to. Nothing when it can't be read back. */
+  private async restoredProblem(node: StorageNode, version: StorageVersion): Promise<{ taskProblem?: string }> {
+    if (!isTaskPath(node.path)) return {};
+    if (version.size > MAX_TASK_FILE_BYTES) return { taskProblem: tooLargeMessage('This task file') };
+    const content = await this.storage.readContent(node.id, version.version, { maxBytes: MAX_TASK_FILE_BYTES }).catch(() => null);
+    if (!content) return {};
+    const text = decodeText(content.bytes);
+    return text === null ? { taskProblem: NOT_TEXT } : taskProblem(node.path, text);
   }
 
   protected async file(path: string): Promise<StorageNode> {

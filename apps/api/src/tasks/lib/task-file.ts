@@ -14,9 +14,15 @@
 //
 //   The description, in Markdown.
 //
+// Reading is forgiving (contracts/tasks-api.md, "Files that don't read cleanly"): front matter that
+// isn't valid YAML or lost a "---" line still reads (front-matter.ts), and so do status and
+// priority words people use for Otterflo's ("doing", "p1"). Those files read with `recovered`.
+// What can't be read even so is listed in `unreadable`, and `error` says what to do in plain
+// words, for a person who may not be technical: never "YAML" or "front matter".
+//
 // Framework-free.
-import { isIsoDate, parseRef, Problems, readEnum, readText } from './fields.js';
-import { buildFrontMatterFile, joinFrontMatter, readFrontMatter, setFrontMatter, splitFrontMatter } from './front-matter.js';
+import { holdsKey, isIsoDate, parseRef, Problems, quoteLine, readText, readWord } from './fields.js';
+import { buildFrontMatterFile, joinFrontMatter, readFrontMatter, rebuildFrontMatter, setFrontMatter, splitFrontMatter } from './front-matter.js';
 import { isRank } from './rank.js';
 
 export const TASK_STATUSES = ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
@@ -29,15 +35,85 @@ export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 export const DEFAULT_TASK_STATUS: TaskStatus = 'todo';
 export const DEFAULT_TASK_PRIORITY: TaskPriority = 'none';
 
+/** Words people use for the statuses, after normalizeWord (lower case, spaces and dashes as "_"). */
 const STATUS_ALIASES: Record<string, TaskStatus> = {
-  cancelled: 'canceled',
   to_do: 'todo',
+  open: 'todo',
+  new: 'todo',
+  planned: 'todo',
   inprogress: 'in_progress',
+  doing: 'in_progress',
+  wip: 'in_progress',
+  started: 'in_progress',
+  active: 'in_progress',
   review: 'in_review',
   inreview: 'in_review',
+  reviewing: 'in_review',
+  qa: 'in_review',
+  finished: 'done',
+  complete: 'done',
   completed: 'done',
+  closed: 'done',
+  shipped: 'done',
+  icebox: 'backlog',
+  later: 'backlog',
+  someday: 'backlog',
+  cancelled: 'canceled',
+  dropped: 'canceled',
+  wontfix: 'canceled',
+  wont_fix: 'canceled',
+  wont_do: 'canceled',
 };
-const PRIORITY_ALIASES: Record<string, TaskPriority> = { no_priority: 'none' };
+const PRIORITY_ALIASES: Record<string, TaskPriority> = {
+  no_priority: 'none',
+  p0: 'urgent',
+  p1: 'high',
+  p2: 'medium',
+  p3: 'low',
+  normal: 'medium',
+};
+
+/** The fields Otterflo reads from a task file, by the names the API gives them. */
+export const TASK_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'startedBy', 'labels', 'due', 'rank'] as const;
+export type TaskField = (typeof TASK_FIELDS)[number];
+
+/** Each field's key in the file. */
+const KEY: Record<TaskField, string> = {
+  id: 'id',
+  title: 'title',
+  status: 'status',
+  priority: 'priority',
+  assignee: 'assignee',
+  startedBy: 'started_by',
+  labels: 'labels',
+  due: 'due',
+  rank: 'rank',
+};
+/** The keys in the order a task file lists them. */
+export const TASK_KEYS: readonly string[] = TASK_FIELDS.map((field) => KEY[field]);
+
+/** How a field's line looks, for messages. */
+const EXAMPLE: Record<TaskField, string> = {
+  id: 'id: MKT-12',
+  title: 'title: Draft launch emails',
+  status: 'status: todo',
+  priority: 'priority: high',
+  assignee: 'assignee: user:<id>',
+  startedBy: 'started_by: user:<id>',
+  labels: 'labels: [email, launch]',
+  due: 'due: 2026-12-04',
+  rank: 'rank: a0',
+};
+
+const STATUS_NAMES = 'Backlog, Todo, In progress, In review, Done or Canceled';
+const PRIORITY_NAMES = 'Urgent, High, Medium, Low or None';
+
+/** The error for a file without the task's details Otterflo could find. */
+export const NO_DETAILS =
+  'Otterflo can\'t find this task\'s details (id, title, status) at the top of the file. ' +
+  'Put them there between two lines of three dashes (---), one per line, such as "status: todo".';
+/** The error for a task file that isn't text. */
+export const NOT_TEXT = "This isn't a text file, so Otterflo can't read it as a task. Task files are Markdown text.";
 
 /** "MKT-12": a team key, a dash and the team's task number. */
 export const TASK_ID_PATTERN = '^[A-Za-z]{2,5}-[0-9]{1,9}$';
@@ -79,7 +155,7 @@ export interface TaskFields {
   /** The readable ID, "MKT-12"; null when the file has none. */
   id: string | null;
   title: string;
-  /** Null when the file's status isn't one of TASK_STATUSES. */
+  /** Null when the file's status can't be read. */
   status: TaskStatus | null;
   priority: TaskPriority | null;
   /** "user:<id>" or "agent:<id>". */
@@ -95,8 +171,15 @@ export interface TaskFields {
 export interface ParsedTaskFile extends TaskFields {
   /** The Markdown after the front matter. */
   description: string;
-  /** Why the file is not a valid task, or null. The other fields hold what could be read. */
+  /** Why the file is not a valid task, in plain words, or null. The other fields hold what could be read. */
   error: string | null;
+  /**
+   * The file read only by recovering a slip: front matter that isn't valid YAML or lost a "---"
+   * line, or a status or priority word Otterflo spells another way. What was recovered reads.
+   */
+  recovered: boolean;
+  /** The fields that couldn't be read, in TASK_FIELDS order: `error` says why. */
+  unreadable: TaskField[];
 }
 
 /** The description in a body: without the blank line after the front matter and trailing space. */
@@ -108,13 +191,18 @@ export function descriptionOf(body: string): string {
 
 const bodyFor = (description: string) => (description.trim() ? `\n${description.trimEnd()}\n` : '');
 
-/** Reads a task file. Never throws: problems are reported in `error`. */
-export function parseTaskFile(text: string, fileName: string): ParsedTaskFile {
+/** A value as a person wrote it, for a message. */
+function shown(value: unknown): string {
+  if (typeof value === 'string') return quoteLine(value);
+  if (Array.isArray(value)) return quoteLine(value.map(shown).join(', '));
+  if (value && typeof value === 'object') return quoteLine(JSON.stringify(value));
+  return String(value);
+}
+
+/** A file Otterflo can't read at all (not text, or too large), with `error`: every field is unread. */
+export function unreadableTask(fileName: string, error: string, description = ''): ParsedTaskFile {
   const fromName = readTaskFileName(fileName);
-  const { parts, data, error } = readFrontMatter(text);
-  const description = descriptionOf(parts.body);
-  const problems = new Problems();
-  const fallback: ParsedTaskFile = {
+  return {
     id: fromName.id,
     title: fromName.title,
     status: null,
@@ -125,73 +213,185 @@ export function parseTaskFile(text: string, fileName: string): ParsedTaskFile {
     due: null,
     rank: null,
     description,
-    error: null,
+    error,
+    recovered: false,
+    unreadable: [...TASK_FIELDS],
   };
-  if (error) return { ...fallback, error };
-  if (parts.yaml === null) {
-    return { ...fallback, error: 'No front matter. A task file starts with a "---" block with its id, title and status.' };
-  }
+}
+
+/** "a, b", "[a, b" or "'a', b" as labels. */
+function splitLabels(value: string): string[] {
+  return value
+    .trim()
+    .replace(/^\[/, '')
+    .replace(/\]$/, '')
+    .split(',')
+    .map((label) => bareLabel(label.trim()))
+    .filter(Boolean);
+}
+
+/** A label without quotes around it, matching or not. */
+function bareLabel(value: string): string {
+  const quote = value[0];
+  if ((quote === '"' || quote === "'") && value.endsWith(quote) && value.length > 1) return value.slice(1, -1).trim();
+  return value.replace(/^["']|["']$/g, '').trim();
+}
+
+interface TaskRead {
+  parsed: ParsedTaskFile;
+  front: ReturnType<typeof readFrontMatter>;
+  /** Fields the front matter gives a value. */
+  present: Set<TaskField>;
+  /** Fields read by recognizing a word Otterflo spells another way (status, priority). */
+  reworded: Set<TaskField>;
+}
+
+function readTask(text: string, fileName: string): TaskRead {
+  const fromName = readTaskFileName(fileName);
+  const front = readFrontMatter(text);
+  const description = descriptionOf(front.parts.body);
+  const present = new Set<TaskField>();
+  const reworded = new Set<TaskField>();
+  if (front.parts.yaml === null) return { parsed: unreadableTask(fileName, NO_DETAILS, description), front, present, reworded };
+
+  const { data } = front;
+  const problems = new Problems();
+  const unreadable = new Set<TaskField>();
+  const has = (field: TaskField) => {
+    const value = data[KEY[field]];
+    return typeof value === 'string' ? value.trim() !== '' : value !== undefined && value !== null;
+  };
+  for (const field of TASK_FIELDS) if (has(field)) present.add(field);
+  const cannot = (field: TaskField, message: string) => {
+    problems.add(message);
+    unreadable.add(field);
+  };
+  /** A line that isn't "key: value" but holds the field, when no other line gives it. */
+  const stray = (field: TaskField): boolean => {
+    const line = has(field) ? undefined : front.strays.find((s) => holdsKey(s, KEY[field]));
+    if (line) cannot(field, `Otterflo can't read the line "${quoteLine(line)}". Put a colon after ${KEY[field]}, as in "${EXAMPLE[field]}".`);
+    return !!line;
+  };
 
   let id = fromName.id;
-  const rawId = readText(data.id);
-  if (rawId) {
-    const parsed = parseTaskId(rawId);
+  if (has('id')) {
+    const raw = readText(data.id);
+    const parsed = raw ? parseTaskId(raw) : null;
     if (parsed) id = parsed.id;
-    else problems.add(`The id "${rawId}" should look like MKT-12.`);
-  } else if (!id) {
-    problems.add('No id. Add one such as MKT-12, or create tasks with the API.');
+    else cannot('id', `The id "${shown(data.id)}" isn't a task ID. Write it like MKT-12: the team's key, a dash and a number.`);
+  } else if (!stray('id') && !id) {
+    cannot('id', 'This task has no id. Add a line such as "id: MKT-12".');
   }
 
-  const title = readText(data.title) ?? fromName.title;
+  let title = fromName.title;
+  if (has('title')) {
+    const raw = readText(data.title);
+    if (raw) title = raw;
+    else cannot('title', 'The title can\'t be read. Write it on one line, such as "title: Draft launch emails".');
+  } else {
+    stray('title');
+  }
 
   let status: TaskStatus | null = DEFAULT_TASK_STATUS;
-  if (data.status !== undefined && data.status !== null) {
-    status = readEnum(data.status, TASK_STATUSES, STATUS_ALIASES);
-    if (!status) problems.add(`The status "${String(data.status)}" should be one of ${TASK_STATUSES.join(', ')}.`);
+  if (has('status')) {
+    const word = readWord(data.status, TASK_STATUSES, STATUS_ALIASES);
+    status = word.value;
+    if (!word.value) cannot('status', `The status "${shown(data.status)}" isn't one Otterflo knows. Pick ${STATUS_NAMES}.`);
+    else if (word.recovered) reworded.add('status');
+  } else if (stray('status')) {
+    status = null;
   }
 
   let priority: TaskPriority | null = DEFAULT_TASK_PRIORITY;
-  if (data.priority !== undefined && data.priority !== null) {
-    priority = readEnum(data.priority, TASK_PRIORITIES, PRIORITY_ALIASES);
-    if (!priority) problems.add(`The priority "${String(data.priority)}" should be one of ${TASK_PRIORITIES.join(', ')}.`);
+  if (has('priority')) {
+    const word = readWord(data.priority, TASK_PRIORITIES, PRIORITY_ALIASES);
+    priority = word.value;
+    if (!word.value) cannot('priority', `The priority "${shown(data.priority)}" isn't one Otterflo knows. Pick ${PRIORITY_NAMES}.`);
+    else if (word.recovered) reworded.add('priority');
+  } else if (stray('priority')) {
+    priority = null;
   }
 
-  const assignee = readRef(data.assignee, 'assignee', ['user', 'agent'], problems);
-  const startedBy = readRef(data.started_by, 'started_by', ['user'], problems);
+  let assignee: string | null = null;
+  if (has('assignee')) {
+    assignee = readRef(data.assignee, ['user', 'agent']);
+    if (!assignee) {
+      cannot(
+        'assignee',
+        `Otterflo can't tell who the assignee "${shown(data.assignee)}" is. ` +
+          'Write user:<id> for a person or agent:<id> for an agent, or pick someone in Otterflo.',
+      );
+    }
+  } else {
+    stray('assignee');
+  }
+
+  let startedBy: string | null = null;
+  if (has('startedBy')) {
+    startedBy = readRef(data.started_by, ['user']);
+    const message = `Otterflo can't tell who "started_by: ${shown(data.started_by)}" names. Write it as user:<id>, or remove the line.`;
+    if (!startedBy) cannot('startedBy', message);
+  } else {
+    stray('startedBy');
+  }
 
   let labels: string[] = [];
-  if (Array.isArray(data.labels)) {
-    labels = data.labels.map((label) => readText(label)).filter((label): label is string => !!label);
-  } else if (typeof data.labels === 'string') {
-    labels = data.labels.split(',').map((label) => label.trim()).filter(Boolean);
-  } else if (data.labels !== undefined && data.labels !== null) {
-    problems.add('labels should be a list, such as [email, launch].');
+  if (has('labels')) {
+    if (Array.isArray(data.labels)) labels = data.labels.map((label) => readText(label)).filter((label): label is string => !!label);
+    else if (typeof data.labels === 'string') labels = splitLabels(data.labels);
+    else cannot('labels', 'The labels can\'t be read. Write them as a list, such as "labels: [email, launch]".');
+  } else {
+    stray('labels');
   }
   labels = [...new Set(labels)];
 
   let due: string | null = null;
-  if (data.due !== undefined && data.due !== null && data.due !== '') {
+  if (has('due')) {
     if (isIsoDate(data.due)) due = data.due;
-    else problems.add(`The due date "${String(data.due)}" should look like 2026-12-04.`);
+    else cannot('due', `The due date "${shown(data.due)}" isn't a date Otterflo can read. Write it like 2026-12-04.`);
+  } else {
+    stray('due');
   }
 
   let rank: string | null = null;
-  if (data.rank !== undefined && data.rank !== null && data.rank !== '') {
+  if (has('rank')) {
     const raw = String(data.rank);
     if (isRank(raw)) rank = raw;
-    else problems.add(`The rank "${raw}" is not a valid rank.`);
+    else cannot('rank', `The rank "${shown(data.rank)}" isn't one Otterflo can use. Remove the line, then drag the task where you want it.`);
+  } else {
+    stray('rank');
   }
 
-  return { id, title, status, priority, assignee, startedBy, labels, due, rank, description, error: problems.message };
+  return {
+    parsed: {
+      id,
+      title,
+      status,
+      priority,
+      assignee,
+      startedBy,
+      labels,
+      due,
+      rank,
+      description,
+      error: problems.message,
+      recovered: front.recovered || reworded.size > 0,
+      unreadable: TASK_FIELDS.filter((field) => unreadable.has(field)),
+    },
+    front,
+    present,
+    reworded,
+  };
 }
 
-function readRef(value: unknown, field: string, types: Array<'user' | 'agent'>, problems: Problems): string | null {
-  if (value === undefined || value === null || value === '') return null;
+/** Reads a task file, forgivingly. Never throws: problems are reported in `error`. */
+export function parseTaskFile(text: string, fileName: string): ParsedTaskFile {
+  return readTask(text, fileName).parsed;
+}
+
+function readRef(value: unknown, types: Array<'user' | 'agent'>): string | null {
   const ref = typeof value === 'string' ? parseRef(value) : null;
-  if (ref && types.includes(ref.type)) return `${ref.type}:${ref.id}`;
-  const shape = types.map((type) => `${type}:<id>`).join(' or ');
-  problems.add(`${field} "${String(value)}" should look like ${shape}.`);
-  return null;
+  return ref && types.includes(ref.type) ? `${ref.type}:${ref.id}` : null;
 }
 
 /** A new task file. */
@@ -225,22 +425,45 @@ export interface TaskChanges {
   description?: string;
 }
 
+/** A field's value as the file holds it: no labels is no line. */
+const fileValue = (field: TaskField, value: unknown) => (field === 'labels' && Array.isArray(value) && !value.length ? null : value);
+
+const CHANGE_FIELDS = ['title', 'status', 'priority', 'assignee', 'startedBy', 'labels', 'due', 'rank'] as const;
+
+/** Whether the changes change what the file says: a field it can't read always does. */
+function changesAnything(parsed: ParsedTaskFile, changes: TaskChanges): boolean {
+  const fieldChanges = CHANGE_FIELDS.some((field) => {
+    const value = changes[field];
+    if (value === undefined) return false;
+    return parsed.unreadable.includes(field) || JSON.stringify(parsed[field] ?? null) !== JSON.stringify(value ?? null);
+  });
+  return fieldChanges || (changes.description !== undefined && parsed.description !== changes.description.trimEnd());
+}
+
 /**
  * Applies changes to a task file's text. Only the changed front matter values are rewritten;
  * other keys (known or not), comments and the body stay exactly as they were, unless the
- * description itself changes.
+ * description itself changes. A status or priority Otterflo read from another word is written
+ * its way too. Front matter that read only with recovery can't be edited in place, so it is
+ * rewritten whole, cleanly, with every value Otterflo read (rebuildFrontMatter). Changes that
+ * change nothing leave the file as it is.
  */
-export function updateTaskFile(text: string, changes: TaskChanges): string {
-  let next = setFrontMatter(text, {
+export function updateTaskFile(text: string, changes: TaskChanges, fileName = ''): string {
+  const { parsed, front, present, reworded } = readTask(text, fileName);
+  if (parsed.recovered && !changesAnything(parsed, changes)) return text;
+  const values: Record<string, unknown> = {
     title: changes.title,
     status: changes.status,
     priority: changes.priority,
     assignee: changes.assignee,
     started_by: changes.startedBy,
-    labels: changes.labels === undefined ? undefined : changes.labels.length ? changes.labels : null,
+    labels: changes.labels === undefined ? undefined : fileValue('labels', changes.labels),
     due: changes.due,
     rank: changes.rank,
-  });
+  };
+  const spelled = front.recovered ? [...present].filter((field) => !parsed.unreadable.includes(field)) : [...reworded];
+  for (const field of spelled) if (values[KEY[field]] === undefined) values[KEY[field]] = fileValue(field, parsed[field]);
+  let next = setFrontMatter(text, values, { order: TASK_KEYS });
   if (changes.description !== undefined) {
     const parts = splitFrontMatter(next);
     if (descriptionOf(parts.body) !== changes.description.trimEnd()) {
@@ -248,4 +471,15 @@ export function updateTaskFile(text: string, changes: TaskChanges): string {
     }
   }
   return next;
+}
+
+/**
+ * A clean task file with `fields`, for a repair: the front matter rewritten whole, in Otterflo's
+ * order, keeping keys Otterflo doesn't know (and lines it couldn't read, as comments). The text
+ * after the front matter, or the whole file when it had none Otterflo could find, is kept as it is.
+ */
+export function repairTaskFile(text: string, fields: TaskFields & { id: string }): string {
+  const values: Record<string, unknown> = {};
+  for (const field of TASK_FIELDS) values[KEY[field]] = fileValue(field, fields[field]);
+  return rebuildFrontMatter(readFrontMatter(text), values, TASK_KEYS);
 }

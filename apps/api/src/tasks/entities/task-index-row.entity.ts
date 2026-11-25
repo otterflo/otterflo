@@ -85,9 +85,25 @@ export class TaskIndexRow {
   @Column({ type: 'text', default: '' })
   description: string;
 
-  /** Why the file is not a valid task, or null. */
+  /** Why the file is not a valid task, in plain words, or null. */
   @Column({ type: 'text', nullable: true })
   error: string | null;
+
+  /** The file read only by recovering a slip (contracts/tasks-api.md, "Files that don't read cleanly"). */
+  @Column({ type: 'boolean', default: false })
+  recovered: boolean;
+
+  /** The fields of the file's last version that read cleanly (lib/last-good.ts), or null when none did. */
+  @Column({ type: 'jsonb', nullable: true })
+  lastGood: Record<string, unknown> | null;
+
+  /** That version. */
+  @Column({ type: 'integer', nullable: true })
+  lastGoodVersion: number | null;
+
+  /** The fields this row shows from the last good read, because the file's version can't give them. */
+  @Column({ type: 'text', array: true, default: '{}' })
+  unreadFields: string[];
 
   @Column({ type: 'timestamptz', nullable: true })
   createdAt: Date | null;

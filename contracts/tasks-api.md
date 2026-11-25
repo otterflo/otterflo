@@ -42,7 +42,7 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
   - `assignee` is `{ type: "user" | "agent", id, name }`.
   - `running` is `{ runId, agentName, startedFor, startedAt }` while an agent run is on the task (queued, running or waiting for approval), and null otherwise. `startedFor` is the name of the person the run acts for, so the board shows "<agentName> for <startedFor>". `startedAt` is when that person started the run.
   - `lastRun` is `{ status, changedFiles }` for the task's newest agent run, of any status (`queued`, `running`, `waiting_approval`, `finished`, `failed` or `stopped`), and null when it has none. `changedFiles` is how many files the run changed (the Run's `changedFiles`), so In review cards don't read each task's activity. Like `running`, only the file that owns the ID has one.
-- **Task:** `TaskSummary` plus `{ description, nodeId, version, startedBy, createdAt, createdBy, updatedBy }`.
+- **Task:** `TaskSummary` plus `{ description, version, startedBy, createdAt, createdBy, updatedBy }`.
   - `startedBy` is `{ type: "user", id, name }` or null: who started the task's latest run. `createdBy` and `updatedBy` are `{ userId, name, agent: { id, name } | null }`, as the storage service records them.
 - **Comment:** `{ id, taskId, content, author: { userId, name, agent }, createdAt }`.
 - **Activity item:** `{ type: "comment" | "version" | "run", at, by, comment?, version?, restoredFrom?, changes?, run? }`, oldest first.
@@ -70,7 +70,7 @@ Tasks are Markdown files with front matter, in a project's `tasks/` folder or a 
 - Change events apply in any order: each row keeps the last event it took (`seq`), and an older one that comes late is ignored. A file is indexed as storage has it when its event is applied. A failed event is retried, and skipped after 8 failures of its own, counted in Redis per event (`otterflo:tasks-index:failures:<entry id>`, kept a day, deleted once the event is applied or skipped). Failures while storage or Postgres is down don't count, however often the event is delivered meanwhile. If the stream or its consumer group disappears, the API makes the group again.
 - A reindex goes on past a file it can't read: that file keeps its row, and the others are rebuilt.
 - `running` and `lastRun` come from the runs table in the list's own query, so the board needs one request and one query, however many tasks it shows.
-- **Task changes for automations.** When the index stores a task file it had no row for, or a newer version whose status differs, it tells the automations' task triggers (`task.created`, `task.status_changed`: `contracts/automations.md`, "Event"), in the background, so the index never waits for them. Whichever write stores a version first reports it: the API's own write or the change event. A reindex reports nothing.
+- **Task changes for automations.** When the index stores a task file it had no row for, or a newer version whose status differs and is read from the file (a status shown from the last good read, or one that can't be read, is no change), it tells the automations' task triggers (`task.created`, `task.status_changed`: `contracts/automations.md`, "Event"), in the background, so the index never waits for them. Whichever write stores a version first reports it: the API's own write or the change event. A reindex reports nothing.
 
 ## Files that don't read cleanly
 
@@ -81,21 +81,21 @@ People edit task files by hand, in Otterflo's Markdown view, in their own editor
 - A missing closing `---`: the front matter ends at the first blank line, or at the first line that isn't `key: value`.
 - A missing opening `---`: a run of `key: value` lines at the top of the file is the front matter when it has `id:` and either `title:` or `status:`.
 - Status words in any case, with spaces, dashes or underscores, and common words for them: `doing`, `wip`, `started`, `active` are `in_progress`; `open`, `new`, `planned` are `todo`; `review`, `reviewing`, `qa` are `in_review`; `finished`, `complete`, `completed`, `closed`, `shipped` are `done`; `icebox`, `later`, `someday` are `backlog`; `cancelled`, `dropped`, `wontfix`, `won't do` are `canceled`. Priority: `p0` to `p3` are `urgent`, `high`, `medium`, `low`, and `normal` is `medium`.
-- The file itself isn't changed by reading it. The next change the API makes to it rewrites the whole front matter cleanly, since invalid YAML can't be edited in place.
+- The file itself isn't changed by reading it. The next change the API makes to it writes it cleanly. Front matter that isn't valid YAML, or lost a `---` line, is rewritten whole, since it can't be edited in place: keys Otterflo doesn't know are kept, and lines it can't read are kept as comments. In valid YAML, a recovered status or priority is written the way Otterflo spells it, in place. A change that changes nothing writes nothing.
 
 **Never hidden: the last good read.** When a field can't be read even so, the row keeps the value it had in the file's last version that read cleanly, and `error` says what's wrong in plain words, without YAML terms ("The status "doing!" isn't one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.").
-- `lastGoodVersion` is the file version those values come from, or null when the file never read cleanly.
+- `lastGoodVersion` is the file version those values come from (the current version, when it reads cleanly), or null when the file never read cleanly. A version reads cleanly when it has no `error`, recovered or not.
 - `unreadFields` lists the fields shown from that version, such as `["status", "title"]`, or `[]`.
 - A file that never read cleanly has `lastGoodVersion: null`. Its title comes from the file name, and fields it can't read are null; a null `status` puts it in the board's "Needs fixing" group.
 - Recovered values are readable values: `unreadFields` never lists them.
 
 **Repair.** `POST /v1/workspaces/:id/tasks/repair` `{ nodeId, baseVersion? }` writes a clean file, as the person (a new version):
-- The front matter is rebuilt from the fields as the row shows them: what reads now, else the last good read, else defaults. A file with no ID gets the next ID from its team's counter, the title from its file name, and status `todo`.
-- The description is the text after the front matter, or the whole file when it had no front matter Otterflo could find. Nothing else in it changes.
-- It answers the Task. `409` with the current Task for a stale `baseVersion`; `400` for a file that isn't in a `tasks/` folder; `403` for a person who can't write the folder; `404` for a file they can't see. A file that already reads cleanly is rewritten only when it was `recovered`, else returned as it is.
+- The front matter is rebuilt from the fields as the row shows them: what reads now, else the last good read, else defaults. A file with no ID gets the next ID from its team's counter; with nothing else to go on, the title comes from its file name and the status is `todo`.
+- The description is the text after the front matter, or the whole file when it had no front matter Otterflo could find. Nothing else in it changes. Keys Otterflo doesn't know are kept, and lines it can't read are kept as comments. The file keeps its name.
+- It answers the Task. `409` with the current Task for a stale `baseVersion`; `400` for a file that isn't in a `tasks/` folder (or is over 512 KB, or isn't text); `403` for a person who can't write the folder; `404` for a file they can't see. A file that already reads cleanly is rewritten only when it was `recovered`, else returned as it is.
 - Going back to the last good version instead is the storage service's restore (`POST /v1/nodes/{nodeId}/restore` with `lastGoodVersion`).
 
-**Checking before saving.** `POST /v1/workspaces/:id/tasks/check` `{ path, text }` reads `text` as the index would read a file at `path`, and saves nothing. It answers `{ task, error, recovered, fields }`: `task` is false for a path that isn't a task file (then the rest is null), and `fields` holds what was read (`id`, `title`, `status`, `priority`, `assignee`, `labels`, `due`). Any member of the workspace may call it; it reads no file. The web app calls it before saving a task file's raw Markdown. The MCP server's file tools run the same check after writing a task file and add `taskProblem` (the `error`) to their answer when it doesn't read cleanly, so an agent fixes its own slip in the same run.
+**Checking before saving.** `POST /v1/workspaces/:id/tasks/check` `{ path, text }` reads `text` as the index would read a file at `path`, and saves nothing. It answers `{ task, error, recovered, fields }`: `task` is false for a path that isn't a task file (then the rest is null), and `fields` holds what was read (`id`, `title`, `status`, `priority`, `assignee`, `labels`, `due`; `assignee` as written, `user:<id>` or `agent:<id>`). Any member of the workspace may call it; it reads no file. The web app calls it before saving a task file's raw Markdown. The MCP server's file tools run the same check after writing a task file (`write_file`, and `restore_version` for the version it went back to) and add `taskProblem` (the `error`) to their answer when it doesn't read cleanly, so an agent fixes its own slip in the same run.
 
 ## Inbox
 
@@ -129,7 +129,7 @@ Added to the six file tools in `contracts/product-api.md`:
 ### Files
 
 - New task files are named `<ID> <Title>.md`, such as `MKT-12 Draft launch emails.md`. Characters some desktops can't use in file names are left out; the title in the front matter is kept as written.
-- A title change renames the file. Every other change only edits the front matter values it changes, so comments, other keys and the body stay as they were.
+- A title change renames the file. Every other change only edits the front matter values it changes, so comments, other keys and the body stay as they were. (Front matter that reads only with recovery is rewritten whole: "Files that don't read cleanly".)
 - `project.md` front matter holds `name`, `status`, `lead` (`user:<id>`) and `target_date`. The project's name is its folder's name; the API keeps `name` in the file in step.
 - `POST /v1/workspaces/:id/projects` on a folder that exists without a `project.md` turns that folder into the project. A folder that already has one answers `409`.
 
@@ -181,6 +181,13 @@ The runs service connects through these `TasksService` methods:
 - `setStatusAs({ workspaceId, taskId, userId, status?, agent?, startedBy?, onlyFrom?, assignee?, assigneeIf?, guard? })` changes the file that owns the task's ID, as that person, recorded as "<agent> for <person>". `startedBy` (a user id) is saved as `started_by`. With `onlyFrom`, the status (and its rank) changes only while it is one of those; the rest of the change still applies. `assignee` (`user:<id>`, `agent:<id>` or null) changes the assignee too; with `assigneeIf`, only while the assignee is still that. Without `status`, only the assignee changes (a failed or stopped run). `guard` is checked just before each save; false leaves the task as it is.
 - `listInReviewStartedBy(workspaceId, userId)` lists the tasks in In review whose latest run that person started, for the Inbox.
 - `forRun`, `folderOf` and `canSeeRuns` read a task for a start, the folder for the runner's context (with its share root, for the run's storage token), and whether someone may see a task's runs.
+
+### What changed with the file safeguards (2026-11-24)
+
+- Task files and `project.md` are read forgivingly, and a task file that doesn't read cleanly shows its last good read ("Files that don't read cleanly"). Errors are in plain words.
+- TaskSummary gains `nodeId`, `recovered`, `lastGoodVersion` and `unreadFields`.
+- New: `POST /v1/workspaces/:id/tasks/repair` and `POST /v1/workspaces/:id/tasks/check`; the MCP file tools add `taskProblem`.
+- A change to a file whose front matter isn't valid YAML is no longer refused (`400`): it is rewritten cleanly. So is `project.md`'s.
 
 ### What changed on 2026-11-22
 

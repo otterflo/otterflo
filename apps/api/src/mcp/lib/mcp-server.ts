@@ -108,7 +108,9 @@ export function createMcpServer(
       title: 'Write a file',
       description:
         'Creates a file (and missing folders) or saves new content as a new version. Pass baseVersion, the version you ' +
-        'read: if someone saved after it, nothing is written and the error names the current version.',
+        'read: if someone saved after it, nothing is written and the error names the current version. ' +
+        'After writing a task file (a .md file in a tasks/ folder), the answer has taskProblem when it ' +
+        "doesn't read as a task: fix the file and write it again.",
       inputSchema: {
         path,
         content: z.string().max(10_000_000).describe('The whole new content, as UTF-8 text.'),
@@ -145,7 +147,9 @@ export function createMcpServer(
     'restore_version',
     {
       title: 'Restore a version',
-      description: 'Rewinds a file to an earlier version. History is kept: the restored content becomes a new version.',
+      description:
+        'Rewinds a file to an earlier version. History is kept: the restored content becomes a new version. ' +
+        "For a task file, the answer has taskProblem when that version doesn't read as a task.",
       inputSchema: { path, version: version.describe('The version to go back to.') },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },

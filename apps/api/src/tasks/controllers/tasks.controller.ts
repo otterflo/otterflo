@@ -17,11 +17,14 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import {
   ActivityItemDto,
+  CheckTaskDto,
+  CheckTaskResultDto,
   CommentDto,
   CreateCommentDto,
   CreateTaskDto,
   ListTasksQueryDto,
   ReindexDto,
+  RepairTaskDto,
   TaskDto,
   TaskSummaryDto,
   TaskWorkspaceQueryDto,
@@ -69,6 +72,35 @@ export class TasksController {
   async reindex(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<ReindexDto> {
     await this.tasks.reindex(actor, id);
     return { status: 'started' };
+  }
+
+  @Post('workspaces/:id/tasks/repair')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "Repair a task file that doesn't read cleanly",
+    description:
+      'Rewrites the file as the person (a new version): the front matter is rebuilt from the fields as the board shows them ' +
+      '(what reads now, else the last good read, else defaults), and the rest of the file is kept. A file with no ID gets the ' +
+      "team's next one. A file that reads cleanly is rewritten only when it was `recovered`.",
+  })
+  @ApiOkResponse({ type: TaskDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'The file is not in a tasks/ folder.' })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'The caller can not write the folder.' })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'The caller can not see the file.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'The file changed after `baseVersion`. `error.current` is the current task.' })
+  repair(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: RepairTaskDto): Promise<TaskDto> {
+    return this.tasks.repair({ actor }, id, body);
+  }
+
+  @Post('workspaces/:id/tasks/check')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Check a task file before saving it',
+    description: 'Reads `text` as the index would read a file at `path`, and saves nothing. Any member of the workspace.',
+  })
+  @ApiOkResponse({ type: CheckTaskResultDto })
+  check(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CheckTaskDto): Promise<CheckTaskResultDto> {
+    return this.tasks.check(actor, id, body);
   }
 
   @Get('tasks/:taskId')

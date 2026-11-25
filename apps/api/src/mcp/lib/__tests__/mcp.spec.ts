@@ -188,6 +188,10 @@ class FakeStorage {
   async versions(nodeId: string) {
     return [...(this.history.get(nodeId) ?? [])].reverse();
   }
+  async restore(nodeId: string, version: number) {
+    const node = this.nodes.find((n) => n.id === nodeId)!;
+    return this.commit(node, this.contents.get(`${nodeId}@${version}`)!, 'text/markdown');
+  }
 }
 
 function files() {
@@ -342,5 +346,23 @@ describe('the task tools of a task run', () => {
       ['list', { team: 'Sales' }],
       ['get', { id: 'SAL-1' }],
     ]);
+  });
+});
+
+describe('task files written through the file tools', () => {
+  it('adds taskProblem when a task file does not read cleanly, so the agent fixes its slip', async () => {
+    const { files: workspace } = files();
+    const path = '/General/tasks/GEN-1 Order lunch.md';
+    const created = await workspace.writeFile({ path, content: '---\nid: GEN-1\ntitle: Order lunch\nstatus: whenever\n---\n' });
+    expect(created).toMatchObject({ created: true, taskProblem: expect.stringMatching(/^The status "whenever" isn't one Otterflo knows\./) });
+
+    // A file that reads, if only with recovery, has no problem; nor does a file outside a tasks/ folder.
+    const fixed = await workspace.writeFile({ path, content: '---\nid: GEN-1\ntitle: Order: lunch\nstatus: doing\n---\n', baseVersion: 1 });
+    expect(fixed).toEqual({ path, version: 2, size: expect.any(Number), created: false });
+    expect(await workspace.writeFile({ path: '/General/notes.md', content: '---\nstatus: whenever\n---\n' })).not.toHaveProperty('taskProblem');
+
+    // Rewinding to the broken version says so too.
+    expect(await workspace.restoreVersion({ path, version: 1 })).toMatchObject({ version: 3, taskProblem: expect.stringMatching(/status "whenever"/) });
+    expect(await workspace.restoreVersion({ path, version: 2 })).not.toHaveProperty('taskProblem');
   });
 });
