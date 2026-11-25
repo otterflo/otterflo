@@ -34,3 +34,14 @@ export function isSheetKind(kind: FileKind): boolean {
 
 /** Larger text files open as a preview only, to keep the editor fast. */
 export const MAX_EDITABLE_BYTES = 2 * 1024 * 1024;
+
+/** CSV and TSV open in the table, which keeps up with bigger files than the text editor (W69b). */
+export const MAX_TABLE_BYTES = 10 * 1024 * 1024;
+
+/** A table with more rows than this opens read-only (W69b). */
+export const MAX_TABLE_ROWS = 50_000;
+
+/** The largest file of this kind the editor edits; larger ones open read-only. */
+export function maxEditableBytes(kind: FileKind): number {
+  return kind === "csv" || kind === "tsv" ? MAX_TABLE_BYTES : MAX_EDITABLE_BYTES;
+}

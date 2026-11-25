@@ -9,6 +9,7 @@ import type { CommitResult, StorageNode } from "@/lib/storage/types";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
+import { fileTextQuery } from "./content";
 import { filesStore } from "./files-store";
 import { checkCreate, checkMove, checkRename, nodeDelta, removedDelta, uploadNames } from "./tree-ops";
 
@@ -208,6 +209,14 @@ export function useFileActions() {
             mediaType: mediaType || node?.mediaType || mediaTypeFromName(name),
           }),
         );
+        // The saved text is the new version's: seed it before the tree moves to that version,
+        // so the open file never reloads (and a body never loses its selection or history).
+        queryClient.setQueryData(fileTextQuery(session.storage, workspace.id, nodeId, result.version.version).queryKey, {
+          text,
+          version: result.version.version,
+          mediaType: result.version.mediaType ?? null,
+          contentHash: result.version.contentHash,
+        });
         applyNode(result.node);
         syncActivity.dismissFailed();
         return { result };
