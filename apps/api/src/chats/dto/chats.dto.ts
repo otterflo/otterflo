@@ -107,6 +107,23 @@ export class CreateMessageDto {
 }
 
 /** `GET /v1/chats/:chatId/messages`: a page of the newest messages, oldest first. */
+/** `GET /v1/workspaces/:id/chats`: with `file`, only the chats that used that file. */
+export class ListChatsQueryDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'A file: only chats with a message that attached it, or a run that changed it (by `path`).',
+  })
+  @IsOptional()
+  @IsUUID()
+  file?: string;
+
+  @ApiPropertyOptional({ description: "The file's workspace path, such as /Marketing/plan.md, to match runs' changed files." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  path?: string;
+}
+
 export class ListMessagesQueryDto {
   @ApiPropertyOptional({
     format: 'uuid',

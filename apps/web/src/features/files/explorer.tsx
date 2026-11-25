@@ -57,6 +57,7 @@ import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
 import { displayName, fileRole, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
+import { FilesChatsSection } from "./chats-section";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
@@ -505,6 +506,9 @@ export function FilesSidePanel() {
           </ContextMenu>
         )}
       </SidebarContent>
+
+      {/* W92: the workspace's chats under the tree, like VS Code's Timeline. */}
+      <FilesChatsSection />
 
       <input
         ref={uploadInput}

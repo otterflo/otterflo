@@ -96,8 +96,12 @@ export class ChatsService {
     private readonly sourceUses: SourceUsesService,
   ) {}
 
-  /** The caller's chats in a workspace, theirs and those shared with them, most recently active first. */
-  async list(actor: Actor, workspaceId: string): Promise<ChatDto[]> {
+  /**
+   * The caller's chats in a workspace, theirs and those shared with them, most recently active
+   * first. With `file`, only those with a message that attached the file or a run that changed it
+   * (the Files side panel's "This file", W92).
+   */
+  async list(actor: Actor, workspaceId: string, file?: { nodeId: string; path?: string }): Promise<ChatDto[]> {
     await this.access.membership(actor, workspaceId);
     const shared = await this.members.find({ where: { workspaceId, userId: actor.userId }, select: { chatId: true, access: true } });
     const sharedAccess = new Map(shared.map((member) => [member.chatId, member.access]));
@@ -106,15 +110,31 @@ export class ChatsService {
       order: { updatedAt: 'DESC', createdAt: 'DESC' },
       take: 500,
     });
-    const ids = chats.map((chat) => chat.id);
+    const used = file ? await this.chatsUsingFile(chats.map((chat) => chat.id), file) : null;
+    const listed = used ? chats.filter((chat) => used.has(chat.id)) : chats;
+    const ids = listed.map((chat) => chat.id);
     const [active, counts] = await Promise.all([this.runs.activeInChats(ids), this.memberCounts(ids)]);
-    return chats.map((chat) =>
+    return listed.map((chat) =>
       toChatDto(
         chat,
         { access: chat.createdBy === actor.userId ? 'owner' : (sharedAccess.get(chat.id) ?? 'view'), memberCount: counts.get(chat.id) ?? 0 },
         active.get(chat.id) ?? null,
       ),
     );
+  }
+
+  /** Of these chats, the ones that attached the file in a message or changed it in a run. */
+  private async chatsUsingFile(chatIds: string[], file: { nodeId: string; path?: string }): Promise<Set<string>> {
+    if (chatIds.length === 0) return new Set();
+    const rows: Array<{ chat_id: string }> = await this.dataSource.query(
+      `SELECT DISTINCT "chat_id" FROM "chat_messages"
+        WHERE "chat_id" = ANY($1::uuid[]) AND "attachments" @> jsonb_build_array(jsonb_build_object('nodeId', $2::text))
+       UNION
+       SELECT DISTINCT "chat_id" FROM "runs"
+        WHERE "chat_id" = ANY($1::uuid[]) AND $3::text IS NOT NULL AND "changed_files" ? $3::text`,
+      [chatIds, file.nodeId, file.path ?? null],
+    );
+    return new Set(rows.map((row) => row.chat_id));
   }
 
   async create(actor: Actor, workspaceId: string, title?: string): Promise<ChatDto> {

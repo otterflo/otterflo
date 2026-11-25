@@ -59,6 +59,13 @@ describe('chats and messages (e2e)', () => {
     });
     await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'And the budget.' }).expect(201);
 
+    // "This file" (W92): only the chats that attached it. The titled chat never did.
+    const usingFile = await owner.agent.get(`/v1/workspaces/${workspaceId}/chats?file=${nodeId}&path=/General/plan.md`).expect(200);
+    expect((usingFile.body as Array<{ id: string }>).map((chat) => chat.id)).toEqual([untitled.body.id]);
+    const otherFile = await owner.agent.get(`/v1/workspaces/${workspaceId}/chats?file=6f1c3d20-0000-4000-8000-000000000002`).expect(200);
+    expect(otherFile.body).toEqual([]);
+    await owner.agent.get(`/v1/workspaces/${workspaceId}/chats?file=nope`).expect(400);
+
     const messages = await owner.agent.get(`/v1/chats/${untitled.body.id}/messages`).expect(200);
     expect(messages.body.map((m: { content: string }) => m.content)).toEqual(['Summarise /General/plan.md', 'And the budget.']);
 

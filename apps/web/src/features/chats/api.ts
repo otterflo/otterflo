@@ -62,7 +62,14 @@ export interface ListRunsQuery {
 }
 
 export const chatsApi = {
-  listChats: (workspaceId: string) => api.request<Chat[]>("GET", `${ws(workspaceId)}/chats`),
+  /** With `file`, only chats that attached that file or whose runs changed its path (W92). */
+  listChats: (workspaceId: string, filter?: { file: string; path?: string }) =>
+    api.request<Chat[]>(
+      "GET",
+      filter
+        ? `${ws(workspaceId)}/chats?${new URLSearchParams({ file: filter.file, ...(filter.path ? { path: filter.path } : {}) })}`
+        : `${ws(workspaceId)}/chats`,
+    ),
   createChat: (workspaceId: string, title?: string) =>
     api.request<Chat>("POST", `${ws(workspaceId)}/chats`, title ? { title } : {}),
   getChat: (chatId: string) => api.request<Chat>("GET", chat(chatId)),

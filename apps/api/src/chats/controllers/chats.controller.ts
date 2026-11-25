@@ -22,6 +22,7 @@ import {
   ChatMembersDto,
   CreateChatDto,
   CreateMessageDto,
+  ListChatsQueryDto,
   ListMessagesQueryDto,
   MessageDto,
   PutChatMembersDto,
@@ -50,8 +51,8 @@ export class ChatsController {
   @ApiOperation({ summary: "The caller's chats in a workspace, theirs and those shared with them, most recently active first" })
   @ApiOkResponse({ type: ChatDto, isArray: true })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  list(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<ChatDto[]> {
-    return this.chats.list(actor, id);
+  list(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: ListChatsQueryDto): Promise<ChatDto[]> {
+    return this.chats.list(actor, id, query.file ? { nodeId: query.file, path: query.path } : undefined);
   }
 
   @Post('workspaces/:id/chats')

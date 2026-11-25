@@ -236,7 +236,7 @@ A message can start an agent run, and the agent's replies are saved as messages.
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `GET /v1/workspaces/:id/chats` | | The caller's chats and those shared with them, most recently active first (at most 500) |
+| `GET /v1/workspaces/:id/chats` | Query: `file`, `path` (optional) | The caller's chats and those shared with them, most recently active first (at most 500). With `file` (a node id), only those with a message that attached it or, with `path`, a run that changed that path (the Files side panel's "This file"). `400` for a `file` that isn't a UUID |
 | `POST /v1/workspaces/:id/chats` | `{ "title"? }` | `201` Chat |
 | `GET /v1/chats/:chatId` | | Chat. `403` with `details.creator` for a member of the workspace it isn't shared with |
 | `PATCH /v1/chats/:chatId` | `{ "title": string \| null }` | Chat. Only its creator renames it (`403` for members it is shared with); `null` clears the title. It keeps its place in the list (`updatedAt` doesn't move) |
