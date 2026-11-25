@@ -1,0 +1,546 @@
+/*
+ * The page's blocks (Paper "Web app · Editing in place", W64–W66, W70a). Every colour is an app
+ * token (packages/ui/src/styles/globals.css), so dark mode follows. Body 14/22, title 28/36
+ * bold, H2 18/26, tables with 32px rows and a sidebar-grey header, to-dos 16px with indigo ticks.
+ * Mono only for code and raw source. No focus rings.
+ */
+
+.otterflo-page .page-prose {
+  position: relative;
+  z-index: 1;
+  outline: none;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  caret-color: var(--foreground);
+}
+
+.otterflo-page .page-prose ::selection {
+  background: color-mix(in oklab, var(--primary) 18%, transparent);
+}
+
+.otterflo-page .page-prose > * {
+  margin: 0;
+}
+
+.otterflo-page .page-prose p {
+  margin: 0;
+  padding: 3px 0;
+}
+
+/* Headings: the first H1 is the page's title. */
+.otterflo-page .page-prose h1,
+.otterflo-page .page-prose h2,
+.otterflo-page .page-prose h3,
+.otterflo-page .page-prose h4,
+.otterflo-page .page-prose h5,
+.otterflo-page .page-prose h6 {
+  margin: 0;
+  color: var(--foreground);
+}
+
+.otterflo-page .page-prose h1 {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  padding: 16px 0 10px;
+}
+
+.otterflo-page .page-prose > h1:first-child {
+  padding-top: 0;
+}
+
+.otterflo-page .page-prose h2 {
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  padding: 16px 0 4px;
+}
+
+.otterflo-page .page-prose h3 {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  padding: 12px 0 2px;
+}
+
+.otterflo-page .page-prose h4,
+.otterflo-page .page-prose h5,
+.otterflo-page .page-prose h6 {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  padding: 8px 0 2px;
+}
+
+.otterflo-page .page-prose > :first-child {
+  padding-top: 0;
+}
+
+.otterflo-page .page-prose strong {
+  font-weight: 600;
+}
+
+.otterflo-page .page-prose a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--link) 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: text;
+}
+
+.otterflo-page .is-readonly .page-prose a {
+  cursor: pointer;
+}
+
+.otterflo-page .page-prose code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  border-radius: 4px;
+  background: var(--muted);
+  padding: 1px 4px;
+}
+
+/* Lists: 5px ink dots in a 22px column, numbers in grey. */
+.otterflo-page .page-prose ul,
+.otterflo-page .page-prose ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.otterflo-page .page-prose ul:not([data-type="taskList"]) > li {
+  position: relative;
+  padding: 3px 0 3px 22px;
+}
+
+.otterflo-page .page-prose ul:not([data-type="taskList"]) > li::before {
+  content: "";
+  position: absolute;
+  left: 8.5px;
+  top: 11.5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--foreground);
+}
+
+.otterflo-page .page-prose li ul:not([data-type="taskList"]) > li::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+
+/* Numbers come from the list itself, so a list starting at 7 shows 7. */
+.otterflo-page .page-prose ol {
+  list-style: decimal;
+  padding-left: 22px;
+}
+
+.otterflo-page .page-prose ol > li {
+  position: relative;
+  padding: 3px 0;
+}
+
+.otterflo-page .page-prose ol > li::marker {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.otterflo-page .page-prose li > p {
+  padding: 0;
+}
+
+.otterflo-page .page-prose li > ul,
+.otterflo-page .page-prose li > ol {
+  padding-top: 3px;
+}
+
+.otterflo-page .page-prose li > ul > li:last-child,
+.otterflo-page .page-prose li > ol > li:last-child {
+  padding-bottom: 0;
+}
+
+/* To-dos: a 16px box, indigo with a white tick when done; done text struck through in grey. */
+.otterflo-page .page-prose ul[data-type="taskList"] > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 0 3px 3px;
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] > li > label {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  user-select: none;
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] > li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] > li > div > p {
+  padding: 0;
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"] {
+  appearance: none;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-focus);
+  background: var(--background);
+  cursor: pointer;
+  display: grid;
+  place-content: center;
+  transition: background-color 120ms;
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:hover,
+.otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:focus-visible {
+  outline: none;
+  border-color: var(--foreground);
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:checked {
+  border-color: var(--primary);
+  background: var(--primary)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 13L9.5 17.5L19 7' fill='none' stroke='%23fff' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 12px no-repeat;
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:checked:hover {
+  background-color: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:disabled {
+  cursor: default;
+}
+
+.otterflo-page .page-prose li[data-checked="true"] > div > p:first-child {
+  color: var(--muted-foreground);
+  text-decoration: line-through 1px;
+}
+
+/* Quotes and callouts (GitHub alerts). */
+.otterflo-page .page-prose blockquote {
+  margin: 4px 0;
+  padding: 0 0 0 14px;
+  border-left: 2px solid var(--border-focus);
+  color: var(--foreground);
+}
+
+.otterflo-page .page-callout {
+  --callout: var(--primary);
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000'%3E%3Cpath d='M22 12C22 6.48 17.52 2 12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12Z' stroke-width='1.5'/%3E%3Cpath d='M12.24 17V12C12.24 11.53 12.24 11.29 12.09 11.15C11.95 11 11.71 11 11.24 11M11.99 8H12' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  position: relative;
+  margin: 8px 0 4px;
+  padding: 8px 12px 9px 14px;
+  border-left: 2px solid var(--callout);
+}
+
+.otterflo-page .page-callout::before {
+  content: "Note";
+  display: block;
+  padding-left: 21px;
+  margin-bottom: 4px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--callout);
+  user-select: none;
+}
+
+.otterflo-page .page-callout::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 9.5px;
+  width: 15px;
+  height: 15px;
+  background: var(--callout);
+  mask: var(--callout-icon) center / contain no-repeat;
+  pointer-events: none;
+}
+
+.otterflo-page .page-callout[data-callout="tip"] {
+  --callout: var(--success);
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.9V16h5v-.2c0-.8.4-1.5 1-1.9A6 6 0 0 0 12 3z'/%3E%3C/svg%3E");
+}
+
+.otterflo-page .page-callout[data-callout="tip"]::before {
+  content: "Tip";
+}
+
+.otterflo-page .page-callout[data-callout="important"] {
+  --callout: var(--chart-5);
+}
+
+.otterflo-page .page-callout[data-callout="important"]::before {
+  content: "Important";
+}
+
+.otterflo-page .page-callout[data-callout="warning"],
+.otterflo-page .page-callout[data-callout="caution"] {
+  --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 9v4M12 17h.01M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'/%3E%3C/svg%3E");
+}
+
+.otterflo-page .page-callout[data-callout="warning"] {
+  --callout: var(--warning);
+}
+
+.otterflo-page .page-callout[data-callout="warning"]::before {
+  content: "Warning";
+}
+
+.otterflo-page .page-callout[data-callout="caution"] {
+  --callout: var(--destructive);
+}
+
+.otterflo-page .page-callout[data-callout="caution"]::before {
+  content: "Caution";
+}
+
+.otterflo-page .page-callout > p {
+  padding: 0;
+}
+
+/* Divider. */
+.otterflo-page .page-prose hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 13px 0;
+  cursor: default;
+}
+
+.otterflo-page .page-prose hr.ProseMirror-selectednode {
+  border-top-color: var(--border-focus);
+}
+
+/* Tables: 32px rows, a 1px line in the border colour, the header on the sidebar grey. */
+.otterflo-page .page-prose .tableWrapper {
+  margin: 4px 0;
+  overflow-x: auto;
+}
+
+.otterflo-page .page-prose table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  table-layout: auto;
+}
+
+.otterflo-page .page-prose th,
+.otterflo-page .page-prose td {
+  position: relative;
+  height: 32px;
+  min-width: 48px;
+  padding: 0 10px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.otterflo-page .page-prose th:last-child,
+.otterflo-page .page-prose td:last-child {
+  border-right: none;
+}
+
+.otterflo-page .page-prose tr:last-child > td {
+  border-bottom: none;
+}
+
+.otterflo-page .page-prose th {
+  background: var(--sidebar);
+  font-weight: 600;
+}
+
+.otterflo-page .page-prose th > p,
+.otterflo-page .page-prose td > p {
+  padding: 7px 0;
+}
+
+.otterflo-page .page-prose .page-cell-active {
+  background: var(--accent);
+}
+
+.otterflo-page .page-prose .selectedCell {
+  background: var(--accent);
+}
+
+.otterflo-page .page-prose .selectedCell::after {
+  content: none;
+}
+
+/* Code blocks (W66c): the accent grey, a language picker and copy above the code. */
+.otterflo-page .page-code {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 8px 10px 12px 14px;
+  border-radius: 8px;
+  background: var(--accent);
+}
+
+.otterflo-page .page-code pre {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--foreground);
+}
+
+.otterflo-page .page-code pre code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  border-radius: 0;
+  white-space: pre !important;
+}
+
+/* Raw blocks and atoms: kept as written, quiet. */
+.otterflo-page .page-raw {
+  margin: 4px 0;
+}
+
+.otterflo-page .page-raw-inline {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted-foreground);
+  border-radius: 4px;
+  background: var(--muted);
+  padding: 1px 4px;
+}
+
+.otterflo-page .page-raw-inline.ProseMirror-selectednode {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+/* Images. */
+.otterflo-page .page-image {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.otterflo-page .page-image-img {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.otterflo-page .page-image-img.is-selected {
+  border-color: var(--border-focus);
+}
+
+.otterflo-page .page-image-link,
+.otterflo-page .page-image-missing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.otterflo-page .page-image-link {
+  color: var(--link);
+}
+
+.otterflo-page .page-image-missing.is-selected {
+  color: var(--foreground);
+}
+
+/* A selected block (the ⋮⋮ handle, a divider or a raw block). */
+.otterflo-page .page-prose .ProseMirror-selectednode:not(hr):not(.page-raw-inline):not(.page-image) {
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+}
+
+.otterflo-page .page-prose .ProseMirror-gapcursor::after {
+  border-top-color: var(--foreground);
+}
+
+.otterflo-page .page-dropcursor {
+  background: var(--primary);
+}
+
+/* What's typed after "/" or "@" while its menu is open. */
+.otterflo-page .page-prose .suggestion {
+  color: var(--primary);
+}
+
+.dark .otterflo-page .page-prose .suggestion {
+  color: var(--link);
+}
+
+/* Placeholders on the empty block with the caret. */
+.otterflo-page .page-prose .is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+/* An agent's changes (W66a): the agent tint, an orange line at the left, a wand at the right. */
+.otterflo-page .page-agent-change {
+  position: relative;
+  background: var(--agent-tint);
+  border-radius: 0 6px 6px 0;
+  box-shadow:
+    -12px 0 0 var(--agent-tint),
+    -14px 0 0 var(--agent),
+    6px 0 0 var(--agent-tint);
+  scroll-margin: 48px 0;
+}
+
+.otterflo-page tr.page-agent-change {
+  background: none;
+  box-shadow: none;
+}
+
+.otterflo-page tr.page-agent-change > td,
+.otterflo-page tr.page-agent-change > th {
+  background: var(--agent-tint);
+}
+
+.otterflo-page .page-agent-change::after,
+.otterflo-page tr.page-agent-change > :last-child::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--background)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23EA580C' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.93 12.78L11.78 10.63C11.48 10.34 11.34 10.19 11.18 10.11C10.88 9.96 10.53 9.96 10.23 10.11C10.07 10.19 9.92 10.34 9.63 10.63C9.34 10.92 9.19 11.07 9.11 11.23C8.96 11.53 8.96 11.88 9.11 12.18C9.19 12.34 9.34 12.48 9.63 12.78L11.78 14.93M13.93 12.78L20.37 19.22C20.66 19.52 20.81 19.66 20.89 19.82C21.04 20.12 21.04 20.47 20.89 20.77C20.81 20.93 20.66 21.08 20.37 21.37C20.08 21.66 19.93 21.81 19.77 21.89C19.47 22.04 19.12 22.04 18.82 21.89C18.66 21.81 18.52 21.66 18.22 21.37L11.78 14.93M13.93 12.78L11.78 14.93M17 2L17.29 2.8C17.68 3.84 17.87 4.36 18.26 4.74C18.64 5.13 19.16 5.32 20.2 5.71L21 6L20.2 6.29C19.16 6.68 18.64 6.87 18.26 7.26C17.87 7.64 17.68 8.16 17.29 9.2L17 10L16.71 9.2C16.32 8.16 16.13 7.64 15.74 7.26C15.36 6.87 14.84 6.68 13.8 6.29L13 6L13.8 5.71C14.84 5.32 15.36 5.13 15.74 4.74C16.13 4.36 16.32 3.84 16.71 2.8L17 2ZM6 4L6.22 4.6C6.51 5.38 6.66 5.77 6.94 6.06C7.23 6.34 7.62 6.49 8.4 6.78L9 7L8.4 7.22C7.62 7.51 7.23 7.66 6.94 7.94C6.66 8.23 6.51 8.62 6.22 9.4L6 10L5.78 9.4C5.49 8.62 5.34 8.23 5.06 7.94C4.77 7.66 4.38 7.51 3.6 7.22L3 7L3.6 6.78C4.38 6.49 4.77 6.34 5.06 6.06C5.34 5.77 5.49 5.38 5.78 4.6L6 4Z'/%3E%3C/svg%3E")
+    center / 10px no-repeat;
+  pointer-events: none;
+}
+
+.dark .otterflo-page .page-agent-change::after,
+.dark .otterflo-page tr.page-agent-change > :last-child::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF8A3D' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.93 12.78L11.78 10.63C11.48 10.34 11.34 10.19 11.18 10.11C10.88 9.96 10.53 9.96 10.23 10.11C10.07 10.19 9.92 10.34 9.63 10.63C9.34 10.92 9.19 11.07 9.11 11.23C8.96 11.53 8.96 11.88 9.11 12.18C9.19 12.34 9.34 12.48 9.63 12.78L11.78 14.93M13.93 12.78L20.37 19.22C20.66 19.52 20.81 19.66 20.89 19.82C21.04 20.12 21.04 20.47 20.89 20.77C20.81 20.93 20.66 21.08 20.37 21.37C20.08 21.66 19.93 21.81 19.77 21.89C19.47 22.04 19.12 22.04 18.82 21.89C18.66 21.81 18.52 21.66 18.22 21.37L11.78 14.93M13.93 12.78L11.78 14.93M17 2L17.29 2.8C17.68 3.84 17.87 4.36 18.26 4.74C18.64 5.13 19.16 5.32 20.2 5.71L21 6L20.2 6.29C19.16 6.68 18.64 6.87 18.26 7.26C17.87 7.64 17.68 8.16 17.29 9.2L17 10L16.71 9.2C16.32 8.16 16.13 7.64 15.74 7.26C15.36 6.87 14.84 6.68 13.8 6.29L13 6L13.8 5.71C14.84 5.32 15.36 5.13 15.74 4.74C16.13 4.36 16.32 3.84 16.71 2.8L17 2ZM6 4L6.22 4.6C6.51 5.38 6.66 5.77 6.94 6.06C7.23 6.34 7.62 6.49 8.4 6.78L9 7L8.4 7.22C7.62 7.51 7.23 7.66 6.94 7.94C6.66 8.23 6.51 8.62 6.22 9.4L6 10L5.78 9.4C5.49 8.62 5.34 8.23 5.06 7.94C4.77 7.66 4.38 7.51 3.6 7.22L3 7L3.6 6.78C4.38 6.49 4.77 6.34 5.06 6.06C5.34 5.77 5.49 5.38 5.78 4.6L6 4Z'/%3E%3C/svg%3E");
+}
