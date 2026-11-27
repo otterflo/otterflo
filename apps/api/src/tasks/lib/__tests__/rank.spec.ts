@@ -13,7 +13,7 @@ describe('rankBetween', () => {
     expect(rankBetween('Zz', 'a0')).toBe('ZzV');
   });
 
-  it('always lands strictly between its neighbours', () => {
+  it('always lands strictly between its neighbors', () => {
     let low: string | null = null;
     let high: string | null = null;
     const seen: string[] = [];

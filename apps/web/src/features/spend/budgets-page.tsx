@@ -273,7 +273,7 @@ function ReadOnlyAmount({ budget }: { budget: Budget }) {
   );
 }
 
-/** A budget's month: what was spent, coloured by its level, and its gauge. */
+/** A budget's month: what was spent, colored by its level, and its gauge. */
 function MonthCell({ budget, className }: { budget: Budget | null; className?: string }) {
   if (!budget) return <span className={cn("shrink-0 text-right text-xs text-muted-foreground", className)}>No budget</span>;
   const limit = monthLimit(budget);

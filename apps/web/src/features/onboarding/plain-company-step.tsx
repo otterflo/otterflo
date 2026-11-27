@@ -22,7 +22,7 @@ export const emptyPlainForm = (name = ""): PlainForm => ({ name, accent: "#4A12E
 
 /**
  * W63, "Set up your workspace": the plain form, for a company with no website, a site that
- * couldn't be read, or Start blank. Name, logo, accent colour and business type; the company files
+ * couldn't be read, or Start blank. Name, logo, accent color and business type; the company files
  * start from these basics.
  */
 export function PlainCompanyStep({
@@ -140,23 +140,23 @@ export function PlainCompanyStep({
         </Row>
         <Row label="Accent color">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Accent color">
-            {ACCENT_CHOICES.map((colour) => {
-              const selected = normalizeHex(form.accent) === colour;
+            {ACCENT_CHOICES.map((color) => {
+              const selected = normalizeHex(form.accent) === color;
               return (
                 <button
-                  key={colour}
+                  key={color}
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  aria-label={colour}
+                  aria-label={color}
                   onClick={() => {
-                    onChange({ ...form, accent: colour });
-                    setHex(colour);
+                    onChange({ ...form, accent: color });
+                    setHex(color);
                   }}
                   className="flex size-6.5 shrink-0 items-center justify-center rounded-sm outline-none transition-[filter] hover:brightness-95 focus-visible:brightness-90 dark:shadow-[inset_0_0_0_1px_var(--border)]"
-                  style={{ backgroundColor: colour }}
+                  style={{ backgroundColor: color }}
                 >
-                  {selected ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-3" style={{ color: textOn(colour) }} /> : null}
+                  {selected ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-3" style={{ color: textOn(color) }} /> : null}
                 </button>
               );
             })}

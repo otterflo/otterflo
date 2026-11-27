@@ -19,7 +19,7 @@ function a11y(label: string | boolean | undefined, fallback: string) {
 }
 
 /*
- * Task status (Paper board 07): rounded squares that fill up, like the team squares. Grey
+ * Task status (Paper board 07): rounded squares that fill up, like the team squares. Gray
  * before work starts, indigo while it moves, green when done. 16 by default; 14 in rows and
  * column headers, 12 in card strips.
  */
@@ -78,7 +78,7 @@ function TaskStatusIcon({ status, label, className, ...props }: IconProps & { st
 }
 
 /*
- * Task priority (Paper board 07): a flag. Ink for urgent and high, grey for medium, a smaller
+ * Task priority (Paper board 07): a flag. Ink for urgent and high, gray for medium, a smaller
  * light flag for low, nothing for none (the slot keeps its width so rows line up).
  */
 function TaskPriorityIcon({ priority, label, className, ...props }: IconProps & { priority: TaskPriority }) {

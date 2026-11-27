@@ -71,8 +71,8 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
 ];
 
 /**
- * Settings (W09–W12): a 240 navigation column on the sidebar grey, and the open page, which
- * scrolls on its own and centres an 896 column.
+ * Settings (W09–W12): a 240 navigation column on the sidebar gray, and the open page, which
+ * scrolls on its own and centers an 896 column.
  */
 export function SettingsLayout() {
   const { workspace } = useActiveWorkspace();

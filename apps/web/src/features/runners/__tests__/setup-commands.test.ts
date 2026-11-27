@@ -60,7 +60,7 @@ describe("the commands that start a runner", () => {
     expect(kinds.slice(0, 4)).toEqual(["comment", "command", "blank", "comment"]);
   });
 
-  it("splits a variable out of a command for colouring", () => {
+  it("splits a variable out of a command for coloring", () => {
     expect(exportParts("export OTTERFLO_API_URL=https://x")).toEqual({ before: "export ", name: "OTTERFLO_API_URL", after: "=https://x" });
     expect(exportParts("  -e RUNNER_DATA_DIR=/var/lib/otterflo-runner \\")).toEqual({
       before: "  -e ",

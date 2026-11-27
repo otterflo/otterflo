@@ -7,7 +7,7 @@ import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
- * The activity bar (W04): 44 wide on the sidebar grey, 32px items with 22px muted icons, 8px
+ * The activity bar (W04): 44 wide on the sidebar gray, 32px items with 22px muted icons, 8px
  * apart. The open activity is tinted with an indigo icon. Clicking the open activity again hides
  * or shows its side panel. At the bottom, `footer`: help and the workspace square (W75), whose
  * menu holds Settings, so bottom activities don't get a button of their own.
@@ -81,7 +81,7 @@ function ActivityBarItem({
   );
 }
 
-/** The count over an item: indigo with a 2px ring in the bar's grey, 10px bold. */
+/** The count over an item: indigo with a 2px ring in the bar's gray, 10px bold. */
 function ActivityBadge({ useBadge }: { useBadge: () => number | null | undefined }) {
   const count = useBadge();
   if (!count) return null;

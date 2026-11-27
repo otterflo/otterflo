@@ -1,6 +1,6 @@
 //! Changes to the tree, shared by the public and internal routes.
 //!
-//! Each change is one transaction: take the workspace's next `seq` (which serialises writers in
+//! Each change is one transaction: take the workspace's next `seq` (which serializes writers in
 //! the workspace), check and apply the change, record its event, commit. A change that fails or
 //! turns out to be a no-op rolls back, `seq` included, so the sequence never has gaps.
 

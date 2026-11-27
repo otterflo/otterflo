@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { HugeiconsIcon, PlusSignIcon } from "@otterflo/ui/lib/icons";
 
 /*
- * A table being edited (W66c): the cell with the caret on the accent grey, and "+" bars at the
+ * A table being edited (W66c): the cell with the caret on the accent gray, and "+" bars at the
  * table's right and bottom that add a column and a row.
  */
 

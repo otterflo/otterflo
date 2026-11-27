@@ -41,7 +41,7 @@ describe('webhook signatures', () => {
     expect(parseSignatureHeader('x'.repeat(3000))).toBeNull();
   });
 
-  it('makes secrets and hook ids that are random and recognisable', () => {
+  it('makes secrets and hook ids that are random and recognizable', () => {
     expect(newWebhookSecret()).toMatch(/^ofwh_[A-Za-z0-9_-]{43}$/);
     expect(newHookId()).toMatch(/^ofh_[A-Za-z0-9_-]{24}$/);
     expect(newWebhookSecret()).not.toBe(newWebhookSecret());

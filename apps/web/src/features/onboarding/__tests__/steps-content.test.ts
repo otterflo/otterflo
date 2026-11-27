@@ -50,7 +50,7 @@ describe("teams (W57)", () => {
     ]);
   });
 
-  it("adds a team with a colour no team uses yet, and drops it when left unnamed", () => {
+  it("adds a team with a color no team uses yet, and drops it when left unnamed", () => {
     const rows = rowsFromSuggestions(suggested);
     const added = addTeam(rows);
     const team = added.rows.find((row) => row.key === added.key)!;

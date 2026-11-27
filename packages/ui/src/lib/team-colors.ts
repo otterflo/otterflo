@@ -1,5 +1,5 @@
 /**
- * The six team colours (docs/design.md). Each team folder shows a small rounded square
+ * The six team colors (docs/design.md). Each team folder shows a small rounded square
  * filled with its gradient and a white icon; saffron takes an ink icon, because white on
  * yellow fails contrast. The same gradients are CSS variables in globals.css
  * (`--team-indigo` and so on).
@@ -19,7 +19,7 @@ export interface TeamGradient {
   gradient: string
   /** CSS variable holding the same gradient, for `bg-(image:--team-indigo)`. */
   cssVar: `--team-${TeamColor}`
-  /** Icon and text colour on the gradient. */
+  /** Icon and text color on the gradient. */
   foreground: string
 }
 
@@ -48,7 +48,7 @@ export function isTeamColor(value: unknown): value is TeamColor {
   return typeof value === "string" && (TEAM_COLORS as readonly string[]).includes(value)
 }
 
-/** The gradient for a team colour; unknown or missing colours fall back to indigo. */
+/** The gradient for a team color; unknown or missing colors fall back to indigo. */
 export function teamGradient(color: string | null | undefined): TeamGradient {
   return isTeamColor(color) ? teamGradients[color] : teamGradients.indigo
 }

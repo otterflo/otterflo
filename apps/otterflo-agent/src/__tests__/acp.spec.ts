@@ -283,7 +283,7 @@ describe('the built-in agent over ACP', () => {
     expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
   });
 
-  it('cancels a call the MCP server holds: the call hangs up, the step fails as stopped, and the prompt answers cancelled', async () => {
+  it('cancels a call the MCP server holds: the call hangs up, the step fails as stopped, and the prompt answers canceled', async () => {
     const client = start();
     const sessionId = await session(client);
     model.queue({ tools: [{ name: 'write_file', args: { path: '/Marketing/plan.md', content: 'Plan.' } }] });

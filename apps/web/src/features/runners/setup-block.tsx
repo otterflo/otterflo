@@ -8,7 +8,7 @@ import { exportParts, SETUP_PLATFORMS, setupLines, setupScript, type SetupLine, 
 
 /*
  * The commands that start a runner (W100, step 3): macOS, Linux and Docker tabs over one dark
- * block, the same in light and dark, with Copy all. Comments are grey, variable names blue.
+ * block, the same in light and dark, with Copy all. Comments are gray, variable names blue.
  */
 
 const ICONS: Record<SetupPlatform, IconSvgElement> = { macos: AppleIcon, linux: ComputerTerminal01Icon, docker: CubeIcon };
@@ -48,7 +48,7 @@ export function SetupBlock({ apiUrl, token }: { apiUrl: string; token: string | 
   );
 }
 
-/** A dark block of commands: grey comments, blue variable names, a gap between groups. */
+/** A dark block of commands: gray comments, blue variable names, a gap between groups. */
 export function CodeLines({ lines, className }: { lines: readonly SetupLine[]; className?: string }) {
   return (
     <pre

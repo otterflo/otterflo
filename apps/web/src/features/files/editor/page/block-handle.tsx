@@ -58,7 +58,7 @@ export function BlockHandle({ editor, page }: { editor: Editor; page: RefObject<
       if (!(element instanceof HTMLElement)) return hide();
       const rect = element.getBoundingClientRect();
       const box = surface.getBoundingClientRect();
-      // Centre the 22px handle on the block's first line.
+      // Center the 22px handle on the block's first line.
       const line = element.matches("li") ? (element.querySelector("p") ?? element) : element;
       const style = getComputedStyle(line);
       const lineHeight = Number.parseFloat(style.lineHeight) || 22;

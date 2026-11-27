@@ -78,7 +78,7 @@ export function plainSnippet(text: string, max = SNIPPET_CHARS): SnippetPart[] {
   return end < text.length ? [{ text: shown }, { text: ELLIPSIS }] : [{ text: shown }];
 }
 
-/** Neighbouring plain parts as one. */
+/** Neighboring plain parts as one. */
 function merge(parts: SnippetPart[]): SnippetPart[] {
   const merged: SnippetPart[] = [];
   for (const part of parts) {

@@ -199,7 +199,7 @@ describe('workspaces and teams (e2e)', () => {
     expect(changed.body).toMatchObject({ name: 'Studio', color: 'violet', icon: 'money' });
     await owner.agent.patch(`${teams}/${picked.body.id}`).send({ icon: 'rocket-ship' }).expect(400);
     await owner.agent.post(teams).send({ name: 'Ops', color: 'red', icon: 'nope' }).expect(400);
-    // General can change its icon and colour like any team.
+    // General can change its icon and color like any team.
     const general = (await owner.agent.get(teams).expect(200)).body.find((team: { isGeneral: boolean }) => team.isGeneral);
     expect((await owner.agent.patch(`${teams}/${general.id}`).send({ icon: 'briefcase', color: 'indigo' }).expect(200)).body).toMatchObject({ icon: 'briefcase', color: 'indigo' });
   });

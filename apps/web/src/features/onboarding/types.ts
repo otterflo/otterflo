@@ -82,7 +82,7 @@ export type BusinessType = "software" | "agency" | "ecommerce" | "healthcare" | 
 // The findings as W55's cards ---------------------------------------------------------------
 
 /** W55's cards. Tools aren't a card: they show read only on the Tools step. */
-export type FindingKind = "name" | "logo" | "colours" | "business_type" | "description" | "enrichment";
+export type FindingKind = "name" | "logo" | "colors" | "business_type" | "description" | "enrichment";
 
 export type LogoChoice = { from: "lookup" } | { url: string } | { data: string; mediaType: string };
 
@@ -90,7 +90,7 @@ export type FindingValue =
   | { kind: "name"; name: string; shortName: string }
   /** `previewUrl` is what the card shows: the lookup's preview, or the dropped file. */
   | { kind: "logo"; choice: LogoChoice; previewUrl: string }
-  | { kind: "colours"; colours: string[]; accent: string }
+  | { kind: "colors"; colors: string[]; accent: string }
   | { kind: "business_type"; value: BusinessType; label: string }
   | { kind: "description"; value: string }
   | { kind: "enrichment"; text: string };

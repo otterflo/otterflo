@@ -13,7 +13,7 @@ CLAUDE_CODE_VERSION ?= $(call sandbox_version,CLAUDE_CODE_VERSION)
 CODEX_VERSION ?= $(call sandbox_version,CODEX_VERSION)
 OTTERFLO_AGENT_VERSION ?= $(call sandbox_version,OTTERFLO_AGENT_VERSION)
 
-.PHONY: up infra down logs ps restart sh deps migrate test smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-otterflo-agent
+.PHONY: up infra down logs ps restart sh deps migrate test spelling smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-otterflo-agent
 
 ## Build and start the whole stack, the runner (apps/runner) included.
 up:
@@ -46,9 +46,13 @@ deps:
 migrate:
 	$(COMPOSE) exec app pnpm --filter @otterflo/api db:migrate
 
-test:
+test: spelling
 	$(COMPOSE) exec storage cargo test --workspace
 	$(COMPOSE) exec app pnpm test
+
+## American spelling in every tracked file (scripts/check-spelling.pl says what it leaves alone).
+spelling:
+	scripts/check-spelling.pl
 
 ## End-to-end smoke test against the running stack. SMOKE_BUILTIN=1, SMOKE_OPENCODE=1 and
 ## SMOKE_CLAUDE_CODE=1 add real runs in sandboxes (docs/development.md, "Tests with real sandboxes").

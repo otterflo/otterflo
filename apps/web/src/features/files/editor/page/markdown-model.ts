@@ -16,7 +16,7 @@ import { Marked } from "marked";
  * 3. On a change, the new top-level nodes are matched to the baseline (common prefix and suffix,
  *    then a longest common subsequence on node equality). A block whose nodes all match, in
  *    order, writes back its original text; a changed or new node goes through the serializer.
- *    Joins between untouched neighbours are the original gaps.
+ *    Joins between untouched neighbors are the original gaps.
  * 4. Inside a changed list or table, untouched items and rows keep their text too, and a ticked
  *    checkbox only flips its `[ ]`.
  *

@@ -1348,7 +1348,7 @@ fn written(item: SyncItem) -> WriteOutcome {
 
 fn report(progress: Option<&dyn ProgressListener>, done: u64, total: u64) -> Result<()> {
     match progress {
-        Some(listener) if !listener.progress(done, total) => Err(SyncError::Cancelled),
+        Some(listener) if !listener.progress(done, total) => Err(SyncError::Canceled),
         _ => Ok(()),
     }
 }

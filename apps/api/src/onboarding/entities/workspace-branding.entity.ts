@@ -2,7 +2,7 @@ import { Column, Entity, JoinColumn, OneToOne, PrimaryColumn, type Relation, Upd
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
 /**
- * A workspace's avatar and brand colours (contracts/onboarding.md, "Company"). The avatar is a file
+ * A workspace's avatar and brand colors (contracts/onboarding.md, "Company"). The avatar is a file
  * in the workspace (`General/Company/brand/logo.<ext>`), served to members by
  * `GET /v1/workspaces/:id/avatar`; the storage service keeps its bytes.
  */

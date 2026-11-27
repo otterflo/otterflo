@@ -103,7 +103,7 @@ function AlertDialogFooter({
   )
 }
 
-/** The 32px icon tile beside the question: grey with a 1px line, an 18px icon. */
+/** The 32px icon tile beside the question: gray with a 1px line, an 18px icon. */
 function AlertDialogMedia({
   className,
   ...props

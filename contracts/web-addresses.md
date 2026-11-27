@@ -82,7 +82,7 @@ The readable part is filled in once the page has loaded the item (above).
 
 ## Tab title and icon (W91a)
 
-A workspace page's tab is titled "{workspace name} · Otterflo", and its icon is the workspace's square: its logo, or its colour with its initial. Pages outside a workspace use "Otterflo" and the app's icon; the picker is "Choose a workspace · Otterflo".
+A workspace page's tab is titled "{workspace name} · Otterflo", and its icon is the workspace's square: its logo, or its color with its initial. Pages outside a workspace use "Otterflo" and the app's icon; the picker is "Choose a workspace · Otterflo".
 
 ## Links the API builds
 

@@ -13,7 +13,7 @@ What `apps/api` serves to the web app, the desktop app and MCP clients.
 
 Better Auth, mounted at `/api/auth`. The web app uses the Better Auth React client with the organization and API key client plugins.
 
-| Feature | Behaviour |
+| Feature | Behavior |
 |---|---|
 | Email and password | Sign up, sign in, sign out. Email verification is off in development |
 | Google | Enabled when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set |
@@ -150,7 +150,7 @@ A workspace is a Better Auth organization. Creating one through this endpoint al
 Workspace: `{ id, name, slug, role, plan, logo, color, createdAt }`. Roles: `owner`, `admin`, `member`. `plan` is `string | null`. It is `null` until billing exists; nothing stores it yet.
 
 - `logo`: the workspace's avatar, set in onboarding (`contracts/onboarding.md`, "Company"): the absolute URL of `GET /v1/workspaces/:id/avatar`, which serves it to members from the storage service, with a version (`?v=…`) that changes with the logo. Null when it has none: show the name's initial.
-- `color`: its brand colour, `#RRGGBB`, set in onboarding. Null when unset.
+- `color`: its brand color, `#RRGGBB`, set in onboarding. Null when unset.
 - Onboarding (the company lookup, the workspace it sets up, teams, people, domain join and the first result) is in `contracts/onboarding.md`.
 
 ### Workspace addresses
@@ -296,7 +296,7 @@ Each team owns one share root, its folder in the storage service. **General** is
 
 Team: `{ id, name, key, color, icon, rootId, isGeneral, memberCount, isMember }`. Renaming a team renames its folder. `key` is the prefix of the team's task IDs (`MKT` in `MKT-12`); see `contracts/tasks-api.md`.
 
-`color` is one of `indigo`, `violet`, `magenta`, `red`, `orange` or `saffron`. The web app maps each to a gradient square (packages/ui `team-colors`). General is saffron: General teams that still had the old default, `indigo`, were made saffron by a migration (`1795370000200`). A General someone gave another colour keeps it.
+`color` is one of `indigo`, `violet`, `magenta`, `red`, `orange` or `saffron`. The web app maps each to a gradient square (packages/ui `team-colors`). General is saffron: General teams that still had the old default, `indigo`, were made saffron by a migration (`1795370000200`). A General someone gave another color keeps it.
 
 `icon` is what the team's square shows: `home`, `megaphone`, `chart`, `code`, `data`, `support`, `design`, `money`, `legal`, `briefcase` or `people`. A new team without one gets the icon its name suggests, as the sample teams do:
 

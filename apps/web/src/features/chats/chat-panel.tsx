@@ -555,7 +555,7 @@ function MessageScroller({ chatId, version, children }: { chatId: string | null;
   );
 }
 
-/** A person's message (W04): a grey bubble at the right, with the files it carried. */
+/** A person's message (W04): a gray bubble at the right, with the files it carried. */
 function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: string) => void }) {
   const tree = useTreeState();
   const attachments = message.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string }>;

@@ -33,10 +33,10 @@ export function cutCodePoints(text: string, max: number): string {
   return text;
 }
 
-/** Text Postgres stores, NFC-normalised and cut to `max` code points. */
+/** Text Postgres stores, NFC-normalized and cut to `max` code points. */
 export function cleanText(value: string | null | undefined, max = MAX_TEXT_CHARS): string {
   if (!value) return '';
-  // Cut before normalising too: normalising a huge string costs as much as the string.
+  // Cut before normalizing too: normalizing a huge string costs as much as the string.
   return cutCodePoints(safeText(cutCodePoints(value, max)).normalize('NFC'), max);
 }
 

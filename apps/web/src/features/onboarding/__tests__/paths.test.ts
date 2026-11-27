@@ -58,7 +58,7 @@ describe("the plain form (no website, no model)", () => {
     expect(logoFileProblem({ type: "image/png", size: 2 * 1024 * 1024 })).toMatch(/1 MB/);
   });
 
-  it("checks brand colours and picks readable text on them", () => {
+  it("checks brand colors and picks readable text on them", () => {
     expect(normalizeHex("1f7a4d")).toBe("#1F7A4D");
     expect(normalizeHex("#12")).toBeNull();
     expect(textOn("#1F7A4D")).toBe("#FFFFFF");

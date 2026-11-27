@@ -495,7 +495,7 @@ fn small_disk(engine: &Arc<BollardEngine>) -> DockerProvider {
     )
 }
 
-async fn volumes_labelled(docker: &bollard::Docker, run: &str) -> usize {
+async fn volumes_labeled(docker: &bollard::Docker, run: &str) -> usize {
     let filters = std::collections::HashMap::from([(
         "label".to_string(),
         vec![format!("dev.otterflo.run={run}")],
@@ -577,9 +577,9 @@ async fn bounds_every_folder_a_sandbox_writes_to_and_keeps_the_image_read_only()
         b"# Notes"
     );
     // The volumes go with the sandbox.
-    assert!(volumes_labelled(&docker, &run).await >= 4);
+    assert!(volumes_labeled(&docker, &run).await >= 4);
     sandbox.stop().await.unwrap();
-    assert_eq!(volumes_labelled(&docker, &run).await, 0);
+    assert_eq!(volumes_labeled(&docker, &run).await, 0);
 }
 
 #[tokio::test]

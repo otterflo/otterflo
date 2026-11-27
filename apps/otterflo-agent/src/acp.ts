@@ -11,7 +11,7 @@ import { errorSummary } from './titles.js';
 import { connectTools, type HttpServer, type RunTools } from './tools.js';
 
 export const PROTOCOL_VERSION = 1;
-/** How long a cancelled prompt may take to answer `cancelled`. */
+/** How long a canceled prompt may take to answer `cancelled`. */
 const CANCEL_GRACE_MS = 4_000;
 
 export const ERRORS = { invalidRequest: -32600, methodNotFound: -32601, invalidParams: -32602, internal: -32603 } as const;

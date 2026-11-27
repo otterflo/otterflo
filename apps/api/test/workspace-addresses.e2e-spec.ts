@@ -418,12 +418,12 @@ describe('workspace addresses (e2e)', () => {
     it("acts in the workspace each request names, never the session's active one", async () => {
       const alex = await t.signUp('Alex Morgan');
       const a = await withTask(alex, 'Acme', 'Draft launch emails');
-      const b = await withTask(alex, 'Harbor', 'Plan the harbour tour');
+      const b = await withTask(alex, 'Harbor', 'Plan the harbor tour');
       await alex.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
       expect((await alex.agent.get('/v1/me').expect(200)).body.activeWorkspaceId).toBe(a.id);
 
       // The query names the workspace, whatever the session's active one.
-      expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200)).body.title).toBe('Plan the harbour tour');
+      expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${b.id}`).expect(200)).body.title).toBe('Plan the harbor tour');
       expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(200)).body.title).toBe('Draft launch emails');
       await alex.agent.patch(`/v1/tasks/GEN-1?workspaceId=${b.id}`).send({ priority: 'high' }).expect(200);
       expect((await alex.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(200)).body.priority).not.toBe('high');
@@ -440,19 +440,19 @@ describe('workspace addresses (e2e)', () => {
       // Someone in one workspace may leave it out.
       const lee = await t.signUp('Lee Park');
       await join(b.id, lee);
-      expect((await lee.agent.get('/v1/tasks/GEN-1').expect(200)).body.title).toBe('Plan the harbour tour');
+      expect((await lee.agent.get('/v1/tasks/GEN-1').expect(200)).body.title).toBe('Plan the harbor tour');
       await lee.agent.get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).expect(404);
 
       // An API key uses its own workspace.
       const key = await apiKey(alex, b.id);
-      expect((await t.browser().get('/v1/tasks/GEN-1').set('authorization', `Bearer ${key}`).expect(200)).body.title).toBe('Plan the harbour tour');
+      expect((await t.browser().get('/v1/tasks/GEN-1').set('authorization', `Bearer ${key}`).expect(200)).body.title).toBe('Plan the harbor tour');
       await t.browser().get(`/v1/tasks/GEN-1?workspaceId=${a.id}`).set('authorization', `Bearer ${key}`).expect(404);
     });
 
     it("counts lastActiveAt for the workspace a request names, never the session's active one", async () => {
       const alex = await t.signUp('Alex Morgan');
       const a = await withTask(alex, 'Acme', 'Draft launch emails');
-      const b = await withTask(alex, 'Harbor', 'Plan the harbour tour');
+      const b = await withTask(alex, 'Harbor', 'Plan the harbor tour');
       await alex.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
       const lastActive = async (workspaceId: string): Promise<Date | null> =>
         (await t.db.query(`SELECT last_active_at FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, alex.userId])).rows[0]

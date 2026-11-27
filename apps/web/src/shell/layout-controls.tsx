@@ -16,7 +16,7 @@ import { useLayoutState, type LayoutPreset, type PanelControl, type PanelPlace }
 /*
  * The title bar's right side (W78): the layout menu, then one button per panel the page can show
  * or hide. A panel's part of the icon is filled while it's showing. Buttons for panels the page
- * doesn't have are left out, not greyed.
+ * doesn't have are left out, not grayed.
  */
 
 const button =

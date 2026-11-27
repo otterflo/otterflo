@@ -23,7 +23,7 @@ import type { RunState, StepView } from "./run-state";
  * Tool steps (W04 to W06, board 05 "Tool step states"): one quiet list per stretch of work, 28px
  * rows inside a 1px frame. A plain title, then what came of it at the right: a green check when
  * it worked, the orange spinner while it runs, a yellow clock while it waits for someone, a red
- * cross when it failed, a grey ⊘ when someone said no. A database step (W40) opens on what it
+ * cross when it failed, a gray ⊘ when someone said no. A database step (W40) opens on what it
  * returned: the SQL and the rows, masked as the run's person got them.
  */
 

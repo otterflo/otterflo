@@ -2,23 +2,23 @@ import { useState } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 
 /*
- * The company's brand during onboarding. The brand colour changes the workspace avatar and
+ * The company's brand during onboarding. The brand color changes the workspace avatar and
  * highlights only; buttons stay indigo.
  */
 
-/** Accent colours offered on the plain form (W63), after the site's own. */
+/** Accent colors offered on the plain form (W63), after the site's own. */
 export const ACCENT_CHOICES = ["#4A12E0", "#2563EB", "#1F7A4D", "#0891B2", "#B45309", "#0E0F12"] as const;
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** `#1f7a4d` → `#1F7A4D`; null when it isn't a six-digit hex colour. */
+/** `#1f7a4d` → `#1F7A4D`; null when it isn't a six-digit hex color. */
 export function normalizeHex(value: string): string | null {
   const trimmed = value.trim();
   const withHash = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
   return HEX.test(withHash) ? withHash.toUpperCase() : null;
 }
 
-/** White or ink text on a colour, whichever reads better (WCAG relative luminance). */
+/** White or ink text on a color, whichever reads better (WCAG relative luminance). */
 export function textOn(hex: string): "#FFFFFF" | "#0E0F12" {
   const value = normalizeHex(hex) ?? "#4A12E0";
   const channel = (index: number) => {
@@ -31,7 +31,7 @@ export function textOn(hex: string): "#FFFFFF" | "#0E0F12" {
 
 const RADIUS: Record<number, string> = { 14: "rounded-[4px]", 16: "rounded-[4px]", 18: "rounded-[5px]", 20: "rounded-[5px]", 22: "rounded-[6px]", 24: "rounded-sm", 44: "rounded-[11px]" };
 
-/** The workspace's square: its logo, or its first letter on the brand colour (indigo without one). */
+/** The workspace's square: its logo, or its first letter on the brand color (indigo without one). */
 export function BrandAvatar({
   name,
   accent,

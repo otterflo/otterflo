@@ -1,7 +1,7 @@
 import { cn } from "@otterflo/ui/lib/utils";
 
 /*
- * The tools spotted on a company's site, drawn as the boards draw them: a coloured tile with a
+ * The tools spotted on a company's site, drawn as the boards draw them: a colored tile with a
  * simple mark or the tool's initial, never a pasted logo.
  */
 
@@ -32,7 +32,7 @@ const COLORS: Record<string, string> = {
   webflow: "#4353FF",
 };
 
-/** A tool's tile, 16 to 28px. Unknown tools get their initial on grey. */
+/** A tool's tile, 16 to 28px. Unknown tools get their initial on gray. */
 export function DrawnToolTile({ id, name, size = 20, className }: { id: string; name: string; size?: 16 | 20 | 28; className?: string }) {
   const color = COLORS[id] ?? COLORS[id.replace(/[^a-z]/g, "")];
   const radius = size === 28 ? 7 : size === 20 ? 5 : 4;

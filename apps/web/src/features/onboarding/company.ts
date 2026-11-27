@@ -27,10 +27,10 @@ export function findingsFromLookup(findings: LookupFindings | null): Finding[] {
   if (findings.logo) {
     cards.push({ kind: "logo", value: { kind: "logo", choice: { from: "lookup" }, previewUrl: apiUrl(findings.logo.preview) }, source: findings.logo.source });
   }
-  const colours = findings.colors.map((color) => normalizeHex(color.hex)).filter((hex): hex is string => Boolean(hex));
-  if (colours.length > 0) {
-    const accent = normalizeHex(findings.colors.find((color) => color.role === "accent")?.hex ?? "") ?? colours[0]!;
-    cards.push({ kind: "colours", value: { kind: "colours", colours, accent }, source: findings.colors[0]!.source });
+  const colors = findings.colors.map((color) => normalizeHex(color.hex)).filter((hex): hex is string => Boolean(hex));
+  if (colors.length > 0) {
+    const accent = normalizeHex(findings.colors.find((color) => color.role === "accent")?.hex ?? "") ?? colors[0]!;
+    cards.push({ kind: "colors", value: { kind: "colors", colors, accent }, source: findings.colors[0]!.source });
   }
   if (findings.businessType) {
     cards.push({
@@ -63,7 +63,7 @@ export function companyInput(lookup: Lookup, findings: readonly Finding[], draft
   const kept = keptFindings(findings, draft);
   const name = valueOf(kept, "name");
   const logo = valueOf(kept, "logo");
-  const colours = valueOf(kept, "colours");
+  const colors = valueOf(kept, "colors");
   const business = valueOf(kept, "business_type");
   const description = valueOf(kept, "description");
   const fallback = lookup.domain ?? "Workspace";
@@ -73,7 +73,7 @@ export function companyInput(lookup: Lookup, findings: readonly Finding[], draft
     name: fullName.slice(0, 100),
     shortName: (name?.shortName.trim() || fullName).slice(0, 64),
     description: description ? description.value.trim() || null : null,
-    colors: colours ? accentFirst(colours.colours, colours.accent) : [],
+    colors: colors ? accentFirst(colors.colors, colors.accent) : [],
     logo: logo ? logo.choice : null,
     tools: (lookup.findings?.tools ?? []).map((tool) => tool.id),
     enrichment: kept.some((finding) => finding.kind === "enrichment"),
@@ -82,10 +82,10 @@ export function companyInput(lookup: Lookup, findings: readonly Finding[], draft
   return input;
 }
 
-/** The colours with the accent first, at most six (the API's limit). */
-export function accentFirst(colours: readonly string[], accent: string): string[] {
+/** The colors with the accent first, at most six (the API's limit). */
+export function accentFirst(colors: readonly string[], accent: string): string[] {
   const hex = normalizeHex(accent);
-  const rest = colours.map((colour) => normalizeHex(colour)).filter((colour): colour is string => Boolean(colour) && colour !== hex);
+  const rest = colors.map((color) => normalizeHex(color)).filter((color): color is string => Boolean(color) && color !== hex);
   return (hex ? [hex, ...rest] : rest).slice(0, 6);
 }
 

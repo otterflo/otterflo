@@ -37,7 +37,7 @@ License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
 
 ## API
 
-The Swift names are what UniFFI generates (`import OtterfloSync`). Every `async` call runs on the engine's runtime: await it from any task. A cancelled Swift task stops the work.
+The Swift names are what UniFFI generates (`import OtterfloSync`). Every `async` call runs on the engine's runtime: await it from any task. A canceled Swift task stops the work.
 
 | Swift (`DriveEngine`) | File Provider | What it does |
 |---|---|---|
@@ -72,7 +72,7 @@ In Rust, `Engine` has the same methods (`Engine::open(config, credentials)`), pl
 - **`Credentials`** (async):
   - `storageToken(request:)`: `POST /v1/workspaces/:id/storage-token` with the account's session token (`Authorization: Bearer ofd_…`) and the body `{ agent?, device? }` from `TokenRequest`. Return the answer's `token` and `storageUrl`. The engine reads `exp` and `roots` from the token, keeps it until a minute before it expires, asks again after a `401`, and refuses a token for another workspace. Throw `CredentialsError.NotSignedIn` when the session is gone.
   - `moveTicket(nodeId:parentId:)`: `POST /v1/workspaces/:id/move-tickets` `{ nodeId, parentId }`, returning `ticket`. Only moves into another team folder ask.
-- **`ProgressListener`** (sync, optional per call): `progress(completed:total:)` in bytes. Return `false` to cancel; the call fails with `Cancelled`.
+- **`ProgressListener`** (sync, optional per call): `progress(completed:total:)` in bytes. Return `false` to cancel; the call fails with `Canceled`.
 - **`ChangeListener`**: see `startFeed`.
 
 ### Labels
@@ -111,7 +111,7 @@ Paths compare Unicode-normalized and without regard to case. Only `claude-code` 
 | `NeverSynced` | `.excludedFromSync` | A name on the "Never synced" list |
 | `DeletionRejected` | `.deletionRejected` | The file changed in Otterflo after the base version |
 | `AnchorExpired` | `.syncAnchorExpired` | The anchor can't be used: enumerate the working set again |
-| `Cancelled` | `CocoaError(.userCancelled)` | A progress listener returned false |
+| `Canceled` | `CocoaError(.userCancelled)` | A progress listener returned false |
 | `TooLarge` | `.insufficientQuota` | Over 16 GiB |
 | `Invalid`, `Server`, `Local` | `.cannotSynchronize` | Anything else |
 

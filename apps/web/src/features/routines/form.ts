@@ -135,7 +135,7 @@ export function draftFromTemplate(id: TemplateId, base: RoutineDraft, folderName
       return {
         ...base,
         name: "Morning brief",
-        instruction: `Summarise yesterday for ${folderName}: what changed in its files, tasks that moved, and anything waiting In review. Keep it under 12 lines, link everything, and flag anything blocked for more than a day.`,
+        instruction: `Summarize yesterday for ${folderName}: what changed in its files, tasks that moved, and anything waiting In review. Keep it under 12 lines, link everything, and flag anything blocked for more than a day.`,
         triggers: [schedule],
         action: "chat",
       };

@@ -42,7 +42,7 @@ import type { RunMode, StartRunInput, Task } from "./types";
 
 /*
  * Start with an agent (W21): the agents the workspace offers, the ones this server can't run
- * greyed out with the reason; assistants that work over MCP below, which are assigned instead of
+ * grayed out with the reason; assistants that work over MCP below, which are assigned instead of
  * started; then the model, where it runs, the approvals mode (up to the workspace's cap) and the
  * budget. The agents list, the agent settings and the model providers are the settings screens'
  * own queries, so a change there shows here, and the picker asks again each time it opens.

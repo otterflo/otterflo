@@ -34,7 +34,8 @@ Notes for coding agents working in this repository. The [README](README.md) list
 |---|---|
 | Type checks in every package | `pnpm turbo run check-types` |
 | Unit tests in one package | `pnpm --filter <package> test` |
-| Rust and TypeScript unit tests, in Docker | `make test` |
+| American spelling in every tracked file | `make spelling` |
+| Spelling, then Rust and TypeScript unit tests, in Docker | `make test` |
 | API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e` |
 | The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/otterflo-agent test:image` |
 | The runner with real sandboxes (needs Docker) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
@@ -43,6 +44,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 ## Rules
 
 - This repository is public. Never commit secrets, real customer names or internal notes. Sample data uses invented names.
+- Write American English in code, comments, docs and UI text: color, license, center, summarize, canceled, gray. `make spelling` checks it.
 - Format only the files you changed. Never run a formatter across the repository.
 - Never rename a migration.
 - `docs/development.md` has the full list.

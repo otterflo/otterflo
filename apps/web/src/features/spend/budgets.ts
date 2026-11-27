@@ -53,7 +53,7 @@ export function defaultCaps(defaultMaxCostCents: number): RunBudgetCaps {
   return { member: Math.min(defaultMaxCostCents, MAX_RUN_CAP_CENTS), admin: 5_000, owner: MAX_RUN_CAP_CENTS };
 }
 
-/** The grey line under a role: whether its cap is the default, or the same as another role's. */
+/** The gray line under a role: whether its cap is the default, or the same as another role's. */
 export function capNote(role: CapRole, caps: RunBudgetCaps, defaultMaxCostCents: number): string | null {
   const defaults = defaultCaps(defaultMaxCostCents);
   if (role === "owner" && caps.owner === caps.admin) return "Same as Admins";

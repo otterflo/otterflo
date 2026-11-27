@@ -12,7 +12,7 @@
 @source "../**/*.{ts,tsx}";
 
 /*
- * Otterflo theme (docs/design.md). Every text colour below is at least 4.5:1 on the
+ * Otterflo theme (docs/design.md). Every text color below is at least 4.5:1 on the
  * surfaces it is used on, in light and dark.
  */
 @theme inline {

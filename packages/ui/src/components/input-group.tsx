@@ -33,7 +33,7 @@ function InputGroup({
   )
 }
 
-/** Text or an icon before or after the input, in muted grey. */
+/** Text or an icon before or after the input, in muted gray. */
 function InputGroupAddon({
   className,
   align = "start",

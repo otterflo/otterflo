@@ -4,7 +4,7 @@ import { Switch as SwitchPrimitive } from "@base-ui/react/switch"
 import { cn } from "cn"
 
 /*
- * Switch (Paper board 01): 32 × 18 with a 14px thumb. On is indigo; off is a grey track.
+ * Switch (Paper board 01): 32 × 18 with a 14px thumb. On is indigo; off is a gray track.
  * Keyboard focus makes the track one shade darker.
  */
 function Switch({ className, ...props }: SwitchPrimitive.Root.Props) {

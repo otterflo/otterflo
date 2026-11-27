@@ -88,19 +88,19 @@ describe('leaving a workspace, and the keys that go with it (e2e)', () => {
     it('makes General teams saffron where they still have the old default, indigo', async () => {
       const owner = await t.signUp('Alex Morgan');
       const old = (await t.createWorkspace(owner.agent, 'Old general')).id;
-      const chosen = (await t.createWorkspace(owner.agent, 'Chosen colour')).id;
+      const chosen = (await t.createWorkspace(owner.agent, 'Chosen color')).id;
       const design = (await owner.agent.post(`/v1/workspaces/${old}/teams`).send({ name: 'Design', color: 'indigo' }).expect(201)).body;
       await t.db.query(`UPDATE teams SET color = 'indigo' WHERE workspace_id = $1 AND is_general`, [old]);
       await t.db.query(`UPDATE teams SET color = 'violet' WHERE workspace_id = $1 AND is_general`, [chosen]);
 
       await run(new GeneralTeamsSaffron1795370000200());
-      const colours = async (workspaceId: string) =>
+      const colors = async (workspaceId: string) =>
         ((await owner.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200)).body as Array<{ id: string; name: string; color: string }>).map((team) => [team.name, team.color]);
-      expect(await colours(old)).toEqual([
+      expect(await colors(old)).toEqual([
         ['General', 'saffron'],
         ['Design', 'indigo'],
       ]);
-      expect(await colours(chosen)).toEqual([['General', 'violet']]);
+      expect(await colors(chosen)).toEqual([['General', 'violet']]);
       expect(design.color).toBe('indigo');
     });
 

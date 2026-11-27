@@ -41,7 +41,7 @@ describe("which state the invite page shows", () => {
     expect(view({ preview: { ...pending, forYou: false } })).toMatchObject({ kind: "not_for_you", email: me.email });
   });
 
-  it("says why an invite can't be used, signed in or out: expired, cancelled or used", () => {
+  it("says why an invite can't be used, signed in or out: expired, canceled or used", () => {
     for (const status of ["expired", "canceled", "accepted", "rejected"] as const) {
       expect(view({ preview: { ...pending, status } })).toMatchObject({ kind: "unavailable", status });
       expect(view({ me: null, preview: { ...signedOutPreview, status } })).toMatchObject({ kind: "unavailable", status });
@@ -79,9 +79,9 @@ describe("invite details", () => {
     expect(inviteExpiry(inDays(-1), now)).toBeNull();
   });
 
-  it("has a message each for expired, cancelled, used and unknown invites, naming who to ask when known", () => {
+  it("has a message each for expired, canceled, used and unknown invites, naming who to ask when known", () => {
     expect(unavailableText("expired", "Alex Morgan")).toBe("This invite has expired. Ask Alex Morgan for a new one.");
-    expect(unavailableText("canceled", "Alex Morgan")).toBe("This invite was cancelled. Ask Alex Morgan for a new one.");
+    expect(unavailableText("canceled", "Alex Morgan")).toBe("This invite was canceled. Ask Alex Morgan for a new one.");
     expect(unavailableText("accepted", null)).toBe("This invite has been used already. Ask the person who invited you for a new one.");
     expect(unavailableText("rejected", null)).toBe(unavailableText("accepted", null));
     expect(unavailableText(null, null)).toBe("This invite link doesn't work. Ask the person who invited you for a new one.");

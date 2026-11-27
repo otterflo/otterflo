@@ -159,7 +159,7 @@ When the model calls a tool, before the MCP call goes out:
 - `_meta.otterflo.changedPaths`: on a `completed` call of a tool the server doesn't mark read-only, the workspace paths it changed (the result's `path`, `from` and `to`, else the arguments'). The runner adds them to the run's `changedFiles`. Left out when there are none.
 - `_meta.otterflo.approval`: `denied`, `expired` or `canceled`, when the MCP result says why the call did not run (its `_meta.otterflo.approval`, see "Approvals"). The runner then finishes the step as `denied`. Left out otherwise.
 
-Every `tool_call` gets one `tool_call_update` with `completed` or `failed`, also when the prompt is cancelled (`failed`, "Stopped").
+Every `tool_call` gets one `tool_call_update` with `completed` or `failed`, also when the prompt is canceled (`failed`, "Stopped").
 
 ## Approvals
 

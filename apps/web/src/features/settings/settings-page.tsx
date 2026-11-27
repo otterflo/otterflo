@@ -11,7 +11,7 @@ import { initials } from "@/lib/api/use-workspace";
 
 /**
  * A settings page (W09–W12): an 18px title with the page's one main action at the right, then
- * sections 32 apart, in a column 896 wide, centred. Shortcuts on the page's buttons work while
+ * sections 32 apart, in a column 896 wide, centered. Shortcuts on the page's buttons work while
  * nothing else has focus.
  */
 export function SettingsPage({
@@ -21,7 +21,7 @@ export function SettingsPage({
   children,
 }: {
   title: string;
-  /** A grey line under the title (W99). */
+  /** A gray line under the title (W99). */
   description?: ReactNode;
   action?: ReactNode;
   children?: ReactNode;
@@ -46,7 +46,7 @@ export function SettingsPage({
   );
 }
 
-/** A section: a 13px semibold heading, a grey count, then its content 8 below. */
+/** A section: a 13px semibold heading, a gray count, then its content 8 below. */
 export function SettingsSection({
   title,
   count,
@@ -57,7 +57,7 @@ export function SettingsSection({
 }: {
   title: string;
   count?: number;
-  /** Grey text after the heading. */
+  /** Gray text after the heading. */
   aside?: ReactNode;
   /** `sm` lines the heading up with cards (4px in), `md` with table text (8px in). */
   inset?: "sm" | "md";
@@ -82,7 +82,7 @@ export function SettingsCard({ children, className }: { children: ReactNode; cla
 }
 
 /**
- * One setting: its name (and a grey line under it) at the left, its 300-wide control at the
+ * One setting: its name (and a gray line under it) at the left, its 300-wide control at the
  * right, 48 high. An error under the control makes the row taller.
  */
 export function SettingsRow({
@@ -100,7 +100,7 @@ export function SettingsRow({
   description?: ReactNode;
   /** The control's id, so the label points at it. */
   htmlFor?: string;
-  /** For controls labelled with aria-labelledby. */
+  /** For controls labeled with aria-labelledby. */
   labelId?: string;
   /** A 16px muted icon before the label (W27's sign-in rows). */
   icon?: IconSvgElement | ReactNode;
@@ -268,7 +268,7 @@ export function EmptyBox({
   );
 }
 
-/** A person's circle: initials on grey, or their picture. 28 in tables, 24 on the invite, 20 in chips. */
+/** A person's circle: initials on gray, or their picture. 28 in tables, 24 on the invite, 20 in chips. */
 export function PersonAvatar({
   name,
   image,

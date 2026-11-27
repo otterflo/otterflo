@@ -17,7 +17,7 @@ import { Spinner } from "@otterflo/ui/components/spinner"
 /*
  * File tree rows (Paper board 05, File tree rows; W04): 26 high, radius 6, 16px per level.
  * Fixed slots: chevron, icon, name, one trailing signal. Team folders are medium, files regular.
- * The selected row is the indigo tint with indigo text and icon; hover fills grey.
+ * The selected row is the indigo tint with indigo text and icon; hover fills gray.
  */
 
 /** The tree: rows stacked 1px apart. */

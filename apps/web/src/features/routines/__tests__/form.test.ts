@@ -26,7 +26,7 @@ const routine: Routine = {
   agent: { id: "claude-code", name: "Claude Code", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
   mode: "ask_before_changes",
   budget: { maxCostCents: 200, maxMinutes: null },
-  instruction: "Summarise yesterday.",
+  instruction: "Summarize yesterday.",
   action: { kind: "chat", chatId: "c1" },
   triggers: [
     { id: "s1", kind: "schedule", cron: "0 8 * * 1-5", timeZone: "Europe/London", nextAt: "2026-11-24T08:00:00.000Z" },
@@ -49,7 +49,7 @@ const routine: Routine = {
 const filled = (patch: Partial<RoutineDraft> = {}): RoutineDraft => ({
   ...emptyDraft({ teamId: TEAM, timeZone: "Europe/London" }),
   name: "  Weekly report ",
-  instruction: "Summarise the week.",
+  instruction: "Summarize the week.",
   ...patch,
 });
 
@@ -80,7 +80,7 @@ describe("the form", () => {
       agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
       mode: "ask_before_changes",
       budget: { maxCostCents: 200, maxMinutes: null },
-      instruction: "Summarise the week.",
+      instruction: "Summarize the week.",
       action: { kind: "chat" },
       triggers: [{ kind: "schedule", cron: "0 9 * * 1-5", timeZone: "Europe/London" }],
       limits: { maxRunsPerDay: 12 },

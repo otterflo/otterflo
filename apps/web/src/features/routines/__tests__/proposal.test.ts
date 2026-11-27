@@ -11,7 +11,7 @@ describe("an agent's proposed routine", () => {
   const input = {
     name: "Morning brief",
     team: "Development",
-    instruction: "Summarise yesterday for the Development team.",
+    instruction: "Summarize yesterday for the Development team.",
     triggers: [{ kind: "schedule", cron: "0 8 * * 1-5", timeZone: "Europe/London" }],
     agent: "claude-code",
     model: { provider: "anthropic", id: "claude-haiku-5-5" },
@@ -91,7 +91,7 @@ describe("Inbox notices", () => {
 describe("a routine's message in its chat", () => {
   it("splits the instruction from what fired it", () => {
     const content = [
-      "Summarise yesterday.",
+      "Summarize yesterday.",
       "",
       "---",
       "",
@@ -101,7 +101,7 @@ describe("a routine's message in its chat", () => {
       "----- END DATA 3f9a0c1e7b2d -----",
     ].join("\n");
     const parts = splitRoutineMessage(content);
-    expect(parts.instruction).toBe("Summarise yesterday.");
+    expect(parts.instruction).toBe("Summarize yesterday.");
     expect(parts.trigger).toBe("schedule");
     expect(parts.data).toMatch(/^Otterflo started this run/);
     expect(splitRoutineMessage("Just text")).toEqual({ instruction: "Just text", data: "", trigger: null });

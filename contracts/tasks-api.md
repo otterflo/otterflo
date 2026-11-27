@@ -141,7 +141,7 @@ Added to the six file tools in `contracts/product-api.md`:
 - A new task is in `todo` with priority `none` unless the body says otherwise, at the end of its column.
 - A status change without a `rank` puts the task at the end of its new column.
 - Lists are sorted by status column, then rank (compared by character codes), then task number.
-- `rank` is a fractional index in the format of the `fractional-indexing` package (`a0`, `a0V`, `a1`). Clients make one between two neighbours with that package.
+- `rank` is a fractional index in the format of the `fractional-indexing` package (`a0`, `a0V`, `a1`). Clients make one between two neighbors with that package.
 
 ### Requests
 

@@ -17,7 +17,7 @@ export interface CommandEntry {
   highlight?: ReadonlyArray<readonly [number, number]>;
   /** A 16px icon. */
   icon?: ReactNode;
-  /** Grey text at the right, such as the folder. */
+  /** Gray text at the right, such as the folder. */
   meta?: ReactNode;
   /** A key that runs it from anywhere in the palette, such as `mod+enter`. */
   shortcut?: string;

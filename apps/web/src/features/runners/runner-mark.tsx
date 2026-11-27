@@ -3,8 +3,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import type { RunnerPresence } from "./types";
 
 /*
- * A runner's mark (W99, W102): a machine in a grey tile, with a dot for its state, green online
- * and grey offline. One that never connected is a dashed outline with no dot. The API doesn't
+ * A runner's mark (W99, W102): a machine in a gray tile, with a dot for its state, green online
+ * and gray offline. One that never connected is a dashed outline with no dot. The API doesn't
  * say what kind of machine it is, so a name that says Mac or laptop gets the laptop.
  */
 
@@ -15,7 +15,7 @@ export function runnerIcon(name: string, presence: RunnerPresence | null): IconS
   return LAPTOP_NAME.test(name) ? LaptopIcon : ServerStack01Icon;
 }
 
-/** The status dot alone: green online, grey offline. */
+/** The status dot alone: green online, gray offline. */
 export function PresenceDot({ presence, className }: { presence: RunnerPresence; className?: string }) {
   if (presence === "never") return null;
   return (

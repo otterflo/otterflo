@@ -33,7 +33,7 @@ function TaskList({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** A group header: the sidebar grey with status, name, count and "+". */
+/** A group header: the sidebar gray with status, name, count and "+". */
 function TaskListGroupHeader({
   status,
   title,

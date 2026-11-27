@@ -162,7 +162,7 @@ Every query runs in `BEGIN READ ONLY`, through a cursor (`DECLARE … NO SCROLL 
 
 ## API to runner
 
-Connectors live in the runner, and source queries never run in a sandbox: agents reach sources only through the MCP tools. The API never opens a connection to a runner, so a runner on a customer's network can serve the same requests later by dialling out.
+Connectors live in the runner, and source queries never run in a sandbox: agents reach sources only through the MCP tools. The API never opens a connection to a runner, so a runner on a customer's network can serve the same requests later by dialing out.
 
 **Server mode (now): a request and a reply over Redis.**
 

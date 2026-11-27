@@ -19,7 +19,7 @@ export interface WorkspaceSummary {
   role: WorkspaceRole;
   /** The avatar's absolute URL (`…/avatar?v=…`), set in onboarding; null shows the initial. Older servers leave it out. */
   logo?: string | null;
-  /** The brand colour, `#RRGGBB`; null when unset. */
+  /** The brand color, `#RRGGBB`; null when unset. */
   color?: string | null;
   /** When the person last made a request in the workspace, for the picker (W90). Older servers leave it out. */
   lastActiveAt?: string | null;
@@ -48,7 +48,7 @@ export interface Member {
   role: WorkspaceRole;
 }
 
-/** The six team colours; packages/ui `team-colors` maps each to its gradient. */
+/** The six team colors; packages/ui `team-colors` maps each to its gradient. */
 export type TeamColor = "indigo" | "violet" | "magenta" | "red" | "orange" | "saffron";
 
 export interface Team {

@@ -339,7 +339,7 @@ describe("nextFrame", () => {
     expect(flush).toHaveBeenCalledTimes(1);
   });
 
-  it("does nothing once cancelled", () => {
+  it("does nothing once canceled", () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
     const flush = vi.fn();

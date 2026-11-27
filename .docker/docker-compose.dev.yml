@@ -290,7 +290,7 @@ services:
         condition: service_started
 
   # A remote runner (contracts/remote-runners.md), as on a customer's own machine: the same runner in
-  # remote mode, dialling out to the API through nginx (api.otterflo.localhost:4300, the host's
+  # remote mode, dialing out to the API through nginx (api.otterflo.localhost:4300, the host's
   # published port) with a runner token. It never takes a connection, gets no AGENTS_SERVICE_TOKEN
   # and no Redis, and is the only container on its sandboxes' networks (MCP goes through its model
   # proxy). Its model calls go to OPENAI_COMPATIBLE_URL, an address nothing listens on unless you set

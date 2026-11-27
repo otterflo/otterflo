@@ -8,7 +8,7 @@ import { ArrowRight01Icon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { PropertyPill, TaskAssigneePill, TaskDuePill } from "@otterflo/ui/components/property-pill"
 import { TeamSquare } from "@otterflo/ui/components/team-square"
 
-/** Done (green), in progress (indigo) and the rest (grey), in one 6px bar. */
+/** Done (green), in progress (indigo) and the rest (gray), in one 6px bar. */
 function ProjectProgress({
   done,
   inProgress = 0,

@@ -5,7 +5,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 
 /*
- * Alert. Not on the Paper boards yet; built from docs/design.md: a grey surface always has a
+ * Alert. Not on the Paper boards yet; built from docs/design.md: a gray surface always has a
  * 1px line a step darker than its fill, errors are red, warnings are yellow with a triangle.
  */
 const alertVariants = cva(

@@ -10,7 +10,7 @@ import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
 
 /*
  * Dropdown and context menus (Paper board 03): radius 10 with a 4px inset, so items are
- * radius 6. Items are 26 high at 13px, icons muted, shortcuts at the right in plain 12px grey,
+ * radius 6. Items are 26 high at 13px, icons muted, shortcuts at the right in plain 12px gray,
  * destructive items last.
  */
 
@@ -243,7 +243,7 @@ function DropdownMenuSeparator({
   )
 }
 
-/** A shortcut at the right of an item, in plain 12px grey (no chip). */
+/** A shortcut at the right of an item, in plain 12px gray (no chip). */
 function DropdownMenuShortcut({
   className,
   ...props

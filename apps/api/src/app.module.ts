@@ -98,7 +98,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     SpendRequestsModule,
     // Data sources: read-only databases with column rules per audience (contracts/data-sources.md).
     SourcesModule,
-    // Remote runners on customers' own machines, dialling out with a token (contracts/remote-runners.md).
+    // Remote runners on customers' own machines, dialing out with a token (contracts/remote-runners.md).
     RunnersModule,
     // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
     RoutinesModule,

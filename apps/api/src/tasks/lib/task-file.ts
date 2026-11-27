@@ -61,7 +61,7 @@ const STATUS_ALIASES: Record<string, TaskStatus> = {
   icebox: 'backlog',
   later: 'backlog',
   someday: 'backlog',
-  cancelled: 'canceled',
+  cancelled: 'canceled', // spelling: allow, people write the British spelling too
   dropped: 'canceled',
   wontfix: 'canceled',
   wont_fix: 'canceled',

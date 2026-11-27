@@ -52,7 +52,7 @@ describe('the routines tools on the MCP server', () => {
     expect(JSON.parse(text(await client.callTool({ name: 'list_routines', arguments: {} })))).toEqual({ routines: [{ id: 'a1', name: 'Weekly report' }] });
     const made = await client.callTool({
       name: 'create_routine',
-      arguments: { name: 'Weekly report', team: 'Marketing', instruction: 'Summarise.', triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }] },
+      arguments: { name: 'Weekly report', team: 'Marketing', instruction: 'Summarize.', triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }] },
     });
     expect(JSON.parse(text(made)).routine.triggers).toEqual([{ kind: 'schedule', cron: '0 9 * * 1' }]);
     const badKind = await client.callTool({ name: 'create_routine', arguments: { name: 'X', team: 'M', instruction: 'Y', triggers: [{ kind: 'sometimes' }] } });

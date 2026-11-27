@@ -49,7 +49,7 @@ const buttonVariants = cva(
       },
     },
     compoundVariants: [
-      // Icon-only ghost buttons (panel toolbars, Paper board 01): muted grey icons that turn ink
+      // Icon-only ghost buttons (panel toolbars, Paper board 01): muted gray icons that turn ink
       // when hovered, focused, open or pressed (a toggle that is on, such as History).
       {
         variant: "ghost",

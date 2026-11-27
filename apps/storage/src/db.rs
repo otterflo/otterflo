@@ -244,7 +244,7 @@ pub async fn current_seq(conn: &mut PgConnection, workspace_id: Uuid) -> ApiResu
 }
 
 /// Takes the next `seq`. The row lock this takes is held until the transaction ends, which
-/// serialises writes per workspace and keeps the sequence gap-free.
+/// serializes writes per workspace and keeps the sequence gap-free.
 pub async fn next_seq(conn: &mut PgConnection, workspace_id: Uuid) -> ApiResult<i64> {
     sqlx::query_scalar(
         "UPDATE storage.workspaces SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq",

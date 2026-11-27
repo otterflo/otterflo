@@ -186,7 +186,7 @@ describe('spend controls (e2e)', () => {
     const message = (
       await marcus.agent
         .post(`/v1/chats/${chatId}/messages`)
-        .send({ content: 'Summarise the plan.', agent: { id: 'otterflo' } })
+        .send({ content: 'Summarize the plan.', agent: { id: 'otterflo' } })
         .expect(201)
     ).body;
     const runId = message.runId as string;

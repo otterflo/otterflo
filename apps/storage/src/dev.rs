@@ -10,7 +10,7 @@
 //!    `JWKS_URL`.
 //! 3. `cargo run -p otterflo-storage -- dev-token --ws <workspace id>` prints a token.
 //!
-//! The service honours `DEV_JWKS_JSON`, and the `dev-*` commands run, only in debug builds.
+//! The service honors `DEV_JWKS_JSON`, and the `dev-*` commands run, only in debug builds.
 //! Release builds refuse to start with `DEV_JWKS_JSON` set.
 
 use std::collections::BTreeMap;

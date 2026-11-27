@@ -24,7 +24,7 @@ export type TeamDialogState = { mode: "create" } | { mode: "edit"; team: Setting
 type Errors = Partial<Record<"name" | "key" | "form", string>>;
 
 /**
- * Create a team, or rename, recolour and re-key one (W10). A key another team holds comes back
+ * Create a team, or rename, recolor and re-key one (W10). A key another team holds comes back
  * as 409, shown under the key.
  */
 export function TeamDialog({
@@ -165,9 +165,9 @@ function TeamDialogContent({
 
         <div className="grid grid-cols-[minmax(0,1fr)_128px] gap-4">
           <Field>
-            <FieldLabel id="team-colour-label">Color</FieldLabel>
+            <FieldLabel id="team-color-label">Color</FieldLabel>
             <RadioGroup
-              aria-labelledby="team-colour-label"
+              aria-labelledby="team-color-label"
               value={color}
               onValueChange={(value) => setColor(value as TeamColor)}
               className="flex h-8 items-center gap-2"

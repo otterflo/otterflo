@@ -98,7 +98,7 @@ With the split:
 - **It feels slower** without streaming text. The live line and streamed posts answer that; test it with people.
 - **Thin final answers** ("Done."). The run row still shows the summary and changed files.
 - **Hidden posts remain possible.** The split shrinks hiding; only audience-scoped runs remove it.
-- **Prompt injection.** A file can tell an agent to post something misleading, as today; posts stay labelled "<agent> for <person>" and link to their steps.
+- **Prompt injection.** A file can tell an agent to post something misleading, as today; posts stay labeled "<agent> for <person>" and link to their steps.
 
 ## Open questions for the founder
 

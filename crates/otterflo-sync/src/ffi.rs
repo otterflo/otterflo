@@ -1,6 +1,6 @@
 //! What Swift sees (through UniFFI): [`DriveEngine`] and a few free functions. Every async
 //! method runs on the engine's own Tokio runtime, so Swift can await it from any task; when
-//! Swift drops the call (a cancelled `Task`), the work stops too.
+//! Swift drops the call (a canceled `Task`), the work stops too.
 
 use std::future::Future;
 use std::path::Path;

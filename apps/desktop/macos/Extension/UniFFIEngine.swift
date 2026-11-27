@@ -202,7 +202,7 @@ final class UniFFIEngine: SyncEngine, @unchecked Sendable {
         case .NeverSynced: return .neverSynced
         case .DeletionRejected: return .deletionRejected
         case .AnchorExpired: return .cursorExpired
-        case .Cancelled: return .cancelled
+        case .Canceled: return .canceled
         case .TooLarge: return .quotaExceeded
         case .Invalid(let message), .Local(let message): return .other(message)
         case .Server(_, _, let message): return .other(message)

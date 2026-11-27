@@ -205,7 +205,7 @@ export function OverlaysBoard() {
       <Group title="Toast" note="Bottom right, 360 wide. One line when it can be, one action at most.">
         <Toasts />
       </Group>
-      <Group title="Alert" note="Not on the boards yet: built from docs/design.md (bordered grey box; warnings yellow with a triangle).">
+      <Group title="Alert" note="Not on the boards yet: built from docs/design.md (bordered gray box; warnings yellow with a triangle).">
         <Alerts />
       </Group>
     </BoardBody>

@@ -31,7 +31,7 @@ pub fn describe(sqlstate: &str) -> String {
         "53300" => Some("The database has too many connections right now"),
         "55P03" => Some("A table the query reads is locked, so the query gave up"),
         "40001" | "40P01" => {
-            Some("The database cancelled the query because of other work. Try again")
+            Some("The database canceled the query because of other work. Try again")
         }
         _ => None,
     };
@@ -42,7 +42,7 @@ pub fn describe(sqlstate: &str) -> String {
         "22" => "The query failed on a value it couldn't use",
         "25" => "The query can't run in a read-only transaction",
         "28" => "The database refused the source's credentials",
-        "40" => "The database cancelled the query. Try again",
+        "40" => "The database canceled the query. Try again",
         "42" => "The query isn't valid",
         "53" => "The database is short of resources right now",
         "54" => "The query is beyond one of the database's limits",

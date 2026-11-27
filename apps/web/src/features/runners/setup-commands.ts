@@ -85,7 +85,7 @@ export function setupScript(platform: SetupPlatform, apiUrl: string, token: stri
     .join("\n");
 }
 
-/** A `VAR=value` command split for colouring: the variable, then the rest. Null for other lines. */
+/** A `VAR=value` command split for coloring: the variable, then the rest. Null for other lines. */
 export function exportParts(line: string): { before: string; name: string; after: string } | null {
   const match = /^(\s*(?:export |-e )?)([A-Z][A-Z0-9_]*)(=.*)$/.exec(line);
   if (!match) return null;

@@ -83,7 +83,7 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** A grey band with a hairline on top, for the last-run line and one action. */
+/** A gray band with a hairline on top, for the last-run line and one action. */
 function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div

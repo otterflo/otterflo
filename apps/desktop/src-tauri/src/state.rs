@@ -67,7 +67,7 @@ impl From<ApiError> for BridgeError {
 
 pub type BridgeResult<T> = Result<T, BridgeError>;
 
-/// How a sign-in in the browser ended: the account, or none when it was cancelled or replaced.
+/// How a sign-in in the browser ended: the account, or none when it was canceled or replaced.
 pub type SignInResult = BridgeResult<Option<AccountView>>;
 
 // Views: what the bridge returns (contracts/desktop.md, "The bridge") ---------------------------

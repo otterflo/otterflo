@@ -74,7 +74,7 @@ export interface paths {
                     depth?: number;
                     /**
                      * @description Only nodes whose name contains this text, compared the way names in a folder are
-                     *     (case-insensitive, Unicode-normalised).
+                     *     (case-insensitive, Unicode-normalized).
                      */
                     match?: string;
                     /** @description At most this many nodes; `truncated` says whether more matched. */

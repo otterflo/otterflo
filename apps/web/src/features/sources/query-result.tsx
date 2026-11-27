@@ -6,11 +6,11 @@ import { answerLabel, cellText, isNumeric, maskedSummary } from "./table-query";
 
 /*
  * A query and its answer (W40): the SQL, what came back masked for the person, and the rows.
- * Masked columns carry the tint and the masked mark in their header, and their values read grey.
+ * Masked columns carry the tint and the masked mark in their header, and their values read gray.
  * A chat's query_source step shows the same view (step-answer-view.tsx).
  */
 
-/** The SQL as it ran, in a grey plate. */
+/** The SQL as it ran, in a gray plate. */
 export function SqlBlock({ sql, className }: { sql: string; className?: string }) {
   return (
     <pre className={cn("overflow-x-auto rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-xs leading-[18px] text-foreground", className)}>

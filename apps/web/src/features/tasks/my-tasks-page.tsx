@@ -104,7 +104,7 @@ export function MyTasksPage() {
   );
 }
 
-/** A section header of My tasks: the sidebar grey, an icon, the name and a count. */
+/** A section header of My tasks: the sidebar gray, an icon, the name and a count. */
 function Section({ icon, title, count }: { icon: ReactNode; title: string; count: number }) {
   return (
     <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-sidebar pr-3 pl-4">

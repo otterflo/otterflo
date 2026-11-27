@@ -217,7 +217,7 @@ describe('chat sharing (e2e)', () => {
     await share(chat.id, [[sam, 'reply'], [lena, 'view']]).expect(200);
 
     // Alex's run reads a Finance file. The runner says where each step works (`input`).
-    const first = await ask(alex, chat.id, 'Summarise the Q4 numbers');
+    const first = await ask(alex, chat.id, 'Summarize the Q4 numbers');
     expect((await run(first)).startedBy).toEqual({ userId: alex.userId, name: 'Alex Morgan' });
     await emit(first, 'run.started', {});
     await emit(first, 'step.started', { stepId: 'p1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read plan.md', input: { path: '/General/plan.md' } });
@@ -231,11 +231,11 @@ describe('chat sharing (e2e)', () => {
     // Messages: the reply after the Finance step is hidden from Sam, with the folder named.
     const forSam = await messages(sam, chat.id);
     expect(forSam.map((m) => [m.role, m.content, m.hidden ?? false, m.sources ?? null])).toEqual([
-      ['user', 'Summarise the Q4 numbers', false, null],
+      ['user', 'Summarize the Q4 numbers', false, null],
       ['assistant', 'The plan is short.', false, null],
       ['assistant', '', true, ['Finance']],
     ]);
-    expect((await messages(lena, chat.id)).map((m) => m.content)).toEqual(['Summarise the Q4 numbers', 'The plan is short.', 'Revenue was 12.']);
+    expect((await messages(lena, chat.id)).map((m) => m.content)).toEqual(['Summarize the Q4 numbers', 'The plan is short.', 'Revenue was 12.']);
     expect((await messages(alex, chat.id)).at(-1)!.content).toBe('Revenue was 12.');
 
     // The run: members see it; the summary and the Finance file are hidden from Sam.
@@ -287,7 +287,7 @@ describe('chat sharing (e2e)', () => {
     expect(ctx.person).toEqual({ userId: sam.userId, name: 'Sam Taylor' });
     // The agent reads the chat as Sam does: the hidden reply isn't in its history.
     expect(ctx.history).toEqual([
-      { role: 'user', content: 'Summarise the Q4 numbers', name: 'Alex Morgan' },
+      { role: 'user', content: 'Summarize the Q4 numbers', name: 'Alex Morgan' },
       { role: 'assistant', content: 'The plan is short.', name: 'Otterflo' },
     ]);
     // Alex's own next run still reads it all.

@@ -10,7 +10,7 @@ import { decideImage, imageOrigins, markdownUrlTransform, type ImagePolicy } fro
 /*
  * Markdown that people and agents write, made safe to show: agent answers in chats, task
  * descriptions and comments. Reading text at 13px on a 20px line (docs/design.md), small
- * headings, grey bullets, Geist Mono for code, 28px table rows.
+ * headings, gray bullets, Geist Mono for code, 28px table rows.
  *
  * - Raw HTML is ignored, and links keep react-markdown's URL check (no `javascript:`); they open
  *   in a new tab with no referrer.

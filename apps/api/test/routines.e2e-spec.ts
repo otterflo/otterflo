@@ -137,7 +137,7 @@ describe('routines (e2e)', () => {
       weeklyReport = await made(alex, {
         name: 'Weekly report',
         folder: { teamId: marketing.id },
-        instruction: 'Summarise what changed in Marketing this week.',
+        instruction: 'Summarize what changed in Marketing this week.',
         triggers: weekly(),
       });
       expect(weeklyReport).toMatchObject({
@@ -198,7 +198,7 @@ describe('routines (e2e)', () => {
       }
       await dana.agent.post(`/v1/routines/${weeklyReport.id}/webhook-secret`).expect(403);
       await dana.agent.post(`/v1/routines/${weeklyReport.id}/run`).expect(403);
-      expect((await get(weeklyReport.id, dana))).toMatchObject({ canEdit: false, canManage: true, instruction: 'Summarise what changed in Marketing this week.' });
+      expect((await get(weeklyReport.id, dana))).toMatchObject({ canEdit: false, canManage: true, instruction: 'Summarize what changed in Marketing this week.' });
 
       const paused = (await dana.agent.post(`/v1/routines/${weeklyReport.id}/pause`).expect(200)).body;
       expect(paused).toMatchObject({ state: 'paused', pausedReason: 'manual', pausedBy: { userId: dana.userId, name: 'Dana Reyes' }, nextRunAt: null });

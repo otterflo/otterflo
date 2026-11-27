@@ -1,5 +1,5 @@
 // What a company's pages say about it: its name, a one-line description, its logo candidates, its
-// colours and its About page (contracts/onboarding.md, "Findings"). Framework-free.
+// colors and its About page (contracts/onboarding.md, "Findings"). Framework-free.
 import { normalizeHex } from './colors.js';
 import { type PageScan, resolveUrl } from './html.js';
 import type { FindingSource, LogoCandidate } from './onboarding-types.js';
@@ -120,7 +120,7 @@ export interface ManifestFacts {
   icons: Array<{ url: string; size: number | null }>;
 }
 
-/** A web manifest's name, colours and icons. */
+/** A web manifest's name, colors and icons. */
 export function parseManifest(body: Buffer, url: string): ManifestFacts | null {
   let json: Record<string, unknown>;
   try {
@@ -191,7 +191,7 @@ export function logoCandidates(home: PageScan, manifest: ManifestFacts | null): 
   return candidates;
 }
 
-/** `meta theme-color` (and `msapplication-TileColor`) as colours. */
+/** `meta theme-color` (and `msapplication-TileColor`) as colors. */
 export function metaColors(home: PageScan): Array<{ hex: string; source: FindingSource }> {
   const colors: Array<{ hex: string; source: FindingSource }> = [];
   for (const key of ['theme-color', 'msapplication-tilecolor']) {

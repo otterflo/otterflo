@@ -16,7 +16,7 @@ import { authClient } from "@/lib/auth/auth-client";
 
 /**
  * Pages about workspaces rather than in one (W89, W90): the otter at the top left, who is signed
- * in at the top right, and the page centred on the sidebar grey.
+ * in at the top right, and the page centered on the sidebar gray.
  */
 export function OutsideLayout({ children }: { children: ReactNode }) {
   return (

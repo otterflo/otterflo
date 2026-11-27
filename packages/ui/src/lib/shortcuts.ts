@@ -17,7 +17,7 @@ export interface ParsedShortcut {
   alt: boolean
   shift: boolean
   meta: boolean
-  /** Normalised key: `enter`, `escape`, `backspace`, `arrowup`, `f2`, or a lower-case character. */
+  /** Normalized key: `enter`, `escape`, `backspace`, `arrowup`, `f2`, or a lower-case character. */
   key: string
 }
 
@@ -184,7 +184,7 @@ const CODE_KEYS: Record<string, string> = {
 
 type KeyEventLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">
 
-/** The normalised key of a keyboard event, matching `ParsedShortcut.key`. */
+/** The normalized key of a keyboard event, matching `ParsedShortcut.key`. */
 export function eventKey(event: KeyEventLike): string {
   // The typed character wins for plain letters, so ⌘K follows the keyboard layout.
   if (!event.altKey && !event.shiftKey && event.key.length === 1 && event.key !== " ") {

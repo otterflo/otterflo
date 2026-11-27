@@ -21,8 +21,8 @@ const find = (kind: string) => findings.find((finding) => finding.kind === kind)
 
 describe("the lookup's findings as cards", () => {
   it("makes one card per finding, in the boards' order, with the accent from the site", () => {
-    expect(findings.map((finding) => finding.kind)).toEqual(["name", "logo", "colours", "business_type", "description", "enrichment"]);
-    expect(find("colours").value).toEqual({ kind: "colours", colours: ["#1F7A4D", "#A7D7B8", "#0F2E22"], accent: "#1F7A4D" });
+    expect(findings.map((finding) => finding.kind)).toEqual(["name", "logo", "colors", "business_type", "description", "enrichment"]);
+    expect(find("colors").value).toEqual({ kind: "colors", colors: ["#1F7A4D", "#A7D7B8", "#0F2E22"], accent: "#1F7A4D" });
     expect(find("enrichment").value).toEqual({ kind: "enrichment", text: "51–200 people · Portland, OR" });
   });
 
@@ -81,7 +81,7 @@ describe("editing, removing and undoing", () => {
 
 describe("what Confirm sends", () => {
   it("sends the lookup, the person's values, the accent first and every tool", () => {
-    const draft = editFinding(emptyFindingsDraft, find("colours"), { kind: "colours", colours: ["#1F7A4D", "#A7D7B8", "#0F2E22"], accent: "#A7D7B8" });
+    const draft = editFinding(emptyFindingsDraft, find("colors"), { kind: "colors", colors: ["#1F7A4D", "#A7D7B8", "#0F2E22"], accent: "#A7D7B8" });
     expect(companyInput(lookup, findings, draft)).toEqual({
       lookupId: "lookup-1",
       name: "Acme Software",
@@ -111,7 +111,7 @@ describe("what Confirm sends", () => {
     expect(input.shortName).toBe("acme.example");
   });
 
-  it("keeps at most six colours, the accent first, without repeats", () => {
+  it("keeps at most six colors, the accent first, without repeats", () => {
     expect(accentFirst(["#111111", "#222222", "#333333", "#444444", "#555555", "#666666", "#777777"], "#333333")).toEqual([
       "#333333",
       "#111111",

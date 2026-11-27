@@ -2,9 +2,9 @@
 
 The product UI is built from [shadcn/ui](https://ui.shadcn.com) components (style `base-nova`, on Base UI) with the Otterflo theme. The components live in `packages/ui`; the web app and, later, the desktop app use the same ones.
 
-## Colour
+## Color
 
-Indigo is the main colour of the product. The four Spectrum colours appear together only in brand moments (the app icon, posters, the sign-in page art).
+Indigo is the main color of the product. The four Spectrum colors appear together only in brand moments (the app icon, posters, the sign-in page art).
 
 | Role | Value | Use |
 |---|---|---|
@@ -18,11 +18,11 @@ Indigo is the main colour of the product. The four Spectrum colours appear toget
 | Neutral base | shadcn `neutral` | Everything else: backgrounds, borders, muted text |
 | Sidebar | `#FAFAFA` | Explorer and side panels |
 
-Status colours: destructive `#C10007` (red-700, readable on white and on its own light tint), green `#15803D`, and yellow `#A16207` for warnings. A warning always carries a warning-triangle icon, so it never reads as agent orange.
+Status colors: destructive `#C10007` (red-700, readable on white and on its own light tint), green `#15803D`, and yellow `#A16207` for warnings. A warning always carries a warning-triangle icon, so it never reads as agent orange.
 
 ### Dark mode
 
-Dark mode keeps the same roles with calmer colours, and no pink:
+Dark mode keeps the same roles with calmer colors, and no pink:
 
 | Role | Value | Use |
 |---|---|---|
@@ -35,9 +35,9 @@ Dark mode keeps the same roles with calmer colours, and no pink:
 | Agent tint | `#2B2019` | Barely there, on content an agent changed |
 | Destructive | `#FA695C` | Warm red for text and icons (5.3:1 in dialogs); redder than the agent orange and never pink |
 
-### Team colours
+### Team colors
 
-Each team folder shows a small rounded square with its colour as a gradient (`linear-gradient(in oklab 135deg, from, to)`) and a white icon. Saffron takes an ink icon, because white on yellow fails contrast.
+Each team folder shows a small rounded square with its color as a gradient (`linear-gradient(in oklab 135deg, from, to)`) and a white icon. Saffron takes an ink icon, because white on yellow fails contrast.
 
 | Key | From | To |
 |---|---|---|
@@ -147,11 +147,11 @@ On web and desktop, action buttons show their shortcut as a key chip inside the 
 
 ## Components and icons
 
-- Use a shadcn component wherever one fits. Customise with variants, CSS variables and `className`, not one-off components.
+- Use a shadcn component wherever one fits. Customize with variants, CSS variables and `className`, not one-off components.
 - Icons are [Hugeicons](https://hugeicons.com) (`@hugeicons/react` with `@hugeicons/core-free-icons`), never Lucide. Add `aria-hidden` to decorative icons.
-- Ghost icon buttons (panel toolbars) use muted grey icons that turn ink on hover, on keyboard focus, and while open or pressed.
+- Ghost icon buttons (panel toolbars) use muted gray icons that turn ink on hover, on keyboard focus, and while open or pressed.
 - AI agents are shown with a magic wand with sparkles, never a robot.
-- Third-party tools (GitHub, Postgres, Google Drive…) are shown with their real logos on a rounded tile in the brand's colour.
+- Third-party tools (GitHub, Postgres, Google Drive…) are shown with their real logos on a rounded tile in the brand's color.
 
 Base UI differs from the Radix-era shadcn:
 - Links styled as buttons: put `cn(buttonVariants({ variant, size }))` on the link. Always wrap `buttonVariants` in `cn()`.
@@ -163,7 +163,7 @@ Base UI differs from the Radix-era shadcn:
 
 - Corner radius follows control height: 16–24px → 6px, 26–30px → 8px, 32–48px → 10px, 52px and up → 12px. A shape inside a container's corner is concentric (inner radius = outer radius − gap).
 - Rows that stack edge to edge in a column take one step less: tree rows (26px) use 6px, activity-bar items (32px) use 8px.
-- Grey surfaces (`#F5F5F7`) always carry a 1px border a step darker (`#E8E8EC`).
+- Gray surfaces (`#F5F5F7`) always carry a 1px border a step darker (`#E8E8EC`).
 - Fields, selects and search boxes show focus with a darker border only, never a glow or ring.
 - No focus rings or glows anywhere. Keyboard focus (`:focus-visible` only) makes a control one shade darker, like hover: filled controls use `#3F00CB` (dark mode `#685EF7`), outline buttons and fields darken their border to `#8E8E96`.
 

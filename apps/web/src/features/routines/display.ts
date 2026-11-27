@@ -5,10 +5,10 @@ import type { Firing, FiringKind, LastFiring, PausedReason, Routine, SkipReason,
 /*
  * How routines read on screen (W48–W52): the list's groups and columns, a firing's line and
  * outcome, a run's result, why a routine is paused and what comes next. Plain functions over
- * the API's shapes, tested on their own; the components pick icons and colours by `tone`.
+ * the API's shapes, tested on their own; the components pick icons and colors by `tone`.
  */
 
-/** Grey, green, the agent's orange, red, or the warning yellow. */
+/** Gray, green, the agent's orange, red, or the warning yellow. */
 export type Tone = "muted" | "success" | "agent" | "destructive" | "warning";
 
 const ACTIVE_RUN = new Set(["queued", "running", "waiting_approval"]);

@@ -1,7 +1,7 @@
 //! `otterflo-runner` carries out every agent run in server mode, and serves data sources beside
 //! them. `otterflo-runner sources` serves data sources alone (`--until-stdin-closes`: until its
 //! standard input closes, for a parent process). `otterflo-runner remote` is a remote runner: on
-//! a customer's machine, dialling out to the API with a runner token (contracts/remote-runners.md).
+//! a customer's machine, dialing out to the API with a runner token (contracts/remote-runners.md).
 //! README.md has the setup.
 
 use otterflo_runner::config::Config;

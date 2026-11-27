@@ -26,7 +26,7 @@ function useKbdPlatform(): ShortcutPlatform {
 
 /*
  * Key chips, Inter 11px medium (docs/design.md, "Keyboard shortcuts on buttons").
- * - outline: on its own, in search fields and tooltips. 18px, grey with a 1px line.
+ * - outline: on its own, in search fields and tooltips. 18px, gray with a 1px line.
  * - quiet: inside outline, secondary, ghost and soft destructive buttons.
  * - inverse: inside filled buttons, white at 18% in both themes.
  */

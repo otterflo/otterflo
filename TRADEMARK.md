@@ -1,6 +1,6 @@
 # Trademark policy
 
-"Otterflo", the Otterflo wordmark and the otter logo are trademarks of the Otterflo project. The code licences ([LICENSING.md](LICENSING.md)) don't grant any rights to them. This page explains how you can use them.
+"Otterflo", the Otterflo wordmark and the otter logo are trademarks of the Otterflo project. The code licenses ([LICENSING.md](LICENSING.md)) don't grant any rights to them. This page explains how you can use them.
 
 ## Fine without asking
 

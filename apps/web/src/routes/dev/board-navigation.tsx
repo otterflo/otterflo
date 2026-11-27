@@ -319,7 +319,7 @@ export function NavigationBoard() {
           <ContextMenu />
         </div>
       </Group>
-      <Group title="Sidebar" note="The side panel on the sidebar grey: a 32 header, 26 rows at 13px, 12px section labels. The open view is tinted.">
+      <Group title="Sidebar" note="The side panel on the sidebar gray: a 32 header, 26 rows at 13px, 12px section labels. The open view is tinted.">
         <div className="flex flex-wrap items-start gap-8">
           <TasksPanel />
           <div className="flex max-w-[280px] flex-col gap-2 text-xs text-muted-foreground">

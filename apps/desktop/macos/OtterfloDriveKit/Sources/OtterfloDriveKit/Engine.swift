@@ -197,7 +197,7 @@ public enum EngineError: Error, Equatable, Sendable {
     case neverSynced
     /// A delete based on an older version than Otterflo's: the file stays.
     case deletionRejected
-    case cancelled
+    case canceled
     case other(String)
 }
 

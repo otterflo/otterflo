@@ -56,7 +56,7 @@ Build every link with `lib/links.ts`, never as a fixed path: `navigate(at.chat(c
 
 ### Side panels
 
-The side panel is a 260px column on the sidebar grey. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
+The side panel is a 260px column on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
 
 ```tsx
 <SidebarHeader>
@@ -87,7 +87,7 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 ## Command palette
 
-`commandSources` in the registry is what ⌘K searches. A source is `{ id, order, useGroups(query) }`, where `useGroups` is a hook returning `[{ heading, entries }]`. Files are `order` 10, so they come first; chats should be 20. Entries have a `label`, optional `highlight` ranges (use `rankByMatch` from `shell/commands.ts`), an `icon`, grey `meta`, and `run(event)`; `event.altKey` means "open to the side".
+`commandSources` in the registry is what ⌘K searches. A source is `{ id, order, useGroups(query) }`, where `useGroups` is a hook returning `[{ heading, entries }]`. Files are `order` 10, so they come first; chats should be 20. Entries have a `label`, optional `highlight` ranges (use `rankByMatch` from `shell/commands.ts`), an `icon`, gray `meta`, and `run(event)`; `event.altKey` means "open to the side".
 
 ## Status bar
 

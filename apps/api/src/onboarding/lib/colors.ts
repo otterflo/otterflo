@@ -1,6 +1,6 @@
-// Brand colours for the onboarding lookup: from meta tags and the manifest, and from the logo
+// Brand colors for the onboarding lookup: from meta tags and the manifest, and from the logo
 // itself. A PNG is decoded with Node's zlib (no image library); an SVG gives its fill and stroke
-// colours. JPEG, WebP, GIF and ICO give none. Framework-free.
+// colors. JPEG, WebP, GIF and ICO give none. Framework-free.
 import { inflateSync } from 'node:zlib';
 
 /** `#1f7a4d`, `1F7A4D`, `#abc`, `rgb(31, 122, 77)` as `#1F7A4D`; null for anything else. */
@@ -25,7 +25,7 @@ function channels(hex: string): [number, number, number] {
   return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
 }
 
-/** Near white, near black or grey: not an accent. */
+/** Near white, near black or gray: not an accent. */
 export function isNeutral(hex: string): boolean {
   const [r, g, b] = channels(hex);
   const max = Math.max(r, g, b);
@@ -35,25 +35,25 @@ export function isNeutral(hex: string): boolean {
   return max - min < 18;
 }
 
-/** Near white: never a brand colour on its own (a logo's background). */
+/** Near white: never a brand color on its own (a logo's background). */
 export function isNearWhite(hex: string): boolean {
   const [r, g, b] = channels(hex);
   return r > 238 && g > 238 && b > 238;
 }
 
-/** Whether two colours are close enough to count as one. */
+/** Whether two colors are close enough to count as one. */
 function close(a: string, b: string): boolean {
   const [r1, g1, b1] = channels(a);
   const [r2, g2, b2] = channels(b);
   return Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2) < 40;
 }
 
-/** Adds colours to a list unless one close to them is there already. */
+/** Adds colors to a list unless one close to them is there already. */
 export function addDistinct(list: string[], ...colors: string[]): void {
   for (const color of colors) if (!list.some((known) => close(known, color))) list.push(color);
 }
 
-/** The colours an SVG names in fill, stroke and stop-color, most used first. At most 4. */
+/** The colors an SVG names in fill, stroke and stop-color, most used first. At most 4. */
 export function svgColors(svg: string): string[] {
   const counts = new Map<string, number>();
   for (const match of svg.slice(0, 500_000).matchAll(/(?:fill|stroke|stop-color|color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}\b|rgba?\([^)]{5,40}\))/gi)) {
@@ -77,11 +77,11 @@ export function pngSize(bytes: Buffer): PngInfo | null {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-/** At most this many pixels are decoded; a larger PNG gives no colours. */
+/** At most this many pixels are decoded; a larger PNG gives no colors. */
 const MAX_PIXELS = 1_000_000;
 
 /**
- * The most common colours of a PNG, ignoring transparent and near-white pixels, most common first.
+ * The most common colors of a PNG, ignoring transparent and near-white pixels, most common first.
  * At most 4. 8-bit greyscale, RGB, palette and RGBA images that aren't interlaced; others give none.
  */
 export function pngColors(bytes: Buffer): string[] {
@@ -95,7 +95,7 @@ export function pngColors(bytes: Buffer): string[] {
       if (a < 128) continue;
       const hex = toHex(r, g, b);
       if (isNearWhite(hex)) continue;
-      // Buckets of 16 levels a channel, so anti-aliased edges join their colour.
+      // Buckets of 16 levels a channel, so anti-aliased edges join their color.
       const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
       const bucket = counts.get(key);
       if (bucket) {

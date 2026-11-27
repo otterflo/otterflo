@@ -168,7 +168,7 @@ export function StepHeading({ title, subtitle, chip }: { title: string; subtitle
   );
 }
 
-/** The grey chip at the right of a step's title. */
+/** The gray chip at the right of a step's title. */
 export function HeadingChip({ icon, iconClassName, children }: { icon: IconSvgElement; iconClassName?: string; children: ReactNode }) {
   return (
     <span className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-muted px-2 text-xs">

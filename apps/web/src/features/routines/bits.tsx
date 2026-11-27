@@ -63,7 +63,7 @@ export function StateMark({ state, running = false, className }: { state: Routin
   );
 }
 
-/** A trigger's 20px tile: grey with a 12px icon. */
+/** A trigger's 20px tile: gray with a 12px icon. */
 export function TriggerTile({ kind, muted = false, size = 20 }: { kind: Trigger["kind"] | FiringKind; muted?: boolean; size?: 20 | 24 }) {
   return (
     <span
@@ -122,11 +122,11 @@ export function OutcomeIcon({ tone, className }: { tone: Tone; className?: strin
 }
 
 export function Outcome({ tone, label, strong = false, className }: { tone: Tone; label: string; strong?: boolean; className?: string }) {
-  const coloured = tone === "agent" || tone === "destructive" || strong;
+  const colored = tone === "agent" || tone === "destructive" || strong;
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5 text-xs", className)}>
       <OutcomeIcon tone={tone} />
-      <span className={cn("truncate", coloured ? cn(TONE_TEXT[tone], tone === "agent" && "font-medium") : "text-muted-foreground")}>{label}</span>
+      <span className={cn("truncate", colored ? cn(TONE_TEXT[tone], tone === "agent" && "font-medium") : "text-muted-foreground")}>{label}</span>
     </span>
   );
 }

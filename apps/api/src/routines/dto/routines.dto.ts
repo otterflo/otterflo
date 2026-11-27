@@ -221,7 +221,7 @@ export class CreateRoutineDto {
   @Type(() => RoutineBudgetInputDto)
   budget?: RoutineBudgetInputDto;
 
-  @ApiProperty({ example: 'Summarise what changed in the folder this week, in five bullet points.' })
+  @ApiProperty({ example: 'Summarize what changed in the folder this week, in five bullet points.' })
   @IsString()
   @Length(1, LIMITS.instruction)
   instruction: string;

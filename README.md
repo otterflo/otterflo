@@ -33,7 +33,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | `crates/otterflo-core` | Client core for the desktop and mobile apps, with Swift and Kotlin bindings | Rust, UniFFI | Planned |
 | `packages/ui` | shadcn/ui components with the Otterflo theme | React, Tailwind | In progress |
 | `packages/typescript-config` | Shared TypeScript settings | | |
-| `ee/` | Enterprise features under a commercial licence | | Planned |
+| `ee/` | Enterprise features under a commercial license | | Planned |
 | `contracts/` | Wire contracts between the services | OpenAPI, Markdown | |
 | `docs/` | Architecture, design and development notes | | |
 
@@ -51,4 +51,4 @@ Then open http://app.otterflo.localhost:4300. [docs/development.md](docs/develop
 
 ## License
 
-Otterflo is licensed under the [GNU Affero General Public License v3.0](LICENSE). Libraries meant to be embedded in other software, such as `crates/otterflo-chunk`, are MIT-licensed. [LICENSING.md](LICENSING.md) lists what is under which licence, and [TRADEMARK.md](TRADEMARK.md) covers the name and logo.
+Otterflo is licensed under the [GNU Affero General Public License v3.0](LICENSE). Libraries meant to be embedded in other software, such as `crates/otterflo-chunk`, are MIT-licensed. [LICENSING.md](LICENSING.md) lists what is under which license, and [TRADEMARK.md](TRADEMARK.md) covers the name and logo.

@@ -112,7 +112,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
   });
 
   it("reads MCP clients by the names their products send, so an assistant's tasks reach its next_task", async () => {
-    const forChatgpt = await newTask('Summarise the launch notes', { assignee: 'agent:chatgpt' });
+    const forChatgpt = await newTask('Summarize the launch notes', { assignee: 'agent:chatgpt' });
     const forCopilot = await newTask('Fix the build', { assignee: 'agent:github-copilot' });
     const forAcme = await newTask('Sync the CRM', { assignee: 'agent:acme-sync' });
 

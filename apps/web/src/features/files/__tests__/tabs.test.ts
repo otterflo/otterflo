@@ -23,7 +23,7 @@ describe("file tabs", () => {
     expect(openTab(emptyTabs, "a", { background: true }).active).toBe("a");
   });
 
-  it("hand focus to the right neighbour on close, else the left one", () => {
+  it("hand focus to the right neighbor on close, else the left one", () => {
     const state = { tabs: ["a", "b", "c"], active: "b" };
     expect(closeTab(state, "b")).toEqual({ tabs: ["a", "c"], active: "c" });
     expect(closeTab({ tabs: ["a", "b"], active: "b" }, "b")).toEqual({ tabs: ["a"], active: "a" });

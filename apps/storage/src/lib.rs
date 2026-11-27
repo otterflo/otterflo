@@ -73,7 +73,7 @@ pub struct AppState {
     pub timeouts: Timeouts,
     /// How much one `POST /v1/grep` may do.
     pub grep_limits: grep::Limits,
-    /// Cancelled when the service shuts down; open feeds close.
+    /// Canceled when the service shuts down; open feeds close.
     pub shutdown: CancellationToken,
 }
 

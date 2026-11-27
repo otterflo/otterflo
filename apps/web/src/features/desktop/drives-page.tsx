@@ -48,7 +48,7 @@ import { useBridge, useDesktopAccounts, useDesktopDrives, useSyncStatus } from "
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { markSwitching } from "./switching";
 
-/** Each drive's colour in the space bar (D17): indigo, teal, grey, then the team colours. */
+/** Each drive's color in the space bar (D17): indigo, teal, gray, then the team colors. */
 const SHARE_COLORS = ["bg-primary", "bg-[#0E7490]", "bg-muted-foreground", "bg-[#D81FB0]", "bg-[#FF7A30]", "bg-success"];
 
 /**

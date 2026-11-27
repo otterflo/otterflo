@@ -30,8 +30,8 @@ pub enum SyncError {
     #[error("the sync anchor expired: enumerate again")]
     AnchorExpired,
     /// A progress listener asked to stop.
-    #[error("cancelled")]
-    Cancelled,
+    #[error("canceled")]
+    Canceled,
     /// Over a storage limit (16 GiB a file).
     #[error("{message}")]
     TooLarge { message: String },
@@ -102,7 +102,7 @@ impl From<std::io::Error> for SyncError {
 impl From<tokio::task::JoinError> for SyncError {
     fn from(err: tokio::task::JoinError) -> Self {
         if err.is_cancelled() {
-            Self::Cancelled
+            Self::Canceled
         } else {
             Self::local(format!("engine task failed: {err}"))
         }

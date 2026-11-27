@@ -19,6 +19,6 @@ describe('ScopedWorkspaceFiles', () => {
 
   it('lets writes inside its folder through', async () => {
     await expect(files.writeFile({ path: '/General/Company/voice.md', content: 'x' })).rejects.toThrow(/storage was called/);
-    await expect(files.writeFile({ path: 'General//Company/brand/colours.md', content: 'x' })).rejects.toThrow(/storage was called/);
+    await expect(files.writeFile({ path: 'General//Company/brand/colors.md', content: 'x' })).rejects.toThrow(/storage was called/);
   });
 });

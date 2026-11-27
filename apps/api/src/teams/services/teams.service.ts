@@ -104,7 +104,7 @@ export class TeamsService {
     return this.view(workspaceId, teamId, actor.userId);
   }
 
-  /** Renames (its folder too), recolours, re-icons or re-keys a team. */
+  /** Renames (its folder too), recolors, re-icons or re-keys a team. */
   async update(actor: Actor, workspaceId: string, teamId: string, input: UpdateTeamDto): Promise<TeamDto> {
     await this.access.requireAdmin(actor, workspaceId, 'change teams');
     const team = await this.find(workspaceId, teamId);

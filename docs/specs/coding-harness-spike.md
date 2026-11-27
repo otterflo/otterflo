@@ -104,7 +104,7 @@ Tool kinds `think` and `switch_mode`, and Claude Code's `ToolSearch`, are not sh
 | Rule Off | `reject_once`, with no card |
 | Rule Ask: Allow once | `allow_once` |
 | Rule Ask: Always allow | `allow_once`, and the harness answers later asks for that tool itself. Not the agent's `allow_always`: Grok and Kiro save that for the whole project |
-| Rule Ask: Deny, with or without a message | `reject_once`. ACP has no field for the reason, so the harness sends it as the next prompt. OpenCode ends its turn on a reject (`stopReason: cancelled`), and the next prompt carries on |
+| Rule Ask: Deny, with or without a message | `reject_once`. ACP has no field for the reason, so the harness sends it as the next prompt. OpenCode ends its turn on a reject (`stopReason: canceled`), and the next prompt carries on |
 | Stop | `session/cancel`. Pending requests are answered `cancelled`, as ACP requires, and the agent returns `cancelled` |
 
 **Per agent, as run in the sandbox.**

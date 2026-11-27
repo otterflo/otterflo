@@ -42,13 +42,13 @@ describe('chats and messages (e2e)', () => {
     const nodeId = ((await created.json()) as { node: { id: string } }).node.id;
     const first = await owner.agent
       .post(`/v1/chats/${untitled.body.id}/messages`)
-      .send({ content: 'Summarise /General/plan.md', attachments: [{ nodeId }] })
+      .send({ content: 'Summarize /General/plan.md', attachments: [{ nodeId }] })
       .expect(201);
     expect(first.body).toEqual({
       id: expect.any(String),
       chatId: untitled.body.id,
       role: 'user',
-      content: 'Summarise /General/plan.md',
+      content: 'Summarize /General/plan.md',
       attachments: [{ nodeId }],
       author: { userId: owner.userId, agent: null, name: 'Alex Morgan' },
       runId: null,
@@ -67,7 +67,7 @@ describe('chats and messages (e2e)', () => {
     await owner.agent.get(`/v1/workspaces/${workspaceId}/chats?file=nope`).expect(400);
 
     const messages = await owner.agent.get(`/v1/chats/${untitled.body.id}/messages`).expect(200);
-    expect(messages.body.map((m: { content: string }) => m.content)).toEqual(['Summarise /General/plan.md', 'And the budget.']);
+    expect(messages.body.map((m: { content: string }) => m.content)).toEqual(['Summarize /General/plan.md', 'And the budget.']);
 
     // Title stays null until set; the chat with the latest message comes first.
     const chat = await owner.agent.get(`/v1/chats/${untitled.body.id}`).expect(200);

@@ -54,7 +54,7 @@ export function FloatingList({
   );
 }
 
-/** Text with the typed part in the accent colour (W65's "pric" in pricing-page.md). */
+/** Text with the typed part in the accent color (W65's "pric" in pricing-page.md). */
 export function Matched({ text, ranges }: { text: string; ranges: ReadonlyArray<readonly [number, number]> }) {
   if (!ranges.length) return <>{text}</>;
   const parts: ReactNode[] = [];

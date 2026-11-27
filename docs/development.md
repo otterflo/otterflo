@@ -388,6 +388,7 @@ src/users/
 ## Rules for this repository
 
 - This repository will be public. Never commit secrets, real customer names or internal business notes. Sample data uses invented names.
+- Write American English in code, comments, docs and UI text (color, license, center, summarize, canceled, gray). `make spelling` checks every tracked file, and `make test` runs it first. A line that must keep a British word, such as an alias for what people type, says `spelling: allow`.
 - Format only the files you changed. Never run a formatter across the whole repository.
 - Install packages through `scripts/pnpm-locked.sh` when more than one person or agent is working at once. It holds a lock so installs never race on the lockfile.
 - New package versions wait 7 days before they come in ("Package age").

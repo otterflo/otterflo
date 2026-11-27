@@ -73,7 +73,7 @@ export function LevelIcon({ level, className }: { level: Level; className?: stri
 
 export const LEVEL_LABELS: Record<Level, string> = { visible: "Visible", masked: "Masked", hidden: "Hidden" };
 
-/** A small grey chip: "Read-only", "Optional". */
+/** A small gray chip: "Read-only", "Optional". */
 export function Chip({ icon, children, tone = "muted", className }: { icon?: ReactNode; children: ReactNode; tone?: "muted" | "tint"; className?: string }) {
   return (
     <span

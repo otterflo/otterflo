@@ -39,7 +39,7 @@ function Swatch({
   token: string;
   name: string;
   use: string;
-  /** A text colour to show "Aa" in. */
+  /** A text color to show "Aa" in. */
   text?: string;
   bordered?: boolean;
 }) {
@@ -109,7 +109,7 @@ export function FoundationsBoard() {
           <Swatch token="--sidebar" name="Sidebar" use="Explorer, panels" bordered />
           <Swatch token="--card" name="Card" use="Cards" bordered />
           <Swatch token="--popover" name="Popover" use="Menus, dialogs" bordered />
-          <Swatch token="--muted" name="Grey surface" use="Always bordered" bordered />
+          <Swatch token="--muted" name="Gray surface" use="Always bordered" bordered />
           <Swatch token="--accent" name="Hover" use="Menu and row hover" bordered />
           <Swatch token="--border" name="Border" use="Hairlines" bordered />
           <Swatch token="--input" name="Field line" use="Fields, outline buttons" bordered />

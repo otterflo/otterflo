@@ -8,7 +8,7 @@ import { cn } from "cn"
 
 /*
  * Status bar and status chips (Paper board 05, Runner and sync chips; W04). The bar is 22 high on
- * the sidebar grey with a hairline on top: 12px grey items with 14px icons, 16px apart. The same
+ * the sidebar gray with a hairline on top: 12px gray items with 14px icons, 16px apart. The same
  * items become outlined 24px chips in headers and popovers. Orange is only for agents at work.
  */
 
@@ -41,7 +41,7 @@ const statusItemVariants = cva(
       },
       tone: {
         default: "text-muted-foreground",
-        /** Chips name the thing in ink, with a grey icon. */
+        /** Chips name the thing in ink, with a gray icon. */
         strong: "text-foreground [&>svg]:text-muted-foreground",
         agent: "text-agent-foreground",
         destructive: "text-destructive",

@@ -54,7 +54,7 @@ export class WorkspacesService {
   ) {}
 
   /**
-   * Each workspace's avatar URL and brand colour, set in onboarding (`workspace_branding`,
+   * Each workspace's avatar URL and brand color, set in onboarding (`workspace_branding`,
    * contracts/onboarding.md). The URL is the API's own avatar route, with a version so a new logo
    * isn't cached as the old one.
    */

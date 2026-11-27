@@ -20,7 +20,7 @@ export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export const DEFAULT_PROJECT_STATUS: ProjectStatus = 'planned';
 
-const STATUS_ALIASES: Record<string, ProjectStatus> = { cancelled: 'canceled', done: 'completed', active: 'in_progress' };
+const STATUS_ALIASES: Record<string, ProjectStatus> = { cancelled: 'canceled', done: 'completed', active: 'in_progress' }; // spelling: allow, people write the British spelling too
 const STATUS_NAMES = 'Backlog, Planned, In progress, Paused, Completed or Canceled';
 
 /** The keys in the order project.md lists them. */

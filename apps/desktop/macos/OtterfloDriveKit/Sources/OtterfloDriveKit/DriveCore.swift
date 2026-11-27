@@ -142,7 +142,7 @@ public final class DriveCore: @unchecked Sendable {
         throw EngineError.notFound
     }
 
-    /// The engine's byte counts on the `Progress` File Provider shows for the item; cancelling it
+    /// The engine's byte counts on the `Progress` File Provider shows for the item; canceling it
     /// there stops the transfer.
     static func reporter(_ progress: Progress?) -> EngineProgress? {
         guard let progress else { return nil }

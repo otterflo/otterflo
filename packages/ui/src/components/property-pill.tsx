@@ -23,10 +23,10 @@ import {
 } from "@otterflo/ui/lib/tasks"
 
 /*
- * Property pills (Paper board 07): 28 high, radius 8, grey with a 1px line, 14px icons. Each
+ * Property pills (Paper board 07): 28 high, radius 8, gray with a 1px line, 14px icons. Each
  * one opens a menu, so it is a button: pass `render={<DropdownMenuTrigger />}` or an
  * `onClick`. The 24px size (radius 6, 12px icons) is for compact composers. Empty pills name
- * the property in grey; an overdue date turns yellow with a warning triangle.
+ * the property in gray; an overdue date turns yellow with a warning triangle.
  */
 const propertyPillVariants = cva(
   "inline-flex w-fit shrink-0 items-center border border-border bg-secondary font-medium whitespace-nowrap text-foreground transition-colors outline-none select-none hover:bg-secondary-hover focus-visible:border-border-focus focus-visible:bg-secondary-hover aria-expanded:bg-secondary-hover data-popup-open:bg-secondary-hover disabled:pointer-events-none disabled:opacity-50 [&_[data-slot=avatar-fallback]]:bg-background [&>svg]:shrink-0",
@@ -34,7 +34,7 @@ const propertyPillVariants = cva(
     variants: {
       tone: {
         default: "",
-        /** The property is not set: grey label and icon. */
+        /** The property is not set: gray label and icon. */
         empty: "text-muted-foreground [&>svg]:text-muted-foreground",
         /** Overdue. */
         warning: "text-warning [&>svg]:text-warning",
@@ -101,7 +101,7 @@ function TaskStatusPill({ status, size, ...props }: PillProps & { status: TaskSt
   )
 }
 
-/** Priority: the flag and its name, or "Priority" in grey when there is none. */
+/** Priority: the flag and its name, or "Priority" in gray when there is none. */
 function TaskPriorityPill({ priority, size, ...props }: PillProps & { priority: TaskPriority }) {
   if (priority === "none") {
     return (
@@ -117,7 +117,7 @@ function TaskPriorityPill({ priority, size, ...props }: PillProps & { priority: 
   )
 }
 
-/** Assignee: a wand tile for an agent, an avatar for a person, or "Assignee" in grey. */
+/** Assignee: a wand tile for an agent, an avatar for a person, or "Assignee" in gray. */
 function TaskAssigneePill({
   assignee,
   avatarUrl,
@@ -147,7 +147,7 @@ function TaskAssigneePill({
   )
 }
 
-/** Labels, comma-separated, or "Labels" in grey. */
+/** Labels, comma-separated, or "Labels" in gray. */
 function TaskLabelsPill({ labels, size, ...props }: PillProps & { labels: readonly string[] }) {
   const empty = labels.length === 0
   return (
@@ -159,7 +159,7 @@ function TaskLabelsPill({ labels, size, ...props }: PillProps & { labels: readon
 
 /**
  * Due date, already formatted (`Dec 4`). Overdue dates turn yellow with a warning triangle and
- * can say how late (`1 day late`). No date shows "Due date" in grey.
+ * can say how late (`1 day late`). No date shows "Due date" in gray.
  */
 function TaskDuePill({
   due,

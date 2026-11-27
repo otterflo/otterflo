@@ -1,7 +1,7 @@
 /*
- * The page's blocks (Paper "Web app · Editing in place", W64–W66, W70a). Every colour is an app
+ * The page's blocks (Paper "Web app · Editing in place", W64–W66, W70a). Every color is an app
  * token (packages/ui/src/styles/globals.css), so dark mode follows. Body 14/22, title 28/36
- * bold, H2 18/26, tables with 32px rows and a sidebar-grey header, to-dos 16px with indigo ticks.
+ * bold, H2 18/26, tables with 32px rows and a sidebar-gray header, to-dos 16px with indigo ticks.
  * Mono only for code and raw source. No focus rings.
  */
 
@@ -105,7 +105,7 @@
   padding: 1px 4px;
 }
 
-/* Lists: 5px ink dots in a 22px column, numbers in grey. */
+/* Lists: 5px ink dots in a 22px column, numbers in gray. */
 .otterflo-page .page-prose ul,
 .otterflo-page .page-prose ol {
   margin: 0;
@@ -164,7 +164,7 @@
   padding-bottom: 0;
 }
 
-/* To-dos: a 16px box, indigo with a white tick when done; done text struck through in grey. */
+/* To-dos: a 16px box, indigo with a white tick when done; done text struck through in gray. */
 .otterflo-page .page-prose ul[data-type="taskList"] > li {
   display: flex;
   align-items: flex-start;
@@ -325,7 +325,7 @@
   border-top-color: var(--border-focus);
 }
 
-/* Tables: 32px rows, a 1px line in the border colour, the header on the sidebar grey. */
+/* Tables: 32px rows, a 1px line in the border color, the header on the sidebar gray. */
 .otterflo-page .page-prose .tableWrapper {
   margin: 4px 0;
   overflow-x: auto;
@@ -386,7 +386,7 @@
   content: none;
 }
 
-/* Code blocks (W66c): the accent grey, a language picker and copy above the code. */
+/* Code blocks (W66c): the accent gray, a language picker and copy above the code. */
 .otterflo-page .page-code {
   position: relative;
   display: flex;

@@ -18,7 +18,7 @@ function marksFor(text: string, hunks: Array<{ start: number; lines: number }>) 
 describe("an agent's changes in the page (W66a)", () => {
   const text = "# Plan\n\n- a\n- b changed\n- c\n\n| h | i |\n| - | - |\n| 1 | 2 |\n| 3 | 4 new |\n\nLast paragraph.\n";
 
-  it("marks the list item, the table row and the block an agent changed, not their neighbours", () => {
+  it("marks the list item, the table row and the block an agent changed, not their neighbors", () => {
     expect(marksFor(text, [{ start: 4, lines: 1 }, { start: 10, lines: 1 }, { start: 12, lines: 1 }])).toEqual([
       { node: "listItem", text: "b changed", hunk: 0 },
       { node: "tableRow", text: "34 new", hunk: 1 },

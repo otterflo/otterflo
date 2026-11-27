@@ -110,7 +110,7 @@ function decrementInteger(x: string): string | null {
 }
 
 /**
- * A rank that sorts after `a` and before `b`. Null means "no neighbour on that side", so
+ * A rank that sorts after `a` and before `b`. Null means "no neighbor on that side", so
  * `rankBetween(null, null)` is the first rank ("a0") and `rankBetween(last, null)` goes after `last`.
  */
 export function rankBetween(a: string | null, b: string | null): string {

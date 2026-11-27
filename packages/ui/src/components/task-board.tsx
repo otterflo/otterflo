@@ -8,7 +8,7 @@ import { Add01Icon } from "@hugeicons/core-free-icons"
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons"
 import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks"
 
-/** The 24px "+" at the end of a column or group header: muted, fills grey on hover. */
+/** The 24px "+" at the end of a column or group header: muted, fills gray on hover. */
 function TaskAddButton({ className, label, ...props }: React.ComponentProps<"button"> & { label: string }) {
   return (
     <button
@@ -74,7 +74,7 @@ function BoardColumnHeader({
 }
 
 /*
- * Board column (Paper board 07): a grey lane with a 1px line, radius 12, 6 inside. The header
+ * Board column (Paper board 07): a gray lane with a 1px line, radius 12, 6 inside. The header
  * carries the status, name, count and "+" to add a task in that status.
  */
 function BoardColumn({

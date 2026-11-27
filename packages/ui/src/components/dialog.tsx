@@ -100,7 +100,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 /**
- * The footer: a grey band with a hairline on top. Buttons sit at the right; give a secondary
+ * The footer: a gray band with a hairline on top. Buttons sit at the right; give a secondary
  * action `mr-auto` to put it on the left.
  */
 function DialogFooter({

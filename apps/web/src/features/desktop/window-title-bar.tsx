@@ -1,5 +1,5 @@
 /**
- * A window's own title bar in the Otterflo app (D10): 38 high on the sidebar grey, the Mac's
+ * A window's own title bar in the Otterflo app (D10): 38 high on the sidebar gray, the Mac's
  * traffic lights at the left, the title in the middle. Dragging it moves the window, and a
  * double-click zooms it, as the app's `data-tauri-drag-region` handling does.
  */

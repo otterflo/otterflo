@@ -838,7 +838,7 @@ mod tests {
     fn context(run: &str) -> Value {
         json!({
             "run": { "id": run, "workspaceId": "w", "kind": "chat", "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
-            "instruction": "Summarise the accounts",
+            "instruction": "Summarize the accounts",
             // A remote runner's context carries no key, address or provider.
             "model": { "provider": "openai-compatible", "id": "local-model", "apiKey": null, "baseUrl": null, "providerId": null },
             "mcp": { "url": "https://api.otterflo.example/v1/runner/mcp", "token": format!("ofr_mcp_token_for_{run}") },

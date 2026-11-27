@@ -85,7 +85,7 @@ describe('agentFromClientInfo', () => {
 });
 
 describe('paths', () => {
-  it('normalises workspace paths', () => {
+  it('normalizes workspace paths', () => {
     expect(normalizePath(undefined)).toBe('/');
     expect(normalizePath('General//notes/')).toBe('/General/notes');
     expect(() => normalizePath('/General/../x')).toThrow(ToolError);

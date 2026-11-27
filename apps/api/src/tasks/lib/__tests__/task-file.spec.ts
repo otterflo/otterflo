@@ -186,7 +186,7 @@ describe('slips people make by hand, read forgivingly', () => {
       review: 'in_review', reviewing: 'in_review', qa: 'in_review',
       finished: 'done', complete: 'done', completed: 'done', closed: 'done', shipped: 'done',
       icebox: 'backlog', later: 'backlog', someday: 'backlog',
-      cancelled: 'canceled', dropped: 'canceled', wontfix: 'canceled', "won't do": 'canceled', 'Won’t do': 'canceled',
+      cancelled: 'canceled', dropped: 'canceled', wontfix: 'canceled', "won't do": 'canceled', 'Won’t do': 'canceled', // spelling: allow
     };
     for (const [word, status] of Object.entries(statuses)) {
       expect(parseTaskFile(`---\nid: MKT-1\nstatus: ${word}\n---\n`, 'x.md'), word).toMatchObject({ status, recovered: true, error: null });

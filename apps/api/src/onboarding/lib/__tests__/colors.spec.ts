@@ -22,7 +22,7 @@ function png(width: number, height: number, colorType: 2 | 6, pixel: (x: number,
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-describe('brand colours', () => {
+describe('brand colors', () => {
   it('normalizes hex and rgb values', () => {
     expect(normalizeHex('#1f7a4d')).toBe('#1F7A4D');
     expect(normalizeHex('abc')).toBe('#AABBCC');
@@ -39,7 +39,7 @@ describe('brand colours', () => {
     expect(isNeutral('#1F7A4D')).toBe(false);
   });
 
-  it('reads the common colours of a PNG, ignoring transparent and white pixels', () => {
+  it('reads the common colors of a PNG, ignoring transparent and white pixels', () => {
     const logo = png(20, 20, 6, (x, y) => (y < 5 ? [255, 255, 255, 255] : x < 2 ? [0, 0, 0, 0] : y >= 15 ? [167, 215, 184, 255] : [31, 122, 77, 255]));
     expect(pngSize(logo)).toEqual({ width: 20, height: 20 });
     expect(pngColors(logo)).toEqual(['#1F7A4D', '#A7D7B8']);
@@ -47,7 +47,7 @@ describe('brand colours', () => {
     expect(pngColors(rgb)).toEqual(['#4A12E0']);
   });
 
-  it('gives no colours for a PNG that lies about its size, or that is too large to decode', () => {
+  it('gives no colors for a PNG that lies about its size, or that is too large to decode', () => {
     expect(pngColors(png(4, 4, 2, () => [1, 2, 3], { width: 4000, height: 4000 }))).toEqual([]);
     expect(pngColors(png(4, 4, 2, () => [1, 2, 3], { width: 4, height: 400 }))).toEqual([]);
     expect(pngColors(Buffer.from('not a png'))).toEqual([]);

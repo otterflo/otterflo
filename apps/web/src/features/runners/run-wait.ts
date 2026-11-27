@@ -28,7 +28,7 @@ export interface RunnerWait {
   deadline: string | null;
   /** How much of its 10 minutes went by, 0 to 1; null without a deadline. */
   elapsed: number | null;
-  /** The runner's state: grey for offline or never connected, orange (agent) for busy. */
+  /** The runner's state: gray for offline or never connected, orange (agent) for busy. */
   tone: "offline" | "busy";
 }
 

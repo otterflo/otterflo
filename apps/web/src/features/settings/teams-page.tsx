@@ -48,7 +48,7 @@ import { TeamDialog, type TeamDialogState } from "./team-dialog";
 
 /**
  * W10, Teams: every team folder on the left, the chosen one on the right with its members.
- * Owners and admins create teams, rename them, change their colour and task key, and choose
+ * Owners and admins create teams, rename them, change their color and task key, and choose
  * who is in them. General holds everyone, so its people can't change.
  */
 export function TeamsPage() {
@@ -205,7 +205,7 @@ function TeamCard({
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
                   <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.5} />
-                  Colour
+                  Color
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="w-40">
                   <DropdownMenuRadioGroup value={team.color} onValueChange={(value) => setColor(value as TeamColor)}>

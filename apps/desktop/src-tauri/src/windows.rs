@@ -67,7 +67,7 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) 
         .center()
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Centred on the 38 px title bar, 14 px from the left edge (D11).
+        // Centered on the 38 px title bar, 14 px from the left edge (D11).
         .traffic_light_position(LogicalPosition::new(14.0, 21.0));
     guarded(builder, config).build()
 }

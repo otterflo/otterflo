@@ -77,7 +77,7 @@ function PopoverDescription({ className, ...props }: PopoverPrimitive.Descriptio
   )
 }
 
-/** A footer band on the sidebar grey, edge to edge under the content, with a hairline on top. */
+/** A footer band on the sidebar gray, edge to edge under the content, with a hairline on top. */
 function PopoverFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div

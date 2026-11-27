@@ -702,7 +702,7 @@ function ExplorerNodeRow({
 
 /**
  * Naming in place: Enter or leaving the field saves, Esc cancels. The name before the extension
- * starts selected. A page's field holds its name without ".md", shown small and grey after it
+ * starts selected. A page's field holds its name without ".md", shown small and gray after it
  * (W74): the extension stays on commit.
  */
 function NameField({

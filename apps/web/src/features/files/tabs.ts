@@ -20,7 +20,7 @@ export function openTab(state: TabsState, id: string, options: { background?: bo
   return { tabs, active: activate ? id : state.active };
 }
 
-/** Closes a tab. The neighbour to the right takes over, or the one to the left. */
+/** Closes a tab. The neighbor to the right takes over, or the one to the left. */
 export function closeTab(state: TabsState, id: string): TabsState {
   const index = state.tabs.indexOf(id);
   if (index === -1) return state;

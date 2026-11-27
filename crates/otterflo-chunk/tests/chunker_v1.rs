@@ -55,7 +55,7 @@ fn golden_boundaries() {
 }
 
 // Recorded with fastcdc 5.0.0. If an upgrade changes these, chunks from older clients stop
-// deduplicating against new ones: keep the old behaviour, or introduce chunker "v2".
+// deduplicating against new ones: keep the old behavior, or introduce chunker "v2".
 const GOLDEN_SIZES: &[u64] = &[
     1776137, 459686, 648223, 571179, 1238917, 317761, 1553630, 1175984, 1619261, 1076401, 655371,
     823269, 1075709, 857004, 1174966, 756183, 947396, 50139,

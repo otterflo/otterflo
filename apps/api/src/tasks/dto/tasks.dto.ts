@@ -195,7 +195,7 @@ export class UpdateTaskDto {
   @ApiPropertyOptional({
     example: 'a0V',
     description:
-      'Order within the column: a fractional index between the neighbours (the fractional-indexing package makes them).',
+      'Order within the column: a fractional index between the neighbors (the fractional-indexing package makes them).',
   })
   @IsOptional()
   @IsString()

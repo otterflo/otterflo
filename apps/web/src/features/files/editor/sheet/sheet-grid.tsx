@@ -35,7 +35,7 @@ import { columnSelection, inRange, isSingle, rangeOf, rowSelection, single, type
 import type { ViewSort } from "./table-state";
 
 /*
- * The table (W05, W67, W68a, W68b, W70b): column letters on the sidebar grey, then the header row
+ * The table (W05, W67, W68a, W68b, W70b): column letters on the sidebar gray, then the header row
  * in semibold, both sticky, then 28px rows with row numbers. Only the rows in view are drawn.
  *
  * - One selected cell has a 2px indigo outline; a range is tinted, with the outline round it.

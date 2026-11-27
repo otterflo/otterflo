@@ -2,12 +2,12 @@
 
 Copyright © 2026 The Otterflo Authors.
 
-| What | Licence | File |
+| What | License | File |
 |---|---|---|
-| Everything in this repository, unless a folder has its own licence | GNU Affero General Public License v3.0 only (`AGPL-3.0-only`) | [LICENSE](LICENSE) |
+| Everything in this repository, unless a folder has its own license | GNU Affero General Public License v3.0 only (`AGPL-3.0-only`) | [LICENSE](LICENSE) |
 | `crates/otterflo-chunk`: chunking and hashing, shared by every client | MIT | [crates/otterflo-chunk/LICENSE](crates/otterflo-chunk/LICENSE) |
 | `crates/otterflo-sync`: the sync engine, used by the desktop app and the CLI | MIT | [crates/otterflo-sync/LICENSE](crates/otterflo-sync/LICENSE) |
-| `ee/`: enterprise features, once there are any | Source-available under a commercial licence; production use needs a subscription | `ee/LICENSE`, added with the first feature |
+| `ee/`: enterprise features, once there are any | Source-available under a commercial license; production use needs a subscription | `ee/LICENSE`, added with the first feature |
 
 Code that runs on people's machines and is meant to be embedded in other software will be MIT-licensed: the sync engine, the client core, the CLI and the SDKs. Each of those folders gets its own LICENSE file when its code is added.
 
@@ -18,8 +18,8 @@ Code that runs on people's machines and is meant to be embedded in other softwar
 
 ## Trademarks
 
-The licences cover the code, not the Otterflo name or logo. See [TRADEMARK.md](TRADEMARK.md).
+The licenses cover the code, not the Otterflo name or logo. See [TRADEMARK.md](TRADEMARK.md).
 
 ## Contributing
 
-Before outside contributions are accepted, contributors will be asked to sign a contributor licence agreement. It grants a licence to the contribution; contributors keep their copyright.
+Before outside contributions are accepted, contributors will be asked to sign a contributor license agreement. It grants a license to the contribution; contributors keep their copyright.

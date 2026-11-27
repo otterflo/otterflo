@@ -34,7 +34,7 @@ import { MarkdownBody } from "./markdown-body";
  *   the description in the page editor. No YAML anywhere. Properties change through the tasks
  *   API; the description is the file's text after its front matter, saved by the panel.
  * - The Markdown switch (W71b): the properties stay above in one line, and the front matter in
- *   the raw text is greyed under "Properties are edited above".
+ *   the raw text is grayed under "Properties are edited above".
  * - A raw-text edit that would break the task (W71c) is held by the panel's save guard; the
  *   problem shows in the front matter with its fix.
  *

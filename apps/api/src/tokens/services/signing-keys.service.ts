@@ -14,7 +14,7 @@ export interface ActiveSigningKey {
   privateKey: KeyObject;
 }
 
-/** Serialises key creation across instances (pg_advisory_xact_lock). */
+/** Serializes key creation across instances (pg_advisory_xact_lock). */
 const KEY_LOCK = 0x6f66_6b31; // "ofk1"
 /** How long a signing instance trusts its cached key before checking for a newer one. */
 const REFRESH_MS = 60_000;

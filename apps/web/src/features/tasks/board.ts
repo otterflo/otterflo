@@ -92,7 +92,7 @@ export interface DropPlan {
   rank: string;
 }
 
-/** A rank between the neighbours at `index`, skipping ranks that are missing, invalid or tied. */
+/** A rank between the neighbors at `index`, skipping ranks that are missing, invalid or tied. */
 function rankAt(others: readonly TaskSummary[], index: number): string {
   let before: string | null = null;
   for (let i = index - 1; i >= 0; i--) {

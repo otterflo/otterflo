@@ -17,7 +17,7 @@ export function tabTitle(name: string | null): string {
   return name ? `${name} · ${APP_TITLE}` : APP_TITLE;
 }
 
-/** White or ink on a colour, whichever reads better (as the workspace square picks). */
+/** White or ink on a color, whichever reads better (as the workspace square picks). */
 function letterColor(hex: string): string {
   const channel = (index: number) => {
     const c = parseInt(hex.slice(index, index + 2), 16) / 255;
@@ -29,13 +29,13 @@ function letterColor(hex: string): string {
 
 const escapeXml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The workspace square without a logo, as an SVG data URL: its letter on its colour (or the indigo blend). */
+/** The workspace square without a logo, as an SVG data URL: its letter on its color (or the indigo blend). */
 export function letterIcon(name: string, color: string | null | undefined): string {
   const letter = escapeXml(name.trim().charAt(0).toUpperCase() || "?");
   const brand = color && HEX.test(color) ? color : null;
   const fill = brand ?? "url(#g)";
   const ink = brand ? letterColor(brand) : "#FFFFFF";
-  // The indigo blend's two ends, from the team colours (packages/ui).
+  // The indigo blend's two ends, from the team colors (packages/ui).
   const stops = brand ? "" : gradientStops();
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 64 64">` +

@@ -48,7 +48,7 @@ describe("rankBetween", () => {
     expect(rankBetween("a0", "a0V")).toBe("a0G");
   });
 
-  it("always lands strictly between its neighbours", () => {
+  it("always lands strictly between its neighbors", () => {
     let low = "a0";
     let high = "a1";
     for (let i = 0; i < 50; i++) {
@@ -60,7 +60,7 @@ describe("rankBetween", () => {
     }
   });
 
-  it("refuses neighbours out of order", () => {
+  it("refuses neighbors out of order", () => {
     expect(() => rankBetween("a1", "a0")).toThrow();
   });
 

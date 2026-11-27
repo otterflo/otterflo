@@ -90,12 +90,12 @@ export function BoardBody({ children }: { children: React.ReactNode }) {
   return <div className="flex flex-col gap-8">{children}</div>;
 }
 
-/** A small grey caption over a specimen, as on the Paper boards. */
+/** A small gray caption over a specimen, as on the Paper boards. */
 export function Caption({ children, className }: { children: React.ReactNode; className?: string }) {
   return <div className={cn("text-xs font-medium text-muted-foreground", className)}>{children}</div>;
 }
 
-/** A labelled specimen. */
+/** A labeled specimen. */
 export function Specimen({
   label,
   children,
@@ -114,8 +114,8 @@ export function Specimen({
 }
 
 /**
- * A grey stage for dialogs, sheets and toasts. It is their containing block, so a "fixed"
- * dialog centres on the stage instead of the window.
+ * A gray stage for dialogs, sheets and toasts. It is their containing block, so a "fixed"
+ * dialog centers on the stage instead of the window.
  */
 export function Stage({
   children,

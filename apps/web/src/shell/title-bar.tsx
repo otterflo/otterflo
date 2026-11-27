@@ -8,7 +8,7 @@ import { useCommandPalette } from "./command-palette-state";
 import { LayoutControls } from "./layout-controls";
 
 /**
- * The title bar (W04, W77, W78): 38 high on the sidebar grey. The otter at the left, the command
+ * The title bar (W04, W77, W78): 38 high on the sidebar gray. The otter at the left, the command
  * search in the middle (⌘K), and the page's layout buttons at the right (./layout-controls).
  * Workspaces and the account are the workspace square's menu at the bottom of the activity bar
  * (W75, ./account-menu).

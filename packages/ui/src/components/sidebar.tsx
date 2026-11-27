@@ -27,10 +27,10 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { SidebarLeftIcon } from "@hugeicons/core-free-icons"
 
 /*
- * Side panel (Paper boards 03 and W13): the sidebar grey with a hairline, 260 wide.
+ * Side panel (Paper boards 03 and W13): the sidebar gray with a hairline, 260 wide.
  * Panel header 32 with a 13px semibold title. Rows are 26 high at 13px with 16px muted icons
  * and radius 6 (rows that stack edge to edge take one step less). The selected row is the
- * indigo tint with indigo text. Section labels are 12px grey, sentence case.
+ * indigo tint with indigo text. Section labels are 12px gray, sentence case.
  */
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
@@ -412,7 +412,7 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** A section label: 30 high, 12px medium grey, sitting on its rows. */
+/** A section label: 30 high, 12px medium gray, sitting on its rows. */
 function SidebarGroupLabel({
   className,
   render,
@@ -605,7 +605,7 @@ function SidebarMenuAction({
   })
 }
 
-/** A count at the right of a row: 12px grey, indigo on the selected row. */
+/** A count at the right of a row: 12px gray, indigo on the selected row. */
 function SidebarMenuBadge({
   className,
   ...props

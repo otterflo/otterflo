@@ -74,7 +74,7 @@ export function FolderIcon({ className, strokeWidth = 1.5 }: { className?: strin
   return <HugeiconsIcon icon={Folder01Icon} strokeWidth={strokeWidth} aria-hidden className={className} />;
 }
 
-/** A team folder's square: its colour as a gradient with its icon. */
+/** A team folder's square: its color as a gradient with its icon. */
 export function TeamFolderSquare({
   team,
   size = 16,

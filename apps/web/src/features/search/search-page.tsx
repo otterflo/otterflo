@@ -333,7 +333,7 @@ function Group({
   );
 }
 
-/** Text in parts: the matched words semibold in the link colour. Never HTML. */
+/** Text in parts: the matched words semibold in the link color. Never HTML. */
 function Parts({ parts }: { parts: readonly TextPart[] }) {
   return (
     <>

@@ -49,7 +49,7 @@ import type { BusinessType, Finding, FindingKind, FindingSource, FindingValue, L
 const CARDS: Record<FindingKind, { label: string; icon: IconSvgElement; wide: boolean }> = {
   name: { label: "Name", icon: TextIcon, wide: false },
   logo: { label: "Logo", icon: Image01Icon, wide: false },
-  colours: { label: "Brand colors", icon: PaintBoardIcon, wide: false },
+  colors: { label: "Brand colors", icon: PaintBoardIcon, wide: false },
   business_type: { label: "Business type", icon: Briefcase01Icon, wide: false },
   description: { label: "What you do", icon: TextAlignLeftIcon, wide: true },
   enrichment: { label: "Size and place", icon: Building03Icon, wide: true },
@@ -105,8 +105,8 @@ export function CompanyStep({
   const shortName = name && !isRemoved(draft, "name") ? (shownValue(draft, name) as Extract<FindingValue, { kind: "name" }>).shortName : null;
   const logo = findings.find((finding) => finding.kind === "logo");
   const logoUrl = logo && !isRemoved(draft, "logo") ? (shownValue(draft, logo) as Extract<FindingValue, { kind: "logo" }>).previewUrl : null;
-  const colours = findings.find((finding) => finding.kind === "colours");
-  const accent = colours && !isRemoved(draft, "colours") ? (shownValue(draft, colours) as Extract<FindingValue, { kind: "colours" }>).accent : null;
+  const colors = findings.find((finding) => finding.kind === "colors");
+  const accent = colors && !isRemoved(draft, "colors") ? (shownValue(draft, colors) as Extract<FindingValue, { kind: "colors" }>).accent : null;
   const descriptionPages = lookup.findings?.pages.map((page) => pagePath(page.url)) ?? [];
 
   return (
@@ -305,7 +305,7 @@ function FindingCard({
     );
   }
 
-  const pencil = finding.kind === "name" || finding.kind === "colours" || finding.kind === "business_type";
+  const pencil = finding.kind === "name" || finding.kind === "colors" || finding.kind === "business_type";
   return (
     <section aria-label={meta.label} className={cn("flex min-w-0 shrink-0 flex-col gap-2.5 rounded-xl border border-border pt-3 pr-3 pb-3.5 pl-3.5", width)}>
       <div className="flex h-6 shrink-0 items-center gap-1.5">
@@ -372,8 +372,8 @@ function summary(value: FindingValue): string {
       return value.name;
     case "logo":
       return "From the site";
-    case "colours":
-      return value.colours.join(" · ");
+    case "colors":
+      return value.colors.join(" · ");
     case "business_type":
       return value.label;
     case "description":
@@ -433,8 +433,8 @@ function FindingBody({
           </span>
         </div>
       );
-    case "colours":
-      return <ColoursBody value={value} editing={editing} onEdit={onEdit} />;
+    case "colors":
+      return <ColorsBody value={value} editing={editing} onEdit={onEdit} />;
     case "business_type": {
       const teams = teamsFor(value.value);
       return (
@@ -500,31 +500,31 @@ function FindingBody({
   }
 }
 
-function ColoursBody({ value, editing, onEdit }: { value: Extract<FindingValue, { kind: "colours" }>; editing: boolean; onEdit: (value: FindingValue) => void }) {
+function ColorsBody({ value, editing, onEdit }: { value: Extract<FindingValue, { kind: "colors" }>; editing: boolean; onEdit: (value: FindingValue) => void }) {
   const [hex, setHex] = useState(value.accent);
   const accent = normalizeHex(value.accent) ?? "#4A12E0";
   return (
     <div className="flex flex-col gap-2">
       <div className="flex h-12.5 shrink-0 items-start gap-2.5">
-        {value.colours.slice(0, 4).map((colour) => {
-          const selected = colour.toUpperCase() === accent;
+        {value.colors.slice(0, 4).map((color) => {
+          const selected = color.toUpperCase() === accent;
           return (
             <button
-              key={colour}
+              key={color}
               type="button"
               aria-pressed={selected}
-              aria-label={selected ? `${colour}, the accent` : `Use ${colour} as the accent`}
-              onClick={() => onEdit({ ...value, accent: colour })}
+              aria-label={selected ? `${color}, the accent` : `Use ${color} as the accent`}
+              onClick={() => onEdit({ ...value, accent: color })}
               className="group/swatch flex flex-col items-center gap-1 outline-none"
             >
               <span
                 className="flex size-8.5 items-center justify-center rounded-md transition-[filter] group-hover/swatch:brightness-95 group-focus-visible/swatch:brightness-90 dark:shadow-[inset_0_0_0_1px_var(--border)]"
-                style={{ backgroundColor: colour }}
+                style={{ backgroundColor: color }}
               >
                 {selected ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.75} className="size-3.5 text-white" /> : null}
               </span>
               <span className={cn("text-2xs leading-3 group-focus-visible/swatch:text-foreground", selected ? "font-medium text-foreground" : "text-muted-foreground")}>
-                {selected ? "Accent" : colour}
+                {selected ? "Accent" : color}
               </span>
             </button>
           );
@@ -553,7 +553,7 @@ function ColoursBody({ value, editing, onEdit }: { value: Extract<FindingValue, 
             onChange={(event) => {
               setHex(event.target.value);
               const next = normalizeHex(event.target.value);
-              if (next) onEdit({ ...value, accent: next, colours: value.colours.some((c) => c.toUpperCase() === next) ? value.colours : [next, ...value.colours.slice(0, 3)] });
+              if (next) onEdit({ ...value, accent: next, colors: value.colors.some((c) => c.toUpperCase() === next) ? value.colors : [next, ...value.colors.slice(0, 3)] });
             }}
           />
         </div>

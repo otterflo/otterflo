@@ -646,7 +646,7 @@ struct Session {
     state: Mutex<SessionState>,
     /// Permission requests are answered one at a time, so "Always allow" answers the next ones.
     queue: tokio::sync::Mutex<()>,
-    cancelled: CancellationToken,
+    canceled: CancellationToken,
     prompting: AtomicBool,
 }
 
@@ -1026,9 +1026,9 @@ impl Session {
     }
 
     async fn permission(&self, params: Value) -> Value {
-        let cancelled = json!({ "outcome": { "outcome": "cancelled" } });
-        if self.cancelled.is_cancelled() {
-            return cancelled;
+        let canceled = json!({ "outcome": { "outcome": "cancelled" } });
+        if self.canceled.is_cancelled() {
+            return canceled;
         }
         let options: Vec<Value> = params
             .get("options")
@@ -1087,10 +1087,10 @@ impl Session {
         };
         let decision = tokio::select! {
             decision = self.callbacks.request_approval(request) => decision,
-            _ = self.cancelled.cancelled() => None,
+            _ = self.canceled.cancelled() => None,
         };
-        let Some(decision) = decision.filter(|_| !self.cancelled.is_cancelled()) else {
-            return cancelled;
+        let Some(decision) = decision.filter(|_| !self.canceled.is_cancelled()) else {
+            return canceled;
         };
         let mut state = self.state.lock().unwrap();
         match decision.decision {
@@ -1246,7 +1246,7 @@ async fn execute(
         let session_id = session_id.clone();
         tokio::spawn(async move {
             stop.cancelled().await;
-            session.cancelled.cancel();
+            session.canceled.cancel();
             if !session.prompting.load(Ordering::SeqCst) {
                 connection.close("Stopped.");
                 return;
@@ -1506,7 +1506,7 @@ impl Harness for AcpHarness {
                     callbacks,
                     state: Mutex::new(SessionState::default()),
                     queue: tokio::sync::Mutex::new(()),
-                    cancelled: CancellationToken::new(),
+                    canceled: CancellationToken::new(),
                     prompting: AtomicBool::new(false),
                 });
                 let (connection, stderr, reading) = Connection::start(process, session.clone());
@@ -2026,7 +2026,7 @@ mod tests {
         out: mpsc::UnboundedSender<Value>,
         waiting: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>,
         next: Arc<AtomicU64>,
-        cancelled: CancellationToken,
+        canceled: CancellationToken,
     }
 
     impl AgentContext {
@@ -2188,14 +2188,14 @@ mod tests {
                                     .filter_map(|b| b["text"].as_str())
                                     .collect();
                                 prompts.lock().unwrap().push(text);
-                                let cancelled = CancellationToken::new();
-                                *cancel_current.lock().unwrap() = Some(cancelled.clone());
+                                let canceled = CancellationToken::new();
+                                *cancel_current.lock().unwrap() = Some(canceled.clone());
                                 let context = AgentContext {
                                     turn,
                                     out: out.clone(),
                                     waiting: waiting.clone(),
                                     next: next.clone(),
-                                    cancelled: cancelled.clone(),
+                                    canceled: canceled.clone(),
                                 };
                                 turn += 1;
                                 let (out, script) = (out.clone(), script.clone());
@@ -2204,7 +2204,7 @@ mod tests {
                                     let script = tokio::spawn(script(context));
                                     let result = tokio::select! {
                                         result = script => result.unwrap_or(Value::Null),
-                                        _ = cancelled.cancelled() => json!({ "stopReason": "cancelled" }),
+                                        _ = canceled.cancelled() => json!({ "stopReason": "cancelled" }),
                                     };
                                     // A script's `{ "error": … }` answers the prompt with an error.
                                     let answer = match result.get("error") {
@@ -2611,7 +2611,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancels_on_a_stop_and_pending_permission_requests_get_cancelled() {
+    async fn cancels_on_a_stop_and_pending_permission_requests_get_canceled() {
         let answered: Arc<Mutex<Option<Value>>> = Arc::default();
         let seen = answered.clone();
         let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
@@ -2620,7 +2620,7 @@ mod tests {
                 c.tool(shell());
                 let outcome = c.ask(shell()).await;
                 *seen.lock().unwrap() = Some(outcome);
-                c.cancelled.cancelled().await;
+                c.canceled.cancelled().await;
                 json!({ "stopReason": "cancelled" })
             })
         })));

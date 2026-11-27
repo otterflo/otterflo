@@ -5,7 +5,7 @@ import { Avatar as AvatarPrimitive } from "@base-ui/react/avatar"
 import { cn } from "cn"
 
 /*
- * Avatars (Paper board 02). People are grey circles with a 1px line and semibold initials,
+ * Avatars (Paper board 02). People are gray circles with a 1px line and semibold initials,
  * at 40, 32, 24 and 20. Agents are wand tiles (`AgentTile`), so the two never get confused.
  */
 
@@ -79,7 +79,7 @@ function AvatarBadge({
   )
 }
 
-/** Overlapping avatars for presence: 24px each with a 2px edge in the page colour, 6px overlap. */
+/** Overlapping avatars for presence: 24px each with a 2px edge in the page color, 6px overlap. */
 function AvatarGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div

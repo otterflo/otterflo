@@ -79,7 +79,7 @@ impl Config {
         let keys = match (var("DEV_JWKS_JSON"), var("JWKS_URL")) {
             (Some(_), _) if !cfg!(debug_assertions) => {
                 bail!(
-                    "DEV_JWKS_JSON is for development and only honoured by debug builds; unset it"
+                    "DEV_JWKS_JSON is for development and only honored by debug builds; unset it"
                 )
             }
             (Some(jwks), _) => KeyConfig::DevJwks(jwks),

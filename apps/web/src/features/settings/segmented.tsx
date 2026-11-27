@@ -2,7 +2,7 @@ import { useId } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 
 /**
- * A segmented choice (W23): one radio group drawn as a grey track with the chosen segment on
+ * A segmented choice (W23): one radio group drawn as a gray track with the chosen segment on
  * white. Native radios, so arrow keys move between segments. `md` is 28 high (run modes), `sm`
  * 24 (a tool's rule). The kit has segmented tabs, but these are settings, not views.
  */

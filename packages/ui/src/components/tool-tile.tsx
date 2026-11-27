@@ -2,7 +2,7 @@ import * as React from "react"
 import { cn } from "cn"
 
 /*
- * A third-party tool's real logo on a rounded tile in the brand's colour (docs/design.md,
+ * A third-party tool's real logo on a rounded tile in the brand's color (docs/design.md,
  * Components and icons; Paper boards 05 and W03). 16 in tree rows and chips, 28 on cards.
  * Logos are Simple Icons paths (CC0).
  */
@@ -46,7 +46,7 @@ function ToolTile({
   label,
   ...props
 }: Omit<React.ComponentProps<"span">, "children"> & {
-  /** `github`, `postgres` or `google-drive`. Unknown tools show a grey tile. */
+  /** `github`, `postgres` or `google-drive`. Unknown tools show a gray tile. */
   tool: string
   size?: number
   /** For screen readers; the tool's name by default. Pass "" for a decorative tile. */

@@ -314,7 +314,7 @@ function InviteCard({ children }: { children: ReactNode }) {
 }
 
 /**
- * W25's frame, like sign-in (W01): centred on white, 380 wide. The workspace's square with the
+ * W25's frame, like sign-in (W01): centered on white, 380 wide. The workspace's square with the
  * inviter's circle on its corner, then a 22px heading and one line about who invited you.
  */
 function InviteLayout({

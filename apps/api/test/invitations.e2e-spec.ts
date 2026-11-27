@@ -75,7 +75,7 @@ describe('invitations (e2e)', () => {
 
   it('cancels invitations, and only owners and admins manage them', async () => {
     const owner = await t.signUp('Alex Morgan');
-    const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Cancelled');
+    const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Canceled');
     const invited = (await owner.agent.post(`/v1/workspaces/${workspaceId}/invitations`).send({ email: 'jordan@example.com', role: 'admin' }).expect(201)).body;
     expect(invited.teamIds).toEqual([]);
 

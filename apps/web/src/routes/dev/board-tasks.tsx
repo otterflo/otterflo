@@ -43,8 +43,8 @@ const STATUS_NOTES: Record<TaskStatus, string> = {
 const PRIORITY_NOTES: Record<TaskPriority, string> = {
   urgent: "Filled ink, always shown",
   high: "Outline ink",
-  medium: "Outline grey",
-  low: "Smaller, light grey",
+  medium: "Outline gray",
+  low: "Smaller, light gray",
   none: "No icon",
 };
 
@@ -137,7 +137,7 @@ function Columns() {
         <BoardColumnHeader standalone status="todo" count={3} onAdd={() => {}} className="[&_[data-slot=task-add-button]]:bg-accent [&_[data-slot=task-add-button]]:text-foreground" />
         <BoardColumnHeader standalone status="in_review" count={1} onAdd={() => {}} />
         <BoardColumnHeader standalone status="done" count={8} onAdd={() => {}} />
-        <span className="text-xs text-muted-foreground">Hovered + fills grey · Todo shows it</span>
+        <span className="text-xs text-muted-foreground">Hovered + fills gray · Todo shows it</span>
       </div>
       <BoardColumn status="done" count={8} onAdd={() => {}} footer="6 more this week">
         <TaskCard title="Audience segments sheet" taskId="MKT-10" status="done" assignee={MEI} />
@@ -203,7 +203,7 @@ function Pills() {
         <TaskDuePill due={null} />
         <TaskPriorityPill priority="none" />
         <TaskAssigneePill assignee={null} />
-        <span className="pl-2 text-xs text-muted-foreground">Overdue · empty pills name the property in grey</span>
+        <span className="pl-2 text-xs text-muted-foreground">Overdue · empty pills name the property in gray</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <Caption className="w-24">Small · 24</Caption>
@@ -268,20 +268,20 @@ export function TasksBoard() {
     <BoardBody>
       <Group
         title="Status and priority"
-        note="Rounded squares that fill up: grey before work starts, indigo while it moves, green when done. A flag: ink for urgent and high, grey for medium, a smaller light flag for low."
+        note="Rounded squares that fill up: gray before work starts, indigo while it moves, green when done. A flag: ink for urgent and high, gray for medium, a smaller light flag for low."
       >
         <IconLegend />
       </Group>
       <Group title="Task cards" note="Radius 12, a 10% ink line, no shadow. A running agent adds an orange strip; a task waiting for review adds an indigo one.">
         <Cards />
       </Group>
-      <Group title="Board column" note="A grey lane with a 1px line, radius 12, 6 inside. The header carries status, name, count and + to add a task in that status.">
+      <Group title="Board column" note="A gray lane with a 1px line, radius 12, 6 inside. The header carries status, name, count and + to add a task in that status.">
         <Columns />
       </Group>
       <Group title="List rows" note="34 high, hairlines between, grouped under 32 headers. Fixed lanes: status, ID, title, then project, urgent flag, date and assignee on the right.">
         <ListRows />
       </Group>
-      <Group title="Property pills" note="28 high, radius 8, grey with a 1px line, 14 icons. Each opens its menu. Overdue turns the date yellow with a warning triangle.">
+      <Group title="Property pills" note="28 high, radius 8, gray with a 1px line, 14 icons. Each opens its menu. Overdue turns the date yellow with a warning triangle.">
         <Pills />
       </Group>
       <Group title="Run rows" note="One agent on one task, named with whose access it works. Queued and failed are not on the board yet.">

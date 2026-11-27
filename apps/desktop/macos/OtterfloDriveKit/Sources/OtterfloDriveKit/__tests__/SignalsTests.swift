@@ -41,7 +41,7 @@ final class SignalsTests: XCTestCase {
         XCTAssertTrue(report(1_500, 2_000))
         XCTAssertEqual(progress.completedUnitCount, 1_500)
         progress.cancel()
-        XCTAssertFalse(report(1_600, 2_000), "cancelled in Finder: the engine stops")
+        XCTAssertFalse(report(1_600, 2_000), "canceled in Finder: the engine stops")
         XCTAssertNil(DriveCore.reporter(nil))
     }
 
@@ -53,7 +53,7 @@ final class SignalsTests: XCTestCase {
         XCTAssertEqual(FileProviderErrors.map(EngineError.neverSynced).code, -2010)
         XCTAssertEqual(FileProviderErrors.map(EngineError.forbidden).domain, NSCocoaErrorDomain)
         XCTAssertEqual(FileProviderErrors.map(EngineError.deletionRejected).code, -1006)
-        XCTAssertEqual(FileProviderErrors.map(EngineError.cancelled).code, NSUserCancelledError)
+        XCTAssertEqual(FileProviderErrors.map(EngineError.canceled).code, NSUserCancelledError)
         XCTAssertEqual(FileProviderErrors.map(URLError(.timedOut)).code, -1004, "anything else is retried")
     }
 }

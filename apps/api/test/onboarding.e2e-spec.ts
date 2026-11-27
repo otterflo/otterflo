@@ -24,7 +24,7 @@ type Browser = request.Agent;
 /** The invented public address the fixture sites "resolve" to; the dialer sends it to the local server. */
 const FIXTURE_ADDRESS = '203.0.113.10';
 
-/** A PNG of `width` × `height`, coloured by `pixel`. */
+/** A PNG of `width` × `height`, colored by `pixel`. */
 function png(width: number, height: number, pixel: (x: number, y: number) => [number, number, number, number]): Buffer {
   const raw = Buffer.alloc((width * 4 + 1) * height);
   for (let y = 0; y < height; y++) {
@@ -565,7 +565,7 @@ describe('onboarding (e2e)', () => {
       });
       expect(body.company.tools.map((tool: Json) => tool.id)).toEqual(['intercom', 'hubspot', 'stripe']);
 
-      // The workspace is Alex's and active, with its logo and brand colour for the title bar.
+      // The workspace is Alex's and active, with its logo and brand color for the title bar.
       const me = (await alex.agent.get('/v1/me').expect(200)).body;
       const logoUrl = expect.stringMatching(new RegExp(`^http://api\\.otterflo\\.test/v1/workspaces/${ws}/avatar\\?v=\\d+$`));
       // No request has named the workspace yet: POST /v1/onboarding/company and GET /v1/me count for none.
@@ -632,7 +632,7 @@ describe('onboarding (e2e)', () => {
       expect(blank.body.knowledge.status).toBe('needs_model');
       expect(blank.body.firstResult.status).toBe('needs_model');
       const blankWs = blank.body.workspaceId;
-      // No colours confirmed: the colour is null; the dropped logo is the avatar.
+      // No colors confirmed: the color is null; the dropped logo is the avatar.
       expect((await lena.agent.get(`/v1/workspaces/${blankWs}`).expect(200)).body).toMatchObject({ logo: expect.stringContaining(`/v1/workspaces/${blankWs}/avatar?v=`), color: null });
       expect(textAt(blankWs, '/General/Company/company.md')).toContain('# Larkspur Studio');
       expect((await lena.agent.get(`/v1/workspaces/${blankWs}/avatar`).expect(200)).headers['content-type']).toBe('image/png');

@@ -98,7 +98,7 @@ export function AccountMenu() {
             />
           }
         >
-          {/* 24px in the bar's 32px slot, beside its 22px icons, with the same grey on hover. */}
+          {/* 24px in the bar's 32px slot, beside its 22px icons, with the same gray on hover. */}
           <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
         </TooltipTrigger>
         <TooltipContent side="right">{workspace.name}</TooltipContent>

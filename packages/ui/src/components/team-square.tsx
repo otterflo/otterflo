@@ -5,7 +5,7 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
 import { teamGradient } from "@otterflo/ui/lib/team-colors"
 
 /*
- * A team folder's square (Paper board 00): its colour as a 135° gradient with a white icon.
+ * A team folder's square (Paper board 00): its color as a 135° gradient with a white icon.
  * Saffron takes an ink icon. Sizes keep the icon at about 60% with a heavier stroke when small.
  */
 const SIZES = {
@@ -30,7 +30,7 @@ function TeamSquare({
   style,
   ...props
 }: Omit<React.ComponentProps<"span">, "color"> & {
-  /** A team colour key (`indigo`, `violet`, `magenta`, `red`, `orange`, `saffron`). Unknown keys fall back to indigo. */
+  /** A team color key (`indigo`, `violet`, `magenta`, `red`, `orange`, `saffron`). Unknown keys fall back to indigo. */
   color: string | null | undefined
   /** The team's Hugeicons icon. */
   icon?: IconSvgElement
@@ -51,7 +51,7 @@ function TeamSquare({
       style={{ backgroundImage: team.gradient, color: team.foreground, ...style }}
       {...props}
     >
-      {/* Explicit size and colour classes, so rows and menus that style their own icons leave this one alone. */}
+      {/* Explicit size and color classes, so rows and menus that style their own icons leave this one alone. */}
       {icon ? <HugeiconsIcon icon={icon} strokeWidth={spec.stroke} className={cn("shrink-0 text-current", spec.icon)} /> : null}
     </span>
   )

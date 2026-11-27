@@ -35,7 +35,7 @@ export function useTaskTeams(): { teams: TaskTeam[]; byId: ReadonlyMap<string, T
   }, [data, isPending, workspace.role]);
 }
 
-/** A team's square: its colour as a gradient with the icon the team has (`icon`). */
+/** A team's square: its color as a gradient with the icon the team has (`icon`). */
 export function TaskTeamSquare({
   team,
   size = 16,
@@ -99,7 +99,7 @@ export function Breadcrumb({ team, crumbs }: { team: Pick<TaskTeam, "isGeneral" 
   );
 }
 
-/** A person's initials in a grey circle: 16 in pills and headers, 20 in activity. */
+/** A person's initials in a gray circle: 16 in pills and headers, 20 in activity. */
 export function PersonMark({ name, size = 16, className }: { name: string; size?: 16 | 20 | 22; className?: string }) {
   return (
     <Avatar size={size === 16 ? "2xs" : "xs"} className={cn(size === 22 && "size-[22px]", className)} aria-label={name}>
@@ -139,7 +139,7 @@ export function useNow(intervalMs = 30_000): Date {
   return now;
 }
 
-/** A grey empty state in the middle of a view: one line and an optional action. */
+/** A gray empty state in the middle of a view: one line and an optional action. */
 export function EmptyState({ title, note, action, icon }: { title: string; note?: string; action?: ReactNode; icon?: ReactNode }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-16 text-center">

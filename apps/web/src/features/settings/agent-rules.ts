@@ -102,7 +102,7 @@ export function modelOptions(providers: readonly ModelProvider[], current: reado
   return [...options.values()];
 }
 
-/** The grey line under a provider's name: its own label when it differs, and who added it. */
+/** The gray line under a provider's name: its own label when it differs, and who added it. */
 export function providerLine(provider: ModelProvider): string | null {
   if (provider.included) return provider.models.length ? provider.models.join(", ") : "Comes with Otterflo";
   if (isCompatible(provider.provider)) return provider.baseUrl;

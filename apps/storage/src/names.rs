@@ -90,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn case_and_normalisation_insensitive() {
+    fn case_and_normalization_insensitive() {
         assert_eq!(name_key("Plan.MD"), name_key("plan.md"));
         assert_eq!(name_key("Caf\u{e9}"), name_key("cafe\u{301}"));
         assert_eq!(name_key("ΟΔΟΣ"), name_key("οδοσ"));

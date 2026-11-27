@@ -122,7 +122,7 @@ describe("the picker's agents", () => {
     expect(assistants.map((item) => item.id)).toEqual(["chatgpt", "claude"]);
   });
 
-  it("names the built-in agent for a list and greys out agents this server can't run, with why", () => {
+  it("names the built-in agent for a list and grays out agents this server can't run, with why", () => {
     const { runners } = pickerAgents(LIST);
     expect(runners[0]).toMatchObject({ name: "Otterflo agent", kind: "builtin", available: true, reason: null, logo: null });
     expect(runners.find((item) => item.id === "codex")).toMatchObject({ available: false, reason: { short: "Soon" } });

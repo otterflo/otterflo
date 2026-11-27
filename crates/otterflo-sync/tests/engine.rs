@@ -125,7 +125,7 @@ async fn downloads_go_through_manifests_and_the_chunk_cache() {
     assert_eq!(std::fs::read(&old.path).unwrap(), big);
     assert_eq!(old.item.server_version, Some(1));
 
-    // A cancelled download stops.
+    // A canceled download stops.
     let cancel = Progress {
         stop: true,
         ..Progress::default()
@@ -135,7 +135,7 @@ async fn downloads_go_through_manifests_and_the_chunk_cache() {
             .fetch_contents(data_id, None, Some(&cancel))
             .await
             .unwrap_err(),
-        SyncError::Cancelled
+        SyncError::Canceled
     );
     assert!(matches!(
         engine
@@ -263,7 +263,7 @@ async fn uploads_new_and_changed_files() {
         .item;
     assert_eq!(same.id, folder.id);
 
-    // A cancelled upload stops.
+    // A canceled upload stops.
     let cancel = Progress {
         stop: true,
         ..Progress::default()
@@ -278,7 +278,7 @@ async fn uploads_new_and_changed_files() {
             Some(&cancel),
         )
         .await;
-    assert_eq!(result.unwrap_err(), SyncError::Cancelled);
+    assert_eq!(result.unwrap_err(), SyncError::Canceled);
     assert!(storage.resolve("/Marketing/Plans/big.bin").await.is_none());
 }
 

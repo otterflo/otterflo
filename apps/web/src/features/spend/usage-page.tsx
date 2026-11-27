@@ -278,7 +278,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** The grey band under the total: money runs hold now, and runs whose model had no price. */
+/** The gray band under the total: money runs hold now, and runs whose model had no price. */
 function TotalNotes({ usage }: { usage: Usage }) {
   const { heldCents, unpricedRuns } = usage.totals;
   if (heldCents <= 0 && unpricedRuns <= 0) return null;

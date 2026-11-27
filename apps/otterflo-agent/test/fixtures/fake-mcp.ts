@@ -16,7 +16,7 @@ export interface HeldCall {
   path: string;
   /** Answers the person's approval: the call runs, or comes back as an error saying why it didn't. */
   answer(answer: Answer): void;
-  /** Resolves when the agent hung up on the call (it was cancelled). */
+  /** Resolves when the agent hung up on the call (it was canceled). */
   hungUp: Promise<void>;
 }
 

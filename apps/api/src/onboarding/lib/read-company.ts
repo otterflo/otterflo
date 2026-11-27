@@ -135,7 +135,7 @@ export async function readCompany(
   }
   set('logo', !!logo);
 
-  // Colours: the meta tags, the manifest, then the logo's own.
+  // Colors: the meta tags, the manifest, then the logo's own.
   const colorSources: Array<{ hex: string; source: FindingSource }> = [...metaColors(home)];
   if (manifest?.themeColor) colorSources.push({ hex: manifest.themeColor, source: { kind: 'page', url: manifest.url, signal: 'manifest theme_color' } });
   if (manifest?.backgroundColor) colorSources.push({ hex: manifest.backgroundColor, source: { kind: 'page', url: manifest.url, signal: 'manifest background_color' } });
@@ -184,7 +184,7 @@ export async function readCompany(
   return { findings, pages: pageTexts, logo: logoBytes, checks, pagesRead };
 }
 
-/** At most 5 distinct colours, the accent (the first that isn't near white, black or grey) first. */
+/** At most 5 distinct colors, the accent (the first that isn't near white, black or gray) first. */
 export function pickColors(found: Array<{ hex: string; source: FindingSource }>): ColorFinding[] {
   const distinct: string[] = [];
   const sources = new Map<string, FindingSource>();

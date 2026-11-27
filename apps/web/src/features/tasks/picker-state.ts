@@ -54,7 +54,7 @@ export interface ModelChoice {
   provider: string;
   id: string;
   label: string;
-  /** Grey text after the name: where it comes from. */
+  /** Gray text after the name: where it comes from. */
   detail: string;
 }
 

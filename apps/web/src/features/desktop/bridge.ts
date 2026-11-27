@@ -102,7 +102,7 @@ export interface OtterfloDesktop {
   accounts(): Promise<DesktopAccount[]>;
   activeAccount(): Promise<DesktopAccount | null>;
   switchAccount(userId: string): Promise<void>;
-  /** Opens the browser to sign in; resolves with the account, or null when it was cancelled. */
+  /** Opens the browser to sign in; resolves with the account, or null when it was canceled. */
   addAccount(): Promise<DesktopAccount | null>;
   signOut(userId: string): Promise<void>;
   /** `Bearer …` for the active account, or null with no one signed in. */

@@ -14,7 +14,7 @@ const valid = {
 };
 
 describe('parseEnv', () => {
-  it('applies defaults and normalises values', () => {
+  it('applies defaults and normalizes values', () => {
     const env = parseEnv({ ...valid, SMTP_URL: '', GOOGLE_CLIENT_ID: '' });
     expect(env).toMatchObject({
       NODE_ENV: 'development',

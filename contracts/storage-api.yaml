@@ -98,7 +98,7 @@ paths:
           in: query
           description: |
             Only nodes whose name contains this text, compared the way names in a folder are
-            (case-insensitive, Unicode-normalised).
+            (case-insensitive, Unicode-normalized).
           schema: { type: string, minLength: 1 }
         - name: limit
           in: query

@@ -334,7 +334,7 @@ export function useCreateTeam(workspaceId: string) {
   });
 }
 
-/** Renames (its folder too), recolours or re-keys a team. A key another team uses answers 409. */
+/** Renames (its folder too), recolors or re-keys a team. A key another team uses answers 409. */
 export function useUpdateTeam(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({

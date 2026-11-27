@@ -306,9 +306,9 @@ function findingsPreview(findings: ReturnType<typeof findingsFromLookup>, draft:
     return finding && !isRemoved(draft, finding.kind) ? (shownValue(draft, finding) as Extract<FindingValue, { kind: K }>) : null;
   };
   const name = pick("name");
-  const colours = pick("colours");
+  const colors = pick("colors");
   const logo = pick("logo");
-  return { name: name?.shortName ?? lookup?.domain ?? "", accent: colours?.accent ?? null, logoUrl: logo?.previewUrl ?? null, plain: false };
+  return { name: name?.shortName ?? lookup?.domain ?? "", accent: colors?.accent ?? null, logoUrl: logo?.previewUrl ?? null, plain: false };
 }
 
 function plainPreview(form: PlainForm): PreviewDraft["company"] {

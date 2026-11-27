@@ -59,7 +59,7 @@ export function PlaceMark({ place, size = 12 }: { place: HiddenPlace; size?: 12 
 }
 
 /**
- * A place in running text: its mark and its name. `boxed` sets it on a small chip (on a grey
+ * A place in running text: its mark and its name. `boxed` sets it on a small chip (on a gray
  * ground). A step Otterflo couldn't place has none to show: its lead says so (hiddenStepsLead).
  */
 export function PlaceChip({ place, boxed = false, className }: { place: HiddenPlace; boxed?: boolean; className?: string }) {

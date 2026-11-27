@@ -24,7 +24,7 @@ public enum FileProviderErrors {
         case .quotaExceeded: code = .insufficientQuota
         case .neverSynced: code = .excludedFromSync
         case .deletionRejected: code = .deletionRejected
-        case .cancelled:
+        case .canceled:
             return NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
         case .other(let message):
             return NSError(

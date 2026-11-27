@@ -222,7 +222,7 @@ function TableBrowser({
   );
 }
 
-/** The rows: a 28px header on the sidebar grey, lines between columns, masked columns tinted. */
+/** The rows: a 28px header on the sidebar gray, lines between columns, masked columns tinted. */
 function DataGrid({ result, table }: { result: QueryResult; table: SchemaTable }) {
   const types = useMemo(() => new Map(table.columns.map((column) => [column.name, column.type])), [table.columns]);
   return (

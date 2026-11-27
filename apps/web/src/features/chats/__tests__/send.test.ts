@@ -71,11 +71,11 @@ describe("sending a queued message", () => {
   it("after a 409 waits for the run that is going, instead of retrying in a loop", async () => {
     const { context, api, store, queue } = setup({ activeRun: "run-9" });
     api.postMessage.mockRejectedValueOnce(busy());
-    queue.add({ chatId: "chat-1", input: input("Then summarise it.") });
+    queue.add({ chatId: "chat-1", input: input("Then summarize it.") });
 
     await flushQueued(context, "chat-1");
     expect(api.postMessage).toHaveBeenCalledTimes(1);
-    expect(queue.get("chat-1")).toMatchObject({ attempts: 1, waitFor: "run-9", input: { content: "Then summarise it." } });
+    expect(queue.get("chat-1")).toMatchObject({ attempts: 1, waitFor: "run-9", input: { content: "Then summarize it." } });
     // Following run-9 is what sends it again: its end calls flushQueued.
     expect(store.follow).toHaveBeenCalledWith("run-9");
 
@@ -92,7 +92,7 @@ describe("sending a queued message", () => {
     const { context, api, queue } = setup({ activeRun: null });
     api.listChats.mockRejectedValue(new Error("offline"));
     api.postMessage.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy());
-    queue.add({ chatId: "chat-1", input: input("Then summarise it.") });
+    queue.add({ chatId: "chat-1", input: input("Then summarize it.") });
 
     await flushQueued(context, "chat-1");
     expect(queue.get("chat-1")).toMatchObject({ attempts: 1, waitFor: null });
@@ -117,7 +117,7 @@ describe("sending a queued message", () => {
           refuse = reject;
         }),
     });
-    queue.add({ chatId: "chat-1", input: input("Then summarise it.", ["plan"]) });
+    queue.add({ chatId: "chat-1", input: input("Then summarize it.", ["plan"]) });
 
     const sending = flushQueued(context, "chat-1");
     expect(queue.get("chat-1")).toBeUndefined();
@@ -127,7 +127,7 @@ describe("sending a queued message", () => {
     await sending;
 
     expect(queue.get("chat-1")?.input).toEqual({
-      content: "Then summarise it.\n\nAnd mail it to Sam.",
+      content: "Then summarize it.\n\nAnd mail it to Sam.",
       attachments: [{ nodeId: "plan" }, { nodeId: "brief" }],
       agent: { id: "otterflo" },
     });
@@ -136,9 +136,9 @@ describe("sending a queued message", () => {
   it("keeps the message with the reason when sending fails for another reason", async () => {
     const { context, api, queue } = setup();
     api.postMessage.mockRejectedValueOnce(new ApiError("api", 0, "network_error", "Can't reach Otterflo."));
-    queue.add({ chatId: "chat-1", input: input("Then summarise it.") });
+    queue.add({ chatId: "chat-1", input: input("Then summarize it.") });
     await flushQueued(context, "chat-1");
-    expect(queue.get("chat-1")).toMatchObject({ error: "Can't reach Otterflo.", input: { content: "Then summarise it." } });
+    expect(queue.get("chat-1")).toMatchObject({ error: "Can't reach Otterflo.", input: { content: "Then summarize it." } });
   });
 
   it("finds the running run from the chat's messages when the list doesn't say", async () => {
@@ -147,7 +147,7 @@ describe("sending a queued message", () => {
     api.listChats.mockResolvedValue([]);
     api.listMessages.mockResolvedValue([message("chat-1", "run-1"), message("chat-1", "run-2")]);
     api.getRun.mockResolvedValue({ id: "run-2", status: "waiting_approval" } as Run);
-    queue.add({ chatId: "chat-1", input: input("Then summarise it.") });
+    queue.add({ chatId: "chat-1", input: input("Then summarize it.") });
     await flushQueued(context, "chat-1");
     expect(api.getRun).toHaveBeenCalledWith("run-2");
     expect(store.follow).toHaveBeenCalledWith("run-2");

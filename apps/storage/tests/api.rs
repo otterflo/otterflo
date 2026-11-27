@@ -317,7 +317,7 @@ async fn folders_files_and_names() {
         .json();
     assert_eq!(versions["versions"].as_array().unwrap().len(), 1);
 
-    // Names are unique per folder, ignoring case and Unicode normalisation.
+    // Names are unique per folder, ignoring case and Unicode normalization.
     for clash in ["NOTES.md", "Notes.MD"] {
         let response = app
             .json(

@@ -20,7 +20,7 @@ import { at, urlIn, workspaceUrlPrefix } from "@/lib/links";
 import { slugProblemText, typedSlug, useSlugCheck, type SlugCheckState } from "./slug-check";
 
 /*
- * The Workspace URL field in Settings › General (W88, W88b, W88c): the app's own address in grey,
+ * The Workspace URL field in Settings › General (W88, W88b, W88c): the app's own address in gray,
  * then the slug. Checked as it's typed; saving asks first, since every link carries it. Owners
  * and admins change it; everyone else sees it with a lock.
  */
@@ -63,7 +63,7 @@ export function SlugCheckLine({ check, current }: { check: SlugCheckState; curre
   return null;
 }
 
-/** The grey `app.otterflo.com/w/` and the slug, in one field. */
+/** The gray `app.otterflo.com/w/` and the slug, in one field. */
 export function SlugInput({
   id,
   value,

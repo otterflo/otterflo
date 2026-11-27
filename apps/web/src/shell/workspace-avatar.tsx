@@ -4,7 +4,7 @@ import { teamGradient } from "@otterflo/ui/lib/team-colors";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** White or ink on a brand colour, whichever reads better. */
+/** White or ink on a brand color, whichever reads better. */
 function letterColor(hex: string): string {
   const channel = (index: number) => {
     const c = parseInt(hex.slice(index, index + 2), 16) / 255;
@@ -16,7 +16,7 @@ function letterColor(hex: string): string {
 
 /**
  * A workspace's square (W02, title bar, switcher): its logo when it has one (`logo` on `/v1/me`,
- * contracts/product-api.md), else its first letter on its brand colour, else on the indigo
+ * contracts/product-api.md), else its first letter on its brand color, else on the indigo
  * gradient. 20px with radius 5 in the switcher and the onboarding field.
  */
 export function WorkspaceAvatar({

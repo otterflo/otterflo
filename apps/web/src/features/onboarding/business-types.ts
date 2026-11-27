@@ -32,10 +32,10 @@ const TEAMS: Record<BusinessType, string[]> = {
   other: ["Operations", "Sales", "Marketing", "Support", "Finance"],
 };
 
-/** The order the API gives colours to teams without one. */
+/** The order the API gives colors to teams without one. */
 export const TEAM_COLOR_ORDER: readonly TeamColor[] = ["indigo", "violet", "magenta", "red", "orange"];
 
-/** The teams a type will suggest, with the colours they'll most likely get. */
+/** The teams a type will suggest, with the colors they'll most likely get. */
 export function teamsFor(type: BusinessType): Array<{ name: string; color: TeamColor }> {
   return (TEAMS[type] ?? TEAMS.other).map((name, index) => ({ name, color: TEAM_COLOR_ORDER[index % TEAM_COLOR_ORDER.length]! }));
 }

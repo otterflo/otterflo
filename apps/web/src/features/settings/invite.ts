@@ -88,7 +88,7 @@ export function inviteExpiry(expiresAt: string | null, now: Date = new Date()): 
 }
 
 /**
- * Why an invite can't be used, in one line: expired, cancelled, used already (accepted or
+ * Why an invite can't be used, in one line: expired, canceled, used already (accepted or
  * declined), or a link that points at no invite (`status` null).
  */
 export function unavailableText(status: InviteStatus | null, inviter: string | null): string {
@@ -97,7 +97,7 @@ export function unavailableText(status: InviteStatus | null, inviter: string | n
     case "expired":
       return `This invite has expired. ${ask}`;
     case "canceled":
-      return `This invite was cancelled. ${ask}`;
+      return `This invite was canceled. ${ask}`;
     case "accepted":
     case "rejected":
       return `This invite has been used already. ${ask}`;

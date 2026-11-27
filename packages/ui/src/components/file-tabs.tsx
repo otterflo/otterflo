@@ -8,8 +8,8 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { moveRovingFocus } from "@otterflo/ui/lib/roving"
 
 /*
- * File tabs (Paper board 05, File tabs; W04 and W05): a 32 bar on the sidebar grey. The open tab
- * is white with a 2px indigo line on top; the others are grey text over a hairline. An orange
+ * File tabs (Paper board 05, File tabs; W04 and W05): a 32 bar on the sidebar gray. The open tab
+ * is white with a 2px indigo line on top; the others are gray text over a hairline. An orange
  * dot means an agent changed the file, the orange spinner that one is writing it now. Panel
  * actions sit at the right end of the bar.
  *
@@ -167,7 +167,7 @@ function FileTab({
   )
 }
 
-/** The 6px dot after a tab's name: orange when an agent changed the file, grey when you have unsaved changes. */
+/** The 6px dot after a tab's name: orange when an agent changed the file, gray when you have unsaved changes. */
 function FileTabDot({
   className,
   variant = "agent",

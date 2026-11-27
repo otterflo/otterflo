@@ -36,7 +36,7 @@ export function TeamStack({ teams, className }: { teams: readonly Team[]; classN
   );
 }
 
-/** "All your teams" in the side panel: a 16px square of up to four of their colours. */
+/** "All your teams" in the side panel: a 16px square of up to four of their colors. */
 export function TeamGrid({ teams }: { teams: readonly Team[] }) {
   const cells = Array.from({ length: 4 }, (_, index) => teams[index] ?? null);
   return (

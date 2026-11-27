@@ -14,7 +14,7 @@ import type { RunStatus } from "@otterflo/ui/lib/tasks"
 /*
  * Run rows (Paper board 07, "Agent run"): one agent on one task, named with whose access it
  * works, in activity and My tasks. 36 high with hairlines between. Orange while the agent
- * works or waits, a green check when it finished, grey when someone stopped it.
+ * works or waits, a green check when it finished, gray when someone stopped it.
  */
 
 const runStatusLabels: Record<RunStatus, string> = {

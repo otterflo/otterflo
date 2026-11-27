@@ -12,7 +12,7 @@ import { moveRovingFocus } from "@otterflo/ui/lib/roving"
  * Version history (Paper board 05, Version history; W05 drawer). Every change is kept. Rows are
  * 28 high with radius 8: an agent's wand tile or a person's initial, "who · what", and when.
  * The version in view is tinted with indigo text; Rewind shows on hover and on keyboard focus.
- * Group labels (Today, This week) are 12px grey.
+ * Group labels (Today, This week) are 12px gray.
  *
  * Keys: Tab reaches one row (the version in view), the up and down arrows, Home and End move
  * between rows, Enter or Space opens the focused version, and Tab goes on to its Rewind.

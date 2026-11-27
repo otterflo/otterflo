@@ -4,7 +4,7 @@ import * as React from "react"
 import { cn } from "cn"
 
 /*
- * Table (Paper board 02): 36 rows under a 32 header, hairlines between. Hover fills grey,
+ * Table (Paper board 02): 36 rows under a 32 header, hairlines between. Hover fills gray,
  * selection tints indigo. Right-align numbers with `text-right tabular-nums`.
  */
 

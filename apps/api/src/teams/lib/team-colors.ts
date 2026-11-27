@@ -1,4 +1,4 @@
-/** Team colours. The web app maps each to a gradient square (packages/ui `team-colors`). */
+/** Team colors. The web app maps each to a gradient square (packages/ui `team-colors`). */
 export const TEAM_COLORS = ['indigo', 'violet', 'magenta', 'red', 'orange', 'saffron'] as const;
 
 export type TeamColor = (typeof TEAM_COLORS)[number];

@@ -33,7 +33,7 @@ export function renameTeam(rows: readonly TeamRow[], key: string, name: string):
   return rows.map((row) => (row.key === key ? { ...row, name } : row));
 }
 
-/** A new team, on, with the next colour no team uses yet. Its key is new among the rows. */
+/** A new team, on, with the next color no team uses yet. Its key is new among the rows. */
 export function addTeam(rows: readonly TeamRow[], name = ""): { rows: TeamRow[]; key: string } {
   const used = new Set(rows.filter((row) => row.on).map((row) => row.color));
   const color = TEAM_COLOR_ORDER.find((candidate) => !used.has(candidate)) ?? TEAM_COLOR_ORDER[rows.length % TEAM_COLOR_ORDER.length]!;

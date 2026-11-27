@@ -8,7 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { colorLabel, colorVar, normalizeHex } from "./style-values";
 
 /*
- * The inspector's controls (W105): 24px grey fields with a small label or icon, a color row with
+ * The inspector's controls (W105): 24px gray fields with a small label or icon, a color row with
  * its swatch and a "Brand" chip when the value is a kit variable, and section shells.
  */
 

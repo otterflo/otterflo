@@ -3,7 +3,7 @@ import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { cn } from "@otterflo/ui/lib/utils";
 
 /**
- * Sign-in and onboarding pages (W01, W02): centred on white, the app icon on the brand blend,
+ * Sign-in and onboarding pages (W01, W02): centered on white, the app icon on the brand blend,
  * a 22px heading, then the card. Pages own their `ShortcutScope`.
  */
 export function AuthLayout({
@@ -48,7 +48,7 @@ export function AuthCard({ className, children }: { className?: string; children
   );
 }
 
-/** The Google "G" in its four colours. */
+/** The Google "G" in its four colors. */
 export function GoogleMark() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden data-icon="inline-start">

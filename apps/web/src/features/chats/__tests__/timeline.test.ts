@@ -54,13 +54,13 @@ describe("chat timeline", () => {
 
 describe("@ mentions", () => {
   it("finds the name typed after an @ at the caret", () => {
-    expect(mentionAt("Summarise @plan", 15)).toEqual({ start: 10, end: 15, query: "plan" });
+    expect(mentionAt("Summarize @plan", 15)).toEqual({ start: 10, end: 15, query: "plan" });
     expect(mentionAt("@", 1)).toEqual({ start: 0, end: 1, query: "" });
-    expect(mentionAt("Summarise @plan please", 22)).toBeNull();
+    expect(mentionAt("Summarize @plan please", 22)).toBeNull();
     expect(mentionAt("mail me at alex@northwind.co", 29)).toBeNull();
   });
 
   it("takes the mention out once a file is picked", () => {
-    expect(removeMention("Summarise @pla and send", { start: 10, end: 14, query: "pla" })).toEqual({ text: "Summarise and send", caret: 10 });
+    expect(removeMention("Summarize @pla and send", { start: 10, end: 14, query: "pla" })).toEqual({ text: "Summarize and send", caret: 10 });
   });
 });

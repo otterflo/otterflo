@@ -574,12 +574,12 @@ export function Canvas(props: CanvasProps) {
           const selected = selection.artboard === artboard.id && selection.oids.includes(artboard.tree.root.oid);
           const badge = props.badges.get(artboard.id);
           // Too small to read at this zoom: the outline still shows where it is.
-          const labelled = screen.width >= 28;
+          const labeled = screen.width >= 28;
           return (
             <Fragment key={artboard.id}>
               <div
                 data-label-artboard={artboard.id}
-                className={cn("pointer-events-auto absolute flex h-4 cursor-default items-center gap-1.5 overflow-hidden text-2xs leading-3.5 whitespace-nowrap", !labelled && "invisible")}
+                className={cn("pointer-events-auto absolute flex h-4 cursor-default items-center gap-1.5 overflow-hidden text-2xs leading-3.5 whitespace-nowrap", !labeled && "invisible")}
                 style={{ left: screen.x, top: screen.y - 20, maxWidth: screen.width }}
               >
                 <span className={cn("min-w-0 truncate font-medium", selected ? "text-primary dark:text-link" : "text-foreground", badge?.kind === "designing" && "text-agent-foreground")}>

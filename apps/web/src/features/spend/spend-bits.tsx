@@ -39,12 +39,12 @@ export function BudgetGauge({ percent, level, className }: { percent: number; le
   );
 }
 
-/** The text colour that goes with a level: ink, yellow at 80%, red once spent. */
+/** The text color that goes with a level: ink, yellow at 80%, red once spent. */
 export function levelText(level: BudgetLevel): string {
   return level === "spent" ? "text-destructive" : level === "warning" ? "text-warning" : "text-muted-foreground";
 }
 
-/** The bar's fill colour for a level. */
+/** The bar's fill color for a level. */
 export function levelFill(level: BudgetLevel): string {
   return level === "spent" ? "bg-destructive" : level === "warning" ? "bg-warning" : "bg-primary";
 }

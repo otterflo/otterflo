@@ -307,7 +307,7 @@ function CommandItem({
   onSelect: (event: CommandSelectEvent) => void
   /** A 16px icon. */
   icon?: React.ReactNode
-  /** Grey text at the right: a folder, "Channel", or a key hint. */
+  /** Gray text at the right: a folder, "Channel", or a key hint. */
   meta?: React.ReactNode
   /** A key that picks this row from anywhere in the palette, such as `mod+enter`. Shown at the right. */
   shortcut?: string
@@ -363,7 +363,7 @@ function CommandItem({
   )
 }
 
-/** A key hint at the right of a row, in plain 12px grey. */
+/** A key hint at the right of a row, in plain 12px gray. */
 function CommandShortcut({ keys, className }: { keys: string; className?: string }) {
   return (
     <Kbd keys={keys} className={cn("h-auto min-w-0 border-0 bg-transparent px-0 text-xs font-normal text-muted-foreground", className)} />
