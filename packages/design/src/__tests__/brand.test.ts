@@ -5,7 +5,7 @@ import type { BrandKit } from "../types.js";
 
 const TOKENS = {
   format: 1,
-  name: "Fernway",
+  name: "Acme",
   colors: [
     { id: "indigo-600", name: "Indigo 600", value: "#4338CA", role: "primary" },
     { id: "fern-500", name: "Fern 500", value: "#34D399", role: "accent" },

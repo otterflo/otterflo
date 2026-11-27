@@ -58,7 +58,7 @@ export function addressKind(email: string): AddressKind {
 }
 
 /**
- * The domain of a website someone types: `https://www.fernway.com/about` → `fernway.com`.
+ * The domain of a website someone types: `https://www.acme.example/about` → `acme.example`.
  * Null when it isn't a website, or when it is a free mail provider's.
  */
 export function websiteDomain(input: string): string | null {
@@ -74,7 +74,7 @@ export function websiteDomain(input: string): string | null {
 
 /** Why a typed website can't be read, or null. */
 export function websiteProblem(input: string): string | null {
-  if (!input.trim()) return "Type your company's website, such as fernway.com.";
+  if (!input.trim()) return "Type your company's website, such as acme.example.";
   const bare = input
     .trim()
     .toLowerCase()
@@ -82,7 +82,7 @@ export function websiteProblem(input: string): string | null {
     .replace(/^www\./, "")
     .replace(/[/?#].*$/, "");
   if (isPersonalDomain(bare)) return `${bare} is a mail provider. Use your company's own site.`;
-  if (!websiteDomain(input)) return "That doesn't look like a website. Try fernway.com.";
+  if (!websiteDomain(input)) return "That doesn't look like a website. Try acme.example.";
   return null;
 }
 

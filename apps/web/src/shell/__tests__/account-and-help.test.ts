@@ -32,9 +32,9 @@ describe("the help menu", () => {
     expect(links.repository).toBe("https://github.com/otterflo/otterflo");
     expect(links.bug).toBe("https://github.com/otterflo/otterflo/issues/new");
     expect(links.support).toBeNull();
-    expect(helpLinks({ VITE_HELP_DOCS_URL: "https://docs.fernway.example", VITE_HELP_SUPPORT_URL: " mailto:help@fernway.example " })).toMatchObject({
-      docs: "https://docs.fernway.example",
-      support: "mailto:help@fernway.example",
+    expect(helpLinks({ VITE_HELP_DOCS_URL: "https://docs.acme.example", VITE_HELP_SUPPORT_URL: " mailto:help@acme.example " })).toMatchObject({
+      docs: "https://docs.acme.example",
+      support: "mailto:help@acme.example",
     });
   });
 

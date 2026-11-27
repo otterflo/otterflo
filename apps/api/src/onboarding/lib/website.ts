@@ -5,9 +5,9 @@ import { isIP } from 'node:net';
 export class WebsiteError extends Error {}
 
 export interface Website {
-  /** The homepage to read: `https://fernway.com/`. */
+  /** The homepage to read: `https://acme.example/`. */
   url: string;
-  /** The host as typed (lower case): `www.fernway.com`. */
+  /** The host as typed (lower case): `www.acme.example`. */
   host: string;
   /** The host without `www.`: the cache key and the company's domain. */
   domain: string;
@@ -23,14 +23,14 @@ const PRIVATE_SUFFIXES = ['.local', '.localhost', '.internal', '.localdomain', '
  */
 export function checkHost(host: string): string | null {
   const lower = host.toLowerCase().replace(/\.$/, '');
-  if (!lower) return 'Type the address of a website, such as fernway.com.';
+  if (!lower) return 'Type the address of a website, such as acme.example.';
   if (isIP(lower.replace(/^\[|\]$/g, ''))) return 'Type the website’s name, not an IP address.';
   if (lower.length > 253) return 'That website’s name is too long.';
   if (lower === 'localhost' || PRIVATE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) {
     return `${lower} is not a public website.`;
   }
   const labels = lower.split('.');
-  if (labels.length < 2) return `${lower} is not a public website. Type a name such as fernway.com.`;
+  if (labels.length < 2) return `${lower} is not a public website. Type a name such as acme.example.`;
   if (!labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
     return `${lower} is not a website’s name.`;
   }
@@ -42,13 +42,13 @@ export function checkHost(host: string): string | null {
 export const domainOfHost = (host: string) => host.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
 
 /**
- * `fernway.com`, `https://www.fernway.com/pricing` and `http://fernway.com` all read the site's
+ * `acme.example`, `https://www.acme.example/pricing` and `http://acme.example` all read the site's
  * homepage over https. Refuses what can't be a public site: other schemes, ports other than 80
  * and 443, user names and passwords, IP addresses and private names.
  */
 export function normalizeWebsite(input: string): Website {
   const text = input.trim();
-  if (!text) throw new WebsiteError('Type the address of a website, such as fernway.com.');
+  if (!text) throw new WebsiteError('Type the address of a website, such as acme.example.');
   if (text.length > 2048) throw new WebsiteError('That address is too long.');
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
   let parsed: URL;

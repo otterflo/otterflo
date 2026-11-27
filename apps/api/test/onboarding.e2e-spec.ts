@@ -46,33 +46,33 @@ function png(width: number, height: number, pixel: (x: number, y: number) => [nu
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** Fernway's icon: mostly green, a band of mint, a dark corner. */
+/** Acme's icon: mostly green, a band of mint, a dark corner. */
 const ICON = png(24, 24, (x, y) => (x < 4 && y < 4 ? [15, 46, 34, 255] : y >= 16 ? [167, 215, 184, 255] : [31, 122, 77, 255]));
 
 const HOME = `<!doctype html><html><head>
 <meta charset="utf-8">
-<title>Fernway Software · Clinic booking</title>
+<title>Acme Software · Clinic booking</title>
 <meta name="description" content="Online booking and reminders for outpatient clinics. Built for physio and dental practices.">
-<meta property="og:site_name" content="Fernway Software">
+<meta property="og:site_name" content="Acme Software">
 <meta name="theme-color" content="#1F7A4D">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fernway"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Acme"}</script>
 <script src="https://widget.intercom.io/widget/fw123"></script>
 <script src="https://js.hs-scripts.com/4242.js"></script>
 <script src="https://js.stripe.com/v3/"></script>
 </head><body>
-<header><a href="/"><img src="/logo.svg" alt="Fernway logo"></a><nav><a href="/about">About</a> <a href="/pricing">Pricing</a></nav></header>
-<main><h1>Booking that fills your clinic</h1><p>Fernway gives outpatient clinics online booking, reminders by text and email, and a calendar for reception.</p></main>
-<footer><a href="https://github.com/fernway-example">GitHub</a></footer>
+<header><a href="/"><img src="/logo.svg" alt="Acme logo"></a><nav><a href="/about">About</a> <a href="/pricing">Pricing</a></nav></header>
+<main><h1>Booking that fills your clinic</h1><p>Acme gives outpatient clinics online booking, reminders by text and email, and a calendar for reception.</p></main>
+<footer><a href="https://github.com/acme-example">GitHub</a></footer>
 </body></html>`;
 
-const ABOUT = `<!doctype html><html><head><title>About Fernway</title></head><body>
-<p>We started Fernway in 2019 to help physio clinics spend less time on the phone and more with patients.</p></body></html>`;
+const ABOUT = `<!doctype html><html><head><title>About Acme</title></head><body>
+<p>We started Acme in 2019 to help physio clinics spend less time on the phone and more with patients.</p></body></html>`;
 
 const MANIFEST = JSON.stringify({
-  name: 'Fernway Software',
-  short_name: 'Fernway',
+  name: 'Acme Software',
+  short_name: 'Acme',
   theme_color: '#1F7A4D',
   background_color: '#FFFFFF',
   icons: [{ src: '/icon-512.png', sizes: '512x512', type: 'image/png' }],
@@ -105,7 +105,7 @@ class FixtureSites {
     this.hits.push({ host, path, userAgent: String(req.headers['user-agent'] ?? '') });
     const html = (body: string): void => void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(body);
     const redirect = (location: string): void => void res.writeHead(302, { location }).end();
-    if (host === 'fernway.example') {
+    if (host === 'acme.example') {
       if (path === '/') return html(HOME);
       if (path === '/about') return html(ABOUT);
       if (path === '/site.webmanifest') return void res.writeHead(200, { 'content-type': 'application/manifest+json' }).end(MANIFEST);
@@ -113,9 +113,9 @@ class FixtureSites {
     }
     if (host === 'redirect.example') return redirect('http://127.0.0.1/admin');
     if (host === 'metadata.example') return redirect('http://169.254.169.254/latest/meta-data/');
-    if (host === 'hop.example') return redirect('http://intranet.fernway.example/');
+    if (host === 'hop.example') return redirect('http://intranet.acme.example/');
     if (host === 'ipv6.example') return redirect('http://[::ffff:127.0.0.1]/');
-    if (host === 'port.example') return redirect('http://fernway.example:8080/');
+    if (host === 'port.example') return redirect('http://acme.example:8080/');
     if (host === 'loop.example') {
       const step = Number(path.slice(1) || '0');
       return redirect(`/${step + 1}`);
@@ -141,7 +141,7 @@ const sites = new FixtureSites();
 
 /** Invented names: some resolve to the fixture's public address, some to private ones. */
 const DNS: Record<string, string[]> = {
-  'fernway.example': [FIXTURE_ADDRESS],
+  'acme.example': [FIXTURE_ADDRESS],
   'redirect.example': [FIXTURE_ADDRESS],
   'metadata.example': [FIXTURE_ADDRESS],
   'hop.example': [FIXTURE_ADDRESS],
@@ -151,7 +151,7 @@ const DNS: Record<string, string[]> = {
   'slow.example': [FIXTURE_ADDRESS],
   'notpage.example': [FIXTURE_ADDRESS],
   'big.example': [FIXTURE_ADDRESS],
-  'intranet.fernway.example': ['10.0.0.7'],
+  'intranet.acme.example': ['10.0.0.7'],
   'privatename.example': ['192.168.1.20'],
   'mixed.example': [FIXTURE_ADDRESS, '127.0.0.1'],
 };
@@ -298,7 +298,7 @@ describe('onboarding (e2e)', () => {
           provide: ENRICHMENT_PROVIDER,
           useValue: {
             name: 'Example data',
-            enrich: async (domain: string) => (domain === 'fernway.example' ? { size: '51–200', location: 'Portland, OR', industry: 'Software' } : null),
+            enrich: async (domain: string) => (domain === 'acme.example' ? { size: '51–200', location: 'Portland, OR', industry: 'Software' } : null),
           },
         },
       ],
@@ -317,7 +317,7 @@ describe('onboarding (e2e)', () => {
 
   describe('sign up with an email code', () => {
     it('sends a code, refuses a wrong one, and signs up a verified account with the right one', async () => {
-      const email = 'alex@fernway.example';
+      const email = 'alex@acme.example';
       await t.browser().post('/api/auth/email-otp/send-verification-otp').send({ email, type: 'forget-password' }).expect(400);
       await t.browser().post('/api/auth/email-otp/verify-email').send({ email, otp: '000000' }).expect(404);
       const agent = t.browser();
@@ -334,7 +334,7 @@ describe('onboarding (e2e)', () => {
       expect(row).toEqual({ name: 'Alex Morgan', email_verified: true });
       expect((await agent.get('/v1/me').expect(200)).body.user.email).toBe(email);
       // Codes are kept hashed, never as typed.
-      const stored = (await t.db.query(`SELECT value FROM verifications WHERE identifier LIKE '%alex@fernway.example%'`)).rows;
+      const stored = (await t.db.query(`SELECT value FROM verifications WHERE identifier LIKE '%alex@acme.example%'`)).rows;
       expect(JSON.stringify(stored)).not.toContain(code);
     });
 
@@ -345,8 +345,8 @@ describe('onboarding (e2e)', () => {
 
   describe('the company lookup', () => {
     it('reads the site before the code is checked, and holds the findings until the address is verified', async () => {
-      const started = await startLookup(t.browser(), { email: 'Alex@Fernway.example' }).expect(202);
-      expect(started.body).toMatchObject({ status: 'running', domain: 'fernway.example', personal: false, held: true, findings: null });
+      const started = await startLookup(t.browser(), { email: 'Alex@Acme.example' }).expect(202);
+      expect(started.body).toMatchObject({ status: 'running', domain: 'acme.example', personal: false, held: true, findings: null });
       expect(started.body.checks.map((check: Json) => check.id)).toEqual(['homepage', 'name', 'logo', 'colors', 'businessType', 'description', 'tools', 'enrichment']);
       lookupId = started.body.id;
 
@@ -366,20 +366,20 @@ describe('onboarding (e2e)', () => {
       await t.browser().get(`/v1/onboarding/lookups/${lookupId}/logo`).expect(404);
 
       // Another verified person, and someone unverified, see no findings either.
-      const mei = await signInWithCode('mei@fernway.example', 'Mei Tan');
+      const mei = await signInWithCode('mei@acme.example', 'Mei Tan');
       expect((await mei.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body).toMatchObject({ held: true, findings: null });
 
       // Alex, verified: the findings, each with its source.
       const seen = (await alex.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body as Json;
       expect(seen.held).toBe(false);
       const findings = seen.findings as Json;
-      expect(findings.name).toEqual({ value: 'Fernway Software', short: 'Fernway', source: { kind: 'page', url: 'http://fernway.example/', signal: 'og:site_name' } });
+      expect(findings.name).toEqual({ value: 'Acme Software', short: 'Acme', source: { kind: 'page', url: 'http://acme.example/', signal: 'og:site_name' } });
       expect(findings.description).toEqual({
         value: 'Online booking and reminders for outpatient clinics.',
-        source: { kind: 'page', url: 'http://fernway.example/', signal: 'meta description' },
+        source: { kind: 'page', url: 'http://acme.example/', signal: 'meta description' },
       });
       expect(findings.logo).toMatchObject({
-        url: 'http://fernway.example/apple-touch-icon.png',
+        url: 'http://acme.example/apple-touch-icon.png',
         kind: 'apple-touch-icon',
         mediaType: 'image/png',
         width: 24,
@@ -388,11 +388,11 @@ describe('onboarding (e2e)', () => {
         source: { kind: 'page', signal: 'link rel=apple-touch-icon' },
       });
       expect(findings.logoCandidates.map((candidate: Json) => candidate.kind)).toEqual(['apple-touch-icon', 'manifest', 'header-image']);
-      expect(findings.colors[0]).toEqual({ hex: '#1F7A4D', role: 'accent', source: { kind: 'page', url: 'http://fernway.example/', signal: 'meta theme-color' } });
+      expect(findings.colors[0]).toEqual({ hex: '#1F7A4D', role: 'accent', source: { kind: 'page', url: 'http://acme.example/', signal: 'meta theme-color' } });
       expect(findings.colors).toEqual(
         expect.arrayContaining([
-          { hex: '#A7D7B8', role: 'other', source: { kind: 'logo', url: 'http://fernway.example/apple-touch-icon.png', signal: 'logo pixels' } },
-          { hex: '#0F2E22', role: 'other', source: { kind: 'logo', url: 'http://fernway.example/apple-touch-icon.png', signal: 'logo pixels' } },
+          { hex: '#A7D7B8', role: 'other', source: { kind: 'logo', url: 'http://acme.example/apple-touch-icon.png', signal: 'logo pixels' } },
+          { hex: '#0F2E22', role: 'other', source: { kind: 'logo', url: 'http://acme.example/apple-touch-icon.png', signal: 'logo pixels' } },
         ]),
       );
       expect(findings.colors.map((color: Json) => color.hex)).not.toContain('#FFFFFF');
@@ -400,18 +400,18 @@ describe('onboarding (e2e)', () => {
         value: 'software',
         label: 'Software',
         signals: ['schema.org SoftwareApplication'],
-        source: { kind: 'page', url: 'http://fernway.example/', signal: 'json-ld @type' },
+        source: { kind: 'page', url: 'http://acme.example/', signal: 'json-ld @type' },
       });
       expect(findings.tools).toEqual([
-        { id: 'intercom', name: 'Intercom', category: 'support', source: { kind: 'page', url: 'http://fernway.example/', signal: 'script widget.intercom.io' } },
-        { id: 'hubspot', name: 'HubSpot', category: 'crm', source: { kind: 'page', url: 'http://fernway.example/', signal: 'script js.hs-scripts.com' } },
-        { id: 'stripe', name: 'Stripe', category: 'payments', source: { kind: 'page', url: 'http://fernway.example/', signal: 'script js.stripe.com' } },
-        { id: 'github', name: 'GitHub', category: 'engineering', source: { kind: 'page', url: 'http://fernway.example/', signal: 'link github.com' } },
+        { id: 'intercom', name: 'Intercom', category: 'support', source: { kind: 'page', url: 'http://acme.example/', signal: 'script widget.intercom.io' } },
+        { id: 'hubspot', name: 'HubSpot', category: 'crm', source: { kind: 'page', url: 'http://acme.example/', signal: 'script js.hs-scripts.com' } },
+        { id: 'stripe', name: 'Stripe', category: 'payments', source: { kind: 'page', url: 'http://acme.example/', signal: 'script js.stripe.com' } },
+        { id: 'github', name: 'GitHub', category: 'engineering', source: { kind: 'page', url: 'http://acme.example/', signal: 'link github.com' } },
       ]);
       expect(findings.enrichment).toEqual({ size: '51–200', location: 'Portland, OR', industry: 'Software', source: { kind: 'enrichment', provider: 'Example data' } });
       expect(findings.pages).toEqual([
-        { url: 'http://fernway.example/', title: 'Fernway Software · Clinic booking' },
-        { url: 'http://fernway.example/about', title: 'About Fernway' },
+        { url: 'http://acme.example/', title: 'Acme Software · Clinic booking' },
+        { url: 'http://acme.example/about', title: 'About Acme' },
       ]);
       expect(JSON.stringify(findings)).not.toContain('spend less time on the phone');
 
@@ -422,41 +422,41 @@ describe('onboarding (e2e)', () => {
       expect(logo.headers['x-content-type-options']).toBe('nosniff');
 
       // Every request named Otterflo, and nothing but the site's own pages and images was fetched.
-      const fernway = sites.hits.filter((hit) => hit.host === 'fernway.example');
-      expect(fernway.every((hit) => hit.userAgent.includes('OtterfloBot'))).toBe(true);
-      expect(new Set(fernway.map((hit) => hit.path))).toEqual(new Set(['/', '/about', '/site.webmanifest', '/apple-touch-icon.png']));
+      const acme = sites.hits.filter((hit) => hit.host === 'acme.example');
+      expect(acme.every((hit) => hit.userAgent.includes('OtterfloBot'))).toBe(true);
+      expect(new Set(acme.map((hit) => hit.path))).toEqual(new Set(['/', '/about', '/site.webmanifest', '/apple-touch-icon.png']));
     });
 
     it('keeps an unverified account’s lookups held', async () => {
-      const dana = await signUpWithPassword('dana@fernway.example', 'Dana Brooks');
+      const dana = await signUpWithPassword('dana@acme.example', 'Dana Brooks');
       const started = await startLookup(dana.agent, {}).expect(202);
       const done = await settled(dana.agent, started.body.id);
       expect(done).toMatchObject({ status: 'done', held: true, findings: null, cached: true });
-      const confirm = await dana.agent.post('/v1/onboarding/company').send({ lookupId: started.body.id, name: 'Fernway Software' }).expect(403);
+      const confirm = await dana.agent.post('/v1/onboarding/company').send({ lookupId: started.body.id, name: 'Acme Software' }).expect(403);
       expect(confirm.body.error.code).toBe('email_unverified');
       // Someone else's lookup is not theirs to apply.
-      await dana.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Fernway Software' }).expect(404);
+      await dana.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Acme Software' }).expect(404);
     });
 
     it('answers a domain read in the last day from the cache', async () => {
-      const before = sites.count('fernway.example');
-      const started = await startLookup(t.browser(), { email: 'aiko@fernway.example' }).expect(202);
+      const before = sites.count('acme.example');
+      const started = await startLookup(t.browser(), { email: 'aiko@acme.example' }).expect(202);
       expect(started.body).toMatchObject({ status: 'done', cached: true, pagesRead: 2 });
-      expect(sites.count('fernway.example')).toBe(before);
+      expect(sites.count('acme.example')).toBe(before);
     });
 
     it('asks for a website for a personal address, and refuses addresses that aren’t public sites', async () => {
       const personal = await startLookup(t.browser(), { email: 'alex.morgan@gmail.com' }).expect(202);
       expect(personal.body).toMatchObject({ status: 'needs_website', personal: true, domain: null, website: null });
-      const site = await startLookup(t.browser(), { email: 'alex.morgan@gmail.com', website: 'https://www.fernway.example/pricing' }).expect(202);
-      expect(site.body).toMatchObject({ domain: 'fernway.example', personal: true });
+      const site = await startLookup(t.browser(), { email: 'alex.morgan@gmail.com', website: 'https://www.acme.example/pricing' }).expect(202);
+      expect(site.body).toMatchObject({ domain: 'acme.example', personal: true });
       for (const outlook of ['someone@outlook.com', 'someone@yahoo.co.uk', 'someone@proton.me', 'someone@icloud.com']) {
         expect((await startLookup(t.browser(), { email: outlook }).expect(202)).body.status).toBe('needs_website');
       }
       // Signed out, a work address reads its own domain only.
-      await startLookup(t.browser(), { email: 'alex@fernway.example', website: 'other.example' }).expect(400);
+      await startLookup(t.browser(), { email: 'alex@acme.example', website: 'other.example' }).expect(400);
       await startLookup(t.browser(), {}).expect(400);
-      for (const website of ['http://127.0.0.1/', 'localhost', 'http://[::1]/', 'fernway.example:8080', 'ftp://fernway.example', 'intranet.local', 'http://user:pw@fernway.example/', '2130706433']) {
+      for (const website of ['http://127.0.0.1/', 'localhost', 'http://[::1]/', 'acme.example:8080', 'ftp://acme.example', 'intranet.local', 'http://user:pw@acme.example/', '2130706433']) {
         const refused = await startLookup(t.browser(), { email: 'probe@gmail.com', website }).expect(400);
         expect(refused.body.error.code, website).toBe('invalid');
       }
@@ -468,7 +468,7 @@ describe('onboarding (e2e)', () => {
       for (const [website, shown] of [
         ['redirect.example', '127.0.0.1'],
         ['metadata.example', '169.254.169.254'],
-        ['hop.example', 'intranet.fernway.example'],
+        ['hop.example', 'intranet.acme.example'],
         ['ipv6.example', '::ffff:7f00:1'],
         ['privatename.example', 'privatename.example'],
         ['mixed.example', 'mixed.example'],
@@ -481,7 +481,7 @@ describe('onboarding (e2e)', () => {
       // A redirect to another port is refused too.
       expect((await lookupOf('port.example')).error.code).toBe('refused');
       // The private hosts were never asked for anything.
-      expect(sites.hits.some((hit) => ['127.0.0.1', '169.254.169.254', 'intranet.fernway.example', 'privatename.example'].includes(hit.host))).toBe(false);
+      expect(sites.hits.some((hit) => ['127.0.0.1', '169.254.169.254', 'intranet.acme.example', 'privatename.example'].includes(hit.host))).toBe(false);
       expect(sites.count('mixed.example')).toBe(0);
     });
 
@@ -510,15 +510,15 @@ describe('onboarding (e2e)', () => {
       await t.redis.del(...(await t.redis.keys('otterflo:onboarding:lookups:*')));
       const address = '192.0.2.77';
       for (let i = 0; i < 10; i++) {
-        await t.browser().post('/v1/onboarding/lookups').set('X-Forwarded-For', address).send({ email: `cap${i}@gmail.com`, website: 'fernway.example' }).expect(202);
+        await t.browser().post('/v1/onboarding/lookups').set('X-Forwarded-For', address).send({ email: `cap${i}@gmail.com`, website: 'acme.example' }).expect(202);
       }
-      const limited = await t.browser().post('/v1/onboarding/lookups').set('X-Forwarded-For', address).send({ email: 'cap10@gmail.com', website: 'fernway.example' }).expect(429);
+      const limited = await t.browser().post('/v1/onboarding/lookups').set('X-Forwarded-For', address).send({ email: 'cap10@gmail.com', website: 'acme.example' }).expect(429);
       expect(limited.body.error.code).toBe('rate_limited');
       expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
 
       // One address from many places.
-      for (let i = 0; i < 10; i++) await startLookup(t.browser(), { email: 'same.person@gmail.com', website: 'fernway.example' }).expect(202);
-      await startLookup(t.browser(), { email: 'same.person@gmail.com', website: 'fernway.example' }).expect(429);
+      for (let i = 0; i < 10; i++) await startLookup(t.browser(), { email: 'same.person@gmail.com', website: 'acme.example' }).expect(202);
+      await startLookup(t.browser(), { email: 'same.person@gmail.com', website: 'acme.example' }).expect(429);
       await t.redis.del(...(await t.redis.keys('otterflo:onboarding:lookups:*')));
     });
   });
@@ -529,8 +529,8 @@ describe('onboarding (e2e)', () => {
         .post('/v1/onboarding/company')
         .send({
           lookupId,
-          name: 'Fernway Software',
-          shortName: 'Fernway',
+          name: 'Acme Software',
+          shortName: 'Acme',
           businessType: 'software',
           colors: ['#1f7a4d', '#A7D7B8', '#0F2E22'],
           logo: { from: 'lookup' },
@@ -549,10 +549,10 @@ describe('onboarding (e2e)', () => {
         finishedAt: null,
       });
       expect(body.company).toMatchObject({
-        name: 'Fernway Software',
-        shortName: 'Fernway',
-        domain: 'fernway.example',
-        website: 'http://fernway.example/',
+        name: 'Acme Software',
+        shortName: 'Acme',
+        domain: 'acme.example',
+        website: 'http://acme.example/',
         description: 'Online booking and reminders for outpatient clinics.',
         businessType: 'software',
         colors: ['#1F7A4D', '#A7D7B8', '#0F2E22'],
@@ -569,7 +569,7 @@ describe('onboarding (e2e)', () => {
       const me = (await alex.agent.get('/v1/me').expect(200)).body;
       const logoUrl = expect.stringMatching(new RegExp(`^http://api\\.otterflo\\.test/v1/workspaces/${ws}/avatar\\?v=\\d+$`));
       // No request has named the workspace yet: POST /v1/onboarding/company and GET /v1/me count for none.
-      expect(me.workspaces).toEqual([{ id: ws, name: 'Fernway', slug: expect.any(String), role: 'owner', plan: null, logo: logoUrl, color: '#1F7A4D', lastActiveAt: null }]);
+      expect(me.workspaces).toEqual([{ id: ws, name: 'Acme', slug: expect.any(String), role: 'owner', plan: null, logo: logoUrl, color: '#1F7A4D', lastActiveAt: null }]);
       expect(me.activeWorkspaceId).toBe(ws);
       expect((await alex.agent.get(`/v1/workspaces/${ws}`).expect(200)).body).toMatchObject({ logo: logoUrl, color: '#1F7A4D' });
       const served = new URL(me.workspaces[0].logo);
@@ -577,8 +577,8 @@ describe('onboarding (e2e)', () => {
 
       // The files, written as Alex.
       const companyMd = textAt(ws, '/General/Company/company.md')!;
-      expect(companyMd).toContain('# Fernway Software');
-      expect(companyMd).toContain('- Intercom (seen on fernway.example, script widget.intercom.io)');
+      expect(companyMd).toContain('# Acme Software');
+      expect(companyMd).toContain('- Intercom (seen on acme.example, script widget.intercom.io)');
       expect(companyMd).toContain('- Stripe');
       expect(companyMd).not.toContain('GitHub');
       expect(companyMd).not.toContain('Portland');
@@ -586,7 +586,7 @@ describe('onboarding (e2e)', () => {
       expect(textAt(ws, '/General/Company/brand/colors.md')).toContain('- #1F7A4D (accent)');
       // The brand kit's tokens.json beside it (contracts/design.md, "The brand kit"): the first color is primary.
       const tokens = JSON.parse(textAt(ws, '/General/Company/brand/tokens.json')!);
-      expect(tokens).toMatchObject({ format: 1, name: 'Fernway', fonts: [], radii: [], logos: ['logo.png'] });
+      expect(tokens).toMatchObject({ format: 1, name: 'Acme', fonts: [], radii: [], logos: ['logo.png'] });
       expect(tokens.colors[0]).toEqual({ id: 'green-700', name: 'Green 700', value: '#1F7A4D', role: 'primary' });
       expect(tokens.colors.slice(1).every((color: { role?: string }) => color.role === undefined)).toBe(true);
       expect(nodeAt(ws, '/General/Company/brand/logo.png')!.versions.at(-1)!.content.equals(ICON)).toBe(true);
@@ -604,7 +604,7 @@ describe('onboarding (e2e)', () => {
       await stranger.agent.get(`/v1/workspaces/${ws}/avatar`).expect(404);
 
       // A lookup makes one workspace.
-      await alex.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Fernway again' }).expect(409);
+      await alex.agent.post('/v1/onboarding/company').send({ lookupId, name: 'Acme again' }).expect(409);
       // Without a model, the knowledge run can't start.
       const noModel = await alex.agent.post(`/v1/workspaces/${ws}/onboarding/knowledge`).expect(409);
       expect(noModel.body.error.code).toBe('no_model');
@@ -622,7 +622,7 @@ describe('onboarding (e2e)', () => {
         .send({ name: 'Larkspur Studio', logo: { data: Buffer.from('<html>not an image</html>').toString('base64'), mediaType: 'image/png' } })
         .expect(400);
       expect(fake.body.error.message).toMatch(/isn't image\/png/);
-      await lena.agent.post('/v1/onboarding/company').send({ name: 'Larkspur Studio', logo: { url: 'http://fernway.example/apple-touch-icon.png' } }).expect(400);
+      await lena.agent.post('/v1/onboarding/company').send({ name: 'Larkspur Studio', logo: { url: 'http://acme.example/apple-touch-icon.png' } }).expect(400);
       const blank = await lena.agent
         .post('/v1/onboarding/company')
         .send({ name: 'Larkspur Studio', logo: { data: ICON.toString('base64'), mediaType: 'image/png' } })
@@ -704,15 +704,15 @@ describe('onboarding (e2e)', () => {
     it('suggests only verified accounts on the same domain that aren’t in the workspace', async () => {
       // Mei (verified, by code) is on the domain; Dana signed up with a password (unverified); Sam is elsewhere.
       const people = (await alex.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body as Json;
-      expect(people.domain).toBe('fernway.example');
-      expect(people.suggested).toEqual([{ userId: expect.any(String), name: 'Mei Tan', email: 'mei@fernway.example', image: null }]);
-      expect(people.domainJoin).toMatchObject({ domain: 'fernway.example', enabled: false, available: true, reason: null, joins: [] });
+      expect(people.domain).toBe('acme.example');
+      expect(people.suggested).toEqual([{ userId: expect.any(String), name: 'Mei Tan', email: 'mei@acme.example', image: null }]);
+      expect(people.domainJoin).toMatchObject({ domain: 'acme.example', enabled: false, available: true, reason: null, joins: [] });
       // Inviting works as today.
-      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'mei@fernway.example', role: 'member' }).expect(201);
+      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'mei@acme.example', role: 'member' }).expect(201);
     });
 
     it('skips people who turned off "Suggest me to colleagues on my domain"', async () => {
-      const theo = await signInWithCode('theo@fernway.example', 'Theo Grant');
+      const theo = await signInWithCode('theo@acme.example', 'Theo Grant');
       const names = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body.suggested as Json[]).map((person) => person.name);
       expect(await names()).toEqual(['Mei Tan', 'Theo Grant']);
       expect((await theo.agent.get('/v1/me/settings').expect(200)).body).toEqual({ suggestToColleagues: true });
@@ -730,50 +730,50 @@ describe('onboarding (e2e)', () => {
   describe('domain join', () => {
     it('lets verified people on the workspace’s own domain join while it is on, and records each join', async () => {
       const on = (await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: true }).expect(200)).body as Json;
-      expect(on).toMatchObject({ domain: 'fernway.example', enabled: true, available: true, enabledBy: { userId: alex.userId, name: 'Alex Morgan' } });
-      expect((await state()).people).toEqual({ domain: 'fernway.example', domainJoin: true });
+      expect(on).toMatchObject({ domain: 'acme.example', enabled: true, available: true, enabledBy: { userId: alex.userId, name: 'Alex Morgan' } });
+      expect((await state()).people).toEqual({ domain: 'acme.example', domainJoin: true });
 
-      const mei = await signInWithCode('mei@fernway.example');
+      const mei = await signInWithCode('mei@acme.example');
       const joinable = (await mei.agent.get('/v1/onboarding/joinable').expect(200)).body as Json;
-      expect(joinable).toEqual({ domain: 'fernway.example', workspaces: [{ id: ws, name: 'Fernway', slug: expect.any(String), members: 1 }] });
+      expect(joinable).toEqual({ domain: 'acme.example', workspaces: [{ id: ws, name: 'Acme', slug: expect.any(String), members: 1 }] });
       expect((await mei.agent.get('/v1/onboarding').expect(200)).body.joinable).toEqual(joinable);
       const joined = await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
-      expect(joined.body).toEqual({ id: ws, name: 'Fernway', slug: expect.any(String), role: 'member' });
+      expect(joined.body).toEqual({ id: ws, name: 'Acme', slug: expect.any(String), role: 'member' });
       await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(409);
       expect((await mei.agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces).toEqual([]);
       const members = (await alex.agent.get(`/v1/workspaces/${ws}/members`).expect(200)).body as Json[];
-      expect(members.find((member) => member.email === 'mei@fernway.example')).toMatchObject({ role: 'member', teamIds: [] });
+      expect(members.find((member) => member.email === 'mei@acme.example')).toMatchObject({ role: 'member', teamIds: [] });
       // A member can't manage it.
       await mei.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(403);
 
       // Unverified: refused. Another domain: nothing there.
-      const dana = await t.browser().post('/api/auth/sign-in/email').send({ email: 'dana@fernway.example', password: PASSWORD }).expect(200);
+      const dana = await t.browser().post('/api/auth/sign-in/email').send({ email: 'dana@acme.example', password: PASSWORD }).expect(200);
       const danaAgent = t.browser();
-      await danaAgent.post('/api/auth/sign-in/email').send({ email: 'dana@fernway.example', password: PASSWORD }).expect(200);
+      await danaAgent.post('/api/auth/sign-in/email').send({ email: 'dana@acme.example', password: PASSWORD }).expect(200);
       expect(dana.body.user.emailVerified).toBe(false);
       expect((await danaAgent.get('/v1/onboarding/joinable').expect(200)).body).toEqual({ domain: null, workspaces: [] });
       expect((await danaAgent.post(`/v1/workspaces/${ws}/join`).expect(403)).body.error.code).toBe('email_unverified');
       const sam = await signInWithCode('sam@clinicpartners.example');
       await sam.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
       // A subdomain isn't the domain.
-      const sub = await signInWithCode('ops@eu.fernway.example', 'Eu Ops');
+      const sub = await signInWithCode('ops@eu.acme.example', 'Eu Ops');
       await sub.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
 
       // Off: no new joins; the joins made stay recorded.
       const off = (await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200)).body as Json;
-      expect(off).toMatchObject({ enabled: false, domain: 'fernway.example' });
-      expect(off.joins).toEqual([{ userId: mei.userId, name: 'Mei Tan', email: 'mei@fernway.example', joinedAt: expect.any(String) }]);
-      const aiko = await signInWithCode('aiko@fernway.example', 'Aiko Tanaka');
+      expect(off).toMatchObject({ enabled: false, domain: 'acme.example' });
+      expect(off.joins).toEqual([{ userId: mei.userId, name: 'Mei Tan', email: 'mei@acme.example', joinedAt: expect.any(String) }]);
+      const aiko = await signInWithCode('aiko@acme.example', 'Aiko Tanaka');
       expect((await aiko.agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces).toEqual([]);
       await aiko.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
       const recorded = (await t.db.query(`SELECT user_id, domain FROM workspace_domain_joins WHERE workspace_id = $1`, [ws])).rows;
-      expect(recorded).toEqual([{ user_id: mei.userId, domain: 'fernway.example' }]);
+      expect(recorded).toEqual([{ user_id: mei.userId, domain: 'acme.example' }]);
     });
 
     it('keeps out people an owner or admin removed until they are invited again; leaving on your own blocks nothing', async () => {
       await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: true }).expect(200);
-      const mei = await signInWithCode('mei@fernway.example');
-      const aiko = await signInWithCode('aiko@fernway.example');
+      const mei = await signInWithCode('mei@acme.example');
+      const aiko = await signInWithCode('aiko@acme.example');
       const joinableFor = async (agent: Browser) => ((await agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces as Json[]).map((workspace) => workspace.id);
 
       // Removed by Alex: not offered, and joining answers 404 like any workspace they can't join.
@@ -791,13 +791,13 @@ describe('onboarding (e2e)', () => {
       await aiko.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
 
       // Invited again: the block is lifted, and Mei can join.
-      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'MEI@fernway.example', role: 'member' }).expect(201);
+      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'MEI@acme.example', role: 'member' }).expect(201);
       expect((await t.db.query(`SELECT 1 FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [ws, mei.userId])).rows).toEqual([]);
       expect(await joinableFor(mei.agent)).toEqual([ws]);
       await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
 
       const joins = (await alex.agent.get(`/v1/workspaces/${ws}/domain-join`).expect(200)).body.joins as Json[];
-      expect(joins.map((join) => join.email)).toEqual(['mei@fernway.example', 'aiko@fernway.example', 'aiko@fernway.example', 'mei@fernway.example']);
+      expect(joins.map((join) => join.email)).toEqual(['mei@acme.example', 'aiko@acme.example', 'aiko@acme.example', 'mei@acme.example']);
       await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200);
     });
 
@@ -826,10 +826,10 @@ describe('onboarding (e2e)', () => {
     it('connects a database through the data sources flow, with the personal columns masked as confirmed', async () => {
       const connected = await alex.agent
         .post(`/v1/workspaces/${ws}/onboarding/database`)
-        .send({ name: 'fernway-prod', connection: { host: 'db.fernway.example', database: 'fernway', user: 'otterflo_reader', password: 'local-only-secret' } })
+        .send({ name: 'acme-prod', connection: { host: 'db.acme.example', database: 'acme', user: 'otterflo_reader', password: 'local-only-secret' } })
         .expect(201);
       const body = connected.body as Json;
-      expect(body.source).toMatchObject({ name: 'fernway-prod', kind: 'postgres', folder: { name: 'General' }, status: 'ready' });
+      expect(body.source).toMatchObject({ name: 'acme-prod', kind: 'postgres', folder: { name: 'General' }, status: 'ready' });
       expect(JSON.stringify(body)).not.toContain('local-only-secret');
       expect(body.check).toMatchObject({ status: 'ready', tables: 2 });
       expect(body.columns).toBe(10);
@@ -902,7 +902,7 @@ describe('onboarding (e2e)', () => {
     it('says who is signing up, and whether they still need a name', async () => {
       expect((await alex.agent.get('/v1/onboarding').expect(200)).body.person).toEqual({
         name: 'Alex Morgan',
-        email: 'alex@fernway.example',
+        email: 'alex@acme.example',
         emailVerified: true,
         needsName: false,
       });
@@ -924,7 +924,7 @@ describe('onboarding (e2e)', () => {
       // The lookup made the workspace, so it isn't offered again.
       expect(resumed.lookup).toBeNull();
       // Members don't see it.
-      const mei = await signInWithCode('mei@fernway.example');
+      const mei = await signInWithCode('mei@acme.example');
       await mei.agent.get(`/v1/workspaces/${ws}/onboarding`).expect(403);
 
       const back = (await alex.agent.patch(`/v1/workspaces/${ws}/onboarding`).send({ step: 'teams' }).expect(200)).body as Json;
@@ -990,22 +990,22 @@ describe('onboarding (e2e)', () => {
       expect(access.roots[generalRoot]).toEqual(['list', 'read', 'write']);
 
       await emit(runId, 'run.started');
-      await emit(runId, 'message.completed', { text: 'I wrote company.md and voice.md for Fernway.' });
+      await emit(runId, 'message.completed', { text: 'I wrote company.md and voice.md for Acme.' });
       await emit(runId, 'run.finished', { status: 'finished', summary: 'Wrote the company files.', usage: { inputTokens: 1200, outputTokens: 40, costCents: 0 }, changedFiles: [] });
       await eventually(async () => ((await state()).knowledge.status === 'finished' ? true : undefined));
       const messages = (await alex.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];
-      expect(messages.map((message) => [message.role, message.content])).toEqual([['assistant', 'I wrote company.md and voice.md for Fernway.']]);
+      expect(messages.map((message) => [message.role, message.content])).toEqual([['assistant', 'I wrote company.md and voice.md for Acme.']]);
     });
 
     it('finishes once, with the first result in a new chat and the time from sign-up to its first answer', async () => {
       const finished = (await alex.agent.post(`/v1/workspaces/${ws}/onboarding/finish`).expect(200)).body as Json;
       expect(finished).toMatchObject({ step: 'finished', firstResult: { status: 'queued', reason: null }, finishedAt: expect.any(String) });
       const { runId, chatId } = finished.firstResult;
-      expect((await alex.agent.get(`/v1/chats/${chatId}`).expect(200)).body).toMatchObject({ title: 'What I learned about Fernway', agentId: 'otterflo' });
+      expect((await alex.agent.get(`/v1/chats/${chatId}`).expect(200)).body).toMatchObject({ title: 'What I learned about Acme', agentId: 'otterflo' });
       const context = await contextOf(runId);
-      expect(context.instruction).toContain('Here\'s what I learned about Fernway');
+      expect(context.instruction).toContain('Here\'s what I learned about Acme');
       expect(context.instruction).toContain('/General/Company/company.md');
-      expect(context.instruction).toContain('Look at the database fernway-prod');
+      expect(context.instruction).toContain('Look at the database acme-prod');
       expect(context.instruction).toContain('/General/Uploads');
       expect(context.instruction).toContain('Change no files.');
 
@@ -1013,7 +1013,7 @@ describe('onboarding (e2e)', () => {
       await alex.agent.post(`/v1/workspaces/${ws}/onboarding/steps/tools`).send({ status: 'done' }).expect(409);
 
       await emit(runId, 'run.started');
-      await emit(runId, 'message.completed', { text: "Here's what I learned about Fernway: you sell booking and reminders to 212 clinics." });
+      await emit(runId, 'message.completed', { text: "Here's what I learned about Acme: you sell booking and reminders to 212 clinics." });
       await emit(runId, 'run.finished', { status: 'finished', summary: 'Answered.', usage: { inputTokens: 900, outputTokens: 60, costCents: 0 }, changedFiles: [] });
       await eventually(async () => ((await runStatus(runId)) === 'finished' ? true : undefined));
       const after = await state();

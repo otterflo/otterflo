@@ -54,7 +54,7 @@ public enum Links {
         return URL(string: base + webPath(workspaceSlug: workspaceSlug, item: item, isRoot: isRoot))
     }
 
-    /// `/w/fernway/files/launch-plan-4f0e…`, or `/w/fernway` for the root.
+    /// `/w/acme/files/launch-plan-4f0e…`, or `/w/acme` for the root.
     public static func webPath(workspaceSlug: String, item: EngineItem, isRoot: Bool) -> String {
         let workspace = "/w/\(workspaceSlug)"
         return isRoot ? workspace : "\(workspace)/files/\(slugWithId(fileSlugText(item.name), item.id))"

@@ -12,7 +12,7 @@ export type AddressCheckReason = (typeof ADDRESS_CHECK_REASONS)[number];
 
 /** `GET /v1/workspace-addresses/check`. */
 export class CheckAddressQueryDto {
-  @ApiProperty({ example: 'fernway-hq', description: 'The slug as typed. One that breaks the rules answers `reason: "invalid"`.' })
+  @ApiProperty({ example: 'acme-hq', description: 'The slug as typed. One that breaks the rules answers `reason: "invalid"`.' })
   @Trim()
   @IsString()
   @MaxLength(200)
@@ -29,7 +29,7 @@ export class CheckAddressQueryDto {
 }
 
 export class AddressCheckDto {
-  @ApiProperty({ example: 'fernway-hq', description: 'The slug checked.' })
+  @ApiProperty({ example: 'acme-hq', description: 'The slug checked.' })
   slug: string;
 
   @ApiProperty()
@@ -65,10 +65,10 @@ export class JoinRequestDto {
 
 /** `GET /v1/workspace-addresses/:slug`. */
 export class AddressDto {
-  @ApiProperty({ example: 'fernway', description: 'The slug asked about.' })
+  @ApiProperty({ example: 'acme', description: 'The slug asked about.' })
   slug: string;
 
-  @ApiProperty({ example: 'fernway-hq', description: "The workspace's slug now: different when `slug` is an old one." })
+  @ApiProperty({ example: 'acme-hq', description: "The workspace's slug now: different when `slug` is an old one." })
   currentSlug: string;
 
   @ApiProperty({ description: 'Whether the caller is in the workspace.' })

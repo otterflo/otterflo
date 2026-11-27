@@ -5,7 +5,7 @@ import { artboardSize, artboardSvg } from '../svg-export.js';
 const LOGO = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>');
 const tree = parseArtboard(
   '<div data-artboard data-oid="k3f9x2ab" data-name="Instagram post" style="width: 1080px; height: 1080px; background: var(--brand-primary);">' +
-    '<img data-oid="a1b2c3" src="../assets/logo.svg" alt="Fernway">' +
+    '<img data-oid="a1b2c3" src="../assets/logo.svg" alt="Acme">' +
     '<h1 data-oid="d4e5f6" style="font-family: var(--brand-font-display);">Plans &amp; pricing <br>for teams</h1>' +
     '<div data-oid="g7h8i9" style="background-image: url(../assets/fern.png);"></div>' +
     '<svg data-oid="s1s1s1" viewBox="0 0 24 24" width="24" height="24"><path data-oid="p1p1p1" d="M0 0h24v24H0z" fill="#34D399"></path></svg>' +
@@ -13,7 +13,7 @@ const tree = parseArtboard(
 );
 
 describe('artboardSvg', () => {
-  const svg = artboardSvg(tree, new Map([['logo.svg', { bytes: LOGO, mediaType: 'image/svg+xml' }]]), brandCss({ format: 1, name: 'Fernway', colors: [{ id: 'indigo-600', name: 'Indigo', value: '#4338CA', role: 'primary' }], fonts: [], radii: [], logos: [] }));
+  const svg = artboardSvg(tree, new Map([['logo.svg', { bytes: LOGO, mediaType: 'image/svg+xml' }]]), brandCss({ format: 1, name: 'Acme', colors: [{ id: 'indigo-600', name: 'Indigo', value: '#4338CA', role: 'primary' }], fonts: [], radii: [], logos: [] }));
 
   it('holds the artboard as XHTML in a foreignObject, at its size', () => {
     expect(svg).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="1080" height="1080" viewBox="0 0 1080 1080">/);

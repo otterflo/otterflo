@@ -1,26 +1,26 @@
 /**
- * FIXTURES, for tests only: the boards' invented company (Fernway Software) in the contract's shapes
- * (contracts/onboarding.md), on fernway.example. The screens never read these.
+ * FIXTURES, for tests only: the boards' invented company (Acme Software) in the contract's shapes
+ * (contracts/onboarding.md), on acme.example. The screens never read these.
  */
 import type { CheckId, Lookup, LookupFindings, OnboardingState } from "./types";
 
-const page = (path = "/") => ({ kind: "page" as const, url: `https://fernway.example${path}`, signal: "meta description" });
+const page = (path = "/") => ({ kind: "page" as const, url: `https://acme.example${path}`, signal: "meta description" });
 
 export const fixtureFindings: LookupFindings = {
-  name: { value: "Fernway Software", short: "Fernway", source: { kind: "page", url: "https://fernway.example/", signal: "og:site_name" } },
+  name: { value: "Acme Software", short: "Acme", source: { kind: "page", url: "https://acme.example/", signal: "og:site_name" } },
   logo: {
-    url: "https://fernway.example/apple-touch-icon.png",
+    url: "https://acme.example/apple-touch-icon.png",
     kind: "apple-touch-icon",
     mediaType: "image/png",
     width: 180,
     height: 180,
     preview: "/v1/onboarding/lookups/lookup-1/logo",
-    source: { kind: "page", url: "https://fernway.example/", signal: "link rel=apple-touch-icon" },
+    source: { kind: "page", url: "https://acme.example/", signal: "link rel=apple-touch-icon" },
   },
   logoCandidates: [],
   colors: [
     { hex: "#1f7a4d", role: "accent", source: page() },
-    { hex: "#A7D7B8", role: "other", source: { kind: "logo", url: "https://fernway.example/apple-touch-icon.png", signal: "logo pixels" } },
+    { hex: "#A7D7B8", role: "other", source: { kind: "logo", url: "https://acme.example/apple-touch-icon.png", signal: "logo pixels" } },
     { hex: "#0F2E22", role: "other", source: page() },
   ],
   description: { value: "Online booking and reminders for outpatient clinics.", source: page("/about") },
@@ -32,8 +32,8 @@ export const fixtureFindings: LookupFindings = {
   ],
   enrichment: { size: "51–200", location: "Portland, OR", industry: null, source: { kind: "enrichment", provider: "fake" } },
   pages: [
-    { url: "https://fernway.example/", title: "Fernway Software" },
-    { url: "https://fernway.example/about", title: "About Fernway" },
+    { url: "https://acme.example/", title: "Acme Software" },
+    { url: "https://acme.example/about", title: "About Acme" },
   ],
 };
 
@@ -47,8 +47,8 @@ export function fixtureLookup(found: number, options: { held?: boolean; enrichme
   return {
     id: "lookup-1",
     status: done ? "done" : "running",
-    domain: "fernway.example",
-    website: "https://fernway.example/",
+    domain: "acme.example",
+    website: "https://acme.example/",
     personal: false,
     cached: false,
     pagesRead: 2,
@@ -67,10 +67,10 @@ export function fixtureState(overrides: Partial<OnboardingState> = {}): Onboardi
     step: "company",
     steps: { company: "confirmed", teams: "pending", people: "pending", tools: "pending" },
     company: {
-      name: "Fernway Software",
-      shortName: "Fernway",
-      domain: "fernway.example",
-      website: "https://fernway.example/",
+      name: "Acme Software",
+      shortName: "Acme",
+      domain: "acme.example",
+      website: "https://acme.example/",
       description: "Online booking and reminders for outpatient clinics.",
       businessType: "software",
       colors: ["#1F7A4D", "#A7D7B8", "#0F2E22"],
@@ -84,7 +84,7 @@ export function fixtureState(overrides: Partial<OnboardingState> = {}): Onboardi
     },
     knowledge: { status: "running", runId: "run-1", chatId: "chat-knowledge" },
     teams: { created: [] },
-    people: { domain: "fernway.example", domainJoin: false },
+    people: { domain: "acme.example", domainJoin: false },
     tools: { detected: ["intercom", "hubspot", "stripe"], sourceId: null, uploads: null },
     firstResult: { status: "not_started", runId: null, chatId: null, reason: null },
     model: { usable: true },

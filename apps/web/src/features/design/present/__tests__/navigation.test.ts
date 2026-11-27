@@ -49,7 +49,7 @@ describe("assets in presented artboards", () => {
 
   it("points images and backgrounds at loaded blob URLs", () => {
     const html =
-      '<div data-artboard data-oid="k3f9x2ab"><img data-oid="a1b2c3" src="../assets/logo.svg" alt="Fernway"><div data-oid="d4e5f6" style="background-image: url(&quot;../assets/fern photo.png&quot;);"></div><div data-oid="g7h8i9" style="background: url(../assets/fern photo.png)"></div></div>';
+      '<div data-artboard data-oid="k3f9x2ab"><img data-oid="a1b2c3" src="../assets/logo.svg" alt="Acme"><div data-oid="d4e5f6" style="background-image: url(&quot;../assets/fern photo.png&quot;);"></div><div data-oid="g7h8i9" style="background: url(../assets/fern photo.png)"></div></div>';
     const out = withAssetUrls(html, assetUrl);
     expect(out).toContain('src="blob:http://app/1"');
     expect(out).toContain("background-image: url(blob:http://app/2);");

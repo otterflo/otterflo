@@ -113,8 +113,8 @@ mod tests {
                 user_id: "u1".into(),
                 workspace_id: "w1".into(),
                 key_id: "k1".into(),
-                server: "otterflo-fernway".into(),
-                folder: PathBuf::from("/Users/alex/Otterflo/Fernway"),
+                server: "otterflo-acme".into(),
+                folder: PathBuf::from("/Users/alex/Otterflo/Acme"),
                 connected_at: "2026-11-25T09:00:00Z".into(),
             },
         );

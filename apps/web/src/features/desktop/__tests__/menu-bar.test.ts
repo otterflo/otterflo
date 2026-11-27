@@ -5,9 +5,9 @@ import { menuBarSummary } from "../menu-bar";
 const drive = (id: string, on = true): DesktopDrive => ({
   id,
   userId: "u1",
-  email: "alex@fernway.example",
+  email: "alex@acme.example",
   workspace: { id, name: id, slug: id, role: "owner" },
-  name: id === "d1" ? "Fernway Software" : id,
+  name: id === "d1" ? "Acme Software" : id,
   on,
   path: null,
   displayPath: null,
@@ -36,7 +36,7 @@ describe("the menu bar extra's first line (D12)", () => {
   it("counts what is syncing and leads with a conflict", () => {
     const summary = menuBarSummary([drive("d1"), drive("d2")], [status("d1", { state: "syncing", pending: 1, conflicts: [conflict] }), status("d2")]);
     expect(summary.title).toBe("Syncing 1 file");
-    expect(summary.detail).toBe("1 conflict in Fernway Software");
+    expect(summary.detail).toBe("1 conflict in Acme Software");
     expect(summary.conflict).toEqual({ driveId: "d1", count: 1 });
   });
 

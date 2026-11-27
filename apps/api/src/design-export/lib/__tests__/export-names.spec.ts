@@ -20,6 +20,6 @@ describe('export names', () => {
   it('keeps names safe for files and headers', () => {
     expect(safeName('  Plans / pricing: Q4?  ', 'x')).toBe('Plans pricing Q4');
     expect(safeName('..', 'k3f9x2ab')).toBe('k3f9x2ab');
-    expect(attachment('Fernway “Q4”.pdf')).toBe(`attachment; filename="Fernway _Q4_.pdf"; filename*=UTF-8''Fernway%20%E2%80%9CQ4%E2%80%9D.pdf`);
+    expect(attachment('Acme “Q4”.pdf')).toBe(`attachment; filename="Acme _Q4_.pdf"; filename*=UTF-8''Acme%20%E2%80%9CQ4%E2%80%9D.pdf`);
   });
 });

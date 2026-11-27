@@ -11,7 +11,7 @@ import { useDesktopDrives, useSyncStatus } from "./queries";
 
 /**
  * The status bar in the Otterflo app (D11): the drive's folder after the sync state
- * ("All files synced · ~/Otterflo/Fernway"), a conflict to resolve (D15), and what Claude Code
+ * ("All files synced · ~/Otterflo/Acme"), a conflict to resolve (D15), and what Claude Code
  * changed here today (D14). Nothing in a browser, or for a workspace that isn't a drive.
  */
 export function DesktopStatus() {

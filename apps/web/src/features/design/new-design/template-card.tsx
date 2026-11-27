@@ -22,7 +22,7 @@ export interface SketchColors {
 
 const FALLBACK: SketchColors = { primary: "#4338CA", accent: "#34D399", text: "#14142B", background: "#FFFFFF" };
 
-/** The kit's role colors for drawing, Fernway-like ones where the kit has none. */
+/** The kit's role colors for drawing, Acme-like ones where the kit has none. */
 export function sketchColors(kit: BrandKit | null): SketchColors {
   const role = (name: keyof SketchColors) => kit?.colors.find((color) => color.role === name)?.value;
   return {

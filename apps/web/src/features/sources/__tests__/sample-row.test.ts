@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Audience, RulesColumn, RulesTable } from "../api";
 import { columnKey, emptyDraft, sampleRows, sampleValue } from "../rules";
 
-// Fernway Software (W38): Customer data sees everything, Go-to-market gets emails masked and no
+// Acme Software (W38): Customer data sees everything, Go-to-market gets emails masked and no
 // phones, Engineering gets names and emails masked and no phones.
 const owners: Audience = { id: "a-owners", name: "Customer data", teamIds: ["t-data"], dbRole: null };
 const gtm: Audience = { id: "a-gtm", name: "Go-to-market", teamIds: ["t-sales"], dbRole: null };

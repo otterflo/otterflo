@@ -22,7 +22,7 @@ import {
 
 const kit: BrandKit = {
   format: 1,
-  name: "Fernway",
+  name: "Acme",
   colors: [
     { id: "indigo-600", name: "Indigo 600", value: "#4338CA", role: "primary" },
     { id: "fern-300", name: "Fern 300", value: "#6EE7B7" },

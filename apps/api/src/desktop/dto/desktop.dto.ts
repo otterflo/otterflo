@@ -48,7 +48,7 @@ export class DesktopUserDto {
   @ApiProperty({ example: 'Alex Morgan' })
   name: string;
 
-  @ApiProperty({ example: 'alex@fernway.example' })
+  @ApiProperty({ example: 'alex@acme.example' })
   email: string;
 }
 

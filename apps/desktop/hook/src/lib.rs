@@ -88,25 +88,25 @@ mod tests {
     #[test]
     fn reads_each_file_tool() {
         let edit = edit_from_hook_input(&json!({
-            "session_id": "s1", "cwd": "/Users/alex/Otterflo/Fernway", "hook_event_name": "PostToolUse",
-            "tool_name": "Edit", "tool_input": { "file_path": "/Users/alex/Otterflo/Fernway/Marketing/plan.md", "old_string": "a", "new_string": "b" }
+            "session_id": "s1", "cwd": "/Users/alex/Otterflo/Acme", "hook_event_name": "PostToolUse",
+            "tool_name": "Edit", "tool_input": { "file_path": "/Users/alex/Otterflo/Acme/Marketing/plan.md", "old_string": "a", "new_string": "b" }
         }))
         .unwrap();
-        assert_eq!(edit.path, "/Users/alex/Otterflo/Fernway/Marketing/plan.md");
+        assert_eq!(edit.path, "/Users/alex/Otterflo/Acme/Marketing/plan.md");
         assert_eq!(edit.tool, "Edit");
         assert_eq!(edit.session.as_deref(), Some("s1"));
 
         let notebook = edit_from_hook_input(&json!({
-            "cwd": "/Users/alex/Otterflo/Fernway", "tool_name": "NotebookEdit", "tool_input": { "notebook_path": "Data/a.ipynb" }
+            "cwd": "/Users/alex/Otterflo/Acme", "tool_name": "NotebookEdit", "tool_input": { "notebook_path": "Data/a.ipynb" }
         }))
         .unwrap();
-        assert_eq!(notebook.path, "/Users/alex/Otterflo/Fernway/Data/a.ipynb");
+        assert_eq!(notebook.path, "/Users/alex/Otterflo/Acme/Data/a.ipynb");
 
         let relative_up = edit_from_hook_input(&json!({
-            "cwd": "/Users/alex/Otterflo/Fernway/Sales", "tool_name": "Write", "tool_input": { "file_path": "../Marketing/./x.md" }
+            "cwd": "/Users/alex/Otterflo/Acme/Sales", "tool_name": "Write", "tool_input": { "file_path": "../Marketing/./x.md" }
         }))
         .unwrap();
-        assert_eq!(relative_up.path, "/Users/alex/Otterflo/Fernway/Marketing/x.md");
+        assert_eq!(relative_up.path, "/Users/alex/Otterflo/Acme/Marketing/x.md");
     }
 
     #[test]
@@ -119,12 +119,12 @@ mod tests {
 
     #[test]
     fn only_paths_inside_a_drive_count() {
-        let roots = parse_roots("/Users/alex/Otterflo/Fernway\n\nrelative/ignored\n/Users/alex/Library/CloudStorage/Otterflo-Fernway\n");
+        let roots = parse_roots("/Users/alex/Otterflo/Acme\n\nrelative/ignored\n/Users/alex/Library/CloudStorage/Otterflo-Acme\n");
         assert_eq!(roots.len(), 2);
-        assert!(inside_a_drive(Path::new("/Users/alex/Otterflo/Fernway/Marketing/plan.md"), &roots));
-        assert!(inside_a_drive(Path::new("/Users/alex/Library/CloudStorage/Otterflo-Fernway/a.md"), &roots));
-        assert!(!inside_a_drive(Path::new("/Users/alex/Otterflo/Fernway"), &roots));
-        assert!(!inside_a_drive(Path::new("/Users/alex/Otterflo/FernwayOther/a.md"), &roots));
+        assert!(inside_a_drive(Path::new("/Users/alex/Otterflo/Acme/Marketing/plan.md"), &roots));
+        assert!(inside_a_drive(Path::new("/Users/alex/Library/CloudStorage/Otterflo-Acme/a.md"), &roots));
+        assert!(!inside_a_drive(Path::new("/Users/alex/Otterflo/Acme"), &roots));
+        assert!(!inside_a_drive(Path::new("/Users/alex/Otterflo/AcmeOther/a.md"), &roots));
         assert!(!inside_a_drive(Path::new("/Users/alex/code/app.ts"), &roots));
     }
 }

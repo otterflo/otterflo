@@ -31,24 +31,24 @@ final class LinksTests: XCTestCase {
     func testWebLinkOfAFileAndOfTheRoot() {
         let item = EngineItem(id: id, parentId: "team", name: "Launch plan.md", kind: .file, version: "1")
         XCTAssertEqual(
-            Links.webLink(webUrl: "https://app.otterflo.com/", workspaceSlug: "fernway", item: item, isRoot: false)?.absoluteString,
-            "https://app.otterflo.com/w/fernway/files/launch-plan-\(hex)"
+            Links.webLink(webUrl: "https://app.otterflo.com/", workspaceSlug: "acme", item: item, isRoot: false)?.absoluteString,
+            "https://app.otterflo.com/w/acme/files/launch-plan-\(hex)"
         )
         let pdf = EngineItem(id: id, parentId: "team", name: "Report.pdf", kind: .file, version: "1")
         XCTAssertEqual(
-            Links.webLink(webUrl: "https://app.otterflo.com", workspaceSlug: "fernway", item: pdf, isRoot: false)?.absoluteString,
-            "https://app.otterflo.com/w/fernway/files/report-pdf-\(hex)"
+            Links.webLink(webUrl: "https://app.otterflo.com", workspaceSlug: "acme", item: pdf, isRoot: false)?.absoluteString,
+            "https://app.otterflo.com/w/acme/files/report-pdf-\(hex)"
         )
         XCTAssertEqual(
-            Links.webLink(webUrl: "https://app.otterflo.com", workspaceSlug: "fernway", item: item, isRoot: true)?.absoluteString,
-            "https://app.otterflo.com/w/fernway"
+            Links.webLink(webUrl: "https://app.otterflo.com", workspaceSlug: "acme", item: item, isRoot: true)?.absoluteString,
+            "https://app.otterflo.com/w/acme"
         )
     }
 
     func testDeepLinksCarryTheAccountWorkspaceAndNode() {
         XCTAssertEqual(
-            Links.openInOtterflo(path: "/w/fernway/files/plan-\(hex)", userId: "u7Qm2Kx9", workspaceId: "ws1", nodeId: "n 1").absoluteString,
-            "otterflo://open?path=/w/fernway/files/plan-\(hex)&user=u7Qm2Kx9&ws=ws1&node=n%201"
+            Links.openInOtterflo(path: "/w/acme/files/plan-\(hex)", userId: "u7Qm2Kx9", workspaceId: "ws1", nodeId: "n 1").absoluteString,
+            "otterflo://open?path=/w/acme/files/plan-\(hex)&user=u7Qm2Kx9&ws=ws1&node=n%201"
         )
         XCTAssertEqual(
             Links.openInClaudeCode(userId: "u7Qm2Kx9", workspaceId: "ws1", nodeId: "n1").absoluteString,

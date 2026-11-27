@@ -13,9 +13,9 @@ func temporaryDirectory() throws -> URL {
 
 func sampleDrive(engine: String? = "dev") -> DriveRecord {
     DriveRecord(
-        domainId: "u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b", userId: "u7Qm2Kx9", email: "alex@fernway.example",
-        workspaceId: "4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b", workspaceName: "Fernway Software", workspaceSlug: "fernway",
-        displayName: "Fernway Software", apiUrl: "http://api.otterflo.localhost:4300",
+        domainId: "u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b", userId: "u7Qm2Kx9", email: "alex@acme.example",
+        workspaceId: "4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b", workspaceName: "Acme Software", workspaceSlug: "acme",
+        displayName: "Acme Software", apiUrl: "http://api.otterflo.localhost:4300",
         webUrl: "http://app.otterflo.localhost:4300/", device: "Alex’s Mac", engine: engine
     )
 }

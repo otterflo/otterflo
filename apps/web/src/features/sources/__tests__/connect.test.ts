@@ -22,8 +22,8 @@ const context = { user: "otterflo_reader", schemas: ["public"], enforcement: "ch
 
 describe("connection strings", () => {
   it("reads every part, with defaults for the port and sslmode", () => {
-    expect(parseConnectionString("postgresql://otterflo_reader:s3cret@db.fernway.example:6543/prod?sslmode=require")).toEqual({
-      host: "db.fernway.example",
+    expect(parseConnectionString("postgresql://otterflo_reader:s3cret@db.acme.example:6543/prod?sslmode=require")).toEqual({
+      host: "db.acme.example",
       port: 6543,
       database: "prod",
       user: "otterflo_reader",
@@ -44,14 +44,14 @@ describe("connection strings", () => {
   });
 
   it("never shows a password again, and keeps the saved one when the string has only its dots", () => {
-    const saved = formatConnection({ host: "db.fernway.example", port: 5432, database: "prod", user: "otterflo_reader", sslMode: "prefer", hasPassword: true });
-    expect(saved).toBe("postgresql://otterflo_reader:••••••@db.fernway.example/prod");
+    const saved = formatConnection({ host: "db.acme.example", port: 5432, database: "prod", user: "otterflo_reader", sslMode: "prefer", hasPassword: true });
+    expect(saved).toBe("postgresql://otterflo_reader:••••••@db.acme.example/prod");
     expect(hidePassword("postgresql://reader:hunter2@db/prod")).toBe("postgresql://reader:••••••@db/prod");
     expect(hidePassword("postgresql://reader@db/prod")).toBe("postgresql://reader@db/prod");
     const again = parseConnectionString(saved);
     if ("problem" in again) throw new Error(again.problem);
-    expect(connectionInput(again)).toEqual({ host: "db.fernway.example", port: 5432, database: "prod", user: "otterflo_reader", sslMode: "prefer" });
-    const typed = parseConnectionString("postgresql://otterflo_reader:new-one@db.fernway.example/prod?sslmode=disable");
+    expect(connectionInput(again)).toEqual({ host: "db.acme.example", port: 5432, database: "prod", user: "otterflo_reader", sslMode: "prefer" });
+    const typed = parseConnectionString("postgresql://otterflo_reader:new-one@db.acme.example/prod?sslmode=disable");
     if ("problem" in typed) throw new Error(typed.problem);
     expect(connectionInput(typed)).toMatchObject({ password: "new-one", sslMode: "disable" });
     expect(formatConnection({ host: "h", port: 5433, database: "d", user: "u", sslMode: "disable" })).toBe("postgresql://u@h:5433/d?sslmode=disable");

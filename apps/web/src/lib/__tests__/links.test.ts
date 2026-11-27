@@ -76,45 +76,45 @@ describe("readable slugs", () => {
 
 describe("targets", () => {
   it("builds every page's address in a workspace", () => {
-    expect(pathIn("fernway", at.home())).toBe("/w/fernway");
-    expect(pathIn("fernway", at.file({ id: ID, name: "Launch plan.md" }))).toBe(`/w/fernway/files/launch-plan-${HEX}`);
-    expect(pathIn("fernway", at.chat({ id: ID, title: "Q4 renewals" }))).toBe(`/w/fernway/chats/q4-renewals-${HEX}`);
-    expect(pathIn("fernway", at.chat({ id: ID }))).toBe(`/w/fernway/chats/${HEX}`);
-    expect(pathIn("fernway", at.task({ id: "MKT-12", title: "Draft launch emails" }))).toBe("/w/fernway/tasks/MKT-12/draft-launch-emails");
-    expect(pathIn("fernway", at.task({ id: "MKT-12" }))).toBe("/w/fernway/tasks/MKT-12");
-    expect(pathIn("fernway", at.task({ id: "MKT-12", title: "東京" }))).toBe("/w/fernway/tasks/MKT-12");
-    expect(pathIn("fernway", at.project({ id: ID, name: "Spring launch" }))).toBe(`/w/fernway/projects/spring-launch-${HEX}`);
-    expect(pathIn("fernway", at.team({ id: ID, name: "Marketing" }))).toBe(`/w/fernway/tasks/teams/marketing-${HEX}`);
-    expect(pathIn("fernway", at.teamProjects({ id: ID, name: "Marketing" }))).toBe(`/w/fernway/tasks/teams/marketing-${HEX}/projects`);
-    expect(pathIn("fernway", at.connection({ id: ID, name: "Larkspur" }))).toBe(`/w/fernway/connections/larkspur-${HEX}`);
-    expect(pathIn("fernway", at.table({ id: ID, name: "Larkspur" }, "public.contacts"))).toBe(`/w/fernway/tables/larkspur-${HEX}/public.contacts`);
-    expect(pathIn("fernway", at.settings("members"))).toBe("/w/fernway/settings/members");
-    expect(pathIn("fernway", at.settings())).toBe("/w/fernway/settings");
-    expect(pathIn("fernway", at.activity("/"))).toBe("/w/fernway");
-    expect(pathIn("fernway", at.activity("/inbox"))).toBe("/w/fernway/inbox");
-    expect(pathIn("fernway", at.routines())).toBe("/w/fernway/routines");
-    expect(pathIn("fernway", at.routine({ id: ID, name: "Morning brief" }))).toBe(`/w/fernway/routines/morning-brief-${HEX}`);
-    expect(pathIn("fernway", at.teamRoutines({ id: ID, name: "Sales" }))).toBe(`/w/fernway/routines/teams/sales-${HEX}`);
+    expect(pathIn("acme", at.home())).toBe("/w/acme");
+    expect(pathIn("acme", at.file({ id: ID, name: "Launch plan.md" }))).toBe(`/w/acme/files/launch-plan-${HEX}`);
+    expect(pathIn("acme", at.chat({ id: ID, title: "Q4 renewals" }))).toBe(`/w/acme/chats/q4-renewals-${HEX}`);
+    expect(pathIn("acme", at.chat({ id: ID }))).toBe(`/w/acme/chats/${HEX}`);
+    expect(pathIn("acme", at.task({ id: "MKT-12", title: "Draft launch emails" }))).toBe("/w/acme/tasks/MKT-12/draft-launch-emails");
+    expect(pathIn("acme", at.task({ id: "MKT-12" }))).toBe("/w/acme/tasks/MKT-12");
+    expect(pathIn("acme", at.task({ id: "MKT-12", title: "東京" }))).toBe("/w/acme/tasks/MKT-12");
+    expect(pathIn("acme", at.project({ id: ID, name: "Spring launch" }))).toBe(`/w/acme/projects/spring-launch-${HEX}`);
+    expect(pathIn("acme", at.team({ id: ID, name: "Marketing" }))).toBe(`/w/acme/tasks/teams/marketing-${HEX}`);
+    expect(pathIn("acme", at.teamProjects({ id: ID, name: "Marketing" }))).toBe(`/w/acme/tasks/teams/marketing-${HEX}/projects`);
+    expect(pathIn("acme", at.connection({ id: ID, name: "Larkspur" }))).toBe(`/w/acme/connections/larkspur-${HEX}`);
+    expect(pathIn("acme", at.table({ id: ID, name: "Larkspur" }, "public.contacts"))).toBe(`/w/acme/tables/larkspur-${HEX}/public.contacts`);
+    expect(pathIn("acme", at.settings("members"))).toBe("/w/acme/settings/members");
+    expect(pathIn("acme", at.settings())).toBe("/w/acme/settings");
+    expect(pathIn("acme", at.activity("/"))).toBe("/w/acme");
+    expect(pathIn("acme", at.activity("/inbox"))).toBe("/w/acme/inbox");
+    expect(pathIn("acme", at.routines())).toBe("/w/acme/routines");
+    expect(pathIn("acme", at.routine({ id: ID, name: "Morning brief" }))).toBe(`/w/acme/routines/morning-brief-${HEX}`);
+    expect(pathIn("acme", at.teamRoutines({ id: ID, name: "Sales" }))).toBe(`/w/acme/routines/teams/sales-${HEX}`);
   });
 
   it("encodes what it puts in", () => {
-    expect(pathIn("fernway", at.table({ id: ID }, "sales data.q 1"))).toBe(`/w/fernway/tables/${HEX}/sales%20data.q%201`);
-    expect(urlIn("fernway", at.inbox(), "http://app.otterflo.localhost:4300")).toBe("http://app.otterflo.localhost:4300/w/fernway/inbox");
+    expect(pathIn("acme", at.table({ id: ID }, "sales data.q 1"))).toBe(`/w/acme/tables/${HEX}/sales%20data.q%201`);
+    expect(urlIn("acme", at.inbox(), "http://app.otterflo.localhost:4300")).toBe("http://app.otterflo.localhost:4300/w/acme/inbox");
     expect(workspaceUrlPrefix("http://app.otterflo.localhost:4300")).toBe("app.otterflo.localhost:4300/w/");
     expect(workspaceUrlPrefix("https://app.otterflo.com")).toBe("app.otterflo.com/w/");
   });
 
   it("reads and swaps the workspace in a path", () => {
-    expect(withWorkspaceSlug("/w/fernway/tasks/MKT-1?view=list", "fernway-hq")).toBe("/w/fernway-hq/tasks/MKT-1?view=list");
-    expect(withWorkspaceSlug("/w/Fernway", "fernway")).toBe("/w/fernway");
-    expect(workspaceSlugOf("/w/fernway/inbox")).toBe("fernway");
+    expect(withWorkspaceSlug("/w/acme/tasks/MKT-1?view=list", "acme-hq")).toBe("/w/acme-hq/tasks/MKT-1?view=list");
+    expect(withWorkspaceSlug("/w/Acme", "acme")).toBe("/w/acme");
+    expect(workspaceSlugOf("/w/acme/inbox")).toBe("acme");
     expect(workspaceSlugOf("/sign-in")).toBeNull();
-    expect(workspaceRelativePath("/w/fernway/tasks/MKT-1")).toBe("/tasks/MKT-1");
-    expect(workspaceRelativePath("/w/fernway")).toBe("/");
-    expect(onRoutinesPage("/w/fernway/routines")).toBe(true);
-    expect(onRoutinesPage(`/w/fernway/routines/morning-brief-${HEX}`)).toBe(true);
-    expect(onRoutinesPage("/w/fernway/routines-old")).toBe(false);
-    expect(onRoutinesPage("/w/fernway/tasks")).toBe(false);
+    expect(workspaceRelativePath("/w/acme/tasks/MKT-1")).toBe("/tasks/MKT-1");
+    expect(workspaceRelativePath("/w/acme")).toBe("/");
+    expect(onRoutinesPage("/w/acme/routines")).toBe(true);
+    expect(onRoutinesPage(`/w/acme/routines/morning-brief-${HEX}`)).toBe(true);
+    expect(onRoutinesPage("/w/acme/routines-old")).toBe(false);
+    expect(onRoutinesPage("/w/acme/tasks")).toBe(false);
   });
 });
 
@@ -144,7 +144,7 @@ describe("old links", () => {
   it("leaves other paths alone", () => {
     expect(legacyTarget("/sign-in", "")).toBeNull();
     expect(legacyTarget("/nowhere", "")).toBeNull();
-    expect(legacyTarget("/w/fernway", "")).toBeNull();
+    expect(legacyTarget("/w/acme", "")).toBeNull();
   });
 
   it("only follows paths inside the app", () => {

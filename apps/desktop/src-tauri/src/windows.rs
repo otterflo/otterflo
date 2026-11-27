@@ -166,7 +166,7 @@ mod tests {
     fn only_the_web_app_s_origin_loads() {
         let mut config = Config::load().unwrap();
         config.web_url = Url::parse("http://app.otterflo.localhost:4300").unwrap();
-        assert!(allowed(&config, &Url::parse("http://app.otterflo.localhost:4300/w/fernway").unwrap()));
+        assert!(allowed(&config, &Url::parse("http://app.otterflo.localhost:4300/w/acme").unwrap()));
         assert!(!allowed(&config, &Url::parse("http://api.otterflo.localhost:4300/").unwrap()));
         assert!(!allowed(&config, &Url::parse("https://app.otterflo.localhost:4300/").unwrap()));
         assert!(!allowed(&config, &Url::parse("https://claude.com/").unwrap()));

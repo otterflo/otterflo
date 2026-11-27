@@ -11,7 +11,7 @@ import { WEB_ORIGIN } from './setup/test-env.js';
 type Json = Record<string, any>;
 
 const SECRET = 'e2e-secret-e2e-secret-e2e-secret-e2e-secret';
-const GOOGLE = { GOOGLE_CLIENT_ID: 'fernway-test.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'local-test-secret' };
+const GOOGLE = { GOOGLE_CLIENT_ID: 'acme-test.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'local-test-secret' };
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 
 /** An id token as Google shapes one. Better Auth's code flow decodes it; it doesn't check its signature. */
@@ -52,7 +52,7 @@ describe('Google sign-in tokens at rest (e2e)', () => {
     t.db.query(
       `INSERT INTO accounts (account_id, provider_id, user_id, access_token, refresh_token, id_token, scope)
        VALUES ($1, 'google', $2, 'ya29.old-plain-access', '1//old-plain-refresh', $3, 'openid,email,profile')`,
-      [sub, userId, idToken({ sub, email: 'old@fernway.example' })],
+      [sub, userId, idToken({ sub, email: 'old@acme.example' })],
     );
 
   beforeAll(async () => {
@@ -70,9 +70,9 @@ describe('Google sign-in tokens at rest (e2e)', () => {
 
   it('stores a new Google sign-in\'s access, refresh and id tokens encrypted, and signs the person in', async () => {
     expect((await t.browser().get('/v1/auth/providers').expect(200)).body).toEqual({ google: true });
-    const { browser, location, idToken: given } = await signInWithGoogle({ sub: '1098765432101', email: 'alex@fernway.example', name: 'Alex Morgan' }, { access: 'ya29.alex-access', refresh: '1//alex-refresh' });
+    const { browser, location, idToken: given } = await signInWithGoogle({ sub: '1098765432101', email: 'alex@acme.example', name: 'Alex Morgan' }, { access: 'ya29.alex-access', refresh: '1//alex-refresh' });
     expect(location).toBe(`${WEB_ORIGIN}/welcome`);
-    expect((await browser.get('/v1/me').expect(200)).body.user).toMatchObject({ email: 'alex@fernway.example', name: 'Alex Morgan' });
+    expect((await browser.get('/v1/me').expect(200)).body.user).toMatchObject({ email: 'alex@acme.example', name: 'Alex Morgan' });
 
     const stored = await googleAccount('1098765432101');
     for (const column of ['access_token', 'refresh_token', 'id_token']) expect(stored[column], column).toMatch(/^[0-9a-f]+$/);
@@ -81,7 +81,7 @@ describe('Google sign-in tokens at rest (e2e)', () => {
     expect(await decrypt(stored.id_token)).toBe(given);
 
     // Signing in again stores the new tokens, encrypted too.
-    await signInWithGoogle({ sub: '1098765432101', email: 'alex@fernway.example', name: 'Alex Morgan' }, { access: 'ya29.alex-second', refresh: '1//alex-second' });
+    await signInWithGoogle({ sub: '1098765432101', email: 'alex@acme.example', name: 'Alex Morgan' }, { access: 'ya29.alex-second', refresh: '1//alex-second' });
     expect(await decrypt((await googleAccount('1098765432101')).access_token)).toBe('ya29.alex-second');
     // Disconnecting works as before (Settings · Account lists and unlinks accounts).
     expect(((await browser.get('/api/auth/list-accounts').expect(200)).body as Json[]).map((account) => account.providerId)).toEqual(['google']);

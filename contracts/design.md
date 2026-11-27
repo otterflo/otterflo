@@ -60,7 +60,7 @@ Each artboard is one UTF-8 file, `artboards/<id>.html`, at most 1 MiB, holding e
 
 ```html
 <div data-artboard data-oid="k3f9x2ab" data-name="Instagram post" data-preset="instagram-post" data-x="0" data-y="0" style="width: 1080px; height: 1080px; display: flex; flex-direction: column; gap: 24px; padding: 80px; background: var(--brand-primary);">
-  <img data-oid="a1b2c3" data-name="Logo" src="../assets/logo.svg" alt="Fernway" style="width: 160px;">
+  <img data-oid="a1b2c3" data-name="Logo" src="../assets/logo.svg" alt="Acme" style="width: 160px;">
   <h1 data-oid="d4e5f6" data-name="Headline" style="font-family: var(--brand-font-display); font-size: 96px; line-height: 100px; color: #FFFFFF;">Plans that grow with you.</h1>
   <div data-oid="g7h8i9" data-name="Revenue" data-bind="rv7k2m" style="height: 240px;"></div>
 </div>
@@ -141,7 +141,7 @@ The brand kit is a folder, `/General/Company/brand` unless a design's `brandKit`
 ```json
 {
   "format": 1,
-  "name": "Fernway",
+  "name": "Acme",
   "colors": [
     { "id": "indigo-600", "name": "Indigo 600", "value": "#4338CA", "role": "primary" },
     { "id": "fern-500", "name": "Fern 500", "value": "#34D399", "role": "accent" },

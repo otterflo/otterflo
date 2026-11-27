@@ -21,7 +21,7 @@ describe('readFrontMatter, forgivingly', () => {
         'labels:',
         '  - email',
         '  - "launch"',
-        'link: https://fernway.example/a:b',
+        'link: https://acme.example/a:b',
         '# a comment',
         'status doing',
         'estimate: 3',
@@ -38,7 +38,7 @@ describe('readFrontMatter, forgivingly', () => {
       unclosed: 'Call Acme',
       indented: 'yes',
       labels: ['email', 'launch'],
-      link: 'https://fernway.example/a:b',
+      link: 'https://acme.example/a:b',
       estimate: 3,
     });
     expect(read.strays).toEqual(['status doing']);

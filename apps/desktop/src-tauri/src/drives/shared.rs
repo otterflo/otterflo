@@ -218,9 +218,9 @@ mod tests {
         {
           "apiUrl": "https://api.otterflo.com",
           "device": "Alex’s Mac",
-          "displayName": "Alex’s sandbox · alex@fernway.example",
+          "displayName": "Alex’s sandbox · alex@acme.example",
           "domainId": "u7Qm2Kx9.0b6f6c1e-2f43-4c55-8d7e-5d1d0c2b9a10",
-          "email": "alex@fernway.example",
+          "email": "alex@acme.example",
           "userId": "u7Qm2Kx9",
           "webUrl": "https://app.otterflo.com",
           "workspaceId": "0b6f6c1e-2f43-4c55-8d7e-5d1d0c2b9a10",
@@ -242,7 +242,7 @@ mod tests {
         let (_home, container) = container();
         assert_eq!(container.read_drives().unwrap(), DrivesFile::default());
         let file: DrivesFile = serde_json::from_str(DRIVES_JSON).unwrap();
-        assert_eq!(file.drives[0].display_name, "Alex’s sandbox · alex@fernway.example");
+        assert_eq!(file.drives[0].display_name, "Alex’s sandbox · alex@acme.example");
         container.write_drives(&file).unwrap();
         assert_eq!(container.read_drives().unwrap(), file);
         let written = std::fs::read_to_string(container.drives_dir().join("drives.json")).unwrap();

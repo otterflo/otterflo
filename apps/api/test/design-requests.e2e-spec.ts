@@ -58,7 +58,7 @@ describe('design requests (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(alex.agent, 'Fernway Software')).id;
+    ws = (await t.createWorkspace(alex.agent, 'Acme Software')).id;
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     dana = await t.signUp('Dana Brooks');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, dana.userId]);
@@ -160,7 +160,7 @@ describe('design requests (e2e)', () => {
       // The brand kit, as onboarding and the kit view write it.
       const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
       const brand = await folder((await folder(general.rootId, 'Company')).id, 'brand');
-      await file(brand.id, 'tokens.json', JSON.stringify({ format: 1, name: 'Fernway', colors: [{ id: 'indigo-600', name: 'Indigo 600', value: '#4338CA', role: 'primary' }], fonts: [], radii: [], logos: [] }));
+      await file(brand.id, 'tokens.json', JSON.stringify({ format: 1, name: 'Acme', colors: [{ id: 'indigo-600', name: 'Indigo 600', value: '#4338CA', role: 'primary' }], fonts: [], radii: [], logos: [] }));
       // A design with two artboards: an off-brand headline, and a story that lost its height.
       const spring = await folder(marketing.rootId, 'Spring launch');
       const design = await folder(spring.id, 'social-posts.design');

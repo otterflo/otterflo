@@ -51,7 +51,7 @@ describe('Database pools (e2e)', () => {
 
     // The session hook still starts a new session in the person's latest workspace.
     const someone = people[0]!;
-    const ws = await t.createWorkspace(someone.agent, 'Fernway');
+    const ws = await t.createWorkspace(someone.agent, 'Acme');
     const browsers = await Promise.all(
       Array.from({ length: AUTH_POOL_SIZE + 3 }, async () => {
         const browser = t.browser();
@@ -81,11 +81,11 @@ describe('Database pools (e2e)', () => {
 
   it('keeps serving when the server ends its connections mid-run', async () => {
     const someone = await t.signUp('Rowan Vale');
-    const ws = await t.createWorkspace(someone.agent, 'Fernway');
+    const ws = await t.createWorkspace(someone.agent, 'Acme');
     // A connection checked out inside a transaction (as a sign-up holds one), and requests in flight.
     const stuck = await authPool.connect();
     await stuck.query('BEGIN');
-    const inFlight = Array.from({ length: 6 }, (_, i) => t.browser().post('/api/auth/sign-up/email').send({ name: `Ash Moor ${i}`, email: `ash.${Date.now()}.${i}@fernway.example`, password: PASSWORD }).then((res) => res.status));
+    const inFlight = Array.from({ length: 6 }, (_, i) => t.browser().post('/api/auth/sign-up/email').send({ name: `Ash Moor ${i}`, email: `ash.${Date.now()}.${i}@acme.example`, password: PASSWORD }).then((res) => res.status));
 
     expect(await terminateApiConnections()).toBeGreaterThan(0);
 

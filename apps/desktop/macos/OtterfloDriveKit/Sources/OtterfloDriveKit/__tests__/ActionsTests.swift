@@ -117,7 +117,7 @@ final class ActionsTests: XCTestCase {
     func testOpenActionsAskTheApp() throws {
         XCTAssertEqual(
             try ActionPlanner.effects(of: .openInOtterflo, items: [launchPlan], rootId: "root", drive: drive),
-            [.open(URL(string: "otterflo://open?path=/w/fernway/files/launch-plan-4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b&user=u7Qm2Kx9&ws=4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b&node=4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b")!)]
+            [.open(URL(string: "otterflo://open?path=/w/acme/files/launch-plan-4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b&user=u7Qm2Kx9&ws=4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b&node=4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b")!)]
         )
         XCTAssertEqual(
             try ActionPlanner.effects(of: .openInClaudeCode, items: [launchPlan], rootId: "root", drive: drive),
@@ -128,7 +128,7 @@ final class ActionsTests: XCTestCase {
     func testCopyLinkCopiesTheWebAddress() throws {
         XCTAssertEqual(
             try ActionPlanner.effects(of: .copyLink, items: [launchPlan], rootId: "root", drive: drive),
-            [.copyToPasteboard("http://app.otterflo.localhost:4300/w/fernway/files/launch-plan-4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b")]
+            [.copyToPasteboard("http://app.otterflo.localhost:4300/w/acme/files/launch-plan-4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b")]
         )
     }
 

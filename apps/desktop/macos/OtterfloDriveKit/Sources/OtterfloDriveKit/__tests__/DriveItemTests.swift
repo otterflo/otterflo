@@ -17,12 +17,12 @@ final class DriveItemTests: XCTestCase {
         XCTAssertNil(ids.engine(.workingSet))
         XCTAssertEqual(ids.engine(NSFileProviderItemIdentifier("n1")), "n1")
 
-        let root = item(EngineItem(id: "root", parentId: nil, name: "Fernway Software", kind: .folder, version: "1"))
+        let root = item(EngineItem(id: "root", parentId: nil, name: "Acme Software", kind: .folder, version: "1"))
         XCTAssertEqual(root.itemIdentifier, .rootContainer)
         XCTAssertEqual(root.parentItemIdentifier, .rootContainer)
         XCTAssertEqual(root.contentType, .folder)
         XCTAssertEqual(root.contentPolicy, .downloadLazily)
-        XCTAssertEqual(root.filename, "Fernway Software", "the system refuses a root without a name")
+        XCTAssertEqual(root.filename, "Acme Software", "the system refuses a root without a name")
     }
 
     func testParentsMapToTheRootContainer() {

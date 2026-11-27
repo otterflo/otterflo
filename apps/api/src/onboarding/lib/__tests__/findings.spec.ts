@@ -9,14 +9,14 @@ import { normalizeWebsite, WebsiteError } from '../website.js';
 
 describe('company findings', () => {
   it('names the company from its pages, and shortens the name for the workspace', () => {
-    expect(shortNameOf('Fernway Software', 'fernway')).toBe('Fernway');
+    expect(shortNameOf('Acme Software', 'acme')).toBe('Acme');
     expect(shortNameOf('Northgate Dental Group', 'northgatedental')).toBe('Northgate Dental');
     expect(shortNameOf('Larkspur Analytics, Inc.', 'larkspur')).toBe('Larkspur');
     expect(shortNameOf('Quillfeather', 'quill')).toBe('Quillfeather');
     expect(domainLabel('northgate-dental.co.uk')).toBe('northgate-dental');
-    expect(domainLabel('fernway.example')).toBe('fernway');
-    const titled = scanHtml('<title>Clinic booking | Fernway Software</title>', 'https://fernway.example/');
-    expect(findName([titled], 'fernway.example', null, null)).toEqual({ value: 'Fernway Software', short: 'Fernway', source: { kind: 'page', url: 'https://fernway.example/', signal: 'title' } });
+    expect(domainLabel('acme.example')).toBe('acme');
+    const titled = scanHtml('<title>Clinic booking | Acme Software</title>', 'https://acme.example/');
+    expect(findName([titled], 'acme.example', null, null)).toEqual({ value: 'Acme Software', short: 'Acme', source: { kind: 'page', url: 'https://acme.example/', signal: 'title' } });
     expect(findName([scanHtml('<p>nothing</p>', 'https://bare.example/')], 'bare-bones.example', null, null)).toMatchObject({ value: 'Bare Bones', source: { kind: 'domain' } });
   });
 
@@ -29,10 +29,10 @@ describe('company findings', () => {
     const home = scanHtml(
       `<head><meta property="og:image" content="/og.png"><link rel="icon" href="/favicon.ico"><link rel="icon" type="image/svg+xml" href="/icon.svg">
        <link rel="apple-touch-icon" href="/touch.png"></head><body><header><img src="/img/brand-logo.svg"><img src="/hero.jpg"></header></body>`,
-      'https://fernway.example/',
+      'https://acme.example/',
     );
-    const manifest = parseManifest(Buffer.from(JSON.stringify({ icons: [{ src: '/small.png', sizes: '48x48' }, { src: '/big.png', sizes: '512x512' }] })), 'https://fernway.example/m.json');
-    expect(logoCandidates(home, manifest).map((candidate) => [candidate.kind, candidate.url.replace('https://fernway.example', '')])).toEqual([
+    const manifest = parseManifest(Buffer.from(JSON.stringify({ icons: [{ src: '/small.png', sizes: '48x48' }, { src: '/big.png', sizes: '512x512' }] })), 'https://acme.example/m.json');
+    expect(logoCandidates(home, manifest).map((candidate) => [candidate.kind, candidate.url.replace('https://acme.example', '')])).toEqual([
       ['apple-touch-icon', '/touch.png'],
       ['manifest', '/big.png'],
       ['header-image', '/img/brand-logo.svg'],
@@ -42,15 +42,15 @@ describe('company findings', () => {
   });
 
   it('finds the About page on the same site only', () => {
-    expect(aboutLink(scanHtml('<a href="https://other.example/about">About</a><a href="/about-us">Us</a>', 'https://fernway.example/'))).toBe('https://fernway.example/about-us');
-    expect(aboutLink(scanHtml('<a href="https://www.fernway.example/story#top">About</a>', 'https://fernway.example/'))).toBe('https://www.fernway.example/story');
-    expect(aboutLink(scanHtml('<a href="https://other.example/about">About</a>', 'https://fernway.example/'))).toBeNull();
+    expect(aboutLink(scanHtml('<a href="https://other.example/about">About</a><a href="/about-us">Us</a>', 'https://acme.example/'))).toBe('https://acme.example/about-us');
+    expect(aboutLink(scanHtml('<a href="https://www.acme.example/story#top">About</a>', 'https://acme.example/'))).toBe('https://www.acme.example/story');
+    expect(aboutLink(scanHtml('<a href="https://other.example/about">About</a>', 'https://acme.example/'))).toBeNull();
   });
 
   it('spots tools by their scripts and links, with where they were seen', () => {
     const page = scanHtml(
-      '<script src="https://js.stripe.com/v3"></script><script>window.intercomSettings = {}</script><a href="https://fernway.notion.site/docs">Docs</a><script src="https://evil-js.stripe.com.example/x.js"></script>',
-      'https://fernway.example/',
+      '<script src="https://js.stripe.com/v3"></script><script>window.intercomSettings = {}</script><a href="https://acme.notion.site/docs">Docs</a><script src="https://evil-js.stripe.com.example/x.js"></script>',
+      'https://acme.example/',
     );
     expect(detectTools([page]).map((tool) => [tool.id, tool.source.kind === 'page' ? tool.source.signal : null])).toEqual([
       ['intercom', 'inline script intercomSettings'],
@@ -76,16 +76,16 @@ describe('company findings', () => {
 describe('email domains and websites', () => {
   it('knows personal email domains', () => {
     for (const domain of ['gmail.com', 'outlook.com', 'icloud.com', 'proton.me', 'yahoo.com', 'yahoo.co.uk', 'hotmail.fr', 'GMAIL.COM']) expect(isPublicEmailDomain(domain), domain).toBe(true);
-    for (const domain of ['fernway.example', 'gmail.fernway.example', 'mail.fernway.com']) expect(isPublicEmailDomain(domain), domain).toBe(false);
-    expect(emailDomain('Alex@Fernway.Example')).toBe('fernway.example');
+    for (const domain of ['acme.example', 'gmail.acme.example', 'mail.acme.example']) expect(isPublicEmailDomain(domain), domain).toBe(false);
+    expect(emailDomain('Alex@Acme.Example')).toBe('acme.example');
     expect(emailDomain('no-at-sign')).toBeNull();
     expect(emailDomain('a@localhost')).toBeNull();
   });
 
   it('reads what people type as a homepage, refusing what can’t be a public site', () => {
-    expect(normalizeWebsite('fernway.com')).toEqual({ url: 'https://fernway.com/', host: 'fernway.com', domain: 'fernway.com' });
-    expect(normalizeWebsite('http://WWW.Fernway.com/pricing?x=1')).toEqual({ url: 'https://www.fernway.com/', host: 'www.fernway.com', domain: 'fernway.com' });
-    for (const input of ['', 'localhost', '127.0.0.1', 'http://[::1]/', 'fernway.com:8443', 'ftp://fernway.com', 'intranet.local', 'db.internal', 'user:pw@fernway.com', '0x7f000001', 'fern_way.com', 'single']) {
+    expect(normalizeWebsite('acme.example')).toEqual({ url: 'https://acme.example/', host: 'acme.example', domain: 'acme.example' });
+    expect(normalizeWebsite('http://WWW.Acme.example/pricing?x=1')).toEqual({ url: 'https://www.acme.example/', host: 'www.acme.example', domain: 'acme.example' });
+    for (const input of ['', 'localhost', '127.0.0.1', 'http://[::1]/', 'acme.example:8443', 'ftp://acme.example', 'intranet.local', 'db.internal', 'user:pw@acme.example', '0x7f000001', 'fern_way.com', 'single']) {
       expect(() => normalizeWebsite(input), input).toThrow(WebsiteError);
     }
   });

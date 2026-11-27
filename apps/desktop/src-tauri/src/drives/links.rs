@@ -67,17 +67,17 @@ mod tests {
     #[test]
     fn links_point_into_cloud_storage_and_move_on_rename() {
         let home = tempfile::tempdir().unwrap();
-        let cloud = home.path().join("Library/CloudStorage/Otterflo-Fernway Software");
+        let cloud = home.path().join("Library/CloudStorage/Otterflo-Acme Software");
         fs::create_dir_all(&cloud).unwrap();
         let folder = home.path().join("Otterflo");
 
-        let link = choose(&folder, "Fernway Software", &cloud, None, &[]);
-        assert_eq!(link, folder.join("Fernway Software"));
+        let link = choose(&folder, "Acme Software", &cloud, None, &[]);
+        assert_eq!(link, folder.join("Acme Software"));
         place(&link, &cloud, None).unwrap();
         assert!(points_to(&link, &cloud));
         place(&link, &cloud, None).unwrap();
 
-        let renamed = choose(&folder, "Fernway", &cloud, Some(&link), &[]);
+        let renamed = choose(&folder, "Acme", &cloud, Some(&link), &[]);
         place(&renamed, &cloud, Some(&link)).unwrap();
         assert!(points_to(&renamed, &cloud));
         assert!(fs::symlink_metadata(&link).is_err(), "the old link is gone");
@@ -107,8 +107,8 @@ mod tests {
 
     #[test]
     fn translates_paths_between_the_link_and_the_folder() {
-        let link = Path::new("/Users/alex/Otterflo/Fernway Software");
-        let cloud = Path::new("/Users/alex/Library/CloudStorage/Otterflo-FernwaySoftware");
+        let link = Path::new("/Users/alex/Otterflo/Acme Software");
+        let cloud = Path::new("/Users/alex/Library/CloudStorage/Otterflo-AcmeSoftware");
         assert_eq!(translate(&link.join("Marketing/plan.md"), link, cloud), Some(cloud.join("Marketing/plan.md")));
         assert_eq!(translate(link, link, cloud), Some(cloud.to_path_buf()));
         assert_eq!(translate(Path::new("/tmp/x"), link, cloud), None);

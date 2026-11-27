@@ -102,9 +102,9 @@ pub struct DriveView {
     /// The name in Finder.
     pub name: String,
     pub on: bool,
-    /// `/Users/alex/Otterflo/Fernway Software`, when on.
+    /// `/Users/alex/Otterflo/Acme Software`, when on.
     pub path: Option<String>,
-    /// `~/Otterflo/Fernway Software`, when on.
+    /// `~/Otterflo/Acme Software`, when on.
     pub display_path: Option<String>,
     pub keep_on_this_mac: bool,
     pub kept: Vec<String>,

@@ -50,7 +50,7 @@ enum DevHost {
         switch args.first {
         case "add" where args.count >= 4:
             try await add(userId: args[1], workspaceId: args[2], name: args[3],
-                          email: args.count > 4 ? args[4] : "alex@fernway.example",
+                          email: args.count > 4 ? args[4] : "alex@acme.example",
                           slug: args.count > 5 ? args[5] : Links.readableSlug(args[3]), container: container)
         case "add-real" where args.count >= 6:
             try await add(userId: args[1], workspaceId: args[2], name: args[3], email: args[4], slug: args[5], container: container,

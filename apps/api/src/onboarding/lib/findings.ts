@@ -21,7 +21,7 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 /** Words that end many company names and aren't part of the short name. */
 const SUFFIXES = /\s*,?\s+(inc\.?|incorporated|llc|l\.l\.c\.|ltd\.?|limited|gmbh|ag|s\.?a\.?|b\.?v\.?|plc|co\.?|corp\.?|corporation|company|group|holdings|software|labs|technologies|technology|tech|systems|solutions|hq|app|io|ai|health|studio|agency)$/i;
 
-/** The part of a title that names the company: "Fernway Software · Clinic booking" is "Fernway Software". */
+/** The part of a title that names the company: "Acme Software · Clinic booking" is "Acme Software". */
 function nameFromTitle(title: string, domainLabel: string): string | null {
   const parts = title
     .split(/\s+[|·•—–:-]\s+|\s+[|·•]\s*/)
@@ -33,7 +33,7 @@ function nameFromTitle(title: string, domainLabel: string): string | null {
   return matching ?? (parts.length > 1 ? null : parts[0]!);
 }
 
-/** "Fernway Software" as "Fernway"; a name of one word stays as it is. */
+/** "Acme Software" as "Acme"; a name of one word stays as it is. */
 export function shortNameOf(name: string, domainLabel: string): string {
   const label = domainLabel.toLowerCase().replace(/[^a-z0-9]/g, '');
   const words = name.split(/\s+/);
@@ -47,7 +47,7 @@ export function shortNameOf(name: string, domainLabel: string): string {
   return short.trim() || name;
 }
 
-/** `fernway` from `fernway.com`, `northgate-dental` from `northgate-dental.co.uk`. */
+/** `acme` from `acme.example`, `northgate-dental` from `northgate-dental.co.uk`. */
 export function domainLabel(domain: string): string {
   const labels = domain.split('.');
   const second = labels.at(-2) ?? labels[0]!;

@@ -80,12 +80,12 @@ describe("the sources file", () => {
   });
 
   it("keys the source's settings by its id, the password left on the machine", () => {
-    const snippet = sourcesSnippet("src-4kq8w2", { ...defaultSourceSettings("prod database"), host: "db.fernway.internal" });
+    const snippet = sourcesSnippet("src-4kq8w2", { ...defaultSourceSettings("prod database"), host: "db.acme.internal" });
     expect(snippet).toBe(
       [
         `{ "sources": {`,
         `  "src-4kq8w2": {`,
-        `    "host": "db.fernway.internal", "port": 5432, "database": "prod",`,
+        `    "host": "db.acme.internal", "port": 5432, "database": "prod",`,
         `    "user": "otterflo_reader", "passwordEnv": "PROD_DATABASE_PASSWORD", "sslMode": "require"`,
         `  }`,
         `} }`,
@@ -94,7 +94,7 @@ describe("the sources file", () => {
     expect(JSON.parse(snippet)).toEqual({
       sources: {
         "src-4kq8w2": {
-          host: "db.fernway.internal",
+          host: "db.acme.internal",
           port: 5432,
           database: "prod",
           user: "otterflo_reader",

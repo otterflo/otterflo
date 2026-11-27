@@ -30,20 +30,20 @@ describe("brand colors", () => {
   });
 
   it("reads onboarding's colors.md", () => {
-    expect(parseColorsMd("# Fernway colors\n\n- #4338CA (accent)\n- #34d399\n- #4338ca\n")).toEqual({
-      name: "Fernway",
+    expect(parseColorsMd("# Acme colors\n\n- #4338CA (accent)\n- #34d399\n- #4338ca\n")).toEqual({
+      name: "Acme",
       colors: ["#4338CA", "#34D399"],
     });
-    expect(parseColorsMd("# Fernway colors\n\n_No colors yet._\n").colors).toEqual([]);
+    expect(parseColorsMd("# Acme colors\n\n_No colors yet._\n").colors).toEqual([]);
   });
 
   it("makes tokens.json with the first color as primary", () => {
-    const kit = tokensFromColors("# Fernway colors\n\n- #4338CA (accent)\n- #34D399\n- #14142B\n- #FFFFFF\n", {
+    const kit = tokensFromColors("# Acme colors\n\n- #4338CA (accent)\n- #34D399\n- #14142B\n- #FFFFFF\n", {
       name: "Workspace",
       logos: ["logo.png"],
     });
     expect(kit.format).toBe(1);
-    expect(kit.name).toBe("Fernway");
+    expect(kit.name).toBe("Acme");
     expect(kit.logos).toEqual(["logo.png"]);
     expect(kit.fonts).toEqual([]);
     expect(kit.radii).toEqual([]);
@@ -56,8 +56,8 @@ describe("brand colors", () => {
   });
 
   it("adds Ink and White when the colors have no text or background", () => {
-    const kit = tokensFromColors("- #4338CA\n", { name: "Fernway" });
-    expect(kit.name).toBe("Fernway");
+    const kit = tokensFromColors("- #4338CA\n", { name: "Acme" });
+    expect(kit.name).toBe("Acme");
     expect(kit.colors.map((color) => [color.name, color.role])).toEqual([
       [expect.stringMatching(/^Indigo/), "primary"],
       ["Ink", "text"],
@@ -66,8 +66,8 @@ describe("brand colors", () => {
   });
 
   it("writes two-space JSON with a final newline", () => {
-    const text = tokensJson(tokensFromColors("- #4338CA\n", { name: "Fernway" }));
+    const text = tokensJson(tokensFromColors("- #4338CA\n", { name: "Acme" }));
     expect(text.endsWith("}\n")).toBe(true);
-    expect(text).toContain('\n  "name": "Fernway"');
+    expect(text).toContain('\n  "name": "Acme"');
   });
 });

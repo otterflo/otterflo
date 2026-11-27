@@ -6,14 +6,14 @@ import { localSlugProblem, type SlugCheckState } from "./slug-check";
 
 /*
  * Onboarding's workspace address (W91c): picked from the person's email domain
- * (`alex@fernway.co` → `fernway`), or from the company's name on a personal address, and theirs
+ * (`alex@acme.example` → `acme`), or from the company's name on a personal address, and theirs
  * to edit. Checked as they type; the API makes one from the name when the pick is taken.
  */
 
-/** Second-level labels under a country's domain: `fernway.co.uk` is Fernway's, not "co"'s. */
+/** Second-level labels under a country's domain: `acme.example.uk` is Acme's, not "co"'s. */
 const SHARED_SECOND_LEVEL = new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
 
-/** The company's name in an email domain: `eng.fernway.com` → `fernway`; null on a personal one. */
+/** The company's name in an email domain: `eng.acme.example` → `acme`; null on a personal one. */
 export function domainSlug(email: string): string | null {
   const domain = emailDomain(email);
   if (!domain || isPersonalDomain(domain)) return null;

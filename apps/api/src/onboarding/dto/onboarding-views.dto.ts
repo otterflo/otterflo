@@ -22,10 +22,10 @@ export class LookupDto {
   @ApiProperty({ enum: ['needs_website', 'running', 'done', 'failed'] })
   status: LookupStatus;
 
-  @ApiProperty({ type: String, nullable: true, example: 'fernway.com' })
+  @ApiProperty({ type: String, nullable: true, example: 'acme.example' })
   domain: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: 'https://fernway.com/' })
+  @ApiProperty({ type: String, nullable: true, example: 'https://acme.example/' })
   website: string | null;
 
   @ApiProperty()

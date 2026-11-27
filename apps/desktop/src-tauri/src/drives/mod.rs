@@ -562,8 +562,8 @@ mod tests {
                 accounts: vec![
                     account(
                         "u1",
-                        "alex@fernway.example",
-                        vec![workspace("w1", "Fernway Software", "fernway"), workspace("w2", "Sandbox", "sandbox")],
+                        "alex@acme.example",
+                        vec![workspace("w1", "Acme Software", "acme"), workspace("w2", "Sandbox", "sandbox")],
                     ),
                     account("u2", "alex@kestrel.example", vec![workspace("w3", "Sandbox", "kestrel-sandbox")]),
                 ],
@@ -604,23 +604,23 @@ mod tests {
     #[tokio::test]
     async fn adding_a_drive_registers_it_and_links_it() {
         let s = Setup::new(None);
-        let state = s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        let state = s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap();
         assert_eq!(state.id, "u1.w1");
-        assert_eq!(state.path, s.link("Fernway Software"));
+        assert_eq!(state.path, s.link("Acme Software"));
         assert_eq!(std::fs::read_link(&state.path).unwrap(), s.provider.folder("u1.w1"));
-        assert_eq!(s.provider.domains.lock().unwrap()[0].display_name, "Fernway Software");
+        assert_eq!(s.provider.domains.lock().unwrap()[0].display_name, "Acme Software");
 
         let record = &s.shared().read_drives().unwrap().drives[0];
-        assert_eq!(record.email, "alex@fernway.example");
-        assert_eq!(record.workspace_slug, "fernway");
-        assert_eq!(record.workspace_name, "Fernway Software");
+        assert_eq!(record.email, "alex@acme.example");
+        assert_eq!(record.workspace_slug, "acme");
+        assert_eq!(record.workspace_name, "Acme Software");
         assert_eq!(record.api_url, "https://api.otterflo.com");
         assert_eq!(record.web_url, "https://app.otterflo.com");
         assert_eq!(record.device, "Alex’s Mac");
         assert_eq!(record.engine, None);
 
         // Idempotent.
-        assert_eq!(s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap().path, state.path);
+        assert_eq!(s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap().path, state.path);
         assert_eq!(s.drives.domains().await.unwrap().len(), 1);
     }
 
@@ -628,11 +628,11 @@ mod tests {
     async fn a_new_name_renames_the_drive_and_moves_its_link() {
         let s = Setup::new(None);
         s.drives.add_domain(&s.spec("u1", "w2", "Sandbox")).await.unwrap();
-        let renamed = s.drives.add_domain(&s.spec("u1", "w2", "Sandbox · alex@fernway.example")).await.unwrap();
-        assert_eq!(renamed.path, s.link("Sandbox · alex@fernway.example"));
+        let renamed = s.drives.add_domain(&s.spec("u1", "w2", "Sandbox · alex@acme.example")).await.unwrap();
+        assert_eq!(renamed.path, s.link("Sandbox · alex@acme.example"));
         assert!(std::fs::symlink_metadata(s.link("Sandbox")).is_err());
-        assert_eq!(s.provider.domains.lock().unwrap()[0].display_name, "Sandbox · alex@fernway.example");
-        assert_eq!(s.shared().read_drives().unwrap().drives[0].display_name, "Sandbox · alex@fernway.example");
+        assert_eq!(s.provider.domains.lock().unwrap()[0].display_name, "Sandbox · alex@acme.example");
+        assert_eq!(s.shared().read_drives().unwrap().drives[0].display_name, "Sandbox · alex@acme.example");
     }
 
     #[tokio::test]
@@ -648,7 +648,7 @@ mod tests {
     #[tokio::test]
     async fn item_paths_are_under_the_drives_link() {
         let s = Setup::new(None);
-        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap();
         assert_eq!(s.drives.item_path("u1.w1", "Marketing/plan.md").await.unwrap(), Some(drive.path.join("Marketing/plan.md")));
         assert_eq!(s.drives.item_path("u1.w1", "root").await.unwrap(), Some(drive.path.clone()));
         assert_eq!(s.drives.item_path("u2.w3", "anything").await.unwrap(), None, "not a drive on this Mac");
@@ -657,7 +657,7 @@ mod tests {
     #[tokio::test]
     async fn keep_on_this_mac_writes_pins_and_tells_the_extension() {
         let s = Setup::new(None);
-        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap();
         std::fs::create_dir_all(s.provider.folder("u1.w1").join("Marketing")).unwrap();
 
         s.drives.keep_on_this_mac(&drive.path.join("Marketing"), true).await.unwrap();
@@ -682,7 +682,7 @@ mod tests {
     #[tokio::test]
     async fn sync_status_comes_from_the_extension() {
         let s = Setup::new(None);
-        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap();
         assert_eq!(s.drives.sync_status().await.unwrap()[0].state, SyncState::Syncing, "no status yet: starting");
         std::fs::write(
             s.shared().domain_dir("u1.w1").join("status.json"),
@@ -702,7 +702,7 @@ mod tests {
     #[tokio::test]
     async fn pausing_disconnects_every_drive_and_survives_new_ones() {
         let s = Setup::new(None);
-        s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap();
         s.drives.pause_sync(true).await.unwrap();
         assert_eq!(s.provider.paused.lock().unwrap()["u1.w1"], PAUSED_REASON);
         s.drives.add_domain(&s.spec("u2", "w3", "Sandbox")).await.unwrap();
@@ -715,7 +715,7 @@ mod tests {
     #[tokio::test]
     async fn removing_a_drive_keeps_unsynced_changes_and_cleans_up() {
         let s = Setup::new(None);
-        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        let drive = s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap();
         s.drives.keep_on_this_mac(&drive.path, true).await.unwrap();
         s.drives.remove_domain("u1.w1").await.unwrap();
         assert_eq!(*s.provider.removed.lock().unwrap(), [("u1.w1".to_string(), RemoveMode::PreserveUnsynced)]);
@@ -728,7 +728,7 @@ mod tests {
     #[tokio::test]
     async fn only_this_apps_registered_drives_count() {
         let s = Setup::new(Some("dev"));
-        s.drives.add_domain(&s.spec("u1", "w1", "Fernway Software")).await.unwrap();
+        s.drives.add_domain(&s.spec("u1", "w1", "Acme Software")).await.unwrap();
         assert_eq!(s.shared().read_drives().unwrap().drives[0].engine.as_deref(), Some("dev"));
         assert_eq!(s.drives.engine_state_dir("u1.w1"), s.shared().domain_dir("u1.w1").join("engine"));
         // A domain without a record (another build's), and a record without a domain.

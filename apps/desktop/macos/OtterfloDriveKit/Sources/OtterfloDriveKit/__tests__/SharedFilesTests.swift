@@ -10,9 +10,9 @@ final class SharedFilesTests: XCTestCase {
         {
           "apiUrl": "https://api.otterflo.com",
           "device": "Alex’s Mac",
-          "displayName": "Alex’s sandbox · alex@fernway.example",
+          "displayName": "Alex’s sandbox · alex@acme.example",
           "domainId": "u7Qm2Kx9.0b6f6c1e-2f43-4c55-8d7e-5d1d0c2b9a10",
-          "email": "alex@fernway.example",
+          "email": "alex@acme.example",
           "userId": "u7Qm2Kx9",
           "webUrl": "https://app.otterflo.com",
           "workspaceId": "0b6f6c1e-2f43-4c55-8d7e-5d1d0c2b9a10",
@@ -27,7 +27,7 @@ final class SharedFilesTests: XCTestCase {
     func testReadsTheAppsDrivesFile() throws {
         let file = try JSONDecoder().decode(DrivesFile.self, from: Data(drivesJson.utf8))
         XCTAssertEqual(file.version, 1)
-        XCTAssertEqual(file.drives.first?.displayName, "Alex’s sandbox · alex@fernway.example")
+        XCTAssertEqual(file.drives.first?.displayName, "Alex’s sandbox · alex@acme.example")
         XCTAssertNil(file.drives.first?.engine, "no engine means the sync engine")
     }
 

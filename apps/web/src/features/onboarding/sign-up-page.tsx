@@ -142,7 +142,7 @@ export function OnboardingSignUpPage() {
                     autoComplete="email"
                     autoFocus={!sent}
                     value={email}
-                    placeholder="alex@fernway.com"
+                    placeholder="alex@acme.example"
                     aria-invalid={errors.email ? true : undefined}
                     onChange={(event) => {
                       setEmail(event.target.value);
@@ -328,7 +328,7 @@ export function WebsiteCard({
           <input
             aria-label="Company website"
             value={website}
-            placeholder="fernway.com"
+            placeholder="acme.example"
             autoComplete="url"
             onChange={(event) => {
               setWebsite(event.target.value);

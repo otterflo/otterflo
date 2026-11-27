@@ -3,7 +3,7 @@
 Where each page of the web app lives, so links built by the web app, the API (emails, MCP) and people agree. Paper "Otterflo — Design", page "Web app · Workspace addresses", boards W88 to W91.
 
 - **The app** is at `WEB_URL` (production `https://app.otterflo.com`, development `http://app.otterflo.localhost:4300`). The domains are settings, confirmed at hosting.
-- **Every workspace page** is under `/w/{workspace}`, the workspace's slug (`contracts/product-api.md`, "Workspace addresses"). The workspace in the URL is the one the page acts in, so each browser tab follows its own URL: one tab on `/w/fernway` and another on `/w/harbor` both work.
+- **Every workspace page** is under `/w/{workspace}`, the workspace's slug (`contracts/product-api.md`, "Workspace addresses"). The workspace in the URL is the one the page acts in, so each browser tab follows its own URL: one tab on `/w/acme` and another on `/w/harbor` both work.
 - **The URL never grants access.** The API checks membership on every request, as it always has; a slug only says which workspace a link means.
 - **Public pages** (later) get their own domain, `{slug}.otterflo.app/{page}`, never the app's. Nothing serves them yet.
 
@@ -17,7 +17,7 @@ Where each page of the web app lives, so links built by the web app, the API (em
 | Chats | `/w/{ws}/chats` |
 | A chat | `/w/{ws}/chats/{title}-{id}`, or `/w/{ws}/chats/{id}` while it has no title |
 | My tasks | `/w/{ws}/tasks` |
-| A task | `/w/{ws}/tasks/{taskId}/{title}`: `/w/fernway/tasks/MKT-12/draft-launch-emails`. The title part is optional |
+| A task | `/w/{ws}/tasks/{taskId}/{title}`: `/w/acme/tasks/MKT-12/draft-launch-emails`. The title part is optional |
 | A team's tasks, its projects | `/w/{ws}/tasks/teams/{name}-{id}`, `/w/{ws}/tasks/teams/{name}-{id}/projects` |
 | A project | `/w/{ws}/projects/{name}-{id}` |
 | Search | `/w/{ws}/search?q=&kind=&team=` |
@@ -47,7 +47,7 @@ One function, `readableSlug(text)`, in the web app (`apps/web/src/lib/links.ts`)
 | A task | Its title | `/tasks/MKT-12/draft-launch-emails` |
 | A project, a team, a data source, a routine | Its name | `spring-launch-…` |
 
-- A text that leaves nothing (no title yet, only symbols, a script without Latin letters) gives the id alone: `/w/fernway/chats/4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b`. A task without one is `/tasks/MKT-12`.
+- A text that leaves nothing (no title yet, only symbols, a script without Latin letters) gives the id alone: `/w/acme/chats/4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b`. A task without one is `/tasks/MKT-12`.
 - **A slug never says more than its reader may see.** A link with a name is built only for someone who can see the item, from what they see. Opening it checks access as always: someone who can't see the item learns nothing from the address but what the link already said.
 
 ## Global pages

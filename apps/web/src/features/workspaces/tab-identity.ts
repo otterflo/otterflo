@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { teamGradient } from "@otterflo/ui/lib/team-colors";
 
 /*
- * The browser tab (W91a): "Fernway Software · Otterflo" with the workspace's square as its icon,
+ * The browser tab (W91a): "Acme Software · Otterflo" with the workspace's square as its icon,
  * so tabs on different workspaces tell themselves apart. Pages outside a workspace put the app's
  * title and icon back.
  */
@@ -12,7 +12,7 @@ const APP_ICON = "/favicon.svg";
 const HEX = /^#[0-9a-f]{6}$/i;
 const SIZE = 64;
 
-/** "Fernway Software · Otterflo". */
+/** "Acme Software · Otterflo". */
 export function tabTitle(name: string | null): string {
   return name ? `${name} · ${APP_TITLE}` : APP_TITLE;
 }

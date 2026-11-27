@@ -170,7 +170,7 @@ export const at = {
   activity: (path: string) => page(path === "/" ? "" : path),
 };
 
-/** The path of a target in a workspace: `/w/fernway/chats/q4-renewals-4f0e…`. */
+/** The path of a target in a workspace: `/w/acme/chats/q4-renewals-4f0e…`. */
 export function pathIn(workspaceSlug: string, target: Target): string {
   const params: Record<string, string> = { ...target.params, workspace: workspaceSlug };
   return target.to.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, name: string) =>
@@ -199,7 +199,7 @@ export function workspaceSlugOf(pathname: string): string | null {
   return match ? decodeURIComponent(match[1]!) : null;
 }
 
-/** A path inside the workspace, without `/w/{slug}`: `/w/fernway/tasks/MKT-1` → `/tasks/MKT-1`. */
+/** A path inside the workspace, without `/w/{slug}`: `/w/acme/tasks/MKT-1` → `/tasks/MKT-1`. */
 export function workspaceRelativePath(pathname: string): string {
   return pathname.replace(/^\/w\/[^/?#]+/, "") || "/";
 }

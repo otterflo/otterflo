@@ -33,14 +33,14 @@ export const LOGO_UPLOAD_BYTES = 1024 * 1024;
 // --- lookups -------------------------------------------------------------------------------
 
 export class StartLookupDto {
-  @ApiPropertyOptional({ example: 'alex@fernway.com', description: 'Required when signed out. Signed in, the session’s address is used.' })
+  @ApiPropertyOptional({ example: 'alex@acme.example', description: 'Required when signed out. Signed in, the session’s address is used.' })
   @IsOptional()
   @Trim()
   @IsString()
   @Length(3, 254)
   email?: string;
 
-  @ApiPropertyOptional({ example: 'fernway.com', description: 'The site to read instead of the email’s domain.' })
+  @ApiPropertyOptional({ example: 'acme.example', description: 'The site to read instead of the email’s domain.' })
   @IsOptional()
   @Trim()
   @IsString()
@@ -80,14 +80,14 @@ export class ConfirmCompanyDto {
   @IsUUID()
   lookupId?: string;
 
-  @ApiProperty({ example: 'Fernway Software', maxLength: 100 })
+  @ApiProperty({ example: 'Acme Software', maxLength: 100 })
   @Trim()
   @IsString()
   @Length(1, 100)
   @Matches(/^[^\u0000-\u001f\u007f]+$/, { message: "name can't contain control characters" })
   name: string;
 
-  @ApiPropertyOptional({ example: 'Fernway', maxLength: 64, description: 'The workspace’s name.' })
+  @ApiPropertyOptional({ example: 'Acme', maxLength: 64, description: 'The workspace’s name.' })
   @IsOptional()
   @Trim()
   @IsString()
@@ -136,7 +136,7 @@ export class ConfirmCompanyDto {
   enrichment?: boolean;
 
   @ApiPropertyOptional({
-    example: 'fernway',
+    example: 'acme',
     pattern: SLUG_PATTERN,
     description:
       "The workspace's address, WEB_URL/w/{slug}, with the rules of PATCH /v1/workspaces/{id}: 400 when it breaks them or is reserved, " +
@@ -212,7 +212,7 @@ export class PutDomainJoinDto {
 // --- tools ---------------------------------------------------------------------------------
 
 export class OnboardingDatabaseDto {
-  @ApiProperty({ example: 'fernway-prod', maxLength: 80 })
+  @ApiProperty({ example: 'acme-prod', maxLength: 80 })
   @Trim()
   @IsString()
   @Length(1, 80)

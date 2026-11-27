@@ -179,31 +179,31 @@ mod tests {
     #[test]
     fn opens_only_web_app_addresses() {
         let open = |slug: &str, path: &str| DeepLink::Open { slug: slug.into(), path: path.into(), user: None, workspace: None };
-        assert_eq!(parse("otterflo://open?path=/w/fernway/settings/this-mac"), Some(open("fernway", "/w/fernway/settings/this-mac")));
-        assert_eq!(parse("otterflo://open?path=/w/fernway"), Some(open("fernway", "/w/fernway")));
-        assert_eq!(parse("otterflo://open?path=/w/fernway/files?chat=abc"), Some(open("fernway", "/w/fernway/files?chat=abc")));
+        assert_eq!(parse("otterflo://open?path=/w/acme/settings/this-mac"), Some(open("acme", "/w/acme/settings/this-mac")));
+        assert_eq!(parse("otterflo://open?path=/w/acme"), Some(open("acme", "/w/acme")));
+        assert_eq!(parse("otterflo://open?path=/w/acme/files?chat=abc"), Some(open("acme", "/w/acme/files?chat=abc")));
         // Finder's "Open in Otterflo" names the account and the drive too.
         assert_eq!(
-            parse(&format!("otterflo://open?path=/w/fernway/files/plan-4f0e&user={USER}&ws={WS}&node={NODE}")),
+            parse(&format!("otterflo://open?path=/w/acme/files/plan-4f0e&user={USER}&ws={WS}&node={NODE}")),
             Some(DeepLink::Open {
-                slug: "fernway".into(),
-                path: "/w/fernway/files/plan-4f0e".into(),
+                slug: "acme".into(),
+                path: "/w/acme/files/plan-4f0e".into(),
                 user: Some(USER.into()),
                 workspace: Some(WS.into())
             })
         );
-        assert_eq!(parse("otterflo://open?path=/w/fernway&user=.."), None);
-        assert_eq!(parse(&format!("otterflo://open?path=/w/fernway&user={USER}&user={USER}")), None);
+        assert_eq!(parse("otterflo://open?path=/w/acme&user=.."), None);
+        assert_eq!(parse(&format!("otterflo://open?path=/w/acme&user={USER}&user={USER}")), None);
         for link in [
             "otterflo://open?path=//evil.example",
             "otterflo://open?path=https://evil.example",
             "otterflo://open?path=/settings",
             "otterflo://open?path=/w/../desktop/setup",
-            "otterflo://open?path=/w/fernway/../../x",
-            "otterflo://open?path=/w/fernway%2F..%2Fx",
-            "otterflo://open?path=/w/Fernway",
-            "otterflo://open?path=/w/fernway/<script>",
-            "otterflo://open?path=/w/fernway&next=x",
+            "otterflo://open?path=/w/acme/../../x",
+            "otterflo://open?path=/w/acme%2F..%2Fx",
+            "otterflo://open?path=/w/Acme",
+            "otterflo://open?path=/w/acme/<script>",
+            "otterflo://open?path=/w/acme&next=x",
             "otterflo://open?path=/w/a&path=/w/b",
             "otterflo://unknown",
         ] {

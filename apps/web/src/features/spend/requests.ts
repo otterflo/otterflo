@@ -201,7 +201,7 @@ export function scopeLabel(scope: BudgetScope): string {
   return SCOPE_LABELS[scope];
 }
 
-/** "Marketing's", "Dana Reyes'", "the Fernway Software workspace's". */
+/** "Marketing's", "Dana Reyes'", "the Acme Software workspace's". */
 export function possessive(budget: Pick<BudgetRef, "name" | "scope">): string {
   if (budget.scope === "workspace") return `the ${budget.name} workspace's`;
   return /s$/i.test(budget.name) ? `${budget.name}'` : `${budget.name}'s`;

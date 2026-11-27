@@ -80,7 +80,7 @@ export function PlainCompanyStep({
               size="lg"
               autoFocus
               maxLength={100}
-              placeholder="Fernway Software"
+              placeholder="Acme Software"
               value={form.name}
               aria-invalid={nameProblem ? true : undefined}
               onChange={(event) => {

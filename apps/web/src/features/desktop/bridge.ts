@@ -36,9 +36,9 @@ export interface DesktopDrive {
   name: string;
   /** A drive on this Mac. */
   on: boolean;
-  /** `/Users/alex/Otterflo/Fernway Software`. */
+  /** `/Users/alex/Otterflo/Acme Software`. */
   path: string | null;
-  /** `~/Otterflo/Fernway Software`. */
+  /** `~/Otterflo/Acme Software`. */
   displayPath: string | null;
   keepOnThisMac: boolean;
   /** Folders kept on this Mac inside it. */

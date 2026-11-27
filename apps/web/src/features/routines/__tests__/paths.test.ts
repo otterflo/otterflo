@@ -8,26 +8,26 @@ const HEX = "4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b";
 
 describe("routines' addresses", () => {
   it("are built by lib/links with readable slugs", () => {
-    expect(pathIn("fernway", at.routines())).toBe("/w/fernway/routines");
-    expect(pathIn("fernway", at.pausedRoutines())).toBe("/w/fernway/routines/paused");
-    expect(pathIn("fernway", at.teamRoutines({ id: ID, name: "Development" }))).toBe(`/w/fernway/routines/teams/development-${HEX}`);
-    expect(pathIn("fernway", at.newRoutine())).toBe("/w/fernway/routines/new");
-    expect(pathIn("fernway", at.routine({ id: ID, name: "Morning brief" }))).toBe(`/w/fernway/routines/morning-brief-${HEX}`);
-    expect(pathIn("fernway", at.editRoutine({ id: ID, name: "Morning brief" }))).toBe(`/w/fernway/routines/morning-brief-${HEX}/edit`);
-    expect(pathIn("fernway", at.routine({ id: ID, name: "東京" }))).toBe(`/w/fernway/routines/${HEX}`);
+    expect(pathIn("acme", at.routines())).toBe("/w/acme/routines");
+    expect(pathIn("acme", at.pausedRoutines())).toBe("/w/acme/routines/paused");
+    expect(pathIn("acme", at.teamRoutines({ id: ID, name: "Development" }))).toBe(`/w/acme/routines/teams/development-${HEX}`);
+    expect(pathIn("acme", at.newRoutine())).toBe("/w/acme/routines/new");
+    expect(pathIn("acme", at.routine({ id: ID, name: "Morning brief" }))).toBe(`/w/acme/routines/morning-brief-${HEX}`);
+    expect(pathIn("acme", at.editRoutine({ id: ID, name: "Morning brief" }))).toBe(`/w/acme/routines/morning-brief-${HEX}/edit`);
+    expect(pathIn("acme", at.routine({ id: ID, name: "東京" }))).toBe(`/w/acme/routines/${HEX}`);
   });
 
   it("are read back by id, never by name", () => {
-    expect(parseRoutinesPath("/w/fernway/routines")).toEqual({ view: "yours" });
-    expect(parseRoutinesPath("/w/fernway/routines/paused")).toEqual({ view: "paused" });
-    expect(parseRoutinesPath("/w/fernway/routines/new")).toEqual({ view: "new" });
-    expect(parseRoutinesPath(`/w/fernway/routines/teams/sales-${HEX}`)).toEqual({ view: "team", teamId: ID });
-    expect(parseRoutinesPath(`/w/fernway/routines/renamed-${HEX}`)).toEqual({ view: "routine", routineId: ID });
-    expect(parseRoutinesPath(`/w/fernway/routines/${HEX}/edit`)).toEqual({ view: "edit", routineId: ID });
+    expect(parseRoutinesPath("/w/acme/routines")).toEqual({ view: "yours" });
+    expect(parseRoutinesPath("/w/acme/routines/paused")).toEqual({ view: "paused" });
+    expect(parseRoutinesPath("/w/acme/routines/new")).toEqual({ view: "new" });
+    expect(parseRoutinesPath(`/w/acme/routines/teams/sales-${HEX}`)).toEqual({ view: "team", teamId: ID });
+    expect(parseRoutinesPath(`/w/acme/routines/renamed-${HEX}`)).toEqual({ view: "routine", routineId: ID });
+    expect(parseRoutinesPath(`/w/acme/routines/${HEX}/edit`)).toEqual({ view: "edit", routineId: ID });
     // A routine named "New" or "Paused" still has its id.
-    expect(parseRoutinesPath(`/w/fernway/routines/new-${HEX}`)).toEqual({ view: "routine", routineId: ID });
-    expect(parseRoutinesPath("/w/fernway/routines/nope")).toEqual({ view: "elsewhere" });
-    expect(parseRoutinesPath("/w/fernway/tasks")).toEqual({ view: "elsewhere" });
+    expect(parseRoutinesPath(`/w/acme/routines/new-${HEX}`)).toEqual({ view: "routine", routineId: ID });
+    expect(parseRoutinesPath("/w/acme/routines/nope")).toEqual({ view: "elsewhere" });
+    expect(parseRoutinesPath("/w/acme/tasks")).toEqual({ view: "elsewhere" });
   });
 
   it("take only what they know in their query", () => {

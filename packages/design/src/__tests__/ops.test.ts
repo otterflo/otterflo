@@ -7,7 +7,7 @@ import type { DesignOp, ParsedNode } from "../types.js";
 const ARTBOARD = [
   '<div data-artboard data-oid="k3f9x2ab" data-name="Post" data-preset="instagram-post" data-x="0" data-y="0" style="width: 1080px; height: 1080px;">',
   '<div data-oid="hdr001" data-name="Header" style="display: flex; gap: 12px;">',
-  '<img data-oid="logo01" data-name="Logo" src="../assets/logo.svg" alt="Fernway">',
+  '<img data-oid="logo01" data-name="Logo" src="../assets/logo.svg" alt="Acme">',
   '<p data-oid="date01" data-name="Date">March 17</p>',
   "</div>",
   '<h1 data-oid="head01" data-name="Headline" style="font-size: 96px; color: var(--brand-primary);">Plans that <em data-oid="em0001">grow</em> with you.</h1>',
@@ -117,14 +117,14 @@ describe("applyOps", () => {
     const result = applyOps(ARTBOARD, [
       { op: "attrs", oid: "k3f9x2ab", attrs: { name: "Variant A", x: 1200.4, y: -80, preset: null, bind: "abc123" } },
       { op: "attrs", oid: "cta001", attrs: { name: "Button", bind: "rv7k2m", x: 5 } },
-      { op: "attrs", oid: "logo01", attrs: { alt: "Fernway logo", src: "assets/mark.svg" } },
+      { op: "attrs", oid: "logo01", attrs: { alt: "Acme logo", src: "assets/mark.svg" } },
       { op: "attrs", oid: "date01", attrs: { src: "../assets/x.png", name: null } },
       { op: "attrs", oid: "logo01", attrs: { src: "https://x.example/x.png" } },
     ]);
     const tree = parseArtboard(result.html);
     expect(tree).toMatchObject({ name: "Variant A", x: 1200, y: -80, preset: null });
     expect(find(result.html, "cta001")).toMatchObject({ name: "Button", bind: "rv7k2m" });
-    expect(find(result.html, "logo01")!.attrs).toEqual({ alt: "Fernway logo", src: "../assets/mark.svg" });
+    expect(find(result.html, "logo01")!.attrs).toEqual({ alt: "Acme logo", src: "../assets/mark.svg" });
     expect(find(result.html, "date01")!.name).toBeNull();
     expect(result.removed).toEqual([
       { what: "attribute", name: "data-bind", oid: "k3f9x2ab" },

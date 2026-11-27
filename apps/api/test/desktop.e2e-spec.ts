@@ -137,7 +137,7 @@ describe('Desktop sign-in (e2e)', () => {
       .expect(403);
     expect(fromApp.body.error.code).toBe('forbidden');
     // Nor can an API key.
-    const ws = await t.createWorkspace(browser, 'Fernway');
+    const ws = await t.createWorkspace(browser, 'Acme');
     const key = await browser.post(`/v1/workspaces/${ws.id}/api-keys`).send({ name: 'Scripts' }).expect(201);
     await request(t.url)
       .post('/v1/desktop/grants')
@@ -148,7 +148,7 @@ describe('Desktop sign-in (e2e)', () => {
     // From another site, the browser's cookie doesn't count (CSRF).
     const crossSite = await browser
       .post('/v1/desktop/grants')
-      .set('Origin', 'https://fernway.example')
+      .set('Origin', 'https://acme.example')
       .set('X-Forwarded-For', newAddress())
       .send({ challenge, device: DEVICE })
       .expect(403);
@@ -165,7 +165,7 @@ describe('Desktop sign-in (e2e)', () => {
       { challenge, device: `Alex${String.fromCodePoint(0x202e)}caM` },
       { challenge, device: 42 },
       { challenge },
-      { challenge, device: DEVICE, redirect: 'https://fernway.example' },
+      { challenge, device: DEVICE, redirect: 'https://acme.example' },
     ]) {
       const refused = await grant(browser, body).expect(400);
       expect(refused.body.error.code).toBe('invalid');
@@ -222,7 +222,7 @@ describe('Desktop sign-in (e2e)', () => {
 
   it('labels storage tokens with the agent and device for desktop sessions only', async () => {
     const { agent: browser, token } = await signedInApp('Alex Morgan');
-    const ws = await t.createWorkspace(browser, 'Fernway');
+    const ws = await t.createWorkspace(browser, 'Acme');
     const mint = (auth: { bearer?: string; browser?: boolean }, body?: Json) => {
       const req = auth.browser ? browser.post(`/v1/workspaces/${ws.id}/storage-token`) : request(t.url).post(`/v1/workspaces/${ws.id}/storage-token`);
       if (auth.bearer) req.set('Authorization', bearer(auth.bearer));
@@ -271,7 +271,7 @@ describe('Desktop sign-in (e2e)', () => {
 
   it('records the device and the agent on the version and in the change feed', async () => {
     const { agent: browser, userId, token } = await signedInApp('Alex Morgan');
-    const ws = await t.createWorkspace(browser, 'Fernway');
+    const ws = await t.createWorkspace(browser, 'Acme');
     const teams = await browser.get(`/v1/workspaces/${ws.id}/teams`).expect(200);
     const general = (teams.body as Json[]).find((team) => team.name === 'General')!.rootId as string;
 

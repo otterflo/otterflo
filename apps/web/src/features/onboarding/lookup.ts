@@ -48,7 +48,7 @@ export function toolNames(tools: readonly Pick<DetectedTool, "name">[]): string 
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** A page's path for the source chips: `https://fernway.com/about` → `/about`, the homepage → its domain. */
+/** A page's path for the source chips: `https://acme.example/about` → `/about`, the homepage → its domain. */
 export function pagePath(url: string): string {
   try {
     const parsed = new URL(url);

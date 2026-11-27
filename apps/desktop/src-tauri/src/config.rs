@@ -70,7 +70,7 @@ impl Config {
         self.web_url.join(path).unwrap_or_else(|_| self.web_url.clone())
     }
 
-    /// `~` for paths shown to people: `/Users/alex/Otterflo/Fernway` → `~/Otterflo/Fernway`.
+    /// `~` for paths shown to people: `/Users/alex/Otterflo/Acme` → `~/Otterflo/Acme`.
     pub fn tilde(&self, path: &Path) -> String {
         match path.strip_prefix(&self.home) {
             Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),

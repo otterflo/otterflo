@@ -7,7 +7,7 @@ import type { ParsedNode } from "../types.js";
 
 const kit = parseTokens(
   JSON.stringify({
-    name: "Fernway <Co>",
+    name: "Acme <Co>",
     colors: [{ id: "indigo-600", name: "Indigo", value: "#4338CA", role: "primary" }],
     fonts: [{ id: "display", name: "Display", family: "Fraunces" }],
     logos: ["logos/mark.svg"],
@@ -61,10 +61,10 @@ describe("templates", () => {
   it("puts the kit's first logo in the logo slot and asks for it to be copied in; a wordmark without one", () => {
     const withLogo = makeTemplate("social-posts", kit);
     expect(withLogo.assets).toEqual([{ name: "mark.svg", kitFile: "logos/mark.svg" }]);
-    expect(withLogo.artboards[0]!.html).toMatch(/<img data-oid="[a-z0-9]{6}" data-name="Logo" alt="Fernway <Co>" src="\.\.\/assets\/mark\.svg"/);
+    expect(withLogo.artboards[0]!.html).toMatch(/<img data-oid="[a-z0-9]{6}" data-name="Logo" alt="Acme <Co>" src="\.\.\/assets\/mark\.svg"/);
     const wordmark = makeTemplate("social-posts", { ...kit!, logos: [] });
     expect(wordmark.assets).toEqual([]);
-    expect(wordmark.artboards[0]!.html).toContain(">Fernway &lt;Co&gt;</div>");
+    expect(wordmark.artboards[0]!.html).toContain(">Acme &lt;Co&gt;</div>");
     expect(makeTemplate("social-posts").artboards[0]!.html).toContain(">Your brand</div>");
   });
 

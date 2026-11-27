@@ -134,7 +134,7 @@ mod tests {
         Account {
             user_id: id.into(),
             name: "Alex Morgan".into(),
-            email: format!("{id}@fernway.example"),
+            email: format!("{id}@acme.example"),
             image: None,
             expires_at: None,
             workspaces: workspaces
@@ -155,10 +155,10 @@ mod tests {
     #[test]
     fn a_new_account_becomes_active_and_keeps_its_place_when_signed_in_again() {
         let mut list = AccountList::default();
-        list.upsert(account("u1", &["fernway"]));
+        list.upsert(account("u1", &["acme"]));
         list.upsert(account("u2", &["kestrel"]));
         assert_eq!(list.active().unwrap().user_id, "u2");
-        list.upsert(account("u1", &["fernway", "sandbox"]));
+        list.upsert(account("u1", &["acme", "sandbox"]));
         assert_eq!(list.accounts.iter().map(|a| a.user_id.as_str()).collect::<Vec<_>>(), ["u1", "u2"]);
         assert_eq!(list.active().unwrap().user_id, "u1");
         assert_eq!(list.get("u1").unwrap().workspaces.len(), 2);
@@ -201,11 +201,11 @@ mod tests {
     #[test]
     fn a_workspace_belongs_to_the_named_account_then_the_active_one() {
         let mut list = AccountList::default();
-        list.upsert(account("u1", &["fernway", "shared"]));
+        list.upsert(account("u1", &["acme", "shared"]));
         list.upsert(account("u2", &["kestrel", "shared"]));
         assert_eq!(list.owner_of("shared", None).unwrap().user_id, "u2");
         assert_eq!(list.owner_of("shared", Some("u1")).unwrap().user_id, "u1");
-        assert_eq!(list.owner_of("fernway", None).unwrap().user_id, "u1");
+        assert_eq!(list.owner_of("acme", None).unwrap().user_id, "u1");
         assert!(list.owner_of("kestrel", Some("u1")).is_none());
         assert!(list.owner_of("nowhere", None).is_none());
     }
@@ -224,7 +224,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("accounts.json");
         let mut list = AccountList::default();
-        list.upsert(account("u1", &["fernway"]));
+        list.upsert(account("u1", &["acme"]));
         save(&path, &list).unwrap();
         assert_eq!(load(&path), list);
         assert_eq!(load(&dir.path().join("missing.json")), AccountList::default());

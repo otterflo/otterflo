@@ -99,9 +99,9 @@ mod tests {
 
     #[test]
     fn editors_only_open_the_folder() {
-        let (program, args) = command(OpenApp::Cursor, Path::new("/Users/alex/Otterflo/Fernway"));
+        let (program, args) = command(OpenApp::Cursor, Path::new("/Users/alex/Otterflo/Acme"));
         assert_eq!(program, "/usr/bin/open");
-        assert_eq!(args, ["-a", "Cursor", "--", "/Users/alex/Otterflo/Fernway"]);
+        assert_eq!(args, ["-a", "Cursor", "--", "/Users/alex/Otterflo/Acme"]);
         assert_eq!(command(OpenApp::Vscode, Path::new("/x")).1[1], "Visual Studio Code");
     }
 

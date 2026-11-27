@@ -47,15 +47,15 @@ describe('workspace addresses (e2e)', () => {
   /** Lets a person make more checks and resolves at once, as a minute passing would. */
   const resetBudget = (person: Person) => t.redis.del(`otterflo:workspace-addresses:rate:${person.userId.toLowerCase()}`);
 
-  /** Fernway, with an owner (Alex), an admin (Jordan) and a member (Lee), at an address of its own. */
-  async function fernway() {
+  /** Acme, with an owner (Alex), an admin (Jordan) and a member (Lee), at an address of its own. */
+  async function acme() {
     const alex = await t.signUp('Alex Morgan');
     const jordan = await t.signUp('Jordan Kim');
     const lee = await t.signUp('Lee Park');
-    const { id } = await t.createWorkspace(alex.agent, 'Fernway Software');
+    const { id } = await t.createWorkspace(alex.agent, 'Acme Software');
     await join(id, jordan, 'admin');
     await join(id, lee);
-    const slug = fresh('fernway');
+    const slug = fresh('acme');
     await setSlug(alex, id, slug).expect(200);
     return { id, slug, alex, jordan, lee };
   }
@@ -63,9 +63,9 @@ describe('workspace addresses (e2e)', () => {
   describe('slugs and their history', () => {
     it('keeps old slugs: they resolve to the current one, nobody else can take them, and the owner can take one back', async () => {
       const alex = await t.signUp('Alex Morgan');
-      const ws = await t.createWorkspace(alex.agent, 'Fernway Software');
-      const first = fresh('fernway');
-      const second = fresh('fernway-hq');
+      const ws = await t.createWorkspace(alex.agent, 'Acme Software');
+      const first = fresh('acme');
+      const second = fresh('acme-hq');
       await setSlug(alex, ws.id, first).expect(200);
       expect((await setSlug(alex, ws.id, second).expect(200)).body).toMatchObject({ id: ws.id, slug: second });
 
@@ -75,7 +75,7 @@ describe('workspace addresses (e2e)', () => {
         slug: first,
         currentSlug: second,
         member: true,
-        workspace: { id: ws.id, name: 'Fernway Software', slug: second, role: 'owner', plan: null, logo: null, color: null, lastActiveAt: expect.any(String) },
+        workspace: { id: ws.id, name: 'Acme Software', slug: second, role: 'owner', plan: null, logo: null, color: null, lastActiveAt: expect.any(String) },
         joinRequest: null,
       });
       const { rows } = await t.db.query(`SELECT slug FROM workspace_slugs WHERE workspace_id = $1 ORDER BY created_at, slug`, [ws.id]);
@@ -112,10 +112,10 @@ describe('workspace addresses (e2e)', () => {
 
     it('answers 409 when only the database catches a taken slug (two requests at once)', async () => {
       const alex = await t.signUp('Alex Morgan');
-      const ws = await t.createWorkspace(alex.agent, 'Fernway Software');
-      const old = fresh('fernway');
+      const ws = await t.createWorkspace(alex.agent, 'Acme Software');
+      const old = fresh('acme');
       await setSlug(alex, ws.id, old).expect(200);
-      await setSlug(alex, ws.id, fresh('fernway-hq')).expect(200);
+      await setSlug(alex, ws.id, fresh('acme-hq')).expect(200);
       const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
       // As if another request took the slug between the API's check and the write.
@@ -134,13 +134,13 @@ describe('workspace addresses (e2e)', () => {
 
     it('refuses reserved slugs, and skips taken and reserved ones when making a slug from a name', async () => {
       const alex = await t.signUp('Alex Morgan');
-      const ws = await t.createWorkspace(alex.agent, 'Fernway Software');
+      const ws = await t.createWorkspace(alex.agent, 'Acme Software');
       for (const slug of ['settings', 'admin', 'w', 'check']) {
         const refused = (await setSlug(alex, ws.id, slug).expect(400)).body.error;
         expect(refused).toMatchObject({ code: 'invalid', message: expect.stringMatching(/^That address is reserved/) });
       }
       expect((await alex.agent.post('/v1/workspaces').send({ name: 'Admin', slug: 'admin' }).expect(400)).body.error.code).toBe('invalid');
-      await setSlug(alex, ws.id, 'Fernway').expect(400);
+      await setSlug(alex, ws.id, 'Acme').expect(400);
 
       // A name whose slug is reserved, or another workspace had, gets a suffix.
       expect((await alex.agent.post('/v1/workspaces').send({ name: 'Admin' }).expect(201)).body.slug).toMatch(/^admin-[0-9a-f]{4}$/);
@@ -164,16 +164,16 @@ describe('workspace addresses (e2e)', () => {
 
   describe('checking and resolving', () => {
     it('checks a slug as someone types it', async () => {
-      const { id, slug, alex } = await fernway();
+      const { id, slug, alex } = await acme();
       const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
-      const later = fresh('fernway-hq');
+      const later = fresh('acme-hq');
       await setSlug(alex, id, later).expect(200);
 
       const free = fresh('tidewater');
       expect((await check(sam, { slug: free }).expect(200)).body).toEqual({ slug: free, available: true, reason: null });
       expect((await check(sam, { slug: `  ${free} ` }).expect(200)).body).toEqual({ slug: free, available: true, reason: null });
-      for (const bad of ['Fernway', 'fern way', '-fernway', 'x'.repeat(49)]) {
+      for (const bad of ['Acme', 'fern way', '-acme', 'x'.repeat(49)]) {
         expect((await check(sam, { slug: bad }).expect(200)).body, bad).toMatchObject({ available: false, reason: 'invalid' });
       }
       expect((await check(sam, { slug: '' }).expect(200)).body).toMatchObject({ available: false, reason: 'invalid' });
@@ -196,13 +196,13 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('resolves an address: members see the workspace, anyone else only that it exists', async () => {
-      const { id, slug, alex } = await fernway();
+      const { id, slug, alex } = await acme();
       await t.db.query(`INSERT INTO workspace_branding (workspace_id, colors) VALUES ($1, '["#4a12e0"]'::jsonb) ON CONFLICT (workspace_id) DO UPDATE SET colors = EXCLUDED.colors`, [id]);
       expect((await resolve(alex, slug).expect(200)).body).toEqual({
         slug,
         currentSlug: slug,
         member: true,
-        workspace: { id, name: 'Fernway Software', slug, role: 'owner', plan: null, logo: null, color: '#4A12E0', lastActiveAt: expect.any(String) },
+        workspace: { id, name: 'Acme Software', slug, role: 'owner', plan: null, logo: null, color: '#4A12E0', lastActiveAt: expect.any(String) },
         joinRequest: null,
       });
 
@@ -211,7 +211,7 @@ describe('workspace addresses (e2e)', () => {
       expect(outside.body).toEqual({ slug, currentSlug: slug, member: false, workspace: null, joinRequest: null });
       // Nothing about the workspace but its address.
       expect(outside.text).not.toContain(id);
-      expect(outside.text).not.toContain('Fernway Software');
+      expect(outside.text).not.toContain('Acme Software');
       expect(outside.text).not.toContain('4A12E0');
       // The address opens nothing.
       await sam.agent.get(`/v1/workspaces/${id}`).expect(404);
@@ -225,7 +225,7 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('lets one person make 60 checks and resolves together a minute', async () => {
-      const { slug } = await fernway();
+      const { slug } = await acme();
       const sam = await t.signUp('Sam Taylor');
       for (let i = 0; i < 30; i++) {
         await resolve(sam, slug).expect(200);
@@ -248,8 +248,8 @@ describe('workspace addresses (e2e)', () => {
     const mailTo = (email: string) => outbox.filter((message) => message.to === email);
 
     it('asks once, tells the owners and admins, and approving lets the person in', async () => {
-      const { id, slug, alex, jordan, lee } = await fernway();
-      const current = fresh('fernway-hq');
+      const { id, slug, alex, jordan, lee } = await acme();
+      const current = fresh('acme-hq');
       await setSlug(alex, id, current).expect(200);
       const sam = await t.signUp('Sam Taylor');
 
@@ -265,7 +265,7 @@ describe('workspace addresses (e2e)', () => {
       const inboxLink = `${WEB_ORIGIN}/w/${current}/inbox`;
       for (const person of [alex, jordan]) {
         const mail = await eventually(async () => mailTo(person.email).find((message) => message.text.includes(inboxLink)));
-        expect(mail.subject).toBe('Sam Taylor asked to join Fernway Software on Otterflo');
+        expect(mail.subject).toBe('Sam Taylor asked to join Acme Software on Otterflo');
         expect(mail.text).toContain(sam.email);
       }
       expect(mailTo(lee.email)).toEqual([]);
@@ -316,7 +316,7 @@ describe('workspace addresses (e2e)', () => {
       const members = (await alex.agent.get(`/v1/workspaces/${id}/members`).expect(200)).body as Array<{ userId: string; role: string; teamIds: string[] }>;
       expect(members.find((member) => member.userId === sam.userId)).toMatchObject({ role: 'member', teamIds: [] });
       expect((await resolve(sam, slug).expect(200)).body).toMatchObject({ currentSlug: current, member: true, workspace: { id, role: 'member' }, joinRequest: null });
-      const welcome = await eventually(async () => mailTo(sam.email).find((message) => message.subject === "You're in Fernway Software on Otterflo"));
+      const welcome = await eventually(async () => mailTo(sam.email).find((message) => message.subject === "You're in Acme Software on Otterflo"));
       expect(welcome.text).toContain(`${WEB_ORIGIN}/w/${current}`);
       expect(welcome.text).not.toContain(`${WEB_ORIGIN}/w/${current}/`);
 
@@ -332,7 +332,7 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('lets people ask again 7 days after a denial, and treats unanswered requests as expired after 30 days', async () => {
-      const { id, slug, alex } = await fernway();
+      const { id, slug, alex } = await acme();
       const kai = await t.signUp('Kai Moreno');
       const asked = (await ask(kai, slug).expect(201)).body;
       const denied = (await answer(alex, id, asked.id, 'deny').expect(200)).body;
@@ -361,7 +361,7 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('lifts a removal’s domain join block, and leaves someone who joined meanwhile as they are', async () => {
-      const { id, slug, alex, lee } = await fernway();
+      const { id, slug, alex, lee } = await acme();
       // Removed by an owner: blocked from domain join until let in again.
       await alex.agent.delete(`/v1/workspaces/${id}/members/${lee.userId}`).expect(204);
       const blocked = () => t.db.query(`SELECT 1 FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [id, lee.userId]);
@@ -381,7 +381,7 @@ describe('workspace addresses (e2e)', () => {
     });
 
     it('limits new requests to 10 a day per person, and refuses API keys and unknown addresses', async () => {
-      const { id, slug, alex } = await fernway();
+      const { id, slug, alex } = await acme();
       const sam = await t.signUp('Sam Taylor');
       const harbor = await t.createWorkspace(sam.agent, 'Harbor');
       const ravi = await t.signUp('Ravi Iyer');
@@ -417,7 +417,7 @@ describe('workspace addresses (e2e)', () => {
 
     it("acts in the workspace each request names, never the session's active one", async () => {
       const alex = await t.signUp('Alex Morgan');
-      const a = await withTask(alex, 'Fernway', 'Draft launch emails');
+      const a = await withTask(alex, 'Acme', 'Draft launch emails');
       const b = await withTask(alex, 'Harbor', 'Plan the harbour tour');
       await alex.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
       expect((await alex.agent.get('/v1/me').expect(200)).body.activeWorkspaceId).toBe(a.id);
@@ -451,7 +451,7 @@ describe('workspace addresses (e2e)', () => {
 
     it("counts lastActiveAt for the workspace a request names, never the session's active one", async () => {
       const alex = await t.signUp('Alex Morgan');
-      const a = await withTask(alex, 'Fernway', 'Draft launch emails');
+      const a = await withTask(alex, 'Acme', 'Draft launch emails');
       const b = await withTask(alex, 'Harbor', 'Plan the harbour tour');
       await alex.agent.post('/api/auth/organization/set-active').send({ organizationId: a.id }).expect(200);
       const lastActive = async (workspaceId: string): Promise<Date | null> =>

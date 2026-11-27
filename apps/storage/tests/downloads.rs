@@ -467,12 +467,12 @@ async fn refused_tickets() {
 async fn content_disposition_keeps_every_name_intact() {
     let app = TestApp::new().await;
     let token = app.token();
-    let root = app.root("Fernway Software").await;
+    let root = app.root("Acme Software").await;
     for (name, expected) in [
         (
-            "Fernway \"Q3\" plan.md",
-            "attachment; filename=\"Fernway _Q3_ plan.md\"; \
-             filename*=UTF-8''Fernway%20%22Q3%22%20plan.md",
+            "Acme \"Q3\" plan.md",
+            "attachment; filename=\"Acme _Q3_ plan.md\"; \
+             filename*=UTF-8''Acme%20%22Q3%22%20plan.md",
         ),
         (
             "Café menu.pdf",
@@ -498,13 +498,13 @@ async fn content_disposition_keeps_every_name_intact() {
              filename*=UTF-8''100%25%20sure%20%F0%9F%98%80.txt",
         ),
     ] {
-        let file = app.upload(&token, root, name, None, b"Fernway").await;
+        let file = app.upload(&token, root, name, None, b"Acme").await;
         let node = id(&file["node"]["id"]);
         let link = mint(&app, &token, node, "").await.json();
         assert_eq!(link["name"], name);
         let got = download(&app, link["ticket"].as_str().unwrap()).await;
         assert_eq!(got.status, StatusCode::OK, "{name:?}");
-        assert_eq!(got.body, "Fernway", "{name:?}");
+        assert_eq!(got.body, "Acme", "{name:?}");
         assert_eq!(got.header("content-disposition"), expected, "{name:?}");
     }
 }

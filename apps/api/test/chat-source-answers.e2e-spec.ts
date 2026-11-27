@@ -177,7 +177,7 @@ describe('database answers in chats (e2e)', () => {
     t = await startTestApp();
     worker = sourceWorker(t.redis);
     const owner = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(owner.agent, 'Fernway Software')).id;
+    ws = (await t.createWorkspace(owner.agent, 'Acme Software')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     fern = await join(await t.signUp('Fern Alder'), 'member');
     lena = await join(await t.signUp('Lena Fischer'), 'member');
@@ -189,7 +189,7 @@ describe('database answers in chats (e2e)', () => {
 
     const created = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
-      .send({ name: 'Larkspur', kind: 'postgres', teamId: data.id, connection: { host: 'db.fernway.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
+      .send({ name: 'Larkspur', kind: 'postgres', teamId: data.id, connection: { host: 'db.acme.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
       .expect(201);
     larkspur = created.body.id as string;
     // Introspected and tested a moment ago, so a query runs at once.

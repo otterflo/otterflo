@@ -49,7 +49,7 @@ The lookup reads the company's public site and finds its name, logo, colors, a o
 | `GET /v1/onboarding/lookups/:lookupId/logo` | Its verified owner | | `200` the logo image found, `404` none |
 
 - **`email`.** Required when signed out. Signed in, it is the session's address and any other `email` is ignored. Its domain is the site to read, unless the domain is a **personal email domain** (gmail.com, outlook.com, hotmail.com, live.com, icloud.com, me.com, proton.me, protonmail.com, yahoo.com, aol.com, gmx.com, fastmail.com, hey.com and the like, `src/onboarding/lib/public-email-domains.ts`).
-- **`website`.** The site to read instead: for a personal address (W63, "What's your company's website?"), or signed in, "Wrong company? Use another website" (W55). `fernway.com`, `https://www.fernway.com/` and `http://fernway.com/pricing` all read `https://fernway.com/`. A host that is an IP address, has no dot, is `localhost` or ends in `.local`, `.internal` or `.localhost`, or names a port other than 80 or 443 answers `400` at once. With a work address, `website` needs a session.
+- **`website`.** The site to read instead: for a personal address (W63, "What's your company's website?"), or signed in, "Wrong company? Use another website" (W55). `acme.example`, `https://www.acme.example/` and `http://acme.example/pricing` all read `https://acme.example/`. A host that is an IP address, has no dot, is `localhost` or ends in `.local`, `.internal` or `.localhost`, or names a port other than 80 or 443 answers `400` at once. With a work address, `website` needs a session.
 - A personal address without `website` answers `202` with `status: "needs_website"`, `personal: true`, and reads nothing.
 - **Polling.** Poll `GET …/lookups/:lookupId` every 500 ms until `status` is `done` or `failed`. A lookup takes a few seconds; one that hasn't finished after 60 seconds reads as `failed` (`timeout`).
 - **Rate limits.** 10 lookups per 10 minutes per client address, and 10 per hour per account (signed in) or per email address (signed out), cached ones included (a `needs_website` answer reads nothing and isn't counted). Then `429` `rate_limited` with `Retry-After`. They are counted in Redis; while Redis is down, lookups answer `503` `unavailable` rather than go on uncounted.
@@ -62,8 +62,8 @@ Lookup:
 {
   "id": "6f1c…",
   "status": "done",
-  "domain": "fernway.com",
-  "website": "https://fernway.com/",
+  "domain": "acme.example",
+  "website": "https://acme.example/",
   "personal": false,
   "cached": false,
   "pagesRead": 2,
@@ -96,31 +96,31 @@ Every finding carries its `source`: where it was read.
 
 ```json
 {
-  "name": { "value": "Fernway Software", "short": "Fernway", "source": { "kind": "page", "url": "https://fernway.com/", "signal": "og:site_name" } },
+  "name": { "value": "Acme Software", "short": "Acme", "source": { "kind": "page", "url": "https://acme.example/", "signal": "og:site_name" } },
   "logo": {
-    "url": "https://fernway.com/apple-touch-icon.png",
+    "url": "https://acme.example/apple-touch-icon.png",
     "kind": "apple-touch-icon",
     "mediaType": "image/png",
     "width": 180,
     "height": 180,
     "preview": "/v1/onboarding/lookups/6f1c…/logo",
-    "source": { "kind": "page", "url": "https://fernway.com/", "signal": "link rel=apple-touch-icon" }
+    "source": { "kind": "page", "url": "https://acme.example/", "signal": "link rel=apple-touch-icon" }
   },
   "logoCandidates": [{ "url": "…", "kind": "apple-touch-icon", "source": { … } }],
   "colors": [
-    { "hex": "#1F7A4D", "role": "accent", "source": { "kind": "page", "url": "https://fernway.com/", "signal": "meta theme-color" } },
-    { "hex": "#A7D7B8", "role": "other", "source": { "kind": "logo", "url": "https://fernway.com/apple-touch-icon.png", "signal": "logo pixels" } }
+    { "hex": "#1F7A4D", "role": "accent", "source": { "kind": "page", "url": "https://acme.example/", "signal": "meta theme-color" } },
+    { "hex": "#A7D7B8", "role": "other", "source": { "kind": "logo", "url": "https://acme.example/apple-touch-icon.png", "signal": "logo pixels" } }
   ],
-  "description": { "value": "Online booking and reminders for outpatient clinics.", "source": { "kind": "page", "url": "https://fernway.com/", "signal": "meta description" } },
-  "businessType": { "value": "software", "label": "Software", "signals": ["schema.org SoftwareApplication", "\"platform\""], "source": { "kind": "page", "url": "https://fernway.com/", "signal": "page words" } },
-  "tools": [{ "id": "intercom", "name": "Intercom", "category": "support", "source": { "kind": "page", "url": "https://fernway.com/", "signal": "script widget.intercom.io" } }],
+  "description": { "value": "Online booking and reminders for outpatient clinics.", "source": { "kind": "page", "url": "https://acme.example/", "signal": "meta description" } },
+  "businessType": { "value": "software", "label": "Software", "signals": ["schema.org SoftwareApplication", "\"platform\""], "source": { "kind": "page", "url": "https://acme.example/", "signal": "page words" } },
+  "tools": [{ "id": "intercom", "name": "Intercom", "category": "support", "source": { "kind": "page", "url": "https://acme.example/", "signal": "script widget.intercom.io" } }],
   "enrichment": null,
-  "pages": [{ "url": "https://fernway.com/", "title": "Fernway Software · Clinic booking" }, { "url": "https://fernway.com/about", "title": "About Fernway" }]
+  "pages": [{ "url": "https://acme.example/", "title": "Acme Software · Clinic booking" }, { "url": "https://acme.example/about", "title": "About Acme" }]
 }
 ```
 
 - `source.kind`: `page` (a page of the site, with the `signal` read: a meta tag, a link, a script, JSON-LD, the title, page words), `logo` (colors read from the logo's pixels), `domain` (a name made from the domain, when the pages gave none) or `enrichment` (`{ "kind": "enrichment", "provider": "<name>" }`).
-- `name`: the site's name (`og:site_name`, JSON-LD `Organization.name`, `application-name`, the manifest, the title), and `short`, a short name for the workspace ("Fernway").
+- `name`: the site's name (`og:site_name`, JSON-LD `Organization.name`, `application-name`, the manifest, the title), and `short`, a short name for the workspace ("Acme").
 - `logo`: the logo picked for the avatar, or null. Candidates, best first: `apple-touch-icon`, the web manifest's icons (largest first), a header image named like a logo (`header-image`), JSON-LD `Organization.logo` (`json-ld`), `og:image`, then the favicon when it is a PNG or SVG. The first that downloads as an image is picked. `logoCandidates` lists them all (at most 8). `preview` shows it before the workspace exists.
 - `colors`: at most 5, the accent first (`role: "accent"`, the first one that isn't near white, black or gray). From `meta theme-color`, the manifest's `theme_color` and `background_color`, and the logo: an SVG's fill and stroke colors, and a PNG's most common colors (decoded with Node's zlib, no image library). JPEG, WebP, GIF and ICO logos give no colors.
 - `description`: one line (at most 200 characters, cut at a sentence), from `meta description`, `og:description`, JSON-LD, or the About page's first paragraph.
@@ -179,10 +179,10 @@ OnboardingState:
   "step": "teams",
   "steps": { "company": "done", "teams": "pending", "people": "pending", "tools": "pending" },
   "company": {
-    "name": "Fernway Software",
-    "shortName": "Fernway",
-    "domain": "fernway.com",
-    "website": "https://fernway.com/",
+    "name": "Acme Software",
+    "shortName": "Acme",
+    "domain": "acme.example",
+    "website": "https://acme.example/",
     "description": "Online booking and reminders for outpatient clinics.",
     "businessType": "software",
     "colors": ["#1F7A4D", "#A7D7B8", "#0F2E22"],
@@ -196,7 +196,7 @@ OnboardingState:
   },
   "knowledge": { "status": "needs_model", "runId": null, "chatId": null },
   "teams": { "created": ["5d1e…"] },
-  "people": { "domain": "fernway.com", "domainJoin": false },
+  "people": { "domain": "acme.example", "domainJoin": false },
   "tools": { "detected": ["intercom", "hubspot", "stripe"], "sourceId": null, "uploads": null },
   "firstResult": { "status": "not_started", "runId": null, "chatId": null, "reason": null },
   "model": { "usable": false },
@@ -219,22 +219,22 @@ OnboardingState:
 ```json
 {
   "lookupId": "6f1c…",
-  "name": "Fernway Software",
-  "shortName": "Fernway",
+  "name": "Acme Software",
+  "shortName": "Acme",
   "description": "Online booking and reminders for outpatient clinics.",
   "businessType": "software",
   "colors": ["#1F7A4D", "#A7D7B8"],
   "logo": { "from": "lookup" },
   "tools": ["intercom", "hubspot", "stripe"],
   "enrichment": false,
-  "slug": "fernway"
+  "slug": "acme"
 }
 ```
 
 - **With `lookupId`** (W55): the lookup must be `done` and the caller's: their verified address is the one it was started for (`403` `email_unverified` while it isn't verified; `404` for someone else's). A lookup makes one workspace (`409` the second time). The fields are what the person confirmed, edited or removed: `description: null` removes it; `tools` keeps those of the lookup's tools (default all); `enrichment: false` removes "Size and place" (default true).
 - **Start blank** and the plain form (W63): no `lookupId`. `name` is required; the rest is optional.
 - `name`: 1 to 100 characters. `shortName` (1 to 64) is the workspace's name; without it, `name` is. `businessType` defaults to `other`.
-- `slug` (optional): the workspace's address, `WEB_URL/w/{slug}` (W91c), with the rules of `contracts/product-api.md`, "Workspace addresses": `400` when it breaks them or is reserved, `409` `conflict` when it is taken. The web app suggests one from the person's email domain (`alex@fernway.co` → `fernway`; from the name on a personal domain), checks it with `GET /v1/workspace-addresses/check`, and lets them edit it. Without it, the API makes one from the workspace's name. `colors`: up to 6 `#RRGGBB`, the accent first.
+- `slug` (optional): the workspace's address, `WEB_URL/w/{slug}` (W91c), with the rules of `contracts/product-api.md`, "Workspace addresses": `400` when it breaks them or is reserved, `409` `conflict` when it is taken. The web app suggests one from the person's email domain (`alex@acme.example` → `acme`; from the name on a personal domain), checks it with `GET /v1/workspace-addresses/check`, and lets them edit it. Without it, the API makes one from the workspace's name. `colors`: up to 6 `#RRGGBB`, the accent first.
 - `logo`: `{ "from": "lookup" }` (the lookup's pick), `{ "url" }` (one of the lookup's `logoCandidates`, fetched with the rules above), `{ "data", "mediaType" }` (a file the person dropped: base64, at most 1 MB, `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `image/svg+xml`), or null for none (the avatar is the name's initial).
 
 What it does, as the caller:
@@ -296,7 +296,7 @@ SuggestedTeam: `{ "key", "name", "color", "icon", "starters": ["incidents/", "ar
 
 ### Domain join
 
-"Anyone with a verified @fernway.com email can join": people who sign up or sign in with a verified address on the workspace's domain see the workspace and can join it as members.
+"Anyone with a verified @acme.example email can join": people who sign up or sign in with a verified address on the workspace's domain see the workspace and can join it as members.
 
 | Method and path | Who | Body | Answer |
 |---|---|---|---|
@@ -305,7 +305,7 @@ SuggestedTeam: `{ "key", "name", "color", "icon", "starters": ["incidents/", "ar
 | `GET /v1/onboarding/joinable` | Signed in | | `200 { "domain", "workspaces": [{ "id", "name", "slug", "members" }] }` |
 | `POST /v1/workspaces/:id/join` | Signed in, verified | | `201 { "id", "name", "slug", "role": "member" }` |
 
-DomainJoin: `{ "domain": "fernway.com", "enabled": true, "available": true, "reason": null, "enabledBy": { "userId", "name" }, "enabledAt", "joins": [{ "userId", "name", "email", "joinedAt" }] }`.
+DomainJoin: `{ "domain": "acme.example", "enabled": true, "available": true, "reason": null, "enabledBy": { "userId", "name" }, "enabledAt", "joins": [{ "userId", "name", "email", "joinedAt" }] }`.
 
 - **The domain is the workspace's own:** turning it on sets it to the email domain of the owner or admin who turns it on, whose address must be verified (`403` `email_unverified`) and on a domain that isn't a personal email domain (`400`). A workspace has one join domain. `available` and `reason` say beforehand whether the caller can turn it on.
 - Turning it off (`enabled: false`) stops new joins at once; joins already made stay, and so does the list of them.

@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn names_servers_after_the_workspace() {
-        assert_eq!(server_name("fernway"), "otterflo-fernway");
+        assert_eq!(server_name("acme"), "otterflo-acme");
         assert_eq!(server_name("Alex's sandbox"), "otterflo-alex-s-sandbox");
         assert_eq!(server_name(""), "otterflo");
     }
@@ -90,13 +90,13 @@ mod tests {
         let url = mcp_url(&url::Url::parse("http://api.otterflo.localhost:4300").unwrap());
         assert_eq!(url, "http://api.otterflo.localhost:4300/mcp");
         assert_eq!(
-            add_args("otterflo-fernway", &url, "ofk_abc"),
+            add_args("otterflo-acme", &url, "ofk_abc"),
             [
-                "mcp", "add", "--scope", "local", "--transport", "http", "otterflo-fernway",
+                "mcp", "add", "--scope", "local", "--transport", "http", "otterflo-acme",
                 "http://api.otterflo.localhost:4300/mcp", "--header", "Authorization: Bearer ofk_abc"
             ]
         );
-        assert_eq!(remove_args("otterflo-fernway"), ["mcp", "remove", "--scope", "local", "otterflo-fernway"]);
+        assert_eq!(remove_args("otterflo-acme"), ["mcp", "remove", "--scope", "local", "otterflo-acme"]);
     }
 
     #[test]

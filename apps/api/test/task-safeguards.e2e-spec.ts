@@ -59,7 +59,7 @@ describe('task files that do not read cleanly (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(alex.agent, 'Fernway Software')).id;
+    ws = (await t.createWorkspace(alex.agent, 'Acme Software')).id;
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     sam = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sam.userId]);
@@ -121,12 +121,12 @@ describe('task files that do not read cleanly (e2e)', () => {
   });
 
   it('lists a file that never read cleanly with a null status and no last good read', async () => {
-    const written = await writeFile('/Marketing/tasks', 'Notes.md', "---\ntitle: Call Fernway's vendors\nstatus: whenever\n---\n\nAsk about pricing.\n");
+    const written = await writeFile('/Marketing/tasks', 'Notes.md', "---\ntitle: Call Acme's vendors\nstatus: whenever\n---\n\nAsk about pricing.\n");
     notesId = written.node.id;
     const row = await eventually(async () => await listed((task) => task.nodeId === notesId));
     expect(row).toMatchObject({
       id: null,
-      title: "Call Fernway's vendors",
+      title: "Call Acme's vendors",
       status: null,
       path: '/Marketing/tasks/Notes.md',
       recovered: false,
@@ -166,8 +166,8 @@ describe('task files that do not read cleanly (e2e)', () => {
 
   it("repairs a file that never read cleanly: the team's next ID, its title, status Todo", async () => {
     const res = await repair(alex, { nodeId: notesId }).expect(200);
-    expect(res.body).toMatchObject({ id: 'MKT-2', title: "Call Fernway's vendors", status: 'todo', priority: 'none', version: 2, error: null, description: 'Ask about pricing.' });
-    expect(textAt('/Marketing/tasks/Notes.md')).toBe("---\nid: MKT-2\ntitle: Call Fernway's vendors\nstatus: todo\npriority: none\n---\n\nAsk about pricing.\n");
+    expect(res.body).toMatchObject({ id: 'MKT-2', title: "Call Acme's vendors", status: 'todo', priority: 'none', version: 2, error: null, description: 'Ask about pricing.' });
+    expect(textAt('/Marketing/tasks/Notes.md')).toBe("---\nid: MKT-2\ntitle: Call Acme's vendors\nstatus: todo\npriority: none\n---\n\nAsk about pricing.\n");
     expect(await listed((task) => task.nodeId === notesId)).toMatchObject({ id: 'MKT-2', status: 'todo', error: null, lastGoodVersion: 2 });
     // The counter moved on.
     expect((await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'After the repair' }).expect(201)).body.id).toBe('MKT-3');
@@ -263,22 +263,22 @@ describe('task files that do not read cleanly (e2e)', () => {
     });
 
     it('sees no status change when a file breaks, reads only with recovery, or is shown from its last good read', async () => {
-      const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Call Fernway', status: 'todo' }).expect(201)).body;
+      const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Call Acme', status: 'todo' }).expect(201)).body;
       const path = task.path as string;
       // A real change: the status reads, though the due date doesn't (so this isn't a last good read).
-      await saveByHand(path, '---\nid: SAL-1\ntitle: Call Fernway\nstatus: done\ndue: soon\n---\n');
+      await saveByHand(path, '---\nid: SAL-1\ntitle: Call Acme\nstatus: done\ndue: soon\n---\n');
       // The status can't be read: it is shown from the last good read (Todo), which is no change.
-      await saveByHand(path, '---\nid: SAL-1\ntitle: Call Fernway\nstatus: soonish\n---\n');
+      await saveByHand(path, '---\nid: SAL-1\ntitle: Call Acme\nstatus: soonish\n---\n');
       expect(await listed((row) => row.nodeId === task.nodeId)).toMatchObject({ status: 'todo', unreadFields: ['status'] });
       // Read only with recovery, in another spelling of the same status.
-      await saveByHand(path, '---\nid: SAL-1\ntitle: Call: Fernway\nstatus: To Do\n---\n');
+      await saveByHand(path, '---\nid: SAL-1\ntitle: Call: Acme\nstatus: To Do\n---\n');
       // Nothing Otterflo can read: every field from the last good read.
       await saveByHand(path, 'Just notes now.\n');
       expect(await listed((row) => row.nodeId === task.nodeId)).toMatchObject({ id: 'SAL-1', status: 'todo', unreadFields: expect.arrayContaining(['status', 'title']) });
       // A file that never read cleanly, whose status then can't be read: unknown is no change.
-      const visit = await writeFile('/Sales/tasks', 'Visit.md', '---\ntitle: Visit Fernway\nstatus: in_progress\n---\n');
+      const visit = await writeFile('/Sales/tasks', 'Visit.md', '---\ntitle: Visit Acme\nstatus: in_progress\n---\n');
       await eventually(async () => await listed((row) => row.nodeId === visit.node.id));
-      await saveByHand('/Sales/tasks/Visit.md', '---\ntitle: Visit Fernway\nstatus: soonish\n---\n');
+      await saveByHand('/Sales/tasks/Visit.md', '---\ntitle: Visit Acme\nstatus: soonish\n---\n');
       expect(await listed((row) => row.nodeId === visit.node.id)).toMatchObject({ status: null, lastGoodVersion: null });
 
       // A real change, after them all.

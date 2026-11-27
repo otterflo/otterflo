@@ -15,7 +15,7 @@ import { workspaceKeys, workspacesApi, type InboxJoinRequest } from "./api";
 
 /*
  * Requests to join (W89's Ask to join) in owners' and admins' Inbox: "Sam Lee asks to join
- * Fernway", with Deny (⌘⌫) and Let them in (⌘↵) once selected. Approving makes them a member, in
+ * Acme", with Deny (⌘⌫) and Let them in (⌘↵) once selected. Approving makes them a member, in
  * General (contracts/product-api.md, "Asking to join").
  */
 

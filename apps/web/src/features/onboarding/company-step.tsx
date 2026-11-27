@@ -56,7 +56,7 @@ const CARDS: Record<FindingKind, { label: string; icon: IconSvgElement; wide: bo
 };
 
 /**
- * W55, "We set up Fernway": each finding as a card with where it came from. The person edits or
+ * W55, "We set up Acme": each finding as a card with where it came from. The person edits or
  * removes any of them (Undo, or ⌘Z, brings one back) before confirming; nothing is applied until
  * then. "Start blank" leaves the findings for the plain form.
  */
@@ -224,7 +224,7 @@ function OtherWebsite({
         <Input
           autoFocus
           aria-label="Your company's website"
-          placeholder="fernway.com"
+          placeholder="acme.example"
           value={value}
           aria-invalid={problem ? true : undefined}
           onChange={(event) => {

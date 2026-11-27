@@ -63,26 +63,26 @@ describe('ids in addresses', () => {
 
 describe('links into the app', () => {
   it('builds workspace pages from WEB_URL', () => {
-    expect(workspaceUrl(WEB, 'fernway')).toBe(`${WEB}/w/fernway`);
-    expect(workspaceUrl(`${WEB}/`, 'fernway', '/settings/members')).toBe(`${WEB}/w/fernway/settings/members`);
-    expect(workspaceUrl(WEB, 'fernway', 'chats')).toBe(`${WEB}/w/fernway/chats`);
-    expect(inboxUrl(WEB, 'fernway-hq')).toBe(`${WEB}/w/fernway-hq/inbox`);
+    expect(workspaceUrl(WEB, 'acme')).toBe(`${WEB}/w/acme`);
+    expect(workspaceUrl(`${WEB}/`, 'acme', '/settings/members')).toBe(`${WEB}/w/acme/settings/members`);
+    expect(workspaceUrl(WEB, 'acme', 'chats')).toBe(`${WEB}/w/acme/chats`);
+    expect(inboxUrl(WEB, 'acme-hq')).toBe(`${WEB}/w/acme-hq/inbox`);
   });
 
   it('builds item pages with a readable part', () => {
-    expect(fileUrl(WEB, 'fernway', { id: ID, name: 'Launch plan.md' })).toBe(`${WEB}/w/fernway/files/launch-plan-${COMPACT}`);
-    expect(fileUrl(WEB, 'fernway', { id: ID, name: '東京.md' })).toBe(`${WEB}/w/fernway/files/${COMPACT}`);
-    expect(chatUrl(WEB, 'fernway', { id: ID, title: 'Q4 renewals' })).toBe(`${WEB}/w/fernway/chats/q4-renewals-${COMPACT}`);
-    expect(chatUrl(WEB, 'fernway', { id: ID, title: null })).toBe(`${WEB}/w/fernway/chats/${COMPACT}`);
-    expect(taskUrl(WEB, 'fernway', { id: 'MKT-12', title: 'Draft launch emails' })).toBe(`${WEB}/w/fernway/tasks/MKT-12/draft-launch-emails`);
-    expect(taskUrl(WEB, 'fernway', { id: 'MKT-12', title: '' })).toBe(`${WEB}/w/fernway/tasks/MKT-12`);
-    expect(taskUrl(WEB, 'fernway', { id: 'MKT-12', title: '!!!' })).toBe(`${WEB}/w/fernway/tasks/MKT-12`);
-    expect(projectUrl(WEB, 'fernway', { id: ID, name: 'Spring launch' })).toBe(`${WEB}/w/fernway/projects/spring-launch-${COMPACT}`);
+    expect(fileUrl(WEB, 'acme', { id: ID, name: 'Launch plan.md' })).toBe(`${WEB}/w/acme/files/launch-plan-${COMPACT}`);
+    expect(fileUrl(WEB, 'acme', { id: ID, name: '東京.md' })).toBe(`${WEB}/w/acme/files/${COMPACT}`);
+    expect(chatUrl(WEB, 'acme', { id: ID, title: 'Q4 renewals' })).toBe(`${WEB}/w/acme/chats/q4-renewals-${COMPACT}`);
+    expect(chatUrl(WEB, 'acme', { id: ID, title: null })).toBe(`${WEB}/w/acme/chats/${COMPACT}`);
+    expect(taskUrl(WEB, 'acme', { id: 'MKT-12', title: 'Draft launch emails' })).toBe(`${WEB}/w/acme/tasks/MKT-12/draft-launch-emails`);
+    expect(taskUrl(WEB, 'acme', { id: 'MKT-12', title: '' })).toBe(`${WEB}/w/acme/tasks/MKT-12`);
+    expect(taskUrl(WEB, 'acme', { id: 'MKT-12', title: '!!!' })).toBe(`${WEB}/w/acme/tasks/MKT-12`);
+    expect(projectUrl(WEB, 'acme', { id: ID, name: 'Spring launch' })).toBe(`${WEB}/w/acme/projects/spring-launch-${COMPACT}`);
   });
 
   it('encodes each segment', () => {
     expect(workspaceUrl(WEB, 'a/b')).toBe(`${WEB}/w/a%2Fb`);
-    expect(taskUrl(WEB, 'fernway', { id: 'MKT 1/2', title: 'x' })).toBe(`${WEB}/w/fernway/tasks/MKT%201%2F2/x`);
+    expect(taskUrl(WEB, 'acme', { id: 'MKT 1/2', title: 'x' })).toBe(`${WEB}/w/acme/tasks/MKT%201%2F2/x`);
   });
 
   it('builds invitation links without a workspace', () => {

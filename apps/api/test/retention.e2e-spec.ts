@@ -46,12 +46,12 @@ describe('retention (e2e)', () => {
 
   it("clears a lookup's email and client address after 30 days, and deletes it when no workspace was made from it", async () => {
     const alex = await t.signUp('Alex Morgan');
-    const { id: workspaceId } = await t.createWorkspace(alex.agent, 'Fernway');
+    const { id: workspaceId } = await t.createWorkspace(alex.agent, 'Acme');
     const lookup = async (createdAt: Date, extra: { workspaceId?: string } = {}) =>
       (
         await t.db.query(
           `INSERT INTO onboarding_lookups (email, user_id, client_ip, domain, website, status, workspace_id, created_at)
-           VALUES ($1, $2, '203.0.113.7', 'fernway.example', 'https://fernway.example/', 'done', $3, $4) RETURNING id`,
+           VALUES ($1, $2, '203.0.113.7', 'acme.example', 'https://acme.example/', 'done', $3, $4) RETURNING id`,
           [alex.email, alex.userId, extra.workspaceId ?? null, createdAt],
         )
       ).rows[0].id as string;
@@ -70,7 +70,7 @@ describe('retention (e2e)', () => {
       (await t.db.query(`SELECT id, email, client_ip, domain, workspace_id FROM onboarding_lookups WHERE id = ANY($1::uuid[])`, [[unused, madeWorkspace, inOnboarding, young]])).rows.map((row) => [row.id, row]),
     );
     expect(rows.has(unused)).toBe(false);
-    expect(rows.get(madeWorkspace)).toMatchObject({ email: null, client_ip: null, domain: 'fernway.example', workspace_id: workspaceId });
+    expect(rows.get(madeWorkspace)).toMatchObject({ email: null, client_ip: null, domain: 'acme.example', workspace_id: workspaceId });
     expect(rows.get(inOnboarding)).toMatchObject({ email: null, client_ip: null });
     expect(rows.get(young)).toMatchObject({ email: alex.email, client_ip: '203.0.113.7' });
     expect((await t.db.query(`SELECT lookup_id FROM workspace_onboarding WHERE workspace_id = $1`, [workspaceId])).rows[0].lookup_id).toBe(inOnboarding);

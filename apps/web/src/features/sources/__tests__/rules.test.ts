@@ -24,7 +24,7 @@ import {
   withDraft,
 } from "../rules";
 
-// Fernway Software: Customer data owns the source; Go-to-market is Sales and Marketing.
+// Acme Software: Customer data owns the source; Go-to-market is Sales and Marketing.
 const TEAMS = { general: "t-general", data: "t-data", sales: "t-sales", marketing: "t-marketing", dev: "t-dev" };
 const owners: Audience = { id: "a-owners", name: "Customer data", teamIds: [TEAMS.data], dbRole: "otterflo_customer_data" };
 const gtm: Audience = { id: "a-gtm", name: "Go-to-market", teamIds: [TEAMS.sales, TEAMS.marketing], dbRole: "otterflo_go_to_market" };

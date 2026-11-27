@@ -39,14 +39,14 @@ describe("the DownloadURL value", () => {
   });
 
   it("uses a configured base, without a trailing slash", () => {
-    expect(downloadsBase("https://files.fernway.example/dl/", "https://app.fernway.example")).toBe("https://files.fernway.example/dl");
+    expect(downloadsBase("https://files.acme.example/dl/", "https://app.acme.example")).toBe("https://files.acme.example/dl");
   });
 
   it("keeps colons and control characters out of the name, which would split the value", () => {
     expect(dragFileName("Q3: plan.md")).toBe("Q3- plan.md");
     expect(dragFileName("a\u0000b\nc.txt")).toBe("a-b-c.txt");
     expect(dragFileName("   ")).toBe("download");
-    expect(dragFileName("Résumé – Fernway.pdf")).toBe("Résumé – Fernway.pdf");
+    expect(dragFileName("Résumé – Acme.pdf")).toBe("Résumé – Acme.pdf");
   });
 
   it("sends the media type's essence, and octet-stream for one it can't carry", () => {

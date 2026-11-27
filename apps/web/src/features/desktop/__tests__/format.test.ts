@@ -6,7 +6,7 @@ import { staleKeys } from "../queries";
 const drive = (id: string, userId: string, on: boolean, onThisMac: number | null, total: number | null = onThisMac): DesktopDrive => ({
   id: `${userId}.${id}`,
   userId,
-  email: `${userId}@fernway.example`,
+  email: `${userId}@acme.example`,
   workspace: { id, name: id, slug: id, role: "owner" },
   name: id,
   on,
@@ -40,13 +40,13 @@ describe("desktop formatting", () => {
   });
 
   it("writes the command Terminal runs in the drive", () => {
-    expect(claudeCommand("~/Otterflo/Fernway")).toBe("cd ~/Otterflo/Fernway && claude");
+    expect(claudeCommand("~/Otterflo/Acme")).toBe("cd ~/Otterflo/Acme && claude");
     expect(claudeCommand("~/Otterflo/Alex's sandbox")).toBe("cd ~/'Otterflo/Alex'\\''s sandbox' && claude");
-    expect(claudeCommand("/Volumes/Work/Fernway Software")).toBe("cd '/Volumes/Work/Fernway Software' && claude");
+    expect(claudeCommand("/Volumes/Work/Acme Software")).toBe("cd '/Volumes/Work/Acme Software' && claude");
   });
 
   it("names MCP servers as the app does", () => {
-    expect(serverName("fernway")).toBe("otterflo-fernway");
+    expect(serverName("acme")).toBe("otterflo-acme");
     expect(serverName("Alex's sandbox")).toBe("otterflo-alex-s-sandbox");
     expect(serverName("")).toBe("otterflo");
   });

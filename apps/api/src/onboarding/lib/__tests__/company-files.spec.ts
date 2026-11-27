@@ -4,10 +4,10 @@ import { colorName, colorsMd, tokenId, tokensJson } from '../company-files.js';
 
 describe('tokens.json from onboarding (contracts/design.md, "The brand kit")', () => {
   it('names each color from its hue and lightness, the first as primary, with ids that are slugs of the names', () => {
-    const text = tokensJson({ shortName: 'Fernway', colors: ['#1F7A4D', '#a7d7b8', '#0F2E22'] }, 'logo.png');
+    const text = tokensJson({ shortName: 'Acme', colors: ['#1F7A4D', '#a7d7b8', '#0F2E22'] }, 'logo.png');
     expect(JSON.parse(text)).toEqual({
       format: 1,
-      name: 'Fernway',
+      name: 'Acme',
       colors: [
         { id: 'green-700', name: 'Green 700', value: '#1F7A4D', role: 'primary' },
         { id: 'green-300', name: 'Green 300', value: '#A7D7B8' },
@@ -21,7 +21,7 @@ describe('tokens.json from onboarding (contracts/design.md, "The brand kit")', (
   });
 
   it('reads back as the same kit through @otterflo/design', () => {
-    const text = tokensJson({ shortName: 'Fernway', colors: ['#4338CA', '#34D399', '#14142B', '#FFFFFF'] }, 'logo.svg');
+    const text = tokensJson({ shortName: 'Acme', colors: ['#4338CA', '#34D399', '#14142B', '#FFFFFF'] }, 'logo.svg');
     const kit = parseTokens(text);
     expect(kit).toEqual(JSON.parse(text));
     expect(kit!.colors.map((color) => [color.id, color.role ?? null])).toEqual([
@@ -33,7 +33,7 @@ describe('tokens.json from onboarding (contracts/design.md, "The brand kit")', (
   });
 
   it('keeps ids unique when two colors get the same name', () => {
-    const kit = JSON.parse(tokensJson({ shortName: 'Fernway', colors: ['#2563EB', '#2462EA', '#2563EC'] }, null));
+    const kit = JSON.parse(tokensJson({ shortName: 'Acme', colors: ['#2563EB', '#2462EA', '#2563EC'] }, null));
     expect(kit.colors.map((color: { id: string; name: string }) => [color.id, color.name])).toEqual([
       ['blue-500', 'Blue 500'],
       ['blue-500-2', 'Blue 500 2'],
@@ -71,7 +71,7 @@ describe('color names and token ids', () => {
 
 describe('colors.md', () => {
   it('lists the colors, the accent first', () => {
-    expect(colorsMd({ name: 'Fernway Software', colors: ['#1F7A4D', '#A7D7B8'] })).toBe('# Fernway Software colors\n\n- #1F7A4D (accent)\n- #A7D7B8\n');
-    expect(colorsMd({ name: 'Fernway Software', colors: [] })).toBe('# Fernway Software colors\n\n_No colors yet._\n');
+    expect(colorsMd({ name: 'Acme Software', colors: ['#1F7A4D', '#A7D7B8'] })).toBe('# Acme Software colors\n\n- #1F7A4D (accent)\n- #A7D7B8\n');
+    expect(colorsMd({ name: 'Acme Software', colors: [] })).toBe('# Acme Software colors\n\n_No colors yet._\n');
   });
 });

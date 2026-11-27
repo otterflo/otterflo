@@ -441,7 +441,7 @@ function Trail({ parts }: { parts: string[] }) {
   );
 }
 
-/** "Fernway brand kit", in green: the kit the design's templates are drawn with. */
+/** "Acme brand kit", in green: the kit the design's templates are drawn with. */
 function KitChip({ kit, loading }: { kit: BrandKit | null; loading: boolean }) {
   if (loading) return null;
   if (!kit) {

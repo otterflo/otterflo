@@ -16,7 +16,7 @@ type ToolResult = { isError?: boolean; content: Array<{ type: string; text: stri
 
 const TOKENS = {
   format: 1,
-  name: 'Fernway',
+  name: 'Acme',
   colors: [
     { id: 'indigo-600', name: 'Indigo 600', value: '#4338CA', role: 'primary' },
     { id: 'fern-500', name: 'Fern 500', value: '#34D399', role: 'accent' },
@@ -70,7 +70,7 @@ describe('designs (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(alex.agent, 'Fernway')).id;
+    ws = (await t.createWorkspace(alex.agent, 'Acme')).id;
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
     key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Claude Code' }).expect(201)).body.key;
@@ -146,7 +146,7 @@ describe('designs (e2e)', () => {
       const info = json(await call(client, 'design_get_info', { path }));
       expect(info.artboards.map((a: Json) => a.name)).toEqual(['Instagram post', 'LinkedIn post', 'Story']);
       expect(info.artboards[0]).toMatchObject({ id: instagram, preset: 'instagram-post', x: 0, y: 0, width: 1080, height: 1080, version: 1 });
-      expect(info.brandKit).toMatchObject({ found: true, name: 'Fernway', voice: '/General/Company/brand/brand.md' });
+      expect(info.brandKit).toMatchObject({ found: true, name: 'Acme', voice: '/General/Company/brand/brand.md' });
       expect(info.brandKit.colors[0]).toEqual({ id: 'indigo-600', name: 'Indigo 600', value: '#4338CA', role: 'primary', variable: 'var(--brand-primary)' });
       expect(info.brandKit.fonts[0]).toMatchObject({ family: 'Fraunces', variable: 'var(--brand-font-display)' });
       expect(info.assets).toEqual([{ name: 'mark.svg', size: MARK.length, src: '../assets/mark.svg' }]);

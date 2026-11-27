@@ -207,12 +207,12 @@ mod tests {
     fn tickets_round_trip() {
         let links = DownloadLinks::new("test-service-token");
         let (ws, node) = (Uuid::new_v4(), Uuid::new_v4());
-        let (ticket, exp) = links.mint("u_fernway", ws, node, 3).unwrap();
+        let (ticket, exp) = links.mint("u_acme", ws, node, 3).unwrap();
         let read = links.verify(&ticket).unwrap();
         assert_eq!(
             read,
             DownloadTicket {
-                user_id: "u_fernway".into(),
+                user_id: "u_acme".into(),
                 workspace_id: ws,
                 node_id: node,
                 version: 3,
@@ -239,9 +239,9 @@ mod tests {
                 "attachment; filename=\"plan.md\"; filename*=UTF-8''plan.md",
             ),
             (
-                "Fernway \"Q3\" plan.md",
-                "attachment; filename=\"Fernway _Q3_ plan.md\"; \
-                 filename*=UTF-8''Fernway%20%22Q3%22%20plan.md",
+                "Acme \"Q3\" plan.md",
+                "attachment; filename=\"Acme _Q3_ plan.md\"; \
+                 filename*=UTF-8''Acme%20%22Q3%22%20plan.md",
             ),
             (
                 "Café menu.pdf",

@@ -24,7 +24,7 @@ final class DriveCoreTests: XCTestCase {
     func testItemsAndContent() async throws {
         let root = try await h.core.item(for: .rootContainer)
         XCTAssertEqual(root.itemIdentifier, .rootContainer)
-        XCTAssertEqual(root.filename, "Fernway Software", "named after the workspace")
+        XCTAssertEqual(root.filename, "Acme Software", "named after the workspace")
         let plan = try await h.core.item(for: try identifier("Marketing/launch-plan.md"))
         XCTAssertEqual(plan.filename, "launch-plan.md")
         XCTAssertEqual(plan.parentItemIdentifier, try identifier("Marketing"))
@@ -189,9 +189,9 @@ final class DriveCoreTests: XCTestCase {
         try await h.core.perform(action: .openInClaudeCode, on: [plan])
         try await h.core.perform(action: .copyLink, on: [plan])
         XCTAssertEqual(h.system.opened.map(\.host), ["open", "claude-code"])
-        XCTAssertEqual(h.system.copied, ["http://app.otterflo.localhost:4300/w/fernway/files/launch-plan-\(Links.compactId(plan.rawValue))"])
+        XCTAssertEqual(h.system.copied, ["http://app.otterflo.localhost:4300/w/acme/files/launch-plan-\(Links.compactId(plan.rawValue))"])
         try await h.core.perform(action: .copyLink, on: [.rootContainer])
-        XCTAssertEqual(h.system.copied.last, "http://app.otterflo.localhost:4300/w/fernway")
+        XCTAssertEqual(h.system.copied.last, "http://app.otterflo.localhost:4300/w/acme")
     }
 
     func testMaterializedItemsGetTheirBadge() async throws {

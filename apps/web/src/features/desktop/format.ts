@@ -51,7 +51,7 @@ export function shellQuote(value: string): string {
   return /^[A-Za-z0-9_./~@%+=:,-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-/** "cd ~/Otterflo/Fernway && claude": what Terminal and iTerm run in the drive (D13). */
+/** "cd ~/Otterflo/Acme && claude": what Terminal and iTerm run in the drive (D13). */
 export function claudeCommand(displayPath: string): string {
   // `~/` stays unquoted so the shell expands it; the rest is quoted when it needs to be.
   const home = displayPath.startsWith("~/") ? "~/" : "";

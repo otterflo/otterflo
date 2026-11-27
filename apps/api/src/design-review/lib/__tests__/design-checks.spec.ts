@@ -5,7 +5,7 @@ import { designChecks } from '../design-checks.js';
 const KIT = parseTokens(
   JSON.stringify({
     format: 1,
-    name: 'Fernway',
+    name: 'Acme',
     colors: [{ id: 'indigo-600', name: 'Indigo 600', value: '#4338CA', role: 'primary' }],
     fonts: [{ id: 'display', name: 'Display', family: 'Fraunces' }],
   }),

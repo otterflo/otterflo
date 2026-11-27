@@ -107,7 +107,7 @@ pub fn domain_id(user_id: &str, workspace_id: &str) -> String {
 }
 
 /// Each workspace's name in Finder: its own, with the account's email added when another
-/// signed-in account has a workspace of the same name ("Alex's sandbox · alex@fernway.co").
+/// signed-in account has a workspace of the same name ("Alex's sandbox · alex@acme.example").
 pub fn display_names(accounts: &[Account]) -> HashMap<String, String> {
     let mut owners: HashMap<String, Vec<&str>> = HashMap::new();
     for account in accounts {
@@ -302,12 +302,12 @@ mod tests {
     #[test]
     fn adds_the_email_only_when_two_accounts_share_a_name() {
         let accounts = [
-            account("u1", "alex@fernway.co", &[("w1", "Fernway Software"), ("w2", "Alex's sandbox")]),
+            account("u1", "alex@acme.example", &[("w1", "Acme Software"), ("w2", "Alex's sandbox")]),
             account("u2", "alex@kestrel.studio", &[("w3", "Kestrel Studio"), ("w4", "Alex’s sandbox"), ("w5", "alex's SANDBOX ")]),
         ];
         let names = display_names(&accounts);
-        assert_eq!(names["u1.w1"], "Fernway Software");
-        assert_eq!(names["u1.w2"], "Alex's sandbox · alex@fernway.co");
+        assert_eq!(names["u1.w1"], "Acme Software");
+        assert_eq!(names["u1.w2"], "Alex's sandbox · alex@acme.example");
         assert_eq!(names["u2.w3"], "Kestrel Studio");
         // A curly apostrophe is another name; letter case isn't.
         assert_eq!(names["u2.w4"], "Alex’s sandbox");
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn one_account_never_adds_its_email() {
-        let accounts = [account("u1", "alex@fernway.co", &[("w1", "Sandbox"), ("w2", "Sandbox")])];
+        let accounts = [account("u1", "alex@acme.example", &[("w1", "Sandbox"), ("w2", "Sandbox")])];
         let names = display_names(&accounts);
         assert_eq!(names["u1.w1"], "Sandbox");
         assert_eq!(names["u1.w2"], "Sandbox");

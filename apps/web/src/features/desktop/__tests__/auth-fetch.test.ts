@@ -4,7 +4,7 @@ import { DESKTOP_EVENT } from "../bridge";
 import { fakeBridge } from "./bridge.test";
 
 const API = "http://api.otterflo.localhost:4300";
-const PAGE = "http://app.otterflo.localhost:4300/w/fernway";
+const PAGE = "http://app.otterflo.localhost:4300/w/acme";
 
 describe("the active account's token on API calls", () => {
   it("only for the product API's origin", () => {

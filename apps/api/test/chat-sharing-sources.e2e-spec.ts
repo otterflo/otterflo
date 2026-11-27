@@ -79,7 +79,7 @@ describe('data sources in shared chats (e2e)', () => {
   const source = async (name: string, teamId: string, table: string, columns: string[]) => {
     const created = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
-      .send({ name, kind: 'postgres', teamId, connection: { host: 'db.fernway.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
+      .send({ name, kind: 'postgres', teamId, connection: { host: 'db.acme.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
       .expect(201);
     await t.db.query(`UPDATE sources SET catalog = $2 WHERE id = $1`, [created.body.id, JSON.stringify(catalog(table, columns))]);
     return created.body.id as string;
@@ -110,7 +110,7 @@ describe('data sources in shared chats (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     const owner = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(owner.agent, 'Fernway Software')).id;
+    ws = (await t.createWorkspace(owner.agent, 'Acme Software')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
     fern = await join(await t.signUp('Fern Alder'), 'member');

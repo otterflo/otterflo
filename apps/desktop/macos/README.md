@@ -44,7 +44,7 @@ Otterflo Drive Dev (`DevHost/`) stands in for the app. It has ids and groups of 
 ```sh
 apps/desktop/macos/scripts/build-dev-host.sh
 dev=apps/desktop/macos/build/DevDerivedData/Build/Products/Debug/OtterfloDriveDev.app/Contents/MacOS/OtterfloDriveDev
-$dev add u7Qm2Kx9 4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b "Fernway Software"
+$dev add u7Qm2Kx9 4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b "Acme Software"
 $dev write u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b Sales/pricing-faq.md "Changed in Otterflo"
 $dev keep u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b Marketing on
 $dev list

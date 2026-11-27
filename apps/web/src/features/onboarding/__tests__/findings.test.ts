@@ -35,9 +35,9 @@ describe("the lookup's findings as cards", () => {
 describe("editing, removing and undoing", () => {
   it("shows an edit over the found value, and Undo goes back to what was found", () => {
     const name = find("name");
-    let draft = editFinding(emptyFindingsDraft, name, { kind: "name", name: "Fernway", shortName: "Fern" });
+    let draft = editFinding(emptyFindingsDraft, name, { kind: "name", name: "Acme", shortName: "Fern" });
     expect(isEdited(draft, "name")).toBe(true);
-    expect(shownValue(draft, name)).toEqual({ kind: "name", name: "Fernway", shortName: "Fern" });
+    expect(shownValue(draft, name)).toEqual({ kind: "name", name: "Acme", shortName: "Fern" });
     draft = revertEdit(draft, "name");
     expect(isEdited(draft, "name")).toBe(false);
     expect(shownValue(draft, name)).toEqual(name.value);
@@ -84,8 +84,8 @@ describe("what Confirm sends", () => {
     const draft = editFinding(emptyFindingsDraft, find("colours"), { kind: "colours", colours: ["#1F7A4D", "#A7D7B8", "#0F2E22"], accent: "#A7D7B8" });
     expect(companyInput(lookup, findings, draft)).toEqual({
       lookupId: "lookup-1",
-      name: "Fernway Software",
-      shortName: "Fernway",
+      name: "Acme Software",
+      shortName: "Acme",
       description: "Online booking and reminders for outpatient clinics.",
       colors: ["#A7D7B8", "#1F7A4D", "#0F2E22"],
       logo: { from: "lookup" },
@@ -107,8 +107,8 @@ describe("what Confirm sends", () => {
 
   it("names the workspace after the domain when the name was removed", () => {
     const input = companyInput(lookup, findings, removeFinding(emptyFindingsDraft, "name"));
-    expect(input.name).toBe("fernway.example");
-    expect(input.shortName).toBe("fernway.example");
+    expect(input.name).toBe("acme.example");
+    expect(input.shortName).toBe("acme.example");
   });
 
   it("keeps at most six colours, the accent first, without repeats", () => {

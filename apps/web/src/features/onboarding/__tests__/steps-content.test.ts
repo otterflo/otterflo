@@ -26,8 +26,8 @@ describe("the lookup's checklist (W54)", () => {
   it("names tools and pages the way the screens do", () => {
     expect(toolNames([{ name: "Intercom" }, { name: "HubSpot" }, { name: "Stripe" }])).toBe("Intercom, HubSpot and Stripe");
     expect(toolNames([{ name: "Intercom" }])).toBe("Intercom");
-    expect(pagePath("https://fernway.example/about/")).toBe("/about");
-    expect(pagePath("https://www.fernway.example/")).toBe("fernway.example");
+    expect(pagePath("https://acme.example/about/")).toBe("/about");
+    expect(pagePath("https://www.acme.example/")).toBe("acme.example");
   });
 });
 
@@ -76,16 +76,16 @@ describe("teams (W57)", () => {
 
 describe("people (W58)", () => {
   const colleagues = [
-    { userId: "u1", name: "Mei Tan", email: "Mei@fernway.example", image: null },
-    { userId: "u2", name: "Dana Brooks", email: "dana@fernway.example", image: null },
+    { userId: "u1", name: "Mei Tan", email: "Mei@acme.example", image: null },
+    { userId: "u2", name: "Dana Brooks", email: "dana@acme.example", image: null },
   ];
 
   it("invites ticked colleagues into their team, and typed addresses once", () => {
     let picks = initialPicks(colleagues);
     picks = setPick(picks, "u1", { teamId: "team-product" });
     picks = setPick(picks, "u2", { checked: false });
-    expect(invitations(colleagues, picks, ["sam@clinicpartners.example", "mei@fernway.example"], "admin")).toEqual([
-      { email: "mei@fernway.example", role: "member", teamIds: ["team-product"] },
+    expect(invitations(colleagues, picks, ["sam@clinicpartners.example", "mei@acme.example"], "admin")).toEqual([
+      { email: "mei@acme.example", role: "member", teamIds: ["team-product"] },
       { email: "sam@clinicpartners.example", role: "admin" },
     ]);
   });

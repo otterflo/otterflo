@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { hasVoice, parseVoice, plainInline } from "../voice";
 
-const BRAND_MD = `# Fernway voice
+const BRAND_MD = `# Acme voice
 
-Agents read this file before they write for Fernway.
+Agents read this file before they write for Acme.
 
 ## Do
 
@@ -59,7 +59,7 @@ describe("brand voice", () => {
   });
 
   it("is empty without the headings", () => {
-    const voice = parseVoice("# Fernway\n\nWe write plainly.\n- a list without a heading\n");
+    const voice = parseVoice("# Acme\n\nWe write plainly.\n- a list without a heading\n");
     expect(hasVoice(voice)).toBe(false);
   });
 

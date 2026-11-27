@@ -104,7 +104,7 @@ describe("words", () => {
   it("names the refusal as the board does", () => {
     expect(refusalTitle(refusal)).toBe("Marketing's November budget is spent");
     expect(refusalDetail(refusal)).toBe("$600.00 of $600. New runs in Marketing can't start until it resets on Dec 1, or an owner or admin lets one through.");
-    expect(refusalTitle({ budget: { ...marketing, scope: "workspace", name: "Fernway Software" }, month: "2026-11" })).toBe("The Fernway Software workspace's November budget is spent");
+    expect(refusalTitle({ budget: { ...marketing, scope: "workspace", name: "Acme Software" }, month: "2026-11" })).toBe("The Acme Software workspace's November budget is spent");
     expect(refusalTitle({ budget: { ...marketing, scope: "person", name: "Dana Reyes" }, month: "2026-12" })).toBe("Your December budget is spent");
     expect(refusalDetail({ ...refusal, budget: { ...marketing, scope: "person", name: "Dana Reyes" } })).toBe("$600.00 of $600. Your new runs can't start until it resets on Dec 1, or an owner or admin lets one through.");
   });
@@ -114,7 +114,7 @@ describe("words", () => {
     expect(runLimits(request().run)).toBe("Up to $5 · 30 min");
     expect(runLimits({ maxCostCents: 1_250, maxMinutes: 120 })).toBe("Up to $12.50 · 2 h");
     expect(allowNote(request())).toBe("Allow this run lets Marcus's one run go up to $5 over. Everyone else stays refused.");
-    const both = request({ budgets: [marketing, { id: "b-ws", scope: "workspace", name: "Fernway Software", teamId: null, userId: null }] });
+    const both = request({ budgets: [marketing, { id: "b-ws", scope: "workspace", name: "Acme Software", teamId: null, userId: null }] });
     expect(both.budgets.map((budget) => budget.id)).toEqual(["b-1", "b-ws"]);
     expect(allowNote(both)).toBe("Allow this run lets Marcus's one run go up to $5 past Marketing's and the workspace's budgets. Everyone else stays refused.");
     expect(runLabel(request().run)).toBe("MKT-15 Finish the pricing FAQ");

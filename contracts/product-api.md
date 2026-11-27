@@ -165,7 +165,7 @@ A workspace's `slug` is its address in the web app, `WEB_URL/w/{slug}`; every wo
 `GET /v1/workspace-addresses/check?slug=&workspaceId=` checks a slug as someone types it (W88c, W91c). Signed-in people (`403` for an API key).
 
 ```json
-{ "slug": "fernway-hq", "available": false, "reason": "taken" }
+{ "slug": "acme-hq", "available": false, "reason": "taken" }
 ```
 
 - `reason` is null when it's available, else `invalid` (it breaks the rules), `reserved` or `taken`.
@@ -176,10 +176,10 @@ A workspace's `slug` is its address in the web app, `WEB_URL/w/{slug}`; every wo
 
 ```json
 {
-  "slug": "fernway",
-  "currentSlug": "fernway-hq",
+  "slug": "acme",
+  "currentSlug": "acme-hq",
   "member": true,
-  "workspace": { "id": "0b9c…", "name": "Fernway Software", "slug": "fernway-hq", "role": "owner", "plan": null, "logo": null, "color": "#4A12E0", "lastActiveAt": null },
+  "workspace": { "id": "0b9c…", "name": "Acme Software", "slug": "acme-hq", "role": "owner", "plan": null, "logo": null, "color": "#4A12E0", "lastActiveAt": null },
   "joinRequest": null
 }
 ```

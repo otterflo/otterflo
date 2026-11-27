@@ -9,7 +9,7 @@ const ID_TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMDk4NzY1NDMyMSIsImVtYWlsIjoic
 describe('Google tokens at rest', () => {
   it('tells Better Auth ciphertext from the tokens Google gives', () => {
     expect(looksEncrypted('ya29.a0AfB_byC-access')).toBe(false);
-    expect(looksEncrypted('1//0gFernwayRefresh-token')).toBe(false);
+    expect(looksEncrypted('1//0gAcmeRefresh-token')).toBe(false);
     expect(looksEncrypted(ID_TOKEN)).toBe(false);
     expect(looksEncrypted('0a1b2c3d')).toBe(true);
     expect(looksEncrypted('$ba$1$0a1b')).toBe(true);

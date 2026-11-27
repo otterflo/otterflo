@@ -26,19 +26,19 @@ describe('shownStatus', () => {
 
 describe('withAllowances', () => {
   const marketing: BudgetState = { budgetId: 'b-team', scope: 'team', subjectId: 't', name: 'Marketing', limitCents: 600, spentCents: 600, heldCents: 0 };
-  const fernway: BudgetState = { budgetId: 'b-ws', scope: 'workspace', subjectId: 'w', name: 'Fernway Software', limitCents: 10_000, spentCents: 900, heldCents: 0 };
+  const acme: BudgetState = { budgetId: 'b-ws', scope: 'workspace', subjectId: 'w', name: 'Acme Software', limitCents: 10_000, spentCents: 900, heldCents: 0 };
 
   it("stretches only the allowed budget's limit, by the allowance", () => {
-    const stretched = withAllowances([marketing, fernway], new Map([['b-team', 500]]));
+    const stretched = withAllowances([marketing, acme], new Map([['b-team', 500]]));
     expect(stretched.map((budget) => budget.limitCents)).toEqual([1_100, 10_000]);
     // The budgets themselves are left as they are.
     expect(marketing.limitCents).toBe(600);
   });
 
   it('lets an allowed run borrow up to the allowance past a spent budget, and no more', () => {
-    const budgets = withAllowances([marketing, fernway], new Map([['b-team', 500]]));
+    const budgets = withAllowances([marketing, acme], new Map([['b-team', 500]]));
     expect(planGrant({ budgets, runRemainingCents: 2_000, minCents: 1, wantCents: 800 })).toEqual({ grantedCents: 500 });
-    const after = withAllowances([{ ...marketing, heldCents: 500 }, fernway], new Map([['b-team', 500]]));
+    const after = withAllowances([{ ...marketing, heldCents: 500 }, acme], new Map([['b-team', 500]]));
     const refused = planGrant({ budgets: after, runRemainingCents: 1_500, minCents: 1, wantCents: 100 });
     expect('refused' in refused && refused.refused !== 'run' && refused.refused.budgetId).toBe('b-team');
   });

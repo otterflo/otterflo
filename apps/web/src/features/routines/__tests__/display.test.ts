@@ -195,13 +195,13 @@ describe("firings", () => {
 describe("paused routines", () => {
   const viewer = { userId: "u1" };
   it("say why", () => {
-    expect(pausedText(routine({ name: "a", pausedReason: "failures" }), viewer, "Fernway").title).toBe("Paused after 3 failed runs in a row");
-    expect(pausedText(routine({ name: "a", pausedReason: "owner_left", owner: { userId: "u9", name: "Theo Grant" } }), viewer, "Fernway")).toEqual({
+    expect(pausedText(routine({ name: "a", pausedReason: "failures" }), viewer, "Acme").title).toBe("Paused after 3 failed runs in a row");
+    expect(pausedText(routine({ name: "a", pausedReason: "owner_left", owner: { userId: "u9", name: "Theo Grant" } }), viewer, "Acme")).toEqual({
       title: "Paused because its owner left",
-      chip: "Theo Grant left Fernway",
+      chip: "Theo Grant left Acme",
     });
-    expect(pausedText(routine({ name: "a", pausedReason: "manual", pausedBy: { userId: "u1", name: "Alex Morgan" } }), viewer, "Fernway").title).toBe("Paused by you");
-    expect(pausedText(routine({ name: "a", pausedReason: "lost_access" }), viewer, "Fernway").title).toBe("Paused: you can no longer open /Development");
+    expect(pausedText(routine({ name: "a", pausedReason: "manual", pausedBy: { userId: "u1", name: "Alex Morgan" } }), viewer, "Acme").title).toBe("Paused by you");
+    expect(pausedText(routine({ name: "a", pausedReason: "lost_access" }), viewer, "Acme").title).toBe("Paused: you can no longer open /Development");
   });
 
   it("know who can bring them back", () => {
