@@ -69,7 +69,7 @@ describe('access requests', () => {
       expect(askFrom(false)).toBe('admins');
       expect(canAnswer({ ...base, callerId: DANA, callerRole: 'admin', creatorIsMember: false })).toBe(true);
       expect(canAnswer({ ...base, callerId: DANA, callerRole: 'owner', creatorIsMember: false })).toBe(true);
-      expect(canAnswer({ ...base, callerId: 'lena', callerRole: 'member', creatorIsMember: false })).toBe(false);
+      expect(canAnswer({ ...base, callerId: 'reese', callerRole: 'member', creatorIsMember: false })).toBe(false);
     });
 
     it('is never the requester, admin or not', () => {

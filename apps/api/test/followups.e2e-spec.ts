@@ -20,7 +20,7 @@ const AVAILABLE = 'otterflo:agents:available';
 describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   let t: TestApp;
   let alex: Person;
-  let marcus: Person;
+  let casey: Person;
   let dana: Person;
   let ws: string;
   let marketing: { id: string; rootId: string };
@@ -69,11 +69,11 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    marcus = await join(await t.signUp('Marcus Lee'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'admin');
+    casey = await join(await t.signUp('Casey Carter'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'admin');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
-    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: casey.userId }).expect(204);
   });
   afterAll(async () => {
     for (const client of clients) await client.close().catch(() => undefined);
@@ -89,7 +89,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
 
   it('lists every agent: kind, logo, what this server can start and why not, models', async () => {
     await report();
-    const list = await agents(marcus);
+    const list = await agents(casey);
     expect(list.find((agent) => agent.id === 'otterflo')).toEqual({
       id: 'otterflo',
       name: 'Otterflo',
@@ -146,7 +146,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
 
   it('turns agents on and off for the workspace: owners and admins, not the built-in or the default agent', async () => {
     await report('sandbox:docker|runner-1', 'opencode|runner-1');
-    await setAgent(marcus, 'opencode', false).expect(403);
+    await setAgent(casey, 'opencode', false).expect(403);
     expect((await setAgent(alex, 'otterflo', false).expect(400)).body.error.message).toBe("Otterflo is the built-in agent, so it can't be turned off.");
     await setAgent(alex, 'otterflo', true).expect(200);
     await setAgent(alex, 'nobody', false).expect(404);
@@ -159,7 +159,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
 
     const off = (await setAgent(dana, 'opencode', false).expect(200)).body;
     expect(off).toMatchObject({ id: 'opencode', enabled: false, available: true });
-    expect((await agentEntry('opencode', marcus)).enabled).toBe(false);
+    expect((await agentEntry('opencode', casey)).enabled).toBe(false);
     const turnedOff = 'OpenCode is turned off for this workspace. An owner or admin can turn it on in the agent settings.';
     expect((await start(alex, await newTask('Off'), { agent: 'opencode' }).expect(400)).body.error.message).toBe(turnedOff);
     const chat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id;
@@ -194,7 +194,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
       approvalTimeoutSeconds: 240,
     });
     expect((await alex.agent.get(settingsPath()).expect(200)).body.fastModel).toBeNull();
-    await marcus.agent.patch(settingsPath()).send({ fastModel: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(403);
+    await casey.agent.patch(settingsPath()).send({ fastModel: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(403);
     const chosen = await alex.agent.patch(settingsPath()).send({ fastModel: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(200);
     expect(chosen.body.fastModel).toEqual({ provider: 'anthropic', id: 'claude-opus-5-5' });
     expect((await contextOf((await started()).id)).fastModel).toEqual({ provider: 'anthropic', id: 'claude-opus-5-5' });
@@ -208,28 +208,28 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   });
 
   it('lets every member list the runs they started', async () => {
-    const mine = (await start(marcus, await newTask('Marcus runs it')).expect(201)).body;
-    await marcus.agent.get(`/v1/workspaces/${ws}/runs`).expect(403);
-    const own = (await marcus.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[];
+    const mine = (await start(casey, await newTask('Casey runs it')).expect(201)).body;
+    await casey.agent.get(`/v1/workspaces/${ws}/runs`).expect(403);
+    const own = (await casey.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[];
     expect(own.map((item) => item.id)).toEqual([mine.id]);
-    expect((await marcus.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me&status=active`).expect(200)).body.map((item: Json) => item.id)).toEqual([mine.id]);
-    expect((await marcus.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me&status=finished`).expect(200)).body).toEqual([]);
-    await marcus.agent.get(`/v1/workspaces/${ws}/runs?startedBy=marcus`).expect(400);
-    // Alex's own list leaves Marcus's run out; the whole list has it.
+    expect((await casey.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me&status=active`).expect(200)).body.map((item: Json) => item.id)).toEqual([mine.id]);
+    expect((await casey.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me&status=finished`).expect(200)).body).toEqual([]);
+    await casey.agent.get(`/v1/workspaces/${ws}/runs?startedBy=casey`).expect(400);
+    // Alex's own list leaves Casey's run out; the whole list has it.
     expect(((await alex.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[]).some((item) => item.id === mine.id)).toBe(false);
     expect(((await alex.agent.get(`/v1/workspaces/${ws}/runs`).expect(200)).body as Json[]).some((item) => item.id === mine.id)).toBe(true);
-    await marcus.agent.post(`/v1/runs/${mine.id}/stop`).expect(202);
+    await casey.agent.post(`/v1/runs/${mine.id}/stop`).expect(202);
   });
 
   it('shows the run going in each chat', async () => {
-    const chatId = (await marcus.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
-    const chats = async () => (await marcus.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[];
+    const chatId = (await casey.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
+    const chats = async () => (await casey.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[];
     expect((await chats()).find((chat) => chat.id === chatId)!.activeRun).toBeNull();
-    const runId = (await marcus.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hello', agent: { id: 'otterflo' } }).expect(201)).body.runId;
+    const runId = (await casey.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hello', agent: { id: 'otterflo' } }).expect(201)).body.runId;
     expect((await chats()).find((chat) => chat.id === chatId)!.activeRun).toEqual({ id: runId, status: 'queued' });
     await emit(runId, 'run.started', {});
     await waitForRun(runId, 'running');
-    expect((await marcus.agent.get(`/v1/chats/${chatId}`).expect(200)).body.activeRun).toEqual({ id: runId, status: 'running' });
+    expect((await casey.agent.get(`/v1/chats/${chatId}`).expect(200)).body.activeRun).toEqual({ id: runId, status: 'running' });
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Hi.', usage: ZERO, changedFiles: [] });
     await waitForRun(runId, 'finished');
     expect((await chats()).find((chat) => chat.id === chatId)!.activeRun).toBeNull();
@@ -312,12 +312,12 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     expect((await alex.agent.get(reviews).expect(200)).body).toEqual([rewound.body]);
     expect((await alex.agent.get(`${reviews}?nodeIds=${nodeId},${randomUUID()}`).expect(200)).body).toHaveLength(1);
     await alex.agent.get(`${reviews}?nodeIds=nope`).expect(400);
-    expect((await marcus.agent.get(reviews).expect(200)).body).toEqual([]);
-    expect((await marcus.agent.put(`${reviews}/${nodeId}`).send({ version: 1, decision: 'kept' }).expect(200)).body).toMatchObject({ version: 1 });
+    expect((await casey.agent.get(reviews).expect(200)).body).toEqual([]);
+    expect((await casey.agent.put(`${reviews}/${nodeId}`).send({ version: 1, decision: 'kept' }).expect(200)).body).toMatchObject({ version: 1 });
     expect((await alex.agent.get(reviews).expect(200)).body[0]).toMatchObject({ version: 2, decision: 'rewound' });
-    // People review only files they can see: Marcus isn't in Sales; Dana, an admin, sees every team folder.
+    // People review only files they can see: Casey isn't in Sales; Dana, an admin, sees every team folder.
     const salesFile = await storage(alex, 'POST', `/v1/files?parentId=${sales.rootId}&name=pipeline.md`, undefined, 'Deals');
-    await marcus.agent.put(`${reviews}/${salesFile.body.node.id}`).send({ version: 1, decision: 'kept' }).expect(404);
+    await casey.agent.put(`${reviews}/${salesFile.body.node.id}`).send({ version: 1, decision: 'kept' }).expect(404);
     await dana.agent.put(`${reviews}/${salesFile.body.node.id}`).send({ version: 1, decision: 'kept' }).expect(200);
   });
 
@@ -351,7 +351,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     await alex.agent.post(tickets).send({ nodeId: other.id, parentId: file.id }).expect(400);
     await alex.agent.post(tickets).send({ nodeId: randomUUID(), parentId: archive.id }).expect(404);
     await alex.agent.post(tickets).send({ nodeId: 'nope', parentId: archive.id }).expect(400);
-    // Marcus can't change Sales, so its folder doesn't exist for him.
-    await marcus.agent.post(tickets).send({ nodeId: other.id, parentId: archive.id }).expect(404);
+    // Casey can't change Sales, so its folder doesn't exist for him.
+    await casey.agent.post(tickets).send({ nodeId: other.id, parentId: archive.id }).expect(404);
   });
 });

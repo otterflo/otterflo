@@ -139,7 +139,7 @@ function Cards() {
               <RadioGroupItem value="hidden" />
               <FieldContent>
                 <FieldTitle>Share with those parts hidden</FieldTitle>
-                <FieldDescription>Mei sees the answer, not the rows.</FieldDescription>
+                <FieldDescription>Robin sees the answer, not the rows.</FieldDescription>
               </FieldContent>
             </Field>
           </FieldLabel>
@@ -147,7 +147,7 @@ function Cards() {
             <Field orientation="horizontal">
               <RadioGroupItem value="ask" />
               <FieldContent>
-                <FieldTitle>Ask Dana to give Mei access</FieldTitle>
+                <FieldTitle>Ask Dana to give Robin access</FieldTitle>
                 <FieldDescription>Dana owns prod database.</FieldDescription>
               </FieldContent>
             </Field>

@@ -34,7 +34,7 @@ export class CommentAnchorDto {
 
 export class CreateCommentDto {
   @ApiProperty({
-    example: 'Drop the fern lower so the button can breathe. <@agent:claude-code>',
+    example: 'Drop the mark lower so the button can breathe. <@agent:claude-code>',
     maxLength: COMMENT_BODY_MAX,
     description: 'Plain text. Mention people as <@user:ID> and agents as <@agent:ID>; an agent mention starts a chat run with that agent.',
   })
@@ -132,7 +132,7 @@ export class CommentDto {
   @ApiProperty({ type: CommentAnchorViewDto, nullable: true, description: 'The pin. Null for a reply, or a comment on the whole file.' })
   anchor: CommentAnchorViewDto | null;
 
-  @ApiProperty({ example: 'Drop the fern lower so the button can breathe.' })
+  @ApiProperty({ example: 'Drop the mark lower so the button can breathe.' })
   body: string;
 
   @ApiProperty({ type: CommentPersonDto, description: 'Who wrote it (the person an agent wrote it for).' })

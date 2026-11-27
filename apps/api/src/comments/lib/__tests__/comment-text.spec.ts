@@ -19,7 +19,7 @@ describe('mentions', () => {
 
 describe('bodies', () => {
   it('trims, keeps line breaks as \\n, and refuses empty or long text', () => {
-    expect(cleanBody('  Drop the fern lower.\r\nThanks  ')).toBe('Drop the fern lower.\nThanks');
+    expect(cleanBody('  Drop the mark lower.\r\nThanks  ')).toBe('Drop the mark lower.\nThanks');
     expect(() => cleanBody('   ')).toThrow(CommentInputError);
     expect(() => cleanBody(3)).toThrow('A comment needs text.');
     expect(cleanBody('x'.repeat(COMMENT_BODY_MAX))).toHaveLength(COMMENT_BODY_MAX);

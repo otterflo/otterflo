@@ -18,13 +18,13 @@ describe('requesting access to a chat (e2e)', () => {
   /** Member of General only. */
   let sam: Person;
   /** Member of General and Finance. */
-  let lena: Person;
+  let reese: Person;
   /** Admin. */
   let dana: Person;
   /** A member who starts a chat, then is removed from the workspace. */
-  let tom: Person;
+  let logan: Person;
   /** In another workspace. */
-  let olga: Person;
+  let peyton: Person;
   let generalRoot: string;
   let financeRoot: string;
   let planNode: string;
@@ -61,17 +61,17 @@ describe('requesting access to a chat (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    lena = await join(await t.signUp('Lena Fischer'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'admin');
-    tom = await join(await t.signUp('Tom Becker'), 'member');
-    const outsider = await t.signUp('Olga Berg');
+    reese = await join(await t.signUp('Reese Lane'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    logan = await join(await t.signUp('Logan Ward'), 'member');
+    const outsider = await t.signUp('Peyton Mills');
     await t.createWorkspace(outsider.agent, 'Elsewhere');
-    olga = { ...outsider, key: '' };
+    peyton = { ...outsider, key: '' };
     const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
     generalRoot = teams.find((team) => team.isGeneral)!.rootId;
     const finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
     financeRoot = finance.rootId;
-    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: reese.userId }).expect(204);
     planNode = (await storage(alex, `/v1/files?parentId=${generalRoot}&name=plan.md`, '# Plan')).id;
     q4Node = (await storage(alex, `/v1/files?parentId=${financeRoot}&name=q4.md`, 'Revenue: 12')).id;
   });
@@ -116,7 +116,7 @@ describe('requesting access to a chat (e2e)', () => {
     expect(items).toEqual([
       { kind: 'access_request', request: expect.objectContaining({ id: request.id }), chat: { id: chat.id, title: 'Q4 review', creator: { userId: alex.userId, name: 'Alex Morgan' } }, handledAt: null },
     ]);
-    for (const person of [sam, lena, dana]) expect((await inbox(person)).some((item) => item.request.id === request.id)).toBe(false);
+    for (const person of [sam, reese, dana]) expect((await inbox(person)).some((item) => item.request.id === request.id)).toBe(false);
 
     // Approving gives the access asked for.
     const approved = await approve(alex, chat.id, request.id).expect(200);
@@ -153,18 +153,18 @@ describe('requesting access to a chat (e2e)', () => {
 
   it('denies, and tells the requester in their Inbox until they mark it done', async () => {
     const chat = await newChat(alex, 'Payroll');
-    const request = (await ask(lena, chat.id, { access: 'reply' }).expect(201)).body as Json;
+    const request = (await ask(reese, chat.id, { access: 'reply' }).expect(201)).body as Json;
     const denied = await deny(alex, chat.id, request.id, { note: 'This one has payroll in it.' }).expect(200);
     expect(denied.body).toMatchObject({ status: 'denied', answerNote: 'This one has payroll in it.', grantedAccess: null, answeredBy: { userId: alex.userId } });
 
     // Still no access, and they may ask again.
-    expect(await details(lena, chat.id)).toMatchObject({ canRequestAccess: true, request: null });
+    expect(await details(reese, chat.id)).toMatchObject({ canRequestAccess: true, request: null });
 
-    const notice = (await inbox(lena, '?status=open')).find((item) => item.request.id === request.id)!;
+    const notice = (await inbox(reese, '?status=open')).find((item) => item.request.id === request.id)!;
     expect(notice).toEqual({
       kind: 'access_denied',
       request: expect.objectContaining({ id: request.id, status: 'denied', answerNote: 'This one has payroll in it.' }),
-      // Lena can't read the chat, so its title isn't shown.
+      // Reese can't read the chat, so its title isn't shown.
       chat: { id: chat.id, title: null, creator: { userId: alex.userId, name: 'Alex Morgan' } },
       handledAt: null,
     });
@@ -172,17 +172,17 @@ describe('requesting access to a chat (e2e)', () => {
     expect((await inbox(alex, '?status=handled')).find((item) => item.request.id === request.id)).toMatchObject({ kind: 'access_request', request: { status: 'denied' } });
 
     // Marking done: only their own denials.
-    await lena.agent.post(`/v1/workspaces/${ws}/inbox/access-requests/done`).send({}).expect(400);
+    await reese.agent.post(`/v1/workspaces/${ws}/inbox/access-requests/done`).send({}).expect(400);
     expect((await sam.agent.post(`/v1/workspaces/${ws}/inbox/access-requests/done`).send({ requestIds: [request.id] }).expect(200)).body).toEqual({ requestIds: [] });
-    expect((await lena.agent.post(`/v1/workspaces/${ws}/inbox/access-requests/done`).send({ all: true }).expect(200)).body).toEqual({ requestIds: [request.id] });
-    expect((await inbox(lena, '?status=open')).some((item) => item.request.id === request.id)).toBe(false);
-    const done = (await inbox(lena, '?status=handled')).find((item) => item.request.id === request.id)!;
+    expect((await reese.agent.post(`/v1/workspaces/${ws}/inbox/access-requests/done`).send({ all: true }).expect(200)).body).toEqual({ requestIds: [request.id] });
+    expect((await inbox(reese, '?status=open')).some((item) => item.request.id === request.id)).toBe(false);
+    const done = (await inbox(reese, '?status=handled')).find((item) => item.request.id === request.id)!;
     expect(done.kind).toBe('access_denied');
     expect(done.handledAt).toBeTruthy();
 
     // An answered request can't be answered again or withdrawn.
     expect((await approve(alex, chat.id, request.id).expect(409)).body.error.details).toEqual({ status: 'denied' });
-    await withdraw(lena, chat.id, request.id).expect(409);
+    await withdraw(reese, chat.id, request.id).expect(409);
   });
 
   it('keeps one open request per person per chat', async () => {
@@ -193,7 +193,7 @@ describe('requesting access to a chat (e2e)', () => {
     expect(again.body.error.details.request).toMatchObject({ id: first.id, access: 'view', status: 'open' });
     // Two at once: still one.
     const other = await newChat(alex, 'Roadmap 2');
-    const both = await Promise.all([ask(lena, other.id, { access: 'view' }), ask(lena, other.id, { access: 'view' })]);
+    const both = await Promise.all([ask(reese, other.id, { access: 'view' }), ask(reese, other.id, { access: 'view' })]);
     expect(both.map((res) => res.status).sort()).toEqual([201, 409]);
     const { rows } = await t.db.query(`SELECT count(*)::int AS n FROM chat_access_requests WHERE chat_id = $1 AND status = 'open'`, [other.id]);
     expect(rows[0].n).toBe(1);
@@ -201,7 +201,7 @@ describe('requesting access to a chat (e2e)', () => {
 
   it("refuses people outside the workspace, API keys, and notes that aren't plain text", async () => {
     const chat = await newChat(alex, 'Hiring');
-    await ask(olga, chat.id, { access: 'view' }).expect(404);
+    await ask(peyton, chat.id, { access: 'view' }).expect(404);
     await ask(sam, randomUUID(), { access: 'view' }).expect(404);
     expect((await withKey(sam).post(`/v1/chats/${chat.id}/access-requests`, { access: 'view' }).expect(403)).body.error.message).toBe(
       'Ask for access to a chat signed in, not with an API key.',
@@ -226,10 +226,10 @@ describe('requesting access to a chat (e2e)', () => {
     const request = (await ask(sam, chat.id, { access: 'view' }).expect(201)).body as Json;
     // Not the requester, another member, an admin, or someone outside.
     expect((await approve(sam, chat.id, request.id).expect(403)).body.error.message).toBe("You can't answer your own request.");
-    expect((await approve(lena, chat.id, request.id).expect(403)).body.error.message).toBe("Only the chat's creator can answer this request.");
+    expect((await approve(reese, chat.id, request.id).expect(403)).body.error.message).toBe("Only the chat's creator can answer this request.");
     await approve(dana, chat.id, request.id).expect(403);
     await deny(dana, chat.id, request.id).expect(403);
-    await approve(olga, chat.id, request.id).expect(404);
+    await approve(peyton, chat.id, request.id).expect(404);
     // Not with the creator's API key, and not on another chat's path.
     await withKey(alex).post(`/v1/chats/${chat.id}/access-requests/${request.id}/approve`, {}).expect(403);
     const elsewhere = await newChat(alex, 'Elsewhere');
@@ -237,31 +237,31 @@ describe('requesting access to a chat (e2e)', () => {
     await approve(alex, chat.id, randomUUID()).expect(404);
     await approve(alex, chat.id, 'not-an-id').expect(404);
     // A member it is shared with can't answer either.
-    await alex.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: lena.userId, access: 'reply' }] }).expect(200);
-    await approve(lena, chat.id, request.id).expect(403);
+    await alex.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: reese.userId, access: 'reply' }] }).expect(200);
+    await approve(reese, chat.id, request.id).expect(403);
     expect((await approve(alex, chat.id, request.id).expect(200)).body.status).toBe('approved');
   });
 
   it('goes to owners and admins once the creator has left, never to the requester', async () => {
-    const chat = await newChat(tom, 'Vendor shortlist');
-    await tom.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Shortlist', attachments: [{ nodeId: planNode }] }).expect(201);
+    const chat = await newChat(logan, 'Vendor shortlist');
+    await logan.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Shortlist', attachments: [{ nodeId: planNode }] }).expect(201);
     const before = (await ask(sam, chat.id, { access: 'view' }).expect(201)).body as Json;
-    expect((await inbox(tom, '?status=open')).map((item) => item.request.id)).toEqual([before.id]);
+    expect((await inbox(logan, '?status=open')).map((item) => item.request.id)).toEqual([before.id]);
     expect((await inbox(dana, '?status=open')).some((item) => item.request.id === before.id)).toBe(false);
 
-    // Tom is removed from the workspace: his chat stays, and its requests move to the owners and admins.
-    await alex.agent.delete(`/v1/workspaces/${ws}/members/${tom.userId}`).expect(204);
-    const forbidden = await lena.agent.get(`/v1/chats/${chat.id}`).expect(403);
-    expect(forbidden.body.error.message).toBe('Tom Becker started this chat and has left the workspace. Ask an owner or admin for access.');
-    expect(forbidden.body.error.details).toEqual({ creator: { userId: tom.userId, name: 'Tom Becker' }, askFrom: 'admins', canRequestAccess: true, request: null });
+    // Logan is removed from the workspace: his chat stays, and its requests move to the owners and admins.
+    await alex.agent.delete(`/v1/workspaces/${ws}/members/${logan.userId}`).expect(204);
+    const forbidden = await reese.agent.get(`/v1/chats/${chat.id}`).expect(403);
+    expect(forbidden.body.error.message).toBe('Logan Ward started this chat and has left the workspace. Ask an owner or admin for access.');
+    expect(forbidden.body.error.details).toEqual({ creator: { userId: logan.userId, name: 'Logan Ward' }, askFrom: 'admins', canRequestAccess: true, request: null });
 
     for (const person of [dana, alex]) {
       const item = (await inbox(person, '?status=open')).find((entry) => entry.request.id === before.id)!;
       // They can't read the chat, so no title.
-      expect(item).toMatchObject({ kind: 'access_request', chat: { id: chat.id, title: null, creator: { userId: tom.userId, name: 'Tom Becker' } } });
+      expect(item).toMatchObject({ kind: 'access_request', chat: { id: chat.id, title: null, creator: { userId: logan.userId, name: 'Logan Ward' } } });
     }
-    expect((await inbox(lena)).some((item) => item.request.id === before.id)).toBe(false);
-    expect((await approve(lena, chat.id, before.id).expect(403)).body.error.message).toBe('Only owners and admins can answer this request.');
+    expect((await inbox(reese)).some((item) => item.request.id === before.id)).toBe(false);
+    expect((await approve(reese, chat.id, before.id).expect(403)).body.error.message).toBe('Only owners and admins can answer this request.');
 
     // An admin who asks for herself needs another owner or admin.
     const own = (await ask(dana, chat.id, { access: 'view' }).expect(201)).body as Json;
@@ -291,9 +291,9 @@ describe('requesting access to a chat (e2e)', () => {
     expect((await sam.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.access).toBe('view');
 
     // A reply request can be approved as view.
-    const replyAsked = (await ask(lena, chat.id, { access: 'reply' }).expect(201)).body as Json;
+    const replyAsked = (await ask(reese, chat.id, { access: 'reply' }).expect(201)).body as Json;
     expect((await approve(alex, chat.id, replyAsked.id, { access: 'view' }).expect(200)).body).toMatchObject({ access: 'reply', grantedAccess: 'view' });
-    expect((await lena.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.access).toBe('view');
+    expect((await reese.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.access).toBe('view');
 
     // Shared with reply meanwhile: approving view leaves reply.
     const other = await newChat(alex, 'Budget 2');
@@ -311,8 +311,8 @@ describe('requesting access to a chat (e2e)', () => {
     expect((await approve(alex, chat.id, request.id).expect(200)).body).toMatchObject({ status: 'approved', grantedAccess: 'reply' });
 
     const another = await newChat(alex, 'Launch 2');
-    const asked = (await ask(lena, another.id, { access: 'view' }).expect(201)).body as Json;
-    await alex.agent.put(`/v1/chats/${another.id}/members`).send({ people: [{ userId: lena.userId, access: 'reply' }] }).expect(200);
+    const asked = (await ask(reese, another.id, { access: 'view' }).expect(201)).body as Json;
+    await alex.agent.put(`/v1/chats/${another.id}/members`).send({ people: [{ userId: reese.userId, access: 'reply' }] }).expect(200);
     const { rows } = await t.db.query(`SELECT status, granted_access, answered_by FROM chat_access_requests WHERE id = $1`, [asked.id]);
     expect(rows[0]).toEqual({ status: 'approved', granted_access: 'view', answered_by: alex.userId });
   });
@@ -320,7 +320,7 @@ describe('requesting access to a chat (e2e)', () => {
   it('withdraws, and expires after its time', async () => {
     const chat = await newChat(alex, 'Offsite');
     const request = (await ask(sam, chat.id, { access: 'view' }).expect(201)).body as Json;
-    expect((await withdraw(lena, chat.id, request.id).expect(403)).body.error.message).toBe('Only the person who asked can withdraw a request.');
+    expect((await withdraw(reese, chat.id, request.id).expect(403)).body.error.message).toBe('Only the person who asked can withdraw a request.');
     await withKey(sam).delete(`/v1/chats/${chat.id}/access-requests/${request.id}`).expect(403);
     await withdraw(sam, chat.id, request.id).expect(204);
     await withdraw(sam, chat.id, request.id).expect(204);
@@ -348,15 +348,15 @@ describe('requesting access to a chat (e2e)', () => {
     const chat = await newChat(alex, 'Rate limits');
     // The third request on this chat today (the first two withdrawn) is the last one allowed.
     for (let i = 0; i < 3; i += 1) {
-      const request = (await ask(lena, chat.id, { access: 'view' }).expect(201)).body as Json;
-      await withdraw(lena, chat.id, request.id).expect(204);
+      const request = (await ask(reese, chat.id, { access: 'view' }).expect(201)).body as Json;
+      await withdraw(reese, chat.id, request.id).expect(204);
     }
-    const limited = await ask(lena, chat.id, { access: 'view' }).expect(429);
+    const limited = await ask(reese, chat.id, { access: 'view' }).expect(429);
     expect(limited.body.error).toEqual({ code: 'rate_limited', message: 'You have asked for access to this chat 3 times today. Try again tomorrow.' });
     expect(Number(limited.headers['retry-after'])).toBeGreaterThan(23 * 60 * 60);
 
     // Across chats: requests made this hour count, wherever they were.
-    const fresh = await join(await t.signUp('Kim Tanaka'), 'member');
+    const fresh = await join(await t.signUp('Dakota Webb'), 'member');
     const chats = await Promise.all(Array.from({ length: 11 }, (_, i) => newChat(alex, `Chat ${i}`)));
     for (const each of chats.slice(0, 10)) await ask(fresh, each.id, { access: 'view' }).expect(201);
     const over = await ask(fresh, chats[10]!.id, { access: 'view' }).expect(429);
@@ -366,7 +366,7 @@ describe('requesting access to a chat (e2e)', () => {
 
   it('drops a request when its requester leaves the workspace', async () => {
     const chat = await newChat(alex, 'Leaving');
-    const leaver = await join(await t.signUp('Ravi Menon'), 'member');
+    const leaver = await join(await t.signUp('Harper Hill'), 'member');
     const request = (await ask(leaver, chat.id, { access: 'view' }).expect(201)).body as Json;
     await leaver.agent.delete(`/v1/workspaces/${ws}/members/${leaver.userId}`).expect(204);
     expect((await inbox(alex)).some((item) => item.request.id === request.id)).toBe(false);

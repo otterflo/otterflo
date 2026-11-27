@@ -311,7 +311,7 @@ export function runsTodayTone(runsToday: number, max: number): "normal" | "warni
 export interface PausedText {
   /** The banner's lead: "Paused after 3 failed runs in a row". */
   title: string;
-  /** The list's chip: "3 failed runs in a row", "Theo Grant left Acme". */
+  /** The list's chip: "3 failed runs in a row", "Charlie Grant left Acme". */
   chip: string;
 }
 

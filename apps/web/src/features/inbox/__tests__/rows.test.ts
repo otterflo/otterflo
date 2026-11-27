@@ -17,7 +17,7 @@ function request(id: string, createdAt: string): SpendRequest {
     role: "approver",
     budget: { ...marketing, month: "2026-11", limitCents: 100, raisedCents: 0, spentCents: 100, heldCents: 0 },
     month: "2026-11",
-    askedBy: { userId: "u-marcus", name: "Marcus Lee" },
+    askedBy: { userId: "u-casey", name: "Casey Carter" },
     run: { kind: "task", taskId: "MKT-1", title: "Plan", agent: { id: "otterflo", name: "Otterflo" }, maxCostCents: 500, maxMinutes: 30 },
     allowCents: 500,
     spenders: [],

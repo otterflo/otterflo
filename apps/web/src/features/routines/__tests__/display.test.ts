@@ -78,7 +78,7 @@ describe("the list", () => {
   const list = [
     routine({ name: "Flaky test sweep", runsToday: 22 }),
     routine({ name: "Metrics digest", state: "paused", pausedReason: "failures" }),
-    routine({ name: "Changelog draft", owner: { userId: "u2", name: "Mia Lee" }, folder: { ...base.folder, teamId: "mkt" }, action: { kind: "task", title: "t", description: "", status: "todo" } }),
+    routine({ name: "Changelog draft", owner: { userId: "u2", name: "Mia Carter" }, folder: { ...base.folder, teamId: "mkt" }, action: { kind: "task", title: "t", description: "", status: "todo" } }),
   ];
 
   it("groups active and paused, by name", () => {
@@ -196,9 +196,9 @@ describe("paused routines", () => {
   const viewer = { userId: "u1" };
   it("say why", () => {
     expect(pausedText(routine({ name: "a", pausedReason: "failures" }), viewer, "Acme").title).toBe("Paused after 3 failed runs in a row");
-    expect(pausedText(routine({ name: "a", pausedReason: "owner_left", owner: { userId: "u9", name: "Theo Grant" } }), viewer, "Acme")).toEqual({
+    expect(pausedText(routine({ name: "a", pausedReason: "owner_left", owner: { userId: "u9", name: "Charlie Grant" } }), viewer, "Acme")).toEqual({
       title: "Paused because its owner left",
-      chip: "Theo Grant left Acme",
+      chip: "Charlie Grant left Acme",
     });
     expect(pausedText(routine({ name: "a", pausedReason: "manual", pausedBy: { userId: "u1", name: "Alex Morgan" } }), viewer, "Acme").title).toBe("Paused by you");
     expect(pausedText(routine({ name: "a", pausedReason: "lost_access" }), viewer, "Acme").title).toBe("Paused: you can no longer open /Development");

@@ -76,7 +76,7 @@ describe("teams (W57)", () => {
 
 describe("people (W58)", () => {
   const colleagues = [
-    { userId: "u1", name: "Mei Tan", email: "Mei@acme.example", image: null },
+    { userId: "u1", name: "Robin Wells", email: "Robin@acme.example", image: null },
     { userId: "u2", name: "Dana Brooks", email: "dana@acme.example", image: null },
   ];
 
@@ -84,8 +84,8 @@ describe("people (W58)", () => {
     let picks = initialPicks(colleagues);
     picks = setPick(picks, "u1", { teamId: "team-product" });
     picks = setPick(picks, "u2", { checked: false });
-    expect(invitations(colleagues, picks, ["sam@clinicpartners.example", "mei@acme.example"], "admin")).toEqual([
-      { email: "mei@acme.example", role: "member", teamIds: ["team-product"] },
+    expect(invitations(colleagues, picks, ["sam@clinicpartners.example", "robin@acme.example"], "admin")).toEqual([
+      { email: "robin@acme.example", role: "member", teamIds: ["team-product"] },
       { email: "sam@clinicpartners.example", role: "admin" },
     ]);
   });

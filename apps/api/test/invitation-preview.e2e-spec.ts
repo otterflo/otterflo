@@ -28,7 +28,7 @@ describe('invite preview (e2e)', () => {
   const fresh = (label: string) => `${label}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}@example.com`;
   const preview = (id: string, agent = t.browser()) => agent.get(`/v1/invitations/${id}`);
   /** Someone with this email, signed up and signed in. */
-  const invitee = async (email: string, name = 'Kai Wong') => {
+  const invitee = async (email: string, name = 'Jamie Shaw') => {
     const agent = t.browser();
     const res = await agent.post('/api/auth/sign-up/email').send({ name, email, password: PASSWORD }).expect(200);
     return { agent, userId: res.body.user.id as string, email };
@@ -72,9 +72,9 @@ describe('invite preview (e2e)', () => {
     expect(JSON.stringify(res.body)).not.toContain(alex.email);
 
     // Someone else, signed in, sees the same.
-    const kai = await invitee(fresh('kai'));
-    expect((await preview(invitation.id, kai.agent).expect(200)).body).toMatchObject({ forYou: false, alreadyMember: false });
-    expect((await preview(invitation.id, kai.agent).expect(200)).body).not.toHaveProperty('teams');
+    const jamie = await invitee(fresh('jamie'));
+    expect((await preview(invitation.id, jamie.agent).expect(200)).body).toMatchObject({ forYou: false, alreadyMember: false });
+    expect((await preview(invitation.id, jamie.agent).expect(200)).body).not.toHaveProperty('teams');
     // A member of the workspace isn't the invitee either, but is already in.
     expect((await preview(invitation.id, alex.agent).expect(200)).body).toMatchObject({ forYou: false, alreadyMember: true });
     // An API key isn't a signed-in person.
@@ -87,14 +87,14 @@ describe('invite preview (e2e)', () => {
 
   it('shows the invitee, signed in, the teams they join, the people and the agents', async () => {
     const { alex, workspaceId, design, email, invitation } = await invited('Northwind Teams');
-    const others = await Promise.all(['Jordan Kim', 'Lee Park', 'Dana Cruz', 'Rui Costa'].map((name) => t.signUp(name)));
+    const others = await Promise.all(['Jordan Bailey', 'Drew Foster', 'Dana Ford', 'Jesse Marsh'].map((name) => t.signUp(name)));
     for (const person of others) await join(workspaceId, person);
     await t.db.query(`UPDATE users SET name = '' WHERE id = $1`, [others[0]!.userId]);
     // A runner can run OpenCode here; Claude Code is verified, but no runner has it.
     const until = String(Date.now() + 120_000);
     await t.redis.hset(AVAILABLE, `opencode|${WORKER}`, until, `sandbox:docker|${WORKER}`, until);
 
-    const sam = await invitee(email.toUpperCase(), 'Sam Lee');
+    const sam = await invitee(email.toUpperCase(), 'Sam Carter');
     const body = (await preview(invitation.id, sam.agent).expect(200)).body as Json;
     expect(body).toMatchObject({ status: 'pending', forYou: true, alreadyMember: false });
     // General first, then the invitation's own teams: not the teams it doesn't add them to.
@@ -107,8 +107,8 @@ describe('invite preview (e2e)', () => {
     expect(body.people.sample).toEqual([
       { name: 'Alex Morgan', image: null },
       { name: `${others[0]!.email[0]}•••@example.com`, image: null },
-      { name: 'Lee Park', image: null },
-      { name: 'Dana Cruz', image: null },
+      { name: 'Drew Foster', image: null },
+      { name: 'Dana Ford', image: null },
     ]);
     expect(JSON.stringify(body.people)).not.toContain(others[0]!.email);
     expect(body.agents).toEqual({
@@ -149,13 +149,13 @@ describe('invite preview (e2e)', () => {
     expect(await statusOf(canceled.invitation.id)).toMatchObject({ status: 'canceled', invitedBy: { name: 'Alex Morgan' } });
 
     const accepted = await invited('Accepted');
-    const lee = await invitee(accepted.email, 'Lee Park');
-    await lee.agent.post('/api/auth/organization/accept-invitation').send({ invitationId: accepted.invitation.id }).expect(200);
-    expect(await statusOf(accepted.invitation.id, lee.agent)).toMatchObject({ status: 'accepted', forYou: true, alreadyMember: true });
-    expect(await statusOf(accepted.invitation.id, lee.agent)).not.toHaveProperty('teams');
+    const drew = await invitee(accepted.email, 'Drew Foster');
+    await drew.agent.post('/api/auth/organization/accept-invitation').send({ invitationId: accepted.invitation.id }).expect(200);
+    expect(await statusOf(accepted.invitation.id, drew.agent)).toMatchObject({ status: 'accepted', forYou: true, alreadyMember: true });
+    expect(await statusOf(accepted.invitation.id, drew.agent)).not.toHaveProperty('teams');
 
     const declined = await invited('Declined');
-    const dana = await invitee(declined.email, 'Dana Cruz');
+    const dana = await invitee(declined.email, 'Dana Ford');
     await dana.agent.post('/api/auth/organization/reject-invitation').send({ invitationId: declined.invitation.id }).expect(200);
     expect(await statusOf(declined.invitation.id)).toMatchObject({ status: 'rejected', invitedBy: { name: 'Alex Morgan' } });
   });

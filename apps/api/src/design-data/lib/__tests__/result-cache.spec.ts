@@ -19,10 +19,10 @@ describe('the design data cache', () => {
   });
 
   it('seals values, so Redis never holds rows in the clear, and opens them only under their own key', () => {
-    const value = { rows: [{ email: 'jane.doe@acme.example' }] };
+    const value = { rows: [{ email: 'kendall.reed@acme.example' }] };
     const sealed = seal(value, key, 'k1');
     expect(sealed).toMatch(/^v1\./);
-    expect(sealed).not.toContain('jane');
+    expect(sealed).not.toContain('kendall');
     expect(open(sealed, key, 'k1')).toEqual(value);
     // Moved to another key, sealed under another secret, or tampered with: it doesn't open.
     expect(open(sealed, key, 'k2')).toBeNull();

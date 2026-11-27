@@ -84,7 +84,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
   /** Customer data and Customer success: the Support audience. */
   let sam: Person;
   /** Customer data and Finance: the Finance audience. */
-  let fern: Person;
+  let rowan: Person;
   /** Customer data only: the default audience. */
   let dana: Person;
   /** General only: can't open Customer data. */
@@ -110,12 +110,12 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Larkspur')).id;
     alex = { ...owner, key: '' };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    fern = await join(await t.signUp('Fern Alder'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'member');
-    max = await join(await t.signUp('Max Brandt'), 'member');
-    const data = await team(demo.folder, 'indigo', [sam, fern, dana]);
+    rowan = await join(await t.signUp('Rowan Alder'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'member');
+    max = await join(await t.signUp('Max Wood'), 'member');
+    const data = await team(demo.folder, 'indigo', [sam, rowan, dana]);
     const success = await team('Customer success', 'orange', [sam]);
-    const finance = await team('Finance', 'red', [fern]);
+    const finance = await team('Finance', 'red', [rowan]);
 
     const created = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
@@ -190,11 +190,11 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     const visible = (await query(sam, sql).expect(200)).body as Json;
     expect(visible.audience).toEqual({ id: expect.any(String), name: 'Support' });
     expect(visible.rows).toEqual([
-      [1, 'Ada', 'ada.holloway@quillfeathersystems.example'],
-      [2, 'Bruno', 'bruno.oakhurst@marrowbylogistics.example'],
+      [1, 'Ash', 'ash.holloway@quillfeathersystems.example'],
+      [2, 'Blair', 'blair.oakhurst@marrowbylogistics.example'],
     ]);
     expect(visible.columns.map((column: Json) => column.masked)).toEqual([false, false, false]);
-    const masked = (await query(fern, sql).expect(200)).body as Json;
+    const masked = (await query(rowan, sql).expect(200)).body as Json;
     expect(masked.audience.name).toBe('Finance');
     expect(masked.rows).toEqual([
       [1, 'A•••', 'a•••@quillfeathersystems.example'],
@@ -210,7 +210,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     expect(refused).toEqual({ code: 'invalid', message: 'Unknown column first_name.', details: { reason: 'check' } });
     expect((await query(dana, 'SELECT id, title FROM contacts ORDER BY id LIMIT 1').expect(200)).body.rows).toEqual([[1, 'Data Analyst']]);
     // Each sees the schema as their audience.
-    const schema = (await fern.agent.get(`/v1/sources/${sourceId}/schema`).expect(200)).body as Json;
+    const schema = (await rowan.agent.get(`/v1/sources/${sourceId}/schema`).expect(200)).body as Json;
     const contacts = schema.tables.find((table: Json) => table.name === 'contacts');
     expect(contacts.columns.map((column: Json) => `${column.name}:${column.access}`)).toEqual([
       'id:visible',
@@ -234,10 +234,10 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
       'SELECT pg_sleep(1)',
       'DELETE FROM contacts',
     ]) {
-      const refused = (await query(fern, sql).expect(400)).body.error as Json;
+      const refused = (await query(rowan, sql).expect(400)).body.error as Json;
       expect(refused.details, sql).toEqual({ reason: 'check' });
     }
-    const failed = (await query(fern, 'SELECT name::int FROM accounts').expect(400)).body.error as Json;
+    const failed = (await query(rowan, 'SELECT name::int FROM accounts').expect(400)).body.error as Json;
     expect(failed).toEqual({
       code: 'invalid',
       message: "A value in the query isn't valid for its type (SQLSTATE 22P02).",
@@ -258,17 +258,17 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     expect(listed[0].connection).toBeUndefined();
     await sam.agent.patch(`/v1/sources/${sourceId}`).send({ name: 'Mine now' }).expect(403);
     await sam.agent.get(`/v1/sources/${sourceId}/rules`).expect(403);
-    const outsider = await t.signUp('Olga Berg');
+    const outsider = await t.signUp('Peyton Mills');
     await outsider.agent.get(`/v1/sources/${sourceId}`).expect(404);
   });
 
   it("serves an agent run through the MCP tools as the run's person, and asks before a query", async () => {
-    const chat = (await fern.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Invoices' }).expect(201)).body as Json;
-    const runId = (await fern.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Who are our contacts?', agent: { id: 'otterflo' } }).expect(201)).body
+    const chat = (await rowan.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Invoices' }).expect(201)).body as Json;
+    const runId = (await rowan.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Who are our contacts?', agent: { id: 'otterflo' } }).expect(201)).body
       .runId as string;
-    const run = (await fern.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+    const run = (await rowan.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
     await t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', 'run.started', 'data', JSON.stringify({ run }));
-    await eventually(async () => ((await fern.agent.get(`/v1/runs/${runId}`).expect(200)).body.status === 'running' ? true : undefined));
+    await eventually(async () => ((await rowan.agent.get(`/v1/runs/${runId}`).expect(200)).body.status === 'running' ? true : undefined));
     const context = (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
     const client = new Client({ name: 'otterflo-agent', version: '1' });
     await client.connect(
@@ -285,13 +285,13 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     const described = text(await client.callTool({ name: 'describe_source', arguments: { source: demo.name, table: 'contacts' } }));
     expect(described.table.columns.map((column: Json) => column.name)).not.toContain('phone');
 
-    // query_source asks by default: the card goes to Fern, the run's person.
+    // query_source asks by default: the card goes to Rowan, the run's person.
     const held = client.callTool({ name: 'query_source', arguments: { source: demo.name, sql: 'SELECT id, email FROM contacts ORDER BY id LIMIT 1' } });
     const card = await eventually(async () =>
-      ((await fern.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((approval) => approval.runId === runId),
+      ((await rowan.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((approval) => approval.runId === runId),
     );
     expect(card.tool).toBe('query_source');
-    await fern.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+    await rowan.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
     const result = text(await held);
     expect(result.rows).toEqual([[1, 'a•••@quillfeathersystems.example']]);
     expect(result.audience.name).toBe('Finance');
@@ -300,11 +300,11 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
       isError: true,
       content: [{ type: 'text', text: 'No source named Somewhere else here. Use list_sources to see the ones you can query.' }],
     });
-    await fern.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+    await rowan.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 
   it('adds the demo source to a workspace with the dev helper', async () => {
-    const owner = await t.signUp('Ines Ivers');
+    const owner = await t.signUp('Ivy Ivers');
     const other = (await t.createWorkspace(owner.agent, 'Helper')).id;
     const key = (await owner.agent.post(`/v1/workspaces/${other}/api-keys`).send({ name: 'Helper' }).expect(201)).body.key as string;
     // Not spawnSync: the API under test answers from this process.

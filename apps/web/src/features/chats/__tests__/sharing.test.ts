@@ -26,7 +26,7 @@ import { parseApprovals, parseRunEvent, type RunEvent } from "../run-types";
  */
 
 const alex = { userId: "u-alex", name: "Alex Morgan" };
-const mei = { userId: "u-mei", name: "Mei Chen" };
+const robin = { userId: "u-robin", name: "Robin Stone" };
 
 /** Raw events as the stream sends them, numbered from 1, through the real parser. */
 function events(...items: Array<[string, Record<string, unknown>]>): RunEvent[] {
@@ -158,10 +158,10 @@ describe("who may stop a run in a shared chat", () => {
   const alexsRun = { run: { ...run } } as unknown as Pick<RunState, "run">;
   it("lets the run's person, the chat's creator, owners and admins stop it; not other members", () => {
     expect(canStopRun(alexsRun, { viewerId: alex.userId, chatAccess: "reply", role: "member" })).toBe(true);
-    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "owner", role: "member" })).toBe(true);
-    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "view", role: "admin" })).toBe(true);
-    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "reply", role: "member" })).toBe(false);
-    expect(canStopRun(alexsRun, { viewerId: mei.userId, chatAccess: "view", role: "member" })).toBe(false);
+    expect(canStopRun(alexsRun, { viewerId: robin.userId, chatAccess: "owner", role: "member" })).toBe(true);
+    expect(canStopRun(alexsRun, { viewerId: robin.userId, chatAccess: "view", role: "admin" })).toBe(true);
+    expect(canStopRun(alexsRun, { viewerId: robin.userId, chatAccess: "reply", role: "member" })).toBe(false);
+    expect(canStopRun(alexsRun, { viewerId: robin.userId, chatAccess: "view", role: "member" })).toBe(false);
   });
 });
 
@@ -182,16 +182,16 @@ describe("a chat that isn't shared with the reader", () => {
 describe("sharing and renaming requests", () => {
   it("sends members, share checks, removals, renames and approval filters as the contract says", async () => {
     const request = vi.spyOn(api, "request").mockResolvedValue(undefined as never);
-    await chatsApi.putChatMembers("chat-1", [{ userId: mei.userId, access: "view" }]);
-    await chatsApi.shareCheck("chat-1", [mei.userId]);
-    await chatsApi.removeChatMember("chat-1", mei.userId);
+    await chatsApi.putChatMembers("chat-1", [{ userId: robin.userId, access: "view" }]);
+    await chatsApi.shareCheck("chat-1", [robin.userId]);
+    await chatsApi.removeChatMember("chat-1", robin.userId);
     await chatsApi.renameChat("chat-1", "Churn, Q4");
     await chatsApi.renameChat("chat-1", null);
     await chatsApi.listApprovals("ws-1", ["allowed", "denied", "expired"], { since: "2026-11-23T08:00:00.000Z", limit: 50 });
     expect(request.mock.calls).toEqual([
-      ["PUT", "/v1/chats/chat-1/members", { people: [{ userId: mei.userId, access: "view" }] }],
-      ["POST", "/v1/chats/chat-1/share-check", { userIds: [mei.userId] }],
-      ["DELETE", `/v1/chats/chat-1/members/${mei.userId}`],
+      ["PUT", "/v1/chats/chat-1/members", { people: [{ userId: robin.userId, access: "view" }] }],
+      ["POST", "/v1/chats/chat-1/share-check", { userIds: [robin.userId] }],
+      ["DELETE", `/v1/chats/chat-1/members/${robin.userId}`],
       ["PATCH", "/v1/chats/chat-1", { title: "Churn, Q4" }],
       ["PATCH", "/v1/chats/chat-1", { title: null }],
       ["GET", "/v1/workspaces/ws-1/approvals?status=allowed%2Cdenied%2Cexpired&since=2026-11-23T08%3A00%3A00.000Z&limit=50"],

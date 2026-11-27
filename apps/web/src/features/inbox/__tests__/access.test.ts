@@ -17,7 +17,7 @@ const entry = (change: Partial<InboxAccessEntry> = {}, request: Partial<InboxAcc
   request: {
     id: "req-1",
     chatId: "chat-1",
-    requester: { userId: "u-aiko", name: "Aiko Tanaka", image: null },
+    requester: { userId: "u-blake", name: "Blake Price", image: null },
     access: "reply",
     note: "I'm taking over the renewal.",
     status: "open",
@@ -63,11 +63,11 @@ describe("access requests in the Inbox (W46)", () => {
   });
 
   it("titles each item from the person's side", () => {
-    expect(accessTitle(entry(), false)).toBe("Aiko Tanaka asks to reply in Accounts likely to churn");
-    expect(accessTitle(entry({}, { access: "view" }), true)).toBe("Aiko Tanaka asked to view in Accounts likely to churn");
+    expect(accessTitle(entry(), false)).toBe("Blake Price asks to reply in Accounts likely to churn");
+    expect(accessTitle(entry({}, { access: "view" }), true)).toBe("Blake Price asked to view in Accounts likely to churn");
     // An owner or admin answering for a creator who left doesn't see the title.
     expect(accessTitle(entry({ chat: { id: "chat-1", title: null, creator: { userId: "u-alex", name: "Alex Morgan" } } }), false)).toBe(
-      "Aiko Tanaka asks to reply in a chat",
+      "Blake Price asks to reply in a chat",
     );
     expect(accessTitle(entry({ kind: "access_denied", chat: { id: "chat-1", title: null, creator: { userId: "u-alex", name: "Alex Morgan" } } }, { answeredBy: { userId: "u-alex", name: "Alex Morgan" }, status: "denied" }), false)).toBe(
       "Alex Morgan said no to your request to reply",
@@ -77,11 +77,11 @@ describe("access requests in the Inbox (W46)", () => {
   it("says how a handled request ended", () => {
     const me = "u-alex";
     const answered = { answeredBy: { userId: me, name: "Alex Morgan" }, answeredAt: "2026-11-23T10:20:00.000Z" };
-    expect(accessOutcome(entry({}, { ...answered, status: "approved", grantedAccess: "view" }), me)).toEqual({ tone: "approved", text: "You let Aiko view" });
-    expect(accessOutcome(entry({}, { ...answered, status: "approved", grantedAccess: "reply" }), me).text).toBe("You let Aiko reply");
+    expect(accessOutcome(entry({}, { ...answered, status: "approved", grantedAccess: "view" }), me)).toEqual({ tone: "approved", text: "You let Blake view" });
+    expect(accessOutcome(entry({}, { ...answered, status: "approved", grantedAccess: "reply" }), me).text).toBe("You let Blake reply");
     expect(accessOutcome(entry({}, { ...answered, status: "denied" }), me)).toEqual({ tone: "denied", text: "You said no" });
     expect(accessOutcome(entry({}, { status: "expired" }), me).text).toBe("Expired after 7 days");
-    expect(accessOutcome(entry({ kind: "access_denied" }, { status: "denied" }), "u-aiko")).toEqual({ tone: "neutral", text: "Marked done" });
+    expect(accessOutcome(entry({ kind: "access_denied" }, { status: "denied" }), "u-blake")).toEqual({ tone: "neutral", text: "Marked done" });
   });
 
   it("shows under All only: not under Approvals, To review, or an agent", () => {

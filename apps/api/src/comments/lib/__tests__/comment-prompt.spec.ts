@@ -6,7 +6,7 @@ const base = {
   path: '/Marketing/Spring launch/social-posts.design',
   design: true,
   anchor: { artboard: 'k3f9x2ab', oid: 'a1b2c3', x: 10, y: 20 },
-  body: 'Drop the fern lower so the button can breathe. @Claude Code',
+  body: 'Drop the mark lower so the button can breathe. @Claude Code',
   thread: [],
   threadId: '6f1c3d20-0000-4000-8000-000000000001',
 };
@@ -17,7 +17,7 @@ describe('the prompt of a run a comment asks for', () => {
       [
         'Alex Morgan asked you in a comment on the design /Marketing/Spring launch/social-posts.design, on artboard k3f9x2ab, layer a1b2c3:',
         '',
-        '> Drop the fern lower so the button can breathe. @Claude Code',
+        '> Drop the mark lower so the button can breathe. @Claude Code',
         '',
         '1. Look at the design first: design_get_info for its artboards and brand kit, then design_get_layers and design_screenshot of artboard k3f9x2ab.',
         "2. Make the change the comment asks for with the design tools. Style with the brand kit's --brand-* variables.",

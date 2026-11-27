@@ -104,7 +104,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
   /** Customer data and Customer success: Support. */
   let sam: Person;
   /** Customer data and Finance: Finance. */
-  let fern: Person;
+  let rowan: Person;
   /** Customer data only: the default audience. */
   let dana: Person;
   /** General only: can't open Customer data. */
@@ -166,12 +166,12 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Larkspur')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    fern = await join(await t.signUp('Fern Alder'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'member');
-    max = await join(await t.signUp('Max Brandt'), 'member');
-    const customerData = await team(demo.folder, 'indigo', [sam, fern, dana]);
+    rowan = await join(await t.signUp('Rowan Alder'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'member');
+    max = await join(await t.signUp('Max Wood'), 'member');
+    const customerData = await team(demo.folder, 'indigo', [sam, rowan, dana]);
     const success = await team('Customer success', 'orange', [sam]);
-    const finance = await team('Finance', 'red', [fern]);
+    const finance = await team('Finance', 'red', [rowan]);
 
     sourceId = (
       await alex.agent
@@ -229,7 +229,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
   describe('design_bind_data and design_unbind', () => {
     it('checks the query as the person, and answers column names and a row count only', async () => {
       const bound = json(
-        await call(fern, 'design_bind_data', {
+        await call(rowan, 'design_bind_data', {
           path: designPath,
           artboard: board,
           oid: chartOid,
@@ -288,7 +288,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
       });
       expect(hidden.isError).toBe(true);
       expect(hidden.content[0]!.text).toContain('Unknown column amount_cents');
-      const wrongField = await call(fern, 'design_bind_data', { path: designPath, artboard: board, oid: chartOid, source: demo.name, sql: 'select status from invoices', shape: 'value', fields: { value: 'total' } });
+      const wrongField = await call(rowan, 'design_bind_data', { path: designPath, artboard: board, oid: chartOid, source: demo.name, sql: 'select status from invoices', shape: 'value', fields: { value: 'total' } });
       expect(wrongField.content[0]!.text).toContain('returns no column total');
       // Max can't see the folder the source is in.
       const noSource = await call(max, 'design_bind_data', { path: designPath, artboard: board, oid: chartOid, source: demo.name, sql: 'select 1 as n', shape: 'value', fields: { value: 'n' } });
@@ -304,19 +304,19 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
 
   describe('POST /designs/:nodeId/data', () => {
     it('answers each person as their audience sees it', async () => {
-      const asFern = byId((await data(fern).expect(200)).body);
-      expect(asFern[revenue]).toMatchObject({ status: 'ok', columns: [{ name: 'status', access: 'visible' }, { name: 'total', access: 'visible' }] });
-      expect(asFern[revenue].rows.length).toBeGreaterThan(0);
-      expect(asFern[revenue].rows[0]).toEqual({ status: expect.any(String), total: expect.anything() });
-      expect(asFern[emails].status).toBe('ok');
-      expect(asFern[emails].rows[0].billing_email).toMatch(/^[^•]+@/);
-      expect(asFern[broken]).toMatchObject({ status: 'error', error: 'Unknown column nothing.', rows: [] });
+      const asRowan = byId((await data(rowan).expect(200)).body);
+      expect(asRowan[revenue]).toMatchObject({ status: 'ok', columns: [{ name: 'status', access: 'visible' }, { name: 'total', access: 'visible' }] });
+      expect(asRowan[revenue].rows.length).toBeGreaterThan(0);
+      expect(asRowan[revenue].rows[0]).toEqual({ status: expect.any(String), total: expect.anything() });
+      expect(asRowan[emails].status).toBe('ok');
+      expect(asRowan[emails].rows[0].billing_email).toMatch(/^[^•]+@/);
+      expect(asRowan[broken]).toMatchObject({ status: 'error', error: 'Unknown column nothing.', rows: [] });
 
       const asSam = byId((await data(sam).expect(200)).body);
       expect(asSam[revenue]).toMatchObject({ status: 'hidden', rows: [], columns: [] });
       expect(asSam[emails]).toMatchObject({ status: 'masked', columns: [{ name: 'number', access: 'visible' }, { name: 'billing_email', access: 'masked' }] });
       expect(asSam[emails].rows[0].billing_email).toMatch(/•/);
-      expect(asSam[emails].rows.map((row: Json) => row.number)).toEqual(asFern[emails].rows.map((row: Json) => row.number));
+      expect(asSam[emails].rows.map((row: Json) => row.number)).toEqual(asRowan[emails].rows.map((row: Json) => row.number));
 
       const asDana = byId((await data(dana).expect(200)).body);
       expect(asDana[revenue].status).toBe('hidden');
@@ -327,7 +327,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     });
 
     it('lists the audiences, with member counts and how each sees the columns', async () => {
-      const body = (await data(fern, { bindings: [revenue] }).expect(200)).body as Json;
+      const body = (await data(rowan, { bindings: [revenue] }).expect(200)).body as Json;
       expect(body.results).toHaveLength(1);
       expect(body.audiences).toEqual([
         {
@@ -347,14 +347,14 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     });
 
     it('keeps results until the binding refreshes, and refreshes at most once a minute', async () => {
-      const first = byId((await data(fern, { bindings: [revenue] }).expect(200)).body)[revenue];
-      const again = byId((await data(fern, { bindings: [revenue] }).expect(200)).body)[revenue];
+      const first = byId((await data(rowan, { bindings: [revenue] }).expect(200)).body)[revenue];
+      const again = byId((await data(rowan, { bindings: [revenue] }).expect(200)).body)[revenue];
       expect(again.refreshedAt).toBe(first.refreshedAt);
-      const refreshed = byId((await data(fern, { bindings: [revenue], refresh: true }).expect(200)).body)[revenue];
+      const refreshed = byId((await data(rowan, { bindings: [revenue], refresh: true }).expect(200)).body)[revenue];
       expect(Date.parse(refreshed.refreshedAt)).toBeGreaterThan(Date.parse(first.refreshedAt));
-      const tooSoon = byId((await data(fern, { bindings: [revenue], refresh: true }).expect(200)).body)[revenue];
+      const tooSoon = byId((await data(rowan, { bindings: [revenue], refresh: true }).expect(200)).body)[revenue];
       expect(tooSoon.refreshedAt).toBe(refreshed.refreshedAt);
-      // Another audience has a cache of its own: Sam's answer never comes from Fern's.
+      // Another audience has a cache of its own: Sam's answer never comes from Rowan's.
       expect(byId((await data(sam, { bindings: [revenue] }).expect(200)).body)[revenue].status).toBe('hidden');
       // Nothing in Redis holds the rows in the clear.
       const keys = await t.redis.keys(`otterflo:design-data:${sourceId}:*`);
@@ -368,13 +368,13 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
       expect(own[revenue].status).toBe('hidden');
       expect(own[emails].status).toBe('masked');
 
-      // Fern sees amounts and emails; Alex sees neither amounts nor emails unmasked: the preview keeps Alex's limits.
-      const asFern = (await data(alex, { viewAs: fern.userId }).expect(200)).body as Json;
-      const previewed = byId(asFern);
+      // Rowan sees amounts and emails; Alex sees neither amounts nor emails unmasked: the preview keeps Alex's limits.
+      const asRowan = (await data(alex, { viewAs: rowan.userId }).expect(200)).body as Json;
+      const previewed = byId(asRowan);
       expect(previewed[revenue].status).toBe('hidden');
       expect(previewed[emails].status).toBe('masked');
       expect(previewed[emails].rows[0].billing_email).toMatch(/•/);
-      expect(asFern.audiences.find((a: Json) => a.binding === emails).audiences.find((a: Json) => a.previewing).name).toBe('Finance');
+      expect(asRowan.audiences.find((a: Json) => a.binding === emails).audiences.find((a: Json) => a.previewing).name).toBe('Finance');
 
       // Dana sees fewer columns than Alex: the preview is Dana's.
       const asDana = byId((await data(alex, { viewAs: dana.userId }).expect(200)).body);
@@ -384,8 +384,8 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
         expect(rank[asDana[id].status]!).toBeGreaterThanOrEqual(rank[own[id].status]!);
       }
 
-      await data(sam, { viewAs: fern.userId }).expect(403);
-      await data(fern, { viewAs: sam.userId }).expect(403);
+      await data(sam, { viewAs: rowan.userId }).expect(403);
+      await data(rowan, { viewAs: sam.userId }).expect(403);
       await data(alex, { viewAs: 'nobody-here' }).expect(404);
     });
   });
@@ -393,15 +393,15 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
   describe('POST /designs/:nodeId/export', () => {
     it('draws live values as the caller sees them, through the renderer', async () => {
       const before = renderer!.calls.length;
-      const res = await exportAs(fern, { artboards: [board], format: 'png', scale: 2 }).expect(200);
+      const res = await exportAs(rowan, { artboards: [board], format: 'png', scale: 2 }).expect(200);
       expect(res.headers['content-type']).toBe('image/png');
       expect(res.headers['content-disposition']).toContain('filename="Live numbers@2x.png"');
       expect(res.headers['cache-control']).toBe('no-store');
       expect(res.body).toEqual(PNG);
-      const fernCall = renderer!.calls[before]!;
-      expect(fernCall).toMatchObject({ format: 'png', scale: 2, artboards: [{ id: board, width: 1200, height: 800 }] });
-      expect(fernCall.artboards[0].html).toMatch(/\$\d/);
-      expect(fernCall.artboards[0].html).not.toContain('Hidden for you');
+      const rowanCall = renderer!.calls[before]!;
+      expect(rowanCall).toMatchObject({ format: 'png', scale: 2, artboards: [{ id: board, width: 1200, height: 800 }] });
+      expect(rowanCall.artboards[0].html).toMatch(/\$\d/);
+      expect(rowanCall.artboards[0].html).not.toContain('Hidden for you');
 
       await exportAs(sam, { artboards: [board], format: 'png' }).expect(200);
       const samCall = renderer!.calls.at(-1)!;
@@ -413,18 +413,18 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     });
 
     it('zips several images, and makes PDFs and slides', async () => {
-      const zipped = await exportAs(fern, { format: 'png' }).expect(200);
+      const zipped = await exportAs(rowan, { format: 'png' }).expect(200);
       expect(zipped.headers['content-type']).toBe('application/zip');
       expect(zipped.headers['content-disposition']).toContain('Q4 one-pager.zip');
       const names = Object.keys(unzipSync(new Uint8Array(zipped.body)));
       expect(names).toContain('Live numbers.png');
       expect(names.length).toBeGreaterThan(1);
 
-      const pdf = await exportAs(fern, { format: 'pdf' }).expect(200);
+      const pdf = await exportAs(rowan, { format: 'pdf' }).expect(200);
       expect(pdf.headers['content-type']).toBe('application/pdf');
       expect(renderer!.calls.at(-1)!.format).toBe('pdf');
 
-      const slides = await exportAs(fern, { format: 'slides', scale: 2 }).expect(200);
+      const slides = await exportAs(rowan, { format: 'slides', scale: 2 }).expect(200);
       expect(slides.headers['content-disposition']).toContain('Q4 one-pager.pptx');
       const files = Object.keys(unzipSync(new Uint8Array(slides.body)));
       expect(files.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))).toHaveLength(names.length);
@@ -432,7 +432,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
 
     it('writes SVG without the renderer', async () => {
       const before = renderer!.calls.length;
-      const svg = await exportAs(fern, { artboards: [board], format: 'svg' }).expect(200);
+      const svg = await exportAs(rowan, { artboards: [board], format: 'svg' }).expect(200);
       expect(renderer!.calls.length).toBe(before);
       expect(svg.headers['content-type']).toBe('image/svg+xml');
       const text = svg.body.toString('utf8');
@@ -441,30 +441,30 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     });
 
     it('saves as the caller, naming files after the artboard and taking " 2" when a name is in use', async () => {
-      json(await call(fern, 'write_file', { path: `/${demo.folder}/exports/readme.md`, content: 'Exports land here.' }));
-      const saved = (await fern.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ artboards: [board], format: 'png', scale: 2, saveTo: `/${demo.folder}/exports` }).expect(201)).body;
+      json(await call(rowan, 'write_file', { path: `/${demo.folder}/exports/readme.md`, content: 'Exports land here.' }));
+      const saved = (await rowan.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ artboards: [board], format: 'png', scale: 2, saveTo: `/${demo.folder}/exports` }).expect(201)).body;
       expect(saved.files).toEqual([{ path: `/${demo.folder}/exports/Live numbers@2x.png`, nodeId: expect.any(String) }]);
-      const again = (await fern.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ artboards: [board], format: 'png', scale: 2, saveTo: `/${demo.folder}/exports` }).expect(201)).body;
+      const again = (await rowan.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ artboards: [board], format: 'png', scale: 2, saveTo: `/${demo.folder}/exports` }).expect(201)).body;
       expect(again.files[0].path).toBe(`/${demo.folder}/exports/Live numbers 2@2x.png`);
       // A folder Sam can't see, and the inside of a design.
       await sam.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ format: 'svg', saveTo: '/Finance' }).expect(404);
-      await fern.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ format: 'svg', saveTo: designPath }).expect(400);
+      await rowan.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ format: 'svg', saveTo: designPath }).expect(400);
     });
 
     it("refuses those who can't see the design, and exports past the limits", async () => {
       await exportAs(max, { format: 'png' }).expect(404);
-      await fern.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ format: 'gif' }).expect(400);
-      await fern.agent
+      await rowan.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ format: 'gif' }).expect(400);
+      await rowan.agent
         .post(`/v1/workspaces/${ws}/designs/${designId}/export`)
         .send({ format: 'png', artboards: Array.from({ length: 51 }, (_, i) => `a${String(i).padStart(7, '0')}`) })
         .expect(400);
-      await fern.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ format: 'png', artboards: ['zzzzzzzz'] }).expect(404);
+      await rowan.agent.post(`/v1/workspaces/${ws}/designs/${designId}/export`).send({ format: 'png', artboards: ['zzzzzzzz'] }).expect(404);
     });
   });
 
   describe('design_screenshot', () => {
     it('answers a PNG, drawing bound elements as placeholders', async () => {
-      const shot = await call(fern, 'design_screenshot', { path: designPath, artboard: board, scale: 2 });
+      const shot = await call(rowan, 'design_screenshot', { path: designPath, artboard: board, scale: 2 });
       expect(shot.isError, shot.content[0]?.text).toBeFalsy();
       expect(shot.content[0]).toEqual({ type: 'image', data: PNG.toString('base64'), mimeType: 'image/png' });
       expect(JSON.parse(shot.content[1]!.text!)).toMatchObject({ artboard: board, name: 'Live numbers', width: 2400, height: 1600 });
@@ -475,22 +475,22 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
       expect(sent.artboards[0].html).not.toMatch(/\$\d|@/);
       expect(sent.artboards[0].html).not.toContain('Hidden for you');
 
-      const element = await call(fern, 'design_screenshot', { path: designPath, artboard: 'Live numbers', oid: chartOid });
+      const element = await call(rowan, 'design_screenshot', { path: designPath, artboard: 'Live numbers', oid: chartOid });
       expect(element.isError).toBeFalsy();
       expect(renderer!.calls.at(-1)!.artboards[0].oid).toBe(chartOid);
-      const missing = await call(fern, 'design_screenshot', { path: designPath, artboard: board, oid: 'zzzzzz' });
+      const missing = await call(rowan, 'design_screenshot', { path: designPath, artboard: board, oid: 'zzzzzz' });
       expect(missing.content[0]!.text).toContain('No element zzzzzz');
     });
   });
 
   describe('design_unbind', () => {
     it('takes the binding off the element, and out of the design once nothing uses it', async () => {
-      expect(json(await call(fern, 'design_unbind', { path: designPath, artboard: board, oid: chartOid }))).toEqual({ unbound: true, binding: revenue });
+      expect(json(await call(rowan, 'design_unbind', { path: designPath, artboard: board, oid: chartOid }))).toEqual({ unbound: true, binding: revenue });
       expect(stored(`${designPath}/artboards/${board}.html`)).not.toContain(`data-bind="${revenue}"`);
       const manifest = JSON.parse(stored(`${designPath}/design.json`)!) as Json;
       expect(manifest.bindings[revenue]).toBeUndefined();
       expect(manifest.bindings[emails]).toBeDefined();
-      expect(json(await call(fern, 'design_unbind', { path: designPath, artboard: board, oid: chartOid }))).toMatchObject({ unbound: false });
+      expect(json(await call(rowan, 'design_unbind', { path: designPath, artboard: board, oid: chartOid }))).toMatchObject({ unbound: false });
     });
   });
 });

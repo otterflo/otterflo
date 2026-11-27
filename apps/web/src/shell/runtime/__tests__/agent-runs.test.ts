@@ -57,7 +57,7 @@ describe("agent activity from runs", () => {
   it("still guesses for agents with no run, such as an MCP client with an API key", async () => {
     const store = new AgentActivityStore();
     store.setRuns("runs", [{ runId: "r1", agent: claude, userId: "u_alex", userName: "Alex Morgan" }]);
-    store.report({ agent: codex, userName: "Sam Lee", userId: "u_sam", nodeId: "notes" });
+    store.report({ agent: codex, userName: "Sam Carter", userId: "u_sam", nodeId: "notes" });
     expect(store.getSnapshot().agents.map((entry) => entry.agent.id)).toEqual(["claude-code", "codex"]);
     await vi.advanceTimersByTimeAsync(AGENT_WORKING_MS + 20);
     expect(store.getSnapshot().nodes.has("notes")).toBe(false);

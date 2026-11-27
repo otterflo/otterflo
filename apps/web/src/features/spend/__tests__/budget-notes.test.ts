@@ -83,7 +83,7 @@ describe("the budget note above a chat's composer (W44)", () => {
     // This month's refusal, so the note stays whenever the test runs.
     const current: BudgetNote = { ...note, refusal: { ...note.refusal, month: currentMonth() } };
     budgetNotes(workspaceId).set("chat-1", current);
-    const active = { me: { user: { id: "u-1", name: "Marcus Lee" } }, workspace: { id: workspaceId, name: "Northwind", slug: "northwind", role: "member" } } as unknown as ActiveWorkspace;
+    const active = { me: { user: { id: "u-1", name: "Casey Carter" } }, workspace: { id: workspaceId, name: "Northwind", slug: "northwind", role: "member" } } as unknown as ActiveWorkspace;
     const render = (chatId: string) =>
       renderToStaticMarkup(
         createElement(

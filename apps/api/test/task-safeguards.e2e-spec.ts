@@ -220,7 +220,7 @@ describe('task files that do not read cleanly (e2e)', () => {
     expect((await check(alex, { path: '/Marketing/notes.md', text: 'status: whenever' }).expect(200)).body).toEqual({ task: false, error: null, recovered: null, fields: null });
     expect(nodeAt(path)).toBeUndefined();
     await check(alex, { path }).expect(400);
-    const stranger = await t.signUp('Lena Brooks');
+    const stranger = await t.signUp('Reese Brooks');
     expect((await check(stranger, { path, text: '' })).status).toBeGreaterThanOrEqual(403);
   });
 

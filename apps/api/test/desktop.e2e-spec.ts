@@ -91,7 +91,7 @@ describe('Desktop sign-in (e2e)', () => {
   });
 
   it('answers invalid_grant for a wrong verifier (which spends the code), an expired code and a made-up one', async () => {
-    const { agent: browser, userId } = await t.signUp('Kai Wong');
+    const { agent: browser, userId } = await t.signUp('Jamie Shaw');
 
     // A wrong verifier: refused, and the code is spent, so the right one is refused after it.
     const verifier = newVerifier();
@@ -122,7 +122,7 @@ describe('Desktop sign-in (e2e)', () => {
   });
 
   it('grants only to a person in a browser, for a link that fits', async () => {
-    const { agent: browser, token } = await signedInApp('Sam Lee');
+    const { agent: browser, token } = await signedInApp('Sam Carter');
     const challenge = challengeOf(newVerifier());
     const address = newAddress();
 
@@ -205,7 +205,7 @@ describe('Desktop sign-in (e2e)', () => {
     await browser.get('/v1/me').set('Authorization', bearer(flipped)).expect(401);
     await browser.get('/v1/me').expect(200);
     // And the bearer token wins over a cookie.
-    const both = await t.signUp('Kai Wong');
+    const both = await t.signUp('Jamie Shaw');
     expect((await both.agent.get('/v1/me').set('Authorization', bearer(token)).expect(200)).body.user.id).toBe(userId);
 
     // Signing in never hands the session token to the page.
@@ -260,7 +260,7 @@ describe('Desktop sign-in (e2e)', () => {
       expect((await mint({ bearer: token }, body).expect(400)).body.error.code).toBe('invalid');
     }
     // A label grants nothing: someone else's workspace stays closed.
-    const other = await t.signUp('Kai Wong');
+    const other = await t.signUp('Jamie Shaw');
     const theirs = await t.createWorkspace(other.agent, 'Larkspur');
     await request(t.url)
       .post(`/v1/workspaces/${theirs.id}/storage-token`)
@@ -336,7 +336,7 @@ describe('Desktop sign-in (e2e)', () => {
     // Another address is counted on its own.
     await exchange({ code: randomBytes(32).toString('base64url'), verifier }).expect(400);
 
-    const { agent: browser } = await t.signUp('Sam Lee');
+    const { agent: browser } = await t.signUp('Sam Carter');
     const grantsFrom = newAddress();
     for (let i = 0; i < 3; i += 1) await grant(browser, { challenge: challengeOf(newVerifier()), device: DEVICE }, grantsFrom).expect(201);
     const tooMany = await grant(browser, { challenge: challengeOf(newVerifier()), device: DEVICE }, grantsFrom).expect(429);

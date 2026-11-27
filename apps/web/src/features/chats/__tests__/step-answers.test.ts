@@ -65,8 +65,8 @@ describe("database answers in a chat's steps", () => {
 });
 
 describe("a database step as it renders (W40)", () => {
-  const fern = { userId: "u-fern", name: "Fern Alder" };
-  const withRun = (state: RunState): RunState => ({ ...state, run: { startedBy: fern } as Run });
+  const rowan = { userId: "u-rowan", name: "Rowan Alder" };
+  const withRun = (state: RunState): RunState => ({ ...state, run: { startedBy: rowan } as Run });
 
   it("opens on the SQL and the rows, masked for the run's person, with its rows and time at the right", () => {
     const state = withRun(
@@ -79,11 +79,11 @@ describe("a database step as it renders (W40)", () => {
     const theirs = markup("u-sam");
     expect(theirs).toContain("SELECT id, email FROM contacts");
     expect(theirs).toContain("a•••@quillfeather.example");
-    expect(theirs).toContain("email masked for Fern");
+    expect(theirs).toContain("email masked for Rowan");
     expect(theirs).toContain("250 rows · 38 ms");
     expect(theirs).toContain("First 1 of 250 rows shown");
     expect(theirs).toContain('aria-expanded="true"');
-    expect(markup("u-fern")).toContain("email masked for you");
+    expect(markup("u-rowan")).toContain("email masked for you");
   });
 
   it("shows nothing of it once the step's end arrives hidden", () => {

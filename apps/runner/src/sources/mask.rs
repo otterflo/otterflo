@@ -11,13 +11,13 @@ pub const DOTS: &str = "•••";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mask {
-    /// `j•••@acme.example`: the first character, then the domain.
+    /// `k•••@acme.example`: the first character, then the domain.
     Email,
     /// `•••42`: the last two digits.
     Phone,
     /// `•••• 4242`: the last four digits.
     Card,
-    /// `J•••`: the first character (`•••` for an empty value).
+    /// `K•••`: the first character (`•••` for an empty value).
     Name,
     /// `•••`.
     Full,
@@ -79,12 +79,12 @@ mod tests {
     #[test]
     fn masks_as_the_contract_shows() {
         assert_eq!(
-            Mask::Email.apply("jane.doe@acme.example"),
-            "j•••@acme.example"
+            Mask::Email.apply("kendall.reed@acme.example"),
+            "k•••@acme.example"
         );
         assert_eq!(Mask::Phone.apply("+1 415 555 0142"), "•••42");
         assert_eq!(Mask::Card.apply("4242 4242 4242 4242"), "•••• 4242");
-        assert_eq!(Mask::Name.apply("Jane Doe"), "J•••");
+        assert_eq!(Mask::Name.apply("Kendall Reed"), "K•••");
         assert_eq!(Mask::Full.apply("anything at all"), "•••");
     }
 
@@ -103,10 +103,10 @@ mod tests {
     #[test]
     fn masking_a_masked_value_changes_nothing() {
         let values = [
-            "jane.doe@acme.example",
+            "kendall.reed@acme.example",
             "+1 (415) 555-0142",
             "4242 4242 4242 4242",
-            "Jane Doe",
+            "Kendall Reed",
             "",
             "x",
             "@",

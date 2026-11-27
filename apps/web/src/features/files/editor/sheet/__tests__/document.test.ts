@@ -24,24 +24,24 @@ import { countRows } from "../limits";
  */
 const BOM = "﻿";
 const CORPUS: Array<{ name: string; text: string; delimiter?: Delimiter }> = [
-  { name: "plain, LF, final line break", text: "name,company,stage\nElena Petrova,Harbor & Vine,Proposal\nFarah Siddiqui,Copperleaf Clinic,Lead\n" },
-  { name: "CRLF", text: "name,stage\r\nGus Whitman,Qualified\r\nHana Sato,Lost\r\n" },
-  { name: "no final line break", text: "name,stage\nIvan Kovac,Proposal\nJade Moreau,Won" },
-  { name: "a byte order mark", text: `${BOM}name,value\nKofi Mensah,2100\n` },
+  { name: "plain, LF, final line break", text: "name,company,stage\nAvery Hart,Harbor & Vine,Proposal\nFlynn Sutton,Copperleaf Clinic,Lead\n" },
+  { name: "CRLF", text: "name,stage\r\nGlenn Whitman,Qualified\r\nRiver Day,Lost\r\n" },
+  { name: "no final line break", text: "name,stage\nRemy Rhodes,Proposal\nJo Morris,Won" },
+  { name: "a byte order mark", text: `${BOM}name,value\nHayden Young,2100\n` },
   {
     name: "quoted cells with commas, quotes and line breaks",
-    text: 'name,note\n"Saltmarsh Coffee, Ltd","said ""call back"" on Friday"\nLena Fischer,"two\nlines"\n"Pinegrove Dental","three\r\nlines, CRLF"\n',
+    text: 'name,note\n"Saltmarsh Coffee, Ltd","said ""call back"" on Friday"\nReese Lane,"two\nlines"\n"Pinegrove Dental","three\r\nlines, CRLF"\n',
   },
   { name: "empty fields", text: "a,b,c\n,,\n1,,3\n,2,\n" },
   { name: "ragged rows", text: "a,b,c,d\n1,2\n1,2,3,4,5\n\nx\n" },
   { name: "blank lines and a blank last line", text: "a,b\n\n1,2\n\n" },
   { name: "mixed line breaks", text: "a,b\r\n1,2\n3,4\r5,6\r\n" },
-  { name: "quote all", text: '"name","stage"\n"Mateo Silva","Proposal"\n"Nora Quinn",""\n' },
-  { name: "quotes inside an unquoted cell", text: 'name,note\nOmar Haddad,5" pipe\nPia Lund,a "quoted" word\n' },
+  { name: "quote all", text: '"name","stage"\n"Micah Sims","Proposal"\n"Nora Quinn",""\n' },
+  { name: "quotes inside an unquoted cell", text: 'name,note\nShay Lowe,5" pipe\nPat Lowry,a "quoted" word\n' },
   { name: "spaces kept as written", text: "name , stage\n Quinn Avery , Lead \n" },
   { name: "an unclosed quote at the end", text: 'a,b\n1,"never closed\n2,3\n' },
   { name: "lone CR line breaks", text: "a,b\r1,2\r" },
-  { name: "TSV", text: "name\tcompany\tvalue\nRosa Delgado\tWestbrook Auto\t8400\nSami Virtanen\t\"Kettle\tCrumb\"\t1950\n", delimiter: "\t" },
+  { name: "TSV", text: "name\tcompany\tvalue\nEllis Cooper\tWestbrook Auto\t8400\nSky Vance\t\"Kettle\tCrumb\"\t1950\n", delimiter: "\t" },
   { name: "TSV with CRLF, BOM and no final line break", text: `${BOM}a\tb\r\n1\t2\r\n3\t`, delimiter: "\t" },
   { name: "a single empty quoted cell on the last line", text: 'a\n""' },
   { name: "empty", text: "" },
@@ -87,12 +87,12 @@ describe("readSheet and writeSheet", () => {
   }
 
   it("keeps the file's quoting when it writes an edited row", () => {
-    const text = 'id,"name",note\n1,"Tara Nolan",plain\n2,Uma Patel,"x"\n';
+    const text = 'id,"name",note\n1,"Tara Nolan",plain\n2,Blair Preston,"x"\n';
     const doc = setCells(readSheet(text, ","), [
       { row: 1, column: 2, value: "now, with a comma" },
       { row: 2, column: 0, value: "3" },
     ]);
-    expect(writeSheet(doc)).toBe('id,"name",note\n1,"Tara Nolan","now, with a comma"\n3,Uma Patel,"x"\n');
+    expect(writeSheet(doc)).toBe('id,"name",note\n1,"Tara Nolan","now, with a comma"\n3,Blair Preston,"x"\n');
   });
 
   it("quotes new cells in a quote-all file", () => {
@@ -130,7 +130,7 @@ describe("readSheet and writeSheet", () => {
 });
 
 describe("row and column edits", () => {
-  const text = "name,stage,value\nWren Castillo,Lead,2600\nYusuf Arslan,Lead\nZoe Hartley,Won,900\n";
+  const text = "name,stage,value\nSkyler Cole,Lead,2600\nTate Archer,Lead\nParker West,Won,900\n";
 
   it("duplicates a row exactly as it was written", () => {
     const quoted = readSheet('a,b\n"x, y",2\n', ",");
@@ -138,23 +138,23 @@ describe("row and column edits", () => {
   });
 
   it("deletes rows, keeping the others' bytes", () => {
-    expect(writeSheet(deleteRows(readSheet(text, ","), [2]))).toBe("name,stage,value\nWren Castillo,Lead,2600\nZoe Hartley,Won,900\n");
+    expect(writeSheet(deleteRows(readSheet(text, ","), [2]))).toBe("name,stage,value\nSkyler Cole,Lead,2600\nParker West,Won,900\n");
     // Deleting the last row of a file without a final line break leaves none.
     expect(writeSheet(deleteRows(readSheet("a\nb\nc", ","), [2]))).toBe("a\nb");
   });
 
   it("inserts a column, shifting only rows that reach it", () => {
     const doc = readSheet(text, ",");
-    expect(writeSheet(insertColumn(doc, 1))).toBe("name,,stage,value\nWren Castillo,,Lead,2600\nYusuf Arslan,,Lead\nZoe Hartley,,Won,900\n");
+    expect(writeSheet(insertColumn(doc, 1))).toBe("name,,stage,value\nSkyler Cole,,Lead,2600\nTate Archer,,Lead\nParker West,,Won,900\n");
     // Past the short row's end: it stays as it is.
-    expect(writeSheet(insertColumn(doc, 2))).toBe("name,stage,,value\nWren Castillo,Lead,,2600\nYusuf Arslan,Lead\nZoe Hartley,Won,,900\n");
+    expect(writeSheet(insertColumn(doc, 2))).toBe("name,stage,,value\nSkyler Cole,Lead,,2600\nTate Archer,Lead\nParker West,Won,,900\n");
     // A new last column only adds a header cell.
-    expect(writeSheet(insertColumn(doc, 3))).toBe("name,stage,value,\nWren Castillo,Lead,2600\nYusuf Arslan,Lead\nZoe Hartley,Won,900\n");
+    expect(writeSheet(insertColumn(doc, 3))).toBe("name,stage,value,\nSkyler Cole,Lead,2600\nTate Archer,Lead\nParker West,Won,900\n");
     expect(columnCount(insertColumn(doc, 3))).toBe(4);
   });
 
   it("deletes a column, leaving rows too short to have it", () => {
-    expect(writeSheet(deleteColumn(readSheet(text, ","), 2))).toBe("name,stage\nWren Castillo,Lead\nYusuf Arslan,Lead\nZoe Hartley,Won\n");
+    expect(writeSheet(deleteColumn(readSheet(text, ","), 2))).toBe("name,stage\nSkyler Cole,Lead\nTate Archer,Lead\nParker West,Won\n");
     expect(writeSheet(deleteColumn(readSheet("a\nb\n", ","), 0))).toBe("\n\n");
   });
 

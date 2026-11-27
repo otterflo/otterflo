@@ -68,7 +68,7 @@ describe('search (e2e)', () => {
   /** Member of General and Marketing. */
   let sam: Person;
   /** Member of General and Finance. */
-  let lena: Person;
+  let reese: Person;
   /** Admin: every folder, but no chat is shared with them. */
   let dana: Person;
   let general: Json;
@@ -152,12 +152,12 @@ describe('search (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    lena = await join(await t.signUp('Lena Fischer'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'admin');
+    reese = await join(await t.signUp('Reese Lane'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'admin');
     general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
     finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: reese.userId }).expect(204);
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
 
     await upload(general.rootId, 'plan.md', '# Spring plan\nThe launch goes out in May.');
@@ -206,14 +206,14 @@ describe('search (e2e)', () => {
       'file:/Marketing/brief.md',
       `task:/Marketing/tasks/${marketingTask} Budget review.md`,
     ]);
-    // Lena: General and Finance; the comment finds its task. No chat is shared with her.
-    const forLena = await search(lena, 'budget');
-    expect(found(forLena)).toEqual(['file:/Finance/q4.md', 'file:/General/budget-logo.png', `task:/Finance/tasks/${financeTask} Close the books.md`]);
+    // Reese: General and Finance; the comment finds its task. No chat is shared with her.
+    const forReese = await search(reese, 'budget');
+    expect(found(forReese)).toEqual(['file:/Finance/q4.md', 'file:/General/budget-logo.png', `task:/Finance/tasks/${financeTask} Close the books.md`]);
     // Dana opens every folder, but chats aren't folders: none is shared with her.
     expect(found(await search(dana, 'budget')).filter((what) => what.startsWith('chat:'))).toEqual([]);
 
     // Words match as you type them, in any case, with punctuation tying pieces.
-    expect(found(await search(lena, 'BUD'))).toEqual(found(forLena));
+    expect(found(await search(reese, 'BUD'))).toEqual(found(forReese));
     expect(found(await search(alex, 'q4.md'))).toEqual(['file:/Finance/q4.md']);
     expect(found(await search(alex, `${financeTask.toLowerCase()}`))).toEqual([`task:/Finance/tasks/${financeTask} Close the books.md`]);
     // Every word must match.
@@ -223,7 +223,7 @@ describe('search (e2e)', () => {
     const brief = (await search(sam, 'small budget')).results[0] as Json;
     expect(brief).toMatchObject({ kind: 'file', title: 'brief.md', path: '/Marketing/brief.md', teamId: marketing.id, matchedIn: 'content', chatId: null, taskId: null });
     expect(brief.snippet).toEqual([{ text: 'Campaign brief: keep the ' }, { text: 'budget', hit: true }, { text: ' ' }, { text: 'small', hit: true }, { text: '.' }]);
-    const comment = (await search(lena, 'approved')).results[0] as Json;
+    const comment = (await search(reese, 'approved')).results[0] as Json;
     expect(comment).toMatchObject({ kind: 'task', taskId: financeTask, teamId: finance.id, status: 'todo', matchedIn: 'comment', commentId: expect.any(String) });
     expect((await search(sam, 'approved')).results).toEqual([]);
     const task = (await search(sam, 'review')).results.find((r: Json) => r.kind === 'task') as Json;
@@ -257,7 +257,7 @@ describe('search (e2e)', () => {
     expect(paged).toEqual(all);
 
     // Nobody outside the workspace.
-    const outsider = await t.signUp('Olga Berg');
+    const outsider = await t.signUp('Peyton Mills');
     await outsider.agent.get(`/v1/workspaces/${ws}/search?q=budget`).expect(404);
   });
 
@@ -284,11 +284,11 @@ describe('search (e2e)', () => {
     // Nothing in an answer counts what was left out.
     expect(Object.keys(forSam).sort()).toEqual(['nextCursor', 'results']);
 
-    // Once Lena, who opens Finance, is in the chat, the answer is hers to find; out again, it isn't.
-    await alex.agent.put(`/v1/chats/${reviewChat}/members`).send({ people: [{ userId: lena.userId, access: 'view' }] }).expect(200);
-    expect(found(await search(lena, 'acquisition'))).toEqual(['chat:Q4 review']);
-    await alex.agent.delete(`/v1/chats/${reviewChat}/members/${lena.userId}`).expect(204);
-    expect(found(await search(lena, 'acquisition'))).toEqual([]);
+    // Once Reese, who opens Finance, is in the chat, the answer is hers to find; out again, it isn't.
+    await alex.agent.put(`/v1/chats/${reviewChat}/members`).send({ people: [{ userId: reese.userId, access: 'view' }] }).expect(200);
+    expect(found(await search(reese, 'acquisition'))).toEqual(['chat:Q4 review']);
+    await alex.agent.delete(`/v1/chats/${reviewChat}/members/${reese.userId}`).expect(204);
+    expect(found(await search(reese, 'acquisition'))).toEqual([]);
     // Taking Sam out of Marketing applies at once too.
     await alex.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${sam.userId}`).expect(204);
     expect(found(await search(sam, 'campaign'))).toEqual([]);

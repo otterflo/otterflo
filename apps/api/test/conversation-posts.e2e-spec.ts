@@ -42,7 +42,7 @@ describe('posts and the session (e2e)', () => {
   /** Member of General only. */
   let sam: Person;
   /** Member of General and Finance. */
-  let lena: Person;
+  let reese: Person;
   let general: Json;
   let finance: Json;
   let planNode: string;
@@ -103,11 +103,11 @@ describe('posts and the session (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    lena = await join(await t.signUp('Lena Fischer'), 'member');
+    reese = await join(await t.signUp('Reese Lane'), 'member');
     const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
     general = teams.find((team) => team.isGeneral)!;
     finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
-    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: reese.userId }).expect(204);
     planNode = (await storage(alex, `/v1/files?parentId=${general.rootId}&name=plan.md`, '# Plan')).id;
     await storage(alex, `/v1/files?parentId=${finance.rootId}&name=q4.md`, 'Revenue: 12');
   });
@@ -249,7 +249,7 @@ describe('posts and the session (e2e)', () => {
     const chat = await newChat('Q4 numbers');
     await share(chat.id, [
       [sam, 'view'],
-      [lena, 'view'],
+      [reese, 'view'],
     ]);
     const runId = await ask(alex, chat.id, 'Read q4 and tell us.');
     const client = await mcpFor(runId);
@@ -269,8 +269,8 @@ describe('posts and the session (e2e)', () => {
       ['', true],
     ]);
     expect(forSam[1]).toMatchObject({ source: 'post', sources: ['Finance'] });
-    // Lena (Finance too): both.
-    expect(assistant(await messages(lena, chat.id), runId).map((message) => message.content)).toEqual(['Starting on it.', 'Revenue is 12.']);
+    // Reese (Finance too): both.
+    expect(assistant(await messages(reese, chat.id), runId).map((message) => message.content)).toEqual(['Starting on it.', 'Revenue is 12.']);
 
     // The session, opened by each reader: Sam gets the step and the later post hidden.
     const samSession = await events(sam, runId);
@@ -281,8 +281,8 @@ describe('posts and the session (e2e)', () => {
     expect(samPosts[1]!.text).toBeUndefined();
     expect(JSON.stringify(samSession)).not.toContain('Revenue');
     expect(JSON.stringify(samSession)).not.toContain('"roots"');
-    const lenaSession = await events(lena, runId);
-    expect(lenaSession.filter((event) => event.event === 'post.created').map((event) => event.data.text)).toEqual(['Starting on it.', 'Revenue is 12.']);
+    const reeseSession = await events(reese, runId);
+    expect(reeseSession.filter((event) => event.event === 'post.created').map((event) => event.data.text)).toEqual(['Starting on it.', 'Revenue is 12.']);
   });
 
   it("gives the next run the conversation: people's messages, posts and earlier runs' summaries, not their sessions", async () => {

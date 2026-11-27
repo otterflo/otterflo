@@ -39,7 +39,7 @@ describe('what a routine run is told', () => {
     const ctx: FiringContext = {
       ...base,
       kind: 'event',
-      changes: [{ key: 'x', kind: 'file.updated', path: '/Marketing/q4.csv', by: 'Marcus Lee', at: '2026-11-23T08:59:00Z' }],
+      changes: [{ key: 'x', kind: 'file.updated', path: '/Marketing/q4.csv', by: 'Casey Carter', at: '2026-11-23T08:59:00Z' }],
       total: 1,
     };
     const text = whatFiredIt(ctx);

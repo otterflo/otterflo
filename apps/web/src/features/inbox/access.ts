@@ -62,7 +62,7 @@ export const accessInboxApi = {
 
 const ACCESS_VERB: Record<ChatAccess, string> = { reply: "reply", view: "view" };
 
-/** "Aiko Tanaka asks to reply in Accounts likely to churn", "Alex Morgan said no to your request". */
+/** "Blake Price asks to reply in Accounts likely to churn", "Alex Morgan said no to your request". */
 export function accessTitle(entry: InboxAccessEntry, handled: boolean): string {
   const where = entry.chat.title ? ` in ${entry.chat.title}` : " in a chat";
   if (entry.kind === "access_request") {
@@ -73,7 +73,7 @@ export function accessTitle(entry: InboxAccessEntry, handled: boolean): string {
   return `${who} said no to your request to ${ACCESS_VERB[entry.request.access]}${entry.chat.title ? where : ""}`;
 }
 
-/** How a handled access item ended, from the person's side: "You let Aiko reply", "You said no". */
+/** How a handled access item ended, from the person's side: "You let Blake reply", "You said no". */
 export function accessOutcome(entry: InboxAccessEntry, viewerId: string): { tone: "approved" | "denied" | "neutral"; text: string } {
   const request = entry.request;
   const requester = firstName(request.requester.name) || "them";

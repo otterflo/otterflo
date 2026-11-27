@@ -101,7 +101,7 @@ export interface AnchorNames {
   layer: string | null;
 }
 
-/** "Story · Fern shapes", "LinkedIn post", or "Whole design" for a comment without a pin. */
+/** "Story · Logo shapes", "LinkedIn post", or "Whole design" for a comment without a pin. */
 export function anchorLabel(anchor: CommentAnchor | null, names: (anchor: CommentAnchor) => AnchorNames): string {
   if (!anchor) return "Whole design";
   const { artboard, layer } = names(anchor);

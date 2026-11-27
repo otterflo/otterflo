@@ -35,9 +35,9 @@ describe("the lookup's findings as cards", () => {
 describe("editing, removing and undoing", () => {
   it("shows an edit over the found value, and Undo goes back to what was found", () => {
     const name = find("name");
-    let draft = editFinding(emptyFindingsDraft, name, { kind: "name", name: "Acme", shortName: "Fern" });
+    let draft = editFinding(emptyFindingsDraft, name, { kind: "name", name: "Acme", shortName: "Acme" });
     expect(isEdited(draft, "name")).toBe(true);
-    expect(shownValue(draft, name)).toEqual({ kind: "name", name: "Acme", shortName: "Fern" });
+    expect(shownValue(draft, name)).toEqual({ kind: "name", name: "Acme", shortName: "Acme" });
     draft = revertEdit(draft, "name");
     expect(isEdited(draft, "name")).toBe(false);
     expect(shownValue(draft, name)).toEqual(name.value);

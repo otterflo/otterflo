@@ -191,7 +191,7 @@ Firing: `{ id, routineId, trigger: { id, kind }, scheduledFor, receivedAt, statu
 
 - Errors are the API's usual (`contracts/product-api.md`): `400` `invalid`, `403` `forbidden` (and `run_budget_over_cap`), `404` `not_found`, `409` `conflict`, `429` `rate_limited`, `503` `unavailable`.
 - `agent.id` must be an agent this server can start and the workspace has on, not an assistant over MCP (`400`). The agent and model are checked again at each firing: a firing whose agent can't start now fails to start, with the reason.
-- InboxRoutineNotice: `{ id, kind: "routine_paused", reason, message, routine: { id, name, owner: { userId, name } }, createdAt, doneAt }`. `message` is one plain sentence: "Paused after 3 failed runs in a row. The last one said: …", "Paused: Alex Morgan can no longer open /Marketing.", "Paused: Alex Morgan left the workspace. Take it over to keep it running, or delete it.", "Dana Reyes took over this routine. It is paused until they resume it.". Each person marks their own done.
+- InboxRoutineNotice: `{ id, kind: "routine_paused", reason, message, routine: { id, name, owner: { userId, name } }, createdAt, doneAt }`. `message` is one plain sentence: "Paused after 3 failed runs in a row. The last one said: …", "Paused: Alex Morgan can no longer open /Marketing.", "Paused: Alex Morgan left the workspace. Take it over to keep it running, or delete it.", "Dana Hunt took over this routine. It is paused until they resume it.". Each person marks their own done.
 
 ## MCP tools
 

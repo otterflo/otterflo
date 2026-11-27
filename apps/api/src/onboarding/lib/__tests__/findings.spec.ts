@@ -85,7 +85,7 @@ describe('email domains and websites', () => {
   it('reads what people type as a homepage, refusing what can’t be a public site', () => {
     expect(normalizeWebsite('acme.example')).toEqual({ url: 'https://acme.example/', host: 'acme.example', domain: 'acme.example' });
     expect(normalizeWebsite('http://WWW.Acme.example/pricing?x=1')).toEqual({ url: 'https://www.acme.example/', host: 'www.acme.example', domain: 'acme.example' });
-    for (const input of ['', 'localhost', '127.0.0.1', 'http://[::1]/', 'acme.example:8443', 'ftp://acme.example', 'intranet.local', 'db.internal', 'user:pw@acme.example', '0x7f000001', 'fern_way.com', 'single']) {
+    for (const input of ['', 'localhost', '127.0.0.1', 'http://[::1]/', 'acme.example:8443', 'ftp://acme.example', 'intranet.local', 'db.internal', 'user:pw@acme.example', '0x7f000001', 'acme_co.example', 'single']) {
       expect(() => normalizeWebsite(input), input).toThrow(WebsiteError);
     }
   });

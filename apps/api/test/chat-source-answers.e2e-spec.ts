@@ -44,7 +44,7 @@ const catalog = {
 
 /** Invented contacts, as the database holds them. */
 const CONTACTS: Array<[number, string]> = [
-  [1, 'ada@quillfeather.example'],
+  [1, 'ash@quillfeather.example'],
   [2, 'ben@marrowby.example'],
 ];
 
@@ -106,9 +106,9 @@ describe('database answers in chats (e2e)', () => {
   /** Owner, in every team she made: Support. */
   let alex: Person;
   /** Customer data and Finance: emails masked. Runs the queries. */
-  let fern: Person;
-  /** Customer data and Finance too: the same levels as Fern. */
-  let lena: Person;
+  let rowan: Person;
+  /** Customer data and Finance too: the same levels as Rowan. */
+  let reese: Person;
   /** Customer data and Customer success: Support, emails in full. */
   let sam: Person;
   /** Customer data only: the default audience, which doesn't see emails. */
@@ -133,7 +133,7 @@ describe('database answers in chats (e2e)', () => {
   };
   const rules = (columns: Json[]) => alex.agent.patch(`/v1/sources/${larkspur}/rules`).send({ columns }).expect(200);
   const emit = (runId: string, type: string, body: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(body));
-  const run = async (runId: string, person: Person = fern) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const run = async (runId: string, person: Person = rowan) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
   const contextOf = async (runId: string): Promise<Json> =>
     (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
@@ -179,13 +179,13 @@ describe('database answers in chats (e2e)', () => {
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Acme Software')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    fern = await join(await t.signUp('Fern Alder'), 'member');
-    lena = await join(await t.signUp('Lena Fischer'), 'member');
+    rowan = await join(await t.signUp('Rowan Alder'), 'member');
+    reese = await join(await t.signUp('Reese Lane'), 'member');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'member');
-    data = await team('Customer data', 'indigo', [fern, lena, sam, dana]);
+    dana = await join(await t.signUp('Dana Hunt'), 'member');
+    data = await team('Customer data', 'indigo', [rowan, reese, sam, dana]);
     const success = await team('Customer success', 'orange', [sam]);
-    finance = await team('Finance', 'red', [fern, lena]);
+    finance = await team('Finance', 'red', [rowan, reese]);
 
     const created = await alex.agent
       .post(`/v1/workspaces/${ws}/sources`)
@@ -214,8 +214,8 @@ describe('database answers in chats (e2e)', () => {
       .put(`/v1/chats/${chatId}/members`)
       .send({
         people: [
-          { userId: fern.userId, access: 'reply' },
-          { userId: lena.userId, access: 'view' },
+          { userId: rowan.userId, access: 'reply' },
+          { userId: reese.userId, access: 'view' },
           { userId: sam.userId, access: 'reply' },
           { userId: dana.userId, access: 'view' },
         ],
@@ -229,18 +229,18 @@ describe('database answers in chats (e2e)', () => {
     await t?.close();
   });
 
-  let fernRun: string;
-  let fernAnswer: Json;
+  let rowanRun: string;
+  let rowanAnswer: Json;
 
   it('shows the answer with the step, masked as the person got it, to them and to readers at least as open', async () => {
-    fernRun = await ask(fern, 'Who are our contacts?');
-    const client = await mcpFor(fernRun);
-    await emit(fernRun, 'run.started', {});
-    await waitForStatus(fernRun, 'running');
-    await emitStored(fernRun, 'step.started', step('q1', 'query_source', { source: 'Larkspur', sql: SQL }));
+    rowanRun = await ask(rowan, 'Who are our contacts?');
+    const client = await mcpFor(rowanRun);
+    await emit(rowanRun, 'run.started', {});
+    await waitForStatus(rowanRun, 'running');
+    await emitStored(rowanRun, 'step.started', step('q1', 'query_source', { source: 'Larkspur', sql: SQL }));
 
     // A reader following the run live gets the answer too (it reaches them from the table, not over Redis).
-    const live = await fetch(`${t.url}/v1/runs/${fernRun}/events?since=${await lastSeq(fernRun)}`, { headers: { authorization: `Bearer ${lena.key}` } });
+    const live = await fetch(`${t.url}/v1/runs/${rowanRun}/events?since=${await lastSeq(rowanRun)}`, { headers: { authorization: `Bearer ${reese.key}` } });
     const liveText = live.text();
 
     const result = await call(client, 'query_source', { source: 'Larkspur', sql: SQL });
@@ -248,15 +248,15 @@ describe('database answers in chats (e2e)', () => {
       [1, 'a•••@quillfeather.example'],
       [2, 'b•••@marrowby.example'],
     ]);
-    expect(await answersOf(fernRun)).toHaveLength(1);
-    await emitStored(fernRun, 'step.finished', { stepId: 'q1', status: 'ok', summary: 'Done' });
+    expect(await answersOf(rowanRun)).toHaveLength(1);
+    await emitStored(rowanRun, 'step.finished', { stepId: 'q1', status: 'ok', summary: 'Done' });
     // The step took the answer: nothing is left waiting.
-    expect(await answersOf(fernRun)).toEqual([]);
-    await emit(fernRun, 'message.completed', { text: 'Two contacts, emails masked for you.' });
-    await finish(fernRun, 'Two contacts.');
+    expect(await answersOf(rowanRun)).toEqual([]);
+    await emit(rowanRun, 'message.completed', { text: 'Two contacts, emails masked for you.' });
+    await finish(rowanRun, 'Two contacts.');
 
-    fernAnswer = (await finishedStep(fern, fernRun, 'q1')).answer;
-    expect(fernAnswer).toEqual({
+    rowanAnswer = (await finishedStep(rowan, rowanRun, 'q1')).answer;
+    expect(rowanAnswer).toEqual({
       tool: 'query_source',
       source: { id: larkspur, name: 'Larkspur' },
       sql: SQL,
@@ -274,47 +274,47 @@ describe('database answers in chats (e2e)', () => {
       audience: { id: audience.Finance, name: 'Finance' },
       elapsedMs: 12,
     });
-    // Lena has the same levels; Sam (Support) sees emails in full, so he may see the masked ones: the same rows.
-    for (const reader of [lena, sam]) expect((await finishedStep(reader, fernRun, 'q1')).answer).toEqual(fernAnswer);
+    // Reese has the same levels; Sam (Support) sees emails in full, so he may see the masked ones: the same rows.
+    for (const reader of [reese, sam]) expect((await finishedStep(reader, rowanRun, 'q1')).answer).toEqual(rowanAnswer);
     const liveEvents = parseSse(await liveText);
-    expect(liveEvents.find((e) => e.event === 'step.finished')!.data.answer).toEqual(fernAnswer);
+    expect(liveEvents.find((e) => e.event === 'step.finished')!.data.answer).toEqual(rowanAnswer);
 
     // The API's own fields never reach a client, and the answer stays out of the run itself.
-    const seen = JSON.stringify(await events(fern, fernRun));
+    const seen = JSON.stringify(await events(rowan, rowanRun));
     for (const field of ['answerKey', 'answerUse', 'sourceUses', '"roots"', 'reload']) expect(seen).not.toContain(field);
-    expect(JSON.stringify(await run(fernRun))).not.toContain('quillfeather');
+    expect(JSON.stringify(await run(rowanRun))).not.toContain('quillfeather');
   });
 
   it('gives a stricter reader the hidden marker, never the rows or the column names, in events, the run and search', async () => {
     // Dana is the default audience, which doesn't see emails.
     for (const reader of [dana]) {
-      const seen = await events(reader, fernRun);
+      const seen = await events(reader, rowanRun);
       expect(seen.find((e) => e.event === 'step.finished')!.data).toEqual({ seq: expect.any(Number), stepId: 'q1', status: 'ok', hidden: true, dataSource: 'Larkspur' });
       expect(seen.find((e) => e.event === 'step.started')!.data).toEqual({ seq: expect.any(Number), stepId: 'q1', hidden: true, dataSource: 'Larkspur' });
       const text = JSON.stringify(seen);
       for (const leak of ['quillfeather', '•••', 'email', '"columns"', 'answer', 'SELECT']) expect(text).not.toContain(leak);
-      expect(JSON.stringify(await run(fernRun, reader))).not.toContain('quillfeather');
+      expect(JSON.stringify(await run(rowanRun, reader))).not.toContain('quillfeather');
     }
     // Answers are never searched: not even their own person finds a value from one.
-    for (const reader of [fern, dana]) {
+    for (const reader of [rowan, dana]) {
       const hits = (await reader.agent.get(`/v1/workspaces/${ws}/search?q=quillfeather`).expect(200)).body.results as Json[];
       expect(hits).toEqual([]);
     }
   });
 
-  it('compares levels at query time with the reader’s now: tightening Finance hides the answer from Fern too', async () => {
+  it('compares levels at query time with the reader’s now: tightening Finance hides the answer from Rowan too', async () => {
     await rules([{ schema: 'public', table: 'contacts', column: 'email', audiences: { [audience.Finance!]: 'hidden' } }]);
-    for (const reader of [fern, lena]) {
-      const finished = await finishedStep(reader, fernRun, 'q1');
+    for (const reader of [rowan, reese]) {
+      const finished = await finishedStep(reader, rowanRun, 'q1');
       expect(finished).toEqual({ seq: expect.any(Number), stepId: 'q1', status: 'ok', hidden: true, dataSource: 'Larkspur' });
     }
-    expect((await finishedStep(sam, fernRun, 'q1')).answer).toEqual(fernAnswer);
+    expect((await finishedStep(sam, rowanRun, 'q1')).answer).toEqual(rowanAnswer);
     await rules([{ schema: 'public', table: 'contacts', column: 'email', audiences: { [audience.Finance!]: 'masked' } }]);
-    expect((await finishedStep(fern, fernRun, 'q1')).answer).toEqual(fernAnswer);
+    expect((await finishedStep(rowan, rowanRun, 'q1')).answer).toEqual(rowanAnswer);
   });
 
   it('keeps the first 200 rows of a long answer and says how many came back, and at most 256 KB', async () => {
-    const runId = await ask(fern, 'All of them');
+    const runId = await ask(rowan, 'All of them');
     const client = await mcpFor(runId);
     await emit(runId, 'run.started', {});
     await waitForStatus(runId, 'running');
@@ -331,12 +331,12 @@ describe('database answers in chats (e2e)', () => {
     worker.state.rows = () => CONTACTS;
     await finish(runId, 'Done.');
 
-    const many = (await finishedStep(fern, runId, 'many')).answer;
+    const many = (await finishedStep(rowan, runId, 'many')).answer;
     expect(many).toMatchObject({ rowCount: 250, shown: 200 });
     expect(many.rows).toHaveLength(200);
     expect(many.rows[199]).toEqual([200, 'p•••@quillfeather.example']);
-    // Fern's wide emails come back masked, so short: all 120 fit.
-    const wide = (await finishedStep(fern, runId, 'wide')).answer;
+    // Rowan's wide emails come back masked, so short: all 120 fit.
+    const wide = (await finishedStep(rowan, runId, 'wide')).answer;
     expect(wide).toMatchObject({ rowCount: 120, shown: 120 });
     expect(wide.rows[0]).toEqual([1, 'x•••@quillfeather.example']);
     expect(Buffer.byteLength(JSON.stringify(many))).toBeLessThanOrEqual(256 * 1024);
@@ -357,12 +357,12 @@ describe('database answers in chats (e2e)', () => {
     expect(big.shown).toBeLessThan(120);
     expect(big.rows).toHaveLength(big.shown);
     expect(Buffer.byteLength(JSON.stringify(big))).toBeLessThanOrEqual(256 * 1024);
-    // Fern (Finance) can't see Sam's full emails: his step is hidden from her, rows and all.
-    expect(await finishedStep(fern, samRun, 'wide')).toEqual({ seq: expect.any(Number), stepId: 'wide', status: 'ok', hidden: true, dataSource: 'Larkspur' });
+    // Rowan (Finance) can't see Sam's full emails: his step is hidden from her, rows and all.
+    expect(await finishedStep(rowan, samRun, 'wide')).toEqual({ seq: expect.any(Number), stepId: 'wide', status: 'ok', hidden: true, dataSource: 'Larkspur' });
   });
 
   it("shows describe_source's columns, and keeps nothing that no step returned", async () => {
-    const runId = await ask(fern, 'What is in Larkspur?');
+    const runId = await ask(rowan, 'What is in Larkspur?');
     const client = await mcpFor(runId);
     await emit(runId, 'run.started', {});
     await waitForStatus(runId, 'running');
@@ -378,7 +378,7 @@ describe('database answers in chats (e2e)', () => {
     // What no step took goes when the run ends.
     expect(await answersOf(runId)).toEqual([]);
 
-    expect((await finishedStep(lena, runId, 'd1')).answer).toEqual({
+    expect((await finishedStep(reese, runId, 'd1')).answer).toEqual({
       tool: 'describe_source',
       source: { id: larkspur, name: 'Larkspur' },
       audience: { id: audience.Finance, name: 'Finance' },
@@ -395,7 +395,7 @@ describe('database answers in chats (e2e)', () => {
       ],
       tableCount: 1,
     });
-    expect((await finishedStep(fern, runId, 'q2')).answer).toBeUndefined();
+    expect((await finishedStep(rowan, runId, 'q2')).answer).toBeUndefined();
     expect(await finishedStep(dana, runId, 'd1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
     expect(JSON.stringify(await events(dana, runId))).not.toContain('email');
 
@@ -404,7 +404,7 @@ describe('database answers in chats (e2e)', () => {
     const before = await count();
     const keyed = new Client({ name: 'tests', version: '0.0.1' });
     clients.push(keyed);
-    await keyed.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${fern.key}` } } }));
+    await keyed.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${rowan.key}` } } }));
     await call(keyed, 'describe_source', { source: 'Larkspur' });
     expect(await count()).toBe(before);
   });

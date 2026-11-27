@@ -8,7 +8,7 @@ const TOKENS = {
   name: "Acme",
   colors: [
     { id: "indigo-600", name: "Indigo 600", value: "#4338CA", role: "primary" },
-    { id: "fern-500", name: "Fern 500", value: "#34D399", role: "accent" },
+    { id: "green-500", name: "Green 500", value: "#34D399", role: "accent" },
     { id: "ink-900", name: "Ink 900", value: "#14142B", role: "text" },
     { id: "white", name: "White", value: "#FFFFFF", role: "background" },
   ],

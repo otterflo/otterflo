@@ -67,7 +67,7 @@ describe('agent runs (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     owner = await t.signUp('Alex Morgan');
-    member = await t.signUp('Marcus Lee');
+    member = await t.signUp('Casey Carter');
     workspaceId = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     ownerKey = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Scripts' }).expect(201)).body.key;

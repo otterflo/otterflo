@@ -57,7 +57,7 @@ describe("the live layers bar", () => {
 
   it("calls a person by their first name", () => {
     expect(firstName("Sam Taylor")).toBe("Sam");
-    expect(firstName("  Mei ")).toBe("Mei");
+    expect(firstName("  Robin ")).toBe("Robin");
   });
 });
 

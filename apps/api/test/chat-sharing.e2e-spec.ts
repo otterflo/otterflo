@@ -39,11 +39,11 @@ describe('chat sharing (e2e)', () => {
   /** Member of General only. */
   let sam: Person;
   /** Member of General and Finance. */
-  let lena: Person;
+  let reese: Person;
   /** Admin: opens every folder, but no chat is shared with them. */
   let dana: Person;
   /** In another workspace. */
-  let olga: Person;
+  let peyton: Person;
   let general: Json;
   let finance: Json;
   let planNode: string;
@@ -90,15 +90,15 @@ describe('chat sharing (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    lena = await join(await t.signUp('Lena Fischer'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'admin');
-    const outsider = await t.signUp('Olga Berg');
+    reese = await join(await t.signUp('Reese Lane'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    const outsider = await t.signUp('Peyton Mills');
     await t.createWorkspace(outsider.agent, 'Elsewhere');
-    olga = { ...outsider, key: '' };
+    peyton = { ...outsider, key: '' };
     const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
     general = teams.find((team) => team.isGeneral)!;
     finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
-    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: lena.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: reese.userId }).expect(204);
     planNode = (await storage(alex, `/v1/files?parentId=${general.rootId}&name=plan.md`, '# Plan')).id;
     q4Node = (await storage(alex, `/v1/files?parentId=${finance.rootId}&name=q4.md`, 'Revenue: 12')).id;
   });
@@ -130,32 +130,32 @@ describe('chat sharing (e2e)', () => {
       expect(((await person.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).some((item) => item.id === chat.id)).toBe(false);
     }
     // People outside the workspace: 404.
-    await olga.agent.get(`/v1/chats/${chat.id}`).expect(404);
-    await olga.agent.get(`/v1/chats/${chat.id}/members`).expect(404);
+    await peyton.agent.get(`/v1/chats/${chat.id}`).expect(404);
+    await peyton.agent.get(`/v1/chats/${chat.id}/members`).expect(404);
     await alex.agent.get(`/v1/chats/${randomUUID()}`).expect(404);
 
     // Share-check: what each person won't see, by folder.
-    const check = await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId, lena.userId, sam.userId] }).expect(200);
+    const check = await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId, reese.userId, sam.userId] }).expect(200);
     expect(check.body).toEqual({
       people: [
         { userId: sam.userId, hidden: [{ rootId: finance.rootId, name: 'Finance', items: 1 }], dataSources: [] },
-        { userId: lena.userId, hidden: [], dataSources: [] },
+        { userId: reese.userId, hidden: [], dataSources: [] },
       ],
     });
-    await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [olga.userId] }).expect(400);
+    await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [peyton.userId] }).expect(400);
     await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [] }).expect(400);
 
     // Sharing: only with members of the workspace, each once, never the creator.
-    expect((await share(chat.id, [[olga, 'view']]).expect(400)).body.error.details).toEqual({ userIds: [olga.userId] });
+    expect((await share(chat.id, [[peyton, 'view']]).expect(400)).body.error.details).toEqual({ userIds: [peyton.userId] });
     await share(chat.id, [[alex, 'view']]).expect(400);
     await share(chat.id, [[sam, 'view'], [sam, 'reply']]).expect(400);
     await alex.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: sam.userId, access: 'admin' }] }).expect(400);
-    const shared = await share(chat.id, [[sam, 'view'], [lena, 'reply']]).expect(200);
+    const shared = await share(chat.id, [[sam, 'view'], [reese, 'reply']]).expect(200);
     // In the order they were added; people added together, by name.
     expect(shared.body).toEqual({
       creator: { userId: alex.userId, name: 'Alex Morgan', image: null },
       members: [
-        { userId: lena.userId, name: 'Lena Fischer', image: null, access: 'reply', addedBy: { userId: alex.userId, name: 'Alex Morgan' }, addedAt: expect.any(String) },
+        { userId: reese.userId, name: 'Reese Lane', image: null, access: 'reply', addedBy: { userId: alex.userId, name: 'Alex Morgan' }, addedAt: expect.any(String) },
         { userId: sam.userId, name: 'Sam Taylor', image: null, access: 'view', addedBy: { userId: alex.userId, name: 'Alex Morgan' }, addedAt: expect.any(String) },
       ],
     });
@@ -164,31 +164,31 @@ describe('chat sharing (e2e)', () => {
     // Each reader sees the chat with their access; the list has it too.
     expect((await alex.agent.get(`/v1/chats/${chat.id}`).expect(200)).body).toMatchObject({ access: 'owner', memberCount: 2, title: 'Q4 review' });
     expect((await sam.agent.get(`/v1/chats/${chat.id}`).expect(200)).body).toMatchObject({ access: 'view', memberCount: 2 });
-    expect(((await lena.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).find((item) => item.id === chat.id)).toMatchObject({ access: 'reply', memberCount: 2 });
+    expect(((await reese.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).find((item) => item.id === chat.id)).toMatchObject({ access: 'reply', memberCount: 2 });
 
-    // The attachment in Finance is hidden from Sam, with the folder's name; Lena opens both.
+    // The attachment in Finance is hidden from Sam, with the folder's name; Reese opens both.
     expect((await messages(sam, chat.id))[0].attachments).toEqual([{ nodeId: planNode }, { hidden: true, name: 'Finance' }]);
-    expect((await messages(lena, chat.id))[0].attachments).toEqual([{ nodeId: planNode }, { nodeId: q4Node }]);
+    expect((await messages(reese, chat.id))[0].attachments).toEqual([{ nodeId: planNode }, { nodeId: q4Node }]);
 
     // View reads, reply posts too; only the creator manages members and checks.
     expect((await sam.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Can I?' }).expect(403)).body.error.message).toMatch(/not reply/);
-    await lena.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Looks right.' }).expect(201);
-    await lena.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: sam.userId, access: 'reply' }] }).expect(403);
-    await lena.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId] }).expect(403);
+    await reese.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Looks right.' }).expect(201);
+    await reese.agent.put(`/v1/chats/${chat.id}/members`).send({ people: [{ userId: sam.userId, access: 'reply' }] }).expect(403);
+    await reese.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId] }).expect(403);
     // A member can attach only what they can open.
-    await lena.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'x', attachments: [{ nodeId: randomUUID() }] }).expect(400);
+    await reese.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'x', attachments: [{ nodeId: randomUUID() }] }).expect(400);
 
     // Changing access leaves the others as they are.
     await share(chat.id, [[sam, 'reply']]).expect(200);
     expect((await sam.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.access).toBe('reply');
-    expect((await lena.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.access).toBe('reply');
+    expect((await reese.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.access).toBe('reply');
 
     // Leaving, and taking people off.
-    await lena.agent.delete(`/v1/chats/${chat.id}/members/${sam.userId}`).expect(403);
+    await reese.agent.delete(`/v1/chats/${chat.id}/members/${sam.userId}`).expect(403);
     await sam.agent.delete(`/v1/chats/${chat.id}/members/${sam.userId}`).expect(204);
     await sam.agent.get(`/v1/chats/${chat.id}`).expect(403);
-    await alex.agent.delete(`/v1/chats/${chat.id}/members/${lena.userId}`).expect(204);
-    await alex.agent.delete(`/v1/chats/${chat.id}/members/${lena.userId}`).expect(204);
+    await alex.agent.delete(`/v1/chats/${chat.id}/members/${reese.userId}`).expect(204);
+    await alex.agent.delete(`/v1/chats/${chat.id}/members/${reese.userId}`).expect(204);
     await alex.agent.delete(`/v1/chats/${chat.id}/members/${alex.userId}`).expect(400);
     expect((await alex.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.memberCount).toBe(0);
   });
@@ -196,7 +196,7 @@ describe('chat sharing (e2e)', () => {
   it('renames a chat for its creator only, without moving it in the list', async () => {
     const older = await newChat();
     const chat = await newChat('Draft');
-    await share(chat.id, [[lena, 'reply']]).expect(200);
+    await share(chat.id, [[reese, 'reply']]).expect(200);
     await alex.agent.post(`/v1/chats/${older.id}/messages`).send({ content: 'Newer activity' }).expect(201);
     const order = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).map((item) => item.id);
     const before = await order();
@@ -204,8 +204,8 @@ describe('chat sharing (e2e)', () => {
     const renamed = await alex.agent.patch(`/v1/chats/${chat.id}`).send({ title: '  Launch plan  ' }).expect(200);
     expect(renamed.body).toMatchObject({ id: chat.id, title: 'Launch plan', access: 'owner', memberCount: 1, updatedAt: chat.updatedAt });
     expect(await order()).toEqual(before);
-    expect((await lena.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.title).toBe('Launch plan');
-    expect((await lena.agent.patch(`/v1/chats/${chat.id}`).send({ title: 'Mine' }).expect(403)).body.error.message).toBe("Only the chat's creator can rename it.");
+    expect((await reese.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.title).toBe('Launch plan');
+    expect((await reese.agent.patch(`/v1/chats/${chat.id}`).send({ title: 'Mine' }).expect(403)).body.error.message).toBe("Only the chat's creator can rename it.");
     expect((await alex.agent.patch(`/v1/chats/${chat.id}`).send({ title: null }).expect(200)).body.title).toBeNull();
     await alex.agent.patch(`/v1/chats/${chat.id}`).send({}).expect(400);
     await alex.agent.patch(`/v1/chats/${chat.id}`).send({ title: '' }).expect(400);
@@ -214,7 +214,7 @@ describe('chat sharing (e2e)', () => {
 
   it('runs act for whoever sent the message, and each reader gets the parts they can open', async () => {
     const chat = await newChat('Numbers');
-    await share(chat.id, [[sam, 'reply'], [lena, 'view']]).expect(200);
+    await share(chat.id, [[sam, 'reply'], [reese, 'view']]).expect(200);
 
     // Alex's run reads a Finance file. The runner says where each step works (`input`).
     const first = await ask(alex, chat.id, 'Summarize the Q4 numbers');
@@ -235,12 +235,12 @@ describe('chat sharing (e2e)', () => {
       ['assistant', 'The plan is short.', false, null],
       ['assistant', '', true, ['Finance']],
     ]);
-    expect((await messages(lena, chat.id)).map((m) => m.content)).toEqual(['Summarize the Q4 numbers', 'The plan is short.', 'Revenue was 12.']);
+    expect((await messages(reese, chat.id)).map((m) => m.content)).toEqual(['Summarize the Q4 numbers', 'The plan is short.', 'Revenue was 12.']);
     expect((await messages(alex, chat.id)).at(-1)!.content).toBe('Revenue was 12.');
 
     // The run: members see it; the summary and the Finance file are hidden from Sam.
     expect(await run(first, sam)).toMatchObject({ contentHidden: false, summary: null, changedFiles: ['/General/plan.md'] });
-    expect(await run(first, lena)).toMatchObject({ summary: 'Revenue was 12.', changedFiles: ['/General/plan.md', '/Finance/q4.md'] });
+    expect(await run(first, reese)).toMatchObject({ summary: 'Revenue was 12.', changedFiles: ['/General/plan.md', '/Finance/q4.md'] });
 
     // Its events, step by step, as Sam reads them. `roots` and `input` never reach a client.
     const samEvents = await events(sam, first);
@@ -259,14 +259,14 @@ describe('chat sharing (e2e)', () => {
     expect(samEvents[5]!.data).toEqual({ seq: samEvents[5]!.id, stepId: 'p2', status: 'ok', hidden: true, source: 'Finance' });
     expect(samEvents[6]!.data).toEqual({ seq: samEvents[6]!.id, messageId: forSam[2]!.id, hidden: true, sources: ['Finance'], dataSources: [] });
     expect(samEvents[7]!.data).toMatchObject({ summary: null, changedFiles: ['/General/plan.md'], hidden: true, sources: ['Finance'] });
-    for (const reader of [sam, lena, alex]) {
+    for (const reader of [sam, reese, alex]) {
       const text = JSON.stringify(await events(reader, first));
       expect(text).not.toContain('"roots"');
       expect(text).not.toContain('"input"');
     }
     expect(JSON.stringify(samEvents)).not.toContain('q4.md');
     expect(JSON.stringify(samEvents)).not.toContain('Revenue');
-    expect((await events(lena, first))[4]!.data).toMatchObject({ title: 'Read q4.md' });
+    expect((await events(reese, first))[4]!.data).toMatchObject({ title: 'Read q4.md' });
     // Reading from the middle remembers what came before: the hidden step and what followed it.
     expect((await events(sam, first, samEvents[4]!.id)).map((e) => e.data)).toEqual([
       { seq: samEvents[5]!.id, stepId: 'p2', status: 'ok', hidden: true, source: 'Finance' },
@@ -303,8 +303,8 @@ describe('chat sharing (e2e)', () => {
     expect(((await sam.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[]).map((a) => a.id)).toEqual([approvalId]);
     expect(((await alex.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[]).some((a) => a.id === approvalId)).toBe(false);
     await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(404);
-    // Who may stop it: the person it acts for, the chat's creator, owners and admins. Not Lena.
-    await lena.agent.post(`/v1/runs/${second}/stop`).expect(403);
+    // Who may stop it: the person it acts for, the chat's creator, owners and admins. Not Reese.
+    await reese.agent.post(`/v1/runs/${second}/stop`).expect(403);
     // Admins who don't read the chat see the run exists, not what it says, and can't read its events.
     expect(await run(second, dana)).toMatchObject({ contentHidden: true, summary: null });
     expect((await fetch(`${t.url}/v1/runs/${second}/events`, { headers: { authorization: `Bearer ${dana.key}` } })).status).toBe(403);
@@ -476,11 +476,11 @@ describe('chat sharing (e2e)', () => {
   });
 
   it('takes people off its chats when they leave the workspace', async () => {
-    const person = await join(await t.signUp('Kai Moreno'), 'member');
+    const person = await join(await t.signUp('Jamie Fox'), 'member');
     const chat = await newChat('Team');
-    await share(chat.id, [[person, 'reply'], [lena, 'view']]).expect(200);
+    await share(chat.id, [[person, 'reply'], [reese, 'view']]).expect(200);
     await alex.agent.delete(`/v1/workspaces/${ws}/members/${person.userId}`).expect(204);
-    expect((await alex.agent.get(`/v1/chats/${chat.id}/members`).expect(200)).body.members.map((m: Json) => m.userId)).toEqual([lena.userId]);
+    expect((await alex.agent.get(`/v1/chats/${chat.id}/members`).expect(200)).body.members.map((m: Json) => m.userId)).toEqual([reese.userId]);
     expect((await alex.agent.get(`/v1/chats/${chat.id}`).expect(200)).body.memberCount).toBe(1);
     await person.agent.get(`/v1/chats/${chat.id}`).expect(404);
   });

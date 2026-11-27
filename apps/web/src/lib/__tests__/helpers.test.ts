@@ -54,6 +54,6 @@ describe("authors", () => {
     );
     expect(authorLabel({ name: "Alex Morgan", agent: null })).toBe("Alex Morgan");
     expect(authorLabel({ name: "Sam Brooks" })).toBe("Sam Brooks");
-    expect(firstName("  Mei  Chen ")).toBe("Mei");
+    expect(firstName("  Robin  Stone ")).toBe("Robin");
   });
 });

@@ -195,7 +195,7 @@ describe("runs store", () => {
 
   it("merges the workspace's run list, follows the person's own runs and lets ended runs go", async () => {
     const { store, streams } = setup();
-    const sams = run({ id: "run-2", startedBy: { userId: "u_sam", name: "Sam Lee" }, contentHidden: true, status: "waiting_approval" });
+    const sams = run({ id: "run-2", startedBy: { userId: "u_sam", name: "Sam Carter" }, contentHidden: true, status: "waiting_approval" });
     store.setListedRuns([run({ id: "run-1" }), sams], { followFor: "u_alex" });
     await settle();
     expect(store.getActiveRuns().map((item) => [item.runId, item.status])).toEqual([

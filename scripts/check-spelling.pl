@@ -5,6 +5,7 @@
 #
 # Left alone:
 #   - lockfiles, LICENSE texts and migrations (sqlx checksums its migration files);
+#   - this script, whose word list is the British spellings it looks for;
 #   - other projects' names: Apple's isCancelled and NSUserCancelledError, tokio's
 #     is_cancelled and cancelled(), and ACP's "cancelled" stop reason;
 #   - a line that says `spelling: allow`, for input we accept on purpose.
@@ -36,7 +37,7 @@ my @others = (
   qr/\bis_cancelled\b/, qr/\bcancelled\(\)/, qr/isCancelled/, qr/userCancelled/,
   qr/NSUserCancelledError/, qr/(?<=["'`])cancelled(?=["'`])/,
 );
-my $skip = qr{(^|/)(pnpm-lock\.yaml|Cargo\.lock|LICENSE[^/]*)$|^apps/api/src/database/migrations/|^apps/storage/migrations/|\.(png|jpe?g|webp|gif|ico|icns|svg|woff2?|ttf|otf|pdf)$}i;
+my $skip = qr{(^|/)(pnpm-lock\.yaml|Cargo\.lock|LICENSE[^/]*)$|^scripts/check-spelling\.pl$|^apps/api/src/database/migrations/|^apps/storage/migrations/|\.(png|jpe?g|webp|gif|ico|icns|svg|woff2?|ttf|otf|pdf)$}i;
 
 my @files = grep { !/$skip/ } split /\0/, `git ls-files -z`;
 my $found = 0;

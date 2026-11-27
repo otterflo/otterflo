@@ -19,7 +19,7 @@ const TOKENS = {
   name: 'Acme',
   colors: [
     { id: 'indigo-600', name: 'Indigo 600', value: '#4338CA', role: 'primary' },
-    { id: 'fern-500', name: 'Fern 500', value: '#34D399', role: 'accent' },
+    { id: 'green-500', name: 'Green 500', value: '#34D399', role: 'accent' },
     { id: 'ink-900', name: 'Ink 900', value: '#14142B', role: 'text' },
     { id: 'white', name: 'White', value: '#FFFFFF', role: 'background' },
   ],
@@ -120,7 +120,7 @@ describe('designs (e2e)', () => {
     });
 
     it('is for members only', async () => {
-      const stranger = await t.signUp('Marcus Lee');
+      const stranger = await t.signUp('Casey Carter');
       const res = await stranger.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing', name: 'x' });
       expect([403, 404]).toContain(res.status);
     });
@@ -425,10 +425,10 @@ describe('designs (e2e)', () => {
     });
 
     it('answers 404 for a design the caller can’t see, and for anything that isn’t a design', async () => {
-      const sneak = await t.signUp('Lena Brooks');
+      const sneak = await t.signUp('Reese Brooks');
       await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sneak.userId]);
       const sneakKey = (await sneak.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key;
-      // Lena isn't in Marketing, so she can't see its designs.
+      // Reese isn't in Marketing, so she can't see its designs.
       const hidden = await listen(nodeAt(path)!.id, sneakKey);
       expect(hidden.response.status).toBe(404);
       const notDesign = await listen(nodeAt('/Marketing/Spring launch/launch-plan.md')!.id);

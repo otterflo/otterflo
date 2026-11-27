@@ -46,8 +46,8 @@ describe("an artboard's edits", () => {
   it("applies operations, waits to save them, and undoes and redoes them", () => {
     const start = loadedEdits(BASE, 1);
     expect(isDirty(start)).toBe(false);
-    const { edits } = applyEdit(start, [{ op: "styles", oid: "head01", styles: { color: "var(--brand-color-fern-300)" } }], engine);
-    expect(styleOf(edits.html, "head01")?.styles.color).toBe("var(--brand-color-fern-300)");
+    const { edits } = applyEdit(start, [{ op: "styles", oid: "head01", styles: { color: "var(--brand-color-green-300)" } }], engine);
+    expect(styleOf(edits.html, "head01")?.styles.color).toBe("var(--brand-color-green-300)");
     expect(isDirty(edits)).toBe(true);
     expect(canUndo(edits)).toBe(true);
 
@@ -58,7 +58,7 @@ describe("an artboard's edits", () => {
     expect(undone.pending.length).toBe(2);
 
     const redone = redoEdit(undone, engine);
-    expect(styleOf(redone.html, "head01")?.styles.color).toBe("var(--brand-color-fern-300)");
+    expect(styleOf(redone.html, "head01")?.styles.color).toBe("var(--brand-color-green-300)");
   });
 
   it("removes a style it added when undone", () => {
@@ -174,10 +174,10 @@ describe("saving and someone else's newer version", () => {
 describe("a layer as HTML", () => {
   it("writes its oid, name, attributes, styles and text, escaped", () => {
     const tree = engine.parseArtboard(
-      sanitizeArtboard(`<div data-artboard data-oid="${ID}"><p data-oid="p00001" data-name="A &quot;quote&quot;" style="color: #000;">1 &lt; 2 &amp; 3</p><img data-oid="i00001" src="../assets/fern.png" alt="Fern"></div>`, { id: ID }).html,
+      sanitizeArtboard(`<div data-artboard data-oid="${ID}"><p data-oid="p00001" data-name="A &quot;quote&quot;" style="color: #000;">1 &lt; 2 &amp; 3</p><img data-oid="i00001" src="../assets/acme-mark.png" alt="Acme"></div>`, { id: ID }).html,
     );
     const [p, img] = tree.root.children.filter((child) => child.type === "element");
     expect(p && p.type === "element" && nodeHtml(p)).toBe(`<p data-oid="p00001" data-name="A &quot;quote&quot;" style="color: #000;">1 &lt; 2 &amp; 3</p>`);
-    expect(img && img.type === "element" && nodeHtml(img)).toBe(`<img data-oid="i00001" alt="Fern" src="../assets/fern.png">`);
+    expect(img && img.type === "element" && nodeHtml(img)).toBe(`<img data-oid="i00001" alt="Acme" src="../assets/acme-mark.png">`);
   });
 });

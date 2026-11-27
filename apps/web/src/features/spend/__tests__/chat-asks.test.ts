@@ -20,7 +20,7 @@ function asked(id: string, overrides: Record<string, unknown> = {}, run: Record<
     role: "asker",
     budget: { ...marketing, month: "2026-11", limitCents: 100, raisedCents: 0, spentCents: 100, heldCents: 0 },
     month: "2026-11",
-    askedBy: { userId: "u-marcus", name: "Marcus Lee" },
+    askedBy: { userId: "u-casey", name: "Casey Carter" },
     run: { kind: "chat", taskId: null, chatId: "chat-1", title: "Webinar", agent: { id: "otterflo", name: "Otterflo" }, maxCostCents: 500, maxMinutes: 30, content: "Now draft the speaker notes.", ...run },
     allowCents: 500,
     spenders: [],
@@ -50,7 +50,7 @@ describe("a chat's asked messages", () => {
   });
 
   it("drops a message once it was sent, and keeps one that wasn't, saying why, until it's marked done", () => {
-    const decidedBy = { userId: "u-dana", name: "Dana Reyes" };
+    const decidedBy = { userId: "u-dana", name: "Dana Hunt" };
     const requests = [
       asked("allowed", { status: "allowed", decidedBy, startedRunId: "run-1" }),
       asked("raised", { status: "raised", decidedBy, raisedCents: 10_000, startedRunId: "run-2" }),

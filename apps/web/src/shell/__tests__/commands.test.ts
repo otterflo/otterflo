@@ -62,10 +62,10 @@ describe("the create-workspace form", () => {
   });
 
   it("adds typed and pasted addresses once, and returns the rest", () => {
-    expect(addEmails([], "sam@northwind.co, Dana@Northwind.co; <mei@northwind.co>\nnot-an-email")).toEqual({
-      emails: ["sam@northwind.co", "dana@northwind.co", "mei@northwind.co"],
+    expect(addEmails([], "sam@northwind.example, Dana@Northwind.example; <robin@northwind.example>\nnot-an-email")).toEqual({
+      emails: ["sam@northwind.example", "dana@northwind.example", "robin@northwind.example"],
       rejected: ["not-an-email"],
     });
-    expect(addEmails(["sam@northwind.co"], "SAM@northwind.co ").emails).toEqual(["sam@northwind.co"]);
+    expect(addEmails(["sam@northwind.example"], "SAM@northwind.example ").emails).toEqual(["sam@northwind.example"]);
   });
 });

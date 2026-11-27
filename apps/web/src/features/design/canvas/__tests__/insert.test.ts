@@ -22,7 +22,7 @@ describe("what the tools make", () => {
       frameHtml("frame", { x: 10, y: 20, width: 300, height: 200 }),
       frameHtml("rectangle", { x: 0, y: 0, width: 50, height: 50 }),
       textHtml({ x: 40, y: 60 }),
-      imageHtml("../assets/fern leaf.png", { x: 0, y: 0 }, { width: 400, height: 300 }, `Fern "leaf"`),
+      imageHtml("../assets/acme mark.png", { x: 0, y: 0 }, { width: 400, height: 300 }, `Acme "mark"`),
     ]) {
       const result = applyOps(base, [{ op: "insert", parent: id, html }], { id });
       expect(result.removed).toEqual([]);
@@ -42,8 +42,8 @@ describe("what the tools make", () => {
 
 describe("what the shadow root draws", () => {
   it("swaps assets for their blob: URLs, in src and url()", () => {
-    const urls: Record<string, string> = { "logo.svg": "blob:a", "fern leaf.png": "blob:b" };
-    const html = `<img src="../assets/logo.svg"><div style="background: url(&quot;../assets/fern%20leaf.png&quot;);"></div><img src="../assets/missing.png">`;
+    const urls: Record<string, string> = { "logo.svg": "blob:a", "acme mark.png": "blob:b" };
+    const html = `<img src="../assets/logo.svg"><div style="background: url(&quot;../assets/acme%20mark.png&quot;);"></div><img src="../assets/missing.png">`;
     expect(withAssetUrls(html, (name) => urls[name])).toBe(
       `<img src="blob:a"><div style="background: url(&quot;blob:b&quot;);"></div><img src="../assets/missing.png">`,
     );

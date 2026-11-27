@@ -49,7 +49,7 @@ describe("formatValue", () => {
   });
 
   it("leaves text, masked values and nulls as they are", () => {
-    expect(formatValue("j•••@acme.example", { style: "currency" })).toBe("j•••@acme.example");
+    expect(formatValue("k•••@acme.example", { style: "currency" })).toBe("k•••@acme.example");
     expect(formatValue("Team")).toBe("Team");
     expect(formatValue(null)).toBe("—");
   });
@@ -76,7 +76,7 @@ describe("renderBinding", () => {
     const html = renderBinding(
       { ...bars, fields: { label: "plan", value: "email" }, format: undefined },
       {
-        ...result("masked", [{ plan: "Team", email: "j•••@acme.example" }]),
+        ...result("masked", [{ plan: "Team", email: "k•••@acme.example" }]),
         columns: [
           { name: "plan", access: "visible" },
           { name: "email", access: "masked" },
@@ -84,7 +84,7 @@ describe("renderBinding", () => {
       },
     );
     expect(html).toContain("Hidden for you");
-    expect(html).toContain("j•••@acme.example");
+    expect(html).toContain("k•••@acme.example");
     expect(html).not.toContain("var(--brand-primary)");
   });
 

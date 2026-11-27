@@ -7,7 +7,7 @@ const KIT: BrandKit = {
   name: "Acme",
   colors: [
     { id: "indigo-600", name: "Indigo 600", value: "#4338CA", role: "primary" },
-    { id: "fern-500", name: "Fern 500", value: "#34D399", role: "accent" },
+    { id: "green-500", name: "Green 500", value: "#34D399", role: "accent" },
     { id: "ink-900", name: "Ink 900", value: "#14142B", role: "text" },
   ],
   fonts: [
@@ -25,7 +25,7 @@ describe("brand warnings", () => {
   it("names what a suggestion stands for", () => {
     expect(suggestionName("var(--brand-font-display)", KIT)).toBe("Fraunces");
     expect(suggestionName("var(--brand-color-indigo-600)", KIT)).toBe("Indigo 600");
-    expect(suggestionName("var(--brand-accent)", KIT)).toBe("Fern 500");
+    expect(suggestionName("var(--brand-accent)", KIT)).toBe("Green 500");
     expect(suggestionName("var(--brand-radius-card)", KIT)).toBe("Card");
     expect(suggestionName("var(--brand-color-gone)", KIT)).toBeNull();
     expect(suggestionName("#4338CA", KIT)).toBeNull();

@@ -69,7 +69,7 @@ export function isNumeric(type: string | null | undefined): boolean {
 
 /**
  * The chip over an answer: which columns came back masked for this person. `forWho` names whom
- * they were masked for when that isn't the reader (an agent's query in a shared chat: "for Fern").
+ * they were masked for when that isn't the reader (an agent's query in a shared chat: "for Rowan").
  */
 export function maskedSummary(columns: readonly QueryColumn[], forWho = "you"): { masked: boolean; label: string } {
   const masked = columns.filter((column) => column.masked);

@@ -46,15 +46,15 @@ describe('data sources in shared chats (e2e)', () => {
   /** Customer data and Customer success: Support. */
   let sam: Person;
   /** Customer data and Finance: Finance. */
-  let fern: Person;
+  let rowan: Person;
   /** Customer data and Finance: Finance too. */
-  let lena: Person;
+  let reese: Person;
   /** Customer data only: the default audience. */
   let dana: Person;
   /** General only: can't open Customer data. */
   let max: Person;
   /** Admin in no team: opens every folder, the default audience everywhere. */
-  let kai: Person;
+  let jamie: Person;
   let data: Json;
   let success: Json;
   let finance: Json;
@@ -113,14 +113,14 @@ describe('data sources in shared chats (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Acme Software')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    fern = await join(await t.signUp('Fern Alder'), 'member');
-    lena = await join(await t.signUp('Lena Fischer'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'member');
-    max = await join(await t.signUp('Max Brandt'), 'member');
-    kai = await join(await t.signUp('Kai Moreno'), 'admin');
-    data = await team('Customer data', 'indigo', [sam, fern, lena, dana]);
+    rowan = await join(await t.signUp('Rowan Alder'), 'member');
+    reese = await join(await t.signUp('Reese Lane'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'member');
+    max = await join(await t.signUp('Max Wood'), 'member');
+    jamie = await join(await t.signUp('Jamie Fox'), 'admin');
+    data = await team('Customer data', 'indigo', [sam, rowan, reese, dana]);
     success = await team('Customer success', 'orange', [sam]);
-    finance = await team('Finance', 'red', [fern, lena]);
+    finance = await team('Finance', 'red', [rowan, reese]);
 
     larkspur = await source('Larkspur', data.id, 'contacts', ['id', 'email']);
     const audiences = (
@@ -147,11 +147,11 @@ describe('data sources in shared chats (e2e)', () => {
       .send({
         people: [
           { userId: sam.userId, access: 'reply' },
-          { userId: fern.userId, access: 'reply' },
-          { userId: lena.userId, access: 'view' },
+          { userId: rowan.userId, access: 'reply' },
+          { userId: reese.userId, access: 'view' },
           { userId: dana.userId, access: 'reply' },
           { userId: max.userId, access: 'view' },
-          { userId: kai.userId, access: 'view' },
+          { userId: jamie.userId, access: 'view' },
         ],
       })
       .expect(200);
@@ -162,24 +162,24 @@ describe('data sources in shared chats (e2e)', () => {
     await t?.close();
   });
 
-  let fernRun: string;
+  let rowanRun: string;
 
   it('shows a query to readers of the same audience or a more open one, and hides it and what followed from stricter ones', async () => {
-    fernRun = await ask(fern, 'Who are our contacts?');
-    await emit(fernRun, 'run.started', {});
+    rowanRun = await ask(rowan, 'Who are our contacts?');
+    await emit(rowanRun, 'run.started', {});
     const approvalId = randomUUID();
     const input = { source: 'larkspur', sql: 'SELECT id, email FROM contacts' };
-    await emit(fernRun, 'approval.requested', { approval: { id: approvalId, tool: 'query_source', title: 'Query Larkspur', details: 'Otterflo wants to query Larkspur.', input } });
-    await waitForStatus(fernRun, 'waiting_approval');
-    await emit(fernRun, 'approval.resolved', { approvalId, decision: 'allow_once', by: { userId: fern.userId, name: 'Fern Alder' } });
-    await emit(fernRun, 'step.started', query('q1', input));
-    await emit(fernRun, 'step.finished', { stepId: 'q1', status: 'ok', summary: '2 rows' });
-    await emit(fernRun, 'message.completed', { text: 'Two contacts: a•••@quillfeather.example and b•••@marrowby.example.' });
-    await finish(fernRun, 'Two contacts, emails masked.');
+    await emit(rowanRun, 'approval.requested', { approval: { id: approvalId, tool: 'query_source', title: 'Query Larkspur', details: 'Otterflo wants to query Larkspur.', input } });
+    await waitForStatus(rowanRun, 'waiting_approval');
+    await emit(rowanRun, 'approval.resolved', { approvalId, decision: 'allow_once', by: { userId: rowan.userId, name: 'Rowan Alder' } });
+    await emit(rowanRun, 'step.started', query('q1', input));
+    await emit(rowanRun, 'step.finished', { stepId: 'q1', status: 'ok', summary: '2 rows' });
+    await emit(rowanRun, 'message.completed', { text: 'Two contacts: a•••@quillfeather.example and b•••@marrowby.example.' });
+    await finish(rowanRun, 'Two contacts, emails masked.');
 
-    // The step is pinned to the source's folder, as Fern's audience (the name matched in any case),
+    // The step is pinned to the source's folder, as Rowan's audience (the name matched in any case),
     // with the levels Finance had: ids visible, emails masked.
-    const recorded = (await t.db.query(`SELECT kind, roots, sources FROM run_roots WHERE run_id = $1 ORDER BY seq`, [fernRun])).rows;
+    const recorded = (await t.db.query(`SELECT kind, roots, sources FROM run_roots WHERE run_id = $1 ORDER BY seq`, [rowanRun])).rows;
     expect(recorded).toEqual([
       { kind: 'approval', roots: [data.rootId], sources: [lookKey(larkspur, audience.Finance!)] },
       { kind: 'step', roots: [data.rootId], sources: [lookKey(larkspur, audience.Finance!)] },
@@ -189,19 +189,19 @@ describe('data sources in shared chats (e2e)', () => {
       { source_id: larkspur, audience_key: audience.Finance, levels: { public: { contacts: { id: 'visible', email: 'masked:email' } } } },
     ]);
 
-    // Fern and Lena (Finance, the same audience), Sam and Alex (Support, more open) see it all.
-    for (const reader of [fern, lena, sam, alex]) {
-      expect((await stepOf(reader, fernRun, 'q1')).title).toBe('Query Larkspur');
-      expect((await messagesOf(reader, fernRun))[0]!.content).toContain('quillfeather');
-      expect((await run(fernRun, reader)).summary).toBe('Two contacts, emails masked.');
+    // Rowan and Reese (Finance, the same audience), Sam and Alex (Support, more open) see it all.
+    for (const reader of [rowan, reese, sam, alex]) {
+      expect((await stepOf(reader, rowanRun, 'q1')).title).toBe('Query Larkspur');
+      expect((await messagesOf(reader, rowanRun))[0]!.content).toContain('quillfeather');
+      expect((await run(rowanRun, reader)).summary).toBe('Two contacts, emails masked.');
     }
-    // Dana (the default audience, which doesn't see emails) and Kai (an admin in no team) don't.
-    for (const reader of [dana, kai]) {
-      expect(await stepOf(reader, fernRun, 'q1')).toEqual({ seq: expect.any(Number), stepId: 'q1', hidden: true, dataSource: 'Larkspur' });
-      const [message] = await messagesOf(reader, fernRun);
+    // Dana (the default audience, which doesn't see emails) and Jamie (an admin in no team) don't.
+    for (const reader of [dana, jamie]) {
+      expect(await stepOf(reader, rowanRun, 'q1')).toEqual({ seq: expect.any(Number), stepId: 'q1', hidden: true, dataSource: 'Larkspur' });
+      const [message] = await messagesOf(reader, rowanRun);
       expect(message).toMatchObject({ content: '', hidden: true, sources: [], dataSources: ['Larkspur'] });
-      expect((await run(fernRun, reader)).summary).toBeNull();
-      const seen = await events(reader, fernRun);
+      expect((await run(rowanRun, reader)).summary).toBeNull();
+      const seen = await events(reader, rowanRun);
       expect(seen.find((e) => e.event === 'approval.requested')!.data.approval).toMatchObject({ id: approvalId, hidden: true, sources: [], dataSources: ['Larkspur'] });
       expect(seen.find((e) => e.event === 'approval.requested')!.data.approval.input).toBeUndefined();
       expect(seen.find((e) => e.event === 'step.finished')!.data).toEqual({ seq: expect.any(Number), stepId: 'q1', status: 'ok', hidden: true, dataSource: 'Larkspur' });
@@ -213,25 +213,25 @@ describe('data sources in shared chats (e2e)', () => {
       expect(text).not.toContain('"roots"');
     }
     // Max can't open Customer data at all: the folder hides the step, and both hide the message.
-    expect(await stepOf(max, fernRun, 'q1')).toEqual({ seq: expect.any(Number), stepId: 'q1', hidden: true, source: 'Customer data' });
-    expect((await messagesOf(max, fernRun))[0]).toMatchObject({ hidden: true, sources: ['Customer data'], dataSources: ['Larkspur'] });
+    expect(await stepOf(max, rowanRun, 'q1')).toEqual({ seq: expect.any(Number), stepId: 'q1', hidden: true, source: 'Customer data' });
+    expect((await messagesOf(max, rowanRun))[0]).toMatchObject({ hidden: true, sources: ['Customer data'], dataSources: ['Larkspur'] });
 
     // Share-check counts the step and the message for each data source.
-    const check = await alex.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [dana.userId, lena.userId] }).expect(200);
+    const check = await alex.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [dana.userId, reese.userId] }).expect(200);
     expect(check.body.people).toEqual([
       { userId: dana.userId, hidden: [], dataSources: [{ sourceId: larkspur, name: 'Larkspur', items: 2 }] },
-      { userId: lena.userId, hidden: [], dataSources: [] },
+      { userId: reese.userId, hidden: [], dataSources: [] },
     ]);
 
-    // Search finds the reply for Fern, never for Dana.
+    // Search finds the reply for Rowan, never for Dana.
     const search = async (person: Person) =>
       ((await person.agent.get(`/v1/workspaces/${ws}/search?q=quillfeather&kind=chat`).expect(200)).body.results as Json[]).filter((hit) => hit.chatId === chatId);
-    await eventually(async () => ((await search(fern)).length ? true : undefined));
+    await eventually(async () => ((await search(rowan)).length ? true : undefined));
     expect(await search(sam)).toHaveLength(1);
     expect(await search(dana)).toEqual([]);
-    expect(await search(kai)).toEqual([]);
+    expect(await search(jamie)).toEqual([]);
 
-    // Dana's own run: the agent reads the chat as Dana does, without Fern's reply.
+    // Dana's own run: the agent reads the chat as Dana does, without Rowan's reply.
     const danaRun = await ask(dana, 'And what do you see?');
     const history = JSON.stringify((await contextOf(danaRun)).history);
     expect(history).toContain('Who are our contacts?');
@@ -241,17 +241,17 @@ describe('data sources in shared chats (e2e)', () => {
   });
 
   it("compares readers' levels now with what the query saw: a rule change after the fact applies, both ways", async () => {
-    const contentFor = async (person: Person) => (await messagesOf(person, fernRun))[0]!;
+    const contentFor = async (person: Person) => (await messagesOf(person, rowanRun))[0]!;
     // Support's emails hidden: Sam no longer sees emails even masked, as the query did.
     await rules([{ schema: 'public', table: 'contacts', column: 'email', audiences: { [audience.Support!]: 'hidden' } }]);
     expect(await contentFor(sam)).toMatchObject({ hidden: true, dataSources: ['Larkspur'] });
-    expect(await stepOf(sam, fernRun, 'q1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
-    // Lena is in Finance, the audience the query ran as, with its levels unchanged.
-    expect((await contentFor(lena)).content).toContain('quillfeather');
+    expect(await stepOf(sam, rowanRun, 'q1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
+    // Reese is in Finance, the audience the query ran as, with its levels unchanged.
+    expect((await contentFor(reese)).content).toContain('quillfeather');
     // The default audience sees emails now (visible beats masked): Dana sees the reply.
     await rules([{ schema: 'public', table: 'contacts', column: 'email', default: 'visible' }]);
     expect((await contentFor(dana)).content).toContain('quillfeather');
-    expect((await run(fernRun, dana)).summary).toBe('Two contacts, emails masked.');
+    expect((await run(rowanRun, dana)).summary).toBe('Two contacts, emails masked.');
     // Back as they were.
     await rules([{ schema: 'public', table: 'contacts', column: 'email', default: 'hidden', audiences: { [audience.Support!]: 'visible' } }]);
     expect((await contentFor(sam)).content).toContain('quillfeather');
@@ -259,39 +259,39 @@ describe('data sources in shared chats (e2e)', () => {
   });
 
   it('hides it from the very audience it ran as once that audience is tightened, and shows it again once loosened', async () => {
-    const contentFor = async (person: Person) => (await messagesOf(person, fernRun))[0]!;
-    // Finance's emails hidden: Lena is still Finance, but Finance no longer sees what the query saw.
+    const contentFor = async (person: Person) => (await messagesOf(person, rowanRun))[0]!;
+    // Finance's emails hidden: Reese is still Finance, but Finance no longer sees what the query saw.
     await rules([{ schema: 'public', table: 'contacts', column: 'email', audiences: { [audience.Finance!]: 'hidden' } }]);
-    expect(await contentFor(lena)).toMatchObject({ content: '', hidden: true, dataSources: ['Larkspur'] });
-    expect(await stepOf(lena, fernRun, 'q1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
-    expect((await run(fernRun, lena)).summary).toBeNull();
-    // Fern ran it, and is Finance too: hidden from her as well. The search for it finds nothing.
-    expect(await contentFor(fern)).toMatchObject({ hidden: true });
+    expect(await contentFor(reese)).toMatchObject({ content: '', hidden: true, dataSources: ['Larkspur'] });
+    expect(await stepOf(reese, rowanRun, 'q1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
+    expect((await run(rowanRun, reese)).summary).toBeNull();
+    // Rowan ran it, and is Finance too: hidden from her as well. The search for it finds nothing.
+    expect(await contentFor(rowan)).toMatchObject({ hidden: true });
     const search = async (person: Person) =>
       ((await person.agent.get(`/v1/workspaces/${ws}/search?q=quillfeather&kind=chat`).expect(200)).body.results as Json[]).filter((hit) => hit.chatId === chatId);
-    expect(await search(lena)).toEqual([]);
+    expect(await search(reese)).toEqual([]);
     // A mask that shows less than the query's (the full mask, not the email mask) hides it too.
     await rules([{ schema: 'public', table: 'contacts', column: 'email', audiences: { [audience.Finance!]: 'masked' }, mask: 'full' }]);
-    expect(await contentFor(lena)).toMatchObject({ hidden: true });
+    expect(await contentFor(reese)).toMatchObject({ hidden: true });
     // Loosened past what the query saw: Finance sees emails in full now, and the reply shows.
     await rules([{ schema: 'public', table: 'contacts', column: 'email', audiences: { [audience.Finance!]: 'visible' }, mask: 'email' }]);
-    expect((await contentFor(lena)).content).toContain('quillfeather');
-    expect((await stepOf(lena, fernRun, 'q1')).title).toBe('Query Larkspur');
-    expect(await search(lena)).toHaveLength(1);
+    expect((await contentFor(reese)).content).toContain('quillfeather');
+    expect((await stepOf(reese, rowanRun, 'q1')).title).toBe('Query Larkspur');
+    expect(await search(reese)).toHaveLength(1);
     // Back as they were: the same levels as the query, so it shows.
     await rules([{ schema: 'public', table: 'contacts', column: 'email', audiences: { [audience.Finance!]: 'masked' } }]);
-    expect((await contentFor(lena)).content).toContain('quillfeather');
+    expect((await contentFor(reese)).content).toContain('quillfeather');
   });
 
   it("covers describe_source, and counts what the call actually ran as when the person's audience changed", async () => {
-    const runId = await ask(fern, 'Describe Larkspur');
+    const runId = await ask(rowan, 'Describe Larkspur');
     const { mcp } = await contextOf(runId);
     await emit(runId, 'run.started', {});
     await waitForStatus(runId, 'running');
-    // The step is recorded as Finance; Fern joins Customer success (Support) before the call runs.
+    // The step is recorded as Finance; Rowan joins Customer success (Support) before the call runs.
     await emit(runId, 'step.started', { stepId: 'd1', tool: { name: 'describe_source', server: 'otterflo' }, title: 'Describe Larkspur', input: { source: larkspur } });
     await eventually(async () => ((await t.db.query(`SELECT 1 FROM run_roots WHERE run_id = $1`, [runId])).rowCount ? true : undefined));
-    await addTo(success, fern);
+    await addTo(success, rowan);
     const client = new Client({ name: 'otterflo-agent', version: '0.0.1' });
     clients.push(client);
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
@@ -307,15 +307,15 @@ describe('data sources in shared chats (e2e)', () => {
     await emit(runId, 'step.finished', { stepId: 'd1', status: 'ok', summary: 'contacts: id, email' });
     await emit(runId, 'message.completed', { text: 'Larkspur has contacts with id and email.' });
     await finish(runId, 'Described.');
-    await takeOff(success, fern);
+    await takeOff(success, rowan);
 
-    // Lena is Finance, as the step was recorded, but the call ran as Support: hidden from her.
-    expect(await stepOf(lena, runId, 'd1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
-    expect((await messagesOf(lena, runId))[0]).toMatchObject({ hidden: true, dataSources: ['Larkspur'] });
-    // Sam is Support: he sees it. Fern, back in Finance only, is stricter than the call now.
+    // Reese is Finance, as the step was recorded, but the call ran as Support: hidden from her.
+    expect(await stepOf(reese, runId, 'd1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
+    expect((await messagesOf(reese, runId))[0]).toMatchObject({ hidden: true, dataSources: ['Larkspur'] });
+    // Sam is Support: he sees it. Rowan, back in Finance only, is stricter than the call now.
     expect((await stepOf(sam, runId, 'd1')).title).toBe('Describe Larkspur');
     expect((await messagesOf(sam, runId))[0]!.content).toBe('Larkspur has contacts with id and email.');
-    expect(await stepOf(fern, runId, 'd1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
+    expect(await stepOf(rowan, runId, 'd1')).toMatchObject({ hidden: true, dataSource: 'Larkspur' });
 
     // A call with an API key (no run) records nothing. (Counted before and after: other suites share the table.)
     const callCount = async () => (await t.db.query(`SELECT count(*)::int AS n FROM run_source_calls`)).rows[0].n as number;
@@ -344,18 +344,18 @@ describe('data sources in shared chats (e2e)', () => {
     expect(recorded.get('ledger')).toMatchObject({ roots: [finance.rootId], sources: [lookKey(ledger, 'default')] });
     expect([...recorded.get('nowhere').sources].map(withoutLevels).sort()).toEqual([`${larkspur}:${audience.Support}`, `${ledger}:default`].sort());
     expect(recorded.get('bare').roots.length).toBe(4);
-    // Kai opens every folder and is the default audience everywhere: the Ledger step is his to see,
+    // Jamie opens every folder and is the default audience everywhere: the Ledger step is his to see,
     // the two that could have read Larkspur as Support are not.
-    expect((await stepOf(kai, runId, 'ledger')).title).toBe('Query Larkspur');
+    expect((await stepOf(jamie, runId, 'ledger')).title).toBe('Query Larkspur');
     // Neither can be placed, so neither names a source (or a folder) it may never have touched.
     for (const stepId of ['nowhere', 'bare']) {
-      expect(await stepOf(kai, runId, stepId)).toEqual({ seq: expect.any(Number), stepId, hidden: true, unplaced: true });
+      expect(await stepOf(jamie, runId, stepId)).toEqual({ seq: expect.any(Number), stepId, hidden: true, unplaced: true });
     }
-    expect((await messagesOf(kai, runId))[0]).toMatchObject({ hidden: true, sources: [], dataSources: ['Larkspur'] });
+    expect((await messagesOf(jamie, runId))[0]).toMatchObject({ hidden: true, sources: [], dataSources: ['Larkspur'] });
     // Alex reads her own run in full.
     expect((await messagesOf(alex, runId))[0]!.content).toBe('Invoices total 40.');
     // A deleted source: what looked at it stays hidden from everyone, its recorded levels gone with it.
     await alex.agent.delete(`/v1/sources/${ledger}`).expect(204);
-    expect(await stepOf(kai, runId, 'ledger')).toMatchObject({ hidden: true, dataSource: 'a deleted data source' });
+    expect(await stepOf(jamie, runId, 'ledger')).toMatchObject({ hidden: true, dataSource: 'a deleted data source' });
   });
 });

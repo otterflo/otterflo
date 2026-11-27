@@ -27,7 +27,7 @@ import {
 import { BoardBody, Caption, Group } from "./gallery-kit";
 
 const ALEX: TaskAssignee = { type: "user", id: "user-alex", name: "Alex Morgan" };
-const MEI: TaskAssignee = { type: "user", id: "user-mei", name: "Mei Chen" };
+const ROBIN: TaskAssignee = { type: "user", id: "user-robin", name: "Robin Stone" };
 const CLAUDE: TaskAssignee = { type: "agent", id: "agent-claude-code", name: "Claude Code" };
 const SPRING = { name: "Spring launch", teamColor: "indigo", teamIcon: Megaphone01Icon };
 
@@ -112,7 +112,7 @@ function Cards() {
       </div>
       <div className="flex w-[198px] flex-col gap-2.5">
         <Caption>Done · the title steps back</Caption>
-        <TaskCard title="Audience segments sheet" taskId="MKT-10" status="done" assignee={MEI} />
+        <TaskCard title="Audience segments sheet" taskId="MKT-10" status="done" assignee={ROBIN} />
       </div>
     </div>
   );
@@ -140,7 +140,7 @@ function Columns() {
         <span className="text-xs text-muted-foreground">Hovered + fills gray · Todo shows it</span>
       </div>
       <BoardColumn status="done" count={8} onAdd={() => {}} footer="6 more this week">
-        <TaskCard title="Audience segments sheet" taskId="MKT-10" status="done" assignee={MEI} />
+        <TaskCard title="Audience segments sheet" taskId="MKT-10" status="done" assignee={ROBIN} />
       </BoardColumn>
     </div>
   );
@@ -231,7 +231,7 @@ function Runs() {
       <RunRow agentName="Claude Code" startedFor="Alex" status="finished" activity="Finished · 3 files changed" meta="6 min · $0.74" />
       <RunRow agentName="Codex" startedFor="Sam" status="stopped" activity="Stopped by Sam · nothing kept" meta="2 min · $0.12" />
       <RunRow agentName="Codex" startedFor="Dana" status="queued" activity="Waiting to start" meta="Queued" />
-      <RunRow agentName="Claude Code" startedFor="Mei" status="failed" activity="Couldn't reach the runner" meta="1 min" />
+      <RunRow agentName="Claude Code" startedFor="Robin" status="failed" activity="Couldn't reach the runner" meta="1 min" />
     </RunList>
   );
 }

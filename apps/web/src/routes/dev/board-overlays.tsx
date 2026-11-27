@@ -44,7 +44,7 @@ function ShareDialog() {
           </DialogHeader>
           <div className="flex flex-col gap-3">
             <div className="flex gap-2">
-              <Input defaultValue="Sam, Mei" aria-label="People" className="flex-1" />
+              <Input defaultValue="Sam, Robin" aria-label="People" className="flex-1" />
               <Select defaultValue="reply" items={{ view: "Can view", reply: "Can reply" }}>
                 <SelectTrigger className="w-[120px]" aria-label="Access">
                   <SelectValue />
@@ -57,7 +57,7 @@ function ShareDialog() {
             </div>
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={1.75} className="size-3.5" />
-              Rows from prod database stay hidden from Mei.
+              Rows from prod database stay hidden from Robin.
             </div>
           </div>
           <DialogFooter className="sm:justify-between">
@@ -178,7 +178,7 @@ function Alerts() {
     <div className="flex max-w-[520px] flex-col gap-3">
       <Alert icon={<HugeiconsIcon icon={SquareLock02Icon} strokeWidth={1.5} />}>
         <AlertTitle>Rows from prod database stay hidden</AlertTitle>
-        <AlertDescription>Mei sees the answer, not the rows.</AlertDescription>
+        <AlertDescription>Robin sees the answer, not the rows.</AlertDescription>
       </Alert>
       <Alert variant="warning">
         <AlertTitle>Waiting for Sam</AlertTitle>

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ACTIVE_FOR_MS, agentTargets, bannerText, parseDesignEvent, recentRuns, reduceActivity, type DesignActivityEvent } from "../activity-state";
 
 const claude = { id: "claude-code", name: "Claude Code" };
-const wren = { id: "u_wren", name: "Wren Calloway" };
+const skyler = { id: "u_skyler", name: "Skyler Nash" };
 
 const event = (partial: Partial<DesignActivityEvent>): DesignActivityEvent => ({
   type: "design.activity",
@@ -12,7 +12,7 @@ const event = (partial: Partial<DesignActivityEvent>): DesignActivityEvent => ({
   tool: "design_update_styles",
   status: "started",
   agent: claude,
-  person: wren,
+  person: skyler,
   runId: "run-1",
   at: "2026-11-25T10:00:00.000Z",
   ...partial,

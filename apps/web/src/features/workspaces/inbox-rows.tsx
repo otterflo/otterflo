@@ -14,7 +14,7 @@ import { PersonAvatar } from "@/features/settings/settings-page";
 import { workspaceKeys, workspacesApi, type InboxJoinRequest } from "./api";
 
 /*
- * Requests to join (W89's Ask to join) in owners' and admins' Inbox: "Sam Lee asks to join
+ * Requests to join (W89's Ask to join) in owners' and admins' Inbox: "Sam Carter asks to join
  * Acme", with Deny (⌘⌫) and Let them in (⌘↵) once selected. Approving makes them a member, in
  * General (contracts/product-api.md, "Asking to join").
  */

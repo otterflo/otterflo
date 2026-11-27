@@ -24,8 +24,8 @@ describe('leaving a workspace, and the keys that go with it (e2e)', () => {
   /** A workspace with an owner (Alex), an admin (Jordan) and a member (Sam), each with an API key. */
   async function workspace(name: string) {
     const alex = await t.signUp('Alex Morgan');
-    const jordan = await t.signUp('Jordan Kim');
-    const sam = await t.signUp('Sam Lee');
+    const jordan = await t.signUp('Jordan Bailey');
+    const sam = await t.signUp('Sam Carter');
     const { id } = await t.createWorkspace(alex.agent, name);
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin'), ($1, $3, 'member')`, [id, jordan.userId, sam.userId]);
     const keyOf = async (person: Person) => (await person.agent.post(`/v1/workspaces/${id}/api-keys`).send({ name: `${person.userId.slice(0, 4)} key` }).expect(201)).body as { id: string; key: string };

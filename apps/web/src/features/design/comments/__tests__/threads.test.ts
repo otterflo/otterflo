@@ -73,10 +73,10 @@ describe("filterThreads", () => {
 });
 
 describe("anchorLabel", () => {
-  const names = () => ({ artboard: "Story", layer: "Fern shapes" });
+  const names = () => ({ artboard: "Story", layer: "Logo shapes" });
 
   it("names the artboard and the layer", () => {
-    expect(anchorLabel({ artboard: "k", oid: "a", x: 0, y: 0 }, names)).toBe("Story · Fern shapes");
+    expect(anchorLabel({ artboard: "k", oid: "a", x: 0, y: 0 }, names)).toBe("Story · Logo shapes");
   });
 
   it("names only the artboard for a pin on it", () => {

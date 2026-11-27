@@ -24,17 +24,17 @@ describe('settings screens (e2e)', () => {
     await t?.close();
   });
 
-  /** A workspace with an owner (Alex), an admin (Jordan) and two members (Sam, Lee). */
+  /** A workspace with an owner (Alex), an admin (Jordan) and two members (Sam, Drew). */
   async function workspace(name: string) {
     const alex = await t.signUp('Alex Morgan');
-    const jordan = await t.signUp('Jordan Kim');
-    const sam = await t.signUp('Sam Lee');
-    const lee = await t.signUp('Lee Park');
+    const jordan = await t.signUp('Jordan Bailey');
+    const sam = await t.signUp('Sam Carter');
+    const drew = await t.signUp('Drew Foster');
     const { id } = await t.createWorkspace(alex.agent, name);
-    for (const [person, role] of [[jordan, 'admin'], [sam, 'member'], [lee, 'member']] as const) {
+    for (const [person, role] of [[jordan, 'admin'], [sam, 'member'], [drew, 'member']] as const) {
       await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [id, person.userId, role]);
     }
-    return { id, alex, jordan, sam, lee };
+    return { id, alex, jordan, sam, drew };
   }
 
   it('gives every workspace a plan, null until billing exists', async () => {
@@ -51,7 +51,7 @@ describe('settings screens (e2e)', () => {
   it('says when each invitation was sent', async () => {
     const { id, alex } = await workspace('Invites');
     const before = Date.now();
-    const sent = await alex.agent.post(`/v1/workspaces/${id}/invitations`).send({ email: 'kai@example.com', role: 'member' }).expect(201);
+    const sent = await alex.agent.post(`/v1/workspaces/${id}/invitations`).send({ email: 'jamie@example.com', role: 'member' }).expect(201);
     const createdAt = new Date(sent.body.createdAt).getTime();
     expect(createdAt).toBeGreaterThanOrEqual(before - 1_000);
     expect(createdAt).toBeLessThanOrEqual(Date.now());
@@ -85,8 +85,8 @@ describe('settings screens (e2e)', () => {
     // Owners and admins see everyone's with scope=all, newest first, without secrets.
     const all = await keys(jordan, '?scope=all');
     expect(all.map((key) => [key.name, key.createdBy])).toEqual([
-      ['Nightly', { userId: jordan.userId, name: 'Jordan Kim' }],
-      ['Codex', { userId: sam.userId, name: 'Sam Lee' }],
+      ['Nightly', { userId: jordan.userId, name: 'Jordan Bailey' }],
+      ['Codex', { userId: sam.userId, name: 'Sam Carter' }],
       ['Laptop', { userId: alex.userId, name: 'Alex Morgan' }],
     ]);
     expect((await keys(alex, '?scope=all')).map((key) => key.id)).toEqual([jordanKey.id, samKey.id, alexKey.id]);
@@ -134,11 +134,11 @@ describe('settings screens (e2e)', () => {
       .post(path)
       .send({ provider: 'openai-compatible', baseUrl: 'http://localhost:11434/v1', models: ['llama3.3:70b'], label: 'Ollama' })
       .expect(201);
-    expect(local.body.addedBy).toEqual({ userId: jordan.userId, name: 'Jordan Kim' });
+    expect(local.body.addedBy).toEqual({ userId: jordan.userId, name: 'Jordan Bailey' });
     const listed = async () => ((await sam.agent.get(path).expect(200)).body as Array<{ id: string; addedBy: unknown }>).map((p) => [p.id, p.addedBy]);
     expect(await listed()).toEqual([
       [anthropic.body.id, { userId: alex.userId, name: 'Alex Morgan' }],
-      [local.body.id, { userId: jordan.userId, name: 'Jordan Kim' }],
+      [local.body.id, { userId: jordan.userId, name: 'Jordan Bailey' }],
     ]);
 
     // Providers added before this was recorded, or whose adder was deleted, have none.
@@ -151,28 +151,28 @@ describe('settings screens (e2e)', () => {
   });
 
   it("shows owners and admins other people's own tool rules; members get no overrides", async () => {
-    const { id, alex, jordan, sam, lee } = await workspace('Rules');
+    const { id, alex, jordan, sam, drew } = await workspace('Rules');
     const path = `/v1/workspaces/${id}/tool-rules`;
     const rule = (person: Person, tool: string, value: string) => person.agent.put(path).send({ tool, rule: value, personal: true }).expect(200);
     await rule(sam, 'write_file', 'allowed');
     await rule(sam, 'shell', 'ask');
-    await rule(lee, 'webfetch', 'off');
+    await rule(drew, 'webfetch', 'off');
     await rule(alex, 'read_file', 'off');
     await alex.agent.put(path).send({ tool: 'restore_version', rule: 'off' }).expect(200);
 
     const asOwner = (await alex.agent.get(path).expect(200)).body;
     expect(asOwner.personal.map((r: { tool: string }) => r.tool)).toEqual(['read_file']);
     expect(asOwner.overrides).toEqual([
-      { tool: 'webfetch', rule: 'off', user: { userId: lee.userId, name: 'Lee Park', image: null } },
-      { tool: 'shell', rule: 'ask', user: { userId: sam.userId, name: 'Sam Lee', image: null } },
-      { tool: 'write_file', rule: 'allowed', user: { userId: sam.userId, name: 'Sam Lee', image: null } },
+      { tool: 'webfetch', rule: 'off', user: { userId: drew.userId, name: 'Drew Foster', image: null } },
+      { tool: 'shell', rule: 'ask', user: { userId: sam.userId, name: 'Sam Carter', image: null } },
+      { tool: 'write_file', rule: 'allowed', user: { userId: sam.userId, name: 'Sam Carter', image: null } },
     ]);
     const asAdmin = (await jordan.agent.get(path).expect(200)).body;
     expect(asAdmin.overrides.map((o: { tool: string; user: { name: string } }) => [o.user.name, o.tool])).toEqual([
       ['Alex Morgan', 'read_file'],
-      ['Lee Park', 'webfetch'],
-      ['Sam Lee', 'shell'],
-      ['Sam Lee', 'write_file'],
+      ['Drew Foster', 'webfetch'],
+      ['Sam Carter', 'shell'],
+      ['Sam Carter', 'write_file'],
     ]);
 
     const asMember = (await sam.agent.get(path).expect(200)).body;
@@ -181,7 +181,7 @@ describe('settings screens (e2e)', () => {
     expect(asMember.workspace.map((r: { tool: string }) => r.tool)).toEqual(['restore_version']);
 
     // People who left are left out.
-    await alex.agent.delete(`/v1/workspaces/${id}/members/${lee.userId}`).expect(204);
+    await alex.agent.delete(`/v1/workspaces/${id}/members/${drew.userId}`).expect(204);
     expect((await alex.agent.get(path).expect(200)).body.overrides.map((o: { user: { userId: string } }) => o.user.userId)).toEqual([
       sam.userId,
       sam.userId,

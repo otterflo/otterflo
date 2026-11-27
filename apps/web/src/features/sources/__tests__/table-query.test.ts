@@ -71,7 +71,7 @@ describe("an answer", () => {
     expect(cellText(42)).toBe("42");
     expect(cellText(true)).toBe("true");
     expect(cellText({ plan: "growth" })).toBe('{"plan":"growth"}');
-    expect(cellText("l•••@morrowco.com")).toBe("l•••@morrowco.com");
+    expect(cellText("r•••@morrowco.example")).toBe("r•••@morrowco.example");
     expect(isNumeric("int4")).toBe(true);
     expect(isNumeric("numeric(12,2)")).toBe(true);
     expect(isNumeric("text")).toBe(false);

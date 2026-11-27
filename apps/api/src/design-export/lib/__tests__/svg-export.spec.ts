@@ -7,7 +7,7 @@ const tree = parseArtboard(
   '<div data-artboard data-oid="k3f9x2ab" data-name="Instagram post" style="width: 1080px; height: 1080px; background: var(--brand-primary);">' +
     '<img data-oid="a1b2c3" src="../assets/logo.svg" alt="Acme">' +
     '<h1 data-oid="d4e5f6" style="font-family: var(--brand-font-display);">Plans &amp; pricing <br>for teams</h1>' +
-    '<div data-oid="g7h8i9" style="background-image: url(../assets/fern.png);"></div>' +
+    '<div data-oid="g7h8i9" style="background-image: url(../assets/acme-mark.png);"></div>' +
     '<svg data-oid="s1s1s1" viewBox="0 0 24 24" width="24" height="24"><path data-oid="p1p1p1" d="M0 0h24v24H0z" fill="#34D399"></path></svg>' +
     '</div>',
 );
@@ -28,7 +28,7 @@ describe('artboardSvg', () => {
   it('inlines assets as data URLs, and drops what it has no file for', () => {
     expect(svg).toContain(`src="data:image/svg+xml;base64,${LOGO.toString('base64')}"`);
     expect(svg).not.toContain('../assets/');
-    expect(svg).not.toContain('fern.png');
+    expect(svg).not.toContain('acme-mark.png');
   });
 
   it('is well-formed XML', async () => {

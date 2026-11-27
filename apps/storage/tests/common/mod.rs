@@ -433,7 +433,7 @@ impl TestApp {
             .internal(
                 Method::POST,
                 &format!("/internal/v1/workspaces/{}/roots", self.workspace_id),
-                json!({ "name": name, "by": { "userId": "u_admin", "name": "Ada Admin" } }),
+                json!({ "name": name, "by": { "userId": "u_admin", "name": "Sage Admin" } }),
             )
             .await;
         assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());

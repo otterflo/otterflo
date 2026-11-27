@@ -21,7 +21,7 @@ social-posts.design/
     p0q1r2cd.html
   assets/
     logo.svg               images the artboards use
-    fern.png
+    acme-mark.png
 ```
 
 A `.design` folder without `design.json` still opens, as an empty manifest. The first change writes one.
@@ -144,7 +144,7 @@ The brand kit is a folder, `/General/Company/brand` unless a design's `brandKit`
   "name": "Acme",
   "colors": [
     { "id": "indigo-600", "name": "Indigo 600", "value": "#4338CA", "role": "primary" },
-    { "id": "fern-500", "name": "Fern 500", "value": "#34D399", "role": "accent" },
+    { "id": "green-500", "name": "Green 500", "value": "#34D399", "role": "accent" },
     { "id": "ink-900", "name": "Ink 900", "value": "#14142B", "role": "text" },
     { "id": "white", "name": "White", "value": "#FFFFFF", "role": "background" }
   ],
@@ -173,7 +173,7 @@ The brand kit is a folder, `/General/Company/brand` unless a design's `brandKit`
   - `off-brand-color`: a color that is neither a kit color (after normalizing to `#RRGGBB`) nor a `--brand-*` variable. Plain white, black and transparent are fine.
   - `off-brand-font`: a font family that isn't one of the kit's.
 
-  Each warning is `{ kind, oid, value, suggestion }`, where `suggestion` is the nearest kit color or the kit font for that text's role, as the variable to use (`var(--brand-primary)`, `var(--brand-color-fern-500)`, `var(--brand-font-display)`). Without a kit there are no checks. A color inside `var()` (a fallback) counts as the variable.
+  Each warning is `{ kind, oid, value, suggestion }`, where `suggestion` is the nearest kit color or the kit font for that text's role, as the variable to use (`var(--brand-primary)`, `var(--brand-color-green-500)`, `var(--brand-font-display)`). Without a kit there are no checks. A color inside `var()` (a fallback) counts as the variable.
 - **When `tokens.json` is missing.** Onboarding writes `tokens.json` next to `colors.md` from the colors it found, the first as `primary` and the rest without a role. Each color is named from its hue and lightness ("Green 700", "Gray 200", "White"), its id is the slug of its name (`green-700`; a repeated name gets " 2"), and its value is `#RRGGBB`. `name` is the workspace's short name, `logos` lists the logo it wrote (`logo.png`), and `fonts` and `radii` are empty (`contracts/onboarding.md`, "Company"). A workspace made before that has none: the kit view offers to make one from `colors.md`.
 
 ## Editing

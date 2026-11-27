@@ -1099,7 +1099,7 @@ mod tests {
         .await
         .unwrap();
         storage.with(|s| {
-            s.save_as_someone_else("/Marketing/Spring launch/brief.md", "# Marcus changed this")
+            s.save_as_someone_else("/Marketing/Spring launch/brief.md", "# Casey changed this")
         });
         sandbox.put("brief.md", "# The agent changed this");
         storage.with(|s| s.add_file("/Marketing/Spring launch/summary.md", "Theirs"));
@@ -1131,7 +1131,7 @@ mod tests {
             storage
                 .with(|s| s.text("/Marketing/Spring launch/brief.md"))
                 .as_deref(),
-            Some("# Marcus changed this")
+            Some("# Casey changed this")
         );
     }
 
@@ -1517,11 +1517,11 @@ mod tests {
             let out = match command[0].as_str() {
                 // As GNU find prints them: "size path\0", any bytes in the path.
                 "find" => {
-                    b"5 notes/plan for Marcus.md\x003 bad\xff.txt\x005 two\nlines.md\x00".to_vec()
+                    b"5 notes/plan for Casey.md\x003 bad\xff.txt\x005 two\nlines.md\x00".to_vec()
                 }
                 "xargs" => {
                     *seen.lock().unwrap() = options.stdin.clone().unwrap_or_default();
-                    format!("{answer}  notes/plan for Marcus.md\0{answer}  two\nlines.md\0")
+                    format!("{answer}  notes/plan for Casey.md\0{answer}  two\nlines.md\0")
                         .into_bytes()
                 }
                 _ => return None,
@@ -1538,7 +1538,7 @@ mod tests {
             .unwrap();
         assert_eq!(listing.files.len(), 2);
         assert_eq!(
-            listing.files["notes/plan for Marcus.md"],
+            listing.files["notes/plan for Casey.md"],
             (5, Some(sha.clone()))
         );
         assert_eq!(listing.files["two\nlines.md"], (5, Some(sha)));
@@ -1546,7 +1546,7 @@ mod tests {
         // Only names storage can hold are hashed.
         assert_eq!(
             *hashed.lock().unwrap(),
-            b"notes/plan for Marcus.md\0two\nlines.md\0"
+            b"notes/plan for Casey.md\0two\nlines.md\0"
         );
     }
 

@@ -3,8 +3,8 @@ import type { Version } from "@/lib/storage/types";
 import { designReview, reviewedVersion, reviewSummary, rewindActions } from "../review-state";
 
 const claude = { id: "claude-code", name: "Claude Code" };
-const person = { userId: "u_wren", name: "Wren Calloway", agent: null };
-const agent = { userId: "u_wren", name: "Wren Calloway", agent: claude };
+const person = { userId: "u_skyler", name: "Skyler Nash", agent: null };
+const agent = { userId: "u_skyler", name: "Skyler Nash", agent: claude };
 
 const version = (n: number, by: typeof person | typeof agent): Version =>
   ({ version: n, createdBy: by, createdAt: `2026-11-25T10:0${n}:00.000Z`, size: 10, mediaType: "text/html", contentHash: "a".repeat(64), restoredFrom: null }) as unknown as Version;

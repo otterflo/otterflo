@@ -20,7 +20,7 @@ import { ViewOnlyBar } from "../view-only-bar";
  */
 
 const alex = { userId: "u-alex", name: "Alex Morgan" };
-const sam = { userId: "u-sam", name: "Sam Lee" };
+const sam = { userId: "u-sam", name: "Sam Carter" };
 const html = (element: ReactElement) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, element));
 
 const step = (stepId: string, change: Partial<StepView> = {}): StepView => ({
@@ -124,7 +124,7 @@ describe("someone else's run (W31)", () => {
   it("shows a queued message with Edit and Cancel", () => {
     const markup = html(
       createElement(QueuedPersonMessage, {
-        name: "Mei Chen",
+        name: "Robin Stone",
         content: "Can you also flag accounts with no logins this month?",
         agentName: "Claude Code",
         error: undefined,
@@ -156,7 +156,7 @@ describe("a chat the person can't open (W35, W46)", () => {
   const request: AccessRequest = {
     id: "req-1",
     chatId: "chat-1",
-    requester: { userId: "u-aiko", name: "Aiko Tanaka", image: null },
+    requester: { userId: "u-blake", name: "Blake Price", image: null },
     access: "reply",
     note: "I'm taking over the Ferro & Sons renewal.",
     status: "open",

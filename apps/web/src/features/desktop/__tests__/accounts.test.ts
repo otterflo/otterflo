@@ -15,7 +15,7 @@ const account = (userId: string, email: string, active: boolean, workspaces: Des
 });
 
 const acme = account("u1", "alex@acme.example", true, [ws("acme", "Acme Software"), ws("harbor"), ws("sandbox")]);
-const kestrel = account("u2", "alex@kestrel.studio", false, [ws("kestrel", "Kestrel Studio"), ws("sandbox-k")]);
+const kestrel = account("u2", "alex@kestrel.example", false, [ws("kestrel", "Kestrel Studio"), ws("sandbox-k")]);
 
 describe("the account menu with several accounts (D11)", () => {
   it("numbers ⌃1–⌃9 across accounts in menu order, and marks this window's workspace", () => {
@@ -28,7 +28,7 @@ describe("the account menu with several accounts (D11)", () => {
   });
 
   it("never marks another account's workspace as current, even with the same id", () => {
-    const shared = account("u2", "alex@kestrel.studio", false, [ws("acme")]);
+    const shared = account("u2", "alex@kestrel.example", false, [ws("acme")]);
     const groups = menuGroups([acme, shared], "acme");
     expect(groups[1]!.rows[0]!.current).toBe(false);
   });
@@ -59,7 +59,7 @@ describe("switching accounts", () => {
 
 describe("signing out one account", () => {
   it("says who stays signed in", () => {
-    expect(staysSignedIn([acme, kestrel], "u1")).toBe("alex@kestrel.studio stays signed in");
+    expect(staysSignedIn([acme, kestrel], "u1")).toBe("alex@kestrel.example stays signed in");
     const third = account("u3", "p@harbor.example", false, []);
     expect(staysSignedIn([acme, kestrel, third], "u1")).toBe("2 other accounts stay signed in");
     expect(staysSignedIn([acme], "u1")).toBeNull();

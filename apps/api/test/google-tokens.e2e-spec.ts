@@ -111,17 +111,17 @@ describe('Google sign-in tokens at rest (e2e)', () => {
   });
 
   it('clears plain tokens from before with migration 1795413300300, keeps encrypted ones, and sign-in still works', async () => {
-    const lena = await t.signUp('Lena Fischer');
-    await plainAccount(lena.userId, '4098765432104');
+    const reese = await t.signUp('Reese Lane');
+    await plainAccount(reese.userId, '4098765432104');
     const encrypted = await googleAccount('1098765432101');
     await new ClearPlainGoogleTokens1795413300300().up({ query: (sql: string, params?: unknown[]) => t.db.query(sql, params) } as never);
     expect(await googleAccount('4098765432104')).toMatchObject({ access_token: null, refresh_token: null, id_token: null });
     expect(await googleAccount('1098765432101')).toEqual(encrypted);
     // Password accounts are untouched.
-    expect((await t.db.query(`SELECT count(*)::int AS n FROM accounts WHERE provider_id = 'credential' AND user_id = $1 AND password IS NOT NULL`, [lena.userId])).rows[0].n).toBe(1);
+    expect((await t.db.query(`SELECT count(*)::int AS n FROM accounts WHERE provider_id = 'credential' AND user_id = $1 AND password IS NOT NULL`, [reese.userId])).rows[0].n).toBe(1);
 
-    const { location } = await signInWithGoogle({ sub: '4098765432104', email: lena.email, name: 'Lena Fischer' }, { access: 'ya29.lena-access', refresh: '1//lena-refresh' });
+    const { location } = await signInWithGoogle({ sub: '4098765432104', email: reese.email, name: 'Reese Lane' }, { access: 'ya29.reese-access', refresh: '1//reese-refresh' });
     expect(location).toBe(`${WEB_ORIGIN}/welcome`);
-    expect(await decrypt((await googleAccount('4098765432104')).access_token)).toBe('ya29.lena-access');
+    expect(await decrypt((await googleAccount('4098765432104')).access_token)).toBe('ya29.reese-access');
   });
 });

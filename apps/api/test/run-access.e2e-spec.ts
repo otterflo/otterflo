@@ -27,7 +27,7 @@ const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { prot
 describe('what agent runs may do, and who answers their approvals (e2e)', () => {
   let t: TestApp;
   let alex: Person;
-  let marcus: Person;
+  let casey: Person;
   let ws: string;
   let marketing: { id: string; rootId: string };
   let sales: { id: string; rootId: string };
@@ -88,9 +88,9 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = await withKey(owner);
-    const member = await t.signUp('Marcus Lee');
+    const member = await t.signUp('Casey Carter');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, member.userId]);
-    marcus = await withKey(member);
+    casey = await withKey(member);
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
   });
@@ -174,7 +174,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     const refused = await t.browser().post(`/v1/approvals/${approvalId}`).set('authorization', `Bearer ${alex.key}`).send({ decision: 'allow_once' }).expect(403);
     expect(refused.body.error).toEqual({ code: 'forbidden', message: 'Approvals are answered by a signed-in person, not an API key.' });
     // Someone else's key learns nothing of it.
-    await t.browser().post(`/v1/approvals/${approvalId}`).set('authorization', `Bearer ${marcus.key}`).send({ decision: 'allow_once' }).expect(404);
+    await t.browser().post(`/v1/approvals/${approvalId}`).set('authorization', `Bearer ${casey.key}`).send({ decision: 'allow_once' }).expect(404);
     expect((await approvalRow(approvalId)).status).toBe('pending');
     expect(await controls(runId)).toEqual([]);
     await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
@@ -272,10 +272,10 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
     const path = `/v1/workspaces/${ws}/tool-rules`;
     const refused = await alex.agent.put(path).send({ tool: 'webfetch', rule: 'ask' }).expect(400);
     expect(refused.body.error).toEqual({ code: 'invalid', message: "webfetch can only be Allowed or Off: a sandbox can't ask before each connection." });
-    await marcus.agent.put(path).send({ tool: 'webfetch', rule: 'ask', personal: true }).expect(400);
+    await casey.agent.put(path).send({ tool: 'webfetch', rule: 'ask', personal: true }).expect(400);
     await alex.agent.put(path).send({ tool: 'webfetch', rule: 'off' }).expect(200);
-    await marcus.agent.put(path).send({ tool: 'webfetch', rule: 'allowed', personal: true }).expect(200);
+    await casey.agent.put(path).send({ tool: 'webfetch', rule: 'allowed', personal: true }).expect(200);
     await alex.agent.delete(`${path}/webfetch`).expect(204);
-    await marcus.agent.delete(`${path}/webfetch?personal=true`).expect(204);
+    await casey.agent.delete(`${path}/webfetch?personal=true`).expect(204);
   });
 });

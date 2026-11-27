@@ -84,7 +84,7 @@ async fn every_change_a_run_token_makes_carries_its_run() {
         ..Options::default()
     })
     .await;
-    let root = app.root("Marketing").await; // 1, the product API for Ada
+    let root = app.root("Marketing").await; // 1, the product API for Sage
     let run = Uuid::new_v4();
     let token = run_token(&app, run);
 
@@ -264,7 +264,7 @@ async fn a_client_cannot_choose_the_run() {
             &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
             json!({
                 "name": "Finance",
-                "by": { "userId": "u_admin", "name": "Ada Admin", "agent": null, "runId": claimed },
+                "by": { "userId": "u_admin", "name": "Sage Admin", "agent": null, "runId": claimed },
             }),
         )
         .await; // 8
@@ -281,7 +281,7 @@ async fn a_client_cannot_choose_the_run() {
             ),
             json!({
                 "name": "Finance team",
-                "by": { "userId": "u_admin", "name": "Ada Admin", "runId": claimed },
+                "by": { "userId": "u_admin", "name": "Sage Admin", "runId": claimed },
             }),
         )
         .await; // 9

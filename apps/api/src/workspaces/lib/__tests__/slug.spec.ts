@@ -7,7 +7,7 @@ const HARBOR = '7d3f1a52-1c9e-4b7a-8f20-5e6d4c3b2a10';
 describe('slug rules', () => {
   it('takes 1 to 48 lowercase letters, digits and dashes, starting and ending with a letter or digit', () => {
     for (const slug of ['a', 'acme', 'acme-hq', 'q4', '1', 'a'.repeat(48)]) expect(SLUG_REGEX.test(slug), slug).toBe(true);
-    for (const slug of ['', '-a', 'a-', 'Acme', 'fern way', 'fern_way', 'a'.repeat(49), 'café']) expect(SLUG_REGEX.test(slug), slug).toBe(false);
+    for (const slug of ['', '-a', 'a-', 'Acme', 'acme co', 'acme_co', 'a'.repeat(49), 'café']) expect(SLUG_REGEX.test(slug), slug).toBe(false);
   });
 
   it('reserves the app’s own names and the public pages’ domains', () => {

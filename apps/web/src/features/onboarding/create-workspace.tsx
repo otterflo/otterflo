@@ -251,7 +251,7 @@ export function CreateWorkspacePage() {
                   type="email"
                   multiple
                   autoComplete="off"
-                  placeholder={emails.length === 0 ? "sam@northwind.co, dana@northwind.co" : undefined}
+                  placeholder={emails.length === 0 ? "sam@northwind.example, dana@northwind.example" : undefined}
                   value={typed}
                   onChange={(event) => {
                     const value = event.target.value;

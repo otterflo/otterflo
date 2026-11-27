@@ -13,7 +13,7 @@ describe("parseBody", () => {
   });
 
   it("keeps a body without mentions as one text", () => {
-    expect(parseBody("Drop the fern lower.")).toEqual([{ type: "text", text: "Drop the fern lower." }]);
+    expect(parseBody("Drop the mark lower.")).toEqual([{ type: "text", text: "Drop the mark lower." }]);
     expect(parseBody("")).toEqual([]);
   });
 

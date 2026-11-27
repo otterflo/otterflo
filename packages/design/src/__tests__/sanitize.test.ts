@@ -137,7 +137,7 @@ describe("sanitizeArtboard: URLs", () => {
 
   it("keeps ../assets/<name>, and rewrites assets/<name> to it", () => {
     expect(src("../assets/logo.svg").html).toContain('src="../assets/logo.svg"');
-    expect(src("assets/Fern Leaf_2.png").html).toContain('src="../assets/Fern Leaf_2.png"');
+    expect(src("assets/Acme Mark_2.png").html).toContain('src="../assets/Acme Mark_2.png"');
     expect(src("assets/My%20Logo.png").html).toContain('src="../assets/My Logo.png"');
   });
 
@@ -170,8 +170,8 @@ describe("sanitizeArtboard: URLs", () => {
 
   it("drops url() in styles unless it names an asset", () => {
     const style = (value: string) => clean(`<div data-oid="d1d1d1" style="${value}"></div>`);
-    expect(style("background-image: url(assets/fern.png)").html).toContain("style=\"background-image: url('../assets/fern.png');\"");
-    expect(style("background: url('../assets/fern.png') center / cover").html).toContain("background: url('../assets/fern.png') center / cover;");
+    expect(style("background-image: url(assets/acme-mark.png)").html).toContain("style=\"background-image: url('../assets/acme-mark.png');\"");
+    expect(style("background: url('../assets/acme-mark.png') center / cover").html).toContain("background: url('../assets/acme-mark.png') center / cover;");
     for (const value of [
       "background: url(http://evil.example/x.png)",
       "background-image: url('https://evil.example/x.png')",

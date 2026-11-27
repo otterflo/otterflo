@@ -4,7 +4,7 @@ import { parseDelimited, formatDelimited, columnLetter } from "../delimited";
 import { fileKind, isSheetKind, isTextKind } from "../file-kinds";
 import { groupVersions, versionTime } from "../history";
 
-const sam = { userId: "u_sam", name: "Sam Lee", agent: null };
+const sam = { userId: "u_sam", name: "Sam Carter", agent: null };
 const claude = { userId: "u_alex", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } };
 
 function version(n: number, createdAt: string, createdBy: Version["createdBy"], restoredFrom: number | null = null): Version {
@@ -31,7 +31,7 @@ describe("version history groups", () => {
     expect(sections.map((section) => section.label)).toEqual(["Today", "This week", "Earlier"]);
     expect(sections[0]!.groups.map((group) => [group.author, group.summary, group.versions.length])).toEqual([
       ["Claude Code for Alex", null, 1],
-      ["Sam Lee", "3 edits", 3],
+      ["Sam Carter", "3 edits", 3],
     ]);
     expect(sections[0]!.groups[0]!.agent).toBe(true);
     expect(sections[2]!.groups[0]!.summary).toBe("created the file");

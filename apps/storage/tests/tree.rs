@@ -137,7 +137,7 @@ async fn folders_never_move_into_themselves() {
         "INSERT INTO storage.nodes (id, workspace_id, root_id, parent_id, kind, name, name_key, \
              created_at, updated_at, updated_by, change_seq) \
          SELECT t.id, $1, $2, t.parent, 'folder', t.name, t.name, now(), now(), \
-             '{\"userId\": \"u_1\", \"name\": \"Ada\"}'::jsonb, 1 \
+             '{\"userId\": \"u_1\", \"name\": \"Sage\"}'::jsonb, 1 \
          FROM unnest($3::uuid[], $4::uuid[], $5::text[]) AS t (id, parent, name)",
     )
     .bind(app.workspace_id)

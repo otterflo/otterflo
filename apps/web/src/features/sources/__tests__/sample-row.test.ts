@@ -38,21 +38,21 @@ describe("the sample row, as each team gets it", () => {
     const rows = sampleRows(contacts, emptyDraft, [owners, gtm, eng]);
     expect(rows.map((row) => row.audienceId)).toEqual(["a-owners", "a-gtm", "a-eng", null]);
     expect(texts(rows)).toEqual([
-      "Lena Morrow · lena@morrowco.com · +1 415 555 0142",
-      "Lena Morrow · l•••@morrowco.com",
-      "L••• · l•••@morrowco.com",
+      "Reese Morrow · reese@morrowco.example · +1 415 555 0142",
+      "Reese Morrow · r•••@morrowco.example",
+      "R••• · r•••@morrowco.example",
       // Everyone else: the default audience sees none of them.
       "",
     ]);
     expect(rows[1]!.parts).toEqual([
-      { column: "full_name", text: "Lena Morrow", masked: false },
-      { column: "email", text: "l•••@morrowco.com", masked: true },
+      { column: "full_name", text: "Reese Morrow", masked: false },
+      { column: "email", text: "r•••@morrowco.example", masked: true },
     ]);
   });
 
   it("follows unsaved changes", () => {
     const draft = { [columnKey({ schema: "public", table: "contacts", column: "phone" })]: { audiences: { [gtm.id]: "masked" as const } } };
-    expect(texts(sampleRows(contacts, draft, [owners, gtm, eng]))[1]).toBe("Lena Morrow · l•••@morrowco.com · •••42");
+    expect(texts(sampleRows(contacts, draft, [owners, gtm, eng]))[1]).toBe("Reese Morrow · r•••@morrowco.example · •••42");
   });
 
   it("shows the first columns anyone sees when every team sees them alike", () => {
@@ -61,9 +61,9 @@ describe("the sample row, as each team gets it", () => {
   });
 
   it("makes up a value by the mask, then the name and the type", () => {
-    expect(sampleValue({ name: "contact", type: "text", mask: "email" })).toBe("lena@morrowco.com");
+    expect(sampleValue({ name: "contact", type: "text", mask: "email" })).toBe("reese@morrowco.example");
     expect(sampleValue({ name: "company_name", type: "text", mask: "full" })).toBe("Morrow & Co");
-    expect(sampleValue({ name: "first_name", type: "text", mask: "name" })).toBe("Lena");
+    expect(sampleValue({ name: "first_name", type: "text", mask: "name" })).toBe("Reese");
     expect(sampleValue({ name: "last_seen_at", type: "timestamptz", mask: "full" })).toBe("2026-11-20 17:56");
     expect(sampleValue({ name: "notes", type: "text", mask: "full" })).toBe("Sample");
   });

@@ -37,7 +37,7 @@ describe("usage from the API", () => {
       scope: "workspace",
       totals: { costCents: 500, heldCents: 0, inputTokens: 10, outputTokens: 2, runs: 3, unpricedRuns: 1 },
       byTeam: [{ team: null, costCents: 400, inputTokens: 1, outputTokens: 1, runs: 1 }],
-      byPerson: [{ person: { userId: "u1", name: "Marcus Lee" }, costCents: 400, inputTokens: 1, outputTokens: 1, runs: 1 }, { costCents: 1 }],
+      byPerson: [{ person: { userId: "u1", name: "Casey Carter" }, costCents: 400, inputTokens: 1, outputTokens: 1, runs: 1 }, { costCents: 1 }],
       byAgent: [{ agent: { id: "otterflo", name: "Otterflo" }, costCents: 500, inputTokens: 1, outputTokens: 1, runs: 3 }],
       byModel: [{ model: { provider: "anthropic", id: "claude-opus-5-5" }, costCents: 500, inputTokens: 1, outputTokens: 1, runs: 3 }],
       topRuns: [
@@ -48,7 +48,7 @@ describe("usage from the API", () => {
           taskId: null,
           agent: { id: "otterflo", name: "Otterflo" },
           model: { provider: "anthropic", id: "claude-opus-5-5" },
-          person: { userId: "u1", name: "Marcus Lee" },
+          person: { userId: "u1", name: "Casey Carter" },
           team: null,
           status: "stopped",
           costCents: 400,

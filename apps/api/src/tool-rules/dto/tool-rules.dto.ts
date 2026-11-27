@@ -96,7 +96,7 @@ class ToolRuleOverrideUserDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Sam Lee' })
+  @ApiProperty({ example: 'Sam Carter' })
   name: string;
 
   @ApiProperty({ type: String, nullable: true })

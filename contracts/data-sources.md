@@ -49,12 +49,12 @@ For each column of each table, one level per audience: `visible`, `masked` or `h
 - **A column with no rule is hidden**, for every audience: new columns, and every column of a new table, stay hidden until someone sets them. Tables the introspection hasn't seen can't be queried.
 - **Masks** (`mask`), chosen per column:
 
-| `mask` | `jane.doe@acme.example` | `+1 415 555 0142` | `4242 4242 4242 4242` | `Jane Doe` |
+| `mask` | `kendall.reed@acme.example` | `+1 415 555 0142` | `4242 4242 4242 4242` | `Kendall Reed` |
 |---|---|---|---|---|
-| `email` | `j•••@acme.example` (first character, then the domain) | | | |
+| `email` | `k•••@acme.example` (first character, then the domain) | | | |
 | `phone` | | `•••42` (the last two digits) | | |
 | `card` | | | `•••• 4242` (the last four digits) | |
-| `name` | | | | `J•••` (the first character) |
+| `name` | | | | `K•••` (the first character) |
 | `full` (the default) | `•••` | `•••` | `•••` | `•••` |
 
   A null stays null. Each mask works on the value's text, as Postgres prints it, and masking a masked value changes nothing, so the database's views and the runner's check agree ("Masking"). A value an `email` mask can't read (no `@` after the first character) becomes `•••`, as do phones and cards with too few digits.

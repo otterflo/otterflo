@@ -147,7 +147,7 @@ describe('workspaces and teams (e2e)', () => {
     expect(t.storage.nodes.get(team.rootId)?.name).toBe('Growth');
 
     // A member can read teams but not change them.
-    const member = await t.signUp('Sam Lee');
+    const member = await t.signUp('Sam Carter');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     const seen = await member.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200);
     expect(seen.body.map((x: { name: string; isMember: boolean; memberCount: number }) => [x.name, x.isMember, x.memberCount])).toEqual([
@@ -173,7 +173,7 @@ describe('workspaces and teams (e2e)', () => {
     expect(leaveGeneral.body.error.code).toBe('invalid');
 
     // Only workspace members can join teams.
-    const stranger = await t.signUp('Jordan Kim');
+    const stranger = await t.signUp('Jordan Bailey');
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams/${team.id}/members`).send({ userId: stranger.userId }).expect(404);
     await stranger.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(404);
   });

@@ -27,9 +27,9 @@ describe("clipboard", () => {
   });
 
   it("pastes CSV when every line splits into the same cells, and plain text as it is", () => {
-    expect(parseClipboard("name,value\nKofi Mensah,2100")).toEqual([
+    expect(parseClipboard("name,value\nHayden Young,2100")).toEqual([
       ["name", "value"],
-      ["Kofi Mensah", "2100"],
+      ["Hayden Young", "2100"],
     ]);
     expect(parseClipboard("Hello, world")).toEqual([["Hello, world"]]);
     expect(parseClipboard('"quoted" text')).toEqual([['"quoted" text']]);
@@ -87,9 +87,9 @@ describe("layout", () => {
   });
 
   it("aligns numeric columns right and sizes columns to their text", () => {
-    const rows = [["name", "value", "note"], ["Elena Petrova", "9,200", ""], ["Farah Siddiqui", "3600", "12 seats"], ["Gus", "", "n/a"]];
+    const rows = [["name", "value", "note"], ["Avery Hart", "9,200", ""], ["Flynn Sutton", "3600", "12 seats"], ["Glenn", "", "n/a"]];
     expect(numericColumns((index) => rows[index], rows.length, 3)).toEqual(new Set([1]));
-    expect(columnWidth((index) => rows[index], rows.length, 0, false)).toBe(Math.round(14 * 7.6 + 24));
+    expect(columnWidth((index) => rows[index], rows.length, 0, false)).toBe(Math.round(12 * 7.6 + 24));
     expect(columnWidth((index) => [["x".repeat(500)]][index], 1, 0, false)).toBe(280);
     expect(columnWidth(() => [""], 1, 0, false)).toBe(60);
   });

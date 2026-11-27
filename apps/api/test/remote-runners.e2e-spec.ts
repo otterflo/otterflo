@@ -28,8 +28,8 @@ const COMPOSE = ['compose', '-p', 'otterflo', '-f', new URL('../../../.docker/do
 describe('remote runners (e2e)', () => {
   let t: TestApp;
   let alex: Person;
-  let marcus: Person;
-  let olga: Person;
+  let casey: Person;
+  let peyton: Person;
   let ws: string;
   let otherWs: string;
   let marketing: { id: string; rootId: string };
@@ -84,10 +84,10 @@ describe('remote runners (e2e)', () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(alex.agent, 'Northwind')).id;
-    marcus = await t.signUp('Marcus Lee');
-    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, marcus.userId]);
-    olga = await t.signUp('Olga Berg');
-    otherWs = (await t.createWorkspace(olga.agent, 'Fjordline')).id;
+    casey = await t.signUp('Casey Carter');
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, casey.userId]);
+    peyton = await t.signUp('Peyton Mills');
+    otherWs = (await t.createWorkspace(peyton.agent, 'Fjordline')).id;
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
   });
 
@@ -96,8 +96,8 @@ describe('remote runners (e2e)', () => {
   });
 
   it('lets owners and admins add, list, rename and revoke runners, and keeps each token as its hash only', async () => {
-    await marcus.agent.get(`/v1/workspaces/${ws}/runners`).expect(403);
-    await marcus.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Mine' }).expect(403);
+    await casey.agent.get(`/v1/workspaces/${ws}/runners`).expect(403);
+    await casey.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Mine' }).expect(403);
     const created = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Build box' }).expect(201)).body as Json;
     expect(created.token).toMatch(/^ofrn_[A-Za-z0-9_-]{43}$/);
     expect(created).toMatchObject({ name: 'Build box', workspaceId: ws, tokenStart: created.token.slice(0, 12), status: 'offline', lastSeenAt: null, activeRuns: 0 });
@@ -111,7 +111,7 @@ describe('remote runners (e2e)', () => {
     expect(JSON.stringify(listed)).not.toContain(created.token);
     await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'BUILD BOX' }).expect(409);
     expect((await alex.agent.patch(`/v1/runners/${created.id}`).send({ name: 'Build server' }).expect(200)).body.name).toBe('Build server');
-    await olga.agent.patch(`/v1/runners/${created.id}`).send({ name: 'Taken' }).expect(404);
+    await peyton.agent.patch(`/v1/runners/${created.id}`).send({ name: 'Taken' }).expect(404);
 
     // Its heartbeat says who it is and what it can do; the list shows it online.
     const beat = await heartbeat(created.token, { agents: ['otterflo', 'opencode', 'bad id!'], models: ['anthropic'] });
@@ -133,7 +133,7 @@ describe('remote runners (e2e)', () => {
 
   it("sends a run named for a runner to that runner only, never to the server runners' queue, and lets it claim the run once", async () => {
     const mine = await newRunner('Runner A');
-    const theirs = await newRunner('Runner B', olga, otherWs);
+    const theirs = await newRunner('Runner B', peyton, otherWs);
     const before = await t.redis.xlen('otterflo:runs');
     const started = (await startOn(mine.id, await newTask('Write the launch FAQ')).expect(201)).body as Json;
     expect(started.sandbox).toEqual({ kind: 'runner', runnerId: mine.id });
@@ -142,8 +142,8 @@ describe('remote runners (e2e)', () => {
     // Another workspace's runner never sees it, and can't claim it; nor can its workspace name this runner.
     expect(await runItems(theirs.token)).toEqual([]);
     expect((await claim(theirs.token, started.id)).status).toBe(404);
-    const elsewhere = (await olga.agent.post(`/v1/workspaces/${otherWs}/tasks`).send({ teamId: (await olga.agent.get(`/v1/workspaces/${otherWs}/teams`).expect(200)).body[0].id, title: 'Theirs' }).expect(201)).body.id;
-    const refused = await olga.agent.post(`/v1/tasks/${elsewhere}/runs?workspaceId=${otherWs}`).send({ agent: 'otterflo', model: LOCAL_MODEL, where: `runner:${mine.id}` }).expect(400);
+    const elsewhere = (await peyton.agent.post(`/v1/workspaces/${otherWs}/tasks`).send({ teamId: (await peyton.agent.get(`/v1/workspaces/${otherWs}/teams`).expect(200)).body[0].id, title: 'Theirs' }).expect(201)).body.id;
+    const refused = await peyton.agent.post(`/v1/tasks/${elsewhere}/runs?workspaceId=${otherWs}`).send({ agent: 'otterflo', model: LOCAL_MODEL, where: `runner:${mine.id}` }).expect(400);
     expect(refused.body.error.message).toBe(`There is no runner ${mine.id} in this workspace.`);
 
     expect(await runItems(mine.token)).toEqual([started.id]);
@@ -284,31 +284,31 @@ describe('remote runners (e2e)', () => {
   it('lets only owners and admins send runs to a runner: task runs, chat messages and routines, at save and at firing', async () => {
     const ONLY_ADMINS = 'Only owners and admins can send runs to a runner.';
     const runner = await newRunner('Runner Admins');
-    const amara = await t.signUp('Amara Diallo');
-    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, [ws, amara.userId]);
+    const emerson = await t.signUp('Emerson Dean');
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, [ws, emerson.userId]);
     const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.name === 'General')!;
     const generalTask = async (title: string) => (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title }).expect(201)).body.id as string;
     const toRunner = { agent: 'otterflo', model: LOCAL_MODEL, where: `runner:${runner.id}` };
 
     // A member's task run: 403, the same for a runner that doesn't exist, so it tells nothing about runners.
     const task = await generalTask('Member on a runner');
-    const refused = await marcus.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send(toRunner).expect(403);
+    const refused = await casey.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send(toRunner).expect(403);
     expect(refused.body.error).toMatchObject({ code: 'forbidden', message: ONLY_ADMINS });
-    const unknown = await marcus.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ ...toRunner, where: `runner:${randomUUID()}` }).expect(403);
+    const unknown = await casey.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ ...toRunner, where: `runner:${randomUUID()}` }).expect(403);
     expect(unknown.body.error.message).toBe(ONLY_ADMINS);
     expect((await t.db.query(`SELECT count(*)::int AS n FROM runs WHERE workspace_id = $1 AND task_id = $2`, [ws, task])).rows[0].n).toBe(0);
     // An admin's goes to the runner, as an owner's does.
-    const byAdmin = (await amara.agent.post(`/v1/tasks/${await generalTask('Admin on a runner')}/runs?workspaceId=${ws}`).send(toRunner).expect(201)).body as Json;
+    const byAdmin = (await emerson.agent.post(`/v1/tasks/${await generalTask('Admin on a runner')}/runs?workspaceId=${ws}`).send(toRunner).expect(201)).body as Json;
     expect(byAdmin.sandbox).toEqual({ kind: 'runner', runnerId: runner.id });
 
     // A member's chat message: 403, and the message isn't kept.
-    const chat = (await marcus.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Member chat' }).expect(201)).body.id as string;
-    const message = await marcus.agent
+    const chat = (await casey.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Member chat' }).expect(201)).body.id as string;
+    const message = await casey.agent
       .post(`/v1/chats/${chat}/messages`)
       .send({ content: 'Run this on the runner', agent: { id: 'otterflo', model: LOCAL_MODEL, where: `runner:${runner.id}` } })
       .expect(403);
     expect(message.body.error.message).toBe(ONLY_ADMINS);
-    expect((await marcus.agent.get(`/v1/chats/${chat}/messages`).expect(200)).body).toEqual([]);
+    expect((await casey.agent.get(`/v1/chats/${chat}/messages`).expect(200)).body).toEqual([]);
 
     // A member's routine can't be saved with a runner; an admin's can.
     const routine = (agentWhere: string) => ({
@@ -319,18 +319,18 @@ describe('remote runners (e2e)', () => {
       action: { kind: 'chat' },
       triggers: [{ kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC' }],
     });
-    const memberRoutine = await marcus.agent.post(`/v1/workspaces/${ws}/routines`).send(routine(`runner:${runner.id}`)).expect(403);
+    const memberRoutine = await casey.agent.post(`/v1/workspaces/${ws}/routines`).send(routine(`runner:${runner.id}`)).expect(403);
     expect(memberRoutine.body.error.message).toBe(ONLY_ADMINS);
-    const onRunner = (await amara.agent.post(`/v1/workspaces/${ws}/routines`).send(routine(`runner:${runner.id}`)).expect(201)).body as Json;
+    const onRunner = (await emerson.agent.post(`/v1/workspaces/${ws}/routines`).send(routine(`runner:${runner.id}`)).expect(201)).body as Json;
     expect(onRunner.agent.where).toBe(`runner:${runner.id}`);
 
     // Its owner made a member: each firing checks the owner's role now, and fails to start.
-    await t.db.query(`UPDATE workspace_members SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, [ws, amara.userId]);
-    const fired = (await amara.agent.post(`/v1/routines/${onRunner.id}/run`).expect(202)).body as Json;
+    await t.db.query(`UPDATE workspace_members SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, [ws, emerson.userId]);
+    const fired = (await emerson.agent.post(`/v1/routines/${onRunner.id}/run`).expect(202)).body as Json;
     expect(fired).toMatchObject({ status: 'failed_to_start', error: ONLY_ADMINS, run: null });
     // Changing its agent keeps the runner, so it is refused too, until it goes back to Otterflo's runners.
-    await amara.agent.patch(`/v1/routines/${onRunner.id}`).send({ agent: { id: 'otterflo', model: LOCAL_MODEL } }).expect(403);
-    const back = (await amara.agent.patch(`/v1/routines/${onRunner.id}`).send({ agent: { id: 'otterflo', model: LOCAL_MODEL, where: null } }).expect(200)).body as Json;
+    await emerson.agent.patch(`/v1/routines/${onRunner.id}`).send({ agent: { id: 'otterflo', model: LOCAL_MODEL } }).expect(403);
+    const back = (await emerson.agent.patch(`/v1/routines/${onRunner.id}`).send({ agent: { id: 'otterflo', model: LOCAL_MODEL, where: null } }).expect(200)).body as Json;
     expect(back.agent.where).toBeNull();
   });
 
@@ -585,7 +585,7 @@ describe('remote runners (e2e)', () => {
       const sql = 'SELECT id, first_name, email FROM contacts ORDER BY id LIMIT 1';
       const rows = (await alex.agent.post(`/v1/sources/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
       expect(rows.audience).toEqual({ id: support.id, name: 'Support' });
-      expect(rows.rows).toEqual([[1, 'Ada', 'ada.holloway@quillfeathersystems.example']]);
+      expect(rows.rows).toEqual([[1, 'Ash', 'ash.holloway@quillfeathersystems.example']]);
       // Into Finance's audience by team: the same query comes back masked.
       const finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
       await alex.agent

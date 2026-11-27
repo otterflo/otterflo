@@ -1923,7 +1923,7 @@ mod tests {
             // Inference through WHERE, JOIN, GROUP BY, ORDER BY and HAVING.
             ("SELECT id FROM contacts WHERE email LIKE 'a%'", "masked"),
             (
-                "SELECT id FROM contacts WHERE email = 'jane@acme.example'",
+                "SELECT id FROM contacts WHERE email = 'kendall@acme.example'",
                 "masked",
             ),
             ("SELECT id FROM contacts WHERE email IS NOT NULL", "masked"),

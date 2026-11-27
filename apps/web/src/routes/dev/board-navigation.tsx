@@ -119,7 +119,7 @@ function UserMenu() {
             </Avatar>
             <div className="flex flex-col">
               <span className="text-sm font-medium">Alex Morgan</span>
-              <span className="text-xs text-muted-foreground">alex@northwind.co</span>
+              <span className="text-xs text-muted-foreground">alex@northwind.example</span>
             </div>
           </div>
           <DropdownMenuSeparator />

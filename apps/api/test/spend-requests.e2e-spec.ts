@@ -13,7 +13,7 @@ type Json = Record<string, any>;
 describe('asking to go over a budget (e2e)', () => {
   let t: TestApp;
   let alex: Person;
-  let marcus: Person;
+  let casey: Person;
   let dana: Person;
   let sam: Person;
   let ws: string;
@@ -68,13 +68,13 @@ describe('asking to go over a budget (e2e)', () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(alex.agent, 'Acme Software')).id;
-    marcus = await join(await t.signUp('Marcus Lee'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'admin');
+    casey = await join(await t.signUp('Casey Carter'), 'member');
+    dana = await join(await t.signUp('Dana Hunt'), 'admin');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'indigo' }).expect(201)).body;
     development = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Development', color: 'magenta' }).expect(201)).body;
-    await addToTeam(marketing.id, marcus);
+    await addToTeam(marketing.id, casey);
     await addToTeam(sales.id, sam);
   });
   afterAll(async () => {
@@ -89,16 +89,16 @@ describe('asking to go over a budget (e2e)', () => {
     await finish(first.id, 300);
 
     const taskId = await newTask('Finish the pricing FAQ', marketing.id);
-    const refused = await start(marcus, taskId).expect(403);
+    const refused = await start(casey, taskId).expect(403);
     expect(refused.body.error).toMatchObject({ code: 'budget_spent', budget: { id: team.id }, requestable: true });
 
-    const asked = await ask(marcus, { task: { taskId, agent: 'otterflo' } }).expect(201);
+    const asked = await ask(casey, { task: { taskId, agent: 'otterflo' } }).expect(201);
     const request = asked.body as Json;
     expect(request).toMatchObject({
       status: 'pending',
       role: 'asker',
       budget: { id: team.id, scope: 'team', name: 'Marketing', teamId: marketing.id, limitCents: 100, raisedCents: 0, spentCents: 300 },
-      askedBy: { userId: marcus.userId, name: 'Marcus Lee' },
+      askedBy: { userId: casey.userId, name: 'Casey Carter' },
       run: { kind: 'task', taskId, title: 'Finish the pricing FAQ', agent: { id: 'otterflo', name: 'Otterflo' }, maxCostCents: 500, maxMinutes: 30, stoppedRunId: null, content: null },
       allowCents: 500,
       spenders: [],
@@ -107,27 +107,27 @@ describe('asking to go over a budget (e2e)', () => {
     });
     expect(new Date(request.expiresAt).getTime() - new Date(request.createdAt).getTime()).toBe(7 * 24 * 3_600_000);
     // Asking again answers the same request.
-    expect((await ask(marcus, { task: { taskId, agent: 'otterflo' } }).expect(200)).body.id).toBe(request.id);
+    expect((await ask(casey, { task: { taskId, agent: 'otterflo' } }).expect(200)).body.id).toBe(request.id);
 
     // Owners and admins see it to answer, with who spent the budget; other members don't.
     const forDana = (await inbox(dana, 'open')).find((item) => item.id === request.id);
     expect(forDana).toMatchObject({ role: 'approver', spenders: [{ userId: alex.userId, name: 'Alex Morgan', spentCents: 300 }] });
     expect(await inbox(sam)).toEqual([]);
-    expect((await inbox(marcus, 'open')).map((item) => [item.id, item.role, item.status])).toEqual([[request.id, 'asker', 'pending']]);
+    expect((await inbox(casey, 'open')).map((item) => [item.id, item.role, item.status])).toEqual([[request.id, 'asker', 'pending']]);
 
     // Only owners and admins, signed in, and never the asker.
     await decide(sam, request.id, { decision: 'allow' }).expect(404);
-    expect((await decide(marcus, request.id, { decision: 'allow' }).expect(403)).body.error.message).toMatch(/your own request/);
+    expect((await decide(casey, request.id, { decision: 'allow' }).expect(403)).body.error.message).toMatch(/your own request/);
     const key = (await dana.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
     await t.browser().post(`/v1/workspaces/${ws}/spend/requests/${request.id}/decision`).set('Authorization', `Bearer ${key}`).send({ decision: 'allow' }).expect(403);
     await decide(dana, request.id, { decision: 'allow', amountCents: 100 }).expect(400);
 
     const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
-    expect(allowed).toMatchObject({ status: 'allowed', role: 'approver', allowCents: 500, decidedBy: { userId: dana.userId, name: 'Dana Reyes' }, startedRunId: expect.any(String) });
+    expect(allowed).toMatchObject({ status: 'allowed', role: 'approver', allowCents: 500, decidedBy: { userId: dana.userId, name: 'Dana Hunt' }, startedRunId: expect.any(String) });
     await decide(alex, request.id, { decision: 'allow' }).expect(409);
     const runId = allowed.startedRunId as string;
-    const run = (await marcus.agent.get(`/v1/runs/${runId}`).expect(200)).body;
-    expect(run).toMatchObject({ kind: 'task', taskId, startedBy: { userId: marcus.userId } });
+    const run = (await casey.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+    expect(run).toMatchObject({ kind: 'task', taskId, startedBy: { userId: casey.userId } });
     // The grant is recorded, with the run it went to.
     const grants = (await t.db.query(`SELECT kind, amount_cents, run_id, request_id, granted_by FROM spend_grants WHERE request_id = $1`, [request.id])).rows;
     expect(grants).toEqual([{ kind: 'allow_run', amount_cents: 500, run_id: runId, request_id: request.id, granted_by: dana.userId }]);
@@ -143,16 +143,16 @@ describe('asking to go over a budget (e2e)', () => {
     await finish(runId, 300);
     expect(await totals('team', marketing.id)).toEqual({ spent: 600, held: 0 });
     // The asker sees the outcome until they mark it done.
-    expect((await inbox(marcus, 'open')).map((item) => [item.id, item.status])).toEqual([[request.id, 'allowed']]);
-    expect((await marcus.agent.post(`/v1/workspaces/${ws}/inbox/spend-requests/done`).send({ all: true }).expect(200)).body).toEqual({ requestIds: [request.id] });
-    expect(await inbox(marcus, 'open')).toEqual([]);
+    expect((await inbox(casey, 'open')).map((item) => [item.id, item.status])).toEqual([[request.id, 'allowed']]);
+    expect((await casey.agent.post(`/v1/workspaces/${ws}/inbox/spend-requests/done`).send({ all: true }).expect(200)).body).toEqual({ requestIds: [request.id] });
+    expect(await inbox(casey, 'open')).toEqual([]);
   });
 
   it('raises a budget for this month only, and starts the run', async () => {
     const team = (await budget(alex, (await setBudget({ scope: 'team', teamId: marketing.id, limitCents: 100 })).id))!;
     const taskId = await newTask('Write the webinar invite', marketing.id);
-    await start(marcus, taskId).expect(403);
-    const request = (await ask(marcus, { task: { taskId, agent: 'otterflo', budget: { maxCostCents: 200 } } }).expect(201)).body as Json;
+    await start(casey, taskId).expect(403);
+    const request = (await ask(casey, { task: { taskId, agent: 'otterflo', budget: { maxCostCents: 200 } } }).expect(201)).body as Json;
     expect(request.run.maxCostCents).toBe(200);
     await decide(dana, request.id, { decision: 'raise' }).expect(400);
 
@@ -170,7 +170,7 @@ describe('asking to go over a budget (e2e)', () => {
     expect(grant).toEqual([{ kind: 'raise', amount_cents: 1_000, month: `${now!.month}-01`, granted_by: alex.userId }]);
 
     // Raising straight from the budget: owners and admins only.
-    await marcus.agent.post(`/v1/workspaces/${ws}/budgets/${team.id}/raise`).send({ amountCents: 500 }).expect(403);
+    await casey.agent.post(`/v1/workspaces/${ws}/budgets/${team.id}/raise`).send({ amountCents: 500 }).expect(403);
     await dana.agent.post(`/v1/workspaces/${ws}/budgets/${team.id}/raise`).send({ amountCents: 0 }).expect(400);
     expect((await dana.agent.post(`/v1/workspaces/${ws}/budgets/${team.id}/raise`).send({ amountCents: 500 }).expect(200)).body).toMatchObject({
       limitCents: 100,
@@ -185,7 +185,7 @@ describe('asking to go over a budget (e2e)', () => {
     await start(sam, taskId).expect(403);
 
     const first = (await ask(sam, { task: { taskId, agent: 'otterflo' } }).expect(201)).body as Json;
-    expect((await decide(dana, first.id, { decision: 'deny' }).expect(200)).body).toMatchObject({ status: 'denied', decidedBy: { name: 'Dana Reyes' }, startedRunId: null });
+    expect((await decide(dana, first.id, { decision: 'deny' }).expect(200)).body).toMatchObject({ status: 'denied', decidedBy: { name: 'Dana Hunt' }, startedRunId: null });
     expect((await inbox(dana, 'handled')).map((item) => item.id)).toContain(first.id);
     expect((await inbox(alex, 'open')).map((item) => item.id)).not.toContain(first.id);
     expect((await inbox(sam, 'open')).map((item) => [item.id, item.status])).toEqual([[first.id, 'denied']]);
@@ -235,22 +235,22 @@ describe('asking to go over a budget (e2e)', () => {
   });
 
   it('sends a chat message whose run a budget refused once it is allowed, and hides the chat from approvers', async () => {
-    // Marcus's runs spent $3.00 this month already (the allowed run above): $1.00 is left.
-    const person = await setBudget({ scope: 'person', userId: marcus.userId, limitCents: 400 });
-    const chatId = (await marcus.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Webinar run of show' }).expect(201)).body.id as string;
-    const first = (await marcus.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Outline the webinar.', agent: { id: 'otterflo' } }).expect(201)).body;
+    // Casey's runs spent $3.00 this month already (the allowed run above): $1.00 is left.
+    const person = await setBudget({ scope: 'person', userId: casey.userId, limitCents: 400 });
+    const chatId = (await casey.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Webinar run of show' }).expect(201)).body.id as string;
+    const first = (await casey.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Outline the webinar.', agent: { id: 'otterflo' } }).expect(201)).body;
     expect((await borrow(first.runId, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
     await finish(first.runId, 100);
 
-    const refused = await marcus.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } }).expect(403);
+    const refused = await casey.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } }).expect(403);
     expect(refused.body.error).toMatchObject({ code: 'budget_spent', budget: { id: person.id, scope: 'person' }, requestable: true });
-    const request = (await ask(marcus, { chat: { chatId, content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } } }).expect(201)).body as Json;
+    const request = (await ask(casey, { chat: { chatId, content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } } }).expect(201)).body as Json;
     // The asker sees the message it will send, so the chat can show it waiting instead of in the composer.
     expect(request.run).toMatchObject({ kind: 'chat', chatId, title: 'Webinar run of show', taskId: null, content: 'Now draft the speaker notes.' });
-    const mine = (await inbox(marcus, 'open')).find((item) => item.id === request.id);
+    const mine = (await inbox(casey, 'open')).find((item) => item.id === request.id);
     expect(mine).toMatchObject({ role: 'asker', status: 'pending', run: { chatId, content: 'Now draft the speaker notes.' } });
     // Asking again in the chat while it waits answers the same request, with the message it holds.
-    const again = (await ask(marcus, { chat: { chatId, content: 'Something else.', agent: { id: 'otterflo' } } }).expect(200)).body as Json;
+    const again = (await ask(casey, { chat: { chatId, content: 'Something else.', agent: { id: 'otterflo' } } }).expect(200)).body as Json;
     expect(again).toMatchObject({ id: request.id, run: { content: 'Now draft the speaker notes.' } });
     // The approver sees that a chat run asks, not the chat, nor what it says.
     expect((await dana.agent.get(`/v1/workspaces/${ws}/spend/requests/${request.id}`).expect(200)).body.run).toMatchObject({
@@ -261,7 +261,7 @@ describe('asking to go over a budget (e2e)', () => {
     });
 
     const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
-    const messages = (await marcus.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];
+    const messages = (await casey.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];
     expect(messages.at(-1)).toMatchObject({ role: 'user', content: 'Now draft the speaker notes.', runId: allowed.startedRunId });
     await finish(allowed.startedRunId, 0);
   });
@@ -319,7 +319,7 @@ describe('asking to go over a budget (e2e)', () => {
     await ask(alex, {}).expect(400);
     await ask(alex, { task: { taskId, agent: 'otterflo' }, runId: '00000000-0000-0000-0000-000000000000' }).expect(400);
     // Other refusals come back as they are: the role cap.
-    expect((await ask(marcus, { task: { taskId: await newTask('Big one', marketing.id), agent: 'otterflo', budget: { maxCostCents: 5_000 } } }).expect(403)).body.error.code).toBe(
+    expect((await ask(casey, { task: { taskId: await newTask('Big one', marketing.id), agent: 'otterflo', budget: { maxCostCents: 5_000 } } }).expect(403)).body.error.code).toBe(
       'run_budget_over_cap',
     );
   });

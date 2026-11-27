@@ -57,7 +57,7 @@ describe("@ mentions", () => {
     expect(mentionAt("Summarize @plan", 15)).toEqual({ start: 10, end: 15, query: "plan" });
     expect(mentionAt("@", 1)).toEqual({ start: 0, end: 1, query: "" });
     expect(mentionAt("Summarize @plan please", 22)).toBeNull();
-    expect(mentionAt("mail me at alex@northwind.co", 29)).toBeNull();
+    expect(mentionAt("mail me at alex@northwind.example", 29)).toBeNull();
   });
 
   it("takes the mention out once a file is picked", () => {

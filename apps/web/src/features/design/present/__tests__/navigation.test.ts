@@ -44,12 +44,12 @@ describe("presenting", () => {
 });
 
 describe("assets in presented artboards", () => {
-  const urls: Record<string, string> = { "logo.svg": "blob:http://app/1", "fern photo.png": "blob:http://app/2" };
+  const urls: Record<string, string> = { "logo.svg": "blob:http://app/1", "acme photo.png": "blob:http://app/2" };
   const assetUrl = (name: string) => urls[name];
 
   it("points images and backgrounds at loaded blob URLs", () => {
     const html =
-      '<div data-artboard data-oid="k3f9x2ab"><img data-oid="a1b2c3" src="../assets/logo.svg" alt="Acme"><div data-oid="d4e5f6" style="background-image: url(&quot;../assets/fern photo.png&quot;);"></div><div data-oid="g7h8i9" style="background: url(../assets/fern photo.png)"></div></div>';
+      '<div data-artboard data-oid="k3f9x2ab"><img data-oid="a1b2c3" src="../assets/logo.svg" alt="Acme"><div data-oid="d4e5f6" style="background-image: url(&quot;../assets/acme photo.png&quot;);"></div><div data-oid="g7h8i9" style="background: url(../assets/acme photo.png)"></div></div>';
     const out = withAssetUrls(html, assetUrl);
     expect(out).toContain('src="blob:http://app/1"');
     expect(out).toContain("background-image: url(blob:http://app/2);");

@@ -339,7 +339,7 @@ function BudgetPlate({
   );
 }
 
-/** What the asker's run will do: "Marcus Lee wants to run [Codex] “Finish the pricing FAQ” in Marketing / Spring launch". */
+/** What the asker's run will do: "Casey Carter wants to run [Codex] “Finish the pricing FAQ” in Marketing / Spring launch". */
 function AskLine({ request }: { request: SpendRequest }) {
   const title = request.run.title;
   const folder = request.run.folder?.replace(/^\//, "").replace(/\//g, " / ");

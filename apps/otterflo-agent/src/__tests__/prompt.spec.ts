@@ -9,7 +9,7 @@ const file = (kind: 'chat' | 'task', posts?: boolean) =>
     history: [
       { role: 'user', content: 'Look at the plan.', name: 'Alex Morgan' },
       { role: 'assistant', content: 'Done.', name: 'Scout' },
-      { role: 'user', content: 'Shorter, please.', name: 'Sam Lee' },
+      { role: 'user', content: 'Shorter, please.', name: 'Sam Carter' },
     ],
     person: { name: 'Alex Morgan' },
     workspace: { name: 'Acme' },
@@ -52,7 +52,7 @@ describe('the prompt', () => {
     expect(messagesFor(file('chat'), 'Now save it.')).toEqual([
       { role: 'user', content: 'Look at the plan.' },
       { role: 'assistant', content: 'Done.' },
-      { role: 'user', content: 'Sam Lee: Shorter, please.' },
+      { role: 'user', content: 'Sam Carter: Shorter, please.' },
       { role: 'user', content: 'Now save it.' },
     ]);
   });

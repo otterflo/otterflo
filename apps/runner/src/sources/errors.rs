@@ -1,6 +1,6 @@
 //! Postgres' errors, cut down to their SQLSTATE and a sentence written for it. Postgres' own
 //! message, detail and hint never pass through: they can quote values ("invalid input syntax for
-//! type integer: \"jane@acme.example\""), masked or hidden ones included.
+//! type integer: \"kendall@acme.example\""), masked or hidden ones included.
 
 use super::protocol::{ErrorCode, ReplyError};
 

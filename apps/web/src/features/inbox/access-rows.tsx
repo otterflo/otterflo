@@ -146,7 +146,7 @@ function Quote({ children }: { children: ReactNode }) {
   );
 }
 
-/** "With their own access Aiko would see": everything, or which parts stay hidden. */
+/** "With their own access Blake would see": everything, or which parts stay hidden. */
 function WouldSee({ entry }: { entry: InboxAccessEntry }) {
   const requester = entry.request.requester;
   // The share check is the creator's: an owner or admin answering for a creator who left can't run it.

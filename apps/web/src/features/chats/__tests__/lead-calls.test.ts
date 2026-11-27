@@ -80,7 +80,7 @@ describe("a hidden card the person it waits for can't see", () => {
 
 describe("Stop for a member who can't stop someone else's run", () => {
   it("says who can stop it", () => {
-    expect(whoCanStop("Alex Morgan", "Sam Lee")).toBe("Only Alex, Sam or an admin can stop it");
+    expect(whoCanStop("Alex Morgan", "Sam Carter")).toBe("Only Alex, Sam or an admin can stop it");
     expect(whoCanStop("Alex Morgan", "Alex Morgan")).toBe("Only Alex or an admin can stop it");
     expect(whoCanStop(null, undefined)).toBe("Only the person it works for, the chat's creator or an admin can stop it");
   });

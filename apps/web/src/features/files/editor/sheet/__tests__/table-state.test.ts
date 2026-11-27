@@ -3,7 +3,7 @@ import { readSheet, writeSheet } from "../document";
 import { single } from "../selection";
 import { fileRow, historyLimit, initialTable, rangeCells, rowCells, tableReducer, viewRow, type TableAction, type TableState } from "../table-state";
 
-const TEXT = "name,stage,value\nElena Petrova,Proposal,9200\nFarah Siddiqui,Lead,3600\nGus Whitman,Qualified,15000\n";
+const TEXT = "name,stage,value\nAvery Hart,Proposal,9200\nFlynn Sutton,Lead,3600\nGlenn Whitman,Qualified,15000\n";
 
 function table(text = TEXT): TableState {
   return initialTable(readSheet(text, ","));
@@ -25,7 +25,7 @@ describe("tableReducer", () => {
 
   it("sets a cell, and undo and redo walk the table's own history", () => {
     const edited = run(table(), { type: "set", edits: [{ row: 2, column: 1, value: "Won" }] });
-    expect(text(edited)).toBe(TEXT.replace("Farah Siddiqui,Lead", "Farah Siddiqui,Won"));
+    expect(text(edited)).toBe(TEXT.replace("Flynn Sutton,Lead", "Flynn Sutton,Won"));
     const undone = run(edited, { type: "undo" });
     expect(text(undone)).toBe(TEXT);
     expect(text(run(undone, { type: "redo" }))).toBe(text(edited));
@@ -42,7 +42,7 @@ describe("tableReducer", () => {
 
   it("clears a range", () => {
     const next = run(table(), { type: "clear", range: { top: 1, left: 1, bottom: 2, right: 2 } });
-    expect(text(next)).toBe("name,stage,value\nElena Petrova,,\nFarah Siddiqui,,\nGus Whitman,Qualified,15000\n");
+    expect(text(next)).toBe("name,stage,value\nAvery Hart,,\nFlynn Sutton,,\nGlenn Whitman,Qualified,15000\n");
   });
 
   it("pastes a block at the selection, growing the table, and selects what it pasted", () => {
@@ -52,7 +52,7 @@ describe("tableReducer", () => {
       { type: "paste", block: [["Won", "1"], ["Lost", "2"], ["Lead", "3", "extra"]] },
     );
     expect(text(next)).toBe(
-      "name,stage,value\nElena Petrova,Proposal,9200\nFarah Siddiqui,Lead,3600\nGus Whitman,Won,1\n,Lost,2\n,Lead,3,extra\n",
+      "name,stage,value\nAvery Hart,Proposal,9200\nFlynn Sutton,Lead,3600\nGlenn Whitman,Won,1\n,Lost,2\n,Lead,3,extra\n",
     );
     expect(next.selection).toEqual({ anchor: { row: 3, column: 1 }, focus: { row: 5, column: 3 } });
     expect(text(run(next, { type: "undo" }))).toBe(TEXT);
@@ -75,9 +75,9 @@ describe("tableReducer", () => {
     state = run(table(), { type: "insertRow", row: 2, where: "below" });
     expect(text(state).split("\n")[3]).toBe(",,");
     state = run(table(), { type: "duplicateRow", row: 1 });
-    expect(text(state).split("\n").slice(1, 3)).toEqual(["Elena Petrova,Proposal,9200", "Elena Petrova,Proposal,9200"]);
+    expect(text(state).split("\n").slice(1, 3)).toEqual(["Avery Hart,Proposal,9200", "Avery Hart,Proposal,9200"]);
     state = run(table(), { type: "deleteRow", row: 1 });
-    expect(text(state)).toBe("name,stage,value\nFarah Siddiqui,Lead,3600\nGus Whitman,Qualified,15000\n");
+    expect(text(state)).toBe("name,stage,value\nFlynn Sutton,Lead,3600\nGlenn Whitman,Qualified,15000\n");
     state = run(table(), { type: "appendRow" });
     expect(text(state).endsWith("15000\n,,\n")).toBe(true);
     expect(state.selection).toEqual(single({ row: 4, column: 0 }));
@@ -94,19 +94,19 @@ describe("tableReducer", () => {
     expect(sorted.doc).toBe(start.doc);
     expect(sorted.past).toEqual([]);
     expect(text(sorted)).toBe(TEXT);
-    expect([1, 2, 3].map((row) => rowCells(sorted, row)?.[0])).toEqual(["Gus Whitman", "Elena Petrova", "Farah Siddiqui"]);
-    // View row 1 is Gus, the file's row 3.
+    expect([1, 2, 3].map((row) => rowCells(sorted, row)?.[0])).toEqual(["Glenn Whitman", "Avery Hart", "Flynn Sutton"]);
+    // View row 1 is Glenn, the file's row 3.
     expect(fileRow(sorted, 1)).toBe(3);
     expect(viewRow(sorted, 3)).toBe(1);
     const edited = run(sorted, { type: "set", edits: [{ row: 1, column: 1, value: "Won" }] });
-    expect(text(edited)).toBe(TEXT.replace("Gus Whitman,Qualified", "Gus Whitman,Won"));
+    expect(text(edited)).toBe(TEXT.replace("Glenn Whitman,Qualified", "Glenn Whitman,Won"));
     // Rows inserted and deleted in a sorted view stay where they show.
     const inserted = run(sorted, { type: "insertRow", row: 1, where: "below" });
     expect(rowCells(inserted, 2)).toEqual(["", "", ""]);
-    expect(rowCells(inserted, 3)?.[0]).toBe("Elena Petrova");
-    expect(text(inserted)).toBe("name,stage,value\nElena Petrova,Proposal,9200\nFarah Siddiqui,Lead,3600\nGus Whitman,Qualified,15000\n,,\n");
+    expect(rowCells(inserted, 3)?.[0]).toBe("Avery Hart");
+    expect(text(inserted)).toBe("name,stage,value\nAvery Hart,Proposal,9200\nFlynn Sutton,Lead,3600\nGlenn Whitman,Qualified,15000\n,,\n");
     const deleted = run(sorted, { type: "deleteRow", row: 2 });
-    expect([1, 2].map((row) => rowCells(deleted, row)?.[0])).toEqual(["Gus Whitman", "Farah Siddiqui"]);
+    expect([1, 2].map((row) => rowCells(deleted, row)?.[0])).toEqual(["Glenn Whitman", "Flynn Sutton"]);
     // Back to the file's order.
     expect(run(sorted, { type: "sortView", sort: null }).order).toBeNull();
   });
@@ -125,7 +125,7 @@ describe("tableReducer", () => {
 
   it("sorts the file, keeping the header row first", () => {
     const next = run(table(), { type: "sortFile", sort: { column: 0, direction: "desc" } });
-    expect(text(next)).toBe("name,stage,value\nGus Whitman,Qualified,15000\nFarah Siddiqui,Lead,3600\nElena Petrova,Proposal,9200\n");
+    expect(text(next)).toBe("name,stage,value\nGlenn Whitman,Qualified,15000\nFlynn Sutton,Lead,3600\nAvery Hart,Proposal,9200\n");
     expect(text(run(next, { type: "undo" }))).toBe(TEXT);
   });
 

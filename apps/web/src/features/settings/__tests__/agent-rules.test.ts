@@ -165,7 +165,7 @@ describe("tool rules", () => {
     const overrides = [
       { tool: "write_file", rule: "allowed" as const, user: alex },
       { tool: "write_file", rule: "allowed" as const, user: dana },
-      { tool: "write_file", rule: "off" as const, user: { userId: "s", name: "Sam Lee", image: null } },
+      { tool: "write_file", rule: "off" as const, user: { userId: "s", name: "Sam Carter", image: null } },
       { tool: "create_task", rule: "allowed" as const, user: alex },
     ];
     expect(alwaysAllowedBy("write_file", overrides).map((user) => user.name)).toEqual(["Alex Morgan", "Dana Brooks"]);
@@ -288,7 +288,7 @@ describe("tool groups (W23)", () => {
 
   it("names everyone who always allows a tool in a section once", () => {
     const dana = { userId: "d", name: "Dana Brooks", image: null };
-    const sam = { userId: "s", name: "Sam Lee", image: null };
+    const sam = { userId: "s", name: "Sam Carter", image: null };
     const overrides = [
       { tool: "list_files", rule: "allowed" as const, user: dana },
       { tool: "read", rule: "allowed" as const, user: dana },

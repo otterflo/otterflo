@@ -11,14 +11,14 @@ const pending: InvitePreview = {
   role: "member",
   workspace: { id: "ws-1", name: "Northwind", slug: "northwind" },
   invitedBy: { name: "Alex Morgan", image: null },
-  emailHint: "a•••@northwind.co",
+  emailHint: "a•••@northwind.example",
   forYou: true,
   alreadyMember: false,
 };
 /** What the API sends someone signed out: no session, so neither for them nor a member. */
 const signedOutPreview: InvitePreview = { ...pending, forYou: false };
 
-const me = { email: "jordan@northwind.co", workspaceIds: ["ws-9"] };
+const me = { email: "jordan@northwind.example", workspaceIds: ["ws-9"] };
 const view = (input: Partial<Parameters<typeof inviteView>[0]>) =>
   inviteView({ me, preview: pending, problem: null, now, ...input });
 
@@ -68,8 +68,8 @@ describe("which state the invite page shows", () => {
 
 describe("invite details", () => {
   it("masks the invited address", () => {
-    expect(maskEmail("jordan@northwind.co")).toBe("j•••@northwind.co");
-    expect(maskEmail("j•••@northwind.co")).toBe("j•••@northwind.co");
+    expect(maskEmail("jordan@northwind.example")).toBe("j•••@northwind.example");
+    expect(maskEmail("j•••@northwind.example")).toBe("j•••@northwind.example");
   });
 
   it("says when the invite expires", () => {

@@ -137,9 +137,9 @@ describe("model prices", () => {
 describe("people without a budget", () => {
   it("leaves out those who have one, by name", () => {
     const members = [
-      { userId: "u3", name: "Marcus Lee", email: "marcus@acme.test" },
+      { userId: "u3", name: "Casey Carter", email: "casey@acme.test" },
       { userId: "u1", name: "Alex Morgan", email: "alex@acme.test" },
-      { userId: "u2", name: "", email: "aiko@acme.test" },
+      { userId: "u2", name: "", email: "blake@acme.test" },
     ];
     expect(peopleWithoutBudget(members, [person("u1", "Alex Morgan")]).map((member) => member.userId)).toEqual(["u2", "u3"]);
   });

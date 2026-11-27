@@ -59,20 +59,20 @@ const ref = (name: string) => ({ schema: "public", table: "contacts", column: na
 
 describe("masks, as the runner applies them", () => {
   it("keeps the first letter and the domain of an email, the last digits of phones and cards", () => {
-    expect(applyMask("email", "lena@morrowco.com")).toBe("l•••@morrowco.com");
+    expect(applyMask("email", "reese@morrowco.example")).toBe("r•••@morrowco.example");
     expect(applyMask("email", "not-an-email")).toBe("•••");
     expect(applyMask("email", "@nobody.example")).toBe("•••");
     expect(applyMask("phone", "+1 415 555 0142")).toBe("•••42");
     expect(applyMask("phone", "7")).toBe("•••");
     expect(applyMask("card", "4242 4242 4242 4242")).toBe("•••• 4242");
-    expect(applyMask("name", "Lena Morrow")).toBe("L•••");
+    expect(applyMask("name", "Reese Morrow")).toBe("R•••");
     expect(applyMask("name", "")).toBe("•••");
     expect(applyMask("full", "anything")).toBe("•••");
   });
 
   it("changes nothing when a value is masked already", () => {
     for (const mask of ["email", "phone", "card", "name", "full"] as const) {
-      const once = applyMask(mask, "lena@morrowco.com +1 415 555 0142");
+      const once = applyMask(mask, "reese@morrowco.example +1 415 555 0142");
       expect(applyMask(mask, once), mask).toBe(once);
     }
   });
@@ -203,15 +203,15 @@ describe("audiences", () => {
   it("lists who can query the folder with their audience, most open first", () => {
     const people = [
       { userId: "u1", name: "Dana Brooks", role: "owner" as const, teamIds: [] },
+      { userId: "u4", name: "Blake Price", role: "admin" as const, teamIds: [TEAMS.data] },
       { userId: "u2", name: "Alex Morgan", role: "member" as const, teamIds: [TEAMS.data, TEAMS.sales] },
-      { userId: "u3", name: "Marcus Lee", role: "member" as const, teamIds: [TEAMS.dev] },
-      { userId: "u4", name: "Aiko Tanaka", role: "admin" as const, teamIds: [TEAMS.data] },
+      { userId: "u3", name: "Casey Carter", role: "member" as const, teamIds: [TEAMS.dev] },
     ];
     const listed = whoGetsWhich(people, rules.audiences, TEAMS.data, TEAMS.general);
-    // Marcus can't open Customer data. Owners and admins can, with the audience of their teams.
+    // Casey can't open Customer data. Owners and admins can, with the audience of their teams.
     expect(listed.map(({ person, audience }) => `${person.name}: ${audience?.name ?? "Everyone else"}`)).toEqual([
-      "Aiko Tanaka: Customer data",
       "Alex Morgan: Customer data",
+      "Blake Price: Customer data",
       "Dana Brooks: Everyone else",
     ]);
     // A source in General: everyone can query it.

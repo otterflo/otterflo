@@ -25,7 +25,7 @@ const kit: BrandKit = {
   name: "Acme",
   colors: [
     { id: "indigo-600", name: "Indigo 600", value: "#4338CA", role: "primary" },
-    { id: "fern-300", name: "Fern 300", value: "#6EE7B7" },
+    { id: "green-300", name: "Green 300", value: "#6EE7B7" },
     { id: "ink-900", name: "Ink 900", value: "#14142B", role: "text" },
   ],
   fonts: [
@@ -67,7 +67,7 @@ describe("sizes", () => {
 describe("brand values", () => {
   it("finds the brand variable a value is, fallback or not", () => {
     expect(brandVariable("var(--brand-primary)")).toBe("primary");
-    expect(brandVariable("var(--brand-color-fern-300, #6EE7B7)")).toBe("color-fern-300");
+    expect(brandVariable("var(--brand-color-green-300, #6EE7B7)")).toBe("color-green-300");
     expect(brandVariable("var(--brand-font-display, var(--brand-font-body, sans-serif))")).toBe("font-display");
     expect(brandVariable("#FFFFFF")).toBeNull();
     expect(brandVariable("var(--other)")).toBeNull();
@@ -76,16 +76,16 @@ describe("brand values", () => {
   });
 
   it("names a color from the kit, as Brand when it is a variable", () => {
-    expect(colorLabel("var(--brand-color-fern-300)", kit)).toMatchObject({ label: "Fern 300", brand: true, swatch: "#6EE7B7" });
+    expect(colorLabel("var(--brand-color-green-300)", kit)).toMatchObject({ label: "Green 300", brand: true, swatch: "#6EE7B7" });
     expect(colorLabel("var(--brand-primary)", kit)).toMatchObject({ label: "Indigo 600", brand: true });
-    expect(colorLabel("#6ee7b7", kit)).toMatchObject({ label: "Fern 300", brand: false });
+    expect(colorLabel("#6ee7b7", kit)).toMatchObject({ label: "Green 300", brand: false });
     expect(colorLabel("#123456", kit)).toMatchObject({ label: "#123456", brand: false, color: null });
     expect(colorLabel("var(--brand-muted, #EEF0FF)", kit)).toMatchObject({ label: "muted", brand: true, swatch: "#EEF0FF" });
     expect(colorLabel("#6EE7B7", null)).toMatchObject({ label: "#6EE7B7", color: null });
   });
 
   it("writes kit colors and fonts as variables", () => {
-    expect(colorVar({ id: "fern-300" })).toBe("var(--brand-color-fern-300)");
+    expect(colorVar({ id: "green-300" })).toBe("var(--brand-color-green-300)");
     expect(fontVar({ id: "display" })).toBe("var(--brand-font-display)");
   });
 

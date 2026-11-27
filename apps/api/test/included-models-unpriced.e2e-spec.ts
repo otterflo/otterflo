@@ -38,7 +38,7 @@ describe('included models without a price (e2e)', () => {
     const email = 'owner@unpriced.example';
     await agent.post('/api/auth/email-otp/send-verification-otp').send({ email, type: 'sign-in' }).expect(200);
     const code = await eventually(async () => /^(\d{6})/.exec(outbox.find((message) => message.to === email)?.subject ?? '')?.[1]);
-    await agent.post('/api/auth/sign-in/email-otp').send({ email, otp: code, name: 'Fern Owner' }).expect(200);
+    await agent.post('/api/auth/sign-in/email-otp').send({ email, otp: code, name: 'Rowan Owner' }).expect(200);
   });
   afterAll(async () => {
     await t?.close();

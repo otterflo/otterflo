@@ -242,7 +242,7 @@ async fn two_audiences_see_the_same_query_differently_through_their_views() {
         rows(&visible),
         vec![vec![
             json!(1),
-            json!("ada.holloway@quillfeathersystems.example"),
+            json!("ash.holloway@quillfeathersystems.example"),
             json!("•••01")
         ]]
     );

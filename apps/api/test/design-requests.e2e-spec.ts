@@ -111,7 +111,7 @@ describe('design requests (e2e)', () => {
     });
 
     it('refuses a reviewer who is not a person in the workspace, and a design that is not a .design path', async () => {
-      const stranger = await t.signUp('Olga Berg');
+      const stranger = await t.signUp('Peyton Mills');
       const body = { teamId: marketing.id, title: 'x' };
       await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ ...body, reviewer: 'agent:claude-code' }).expect(400);
       expect((await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ ...body, reviewer: `user:${stranger.userId}` }).expect(400)).body.error.message).toMatch(/not a member/);
@@ -174,7 +174,7 @@ describe('design requests (e2e)', () => {
           '<h1 data-oid="d4e5f6" data-name="Headline" style="color: #3B82F6;">Plans that grow with you.</h1></div>',
       );
       await file(artboards.id, 'p0q1r2cd.html', '<div data-artboard data-oid="p0q1r2cd" data-name="Story" data-preset="story" style="width: 1080px; height: 1600px;"></div>');
-      const first = (await alex.agent.post(`/v1/workspaces/${ws}/files/${design.id}/comments`).send({ body: 'Drop the fern lower.' }).expect(201)).body;
+      const first = (await alex.agent.post(`/v1/workspaces/${ws}/files/${design.id}/comments`).send({ body: 'Drop the mark lower.' }).expect(201)).body;
       await alex.agent.post(`/v1/workspaces/${ws}/files/${design.id}/comments`).send({ body: 'The date reads small.' }).expect(201);
       await dana.agent.patch(`/v1/comments/${first.id}`).send({ resolved: true }).expect(200);
     });
@@ -211,7 +211,7 @@ describe('design requests (e2e)', () => {
       expect((await checks(sam, designId, 404)).body.error.message).toBe('Design not found.');
       await checks(sam, 'not-a-node', 404);
       await checks(alex, nodeAt('/Marketing/Spring launch')!.id, 404);
-      await checks(await t.signUp('Olga Berg'), designId, 404);
+      await checks(await t.signUp('Peyton Mills'), designId, 404);
     });
   });
 });

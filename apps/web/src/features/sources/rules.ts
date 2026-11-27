@@ -44,10 +44,10 @@ export const MASK_LABELS: Record<Mask, string> = {
 
 /** What each mask leaves, for the mask menu. */
 export const MASK_EXAMPLES: Record<Mask, { value: string; masked: string }> = {
-  email: { value: "jane.doe@acme.example", masked: applyMask("email", "jane.doe@acme.example") },
+  email: { value: "kendall.reed@acme.example", masked: applyMask("email", "kendall.reed@acme.example") },
   phone: { value: "+1 415 555 0142", masked: applyMask("phone", "+1 415 555 0142") },
   card: { value: "4242 4242 4242 4242", masked: applyMask("card", "4242 4242 4242 4242") },
-  name: { value: "Jane Doe", masked: applyMask("name", "Jane Doe") },
+  name: { value: "Kendall Reed", masked: applyMask("name", "Kendall Reed") },
   full: { value: "anything", masked: DOTS },
 };
 
@@ -323,13 +323,13 @@ export function maskedCount(table: RulesTable): number {
 export function sampleValue(column: Pick<RulesColumn, "name" | "type" | "mask">): string {
   const name = column.name.toLowerCase();
   const type = column.type.toLowerCase();
-  if (column.mask === "email" || /e-?mail/.test(name)) return "lena@morrowco.com";
+  if (column.mask === "email" || /e-?mail/.test(name)) return "reese@morrowco.example";
   if (column.mask === "phone" || /phone|mobile|fax/.test(name)) return "+1 415 555 0142";
   if (column.mask === "card" || /card|(^|_)pan($|_)/.test(name)) return "4242 4242 4242 4242";
   if (/company|account|org|customer/.test(name)) return "Morrow & Co";
-  if (/first.?name|given/.test(name)) return "Lena";
+  if (/first.?name|given/.test(name)) return "Reese";
   if (/last.?name|surname|family/.test(name)) return "Morrow";
-  if (column.mask === "name" || /name|contact/.test(name)) return "Lena Morrow";
+  if (column.mask === "name" || /name|contact/.test(name)) return "Reese Morrow";
   if (/iban/.test(name)) return "GB82 WEST 1234 5698 7654 32";
   if (/ssn|tax|national|passport/.test(name)) return "123-45-6789";
   if (/address|street/.test(name)) return "18 Harbor Way";

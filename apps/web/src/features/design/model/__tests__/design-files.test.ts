@@ -65,7 +65,7 @@ describe("a design's files", () => {
   });
 
   it("names an uploaded asset like design_add_asset does", () => {
-    expect(freeAssetName(["logo.png"], "fern.png")).toBe("fern.png");
+    expect(freeAssetName(["logo.png"], "acme-mark.png")).toBe("acme-mark.png");
     expect(freeAssetName(["logo.png", "Logo 2.png"], "logo.png")).toBe("logo 3.png");
     expect(freeAssetName([], "my/../photo?.jpg")).toBe("my-.-photo-.jpg");
   });

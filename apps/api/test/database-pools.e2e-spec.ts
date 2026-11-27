@@ -39,7 +39,7 @@ describe('Database pools (e2e)', () => {
   it(`finishes ${AUTH_POOL_SIZE * 2 + 5} sign-ups at once, more than the pool's ${AUTH_POOL_SIZE} connections`, async () => {
     const count = AUTH_POOL_SIZE * 2 + 5;
     const started = Date.now();
-    const people = await Promise.all(Array.from({ length: count }, (_, i) => t.signUp(`Rowan Vale ${i}`)));
+    const people = await Promise.all(Array.from({ length: count }, (_, i) => t.signUp(`Kit Vale ${i}`)));
     expect(people).toHaveLength(count);
     expect(new Set(people.map((person) => person.userId)).size).toBe(count);
     expect(Date.now() - started).toBeLessThan(20_000);
@@ -63,7 +63,7 @@ describe('Database pools (e2e)', () => {
   });
 
   it('answers 503 unavailable within seconds when every connection is taken, then serves again', async () => {
-    const someone = await t.signUp('Rowan Vale');
+    const someone = await t.signUp('Kit Vale');
     const held = await Promise.all(Array.from({ length: AUTH_POOL_SIZE }, () => authPool.connect()));
     try {
       const started = Date.now();
@@ -80,7 +80,7 @@ describe('Database pools (e2e)', () => {
   });
 
   it('keeps serving when the server ends its connections mid-run', async () => {
-    const someone = await t.signUp('Rowan Vale');
+    const someone = await t.signUp('Kit Vale');
     const ws = await t.createWorkspace(someone.agent, 'Acme');
     // A connection checked out inside a transaction (as a sign-up holds one), and requests in flight.
     const stuck = await authPool.connect();

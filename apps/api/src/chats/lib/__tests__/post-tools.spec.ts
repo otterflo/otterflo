@@ -109,7 +109,7 @@ describe('posts in shared chats', () => {
     { id: 't-finance', name: 'Finance', key: 'FIN', rootId: 'r-finance' },
   ];
   const sam = readerFor(teams, { all: false, roots: new Set(['r-general']) });
-  const lena = readerFor(teams, { all: false, roots: new Set(['r-general', 'r-finance']) });
+  const reese = readerFor(teams, { all: false, roots: new Set(['r-general', 'r-finance']) });
   const post = (seq: number, roots: string[], attachments: Array<{ nodeId: string; rootId: string }> = []) => ({
     runId: 'run-1',
     seq,
@@ -133,7 +133,7 @@ describe('posts in shared chats', () => {
   });
 
   it('shows the post to a reader who can open its folders, with its attachments', () => {
-    const view = new RunEventsView(lena, ['r-general', 'r-finance']);
+    const view = new RunEventsView(reese, ['r-general', 'r-finance']);
     expect(view.view(post(1, ['r-finance'], [{ nodeId: 'n-q4', rootId: 'r-finance' }])).data).toEqual({
       messageId: 'm-1',
       text: 'Revenue is 12.',

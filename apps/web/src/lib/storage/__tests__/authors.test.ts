@@ -22,7 +22,7 @@ describe("author labels", () => {
   });
 
   it("keeps the helpers it always had", () => {
-    expect(firstName("  Sam Lee ")).toBe("Sam");
+    expect(firstName("  Sam Carter ")).toBe("Sam");
     expect(isAgentAuthor({ agent: claude })).toBe(true);
     expect(isAgentAuthor({ agent: null })).toBe(false);
   });

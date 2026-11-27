@@ -14,7 +14,7 @@ const alex = { userId: "u-alex", name: "Alex Morgan" };
 const request: AccessRequest = {
   id: "req-1",
   chatId: "chat-1",
-  requester: { userId: "u-aiko", name: "Aiko Tanaka", image: null },
+  requester: { userId: "u-blake", name: "Blake Price", image: null },
   access: "reply",
   note: "I'm taking over the Ferro & Sons renewal.",
   status: "open",

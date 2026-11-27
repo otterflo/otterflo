@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { newHookId, newWebhookSecret, parseSignatureHeader, signatureHeader, signatureOf, verifySignature } from '../signature.js';
 
 const secret = 'ofwh_test-secret-not-a-real-one';
-const body = Buffer.from('{"lead":"Ada Example"}');
+const body = Buffer.from('{"lead":"Sage Example"}');
 const now = new Date('2026-11-23T09:00:00Z');
 const t = Math.floor(now.getTime() / 1000);
 

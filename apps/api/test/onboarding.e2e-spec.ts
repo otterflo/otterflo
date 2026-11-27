@@ -366,8 +366,8 @@ describe('onboarding (e2e)', () => {
       await t.browser().get(`/v1/onboarding/lookups/${lookupId}/logo`).expect(404);
 
       // Another verified person, and someone unverified, see no findings either.
-      const mei = await signInWithCode('mei@acme.example', 'Mei Tan');
-      expect((await mei.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body).toMatchObject({ held: true, findings: null });
+      const robin = await signInWithCode('robin@acme.example', 'Robin Wells');
+      expect((await robin.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body).toMatchObject({ held: true, findings: null });
 
       // Alex, verified: the findings, each with its source.
       const seen = (await alex.agent.get(`/v1/onboarding/lookups/${lookupId}`).expect(200)).body as Json;
@@ -440,7 +440,7 @@ describe('onboarding (e2e)', () => {
 
     it('answers a domain read in the last day from the cache', async () => {
       const before = sites.count('acme.example');
-      const started = await startLookup(t.browser(), { email: 'aiko@acme.example' }).expect(202);
+      const started = await startLookup(t.browser(), { email: 'blake@acme.example' }).expect(202);
       expect(started.body).toMatchObject({ status: 'done', cached: true, pagesRead: 2 });
       expect(sites.count('acme.example')).toBe(before);
     });
@@ -600,7 +600,7 @@ describe('onboarding (e2e)', () => {
       expect(Buffer.from(avatar.body).equals(ICON)).toBe(true);
       const logoColumn = (await t.db.query(`SELECT logo FROM workspaces WHERE id = $1`, [ws])).rows[0].logo;
       expect(logoColumn).toBe(`http://api.otterflo.test/v1/workspaces/${ws}/avatar`);
-      const stranger = await signInWithCode('sam@clinicpartners.example', 'Sam Lee');
+      const stranger = await signInWithCode('sam@clinicpartners.example', 'Sam Carter');
       await stranger.agent.get(`/v1/workspaces/${ws}/avatar`).expect(404);
 
       // A lookup makes one workspace.
@@ -616,14 +616,14 @@ describe('onboarding (e2e)', () => {
     });
 
     it('starts blank, with a dropped logo checked for what it is', async () => {
-      const lena = await signInWithCode('lena@larkspur.example', 'Lena Park');
-      const fake = await lena.agent
+      const reese = await signInWithCode('reese@larkspur.example', 'Reese Foster');
+      const fake = await reese.agent
         .post('/v1/onboarding/company')
         .send({ name: 'Larkspur Studio', logo: { data: Buffer.from('<html>not an image</html>').toString('base64'), mediaType: 'image/png' } })
         .expect(400);
       expect(fake.body.error.message).toMatch(/isn't image\/png/);
-      await lena.agent.post('/v1/onboarding/company').send({ name: 'Larkspur Studio', logo: { url: 'http://acme.example/apple-touch-icon.png' } }).expect(400);
-      const blank = await lena.agent
+      await reese.agent.post('/v1/onboarding/company').send({ name: 'Larkspur Studio', logo: { url: 'http://acme.example/apple-touch-icon.png' } }).expect(400);
+      const blank = await reese.agent
         .post('/v1/onboarding/company')
         .send({ name: 'Larkspur Studio', logo: { data: ICON.toString('base64'), mediaType: 'image/png' } })
         .expect(201);
@@ -633,20 +633,20 @@ describe('onboarding (e2e)', () => {
       expect(blank.body.firstResult.status).toBe('needs_model');
       const blankWs = blank.body.workspaceId;
       // No colors confirmed: the color is null; the dropped logo is the avatar.
-      expect((await lena.agent.get(`/v1/workspaces/${blankWs}`).expect(200)).body).toMatchObject({ logo: expect.stringContaining(`/v1/workspaces/${blankWs}/avatar?v=`), color: null });
+      expect((await reese.agent.get(`/v1/workspaces/${blankWs}`).expect(200)).body).toMatchObject({ logo: expect.stringContaining(`/v1/workspaces/${blankWs}/avatar?v=`), color: null });
       expect(textAt(blankWs, '/General/Company/company.md')).toContain('# Larkspur Studio');
-      expect((await lena.agent.get(`/v1/workspaces/${blankWs}/avatar`).expect(200)).headers['content-type']).toBe('image/png');
+      expect((await reese.agent.get(`/v1/workspaces/${blankWs}/avatar`).expect(200)).headers['content-type']).toBe('image/png');
       // Nothing to read, so no knowledge run.
-      await lena.agent.post(`/v1/workspaces/${blankWs}/onboarding/knowledge`).expect(409);
+      await reese.agent.post(`/v1/workspaces/${blankWs}/onboarding/knowledge`).expect(409);
       // Without a model, finishing skips the first result and says why.
-      const finished = await lena.agent.post(`/v1/workspaces/${blankWs}/onboarding/finish`).expect(200);
+      const finished = await reese.agent.post(`/v1/workspaces/${blankWs}/onboarding/finish`).expect(200);
       expect(finished.body).toMatchObject({
         step: 'finished',
         steps: { company: 'done', teams: 'skipped', people: 'skipped', tools: 'skipped' },
         firstResult: { status: 'skipped', reason: 'no_model', runId: null, chatId: null },
         timer: { firstAnswerAt: null, seconds: null },
       });
-      await lena.agent.post(`/v1/workspaces/${blankWs}/onboarding/finish`).expect(409);
+      await reese.agent.post(`/v1/workspaces/${blankWs}/onboarding/finish`).expect(409);
     });
   });
 
@@ -702,26 +702,26 @@ describe('onboarding (e2e)', () => {
 
   describe('people', () => {
     it('suggests only verified accounts on the same domain that aren’t in the workspace', async () => {
-      // Mei (verified, by code) is on the domain; Dana signed up with a password (unverified); Sam is elsewhere.
+      // Robin (verified, by code) is on the domain; Dana signed up with a password (unverified); Sam is elsewhere.
       const people = (await alex.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body as Json;
       expect(people.domain).toBe('acme.example');
-      expect(people.suggested).toEqual([{ userId: expect.any(String), name: 'Mei Tan', email: 'mei@acme.example', image: null }]);
+      expect(people.suggested).toEqual([{ userId: expect.any(String), name: 'Robin Wells', email: 'robin@acme.example', image: null }]);
       expect(people.domainJoin).toMatchObject({ domain: 'acme.example', enabled: false, available: true, reason: null, joins: [] });
       // Inviting works as today.
-      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'mei@acme.example', role: 'member' }).expect(201);
+      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'robin@acme.example', role: 'member' }).expect(201);
     });
 
     it('skips people who turned off "Suggest me to colleagues on my domain"', async () => {
-      const theo = await signInWithCode('theo@acme.example', 'Theo Grant');
+      const charlie = await signInWithCode('charlie@acme.example', 'Charlie Grant');
       const names = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/onboarding/people`).expect(200)).body.suggested as Json[]).map((person) => person.name);
-      expect(await names()).toEqual(['Mei Tan', 'Theo Grant']);
-      expect((await theo.agent.get('/v1/me/settings').expect(200)).body).toEqual({ suggestToColleagues: true });
-      expect((await theo.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200)).body).toEqual({ suggestToColleagues: false });
-      expect(await names()).toEqual(['Mei Tan']);
-      await theo.agent.patch('/v1/me/settings').send({ suggestToColleagues: 'no' }).expect(400);
-      await theo.agent.patch('/v1/me/settings').send({ suggestToColleagues: true }).expect(200);
-      expect(await names()).toEqual(['Mei Tan', 'Theo Grant']);
-      await theo.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200);
+      expect(await names()).toEqual(['Charlie Grant', 'Robin Wells']);
+      expect((await charlie.agent.get('/v1/me/settings').expect(200)).body).toEqual({ suggestToColleagues: true });
+      expect((await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200)).body).toEqual({ suggestToColleagues: false });
+      expect(await names()).toEqual(['Robin Wells']);
+      await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: 'no' }).expect(400);
+      await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: true }).expect(200);
+      expect(await names()).toEqual(['Charlie Grant', 'Robin Wells']);
+      await charlie.agent.patch('/v1/me/settings').send({ suggestToColleagues: false }).expect(200);
       const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Settings probe' }).expect(201)).body.key as string;
       await t.browser().get('/v1/me/settings').set('authorization', `Bearer ${key}`).expect(403);
     });
@@ -733,18 +733,18 @@ describe('onboarding (e2e)', () => {
       expect(on).toMatchObject({ domain: 'acme.example', enabled: true, available: true, enabledBy: { userId: alex.userId, name: 'Alex Morgan' } });
       expect((await state()).people).toEqual({ domain: 'acme.example', domainJoin: true });
 
-      const mei = await signInWithCode('mei@acme.example');
-      const joinable = (await mei.agent.get('/v1/onboarding/joinable').expect(200)).body as Json;
+      const robin = await signInWithCode('robin@acme.example');
+      const joinable = (await robin.agent.get('/v1/onboarding/joinable').expect(200)).body as Json;
       expect(joinable).toEqual({ domain: 'acme.example', workspaces: [{ id: ws, name: 'Acme', slug: expect.any(String), members: 1 }] });
-      expect((await mei.agent.get('/v1/onboarding').expect(200)).body.joinable).toEqual(joinable);
-      const joined = await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
+      expect((await robin.agent.get('/v1/onboarding').expect(200)).body.joinable).toEqual(joinable);
+      const joined = await robin.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
       expect(joined.body).toEqual({ id: ws, name: 'Acme', slug: expect.any(String), role: 'member' });
-      await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(409);
-      expect((await mei.agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces).toEqual([]);
+      await robin.agent.post(`/v1/workspaces/${ws}/join`).expect(409);
+      expect((await robin.agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces).toEqual([]);
       const members = (await alex.agent.get(`/v1/workspaces/${ws}/members`).expect(200)).body as Json[];
-      expect(members.find((member) => member.email === 'mei@acme.example')).toMatchObject({ role: 'member', teamIds: [] });
+      expect(members.find((member) => member.email === 'robin@acme.example')).toMatchObject({ role: 'member', teamIds: [] });
       // A member can't manage it.
-      await mei.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(403);
+      await robin.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(403);
 
       // Unverified: refused. Another domain: nothing there.
       const dana = await t.browser().post('/api/auth/sign-in/email').send({ email: 'dana@acme.example', password: PASSWORD }).expect(200);
@@ -762,48 +762,48 @@ describe('onboarding (e2e)', () => {
       // Off: no new joins; the joins made stay recorded.
       const off = (await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200)).body as Json;
       expect(off).toMatchObject({ enabled: false, domain: 'acme.example' });
-      expect(off.joins).toEqual([{ userId: mei.userId, name: 'Mei Tan', email: 'mei@acme.example', joinedAt: expect.any(String) }]);
-      const aiko = await signInWithCode('aiko@acme.example', 'Aiko Tanaka');
-      expect((await aiko.agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces).toEqual([]);
-      await aiko.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
+      expect(off.joins).toEqual([{ userId: robin.userId, name: 'Robin Wells', email: 'robin@acme.example', joinedAt: expect.any(String) }]);
+      const blake = await signInWithCode('blake@acme.example', 'Blake Price');
+      expect((await blake.agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces).toEqual([]);
+      await blake.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
       const recorded = (await t.db.query(`SELECT user_id, domain FROM workspace_domain_joins WHERE workspace_id = $1`, [ws])).rows;
-      expect(recorded).toEqual([{ user_id: mei.userId, domain: 'acme.example' }]);
+      expect(recorded).toEqual([{ user_id: robin.userId, domain: 'acme.example' }]);
     });
 
     it('keeps out people an owner or admin removed until they are invited again; leaving on your own blocks nothing', async () => {
       await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: true }).expect(200);
-      const mei = await signInWithCode('mei@acme.example');
-      const aiko = await signInWithCode('aiko@acme.example');
+      const robin = await signInWithCode('robin@acme.example');
+      const blake = await signInWithCode('blake@acme.example');
       const joinableFor = async (agent: Browser) => ((await agent.get('/v1/onboarding/joinable').expect(200)).body.workspaces as Json[]).map((workspace) => workspace.id);
 
       // Removed by Alex: not offered, and joining answers 404 like any workspace they can't join.
-      await alex.agent.delete(`/v1/workspaces/${ws}/members/${mei.userId}`).expect(204);
-      expect(await joinableFor(mei.agent)).toEqual([]);
-      await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
-      expect((await t.db.query(`SELECT blocked_by FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [ws, mei.userId])).rows).toEqual([
+      await alex.agent.delete(`/v1/workspaces/${ws}/members/${robin.userId}`).expect(204);
+      expect(await joinableFor(robin.agent)).toEqual([]);
+      await robin.agent.post(`/v1/workspaces/${ws}/join`).expect(404);
+      expect((await t.db.query(`SELECT blocked_by FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [ws, robin.userId])).rows).toEqual([
         { blocked_by: alex.userId },
       ]);
 
-      // Left on her own: Aiko may come back.
-      await aiko.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
-      await aiko.agent.delete(`/v1/workspaces/${ws}/members/${aiko.userId}`).expect(204);
-      expect(await joinableFor(aiko.agent)).toEqual([ws]);
-      await aiko.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
+      // Left on her own: Blake may come back.
+      await blake.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
+      await blake.agent.delete(`/v1/workspaces/${ws}/members/${blake.userId}`).expect(204);
+      expect(await joinableFor(blake.agent)).toEqual([ws]);
+      await blake.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
 
-      // Invited again: the block is lifted, and Mei can join.
-      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'MEI@acme.example', role: 'member' }).expect(201);
-      expect((await t.db.query(`SELECT 1 FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [ws, mei.userId])).rows).toEqual([]);
-      expect(await joinableFor(mei.agent)).toEqual([ws]);
-      await mei.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
+      // Invited again: the block is lifted, and Robin can join.
+      await alex.agent.post(`/v1/workspaces/${ws}/invitations`).send({ email: 'ROBIN@acme.example', role: 'member' }).expect(201);
+      expect((await t.db.query(`SELECT 1 FROM workspace_join_blocks WHERE workspace_id = $1 AND user_id = $2`, [ws, robin.userId])).rows).toEqual([]);
+      expect(await joinableFor(robin.agent)).toEqual([ws]);
+      await robin.agent.post(`/v1/workspaces/${ws}/join`).expect(201);
 
       const joins = (await alex.agent.get(`/v1/workspaces/${ws}/domain-join`).expect(200)).body.joins as Json[];
-      expect(joins.map((join) => join.email)).toEqual(['mei@acme.example', 'aiko@acme.example', 'aiko@acme.example', 'mei@acme.example']);
+      expect(joins.map((join) => join.email)).toEqual(['robin@acme.example', 'blake@acme.example', 'blake@acme.example', 'robin@acme.example']);
       await alex.agent.put(`/v1/workspaces/${ws}/domain-join`).send({ enabled: false }).expect(200);
     });
 
     it('is never offered for a personal email domain, an unverified address or an API key', async () => {
-      const gmail = await signInWithCode('fern.owner@gmail.com', 'Fern Owner');
-      const own = (await gmail.agent.post('/v1/onboarding/company').send({ name: 'Fern Bakery' }).expect(201)).body.workspaceId as string;
+      const gmail = await signInWithCode('rowan.owner@gmail.com', 'Rowan Owner');
+      const own = (await gmail.agent.post('/v1/onboarding/company').send({ name: 'Rowan Bakery' }).expect(201)).body.workspaceId as string;
       const refused = await gmail.agent.put(`/v1/workspaces/${own}/domain-join`).send({ enabled: true }).expect(400);
       expect(refused.body.error.message).toMatch(/gmail\.com is a personal email domain/);
       expect((await gmail.agent.get(`/v1/workspaces/${own}/domain-join`).expect(200)).body).toMatchObject({ available: false, enabled: false, domain: null });
@@ -913,8 +913,8 @@ describe('onboarding (e2e)', () => {
         emailVerified: true,
         needsName: true,
       });
-      await nameless.agent.post('/api/auth/update-user').send({ name: 'Rui Costa' }).expect(200);
-      expect((await nameless.agent.get('/v1/onboarding').expect(200)).body.person).toMatchObject({ name: 'Rui Costa', needsName: false });
+      await nameless.agent.post('/api/auth/update-user').send({ name: 'Jesse Marsh' }).expect(200);
+      expect((await nameless.agent.get('/v1/onboarding').expect(200)).body.person).toMatchObject({ name: 'Jesse Marsh', needsName: false });
     });
 
     it('reads the same state back, goes back a step, and moves on', async () => {
@@ -924,8 +924,8 @@ describe('onboarding (e2e)', () => {
       // The lookup made the workspace, so it isn't offered again.
       expect(resumed.lookup).toBeNull();
       // Members don't see it.
-      const mei = await signInWithCode('mei@acme.example');
-      await mei.agent.get(`/v1/workspaces/${ws}/onboarding`).expect(403);
+      const robin = await signInWithCode('robin@acme.example');
+      await robin.agent.get(`/v1/workspaces/${ws}/onboarding`).expect(403);
 
       const back = (await alex.agent.patch(`/v1/workspaces/${ws}/onboarding`).send({ step: 'teams' }).expect(200)).body as Json;
       expect(back.step).toBe('teams');

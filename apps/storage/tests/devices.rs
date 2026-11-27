@@ -372,7 +372,7 @@ async fn a_client_cannot_choose_the_device() {
             &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
             json!({
                 "name": "Finance",
-                "by": { "userId": "u_admin", "name": "Ada Admin", "agent": null, "device": "Mallory's Mac" },
+                "by": { "userId": "u_admin", "name": "Sage Admin", "agent": null, "device": "Mallory's Mac" },
             }),
         )
         .await; // 5

@@ -33,8 +33,8 @@ SELECT i,
        a.created_at + (i % 40) * interval '1 day'
 FROM generate_series(1, 120) AS i
 JOIN accounts a ON a.id = 1 + (i - 1) % 30,
-     LATERAL (SELECT (ARRAY['Ada', 'Bruno', 'Celia', 'Dmitri', 'Esme', 'Farid', 'Greta', 'Hugo', 'Ines', 'Jonah', 'Kaia', 'Luca',
-                            'Mira', 'Nico', 'Oona', 'Pavel', 'Quinn', 'Rosa', 'Soren', 'Tamsin', 'Ulla', 'Viggo', 'Wren', 'Yara'])[1 + (i - 1) % 24]
+     LATERAL (SELECT (ARRAY['Ash', 'Blair', 'Cody', 'Dale', 'Eden', 'Flynn', 'Glenn', 'Hollis', 'Ira', 'Jo', 'Kit', 'Lou',
+                            'Micah', 'Noel', 'Oakley', 'Pat', 'Quinn', 'Ray', 'Sky', 'Toby', 'Rory', 'Val', 'Wren', 'Tate'])[1 + (i - 1) % 24]
                      AS first_name,
                      (ARRAY['Abernathy', 'Blackwood', 'Castellane', 'Dunmore', 'Everly', 'Fairbairn', 'Greystone', 'Holloway',
                             'Ivers', 'Jessop', 'Kilbride', 'Lowell', 'Merriweather', 'Northcott', 'Oakhurst', 'Pemberly',

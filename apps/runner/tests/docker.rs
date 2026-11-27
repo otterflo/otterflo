@@ -359,14 +359,14 @@ async fn runs_commands_moves_files_and_streams_a_process() {
     );
     sandbox
         .write_files(vec![
-            SandboxFile::new("notes/plan.md", "# Plan for Marcus\n"),
+            SandboxFile::new("notes/plan.md", "# Plan for Casey\n"),
             SandboxFile::new(deep.clone(), bytes.clone()),
         ])
         .await
         .unwrap();
     assert_eq!(
         sandbox.read_file("notes/plan.md", 1 << 20).await.unwrap(),
-        b"# Plan for Marcus\n"
+        b"# Plan for Casey\n"
     );
     assert_eq!(sandbox.read_file(&deep, 1 << 20).await.unwrap(), bytes);
     assert!(sandbox.read_file("missing.txt", 1 << 20).await.is_err());
@@ -444,7 +444,7 @@ async fn lists_and_hashes_the_workdir_byte_for_byte() {
         .unwrap();
     sandbox
         .write_files(vec![
-            SandboxFile::new("notes/plan for Marcus.md", "# Plan\n"),
+            SandboxFile::new("notes/plan for Casey.md", "# Plan\n"),
             SandboxFile::new("two\nlines.md", "x"),
             SandboxFile::new("node_modules/skipped.js", "x"),
         ])
@@ -464,7 +464,7 @@ async fn lists_and_hashes_the_workdir_byte_for_byte() {
     let listing = listing.unwrap();
     assert_eq!(listing.files.len(), 2, "{listing:?}");
     assert_eq!(
-        listing.files["notes/plan for Marcus.md"],
+        listing.files["notes/plan for Casey.md"],
         (7, Some(sha256(b"# Plan\n")))
     );
     assert_eq!(listing.files["two\nlines.md"], (1, Some(sha256(b"x"))));

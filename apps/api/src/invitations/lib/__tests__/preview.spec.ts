@@ -14,7 +14,7 @@ describe('invite preview', () => {
   });
 
   it('masks addresses: the first character and the domain stay', () => {
-    expect(maskEmail('sam.lee@northwind.example')).toBe('s•••@northwind.example');
+    expect(maskEmail('sam.carter@northwind.example')).toBe('s•••@northwind.example');
     expect(maskEmail('a@example.com')).toBe('a•••@example.com');
     expect(maskEmail('élodie@example.com')).toBe('é•••@example.com');
     expect(maskEmail('not-an-address')).toBe('•••');

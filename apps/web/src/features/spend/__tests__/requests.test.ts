@@ -25,7 +25,7 @@ function request(overrides: Record<string, unknown> = {}): SpendRequest {
     role: "approver",
     budget: { ...marketing, month: "2026-11", limitCents: 60_000, raisedCents: 0, spentCents: 60_000, heldCents: 0 },
     month: "2026-11",
-    askedBy: { userId: "u-marcus", name: "Marcus Lee" },
+    askedBy: { userId: "u-casey", name: "Casey Carter" },
     run: {
       kind: "task",
       taskId: "MKT-15",
@@ -39,7 +39,7 @@ function request(overrides: Record<string, unknown> = {}): SpendRequest {
       stoppedRunId: null,
     },
     allowCents: 500,
-    spenders: [{ userId: "u-marcus", name: "Marcus Lee", spentCents: 41_260 }, { userId: "bad" }, "nope"],
+    spenders: [{ userId: "u-casey", name: "Casey Carter", spentCents: 41_260 }, { userId: "bad" }, "nope"],
     createdAt: "2026-11-23T10:00:00.000Z",
     expiresAt: "2026-11-30T10:00:00.000Z",
     decidedBy: null,
@@ -59,7 +59,7 @@ describe("parseSpendRequest", () => {
     const parsed = request();
     expect(parsed).toMatchObject({ id: "r-1", status: "pending", role: "approver", budget: { name: "Marketing", limitCents: 60_000 }, allowCents: 500 });
     expect(parsed.spenders).toEqual([
-      { userId: "u-marcus", name: "Marcus Lee", spentCents: 41_260 },
+      { userId: "u-casey", name: "Casey Carter", spentCents: 41_260 },
       { userId: "bad", name: "Former member", spentCents: 0 },
     ]);
   });
@@ -105,24 +105,24 @@ describe("words", () => {
     expect(refusalTitle(refusal)).toBe("Marketing's November budget is spent");
     expect(refusalDetail(refusal)).toBe("$600.00 of $600. New runs in Marketing can't start until it resets on Dec 1, or an owner or admin lets one through.");
     expect(refusalTitle({ budget: { ...marketing, scope: "workspace", name: "Acme Software" }, month: "2026-11" })).toBe("The Acme Software workspace's November budget is spent");
-    expect(refusalTitle({ budget: { ...marketing, scope: "person", name: "Dana Reyes" }, month: "2026-12" })).toBe("Your December budget is spent");
-    expect(refusalDetail({ ...refusal, budget: { ...marketing, scope: "person", name: "Dana Reyes" } })).toBe("$600.00 of $600. Your new runs can't start until it resets on Dec 1, or an owner or admin lets one through.");
+    expect(refusalTitle({ budget: { ...marketing, scope: "person", name: "Dana Hunt" }, month: "2026-12" })).toBe("Your December budget is spent");
+    expect(refusalDetail({ ...refusal, budget: { ...marketing, scope: "person", name: "Dana Hunt" } })).toBe("$600.00 of $600. Your new runs can't start until it resets on Dec 1, or an owner or admin lets one through.");
   });
 
   it("writes the approver's card", () => {
     expect(requestTitle(request())).toBe("Marketing reached its November budget");
     expect(runLimits(request().run)).toBe("Up to $5 · 30 min");
     expect(runLimits({ maxCostCents: 1_250, maxMinutes: 120 })).toBe("Up to $12.50 · 2 h");
-    expect(allowNote(request())).toBe("Allow this run lets Marcus's one run go up to $5 over. Everyone else stays refused.");
+    expect(allowNote(request())).toBe("Allow this run lets Casey's one run go up to $5 over. Everyone else stays refused.");
     const both = request({ budgets: [marketing, { id: "b-ws", scope: "workspace", name: "Acme Software", teamId: null, userId: null }] });
     expect(both.budgets.map((budget) => budget.id)).toEqual(["b-1", "b-ws"]);
-    expect(allowNote(both)).toBe("Allow this run lets Marcus's one run go up to $5 past Marketing's and the workspace's budgets. Everyone else stays refused.");
+    expect(allowNote(both)).toBe("Allow this run lets Casey's one run go up to $5 past Marketing's and the workspace's budgets. Everyone else stays refused.");
     expect(runLabel(request().run)).toBe("MKT-15 Finish the pricing FAQ");
     expect(runLabel({ ...request().run, kind: "chat", taskId: null, title: null, chatId: null })).toBe("A chat run");
   });
 
   it("tells the asker how it went", () => {
-    const dana = { userId: "u-dana", name: "Dana Reyes" };
+    const dana = { userId: "u-dana", name: "Dana Hunt" };
     expect(outcomeTitle(request({ role: "asker", status: "allowed", decidedBy: dana }))).toBe("Dana allowed your run");
     expect(outcomeTitle(request({ role: "asker", status: "raised", decidedBy: dana, raisedCents: 10_000 }))).toBe("Dana raised Marketing's budget by $100");
     expect(outcomeTitle(request({ role: "asker", status: "denied", decidedBy: dana }))).toBe("Dana didn't let your run go over Marketing's budget");

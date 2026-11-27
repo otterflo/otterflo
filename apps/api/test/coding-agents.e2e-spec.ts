@@ -23,7 +23,7 @@ const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
 describe('coding agents, and the rules on the MCP server (e2e)', () => {
   let t: TestApp;
   let alex: Person;
-  let marcus: Person;
+  let casey: Person;
   let sam: Person;
   let dana: Person;
   let ws: string;
@@ -87,11 +87,11 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
-    marcus = await join(await t.signUp('Marcus Lee'), 'member');
+    casey = await join(await t.signUp('Casey Carter'), 'member');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    dana = await join(await t.signUp('Dana Reyes'), 'admin');
+    dana = await join(await t.signUp('Dana Hunt'), 'admin');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
-    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: marcus.userId }).expect(204);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: casey.userId }).expect(204);
     project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
   });
   afterAll(async () => {
@@ -241,60 +241,60 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
 
   it('caps the mode runs may start in (maxRunMode), with a clear 403', async () => {
     const path = `/v1/workspaces/${ws}/agent-settings`;
-    expect((await marcus.agent.get(path).expect(200)).body.maxRunMode).toBe('full_access');
-    await marcus.agent.patch(path).send({ maxRunMode: 'accept_edits' }).expect(403);
+    expect((await casey.agent.get(path).expect(200)).body.maxRunMode).toBe('full_access');
+    await casey.agent.patch(path).send({ maxRunMode: 'accept_edits' }).expect(403);
     await alex.agent.patch(path).send({ maxRunMode: 'whatever' }).expect(400);
     expect((await dana.agent.patch(path).send({ maxRunMode: 'accept_edits' }).expect(200)).body.maxRunMode).toBe('accept_edits');
 
     const taskId = await newTask('Draft the FAQ');
-    const refused = await start(marcus, taskId, { agent: 'otterflo', mode: 'full_access' }).expect(403);
+    const refused = await start(casey, taskId, { agent: 'otterflo', mode: 'full_access' }).expect(403);
     expect(refused.body.error).toEqual({
       code: 'forbidden',
       message: "This workspace lets runs go up to Accept edits, so a run can't start in Full access. Pick a lower mode, or ask an owner or admin to allow it.",
     });
     // Nothing happened to the task.
     expect(await task(taskId)).toMatchObject({ status: 'todo', running: null, assignee: null });
-    const allowed = (await start(marcus, taskId, { agent: 'otterflo', mode: 'accept_edits' }).expect(201)).body;
+    const allowed = (await start(casey, taskId, { agent: 'otterflo', mode: 'accept_edits' }).expect(201)).body;
     expect((await contextOf(allowed.id)).rules).toMatchObject({ write_file: 'allowed', edit: 'allowed' });
     expect((await contextOf(allowed.id)).rules.shell).toBeUndefined();
-    await marcus.agent.post(`/v1/runs/${allowed.id}/stop`).expect(202);
+    await casey.agent.post(`/v1/runs/${allowed.id}/stop`).expect(202);
     expect((await alex.agent.patch(path).send({ maxRunMode: null }).expect(200)).body.maxRunMode).toBe('full_access');
   });
 
   it('lets owners and admins see and stop chat runs, without what they say', async () => {
-    const chatId = (await marcus.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id;
-    const runId = (await marcus.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Summarize my notes', agent: { id: 'otterflo' } }).expect(201))
+    const chatId = (await casey.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id;
+    const runId = (await casey.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Summarize my notes', agent: { id: 'otterflo' } }).expect(201))
       .body.runId as string;
     await emit(runId, 'run.started', {});
     await emit(runId, 'message.completed', { text: 'Your notes say the launch moved.' });
-    await eventually(async () => ((await run(runId, marcus)).status === 'running' ? true : undefined));
+    await eventually(async () => ((await run(runId, casey)).status === 'running' ? true : undefined));
 
     for (const admin of [dana, alex]) {
       const seen = await run(runId, admin);
       expect(seen).toMatchObject({ id: runId, kind: 'chat', agent: { id: 'otterflo' }, status: 'running', usage: ZERO, contentHidden: true, summary: null, changedFiles: [] });
       expect(await eventsStatus(runId, admin)).toBe(403);
     }
-    expect((await run(runId, marcus)).contentHidden).toBe(false);
-    expect(await eventsStatus(runId, marcus)).toBe(200);
+    expect((await run(runId, casey)).contentHidden).toBe(false);
+    expect(await eventsStatus(runId, casey)).toBe(200);
     // Other members don't learn of it.
     await sam.agent.get(`/v1/runs/${runId}`).expect(404);
     await sam.agent.post(`/v1/runs/${runId}/stop`).expect(404);
 
     // The workspace's runs, for owners and admins.
     const listed = (await dana.agent.get(`/v1/workspaces/${ws}/runs?status=active`).expect(200)).body as Json[];
-    expect(listed.find((item) => item.id === runId)).toMatchObject({ contentHidden: true, startedBy: { name: 'Marcus Lee' } });
+    expect(listed.find((item) => item.id === runId)).toMatchObject({ contentHidden: true, startedBy: { name: 'Casey Carter' } });
     expect(listed.every((item) => ['queued', 'running', 'waiting_approval'].includes(item.status))).toBe(true);
-    await marcus.agent.get(`/v1/workspaces/${ws}/runs`).expect(403);
+    await casey.agent.get(`/v1/workspaces/${ws}/runs`).expect(403);
     await dana.agent.get(`/v1/workspaces/${ws}/runs?status=nope`).expect(400);
 
     await dana.agent.post(`/v1/runs/${runId}/stop`).expect(202);
-    await eventually(async () => ((await run(runId, marcus)).status === 'stopped' ? true : undefined));
+    await eventually(async () => ((await run(runId, casey)).status === 'stopped' ? true : undefined));
     const stopped = await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'run.stopped'`, [runId]);
-    expect(stopped.rows[0].data).toEqual({ by: { userId: dana.userId, name: 'Dana Reyes' } });
+    expect(stopped.rows[0].data).toEqual({ by: { userId: dana.userId, name: 'Dana Hunt' } });
   });
 
   it("hands the task to the agent while it works, and back to the person when it's done", async () => {
-    const taskId = await newTask('Draft launch emails', { assignee: `user:${marcus.userId}` });
+    const taskId = await newTask('Draft launch emails', { assignee: `user:${casey.userId}` });
     const created = (await start(alex, taskId).expect(201)).body;
     expect((await task(taskId)).assignee).toEqual({ type: 'agent', id: 'otterflo', name: 'Otterflo' });
     // Filters see it as the agent's.
@@ -305,17 +305,17 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await task(taskId)).assignee).toMatchObject({ type: 'user', id: alex.userId, name: 'Alex Morgan' });
     expect(((await alex.agent.get(`/v1/workspaces/${ws}/tasks?assignee=me`).expect(200)).body as Json[]).map((item) => item.id)).toContain(taskId);
 
-    // Someone gave the task to Marcus while the agent worked: it stays with him.
+    // Someone gave the task to Casey while the agent worked: it stays with him.
     const second = await newTask('Plan the webinar');
     const working = (await start(alex, second).expect(201)).body;
-    await alex.agent.patch(`/v1/tasks/${second}?workspaceId=${ws}`).send({ assignee: `user:${marcus.userId}` }).expect(200);
+    await alex.agent.patch(`/v1/tasks/${second}?workspaceId=${ws}`).send({ assignee: `user:${casey.userId}` }).expect(200);
     await finish(working.id);
     await eventually(async () => ((await task(second)).status === 'in_review' ? true : undefined));
-    expect((await task(second)).assignee).toMatchObject({ type: 'user', id: marcus.userId });
+    expect((await task(second)).assignee).toMatchObject({ type: 'user', id: casey.userId });
   });
 
   it("puts the task back where it was when the run can't be queued", async () => {
-    const taskId = await newTask('Order banners', { assignee: `user:${marcus.userId}`, status: 'backlog' });
+    const taskId = await newTask('Order banners', { assignee: `user:${casey.userId}`, status: 'backlog' });
     const { RunStreamsService } = await import('../src/runs/services/run-streams.service.js');
     const streams = t.app.get(RunStreamsService);
     const enqueue = streams.enqueue.bind(streams);
@@ -328,7 +328,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     } finally {
       streams.enqueue = enqueue;
     }
-    expect(await task(taskId)).toMatchObject({ status: 'backlog', assignee: { type: 'user', id: marcus.userId }, running: null });
+    expect(await task(taskId)).toMatchObject({ status: 'backlog', assignee: { type: 'user', id: casey.userId }, running: null });
     const { rows } = await t.db.query(`SELECT status, error FROM runs WHERE task_id = $1 AND workspace_id = $2`, [taskId, ws]);
     expect(rows).toEqual([{ status: 'failed', error: 'The run could not be queued. Try again in a moment.' }]);
   });
@@ -387,7 +387,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
   });
 
   it('lists the tools rules cover, sandbox tools included, for one settings page', async () => {
-    const rules = (await marcus.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body;
+    const rules = (await casey.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body;
     expect(rules.tools).toEqual(
       expect.arrayContaining([
         { tool: 'write_file', title: 'Write a file', source: 'otterflo', readOnly: false, group: { id: 'write', title: 'Write files' }, default: 'ask', takes: ['allowed', 'ask', 'off'] },

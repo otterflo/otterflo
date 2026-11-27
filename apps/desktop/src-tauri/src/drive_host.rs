@@ -303,7 +303,7 @@ mod tests {
     fn adds_the_email_only_when_two_accounts_share_a_name() {
         let accounts = [
             account("u1", "alex@acme.example", &[("w1", "Acme Software"), ("w2", "Alex's sandbox")]),
-            account("u2", "alex@kestrel.studio", &[("w3", "Kestrel Studio"), ("w4", "Alex’s sandbox"), ("w5", "alex's SANDBOX ")]),
+            account("u2", "alex@kestrel.example", &[("w3", "Kestrel Studio"), ("w4", "Alex’s sandbox"), ("w5", "alex's SANDBOX ")]),
         ];
         let names = display_names(&accounts);
         assert_eq!(names["u1.w1"], "Acme Software");
@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(names["u2.w3"], "Kestrel Studio");
         // A curly apostrophe is another name; letter case isn't.
         assert_eq!(names["u2.w4"], "Alex’s sandbox");
-        assert_eq!(names["u2.w5"], "alex's SANDBOX · alex@kestrel.studio");
+        assert_eq!(names["u2.w5"], "alex's SANDBOX · alex@kestrel.example");
     }
 
     #[test]

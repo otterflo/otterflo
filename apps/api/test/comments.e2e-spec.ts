@@ -120,13 +120,13 @@ describe('comments (e2e)', () => {
   });
 
   it('keeps threads with pins, replies, edits, resolving and deleting', async () => {
-    const root = (await post(alex, design.id, { body: `  Drop the fern lower so the button can breathe. <@user:${dana.userId}>  `, anchor: { artboard: 'k3f9x2ab', oid: 'a1b2c3', x: 120.456, y: 48 } })).body;
+    const root = (await post(alex, design.id, { body: `  Drop the mark lower so the button can breathe. <@user:${dana.userId}>  `, anchor: { artboard: 'k3f9x2ab', oid: 'a1b2c3', x: 120.456, y: 48 } })).body;
     expect(root).toEqual({
       id: expect.any(String),
       nodeId: design.id,
       parentId: null,
       anchor: { artboard: 'k3f9x2ab', oid: 'a1b2c3', x: 120.46, y: 48 },
-      body: `Drop the fern lower so the button can breathe. <@user:${dana.userId}>`,
+      body: `Drop the mark lower so the button can breathe. <@user:${dana.userId}>`,
       author: { id: alex.userId, name: 'Alex Morgan' },
       agent: null,
       mentions: [{ type: 'user', id: dana.userId, name: 'Dana Brooks' }],
@@ -153,15 +153,15 @@ describe('comments (e2e)', () => {
     expect(page.threads[0].replies.map((comment: Json) => comment.body)).toEqual(['Moved it down 120 px.', 'Looks better.', 'One more thing.']);
 
     // Authors edit and delete their own; nobody else does.
-    const edited = (await alex.agent.patch(`/v1/comments/${root.id}`).send({ body: 'Drop the fern lower.' }).expect(200)).body;
-    expect(edited).toMatchObject({ body: 'Drop the fern lower.', mentions: [], editedAt: expect.any(String) });
+    const edited = (await alex.agent.patch(`/v1/comments/${root.id}`).send({ body: 'Drop the mark lower.' }).expect(200)).body;
+    expect(edited).toMatchObject({ body: 'Drop the mark lower.', mentions: [], editedAt: expect.any(String) });
     expect((await sam.agent.patch(`/v1/comments/${root.id}`).send({ body: 'Mine now.' }).expect(403)).body.error.message).toBe('Only its author can edit a comment.');
     expect((await sam.agent.delete(`/v1/comments/${root.id}`).expect(403)).body.error.message).toBe('Only its author can delete a comment.');
     await dana.agent.delete(`/v1/comments/${reply.id}`).expect(403);
 
     // Anyone who can see the file resolves and reopens, on the thread's first comment.
     const resolved = (await sam.agent.patch(`/v1/comments/${root.id}`).send({ resolved: true }).expect(200)).body;
-    expect(resolved).toMatchObject({ resolvedAt: expect.any(String), resolvedBy: { id: sam.userId, name: 'Sam Taylor' }, body: 'Drop the fern lower.' });
+    expect(resolved).toMatchObject({ resolvedAt: expect.any(String), resolvedBy: { id: sam.userId, name: 'Sam Taylor' }, body: 'Drop the mark lower.' });
     expect((await sam.agent.patch(`/v1/comments/${reply.id}`).send({ resolved: true }).expect(400)).body.error.message).toMatch(/first comment/);
     expect((await list(dana, design.id)).threads.map((thread: Json) => thread.root.id)).toEqual([other.id]);
     expect((await list(dana, design.id, '?status=resolved')).threads.map((thread: Json) => thread.root.id)).toEqual([root.id]);
@@ -206,7 +206,7 @@ describe('comments (e2e)', () => {
     expect((await post(alex, notes.id, { body: 'Reply', parentId: root.id, anchor: { artboard: 'k3f9x2ab', x: 1, y: 2 } }, 400)).body.error.message).toMatch(/Replies have no pin/);
     expect((await post(alex, design.id, { body: 'Elsewhere', parentId: root.id }, 400)).body.error.message).toMatch(/parentId/);
     // Mentions: members and agents of the registry.
-    const outsider = await t.signUp('Olga Berg');
+    const outsider = await t.signUp('Peyton Mills');
     expect((await post(alex, notes.id, { body: `Ask <@user:${outsider.userId}>` }, 400)).body.error.message).toMatch(/isn't a member/);
     expect((await post(alex, notes.id, { body: 'Ask <@agent:nobody-at-all>' }, 400)).body.error.message).toMatch(/There is no agent "nobody-at-all"/);
     // Comments go on files and designs, not on folders.
@@ -223,7 +223,7 @@ describe('comments (e2e)', () => {
     await post(sam, brief.id, { body: 'Hello?', parentId: onBrief.id }, 404);
     expect((await sam.agent.patch(`/v1/comments/${onBrief.id}`).send({ resolved: true }).expect(404)).body.error.message).toBe('Comment not found.');
     await sam.agent.delete(`/v1/comments/${onBrief.id}`).expect(404);
-    const outsider = await t.signUp('Olga Berg');
+    const outsider = await t.signUp('Peyton Mills');
     await outsider.agent.get(commentsPath(notes.id)).expect(404);
     await outsider.agent.patch(`/v1/comments/${onBrief.id}`).send({ resolved: true }).expect(404);
     await alex.agent.get(`/v1/workspaces/${ws}/files/not-a-node/comments`).expect(404);

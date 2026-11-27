@@ -176,8 +176,8 @@ describe('included models (e2e)', () => {
   });
 
   it('caps the whole deployment’s day across workspaces', async () => {
-    const lena = await signInWithCode('lena@larkspur.example', 'Lena Park');
-    const blank = (await lena.agent.post('/v1/onboarding/company').send({ name: 'Larkspur Studio' }).expect(201)).body as Json;
+    const reese = await signInWithCode('reese@larkspur.example', 'Reese Foster');
+    const blank = (await reese.agent.post('/v1/onboarding/company').send({ name: 'Larkspur Studio' }).expect(201)).body as Json;
     // No website: no knowledge run; the first answer starts at once.
     expect(blank).toMatchObject({ knowledge: { status: 'not_started' }, firstResult: { status: 'queued' } });
     // The day has 150: Quillfeather spent 60, so 90 are left, under Larkspur's own 100.
@@ -191,7 +191,7 @@ describe('included models (e2e)', () => {
       limit: 'day',
       limitCents: 150,
     });
-    const start = await chatRun(lena.agent, blank.workspaceId);
+    const start = await chatRun(reese.agent, blank.workspaceId);
     expect(start.status).toBe(403);
     expect(start.body.error).toMatchObject({ code: 'included_spent', limit: 'day' });
   });

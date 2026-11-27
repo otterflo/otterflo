@@ -79,8 +79,8 @@ describe("step answers", () => {
   });
 
   it("says whom the rows were masked for: you, or the run's person", () => {
-    expect(maskedFor({ userId: "u1", name: "Fern Alder" }, "u1")).toBe("you");
-    expect(maskedFor({ userId: "u1", name: "Fern Alder" }, "u2")).toBe("Fern");
+    expect(maskedFor({ userId: "u1", name: "Rowan Alder" }, "u1")).toBe("you");
+    expect(maskedFor({ userId: "u1", name: "Rowan Alder" }, "u2")).toBe("Rowan");
     expect(maskedFor(null, "u2")).toBe("you");
   });
 });

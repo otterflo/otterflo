@@ -112,7 +112,7 @@ class PersonRefDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Marcus Lee' })
+  @ApiProperty({ example: 'Casey Carter' })
   name: string;
 }
 
@@ -152,7 +152,7 @@ class SpenderDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
 
-  @ApiProperty({ example: 'Marcus Lee' })
+  @ApiProperty({ example: 'Casey Carter' })
   name: string;
 
   @ApiProperty({ example: 41_260 })

@@ -87,7 +87,7 @@ describe('team keys, projects and tasks (e2e)', () => {
     await owner.agent.patch(`/v1/workspaces/${workspaceId}/teams/${marketing.id}`).send({ key: 'SAL' }).expect(409);
     await owner.agent.patch(`/v1/workspaces/${workspaceId}/teams/${marketing.id}`).send({ key: 'M' }).expect(400);
 
-    const member = await t.signUp('Sam Lee');
+    const member = await t.signUp('Sam Carter');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     await member.agent.patch(`/v1/workspaces/${workspaceId}/teams/${marketing.id}`).send({ key: 'SAM' }).expect(403);
   });
@@ -203,7 +203,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: '' }).expect(400);
       await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: 'x', due: '2026-02-30' }).expect(400);
       await owner.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: marketing.id, title: 'x', status: 'doing' }).expect(400);
-      const stranger = await t.signUp('Jordan Kim');
+      const stranger = await t.signUp('Jordan Bailey');
       await owner.agent
         .post(`/v1/workspaces/${workspaceId}/tasks`)
         .send({ teamId: marketing.id, title: 'x', assignee: `user:${stranger.userId}` })
@@ -385,13 +385,13 @@ describe('team keys, projects and tasks (e2e)', () => {
       });
       expect(after.map((task) => [task.id, task.path, task.projectId])).toEqual(before.map((task) => [task.id, task.path, task.projectId]));
 
-      const member = await t.signUp('Sam Lee');
+      const member = await t.signUp('Sam Carter');
       await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
       await member.agent.post(`/v1/workspaces/${workspaceId}/tasks/reindex`).expect(403);
     });
 
     it("shows people only the tasks of their teams", async () => {
-      const member = await t.signUp('Marcus Lee');
+      const member = await t.signUp('Casey Carter');
       await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
       const list = (await member.agent.get(`/v1/workspaces/${workspaceId}/tasks`).expect(200)).body as Array<{ id: string }>;
       expect(list.map((task) => task.id)).toEqual(['GEN-1']);

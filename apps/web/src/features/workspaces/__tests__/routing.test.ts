@@ -86,7 +86,7 @@ describe("/w/{slug}", () => {
   });
 
   it("shows W89c where no workspace is", async () => {
-    expect(await workspaceDecision(me([acme]), "fernwey", "/w/fernwey", async () => null, never)).toEqual({ kind: "missing", slug: "fernwey" });
+    expect(await workspaceDecision(me([acme]), "acmee", "/w/acmee", async () => null, never)).toEqual({ kind: "missing", slug: "acmee" });
   });
 
   it("opens a workspace joined since `me` was read", async () => {

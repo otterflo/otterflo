@@ -56,7 +56,7 @@ export function switchPlan(accounts: readonly DesktopAccount[], row: Pick<MenuRo
   };
 }
 
-/** "alex@kestrel.studio stays signed in", "2 other accounts stay signed in", or null for the last one. */
+/** "alex@kestrel.example stays signed in", "2 other accounts stay signed in", or null for the last one. */
 export function staysSignedIn(accounts: readonly DesktopAccount[], signingOut: string): string | null {
   const others = accounts.filter((account) => account.userId !== signingOut);
   if (others.length === 0) return null;

@@ -39,8 +39,8 @@ describe('Settings · Account (e2e)', () => {
     const laptopAgain = await signIn(email, CHROME_MAC);
     const phone = await signIn(email, SAFARI_IPHONE);
     // Someone else's sessions never show.
-    const kai = t.browser();
-    await kai.post('/api/auth/sign-up/email').set('User-Agent', FIREFOX_WINDOWS).send({ name: 'Kai Wong', email: fresh('kai'), password: PASSWORD }).expect(200);
+    const jamie = t.browser();
+    await jamie.post('/api/auth/sign-up/email').set('User-Agent', FIREFOX_WINDOWS).send({ name: 'Jamie Shaw', email: fresh('jamie'), password: PASSWORD }).expect(200);
 
     const fromLaptop = await devices(laptop);
     expect(fromLaptop).toEqual({
@@ -59,7 +59,7 @@ describe('Settings · Account (e2e)', () => {
       ['Safari on iPhone', true],
       ['Chrome on macOS', false],
     ]);
-    expect((await devices(kai)).devices).toEqual([{ name: 'Firefox on Windows', lastActiveAt: expect.any(String), current: true }]);
+    expect((await devices(jamie)).devices).toEqual([{ name: 'Firefox on Windows', lastActiveAt: expect.any(String), current: true }]);
     // No tokens, session ids or addresses.
     const { rows } = await t.db.query(`SELECT id, token, ip_address FROM sessions WHERE user_id = $1`, [userId]);
     const text = JSON.stringify(fromLaptop);
@@ -73,7 +73,7 @@ describe('Settings · Account (e2e)', () => {
   it("needs no fresh sign-in; Better Auth's list-sessions is closed; signing out other devices stays on Better Auth", async () => {
     const email = fresh('sam');
     const laptop = t.browser();
-    const signedUp = await laptop.post('/api/auth/sign-up/email').set('User-Agent', CHROME_MAC).send({ name: 'Sam Lee', email, password: PASSWORD }).expect(200);
+    const signedUp = await laptop.post('/api/auth/sign-up/email').set('User-Agent', CHROME_MAC).send({ name: 'Sam Carter', email, password: PASSWORD }).expect(200);
     const userId = signedUp.body.user.id as string;
     await signIn(email, SAFARI_IPHONE);
     await signIn(email, FIREFOX_WINDOWS);
@@ -90,7 +90,7 @@ describe('Settings · Account (e2e)', () => {
 
   it('answers 401 signed out and 403 to an API key', async () => {
     await t.browser().get('/v1/me/devices').expect(401);
-    const owner = await t.signUp('Lee Park');
+    const owner = await t.signUp('Drew Foster');
     const { id } = await t.createWorkspace(owner.agent, 'Devices');
     const key = (await owner.agent.post(`/v1/workspaces/${id}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
     const refused = await t.browser().get('/v1/me/devices').set('authorization', `Bearer ${key}`).expect(403);
@@ -100,11 +100,11 @@ describe('Settings · Account (e2e)', () => {
   it("serves the other Account rows through Better Auth's routes: name, password, sign-in methods", async () => {
     const email = fresh('dana');
     const dana = t.browser();
-    await dana.post('/api/auth/sign-up/email').send({ name: 'Dana Cruz', email, password: PASSWORD }).expect(200);
+    await dana.post('/api/auth/sign-up/email').send({ name: 'Dana Ford', email, password: PASSWORD }).expect(200);
 
     // Name.
-    await dana.post('/api/auth/update-user').send({ name: 'Dana C. Cruz' }).expect(200);
-    expect((await dana.get('/v1/me').expect(200)).body.user.name).toBe('Dana C. Cruz');
+    await dana.post('/api/auth/update-user').send({ name: 'Dana C. Ford' }).expect(200);
+    expect((await dana.get('/v1/me').expect(200)).body.user.name).toBe('Dana C. Ford');
 
     // Sign-in methods: a password ("credential"), and whether the server offers Google.
     const accounts = (await dana.get('/api/auth/list-accounts').expect(200)).body as Json[];
@@ -126,55 +126,55 @@ describe('Settings · Account (e2e)', () => {
     };
 
     it('takes a trimmed name of 1 to 100 characters, and refuses anything else, on update-user', async () => {
-      const email = fresh('lee');
-      const lee = t.browser();
-      await lee.post('/api/auth/sign-up/email').send({ name: 'Lee Park', email, password: PASSWORD }).expect(200);
-      const update = (body: Json) => lee.post('/api/auth/update-user').send(body);
+      const email = fresh('drew');
+      const drew = t.browser();
+      await drew.post('/api/auth/sign-up/email').send({ name: 'Drew Foster', email, password: PASSWORD }).expect(200);
+      const update = (body: Json) => drew.post('/api/auth/update-user').send(body);
 
-      await update({ name: '  Lee M. Park  ' }).expect(200);
-      expect((await userRow(email)).name).toBe('Lee M. Park');
-      expect((await lee.get('/v1/me').expect(200)).body.user.name).toBe('Lee M. Park');
-      await update({ name: 'L'.repeat(100) }).expect(200);
-      expect((await userRow(email)).name).toBe('L'.repeat(100));
+      await update({ name: '  Drew M. Foster  ' }).expect(200);
+      expect((await userRow(email)).name).toBe('Drew M. Foster');
+      expect((await drew.get('/v1/me').expect(200)).body.user.name).toBe('Drew M. Foster');
+      await update({ name: 'D'.repeat(100) }).expect(200);
+      expect((await userRow(email)).name).toBe('D'.repeat(100));
 
-      await refused(await update({ name: 'L'.repeat(101) }).expect(400), /at most 100 characters/);
+      await refused(await update({ name: 'D'.repeat(101) }).expect(400), /at most 100 characters/);
       await refused(await update({ name: '   ' }).expect(400), /can't be empty/);
       await refused(await update({ name: '' }).expect(400), /can't be empty/);
       await refused(await update({ name: 42 }).expect(400), /must be text/);
-      expect((await userRow(email)).name).toBe('L'.repeat(100));
+      expect((await userRow(email)).name).toBe('D'.repeat(100));
     });
 
     it('takes a picture as an http(s) URL or null, and nothing it was not given, on update-user', async () => {
-      const email = fresh('rui');
-      const rui = t.browser();
-      await rui.post('/api/auth/sign-up/email').send({ name: 'Rui Costa', email, password: PASSWORD }).expect(200);
-      const update = (body: Json) => rui.post('/api/auth/update-user').send(body);
+      const email = fresh('jesse');
+      const jesse = t.browser();
+      await jesse.post('/api/auth/sign-up/email').send({ name: 'Jesse Marsh', email, password: PASSWORD }).expect(200);
+      const update = (body: Json) => jesse.post('/api/auth/update-user').send(body);
 
-      await update({ image: 'https://example.com/rui.png' }).expect(200);
-      expect((await userRow(email)).image).toBe('https://example.com/rui.png');
+      await update({ image: 'https://example.com/jesse.png' }).expect(200);
+      expect((await userRow(email)).image).toBe('https://example.com/jesse.png');
       for (const image of ['javascript:alert(1)', 'data:image/png;base64,AAAA', `https://example.com/${'a'.repeat(2048)}`, '']) {
         await refused(await update({ image }).expect(400), /image/);
       }
-      expect((await userRow(email)).image).toBe('https://example.com/rui.png');
+      expect((await userRow(email)).image).toBe('https://example.com/jesse.png');
       await update({ image: null }).expect(200);
       expect((await userRow(email)).image).toBeNull();
 
       // Fields Better Auth keeps for itself can't come in alongside.
-      await refused(await update({ name: 'Rui', emailVerified: true }).expect(400), /emailVerified can't be set here/);
-      expect(await userRow(email)).toMatchObject({ name: 'Rui Costa', email_verified: false });
+      await refused(await update({ name: 'Jesse', emailVerified: true }).expect(400), /emailVerified can't be set here/);
+      expect(await userRow(email)).toMatchObject({ name: 'Jesse Marsh', email_verified: false });
     });
 
     it('checks the same fields when someone signs up', async () => {
       const signUp = (body: Json) => t.browser().post('/api/auth/sign-up/email').send({ password: PASSWORD, ...body });
-      await refused(await signUp({ name: 'K'.repeat(101), email: fresh('kai') }).expect(400), /at most 100 characters/);
-      await refused(await signUp({ name: '  ', email: fresh('kai') }).expect(400), /can't be empty/);
-      await refused(await signUp({ name: 'Kai', email: fresh('kai'), image: 'javascript:alert(1)' }).expect(400), /image/);
-      await refused(await signUp({ name: 'Kai', email: `${'k'.repeat(250)}@example.com` }).expect(400), /at most 254/);
-      await refused(await signUp({ name: 'Kai', email: fresh('kai'), emailVerified: true }).expect(400), /emailVerified can't be set here/);
+      await refused(await signUp({ name: 'J'.repeat(101), email: fresh('jamie') }).expect(400), /at most 100 characters/);
+      await refused(await signUp({ name: '  ', email: fresh('jamie') }).expect(400), /can't be empty/);
+      await refused(await signUp({ name: 'Jamie', email: fresh('jamie'), image: 'javascript:alert(1)' }).expect(400), /image/);
+      await refused(await signUp({ name: 'Jamie', email: `${'j'.repeat(250)}@example.com` }).expect(400), /at most 254/);
+      await refused(await signUp({ name: 'Jamie', email: fresh('jamie'), emailVerified: true }).expect(400), /emailVerified can't be set here/);
 
-      const email = fresh('kai');
-      await signUp({ name: '  Kai Wong  ', email }).expect(200);
-      expect(await userRow(email)).toMatchObject({ name: 'Kai Wong', image: null, email_verified: false });
+      const email = fresh('jamie');
+      await signUp({ name: '  Jamie Shaw  ', email }).expect(200);
+      expect(await userRow(email)).toMatchObject({ name: 'Jamie Shaw', image: null, email_verified: false });
     });
   });
 });

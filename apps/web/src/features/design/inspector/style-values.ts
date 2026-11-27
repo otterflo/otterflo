@@ -97,7 +97,7 @@ export function varFallback(value: string): string | null {
   return match ? match[1]!.trim() || null : null;
 }
 
-/** The `var()` for a kit color, by its id: `var(--brand-color-fern-300)`. */
+/** The `var()` for a kit color, by its id: `var(--brand-color-green-300)`. */
 export function colorVar(color: Pick<BrandColor, "id">): string {
   return `var(--brand-color-${color.id})`;
 }

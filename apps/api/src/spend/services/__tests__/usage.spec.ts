@@ -35,8 +35,8 @@ describe('usage totals', () => {
           task_id: null,
           team_id: null,
           team_name: null,
-          user_id: 'u-marcus',
-          person_name: 'Marcus Lee',
+          user_id: 'u-casey',
+          person_name: 'Casey Carter',
           spent_cents: '40.0000',
           usage: { inputTokens: 5, outputTokens: 5, costCents: 40 },
         }),
@@ -57,7 +57,7 @@ describe('usage totals', () => {
       [null, 40, 1],
       ['Marketing', 15.5, 3],
     ]);
-    expect(usage.byPerson.map((group) => group.person?.name)).toEqual(['Marcus Lee', 'Alex Morgan']);
+    expect(usage.byPerson.map((group) => group.person?.name)).toEqual(['Casey Carter', 'Alex Morgan']);
     expect(usage.byModel.map((group) => group.model?.id)).toEqual(['claude-sonnet-5-5', 'llama3.3:70b']);
     // Someone else's chat run shows its cost, not its chat.
     expect(usage.topRuns[0]).toMatchObject({ runId: 'r-2', chatId: null, contentHidden: true, costCents: 40 });
