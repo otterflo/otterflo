@@ -94,7 +94,7 @@ async fn a_workspace_folder_syncs_documents_and_leaves_repos_to_git() {
     let app = storage.create_folder(&account.marketing, "app").await;
     let rules = FolderRules {
         repos: vec!["/Marketing/app".into()],
-        left_out: vec![],
+        ..FolderRules::default()
     };
     let a = folder(&account, &root, "Alex's Mac", rules.clone());
 
@@ -303,8 +303,8 @@ async fn a_left_out_team_folder_stays_out_until_added() {
         &root,
         "Alex's Mac",
         FolderRules {
-            repos: vec![],
             left_out: vec!["/Finance".into()],
+            ..FolderRules::default()
         },
     );
     pass(&a).await;
@@ -319,6 +319,85 @@ async fn a_left_out_team_folder_stays_out_until_added() {
     let added = pass(&a).await;
     assert_eq!(read(&root, "Finance/q4.md").unwrap(), b"Q4", "{added:?}");
     assert!(storage.resolve("/Finance/local.md").await.is_some());
+}
+
+#[tokio::test]
+async fn leaving_a_team_folder_out_uploads_its_changes_first() {
+    let account = account_or_skip!("folder-leaving");
+    let storage = account.storage().await;
+    let root = temp_dir("folder-leaving").join("acme");
+    storage.upload(&account.finance, "q4.md", b"Q4").await;
+    let a = folder(&account, &root, "Alex's Mac", FolderRules::default());
+    pass(&a).await;
+    assert_eq!(read(&root, "Finance/q4.md").unwrap(), b"Q4");
+
+    // Made and changed here, not uploaded yet, when the person leaves Finance out.
+    put(&root, "Finance/q4.md", b"Q4, revised here");
+    put(&root, "Finance/notes/new.md", b"made here");
+    a.update_rules(|rules| rules.leave_out("/Finance"));
+
+    // A change that can't upload keeps the folder syncing: nothing is left behind.
+    let blocked = root.join("Finance/notes/new.md");
+    set_mode(&blocked, 0o000);
+    let first = a.sync_once().await.unwrap();
+    assert!(first.left_out.is_empty(), "{first:?}");
+    assert!(a.rules().unwrap().is_leaving("/Finance"));
+    assert!(storage.resolve("/Finance/notes/new.md").await.is_none());
+
+    // Once it can, it uploads, and only then is Finance left out.
+    set_mode(&blocked, 0o644);
+    let second = pass(&a).await;
+    assert_eq!(second.left_out, ["/Finance"], "{second:?}");
+    let rules = a.rules().unwrap();
+    assert!(rules.is_left_out("/Finance") && rules.leaving.is_empty());
+    assert!(storage.resolve("/Finance/notes/new.md").await.is_some());
+    let q4 = storage.resolve("/Finance/q4.md").await.unwrap();
+    assert_eq!(
+        storage.read(q4["id"].as_str().unwrap()).await,
+        b"Q4, revised here"
+    );
+
+    // Left out: its files here stay as they are, and nothing comes down or goes up.
+    storage.upload(&account.finance, "q1.md", b"Q1").await;
+    put(&root, "Finance/later.md", b"after it was left out");
+    std::fs::remove_file(root.join("Finance/q4.md")).unwrap();
+    pass(&a).await;
+    assert!(read(&root, "Finance/q1.md").is_none());
+    assert!(storage.resolve("/Finance/later.md").await.is_none());
+    assert!(
+        storage.resolve("/Finance/q4.md").await.is_some(),
+        "a file gone here stays in Otterflo"
+    );
+    assert_eq!(read(&root, "Finance/notes/new.md").unwrap(), b"made here");
+
+    // Undo: it comes back, and what was made here meanwhile merges.
+    a.update_rules(|rules| rules.add_back("/Finance"));
+    pass(&a).await;
+    assert_eq!(read(&root, "Finance/q1.md").unwrap(), b"Q1");
+    assert!(storage.resolve("/Finance/later.md").await.is_some());
+}
+
+#[tokio::test]
+async fn a_team_folder_added_back_before_it_finished_leaving_keeps_syncing() {
+    let account = account_or_skip!("folder-leaving-undo");
+    let storage = account.storage().await;
+    let root = temp_dir("folder-leaving-undo").join("acme");
+    let a = folder(&account, &root, "Alex's Mac", FolderRules::default());
+    pass(&a).await;
+    put(&root, "Marketing/plan.md", b"# Plan");
+    a.update_rules(|rules| rules.leave_out("/Marketing"));
+    a.update_rules(|rules| rules.add_back("/Marketing"));
+    let report = pass(&a).await;
+    assert!(report.left_out.is_empty());
+    assert!(storage.resolve("/Marketing/plan.md").await.is_some());
+    // Nothing waits in a folder whose files all synced: it is left out in one pass.
+    a.update_rules(|rules| rules.leave_out("/Marketing"));
+    assert_eq!(pass(&a).await.left_out, ["/Marketing"]);
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 #[tokio::test]

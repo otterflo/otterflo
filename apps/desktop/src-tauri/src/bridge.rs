@@ -48,6 +48,8 @@ struct Options {
     replace_drive: Option<bool>,
     /// `folderStatus`: read the repo mounts and check every repo now (D18b opened).
     refresh: Option<bool>,
+    /// `setLeftOut`: also move the team folder's files here to the Trash once it is left out.
+    trash: Option<bool>,
 }
 
 fn arg<T: DeserializeOwned>(args: &[Value], index: usize, name: &str) -> BridgeResult<T> {
@@ -177,6 +179,7 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
                     &arg::<String>(&args, 0, "workspaceId")?,
                     &arg::<String>(&args, 1, "path")?,
                     arg(&args, 2, "leftOut")?,
+                    options.trash.unwrap_or(false),
                     options.user_id.as_deref(),
                 )
                 .await?;

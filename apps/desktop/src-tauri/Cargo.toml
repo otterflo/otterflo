@@ -52,7 +52,7 @@ security-framework = { version = "=3.7.0", features = ["OSX_10_15"] }
 # The drives module (src/drives): NSFileProviderManager. The same objc2 versions Tauri locks.
 objc2 = "=0.6.5"
 block2 = "=0.6.2"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSError", "NSString", "NSURL"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSError", "NSFileManager", "NSString", "NSURL"] }
 objc2-file-provider = { version = "=0.3.2", default-features = false, features = ["std", "block2", "Extension", "NSFileProviderDomain", "NSFileProviderItem"] }
 # The folder picker for workspace folders (NSOpenPanel). The version Tauri locks.
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }

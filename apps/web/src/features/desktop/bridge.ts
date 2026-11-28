@@ -109,6 +109,16 @@ export interface FolderCheck {
   /** `folder_not_empty`, `folder_taken`, `folder_nested`, `folder_refused`, `folder_synced`, `folder_in_repo`. */
   code: string | null;
   message: string | null;
+  /** `folder_synced` by another app (D23b): its short name and a short line. Older apps leave it out. */
+  clash?: FolderClash | null;
+}
+
+/** Another sync app that would sync the folder a second time: "iCloud + Otterflo = synced twice". */
+export interface FolderClash {
+  /** `iCloud`, `Dropbox`, `Google Drive`, `OneDrive`, `Box`. */
+  app: string;
+  /** "Documents syncs to iCloud Drive. That can break git repos." */
+  line: string;
 }
 
 /** A row of D18a's preview: team folders, and the way to each repo folder. */
@@ -131,6 +141,8 @@ export interface FolderPlan {
   tree: FolderPlanRow[];
   /** The drive is on: "Use this folder" replaces it. */
   drive: boolean;
+  /** When the folder fails the check: the suggested one, when it passes (D23b's "Use ~/Code/acme instead"). */
+  suggestion?: { path: string; displayPath: string } | null;
 }
 
 export type RepoState = "waiting" | "cloning" | "changes" | "behind" | "ahead" | "upToDate" | "blocked" | "failed";
@@ -141,9 +153,12 @@ export interface FolderRow {
   path: string;
   depth: number;
   kind: "team" | "folder" | "repo";
-  /** Who keeps it: the sync, or git. Null when it is left out. */
+  /** Who keeps it: the sync, or git (a repo folder, or the person's own checkout). Null when it is left out. */
   keptBy: "otterflo" | "git" | null;
-  /** `upToDate`, `syncing` or `leftOut` for folders; a `RepoState` for repos. */
+  /**
+   * Folders: `upToDate`, `syncing`, `leaving` (its changes upload first, then it is left out),
+   * `leftOut` or `checkout` (the person's own git checkout). Repos: a `RepoState`.
+   */
   state: string;
   pending: number;
   branch: string | null;
@@ -153,6 +168,10 @@ export interface FolderRow {
   /** 0 to 1 while cloning. */
   progress: number | null;
   message: string | null;
+  /** A team folder's bytes on this Mac, once counted. Older apps leave it out. */
+  bytes?: number | null;
+  /** A team folder holds a repo folder or a git checkout: its files never go to the Trash. */
+  repoInside?: boolean;
 }
 
 /** D18b: a workspace folder on this Mac. */
@@ -180,7 +199,11 @@ export interface DesktopFolders {
   pullRepo(workspaceId: string, path: string, options?: AccountOption): Promise<void>;
   /** Try again: clone a repo that was blocked or failed. */
   cloneRepo(workspaceId: string, path: string, options?: AccountOption): Promise<void>;
-  setLeftOut(workspaceId: string, path: string, leftOut: boolean, options?: AccountOption): Promise<void>;
+  /**
+   * Leaves a team folder out (D27), or adds it back (Add, D28's Undo). Its changes here upload
+   * first; with `trash`, its files here then go to the Trash (refused with `repo_inside`).
+   */
+  setLeftOut(workspaceId: string, path: string, leftOut: boolean, options?: AccountOption & { trash?: boolean }): Promise<void>;
   /** A Terminal window at a drive's or a folder's path. */
   openTerminal(path: string): Promise<void>;
 }

@@ -34,6 +34,26 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> anyhow::Res
     result
 }
 
+/// Moves a file or folder to the person's Trash, as Finder's Move to Trash does, so they can put
+/// it back. Leaving a team folder out with "Also move its files here to the Trash" uses it.
+/// Returns where it went in the Trash.
+#[cfg(target_os = "macos")]
+pub fn move_to_trash(path: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let mut moved = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut moved))
+        .map_err(|error| anyhow::anyhow!("couldn't move {} to the Trash: {}", path.display(), error.localizedDescription()))?;
+    Ok(moved.and_then(|url| url.path()).map(|path| std::path::PathBuf::from(path.to_string())))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn move_to_trash(path: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+    anyhow::bail!("couldn't move {} to the Trash on this system", path.display())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +68,19 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"{\"a\":1}");
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn moves_a_folder_to_the_trash_where_it_can_be_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(format!("otterflo-trash-test-{}", std::process::id()));
+        fs::create_dir_all(folder.join("notes")).unwrap();
+        fs::write(folder.join("notes/plan.md"), b"# Plan").unwrap();
+        let moved = move_to_trash(&folder).unwrap().expect("where it went");
+        assert!(!folder.exists());
+        assert_eq!(fs::read(moved.join("notes/plan.md")).unwrap(), b"# Plan");
+        // Out of the person's Trash again: the test leaves nothing behind.
+        fs::remove_dir_all(moved).unwrap();
     }
 
     #[test]

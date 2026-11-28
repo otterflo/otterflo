@@ -17,6 +17,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { accountInitials } from "./accounts";
 import { bridgeErrorMessage, desktopShell, type DesktopAccount, type DesktopDrive, type DriveSyncStatus } from "./bridge";
 import { ClaudeCodeMark } from "./claude-code-actions";
+import { FinderFolder } from "./folder-glyphs";
 import { menuBarSummary } from "./menu-bar";
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { useBridge, useClaudeCode, useDesktopAccounts, useDesktopDrives, useSyncStatus } from "./queries";
@@ -222,8 +223,20 @@ function DriveRow({
   const text = status?.state === "paused" ? "Paused" : status?.state === "offline" ? "Offline" : drive.keepOnThisMac ? "Up to date · kept on this Mac" : "Up to date";
   return (
     <div className="group/drive flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-1 pl-2.5 hover:bg-black/5 dark:hover:bg-white/8">
-      <OtterMark variant="tile" size={14} />
-      <span className="min-w-0 flex-1 truncate text-sm">{drive.name}</span>
+      {drive.mode === "folder" ? (
+        // D25: a workspace folder shows as a folder, with its path.
+        <>
+          <FinderFolder size={15} />
+          <span className="min-w-0 flex-1 truncate text-sm">
+            {drive.name} <span className="font-mono text-[11.5px] text-border-focus">{drive.displayPath}</span>
+          </span>
+        </>
+      ) : (
+        <>
+          <OtterMark variant="tile" size={14} />
+          <span className="min-w-0 flex-1 truncate text-sm">{drive.name}</span>
+        </>
+      )}
       {syncing ? <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={2.25} aria-label="Syncing" className="size-[13px] shrink-0 text-primary" /> : null}
       {conflicts > 0 ? <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-label="Conflict" className="size-[13px] shrink-0 text-warning" /> : null}
       {quiet ? <span className="shrink-0 pr-1.5 text-xs text-border-focus group-hover/drive:hidden">{text}</span> : null}

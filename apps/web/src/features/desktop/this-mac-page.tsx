@@ -10,14 +10,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import {
   Alert02Icon,
   ArrowReloadHorizontalIcon,
+  ArrowRight01Icon,
   ArrowUpRight01Icon,
   CheckmarkCircle02Icon,
-  FolderCodeIcon,
+  FolderOpenIcon,
+  GitBranchIcon,
   HugeiconsIcon,
   Idea01Icon,
   PauseIcon,
   PlayIcon,
+  RepeatIcon,
   ServerStack01Icon,
+  Tick02Icon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -29,12 +33,13 @@ import { useTeamsByRoot } from "@/features/files/use-teams";
 import { modelProvidersQuery } from "@/features/settings/api";
 import { ProviderLogo } from "@/features/settings/provider-logo";
 import { SettingsPage } from "@/features/settings/settings-page";
-import { bridgeErrorMessage } from "./bridge";
+import { bridgeErrorMessage, type DesktopDrive } from "./bridge";
 import { ClaudeCodeMark, useClaudeCodeActions } from "./claude-code-actions";
-import { folderTarget } from "./folder";
+import { folderStrip, folderTarget } from "./folder";
+import { FinderFolder } from "./folder-glyphs";
 import { driveFor, formatBytes, shortDate, syncLine } from "./format";
 import { MacRunsCard } from "./mac-runs-card";
-import { useBridge, useDesktopDrives, useMacRuns, useSyncStatus } from "./queries";
+import { useBridge, useDesktopDrives, useFolderStatus, useMacRuns, useSyncStatus } from "./queries";
 
 /** How to use a Max, Ultra or Team plan's API credits: an API key from the linked Console organization. */
 export const PLAN_API_KEY_URL = "https://docs.claude.com/en/api/getting-started";
@@ -85,22 +90,13 @@ export function ThisMacPage() {
             </Button>
           </div>
         ) : drive.mode === "folder" ? (
-          <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
-            <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.75} aria-hidden className="size-5 shrink-0 text-primary" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-sm font-semibold">Workspace folder · {syncLine(status).text}</span>
-              <span className="truncate text-xs text-muted-foreground">
-                {formatBytes(drive.onThisMac)} on this Mac · <span className="font-mono text-[11.5px]">{drive.displayPath}</span>
-              </span>
-            </div>
-            <Button variant="outline" size="sm" shortcut="shift+mod+p" onClick={pause}>
-              <HugeiconsIcon icon={paused ? PlayIcon : PauseIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
-              {paused ? "Resume syncing" : "Pause syncing"}
-            </Button>
-            <Link {...folderTarget(drive.id)} className={cn(buttonVariants({ size: "sm" }))}>
-              Open
-            </Link>
-          </div>
+          <FolderCard
+            drive={drive}
+            line={syncLine(status)}
+            paused={paused}
+            onPause={pause}
+            onReveal={() => drive.path && void bridge.revealInFinder(drive.path).catch((error) => toast.error(bridgeErrorMessage(error)))}
+          />
         ) : (
           <SyncCard
             path={drive.path}
@@ -125,7 +121,7 @@ export function ThisMacPage() {
                 {drive.claudeCode ? (
                   <span className="flex items-center gap-1.5 text-xs font-medium text-success">
                     <span aria-hidden className="size-[7px] rounded-full bg-success" />
-                    Connected to this drive
+                    {drive.mode === "folder" ? "Connected to this folder" : "Connected to this drive"}
                   </span>
                 ) : (
                   <span className="text-xs font-normal text-muted-foreground">Not connected</span>
@@ -283,6 +279,91 @@ function SyncCard({
             );
           })
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * D22b: the workspace folder's card, with the same header as its own page (D18b): the folder,
+ * its sync line, Pause syncing and Show in Finder; then a strip of its team folders and repos
+ * that links to the tree on this Mac.
+ */
+function FolderCard({
+  drive,
+  line,
+  paused,
+  onPause,
+  onReveal,
+}: {
+  drive: DesktopDrive;
+  line: ReturnType<typeof syncLine>;
+  paused: boolean;
+  onPause: () => void;
+  onReveal: () => void;
+}) {
+  const status = useFolderStatus(drive);
+  const teams = useTeamsByRoot();
+  const strip = status.data ? folderStrip(status.data.rows) : null;
+  const teamOf = (name: string) => [...teams.byRoot.values()].find((team) => team.name.toLowerCase() === name.toLowerCase());
+  const icon = line.tone === "warn" ? Alert02Icon : line.tone === "busy" ? RepeatIcon : Tick02Icon;
+  const bytes = status.data?.spaceUsed ?? drive.onThisMac;
+  return (
+    <div className="flex flex-col overflow-clip rounded-lg border border-border">
+      <div className="flex items-center gap-3 py-3 pr-3 pl-4">
+        <FinderFolder size={28} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate font-mono text-[13.5px] leading-5 font-medium">{drive.displayPath}</span>
+          <span className="flex items-center gap-1.5">
+            <HugeiconsIcon
+              icon={icon}
+              strokeWidth={2.25}
+              aria-hidden
+              className={cn("size-[13px] shrink-0", line.tone === "ok" ? "text-success" : line.tone === "warn" ? "text-warning" : line.tone === "busy" ? "text-primary" : "text-muted-foreground")}
+            />
+            <span className="truncate text-xs text-muted-foreground">
+              Workspace folder · {line.text}
+              {bytes !== null && bytes !== undefined ? ` · ${formatBytes(bytes)}` : ""}
+            </span>
+          </span>
+        </div>
+        <Button variant="outline" size="sm" shortcut="shift+mod+p" onClick={onPause}>
+          <HugeiconsIcon icon={paused ? PlayIcon : PauseIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
+          {paused ? "Resume syncing" : "Pause syncing"}
+        </Button>
+        <Button variant="outline" size="sm" onClick={onReveal}>
+          <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} data-icon="inline-start" className="size-[13px]" />
+          Show in Finder
+        </Button>
+      </div>
+      <div className="flex h-10 shrink-0 items-center gap-3.5 border-t border-border bg-sidebar px-4">
+        {strip ? (
+          <>
+            <span className="flex items-center gap-1">
+              {strip.teams.map((row) => {
+                const team = teamOf(row.name);
+                return <TeamSquare key={row.path} color={team?.color} icon={teamIconFor(team)} size={16} className={cn(row.state === "leftOut" && "opacity-45")} />;
+              })}
+            </span>
+            <span className="text-xs text-muted-foreground">{strip.teamsText}</span>
+            {strip.reposText ? (
+              <>
+                <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} aria-hidden className="size-3.5 text-primary" />
+                  {strip.reposText}
+                </span>
+              </>
+            ) : null}
+          </>
+        ) : (
+          <Skeleton className="h-4 w-56" />
+        )}
+        <span className="grow" />
+        <Link {...folderTarget(drive.id)} className="flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+          The tree on this Mac
+          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.25} aria-hidden className="size-3" />
+        </Link>
       </div>
     </div>
   );

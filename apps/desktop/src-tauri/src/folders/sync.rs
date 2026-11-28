@@ -3,6 +3,10 @@
 //! The mirror runs on its own task (`Mirror::run_with`); a second task keeps the repos and the
 //! map: the mounts every 5 minutes, one clone at a time, `git status` every 2 minutes, `git
 //! fetch` every 10, the map when folders change.
+//!
+//! Leaving a team folder out (D26–D28) goes through the mirror's rules: the folder syncs until
+//! its changes here have uploaded, then the mirror leaves it out and the listener records it,
+//! moving its files here to the Trash when the person asked.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -73,9 +77,34 @@ impl Live {
 
 /// The mirror's listener: keeps `Live` and tells the app.
 struct Listener {
+    /// The folder's id and root, for the team folders the mirror leaves out.
+    id: String,
+    root: PathBuf,
     live: Arc<Mutex<Live>>,
     shared: Arc<Shared>,
     last_told: Mutex<Option<Instant>>,
+}
+
+impl Listener {
+    /// Team folders whose changes uploaded are left out now: recorded, and their files here
+    /// moved to the Trash when the person ticked it, unless a git checkout is inside (the person's
+    /// own work, which only they move). This runs before the next pass can start, with the folder
+    /// already left out, so nothing reads the files' going as deletes.
+    fn left_out(&self, teams: &[String]) {
+        for team in self.shared.finished_leaving(&self.id, teams) {
+            let Some(dir) = repos::local_path(&self.root, &team) else { continue };
+            if !dir.is_dir() {
+                continue;
+            }
+            if holds_git(&dir) {
+                tracing::warn!("folder {}: {team} holds a git checkout, so its files stay", self.id);
+                continue;
+            }
+            if let Err(error) = crate::files::move_to_trash(&dir) {
+                tracing::warn!("folder {}: {error}", self.id);
+            }
+        }
+    }
 }
 
 impl Listener {
@@ -132,6 +161,13 @@ impl MirrorListener for Listener {
             match result {
                 Ok(report) => {
                     let until = live.pass_started_at;
+                    for team in &report.left_out {
+                        let team = team.to_lowercase();
+                        live.pending.retain(|path, _| {
+                            let path = path.to_lowercase();
+                            path != team && !path.starts_with(&format!("{team}/"))
+                        });
+                    }
                     let failed: Vec<String> = report.errors.iter().filter_map(|error| error.split(": ").next().map(str::to_string)).collect();
                     live.pending.retain(|path, seen| *seen > until || failed.iter().any(|f| f == path));
                     live.error = None;
@@ -149,6 +185,11 @@ impl MirrorListener for Listener {
                 Err(error) => live.error = Some(error.to_string()),
             }
         }
+        if let Ok(report) = result
+            && !report.left_out.is_empty()
+        {
+            self.left_out(&report.left_out);
+        }
         self.tell(true);
     }
 }
@@ -164,14 +205,28 @@ pub struct FolderSync {
     mirror: Arc<Mirror>,
     pub live: Arc<Mutex<Live>>,
     repos: Mutex<BTreeMap<String, Repo>>,
-    left_out: Mutex<Vec<String>>,
     /// The map as JSON, for D18b's rows, and when it was read.
     map: Mutex<Option<MapFolder>>,
     stop: watch::Sender<bool>,
     poke: Notify,
     /// Asked of the housekeeping task: read the mounts and check every repo now.
     asked: Mutex<Asked>,
-    space: Mutex<Option<(Instant, u64)>>,
+    space: Mutex<Option<(Instant, Space)>>,
+}
+
+/// What is in the folder on this Mac, counted at most every 5 minutes.
+#[derive(Debug, Clone, Default)]
+pub struct Space {
+    pub total: u64,
+    /// By team folder path, in lower case (`/marketing`).
+    pub teams: BTreeMap<String, TeamSpace>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TeamSpace {
+    pub bytes: u64,
+    /// A git checkout is somewhere inside (`.git`).
+    pub git: bool,
 }
 
 #[derive(Debug, Default)]
@@ -197,7 +252,7 @@ impl FolderSync {
             },
             credentials,
         )?;
-        let rules = FolderRules { repos: record.repos.iter().map(|mount| mount.path.clone()).collect(), left_out: record.left_out.clone() };
+        let rules = record.rules();
         let mirror = Arc::new(Mirror::with_rules(engine, &record.path, rules)?);
         let live =
             Arc::new(Mutex::new(Live { repo_paths: record.repos.iter().map(|mount| mount.path.to_lowercase()).collect(), map_due: true, ..Live::default() }));
@@ -212,14 +267,13 @@ impl FolderSync {
             mirror: mirror.clone(),
             live: live.clone(),
             repos: Mutex::new(record.repos.iter().cloned().map(|mount| (mount.id.clone(), Repo::new(mount))).collect()),
-            left_out: Mutex::new(record.left_out.clone()),
             map: Mutex::new(None),
             stop,
             poke: Notify::new(),
             asked: Mutex::new(Asked { refresh: true, retry: Vec::new() }),
             space: Mutex::new(None),
         });
-        let listener = Arc::new(Listener { live, shared, last_told: Mutex::new(None) });
+        let listener = Arc::new(Listener { id: record.id.clone(), root: record.path.clone(), live, shared, last_told: Mutex::new(None) });
         let id = folder.id.clone();
         let running = mirror.clone();
         let mirror_stop = stopped.clone();
@@ -256,32 +310,27 @@ impl FolderSync {
         self.mirror.rules().unwrap_or_default()
     }
 
-    pub fn left_out(&self) -> Vec<String> {
-        self.left_out.lock().unwrap().clone()
+    /// Leaves a team folder out once its changes here have uploaded: a pass now.
+    pub fn leave_out(&self, path: &str) {
+        self.mirror.update_rules(|rules| rules.leave_out(path));
+        self.mirror.sync_soon();
     }
 
-    /// Leaves a team folder out, or adds it back.
-    pub fn set_left_out(&self, path: &str, left_out: bool) -> Vec<String> {
-        let list = {
-            let mut list = self.left_out.lock().unwrap();
-            list.retain(|other| !other.eq_ignore_ascii_case(path));
-            if left_out {
-                list.push(path.to_string());
-            }
-            list.clone()
-        };
-        self.apply_rules();
-        list
+    /// Adds a team folder back, left out or still being left out: a pass now.
+    pub fn add_back(&self, path: &str) {
+        self.mirror.update_rules(|rules| rules.add_back(path));
+        self.mirror.sync_soon();
     }
 
     fn mounts(&self) -> Vec<RepoMount> {
         self.repos.lock().unwrap().values().map(|repo| repo.mount.clone()).collect()
     }
 
+    /// The repo mounts changed: the rules follow (the team folders left out stay as they are).
     fn apply_rules(&self) {
         let mounts = self.mounts();
         self.live.lock().unwrap().repo_paths = mounts.iter().map(|mount| mount.path.to_lowercase()).collect();
-        self.mirror.set_rules(Some(FolderRules { repos: mounts.into_iter().map(|mount| mount.path).collect(), left_out: self.left_out() }));
+        self.mirror.update_rules(|rules| rules.repos = mounts.into_iter().map(|mount| mount.path).collect());
         self.poke.notify_one();
     }
 
@@ -312,15 +361,21 @@ impl FolderSync {
 
     /// Bytes in the folder, its repos included, counted at most every 5 minutes.
     pub async fn space_used(&self) -> Option<u64> {
-        if let Some((at, bytes)) = *self.space.lock().unwrap()
+        if let Some((at, space)) = &*self.space.lock().unwrap()
             && at.elapsed() < SPACE_FOR
         {
-            return Some(bytes);
+            return Some(space.total);
         }
         let root = self.root.clone();
-        let bytes = tokio::task::spawn_blocking(move || folder_bytes(&root)).await.ok()?;
-        *self.space.lock().unwrap() = Some((Instant::now(), bytes));
-        Some(bytes)
+        let space = tokio::task::spawn_blocking(move || folder_space(&root)).await.ok()?;
+        let total = space.total;
+        *self.space.lock().unwrap() = Some((Instant::now(), space));
+        Some(total)
+    }
+
+    /// Each team folder's bytes here and whether a git checkout is inside, as last counted.
+    pub fn team_space(&self) -> Option<BTreeMap<String, TeamSpace>> {
+        self.space.lock().unwrap().as_ref().map(|(_, space)| space.teams.clone())
     }
 
     /// `git pull --ff-only` in a repo folder, then its state again.
@@ -512,25 +567,58 @@ impl FolderSync {
     }
 }
 
-/// Bytes of every file under `root`, leaving out the engine's own folder.
-fn folder_bytes(root: &Path) -> u64 {
-    let mut total = 0;
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
+/// Bytes of every file under `root`, leaving out the engine's own folder, in all and by team
+/// folder (with whether a git checkout is inside each).
+fn folder_space(root: &Path) -> Space {
+    let mut space = Space::default();
+    // Each folder still to read, with its team folder's key (none at the top).
+    let mut pending: Vec<(PathBuf, Option<String>)> = vec![(root.to_path_buf(), None)];
+    while let Some((dir, team)) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name();
+            let team = team.clone().or_else(|| kind.is_dir().then(|| format!("/{}", name.to_string_lossy()).to_lowercase()));
+            if let Some(team) = &team
+                && name == ".git"
+            {
+                space.teams.entry(team.clone()).or_default().git = true;
+            }
             if kind.is_dir() {
-                if dir == root && entry.file_name() == otterflo_sync::mirror::WORK_DIR {
+                if dir == root && name == otterflo_sync::mirror::WORK_DIR {
                     continue;
                 }
-                pending.push(entry.path());
+                if let Some(team) = &team {
+                    space.teams.entry(team.clone()).or_default();
+                }
+                pending.push((entry.path(), team));
             } else if kind.is_file() {
-                total += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                let bytes = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                space.total += bytes;
+                if let Some(team) = team {
+                    space.teams.entry(team).or_default().bytes += bytes;
+                }
             }
         }
     }
-    total
+    space
+}
+
+/// Whether a git checkout is anywhere in `dir` (a `.git` folder or file), itself included.
+pub fn holds_git(dir: &Path) -> bool {
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            if entry.file_name() == ".git" {
+                return true;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(entry.path());
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -567,7 +655,7 @@ mod tests {
     fn a_pass_clears_what_it_saw_and_keeps_what_came_after_or_failed() {
         let live = Arc::new(Mutex::new(Live::default()));
         let shared = Shared::for_tests();
-        let listener = Listener { live: live.clone(), shared, last_told: Mutex::new(None) };
+        let listener = Listener { id: "u1.w1".into(), root: PathBuf::from("/nowhere"), live: live.clone(), shared, last_told: Mutex::new(None) };
         listener.changed_here(&["/Marketing/a.md".into(), "/Marketing/b.md".into()]);
         listener.pass_started();
         listener.changed_here(&["/Marketing/c.md".into()]);
@@ -579,5 +667,39 @@ mod tests {
         assert!(live.lock().unwrap().offline);
         listener.feed_status(FeedStatus::Live);
         assert!(!live.lock().unwrap().offline);
+    }
+
+    #[test]
+    fn a_team_folder_left_out_has_nothing_pending() {
+        let live = Arc::new(Mutex::new(Live::default()));
+        let listener =
+            Listener { id: "u1.w1".into(), root: PathBuf::from("/nowhere"), live: live.clone(), shared: Shared::for_tests(), last_told: Mutex::new(None) };
+        listener.changed_here(&["/Marketing/a.md".into(), "/Sales/b.md".into()]);
+        listener.pass_started();
+        listener.changed_here(&["/Marketing/c.md".into()]);
+        listener.pass_ended(&Ok(MirrorReport { left_out: vec!["/Marketing".into()], ..MirrorReport::default() }));
+        let pending: Vec<String> = live.lock().unwrap().pending.keys().cloned().collect();
+        assert_eq!(pending, Vec::<String>::new(), "what came after it was left out never uploads");
+    }
+
+    #[test]
+    fn counts_each_team_folder_and_the_checkouts_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (path, bytes) in [("Marketing/plan.md", 10), ("Marketing/site/index.md", 5), ("Development/web/.git/HEAD", 3), ("CLAUDE.md", 7)] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), vec![b'x'; bytes]).unwrap();
+        }
+        std::fs::create_dir_all(root.join(".otterflo-sync")).unwrap();
+        std::fs::write(root.join(".otterflo-sync/state.sqlite3"), vec![0; 100]).unwrap();
+        std::fs::create_dir_all(root.join("Support")).unwrap();
+        let space = folder_space(root);
+        assert_eq!(space.total, 25);
+        assert_eq!(space.teams["/marketing"].bytes, 15);
+        assert!(!space.teams["/marketing"].git);
+        assert!(space.teams["/development"].git);
+        assert_eq!(space.teams["/support"].bytes, 0);
+        assert!(holds_git(&root.join("Development")));
+        assert!(!holds_git(&root.join("Marketing")));
     }
 }

@@ -7,7 +7,8 @@
 //! - Generated folders (`node_modules`, `.next`, …), build output beside its project file
 //!   (`target` beside `Cargo.toml`), and virtual environments (a folder holding `pyvenv.cfg`).
 //! - Whatever a `.gitignore` in a synced folder covers, as git reads it.
-//! - Team folders left out on this Mac.
+//! - Team folders left out on this Mac. One being left out (`leaving`) syncs until its changes
+//!   here have uploaded; the mirror then leaves it out.
 //!
 //! Paths are storage paths (`/Development/web/src/app.ts`). Repo and left-out paths compare
 //! without regard to case, as storage names do; generated names compare exactly, since tools
@@ -79,6 +80,61 @@ pub struct FolderRules {
     pub repos: Vec<String>,
     /// Team folders left out on this Mac (`/Support`).
     pub left_out: Vec<String>,
+    /// Team folders being left out (`/Marketing`): they keep syncing until nothing in them here
+    /// waits to upload, then the mirror moves them to `left_out` at the end of that pass
+    /// ([`crate::MirrorReport::left_out`]), so leaving one out never strands a change.
+    pub leaving: Vec<String>,
+}
+
+impl FolderRules {
+    /// Leaves a team folder out: it goes on syncing until its changes here have uploaded
+    /// (`leaving`), then stops. One already left out stays so.
+    pub fn leave_out(&mut self, team: &str) {
+        if same_folder_in(&self.left_out, team) || same_folder_in(&self.leaving, team) {
+            return;
+        }
+        self.leaving.push(team.to_string());
+    }
+
+    /// Adds a team folder back ("Add", or Undo): it syncs again, whether it was left out or
+    /// still being left out.
+    pub fn add_back(&mut self, team: &str) {
+        self.left_out.retain(|other| !same_folder(other, team));
+        self.leaving.retain(|other| !same_folder(other, team));
+    }
+
+    /// A team folder being left out whose changes have all uploaded: it is left out now.
+    /// Returns false when it wasn't being left out (it was added back meanwhile).
+    pub fn finish_leaving(&mut self, team: &str) -> bool {
+        if !same_folder_in(&self.leaving, team) {
+            return false;
+        }
+        self.leaving.retain(|other| !same_folder(other, team));
+        if !same_folder_in(&self.left_out, team) {
+            self.left_out.push(team.to_string());
+        }
+        true
+    }
+
+    /// Whether a team folder is being left out.
+    pub fn is_leaving(&self, team: &str) -> bool {
+        same_folder_in(&self.leaving, team)
+    }
+
+    /// Whether a team folder is left out.
+    pub fn is_left_out(&self, team: &str) -> bool {
+        same_folder_in(&self.left_out, team)
+    }
+}
+
+/// Folder paths compare without case and without a trailing `/`, as storage names do.
+fn same_folder(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/')
+        .eq_ignore_ascii_case(b.trim_end_matches('/'))
+}
+
+fn same_folder_in(list: &[String], folder: &str) -> bool {
+    list.iter().any(|other| same_folder(other, folder))
 }
 
 /// Why a path never syncs in a workspace folder.
@@ -337,6 +393,7 @@ mod tests {
         FolderRules {
             repos: vec!["/Development/web".into(), "/Development/Mobile".into()],
             left_out: vec!["/Support".into()],
+            leaving: vec!["/Marketing".into()],
         }
     }
 
@@ -370,6 +427,42 @@ mod tests {
             Some(Skip::LeftOut)
         );
         assert_eq!(check.skip("/Supporters/a.md", false), None);
+    }
+
+    #[test]
+    fn a_team_folder_being_left_out_syncs_until_it_is_left_out() {
+        let mut rules = rules();
+        {
+            let check = Checker::new(&rules, Tree::default());
+            assert_eq!(check.skip("/Marketing/plan.md", false), None);
+            assert!(!skipped_by_name(&rules, "/Marketing/plan.md"));
+        }
+        assert!(rules.is_leaving("/marketing/"));
+        assert!(rules.finish_leaving("/MARKETING"));
+        assert!(rules.leaving.is_empty());
+        assert!(rules.is_left_out("/Marketing"));
+        assert!(!rules.finish_leaving("/Marketing"), "only once");
+        let check = Checker::new(&rules, Tree::default());
+        assert_eq!(check.skip("/Marketing/plan.md", false), Some(Skip::LeftOut));
+    }
+
+    #[test]
+    fn leaving_out_and_adding_back() {
+        let mut rules = FolderRules::default();
+        rules.leave_out("/General");
+        rules.leave_out("/general");
+        assert_eq!(rules.leaving, ["/General"], "once, whatever the case");
+        // Added back before its changes uploaded: it never leaves.
+        rules.add_back("/GENERAL");
+        assert!(rules.leaving.is_empty());
+        assert!(!rules.finish_leaving("/General"));
+        assert!(rules.left_out.is_empty());
+        // One left out already stays so; Add brings it back.
+        rules.left_out.push("/Support".into());
+        rules.leave_out("/Support");
+        assert!(rules.leaving.is_empty());
+        rules.add_back("/Support/");
+        assert!(rules.left_out.is_empty());
     }
 
     #[test]
@@ -557,6 +650,7 @@ mod tests {
         let rules = FolderRules {
             repos: vec!["".into(), "/".into()],
             left_out: vec![],
+            leaving: vec![],
         };
         let check = Checker::new(
             &rules,

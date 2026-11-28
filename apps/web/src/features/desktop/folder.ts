@@ -1,6 +1,7 @@
 /**
- * Words for the workspace folder pages (D18a, D18b): the preview tree, the folder's summary line
- * and each row's state. Framework-free.
+ * Words for the workspace folder pages (D18a, D18b, and D22b–D28 on "Desktop · Extras"): the
+ * preview tree, the folder's summary line, each row's state, This Mac's strip of team folders
+ * and repos, and leaving a team folder out. Framework-free.
  */
 import type { FolderPlanRow, FolderRow, FolderStatus } from "./bridge";
 import { formatBytes } from "./format";
@@ -72,25 +73,36 @@ export function folderSummary(status: Pick<FolderStatus, "state" | "pending" | "
   return { text: parts.join(" · "), tone: first.tone };
 }
 
-/** "Otterflo sync" or "git · alex/rate-limits": who keeps a row. */
-export function keptBy(row: Pick<FolderRow, "keptBy" | "branch">): string | null {
+/** "Otterflo sync", "git · alex/rate-limits", or "git · your own clone" for a folder that is the person's own checkout. */
+export function keptBy(row: Pick<FolderRow, "keptBy" | "branch" | "kind" | "state">): string | null {
   if (row.keptBy === "otterflo") return "Otterflo sync";
+  if (row.keptBy === "git" && row.kind !== "repo" && row.state === "checkout") return "git · your own clone";
   if (row.keptBy === "git") return row.branch ? `git · ${row.branch}` : "git";
   return null;
 }
 
+/** Whether a row is the person's own git checkout (D24b): an older app said so in a left-out row's message. */
+export function isCheckout(row: Pick<FolderRow, "kind" | "state" | "message">): boolean {
+  return row.kind !== "repo" && (row.state === "checkout" || (row.state === "leftOut" && row.message !== null));
+}
+
 /** What a row's "On this Mac" says, and the one action it offers. */
 export interface RowState {
-  kind: "ok" | "syncing" | "pull" | "changes" | "cloning" | "waiting" | "problem" | "leftOut";
+  kind: "ok" | "syncing" | "leaving" | "pull" | "push" | "changes" | "cloning" | "waiting" | "problem" | "leftOut" | "checkout";
   text: string;
   action: "pull" | "retry" | "add" | null;
+  /** The whole story behind a short state (a blocked clone's sentence), for its tooltip. */
+  detail?: string;
+  /** Offer Show in Finder beside the action (a blocked clone: what's in the way is there). */
+  reveal?: boolean;
 }
 
 export function rowState(row: FolderRow): RowState {
   if (row.kind !== "repo") {
-    if (row.state === "leftOut") {
-      return { kind: "leftOut", text: row.message ?? "Left out on this Mac", action: row.message ? null : "add" };
-    }
+    if (isCheckout(row)) return { kind: "checkout", text: "Not synced: git keeps it", action: null };
+    if (row.state === "leftOut") return { kind: "leftOut", text: "Left out on this Mac", action: "add" };
+    // Leaving it out (D27): its changes upload first, then it is left out.
+    if (row.state === "leaving") return { kind: "leaving", text: row.pending > 0 ? uploadFirst(row.pending) : "Syncing", action: null };
     if (row.state === "syncing") return { kind: "syncing", text: `Syncing ${plural(row.pending, "file", "files")}`, action: null };
     return { kind: "ok", text: "Up to date", action: null };
   }
@@ -104,13 +116,65 @@ export function rowState(row: FolderRow): RowState {
     case "behind":
       return { kind: "pull", text: `${plural(row.behind, "new commit", "new commits")} on GitHub`, action: "pull" };
     case "ahead":
-      return { kind: "changes", text: `${plural(row.ahead, "commit", "commits")} not on GitHub`, action: null };
+      return { kind: "push", text: `${plural(row.ahead, "commit", "commits")} to push`, action: null };
     case "blocked":
+      return { kind: "problem", text: "Folder isn’t empty", action: "retry", reveal: true, ...(row.message ? { detail: row.message } : {}) };
     case "failed":
-      return { kind: "problem", text: row.message ?? "Git couldn’t clone it", action: "retry" };
+      return { kind: "problem", text: row.message ?? "Git couldn’t clone it", action: "retry", ...(row.message ? { detail: row.message } : {}) };
     default:
       return { kind: "ok", text: "Up to date", action: null };
   }
+}
+
+/** "3 changes upload first": what leaving a team folder out waits for (D27). */
+export function uploadFirst(pending: number): string {
+  return `${plural(pending, "change", "changes")} upload first`;
+}
+
+/** This Mac's strip under the folder card (D22b): the team folders and repos, in two short facts. */
+export interface FolderStrip {
+  teams: FolderRow[];
+  /** "3 team folders · 1 left out". */
+  teamsText: string;
+  /** "3 repos · 1 to pull", or null without repos. */
+  reposText: string | null;
+}
+
+export function folderStrip(rows: readonly FolderRow[]): FolderStrip {
+  const teams = rows.filter((row) => row.kind === "team");
+  const leftOut = teams.filter((row) => row.state === "leftOut").length;
+  const syncing = teams.length - leftOut;
+  const teamsText = [plural(syncing, "team folder", "team folders"), ...(leftOut > 0 ? [`${leftOut} left out`] : [])].join(" · ");
+  const repos = rows.filter((row) => row.kind === "repo");
+  if (repos.length === 0) return { teams, teamsText, reposText: null };
+  const count = (states: string[]) => repos.filter((repo) => states.includes(repo.state)).length;
+  const facts: [number, string][] = [
+    [count(["blocked", "failed"]), "can’t clone"],
+    [count(["behind"]), "to pull"],
+    [count(["waiting", "cloning"]), "still copying"],
+    [count(["ahead"]), "to push"],
+  ];
+  const first = facts.find(([n]) => n > 0);
+  return { teams, teamsText, reposText: [plural(repos.length, "repo", "repos"), ...(first ? [`${first[0]} ${first[1]}`] : [])].join(" · ") };
+}
+
+/**
+ * D27's picture: the team folder being left out and its neighbors on each side, at most three,
+ * as they are in the folder here and in Otterflo.
+ */
+export function leaveOutNeighbors(rows: readonly FolderRow[], path: string): { row: FolderRow; leaving: boolean }[] {
+  const teams = rows.filter((row) => row.kind === "team");
+  const at = teams.findIndex((row) => row.path.toLowerCase() === path.toLowerCase());
+  if (at < 0) return [];
+  const start = Math.max(0, Math.min(at - 1, teams.length - 3));
+  return teams.slice(start, start + 3).map((row, index) => ({ row, leaving: start + index === at }));
+}
+
+/** Whether D27 offers "Also move its files here to the Trash": never with a repo inside. */
+export function canTrash(team: Pick<FolderRow, "path" | "repoInside">, rows: readonly Pick<FolderRow, "kind" | "path">[]): boolean {
+  if (team.repoInside) return false;
+  const prefix = `${team.path.toLowerCase()}/`;
+  return !rows.some((row) => row.kind === "repo" && row.path.toLowerCase().startsWith(prefix));
 }
 
 /** The settings page of a drive's or folder's workspace on this Mac (D18a, D18b). */

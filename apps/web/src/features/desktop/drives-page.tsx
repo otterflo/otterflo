@@ -37,6 +37,7 @@ import {
   InformationCircleIcon,
   LaptopIcon,
   MoreHorizontalIcon,
+  Unlink03Icon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -49,6 +50,7 @@ import { useClaudeCodeActions } from "./claude-code-actions";
 import { drivesByAccount, formatBytes, spaceShares } from "./format";
 import { useBridge, useDesktopAccounts, useDesktopDrives, useSyncStatus } from "./queries";
 import { addAccount as addAccountInBrowser } from "./sign-in";
+import { StopSyncingDialog } from "./stop-syncing-dialog";
 import { markSwitching } from "./switching";
 
 /** Each drive's color in the space bar (D17): indigo, teal, gray, then the team colors. */
@@ -179,31 +181,14 @@ export function DrivesPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AlertDialog open={stopping !== null} onOpenChange={(open) => (open ? undefined : setStopping(null))}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Stop syncing {stopping?.displayPath}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The folder and everything in it stay on this Mac, repos included. Changes there stop syncing with Otterflo.
-              {stopping?.claudeCode ? " Claude Code loses its connection to it, and its key is deleted." : ""}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              shortcut="mod+enter"
-              onClick={() => {
-                const drive = stopping;
-                setStopping(null);
-                if (drive && folders) void act(drive.id, () => folders.setFolder(drive.workspace.id, null, { userId: drive.userId }));
-              }}
-            >
-              Stop syncing
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <StopSyncingDialog
+        drive={stopping}
+        onCancel={() => setStopping(null)}
+        onStop={(drive) => {
+          setStopping(null);
+          if (folders) void act(drive.id, () => folders.setFolder(drive.workspace.id, null, { userId: drive.userId }));
+        }}
+      />
       <AlertDialog open={signingOut !== null} onOpenChange={(open) => (open ? undefined : setSigningOut(null))}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -332,7 +317,7 @@ function AccountCard({
             Workspace
           </span>
           <span role="columnheader" className="w-16 shrink-0">
-            Drive
+            Sync
           </span>
           <span role="columnheader" className="w-[196px] shrink-0">
             Files
@@ -406,7 +391,11 @@ function DriveRow({
               </Tooltip>
             ) : null}
           </span>
-          {renamed ? <span className="truncate text-2xs text-muted-foreground">In Finder as “{drive.name}”</span> : null}
+          {folder && drive.on ? (
+            <span className="truncate text-2xs text-muted-foreground">Workspace folder · syncs both ways</span>
+          ) : renamed ? (
+            <span className="truncate text-2xs text-muted-foreground">In Finder as “{drive.name}”</span>
+          ) : null}
         </span>
       </span>
       <span role="cell" className="flex w-16 shrink-0 items-center">
@@ -429,7 +418,7 @@ function DriveRow({
         ) : drive.on ? (
           <FilesMenu drive={drive} onKeep={onKeep} />
         ) : (
-          <span className="text-xs text-muted-foreground">Not in Finder</span>
+          <span className="text-xs text-muted-foreground">Not on this Mac</span>
         )}
       </span>
       <span role="cell" className={cn("w-[84px] shrink-0 text-xs", drive.on ? "text-foreground" : "text-muted-foreground")}>
@@ -453,7 +442,7 @@ function DriveRow({
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${drive.workspace.name}`} />}>
               <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuContent align="end" className="w-[250px] *:whitespace-nowrap">
               {onFolder ? (
                 <DropdownMenuItem onClick={onFolder}>
                   <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.5} />
@@ -476,7 +465,7 @@ function DriveRow({
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" onClick={() => onSetDrive(false)}>
-                    <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+                    <HugeiconsIcon icon={folder ? Unlink03Icon : Delete02Icon} strokeWidth={1.5} />
                     {folder ? "Stop syncing this folder" : "Remove from Finder"}
                   </DropdownMenuItem>
                 </>

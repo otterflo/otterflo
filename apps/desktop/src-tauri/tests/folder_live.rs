@@ -190,6 +190,7 @@ async fn a_workspace_folder_in_the_app_syncs_with_the_dev_stack() {
                     workspace_id: person.workspace_id.clone(),
                     path: root.clone(),
                     left_out: vec![],
+                    leaving: vec![],
                     repos: vec![],
                     added_at: String::new(),
                 },
@@ -206,6 +207,7 @@ async fn a_workspace_folder_in_the_app_syncs_with_the_dev_stack() {
                 workspace_id: person.workspace_id.clone(),
                 path: root.clone(),
                 left_out: vec![],
+                leaving: vec![],
                 repos: vec![],
                 added_at: String::new(),
             },
@@ -258,10 +260,22 @@ async fn a_workspace_folder_in_the_app_syncs_with_the_dev_stack() {
     assert!(names.contains(&"Marketing") && names.contains(&"Development"), "{names:?}");
     assert!(rows.iter().all(|row| row.state == "upToDate"), "{rows:?}");
 
-    // Leaving Marketing out, then adding it back.
-    folders.set_left_out(&id, "/Marketing", true).unwrap();
-    assert_eq!(folders.rows(&id).iter().find(|row| row.name == "Marketing").unwrap().state, "leftOut");
-    folders.set_left_out(&id, "/Marketing", false).unwrap();
+    // Leaving Marketing out (D27): a change made here uploads first, then it is left out.
+    put(&root, "Marketing/last-minute.md", b"written just before leaving it out");
+    folders.set_left_out(&id, "/Marketing", true, false).unwrap();
+    let marketing = |folders: &Folders| folders.rows(&id).into_iter().find(|row| row.name == "Marketing").unwrap();
+    assert!(matches!(marketing(&folders).state.as_str(), "leaving" | "leftOut"), "{:?}", marketing(&folders));
+    assert!(eventually(30, || async { marketing(&folders).state == "leftOut" }).await, "{:?}", marketing(&folders));
+    assert!(person.exists("/Marketing/last-minute.md").await, "the change uploaded before Marketing was left out");
+    assert!(folders.record(&id).unwrap().leaving.is_empty() && folders.record(&id).unwrap().left_out == ["/Marketing"]);
+    // Left out: its files here stay, and what is made here stays here.
+    assert!(root.join("Marketing/plan.md").is_file());
+    put(&root, "Marketing/after.md", b"made while left out");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!person.exists("/Marketing/after.md").await);
+    // Undo (D28): it syncs again, and what was made here meanwhile goes up.
+    folders.set_left_out(&id, "/Marketing", false, false).unwrap();
+    assert!(eventually(30, || async { person.exists("/Marketing/after.md").await }).await, "added back");
 
     // Stopping keeps every file and removes only the generated ones.
     folders.remove(&id).unwrap();

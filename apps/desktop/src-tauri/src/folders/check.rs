@@ -42,11 +42,29 @@ pub struct Refusal {
     /// `folder_in_repo`: the bridge's error code.
     pub code: &'static str,
     pub message: String,
+    /// For `folder_synced`: the other sync, for D23b's picture of the clash.
+    pub clash: Option<Clash>,
 }
 
 impl Refusal {
     fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self { code, message: message.into(), clash: None }
+    }
+}
+
+/// Another sync app that would sync a folder a second time (D23b): its short name for the
+/// picture ("iCloud + Otterflo = synced twice") and a short line beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Clash {
+    /// `iCloud`, `Dropbox`, `Google Drive`, `OneDrive`, `Box`.
+    pub app: String,
+    /// "Documents syncs to iCloud Drive. That can break git repos."
+    pub line: String,
+}
+
+impl Clash {
+    fn new(app: &str, place: &str) -> Self {
+        Self { app: app.into(), line: format!("{place}. That can break git repos.") }
     }
 }
 
@@ -110,8 +128,8 @@ pub fn check(path: &Path, cx: &Context) -> Result<Fit, Refusal> {
     let real = resolve(path);
     let home = std::fs::canonicalize(cx.home).unwrap_or_else(|_| cx.home.to_path_buf());
 
-    if let Some(provider) = synced_by(&real, &home, cx.icloud_desktop_documents) {
-        return Err(Refusal::new("folder_synced", provider));
+    if let Some((message, clash)) = synced_by(&real, &home, cx.icloud_desktop_documents) {
+        return Err(Refusal { clash, ..Refusal::new("folder_synced", message) });
     }
     for other in cx.others {
         let theirs = resolve(&other.path);
@@ -182,11 +200,12 @@ fn home_relative(dir: &Path, real_home: &Path, home: &Path) -> PathBuf {
     dir.strip_prefix(real_home).map(|rest| home.join(rest)).unwrap_or_else(|_| dir.to_path_buf())
 }
 
-/// Which other sync owns the folder at `real`, as one sentence, if one does.
-fn synced_by(real: &Path, home: &Path, icloud_desktop_documents: bool) -> Option<String> {
+/// Which other sync owns the folder at `real`, as one sentence, and the clash to draw (none for
+/// an Otterflo drive), if one does.
+fn synced_by(real: &Path, home: &Path, icloud_desktop_documents: bool) -> Option<(String, Option<Clash>)> {
     let twice = "which would sync it a second time and can break git repos.";
     if real.starts_with(home.join("Library/Mobile Documents")) {
-        return Some(format!("That folder is in iCloud Drive, {twice}"));
+        return Some((format!("That folder is in iCloud Drive, {twice}"), Some(Clash::new("iCloud", "That folder is in iCloud Drive"))));
     }
     if let Ok(rest) = real.strip_prefix(home.join("Library/CloudStorage"))
         && let Some(first) = rest.components().next()
@@ -201,22 +220,26 @@ fn synced_by(real: &Path, home: &Path, icloud_desktop_documents: bool) -> Option
         } else if folder.starts_with("Box") {
             "Box".to_string()
         } else if folder.starts_with("Otterflo") {
-            return Some("That folder is an Otterflo drive. Pick a folder outside ~/Otterflo and the drives.".into());
+            return Some(("That folder is an Otterflo drive. Pick a folder outside ~/Otterflo and the drives.".into(), None));
         } else {
             folder.split('-').next().unwrap_or("another app").to_string()
         };
-        return Some(format!("That folder is in {provider}, {twice}"));
+        let clash = Clash::new(&provider, &format!("That folder is in {provider}"));
+        return Some((format!("That folder is in {provider}, {twice}"), Some(clash)));
     }
     if icloud_desktop_documents {
         for (name, label) in [("Desktop", "Desktop"), ("Documents", "Documents")] {
             if real.starts_with(home.join(name)) {
-                return Some(format!("Your {label} folder syncs to iCloud Drive, {twice} Pick a folder outside Desktop and Documents, such as ~/Code."));
+                return Some((
+                    format!("Your {label} folder syncs to iCloud Drive, {twice} Pick a folder outside Desktop and Documents, such as ~/Code."),
+                    Some(Clash::new("iCloud", &format!("{label} syncs to iCloud Drive"))),
+                ));
             }
         }
     }
     for dir in real.ancestors() {
         if dir.join(".dropbox").exists() || dir.join(".dropbox.cache").exists() {
-            return Some(format!("That folder is in Dropbox, {twice}"));
+            return Some((format!("That folder is in Dropbox, {twice}"), Some(Clash::new("Dropbox", "That folder is in Dropbox"))));
         }
     }
     None
@@ -350,6 +373,30 @@ mod tests {
         s.icloud = true;
         assert!(message(&s.at("Documents/acme"), &s).starts_with("Your Documents folder syncs to iCloud Drive"));
         assert_eq!(s.check(&s.at("Code/acme")), Ok(Fit::Missing));
+    }
+
+    #[test]
+    fn the_clash_names_the_other_sync_in_a_short_line() {
+        let mut s = Setup::new();
+        let clash = |path: &Path, s: &Setup| s.check(path).unwrap_err().clash;
+        s.icloud = true;
+        assert_eq!(
+            clash(&s.at("Documents/acme"), &s),
+            Some(Clash { app: "iCloud".into(), line: "Documents syncs to iCloud Drive. That can break git repos.".into() })
+        );
+        s.mkdir("Library/CloudStorage/Dropbox");
+        assert_eq!(clash(&s.at("Library/CloudStorage/Dropbox/acme"), &s).unwrap().app, "Dropbox");
+        s.mkdir("Library/Mobile Documents/com~apple~CloudDocs");
+        assert_eq!(
+            clash(&s.at("Library/Mobile Documents/com~apple~CloudDocs/acme"), &s).unwrap().line,
+            "That folder is in iCloud Drive. That can break git repos."
+        );
+        // An Otterflo drive is no clash of another app's: the sentence says what to do.
+        s.mkdir("Library/CloudStorage/Otterflo-u1.w2");
+        assert_eq!(clash(&s.at("Library/CloudStorage/Otterflo-u1.w2/acme"), &s), None);
+        // Other refusals have none.
+        s.mkdir("Code/site/.git");
+        assert_eq!(clash(&s.at("Code/site/acme"), &s), None);
     }
 
     #[test]

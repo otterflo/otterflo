@@ -46,11 +46,43 @@ pub struct FolderRecord {
     /// Team folders left out on this Mac (`/Support`).
     #[serde(default)]
     pub left_out: Vec<String>,
+    /// Team folders being left out: they sync until their changes here have uploaded, then
+    /// move to `left_out` (contracts/desktop.md, "Leaving a team folder out").
+    #[serde(default)]
+    pub leaving: Vec<Leaving>,
     /// The repo mounts as last read, so the rules are right from the first pass.
     #[serde(default)]
     pub repos: Vec<RepoMount>,
     #[serde(default)]
     pub added_at: String,
+}
+
+impl FolderRecord {
+    /// The folder rules this record asks for.
+    pub fn rules(&self) -> otterflo_sync::FolderRules {
+        otterflo_sync::FolderRules {
+            repos: self.repos.iter().map(|mount| mount.path.clone()).collect(),
+            left_out: self.left_out.clone(),
+            leaving: self.leaving.iter().map(|leaving| leaving.path.clone()).collect(),
+        }
+    }
+}
+
+/// A team folder being left out on this Mac (D27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leaving {
+    /// `/Marketing`.
+    pub path: String,
+    /// "Also move its files here to the Trash": once it is left out, its folder here goes to
+    /// the Trash (never with a git checkout inside).
+    #[serde(default)]
+    pub trash: bool,
+}
+
+/// Team folder paths compare without case, as storage names do.
+fn same_team(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,6 +170,27 @@ impl Shared {
                 record.repos = mounts;
             }
         });
+    }
+
+    /// The mirror left these team folders out (their changes uploaded): they move from
+    /// `leaving` to `left_out`. Returns the ones whose files here go to the Trash.
+    pub fn finished_leaving(&self, id: &str, teams: &[String]) -> Vec<String> {
+        let mut trash = Vec::new();
+        let _ = self.store.update(|list| {
+            let Some(record) = list.folders.iter_mut().find(|record| record.id == id) else { return };
+            for team in teams {
+                if let Some(at) = record.leaving.iter().position(|leaving| same_team(&leaving.path, team)) {
+                    let leaving = record.leaving.remove(at);
+                    if leaving.trash {
+                        trash.push(leaving.path);
+                    }
+                }
+                if !record.left_out.iter().any(|other| same_team(other, team)) {
+                    record.left_out.push(team.clone());
+                }
+            }
+        });
+        trash
     }
 
     #[cfg(test)]
@@ -268,23 +321,31 @@ impl Folders {
         Ok(())
     }
 
-    pub fn set_left_out(&self, id: &str, path: &str, left_out: bool) -> anyhow::Result<()> {
-        let list = match self.running(id) {
-            Some(folder) => folder.set_left_out(path, left_out),
-            None => {
-                let mut list = self.record(id).map(|record| record.left_out).unwrap_or_default();
-                list.retain(|other| !other.eq_ignore_ascii_case(path));
-                if left_out {
-                    list.push(path.to_string());
-                }
-                list
-            }
-        };
+    /// Leaves a team folder out (D27), or adds it back ("Add", Undo). Leaving one out never
+    /// strands a change: it syncs until its changes here have uploaded, and the mirror then
+    /// leaves it out (`finished_leaving`), moving its files here to the Trash when `trash` says
+    /// so. Adding one back works whether it was left out or still being left out.
+    pub fn set_left_out(&self, id: &str, path: &str, left_out: bool, trash: bool) -> anyhow::Result<()> {
+        // The record first, so a pass that finishes at once finds it there.
         self.store.update(|all| {
-            if let Some(record) = all.folders.iter_mut().find(|record| record.id == id) {
-                record.left_out = list;
+            let Some(record) = all.folders.iter_mut().find(|record| record.id == id) else { return };
+            if !left_out {
+                record.left_out.retain(|other| !same_team(other, path));
+                record.leaving.retain(|leaving| !same_team(&leaving.path, path));
+            } else if let Some(leaving) = record.leaving.iter_mut().find(|leaving| same_team(&leaving.path, path)) {
+                leaving.trash = trash;
+            } else if !record.left_out.iter().any(|other| same_team(other, path)) {
+                record.leaving.push(Leaving { path: path.to_string(), trash });
             }
-        })
+        })?;
+        if let Some(folder) = self.running(id) {
+            if left_out {
+                folder.leave_out(path);
+            } else {
+                folder.add_back(path);
+            }
+        }
+        Ok(())
     }
 
     /// The folder's sync state and pending changes (`syncStatus()`), without counting bytes.
@@ -314,8 +375,9 @@ impl Folders {
         let map = folder.as_ref().and_then(|folder| folder.map()).unwrap_or_else(|| local_map(&record.path));
         let repos = folder.as_ref().map(|folder| folder.repos()).unwrap_or_else(|| record.repos.iter().cloned().map(repos::Repo::new).collect());
         let mounts: Vec<RepoMount> = repos.iter().map(|repo| repo.mount.clone()).collect();
-        let left_out = folder.as_ref().map(|folder| folder.left_out()).unwrap_or(record.left_out.clone());
+        let rules = folder.as_ref().map(|folder| folder.rules()).unwrap_or_else(|| record.rules());
         let live = folder.as_ref().map(|folder| folder.live.clone());
+        let space = folder.as_ref().and_then(|folder| folder.team_space());
         tree::rows(&map, &mounts)
             .into_iter()
             .map(|row| {
@@ -333,7 +395,15 @@ impl Folders {
                     behind: 0,
                     progress: None,
                     message: None,
+                    bytes: None,
+                    repo_inside: false,
                 };
+                if row.kind == RowKind::Team {
+                    let team = space.as_ref().and_then(|space| space.get(&row.path.to_lowercase()));
+                    view.bytes = team.map(|team| team.bytes);
+                    view.repo_inside = team.is_some_and(|team| team.git)
+                        || mounts.iter().any(|mount| tree::inside(&mount.path, &row.path) || same_team(&mount.path, &row.path));
+                }
                 if row.kind == RowKind::Repo {
                     let repo = row.mount.as_ref().and_then(|mount| repos.iter().find(|repo| repo.mount.id == mount.id));
                     view.kept_by = Some("git");
@@ -348,18 +418,24 @@ impl Folders {
                     }
                     return view;
                 }
-                let left = row.kind == RowKind::Team && left_out.iter().any(|path| path.eq_ignore_ascii_case(&row.path));
-                let checkout = repos::local_path(&record.path, &row.path).is_some_and(|dir| dir.join(".git").exists());
-                if left || checkout {
+                let left = row.kind == RowKind::Team && rules.is_left_out(&row.path);
+                if left {
                     view.kept_by = None;
                     view.state = "leftOut".into();
-                    if checkout && !left {
-                        view.message = Some("A git repo here: git keeps it".into());
-                    }
+                    return view;
+                }
+                // A folder that is a git checkout of the person's own: git keeps it (D24b).
+                if repos::local_path(&record.path, &row.path).is_some_and(|dir| dir.join(".git").exists()) {
+                    view.kept_by = Some("git");
+                    view.state = "checkout".into();
                     return view;
                 }
                 let pending = live.as_ref().map_or(0, |live| live.lock().unwrap().pending_in(&row.path)) as u32;
-                if pending > 0 {
+                if row.kind == RowKind::Team && rules.is_leaving(&row.path) {
+                    // Its changes upload first (D27), then it is left out.
+                    view.state = "leaving".into();
+                    view.pending = pending;
+                } else if pending > 0 {
                     view.state = "syncing".into();
                     view.pending = pending;
                 }
@@ -377,10 +453,7 @@ impl Folders {
         if depth <= 1 || otterflo_sync::never_synced::is_never_synced(path) {
             return false;
         }
-        let rules = self.running(id).map(|folder| folder.rules()).unwrap_or_else(|| otterflo_sync::FolderRules {
-            repos: record.repos.iter().map(|mount| mount.path.clone()).collect(),
-            left_out: record.left_out.clone(),
-        });
+        let rules = self.running(id).map(|folder| folder.rules()).unwrap_or_else(|| record.rules());
         otterflo_sync::folder_rules::Checker::new(&rules, DiskLook(record.path)).skip(path, false).is_none()
     }
 
@@ -430,9 +503,12 @@ pub struct RowView {
     pub path: String,
     pub depth: u32,
     pub kind: RowKind,
-    /// `otterflo` (the sync) or `git`; none when left out.
+    /// `otterflo` (the sync) or `git` (a repo folder, or a folder that is the person's own git
+    /// checkout); none when left out.
     pub kept_by: Option<&'static str>,
-    /// `upToDate`, `syncing` or `leftOut` for folders; a repo's state for repos.
+    /// `upToDate`, `syncing`, `leaving` (its changes upload first, then it is left out),
+    /// `leftOut` or `checkout` (the person's own git checkout) for folders; a repo's state for
+    /// repos.
     pub state: String,
     pub pending: u32,
     pub branch: Option<String>,
@@ -441,6 +517,11 @@ pub struct RowView {
     pub behind: u32,
     pub progress: Option<f32>,
     pub message: Option<String>,
+    /// A team folder's bytes on this Mac, once counted (D27's "Also move its files here to the
+    /// Trash · 1.2 GB").
+    pub bytes: Option<u64>,
+    /// A team folder holds a repo folder or a git checkout: its files never go to the Trash.
+    pub repo_inside: bool,
 }
 
 impl RowView {
@@ -500,6 +581,7 @@ mod tests {
             workspace_id: "w1".into(),
             path: dir.path().join("Code/acme"),
             left_out: vec!["/Support".into()],
+            leaving: vec![Leaving { path: "/Marketing".into(), trash: true }],
             repos: vec![],
             added_at: "2026-11-27T10:00:00Z".into(),
         };
@@ -536,6 +618,7 @@ mod tests {
                     workspace_id: "w1".into(),
                     path: root.clone(),
                     left_out: vec!["/support".into()],
+                    leaving: vec![Leaving { path: "/General".into(), trash: false }],
                     repos: vec![mount],
                     added_at: String::new(),
                 })
@@ -548,14 +631,92 @@ mod tests {
             [
                 ("/Development", "upToDate", Some("otterflo")),
                 ("/Development/web", "waiting", Some("git")),
-                ("/General", "upToDate", Some("otterflo")),
+                ("/General", "leaving", Some("otterflo")),
                 ("/Support", "leftOut", None),
             ]
         );
+        assert!(rows[0].repo_inside, "Development holds a repo folder");
+        assert!(!rows[2].repo_inside);
         assert_eq!(rows[1].branch.as_deref(), Some("main"));
         assert!(rows[1].is_copying());
         let json = serde_json::to_value(&rows[1]).unwrap();
         assert_eq!(json["keptBy"], "git");
         assert_eq!(json["kind"], "repo");
+        assert_eq!(serde_json::to_value(&rows[0]).unwrap()["repoInside"], true);
+    }
+
+    fn folders_with(root: &Path) -> (Folders, String) {
+        let folders = Folders::new(
+            root,
+            root,
+            Api::new(url::Url::parse("http://api.otterflo.localhost:4300").unwrap(), "test").unwrap(),
+            "http://api.otterflo.localhost:4300",
+            "Alex’s Mac",
+            Arc::new(crate::accounts::keychain::MemoryStore::default()),
+        );
+        let record = FolderRecord {
+            id: "u1.w1".into(),
+            user_id: "u1".into(),
+            workspace_id: "w1".into(),
+            path: root.join("acme"),
+            left_out: vec![],
+            leaving: vec![],
+            repos: vec![],
+            added_at: String::new(),
+        };
+        folders.store.update(|list| list.folders.push(record)).unwrap();
+        (folders, "u1.w1".into())
+    }
+
+    #[test]
+    fn leaving_out_waits_for_the_mirror_then_records_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folders, id) = folders_with(dir.path());
+        folders.set_left_out(&id, "/Marketing", true, true).unwrap();
+        folders.set_left_out(&id, "/marketing", true, false).unwrap();
+        let record = folders.record(&id).unwrap();
+        assert_eq!(record.leaving, [Leaving { path: "/Marketing".into(), trash: false }], "once; the last answer about the Trash wins");
+        assert!(record.left_out.is_empty(), "not until its changes have uploaded");
+        assert_eq!(record.rules().leaving, ["/Marketing"]);
+
+        // The mirror says it is left out: recorded, with what goes to the Trash.
+        folders.set_left_out(&id, "/Sales", true, true).unwrap();
+        let trash = folders.shared().finished_leaving(&id, &["/Marketing".into(), "/Sales".into()]);
+        assert_eq!(trash, ["/Sales"]);
+        let record = folders.record(&id).unwrap();
+        assert!(record.leaving.is_empty());
+        assert_eq!(record.left_out, ["/Marketing", "/Sales"]);
+        // One left out already stays so.
+        folders.set_left_out(&id, "/Sales", true, false).unwrap();
+        assert!(folders.record(&id).unwrap().leaving.is_empty());
+    }
+
+    #[test]
+    fn adding_back_works_while_leaving_and_once_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folders, id) = folders_with(dir.path());
+        folders.set_left_out(&id, "/General", true, false).unwrap();
+        folders.set_left_out(&id, "/General", false, false).unwrap();
+        assert!(folders.record(&id).unwrap().leaving.is_empty());
+        // Added back before the mirror finished: nothing to record, nothing to the Trash.
+        assert!(folders.shared().finished_leaving(&id, &[]).is_empty());
+        folders.set_left_out(&id, "/Support", true, false).unwrap();
+        folders.shared().finished_leaving(&id, &["/Support".into()]);
+        folders.set_left_out(&id, "/support", false, false).unwrap();
+        let record = folders.record(&id).unwrap();
+        assert!(record.left_out.is_empty() && record.leaving.is_empty());
+    }
+
+    #[test]
+    fn a_team_folder_that_is_a_git_checkout_is_kept_by_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folders, id) = folders_with(dir.path());
+        let root = dir.path().join("acme");
+        std::fs::create_dir_all(root.join("Design/.git")).unwrap();
+        std::fs::create_dir_all(root.join("General")).unwrap();
+        let rows = folders.rows(&id);
+        let design = rows.iter().find(|row| row.name == "Design").unwrap();
+        assert_eq!((design.state.as_str(), design.kept_by), ("checkout", Some("git")));
+        assert_eq!(rows.iter().find(|row| row.name == "General").unwrap().state, "upToDate");
     }
 }

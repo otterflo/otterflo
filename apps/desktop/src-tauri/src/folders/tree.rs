@@ -55,7 +55,7 @@ fn lower(path: &str) -> String {
     path.trim_end_matches('/').to_lowercase()
 }
 
-fn inside(path: &str, folder: &str) -> bool {
+pub(crate) fn inside(path: &str, folder: &str) -> bool {
     let (path, folder) = (lower(path), lower(folder));
     path.strip_prefix(&folder).is_some_and(|rest| rest.starts_with('/'))
 }

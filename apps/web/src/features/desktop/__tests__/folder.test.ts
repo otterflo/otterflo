@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { desktopFolders, type FolderPlanRow, type FolderRow, type OtterfloDesktop } from "../bridge";
-import { folderName, folderSummary, folderTarget, keptBy, rowState, treeLines } from "../folder";
+import { canTrash, folderName, folderStrip, folderSummary, folderTarget, keptBy, leaveOutNeighbors, rowState, treeLines, uploadFirst } from "../folder";
 import { staleKeys } from "../queries";
 
 const BASE = ["accounts", "activeAccount", "switchAccount", "addAccount", "signOut", "authHeader", "drives", "setDrive", "keepOnThisMac", "revealInFinder", "claudeCode", "connect", "disconnect", "openIn", "syncStatus", "pauseSync"];
@@ -92,19 +92,28 @@ describe("D18b's words", () => {
     expect(keptBy(row({ keptBy: "git", branch: "alex/rate-limits" }))).toBe("git · alex/rate-limits");
     expect(keptBy(row({ keptBy: "otterflo" }))).toBe("Otterflo sync");
     expect(keptBy(row({ keptBy: null }))).toBeNull();
+    // D24b: a team folder that is the person's own checkout.
+    expect(keptBy(row({ kind: "team", keptBy: "git", state: "checkout", branch: null }))).toBe("git · your own clone");
   });
 
   it("says what each repo is doing, with the one action it offers", () => {
     expect(rowState(row({ state: "behind", behind: 2 }))).toEqual({ kind: "pull", text: "2 new commits on GitHub", action: "pull" });
     expect(rowState(row({ state: "changes", changed: 4 }))).toEqual({ kind: "changes", text: "4 changed files, yours", action: null });
-    expect(rowState(row({ state: "ahead", ahead: 1 })).text).toBe("1 commit not on GitHub");
+    // D24b: commits to push, with an up arrow.
+    expect(rowState(row({ state: "ahead", ahead: 3 }))).toEqual({ kind: "push", text: "3 commits to push", action: null });
+    expect(rowState(row({ state: "ahead", ahead: 1 })).text).toBe("1 commit to push");
     expect(rowState(row({ state: "cloning", progress: 0.64 })).kind).toBe("cloning");
     expect(rowState(row({ state: "waiting" })).text).toBe("Waiting to clone");
-    expect(rowState(row({ state: "blocked", message: "~/Code/acme/Development/web isn’t empty." }))).toEqual({
+    // D24b: a blocked clone says so in short, with Show in Finder and Try again; the sentence is its tooltip.
+    expect(rowState(row({ state: "blocked", message: "~/Code/acme/Development/web isn’t empty. Move what’s there, then try again." }))).toEqual({
       kind: "problem",
-      text: "~/Code/acme/Development/web isn’t empty.",
+      text: "Folder isn’t empty",
       action: "retry",
+      reveal: true,
+      detail: "~/Code/acme/Development/web isn’t empty. Move what’s there, then try again.",
     });
+    expect(rowState(row({ state: "failed", message: "fatal: repository not found" }))).toMatchObject({ text: "fatal: repository not found", action: "retry" });
+    expect(rowState(row({ state: "failed", message: "x" })).reveal).toBeUndefined();
     expect(rowState(row({ state: "upToDate" })).text).toBe("Up to date");
   });
 
@@ -112,8 +121,45 @@ describe("D18b's words", () => {
     const team = (overrides: Partial<FolderRow>) => row({ kind: "team", keptBy: "otterflo", ...overrides });
     expect(rowState(team({ state: "syncing", pending: 3 }))).toEqual({ kind: "syncing", text: "Syncing 3 files", action: null });
     expect(rowState(team({ state: "leftOut", keptBy: null }))).toEqual({ kind: "leftOut", text: "Left out on this Mac", action: "add" });
-    expect(rowState(team({ state: "leftOut", message: "A git repo here: git keeps it" })).action).toBeNull();
+    // D24b: the person's own checkout is git's, not faded and not left out.
+    expect(rowState(team({ state: "checkout", keptBy: "git" }))).toEqual({ kind: "checkout", text: "Not synced: git keeps it", action: null });
+    // An older app said so in a left-out row's message.
+    expect(rowState(team({ state: "leftOut", message: "A git repo here: git keeps it" })).kind).toBe("checkout");
+    // D27: leaving it out, its changes upload first.
+    expect(rowState(team({ state: "leaving", pending: 3 }))).toEqual({ kind: "leaving", text: "3 changes upload first", action: null });
+    expect(rowState(team({ state: "leaving", pending: 0 })).text).toBe("Syncing");
     expect(rowState(team({ state: "upToDate" })).kind).toBe("ok");
+  });
+
+  it("sums up the team folders and repos for This Mac (D22b)", () => {
+    const team = (name: string, state = "upToDate") => row({ name, path: `/${name}`, depth: 0, kind: "team", keptBy: "otterflo", state });
+    const repo = (name: string, state: string) => row({ name, path: `/Development/${name}`, state });
+    const rows = [team("General"), team("Marketing"), team("Development"), repo("web", "behind"), repo("api", "upToDate"), repo("mobile", "upToDate"), team("Support", "leftOut")];
+    const strip = folderStrip(rows);
+    expect(strip.teams.map((item) => item.name)).toEqual(["General", "Marketing", "Development", "Support"]);
+    expect(strip.teamsText).toBe("3 team folders · 1 left out");
+    expect(strip.reposText).toBe("3 repos · 1 to pull");
+    expect(folderStrip([team("General")])).toMatchObject({ teamsText: "1 team folder", reposText: null });
+    expect(folderStrip([team("Development"), repo("web", "cloning")]).reposText).toBe("1 repo · 1 still copying");
+    expect(folderStrip([team("Development"), repo("web", "ahead"), repo("api", "ahead")]).reposText).toBe("2 repos · 2 to push");
+  });
+
+  it("draws the team folder being left out between its neighbors (D27)", () => {
+    const team = (name: string) => row({ name, path: `/${name}`, depth: 0, kind: "team", keptBy: "otterflo" });
+    const rows = [team("General"), team("Marketing"), team("Development"), row({ path: "/Development/web" }), team("Support")];
+    const names = (path: string) => leaveOutNeighbors(rows, path).map(({ row: item, leaving }) => (leaving ? `[${item.name}]` : item.name));
+    expect(names("/Marketing")).toEqual(["General", "[Marketing]", "Development"]);
+    expect(names("/general")).toEqual(["[General]", "Marketing", "Development"]);
+    expect(names("/Support")).toEqual(["Marketing", "Development", "[Support]"]);
+    expect(names("/Sales")).toEqual([]);
+  });
+
+  it("never offers the Trash with a repo inside (D27)", () => {
+    const rows = [row({ kind: "team", path: "/Development" }), row({ path: "/Development/web" }), row({ kind: "team", path: "/Marketing" })];
+    expect(canTrash({ path: "/Development", repoInside: false }, rows)).toBe(false);
+    expect(canTrash({ path: "/Marketing", repoInside: false }, rows)).toBe(true);
+    expect(canTrash({ path: "/Marketing", repoInside: true }, rows)).toBe(false);
+    expect(uploadFirst(1)).toBe("1 change upload first");
   });
 
   it("links to the workspace's page on this Mac", () => {

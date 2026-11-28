@@ -12,12 +12,22 @@ use crate::folders::check::{self, Context, Place};
 use crate::folders::tree::{MapAnswer, MapFolder};
 use crate::folders::{FolderRecord, PlanRow, RowView, plan_rows};
 
-/// `{ ok, code, message }`: whether the folder can be this workspace's.
+/// `{ ok, code, message, clash }`: whether the folder can be this workspace's.
 #[derive(Debug, Clone, Serialize)]
 pub struct CheckView {
     pub ok: bool,
     pub code: Option<&'static str>,
     pub message: Option<String>,
+    /// `folder_synced` by another app: D23b's picture of the clash.
+    pub clash: Option<check::Clash>,
+}
+
+/// D23b's one-click fix: a folder that passes the check.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionView {
+    pub path: String,
+    pub display_path: String,
 }
 
 /// D18a: `folderPlan()`.
@@ -32,6 +42,9 @@ pub struct FolderPlanView {
     pub tree: Vec<PlanRow>,
     /// The drive is on: "Use this folder" replaces it.
     pub drive: bool,
+    /// When the folder given fails the check: the suggested folder, when that one passes
+    /// ("Use ~/Code/acme instead").
+    pub suggestion: Option<SuggestionView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -163,16 +176,26 @@ impl AppState {
             }
             None => self.suggest(&spec.user_id, workspace_id, map.as_ref()).await,
         };
+        let suggestion = match &result {
+            Ok(_) => None,
+            Err(_) => match self.suggest(&spec.user_id, workspace_id, map.as_ref()).await {
+                (suggested, Ok(_)) if suggested != path => {
+                    Some(SuggestionView { display_path: self.config.tilde(&suggested), path: suggested.display().to_string() })
+                }
+                _ => None,
+            },
+        };
         Ok(FolderPlanView {
             display_path: self.config.tilde(&path),
             path: path.display().to_string(),
             check: match result {
-                Ok(_) => CheckView { ok: true, code: None, message: None },
-                Err(refusal) => CheckView { ok: false, code: Some(refusal.code), message: Some(refusal.message) },
+                Ok(_) => CheckView { ok: true, code: None, message: None, clash: None },
+                Err(refusal) => CheckView { ok: false, code: Some(refusal.code), message: Some(refusal.message), clash: refusal.clash },
             },
             size: map.as_ref().and_then(|map| map.size),
             tree: map.as_ref().map(|map| plan_rows(map, &mounts)).unwrap_or_default(),
             drive: self.domain(&spec.id).await?.is_some(),
+            suggestion,
         })
     }
 
@@ -232,6 +255,7 @@ impl AppState {
             workspace_id: workspace_id.to_string(),
             path,
             left_out: same.map(|record| record.left_out.clone()).unwrap_or_default(),
+            leaving: same.map(|record| record.leaving.clone()).unwrap_or_default(),
             repos: same.map(|record| record.repos.clone()).unwrap_or_default(),
             added_at: crate::claude_code::now_rfc3339(),
         };
@@ -319,14 +343,29 @@ impl AppState {
         Ok(())
     }
 
-    /// D18b's Add: a team folder left out comes back (or is left out).
-    pub async fn set_left_out(&self, workspace_id: &str, path: &str, left_out: bool, user_id: Option<&str>) -> BridgeResult<()> {
+    /// D26–D28: leaves a team folder out on this Mac, or adds it back (D18b's Add, D28's Undo).
+    /// Its changes here upload first; then it stops syncing, and with `trash` its files here go
+    /// to the Trash, which a team folder holding a repo never offers.
+    pub async fn set_left_out(&self, workspace_id: &str, path: &str, left_out: bool, trash: bool, user_id: Option<&str>) -> BridgeResult<()> {
         let record = self.folder_of(workspace_id, user_id)?;
         let team = path.trim_end_matches('/');
         if team.is_empty() || team[1..].contains('/') || !team.starts_with('/') {
             return Err(BridgeError::new("invalid", "Only a team folder can be left out."));
         }
-        self.folders.set_left_out(&record.id, team, left_out).map_err(|error| BridgeError::new("failed", error.to_string()))?;
+        if trash {
+            if !left_out {
+                return Err(BridgeError::new("invalid", "Only a team folder being left out can go to the Trash."));
+            }
+            let name = &team[1..];
+            let mounts =
+                self.folders.running(&record.id).map(|folder| folder.repos().into_iter().map(|repo| repo.mount).collect()).unwrap_or(record.repos.clone());
+            let repo_inside = mounts.iter().any(|mount| crate::folders::tree::inside(&mount.path, team) || mount.path.eq_ignore_ascii_case(team));
+            let checkout_inside = crate::folders::repos::local_path(&record.path, team).is_some_and(|dir| crate::folders::sync::holds_git(&dir));
+            if repo_inside || checkout_inside {
+                return Err(BridgeError::new("repo_inside", format!("{name} has a repo inside, so its files stay on this Mac.")));
+            }
+        }
+        self.folders.set_left_out(&record.id, team, left_out, trash).map_err(|error| BridgeError::new("failed", error.to_string()))?;
         self.notify(Change::Sync);
         Ok(())
     }

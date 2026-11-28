@@ -1,37 +1,49 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Alert02Icon,
+  ArrowRight02Icon,
+  CloudDownloadIcon,
   CloudIcon,
+  CloudOffIcon,
   ComputerTerminal01Icon,
   Download04Icon,
   Folder01Icon,
   FolderCloudIcon,
   FolderCodeIcon,
   FolderGitIcon,
+  FolderOpenIcon,
   GitBranchIcon,
   HugeiconsIcon,
+  MoreHorizontalIcon,
   RepeatIcon,
   Shield01Icon,
   Tick02Icon,
+  Upload02Icon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { at } from "@/lib/links";
 import { teamIconFor } from "@/lib/teams/team-icons";
-import { bridgeErrorMessage, desktopFolders, type DesktopDrive, type FolderRow } from "./bridge";
+import { bridgeErrorMessage, desktopFolders, type DesktopDrive, type FolderClash, type FolderRow } from "./bridge";
 import { folderName, folderSummary, keptBy, rowState, treeLines } from "./folder";
+import { DashedRing, Done, FinderFolder } from "./folder-glyphs";
 import { formatBytes } from "./format";
+import { LeaveOutDialog, type TeamLook } from "./leave-out-dialog";
 import { useClaudeCode, useDesktopDrives, useFolderBridge, useFolderPlan, useFolderStatus } from "./queries";
 
 /**
  * Settings › This Mac › Drives › a workspace: how it lives on this Mac. A drive in Finder or a
- * workspace folder (D18a), and once it is a folder, the tree on this Mac (D18b).
+ * workspace folder (D18a, with D23b's footer and error line), and once it is a folder, the tree
+ * on this Mac (D18b, with D24b's repo states and D26–D28's leaving a team folder out).
  */
 export function FolderPage() {
   const { drive: driveId } = useParams({ strict: false }) as { drive?: string };
@@ -76,22 +88,7 @@ function Header({ title, description }: { title: string; description: string }) 
   );
 }
 
-/** A folder as Finder draws it. */
-function FinderFolder({ size }: { size: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden className="shrink-0">
-      <path
-        d="M3 7.5C3 6.12 4.12 5 5.5 5H9.17C9.7 5 10.21 5.21 10.59 5.59L11.91 6.91C12.29 7.29 12.8 7.5 13.33 7.5H18.5C19.88 7.5 21 8.62 21 10V16.5C21 17.88 19.88 19 18.5 19H5.5C4.12 19 3 17.88 3 16.5V7.5Z"
-        fill="#7CB5F8"
-        stroke="#3D8AE6"
-        strokeWidth={size > 20 ? 1 : 1.2}
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-// D18a ------------------------------------------------------------------------------------------
+// D18a, with D23b ---------------------------------------------------------------------------
 
 function ChooseFolder({ drive }: { drive: DesktopDrive }) {
   const bridge = useFolderBridge();
@@ -131,6 +128,9 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
 
   const lines = treeLines(plan.data?.tree ?? []);
   const check = plan.data?.check;
+  const failed = check !== undefined && !check.ok;
+  const suggestion = failed ? plan.data?.suggestion : null;
+  const driveOn = drive.mode === "drive";
   return (
     <Column>
       <Header title={`${drive.workspace.name} on this Mac`} description={`Pick how the drive lives on ${device}. You can switch later.`} />
@@ -152,82 +152,142 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
           chips={["For developers", ...(plan.data?.size ? [`About ${formatBytes(plan.data.size)}`] : [])]}
         />
       </div>
-      <div className="flex flex-col rounded-xl border border-border bg-background">
-        {mode === "folder" ? (
-          <>
-            <div className="flex flex-col gap-2 border-b border-border px-4 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="w-16 shrink-0 text-[13px] leading-[18px] font-medium">Folder</span>
-                <div className="flex h-8 min-w-0 grow items-center gap-2 rounded-sm border border-border bg-sidebar px-2.5">
-                  <FinderFolder size={16} />
-                  {plan.isPending ? (
-                    <Skeleton className="h-3.5 w-32" />
-                  ) : (
-                    <span className="truncate font-mono text-[13px] leading-[18px]">{plan.data?.displayPath}</span>
-                  )}
-                </div>
-                <Button variant="outline" size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy} onClick={choose}>
-                  Choose…
-                </Button>
-              </div>
-              {check && !check.ok ? (
-                <p role="alert" className="pl-[74px] text-xs text-destructive">
-                  {check.message}
-                </p>
-              ) : null}
-            </div>
-            <div className="flex gap-6 px-4 py-3.5">
-              <div aria-label="What will be in the folder" className="grow font-mono text-xs leading-[21px] whitespace-pre">
-                {plan.isPending ? (
-                  <Skeleton className="h-40 w-64" />
-                ) : (
-                  <>
-                    {plan.data ? `${folderName(plan.data.path)}/` : ""}
-                    {lines.map((line, index) => (
-                      <div key={index}>
-                        {line.prefix}
-                        <span className={line.repo ? "text-primary" : undefined}>{line.name}</span>
-                        {line.note ? <span className="text-muted-foreground">{line.note}</span> : null}
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-              <ul className="flex w-[280px] shrink-0 flex-col gap-3">
-                <Point icon={RepeatIcon} title="Documents sync both ways" text="Same as the web, with Rewind" />
-                <Point icon={GitBranchIcon} tinted title="Repos are cloned by git" text="You pull and push. Otterflo never writes inside them" />
-                <Point icon={Shield01Icon} title="Only folders you can open" text="Customer data stays on the web" />
-              </ul>
-            </div>
-          </>
-        ) : null}
-        <div className={cn("flex items-center justify-end gap-2 bg-sidebar px-4 py-3", mode === "folder" ? "rounded-b-xl border-t border-border" : "rounded-xl")}>
+      {mode === "drive" && driveOn ? (
+        // D23b: the drive is on, and picking it changes nothing.
+        <div className="flex items-center gap-2.5 rounded-xl border border-border bg-background px-4 py-3">
+          <Done className="size-[18px]" />
+          <div className="flex min-w-0 grow flex-col">
+            <span className="text-[13px] leading-[18px] font-medium">{drive.workspace.name} is a drive now</span>
+            {drive.displayPath ? <span className="truncate font-mono text-[11.5px] leading-4 text-muted-foreground">{drive.displayPath}</span> : null}
+          </div>
+          <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" onClick={back}>
+            Keep the drive
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-col rounded-xl border border-border bg-background">
           {mode === "folder" ? (
             <>
-              <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-[13px] font-medium" onClick={back}>
-                {drive.mode === "drive" ? "Keep the drive" : "Cancel"}
-              </Button>
-              <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy || !check?.ok} onClick={useFolder}>
-                Use this folder
-              </Button>
+              <div className="flex flex-col gap-2.5 border-b border-border px-4 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-16 shrink-0 text-[13px] leading-[18px] font-medium">Folder</span>
+                  <div
+                    className={cn(
+                      "flex h-8 min-w-0 grow items-center gap-2 rounded-sm border px-2.5",
+                      check?.clash ? "border-destructive/40 bg-destructive/[0.04]" : "border-border bg-sidebar",
+                    )}
+                  >
+                    <FinderFolder size={16} />
+                    {plan.isPending ? (
+                      <Skeleton className="h-3.5 w-32" />
+                    ) : (
+                      <span className="truncate font-mono text-[13px] leading-[18px]">{plan.data?.displayPath}</span>
+                    )}
+                  </div>
+                  <Button variant="outline" size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy} onClick={choose}>
+                    Choose…
+                  </Button>
+                </div>
+                {failed && check.clash ? (
+                  <div role="alert" className="flex items-center gap-2.5 pl-[74px]">
+                    <ClashPicture clash={check.clash} />
+                    <span className="min-w-0 grow text-xs text-destructive">{check.clash.line}</span>
+                  </div>
+                ) : failed ? (
+                  <p role="alert" className="pl-[74px] text-xs text-destructive">
+                    {check.message}
+                  </p>
+                ) : null}
+                {suggestion ? (
+                  <div className="flex items-center pl-[74px]">
+                    <button
+                      type="button"
+                      onClick={() => setPath(suggestion.path)}
+                      className="flex h-[26px] items-center gap-1.5 rounded-sm bg-tint px-[9px] text-xs font-medium text-primary outline-none hover:bg-tint/70 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={2.25} aria-hidden className="size-3" />
+                      <span>
+                        Use <span className="font-mono text-[11.5px]">{suggestion.displayPath}</span> instead
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <div className="flex gap-6 px-4 py-3.5">
+                <div aria-label="What will be in the folder" className="grow font-mono text-xs leading-[21px] whitespace-pre">
+                  {plan.isPending ? (
+                    <Skeleton className="h-40 w-64" />
+                  ) : (
+                    <>
+                      {plan.data ? `${folderName(plan.data.path)}/` : ""}
+                      {lines.map((line, index) => (
+                        <div key={index}>
+                          {line.prefix}
+                          <span className={line.repo ? "text-primary" : undefined}>{line.name}</span>
+                          {line.note ? <span className="text-muted-foreground">{line.note}</span> : null}
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+                <ul className="flex w-[280px] shrink-0 flex-col gap-3">
+                  <Point icon={RepeatIcon} title="Documents sync both ways" text="Same as the web, with Rewind" />
+                  <Point icon={GitBranchIcon} tinted title="Repos are cloned by git" text="You pull and push. Otterflo never writes inside them" />
+                  <Point icon={Shield01Icon} title="Only folders you can open" text="Customer data stays on the web" />
+                </ul>
+              </div>
             </>
-          ) : drive.mode === "drive" ? (
-            <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" onClick={back}>
-              Keep the drive
-            </Button>
-          ) : (
-            <>
-              <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-[13px] font-medium" onClick={back}>
-                Cancel
-              </Button>
-              <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy} onClick={useDrive}>
-                Use the drive
-              </Button>
-            </>
-          )}
+          ) : null}
+          <div className={cn("flex items-center justify-end gap-2 bg-sidebar px-4 py-3", mode === "folder" ? "rounded-b-xl border-t border-border" : "rounded-xl")}>
+            {mode === "folder" ? (
+              <>
+                {driveOn && !failed ? (
+                  // D23b: say what happens to the drive.
+                  <span className="flex min-w-0 grow items-center gap-2 text-xs text-muted-foreground">
+                    <HugeiconsIcon icon={CloudDownloadIcon} strokeWidth={1.75} aria-hidden className="size-[15px] shrink-0" />
+                    The drive turns off first. Its last changes upload.
+                  </span>
+                ) : null}
+                <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-[13px] font-medium" onClick={back}>
+                  {driveOn ? "Keep the drive" : "Cancel"}
+                </Button>
+                <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy || !check?.ok} onClick={useFolder}>
+                  Use this folder
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button variant="outline" size="lg" className="rounded-sm bg-background px-3 text-[13px] font-medium" onClick={back}>
+                  Cancel
+                </Button>
+                <Button size="lg" className="rounded-sm px-3 text-[13px] font-medium" disabled={busy} onClick={useDrive}>
+                  Use the drive
+                </Button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </Column>
+  );
+}
+
+/** D23b: "iCloud + Otterflo = synced twice", the clash in one picture. */
+function ClashPicture({ clash }: { clash: FolderClash }) {
+  return (
+    <span aria-label={`${clash.app} and Otterflo would sync it twice`} className="flex h-[26px] shrink-0 items-center gap-[5px] rounded-sm bg-destructive/10 px-2">
+      <HugeiconsIcon icon={CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-destructive" />
+      <span aria-hidden className="text-[11px] leading-[14px] font-semibold text-destructive">
+        {clash.app}
+      </span>
+      <span aria-hidden className="text-[11px] leading-[14px] text-destructive">
+        +
+      </span>
+      <OtterMark size={20} />
+      <span aria-hidden className="text-[11px] leading-[14px] font-semibold text-destructive">
+        = synced twice
+      </span>
+    </span>
   );
 }
 
@@ -300,15 +360,23 @@ function Point({ icon, title, text, tinted = false }: { icon: typeof RepeatIcon;
   );
 }
 
-// D18b ------------------------------------------------------------------------------------------
+// D18b, with D24b and D26–D28 ---------------------------------------------------------------
+
+/** How long a team folder just left out stays highlighted, with its toast (D28). */
+const LEFT_OUT_TOAST_MS = 8000;
 
 function FolderTree({ drive }: { drive: DesktopDrive }) {
   const bridge = useFolderBridge();
   const status = useFolderStatus(drive);
   const teams = useQuery({ ...teamsQuery(drive.workspace.id), retry: false });
   const [working, setWorking] = useState<string | null>(null);
+  const [leavingOut, setLeavingOut] = useState<FolderRow | null>(null);
+  // Team folders being left out from this page, with the changes that upload first, for D28's toast.
+  const leaving = useRef(new Map<string, { name: string; pending: number }>());
+  const [justLeftOut, setJustLeftOut] = useState<string | null>(null);
   const options = { userId: drive.userId };
   const data = status.data;
+  const root = data?.path ?? drive.path;
 
   const act = async (key: string, action: () => Promise<void>) => {
     setWorking(key);
@@ -323,6 +391,53 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
 
   const summary = data ? folderSummary(data) : null;
   const teamOf = (row: FolderRow) => teams.data?.find((team) => team.name.toLowerCase() === row.name.toLowerCase());
+  const teamLook: TeamLook = (row) => {
+    const team = teamOf(row);
+    return { color: team?.color, icon: teamIconFor(team) };
+  };
+  const local = (row: FolderRow) => (root ? `${root}${row.path}` : null);
+  const addBack = (row: FolderRow) => {
+    leaving.current.delete(row.path);
+    return act(row.path, () => bridge.setLeftOut(drive.workspace.id, row.path, false, options));
+  };
+
+  // D28: once a team folder left out here is out (its changes uploaded), say so, with Undo.
+  const rows = data?.rows;
+  const latest = useRef({ teamLook, addBack });
+  latest.current = { teamLook, addBack };
+  useEffect(() => {
+    const { teamLook, addBack } = latest.current;
+    for (const row of rows ?? []) {
+      const asked = leaving.current.get(row.path);
+      // Until it is out, the row says its changes upload first (or hasn't caught up yet).
+      if (!asked || row.state !== "leftOut") continue;
+      leaving.current.delete(row.path);
+      setJustLeftOut(row.path);
+      const look = teamLook(row);
+      toast(`${row.name} is left out on this Mac`, {
+        icon: <TeamSquare color={look.color} icon={look.icon} size={16} className="opacity-50" />,
+        ...(asked.pending > 0 ? { description: `${asked.pending} ${asked.pending === 1 ? "change" : "changes"} uploaded first` } : {}),
+        duration: LEFT_OUT_TOAST_MS,
+        action: { label: "Undo", onClick: () => void addBack(row) },
+        onAutoClose: () => setJustLeftOut((path) => (path === row.path ? null : path)),
+        onDismiss: () => setJustLeftOut((path) => (path === row.path ? null : path)),
+      });
+    }
+  }, [rows]);
+
+  const leaveOut = (row: FolderRow, trash: boolean) => {
+    setLeavingOut(null);
+    leaving.current.set(row.path, { name: row.name, pending: row.pending });
+    void act(row.path, async () => {
+      try {
+        await bridge.setLeftOut(drive.workspace.id, row.path, true, { ...options, trash });
+      } catch (error) {
+        leaving.current.delete(row.path);
+        throw error;
+      }
+    });
+  };
+
   return (
     <Column>
       <Header title="Workspace folder" description={`${drive.workspace.name} lives in a real folder on this Mac.`} />
@@ -384,19 +499,27 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
           </div>
         ) : (
           (data?.rows ?? []).map((row) => {
-            const team = row.kind === "team" ? teamOf(row) : undefined;
+            const look = row.kind === "team" ? teamLook(row) : null;
             const state = rowState(row);
             const busy = working === row.path;
+            const path = local(row);
+            // D26: a team folder that syncs has its own menu, with Leave out.
+            const menu = row.kind === "team" && (state.kind === "ok" || state.kind === "syncing" || state.kind === "leaving");
             return (
               <div
                 role="row"
                 key={row.path}
-                className={cn("flex h-[38px] shrink-0 items-center gap-3 border-b border-border pr-4 last:rounded-b-xl last:border-b-0", row.kind === "repo" && "bg-[#FBFAFF] dark:bg-tint/40")}
+                className={cn(
+                  "group/row flex h-[38px] shrink-0 items-center gap-3 border-b border-border pr-4 last:rounded-b-xl last:border-b-0",
+                  row.kind === "repo" && "bg-[#FBFAFF] dark:bg-tint/40",
+                  menu && "hover:bg-[#FAFAFB] dark:hover:bg-accent/40",
+                  justLeftOut === row.path && "bg-tint/50",
+                )}
                 style={{ paddingLeft: 16 + row.depth * 24 }}
               >
                 <span role="cell" className="flex min-w-0 grow items-center gap-2">
-                  {row.kind === "team" ? (
-                    <TeamSquare color={team?.color} icon={teamIconFor(team)} size={16} className={cn(state.kind === "leftOut" && "opacity-50")} />
+                  {look ? (
+                    <TeamSquare color={look.color} icon={look.icon} size={16} className={cn(state.kind === "leftOut" && "opacity-50")} />
                   ) : row.kind === "repo" ? (
                     <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
                   ) : (
@@ -425,8 +548,44 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                     busy={busy}
                     onPull={() => void act(row.path, () => bridge.pullRepo(drive.workspace.id, row.path, options))}
                     onRetry={() => void act(row.path, () => bridge.cloneRepo(drive.workspace.id, row.path, options))}
-                    onAdd={() => void act(row.path, () => bridge.setLeftOut(drive.workspace.id, row.path, false, options))}
+                    onReveal={path ? () => void act(row.path, () => bridge.revealInFinder(path)) : null}
+                    onAdd={() => void addBack(row)}
                   />
+                  {menu ? (
+                    <>
+                      <span className="grow" />
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`More for ${row.name}`}
+                              className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[popup-open]:bg-accent data-[popup-open]:opacity-100"
+                            />
+                          }
+                        >
+                          <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-[15px]" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-[252px]">
+                          <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.revealInFinder(path))}>
+                            <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
+                            Show in Finder
+                          </DropdownMenuItem>
+                          <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.openTerminal(path))}>
+                            <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.5} />
+                            Open in Terminal
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem disabled={state.kind === "leaving"} onClick={() => setLeavingOut(row)}>
+                            <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.5} />
+                            Leave out on this Mac…
+                          </DropdownMenuItem>
+                          <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It stays in Otterflo. Add it back anytime.</p>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </>
+                  ) : null}
                 </span>
               </div>
             );
@@ -443,17 +602,15 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
           Inside a repo, only git and you change files
         </span>
       </div>
+      <LeaveOutDialog
+        row={leavingOut}
+        rows={data?.rows ?? []}
+        displayPath={data?.displayPath ?? drive.displayPath ?? ""}
+        teamLook={teamLook}
+        onCancel={() => setLeavingOut(null)}
+        onLeave={leaveOut}
+      />
     </Column>
-  );
-}
-
-/** A green disc with a check: up to date. */
-function Done() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className="size-3.5 shrink-0 text-success">
-      <circle cx="12" cy="12" r="9" fill="currentColor" />
-      <path d="M8 12.5L10.75 15L16 9.5" fill="none" stroke="white" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   );
 }
 
@@ -475,7 +632,21 @@ function SmallButton({ onClick, busy, children }: { onClick: () => void; busy: b
   );
 }
 
-function RowStatus({ row, busy, onPull, onRetry, onAdd }: { row: FolderRow; busy: boolean; onPull: () => void; onRetry: () => void; onAdd: () => void }) {
+function RowStatus({
+  row,
+  busy,
+  onPull,
+  onRetry,
+  onReveal,
+  onAdd,
+}: {
+  row: FolderRow;
+  busy: boolean;
+  onPull: () => void;
+  onRetry: () => void;
+  onReveal: (() => void) | null;
+  onAdd: () => void;
+}) {
   const state = rowState(row);
   switch (state.kind) {
     case "ok":
@@ -486,10 +657,11 @@ function RowStatus({ row, busy, onPull, onRetry, onAdd }: { row: FolderRow; busy
         </>
       );
     case "syncing":
+    case "leaving":
       return (
         <>
           <HugeiconsIcon icon={RepeatIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-primary" />
-          <span className="text-xs font-medium text-primary">{state.text}</span>
+          <span className="truncate text-xs font-medium text-primary">{state.text}</span>
         </>
       );
     case "pull":
@@ -500,6 +672,13 @@ function RowStatus({ row, busy, onPull, onRetry, onAdd }: { row: FolderRow; busy
           <SmallButton busy={busy} onClick={onPull}>
             Pull
           </SmallButton>
+        </>
+      );
+    case "push":
+      return (
+        <>
+          <HugeiconsIcon icon={Upload02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-agent" />
+          <span className="truncate text-xs">{state.text}</span>
         </>
       );
     case "changes":
@@ -537,12 +716,32 @@ function RowStatus({ row, busy, onPull, onRetry, onAdd }: { row: FolderRow; busy
       return (
         <>
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-warning" />
-          <span className="min-w-0 grow truncate text-xs" title={state.text}>
+          {/* The short state stays whole beside its two buttons, as D24b draws it. */}
+          <span className={cn("text-xs", state.reveal ? "grow whitespace-nowrap" : "min-w-0 grow truncate")} title={state.detail ?? state.text}>
             {state.text}
           </span>
+          {state.reveal && onReveal ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button variant="outline" size="sm" aria-label="Show in Finder" className="h-[22px] w-6 shrink-0 rounded-[5px] bg-background px-0" onClick={onReveal} />
+                }
+              >
+                <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} className="size-3" />
+              </TooltipTrigger>
+              <TooltipContent>Show in Finder</TooltipContent>
+            </Tooltip>
+          ) : null}
           <SmallButton busy={busy} onClick={onRetry}>
             Try again
           </SmallButton>
+        </>
+      );
+    case "checkout":
+      return (
+        <>
+          <DashedRing />
+          <span className="truncate text-xs text-muted-foreground">{state.text}</span>
         </>
       );
     case "leftOut":

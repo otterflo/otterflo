@@ -26,6 +26,11 @@
 //! mirror with [`FolderRules`] ([`Mirror::with_rules`]): repo folders, git checkouts, generated
 //! folders and what `.gitignore` files cover never sync, either way. Without rules, a mirror
 //! works as it always has. [`Mirror::run_with`] tells a [`MirrorListener`] what it is doing.
+//!
+//! Leaving a team folder out ([`FolderRules::leave_out`]) uploads first: the folder keeps syncing
+//! until a pass ends with nothing in it here waiting to upload, and only then is it left out
+//! ([`MirrorReport::left_out`]). A change that can't upload yet (offline, an error) keeps it
+//! syncing, so no change is ever stranded on this Mac.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -61,6 +66,9 @@ pub struct MirrorReport {
     pub skipped: Vec<String>,
     /// Failed this pass; tried again next pass.
     pub errors: Vec<String>,
+    /// Team folders being left out ([`FolderRules::leaving`]) that this pass finished: nothing
+    /// in them here waited to upload, so they are left out now.
+    pub left_out: Vec<String>,
 }
 
 impl MirrorReport {
@@ -75,6 +83,7 @@ impl MirrorReport {
             && self.deleted_remote.is_empty()
             && self.conflicts.is_empty()
             && self.errors.is_empty()
+            && self.left_out.is_empty()
     }
 }
 
@@ -121,6 +130,8 @@ pub struct Mirror {
     pass: tokio::sync::Mutex<()>,
     /// A workspace folder's rules, or none for a plain mirror.
     rules: std::sync::Mutex<Option<FolderRules>>,
+    /// While [`Mirror::run_with`] runs: asks it for a pass ([`Mirror::sync_soon`]).
+    nudge: std::sync::Mutex<Option<mpsc::UnboundedSender<()>>>,
 }
 
 impl Mirror {
@@ -132,6 +143,7 @@ impl Mirror {
             root: root.to_path_buf(),
             pass: tokio::sync::Mutex::new(()),
             rules: std::sync::Mutex::new(None),
+            nudge: std::sync::Mutex::new(None),
         })
     }
 
@@ -157,6 +169,32 @@ impl Mirror {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    /// Changes the rules in place (a workspace folder's; a plain mirror gets rules from here on)
+    /// and returns them as they are now. Changes made this way and the mirror's own (a team
+    /// folder that finished leaving) never undo each other. They apply from the next pass.
+    pub fn update_rules(&self, change: impl FnOnce(&mut FolderRules)) -> FolderRules {
+        let mut rules = self
+            .rules
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let rules = rules.get_or_insert_with(FolderRules::default);
+        change(rules);
+        rules.clone()
+    }
+
+    /// Asks a running mirror ([`Mirror::run_with`]) for a pass now, as a change here would.
+    /// Does nothing when it isn't running.
+    pub fn sync_soon(&self) {
+        if let Some(nudge) = self
+            .nudge
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            let _ = nudge.send(());
+        }
     }
 
     /// The mirrored folder.
@@ -238,7 +276,116 @@ impl Mirror {
         self.bring_down_new(&remote, &mut held, &mut report).await?;
         self.send_up_new(&remote, &mut held, &mut report, checker.as_ref())
             .await?;
+        if let (Some(rules), Some(checker)) = (&rules, &checker) {
+            self.finish_leaving(rules, checker, &mut held, &mut report)?;
+        }
         Ok(report)
+    }
+
+    /// Team folders being left out whose changes here have all uploaded are left out now: no
+    /// error in them this pass, and nothing in them waiting to upload once the pass is done
+    /// (a file or folder Otterflo doesn't have, a file changed since it synced, or one gone
+    /// here that Otterflo still has). What this folder had synced in them is forgotten, so their
+    /// files stay as they are on both sides.
+    fn finish_leaving(
+        &self,
+        rules: &FolderRules,
+        checker: &Checker<'_, FolderLook>,
+        held: &mut HashMap<String, Held>,
+        report: &mut MirrorReport,
+    ) -> Result<()> {
+        // What a pass leaves alone on purpose (a file here where Otterflo has a folder) never
+        // uploads, so it doesn't hold the folder back.
+        let skipped: Vec<String> = report
+            .skipped
+            .iter()
+            .filter_map(|line| line.split(": ").next())
+            .map(str::to_lowercase)
+            .collect();
+        for team in &rules.leaving {
+            let failed = report
+                .errors
+                .iter()
+                .any(|line| inside(line.split(": ").next().unwrap_or_default(), team));
+            // A folder that can't be read through counts as waiting: it is tried next pass.
+            let waiting = self.waiting_in(team, checker, held, &skipped).unwrap_or(1);
+            if failed || waiting > 0 {
+                continue;
+            }
+            let finished = self.update_rules(|now| {
+                now.finish_leaving(team);
+            });
+            if !finished.is_left_out(team) {
+                // Added back during the pass.
+                continue;
+            }
+            let ids: Vec<String> = held
+                .values()
+                .filter(|row| {
+                    row.local_path
+                        .as_deref()
+                        .is_some_and(|path| inside(path, team))
+                })
+                .map(|row| row.item_id.clone())
+                .collect();
+            for id in ids {
+                self.forget(held, &id)?;
+            }
+            report.left_out.push(team.clone());
+        }
+        Ok(())
+    }
+
+    /// How many things in `team` here wait to upload. See [`Mirror::finish_leaving`].
+    fn waiting_in(
+        &self,
+        team: &str,
+        checker: &Checker<'_, FolderLook>,
+        held: &HashMap<String, Held>,
+        skipped: &[String],
+    ) -> Result<usize> {
+        let team = team.trim_end_matches('/');
+        let by_path: HashMap<String, &Held> = held
+            .values()
+            .filter_map(|row| Some((row.local_path.as_deref()?.to_lowercase(), row)))
+            .collect();
+        let mut ignored = Vec::new();
+        let skip = |path: &str, is_folder: bool| {
+            checker.skip(&format!("{team}{path}"), is_folder).is_some()
+        };
+        let found = scan_with(&self.local(team), &mut ignored, &skip)?;
+        let left_alone = |path: &str| {
+            let lower = path.to_lowercase();
+            skipped
+                .iter()
+                .any(|s| lower == *s || lower.starts_with(&format!("{s}/")))
+        };
+        let mut waiting = 0;
+        for (path, local) in &found {
+            let path = format!("{team}{path}");
+            if left_alone(&path) {
+                continue;
+            }
+            match by_path.get(&path.to_lowercase()) {
+                None => waiting += 1,
+                Some(row) if row.kind == ItemKind::File && changed(row, local) => waiting += 1,
+                Some(_) => {}
+            }
+        }
+        let found: HashSet<String> = found
+            .keys()
+            .map(|path| format!("{team}{path}").to_lowercase())
+            .collect();
+        waiting += by_path
+            .iter()
+            .filter(|(path, _)| {
+                inside(path, team)
+                    && !path.eq_ignore_ascii_case(team)
+                    && !found.contains(path.as_str())
+                    && !left_alone(path)
+            })
+            .count();
+        Ok(waiting)
     }
 
     /// A workspace folder's rules, before the rest of the pass: `.gitignore` files new in
@@ -839,6 +986,10 @@ impl Mirror {
         listener: Arc<dyn MirrorListener>,
     ) -> Result<()> {
         let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+        *self
+            .nudge
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tx.clone());
         let work = self.root.join(WORK_DIR);
         let root = self.root.clone();
         let watch_tx = tx.clone();
@@ -899,6 +1050,10 @@ impl Mirror {
         }
         feed.stopped().await;
         drop(watcher);
+        *self
+            .nudge
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         Ok(())
     }
 
@@ -1005,6 +1160,17 @@ fn file_row(id: &str, path: &str, item: &crate::model::SyncItem, local: Local) -
 
 fn changed(row: &Held, local: &Local) -> bool {
     row.size != Some(local.size) || row.local_mtime_ns != Some(local.mtime_ns)
+}
+
+/// Whether `path` is `folder` or inside it, without regard to case.
+fn inside(path: &str, folder: &str) -> bool {
+    let path = path.to_lowercase();
+    let folder = folder.trim_end_matches('/').to_lowercase();
+    !folder.is_empty()
+        && (path == folder
+            || path
+                .strip_prefix(folder.as_str())
+                .is_some_and(|rest| rest.starts_with('/')))
 }
 
 fn depth(path: &str) -> usize {
