@@ -1,6 +1,7 @@
-// How long Otterflo keeps sign-in sessions and company lookups' personal details (the Privacy
-// Policy's "How long we keep information"; contracts/product-api.md, "Data retention";
-// contracts/onboarding.md, "Company lookup"). Framework-free.
+// How long Otterflo keeps sign-in sessions, company lookups' personal details and plugin actions
+// (the Privacy Policy's "How long we keep information"; contracts/product-api.md, "Data
+// retention"; contracts/onboarding.md, "Company lookup"; contracts/plugins.md, "Actions").
+// Framework-free.
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -9,6 +10,8 @@ export const RETENTION = {
   sessionDays: 90,
   /** A lookup's email address and client address are kept up to this many days. */
   lookupDays: 30,
+  /** A plugin action (what an agent did with an app account, in a line) is kept this many days after its call. */
+  pluginActionDays: 90,
 } as const;
 
 /**
@@ -39,6 +42,8 @@ export interface SweepResult {
   lookupsDeleted: number;
   /** Lookups a workspace was made from, whose email and client address were cleared. */
   lookupsCleared: number;
+  /** Plugin actions deleted. */
+  pluginActions: number;
 }
 
 /**

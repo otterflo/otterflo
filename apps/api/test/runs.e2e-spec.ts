@@ -261,6 +261,8 @@ describe('agent runs (e2e)', () => {
         decidedAt: null,
         // The runner waits for this one as long as it takes: no expiry.
         expiresAt: null,
+        // Not a write to an app account (contracts/plugins.md, "Approval cards for writes").
+        plugin: null,
         run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' } },
       },
     ]);

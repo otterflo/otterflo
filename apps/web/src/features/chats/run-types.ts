@@ -2,6 +2,8 @@
  * Agent runs, their events and approvals, as the product API serves them (contracts/agent-runs.md).
  * Times are ISO 8601 strings.
  */
+import { readPluginApproval } from "@/features/plugins/approval";
+import type { PluginApproval } from "@/features/plugins/types";
 import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
 
 export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
@@ -114,6 +116,13 @@ export interface Approval {
   sources?: string[];
   /** The data sources a hidden card's run queried as an audience more open than the reader's, by name. */
   dataSources?: string[];
+  /** The app accounts a hidden card's run used that the reader couldn't use, by handle. */
+  plugins?: string[];
+  /**
+   * A write to an app account (contracts/plugins.md, "Approval cards for writes"): what goes out,
+   * shown as W125's card. Null on other cards.
+   */
+  plugin?: PluginApproval | null;
 }
 
 export type StepStatus = "ok" | "error" | "denied";
@@ -121,13 +130,14 @@ export type StepStatus = "ok" | "error" | "denied";
 /**
  * The server-sent events of a run, with their `seq`. In a shared chat, parts that came from a
  * folder the reader can't open, or from a data source queried as an audience more open than
- * theirs, arrive redacted (contracts/chat-sharing.md, "Hidden parts"): `hidden` lists the folders
- * and `hiddenDataSources` the data sources, in place of the text, title or summary. A part hidden
- * by data sources alone has `hidden: []`.
+ * theirs, or from an app account they couldn't use, arrive redacted (contracts/chat-sharing.md,
+ * "Hidden parts"): `hidden` lists the folders, `hiddenDataSources` the data sources and
+ * `hiddenPlugins` the accounts, in place of the text, title or summary. A part hidden by data
+ * sources or accounts alone has `hidden: []`.
  */
 export type RunEvent =
   | { type: "run.started"; seq: number; run: Run | null }
-  | { type: "message.delta"; seq: number; text: string; hidden?: string[]; hiddenDataSources?: string[] }
+  | { type: "message.delta"; seq: number; text: string; hidden?: string[]; hiddenDataSources?: string[]; hiddenPlugins?: string[] }
   | {
       type: "message.completed";
       seq: number;
@@ -135,6 +145,7 @@ export type RunEvent =
       text: string;
       hidden?: string[];
       hiddenDataSources?: string[];
+      hiddenPlugins?: string[];
     }
   | {
       type: "step.started";
@@ -142,9 +153,9 @@ export type RunEvent =
       stepId: string;
       tool: { name: string; server: string };
       title: string;
-      /** The folder or data source the step used, by name, when it is hidden from this reader. */
+      /** The folder, data source or app account the step used, by name, when it is hidden from this reader. */
       hidden?: string;
-      /** What `hidden` names: a folder (`source`) or a data source (`dataSource`). */
+      /** What `hidden` names: a folder (`source`), a data source (`dataSource`) or an app account (`plugin`). */
       hiddenKind?: HiddenKind;
     }
   | {
@@ -164,7 +175,11 @@ export type RunEvent =
       type: "approval.resolved";
       seq: number;
       approvalId: string;
-      status: "allowed" | "denied" | "expired";
+      /**
+       * `waiting`: a write to an app account nobody answered while its call was held. The card stays
+       * pending (`plugin.waiting`) and the run goes on (contracts/plugins.md, "Waiting actions").
+       */
+      status: "allowed" | "denied" | "expired" | "waiting";
       decision: ApprovalDecision | null;
       by: PersonRef | null;
       /** What the person said with the answer: a denial's reason. */
@@ -181,6 +196,7 @@ export type RunEvent =
       /** In a shared chat: the run used these folders, which the reader can't open; `summary` is null. */
       hidden?: string[];
       hiddenDataSources?: string[];
+      hiddenPlugins?: string[];
     }
   | {
       type: "run.failed";
@@ -193,14 +209,16 @@ export type RunEvent =
       conflicts: string[];
       hidden?: string[];
       hiddenDataSources?: string[];
+      hiddenPlugins?: string[];
     }
   | { type: "run.stopped"; seq: number; by: PersonRef | null };
 
 /**
- * Why a part of a shared chat is hidden: a folder the reader can't open, or a data source. A step
- * whose place Otterflo couldn't tell (`unplaced`) counts as every folder, fail closed, and names none.
+ * Why a part of a shared chat is hidden: a folder the reader can't open, a data source, or an app
+ * account they couldn't use (`plugin`). A step whose place Otterflo couldn't tell (`unplaced`)
+ * counts as every folder (or account), fail closed, and names none.
  */
-export type HiddenKind = "folder" | "dataSource" | "unplaced";
+export type HiddenKind = "folder" | "dataSource" | "plugin" | "unplaced";
 
 export type RunEventType = RunEvent["type"];
 
@@ -215,10 +233,24 @@ const strings = (value: unknown): string[] =>
 /** The folders (or data sources) a hidden part came from. */
 const sources = (value: unknown): string[] => strings(value).filter((name) => name.trim() !== "");
 
-/** A hidden part's places: its folders (`sources`) and data sources (`dataSources`). */
-function hiddenParts(data: Data): { hidden: string[]; hiddenDataSources?: string[] } {
+/** A hidden part's places: its folders (`sources`), data sources (`dataSources`) and app accounts (`plugins`). */
+function hiddenParts(data: Data): { hidden: string[]; hiddenDataSources?: string[]; hiddenPlugins?: string[] } {
   const dataSources = sources(data.dataSources);
-  return { hidden: sources(data.sources), ...(dataSources.length ? { hiddenDataSources: dataSources } : {}) };
+  const plugins = sources(data.plugins);
+  return {
+    hidden: sources(data.sources),
+    ...(dataSources.length ? { hiddenDataSources: dataSources } : {}),
+    ...(plugins.length ? { hiddenPlugins: plugins } : {}),
+  };
+}
+
+/** What hides a step: a folder (`source`), else a data source (`dataSource`), else an app account (`plugin`); an unnamed one is a folder. */
+function hiddenStep(data: Data): { hidden: string; hiddenKind: HiddenKind } {
+  if (data.unplaced === true) return { hidden: "", hiddenKind: "unplaced" };
+  const folder = str(data.source);
+  if (folder || (!str(data.dataSource) && !str(data.plugin))) return { hidden: folder ?? "", hiddenKind: "folder" };
+  const dataSource = str(data.dataSource);
+  return dataSource ? { hidden: dataSource, hiddenKind: "dataSource" } : { hidden: str(data.plugin) ?? "", hiddenKind: "plugin" };
 }
 
 function person(value: unknown): PersonRef | null {
@@ -264,7 +296,14 @@ export function parseApproval(value: unknown): Approval | null {
     details: hidden ? "" : (str(data.details) ?? ""),
     input,
     ...(truncated ? { inputTruncated: true } : {}),
-    ...(hidden ? { hidden: true, sources: sources(data.sources), ...(sources(data.dataSources).length ? { dataSources: sources(data.dataSources) } : {}) } : {}),
+    ...(hidden
+      ? {
+          hidden: true,
+          sources: sources(data.sources),
+          ...(sources(data.dataSources).length ? { dataSources: sources(data.dataSources) } : {}),
+          ...(sources(data.plugins).length ? { plugins: sources(data.plugins) } : {}),
+        }
+      : {}),
     requestedFor: person(data.requestedFor) ?? { userId: "", name: "" },
     createdAt: str(data.createdAt) ?? "",
     status: (["pending", "allowed", "denied", "canceled", "expired"].includes(status ?? "") ? status : "pending") as ApprovalStatus,
@@ -273,7 +312,13 @@ export function parseApproval(value: unknown): Approval | null {
     decidedAt: str(data.decidedAt),
     expiresAt: str(data.expiresAt),
     run: data.run && typeof data.run === "object" ? (data.run as Approval["run"]) : undefined,
+    ...(hidden ? {} : withPlugin(data.plugin)),
   };
+}
+
+function withPlugin(value: unknown): { plugin?: PluginApproval } {
+  const plugin = readPluginApproval(value);
+  return plugin ? { plugin } : {};
 }
 
 /** The approvals list as `parseApproval` reads each one, leaving out any it can't read. */
@@ -306,13 +351,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
     }
     case "step.started": {
       const stepId = str(data.stepId);
-      if (stepId && data.hidden === true) {
-        // A folder hides it (`source`), or else a data source (`dataSource`); an unnamed one is a folder.
-        const folder = str(data.source);
-        const dataSource = str(data.dataSource);
-        const hiddenKind: HiddenKind = data.unplaced === true ? "unplaced" : !folder && dataSource ? "dataSource" : "folder";
-        return { type, seq, stepId, tool: { name: "", server: "" }, title: "", hidden: (hiddenKind === "folder" ? folder : dataSource) ?? "", hiddenKind };
-      }
+      if (stepId && data.hidden === true) return { type, seq, stepId, tool: { name: "", server: "" }, title: "", ...hiddenStep(data) };
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as Data) : {};
       const name = str(tool.name);
       if (!stepId || !name) return null;
@@ -324,18 +363,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       if (!stepId) return null;
       if (data.hidden === true) {
         // A redacted step may finish without saying how; it simply stops running. It never has an answer.
-        const folder = str(data.source);
-        const dataSource = str(data.dataSource);
-        const hiddenKind: HiddenKind = data.unplaced === true ? "unplaced" : !folder && dataSource ? "dataSource" : "folder";
-        return {
-          type,
-          seq,
-          stepId,
-          status: status === "error" || status === "denied" ? status : "ok",
-          summary: "",
-          hidden: (hiddenKind === "folder" ? folder : dataSource) ?? "",
-          hiddenKind,
-        };
+        return { type, seq, stepId, status: status === "error" || status === "denied" ? status : "ok", summary: "", ...hiddenStep(data) };
       }
       if (status !== "ok" && status !== "error" && status !== "denied") return null;
       const answer = parseStepAnswer(data.answer);
@@ -350,8 +378,9 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       if (!approvalId) return null;
       const decision = str(data.decision);
       const status = str(data.status);
-      const resolved: "allowed" | "denied" | "expired" =
-        status === "expired" || status === "denied" || status === "allowed"
+      // `waiting` comes with no decision: the card stays pending, past its call's hold.
+      const resolved: "allowed" | "denied" | "expired" | "waiting" =
+        status === "expired" || status === "denied" || status === "allowed" || status === "waiting"
           ? status
           : decision === "deny"
             ? "denied"

@@ -9,16 +9,18 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { User } from '../../users/entities/user.entity.js';
 import { chatMapScope } from '../../workspace-map/lib/chat-scope.js';
+import type { RootAccess } from '../../workspace-map/lib/view.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { Run } from '../entities/run.entity.js';
 import { RunStorageScope } from '../entities/run-storage-scope.entity.js';
-import { allows, narrowingOf, type RunStorageNarrowing, runTokenOptions } from '../lib/run-storage.js';
+import { allows, narrowingOf, type RunStorageNarrowing, runTokenOptions, teamNarrowing } from '../lib/run-storage.js';
 
 /**
  * A run's storage tokens (contracts/access-token.md, "Run tokens"), for the runner: it copies a
  * task run's folder in with them, or lets the run's workspace view use them through its storage
  * proxy (contracts/workspace-view.md, "Runs"). They `list` and `read` what the person can open,
- * narrowed in a chat already shared when the run started, and `write` only on a task run's
+ * narrowed for a task run to what every member of its team could open when it started and in a
+ * chat already shared then to what every reader could open, and `write` only on a task run's
  * folder's share root.
  */
 @Injectable()
@@ -57,7 +59,9 @@ export class RunStorageService {
       if (!run.taskId) throw notFound('This run has no task, so it has no folder to work in.');
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
       if (!folder) throw notFound(`${run.taskId}'s file was not found, so the run has no folder to work in.`);
-      const options = remote ? { onlyRoots: [folder.rootId], writeRoots: [folder.rootId] } : runTokenOptions(run, { taskRoot: folder.rootId });
+      const options = remote
+        ? { onlyRoots: [folder.rootId], writeRoots: [folder.rootId] }
+        : runTokenOptions(run, { taskRoot: folder.rootId, narrowing: await this.narrowingFor(run, folder.rootId) });
       const issued = await this.storageAccess.issue(actor, run.workspaceId, agent, { ...options, runId: run.id });
       if (!allows(issued.roots, folder.rootId, 'read')) throw forbidden(`${displayName(actor)} can no longer reach ${folder.path}.`);
       return { token: issued.token, expiresAt: issued.expiresAt };
@@ -69,17 +73,30 @@ export class RunStorageService {
   }
 
   /**
-   * A chat run's narrowing, worked out the first time it is asked for (the runner reading the
-   * run's context, or asking for its first token) and kept with the run: in a chat already shared
-   * then, the share roots every reader could open (the workspace map's rule, chat-scope.ts).
-   * Null for a task run.
+   * A run's narrowing, worked out the first time it is asked for (the runner reading the run's
+   * context, or asking for its first token) and kept with the run. A chat run: in a chat already
+   * shared then, the share roots every reader could open (the workspace map's rule,
+   * chat-scope.ts). A task run: the share roots every member of its task's team could open, the
+   * team being the one whose folder holds the task (`taskRoot`, else looked up). Null when there
+   * is nothing to work it out from yet (a task whose file is gone).
    */
-  async narrowingFor(run: Pick<Run, 'id' | 'kind' | 'chatId' | 'workspaceId' | 'startedBy'>): Promise<RunStorageNarrowing | null> {
-    if (run.kind !== 'chat') return null;
+  async narrowingFor(
+    run: Pick<Run, 'id' | 'kind' | 'chatId' | 'taskId' | 'workspaceId' | 'startedBy'>,
+    taskRoot?: string,
+  ): Promise<RunStorageNarrowing | null> {
     const kept = await this.scopes.findOneBy({ runId: run.id });
     if (kept) return { shared: kept.shared, roots: kept.roots };
-    const readers = run.chatId ? await this.chatReaders(run.workspaceId, run.chatId) : [];
-    const narrowing = narrowingOf(chatMapScope(run.startedBy, readers));
+    let narrowing: RunStorageNarrowing;
+    if (run.kind === 'task') {
+      const rootId = taskRoot ?? (run.taskId ? (await this.tasks.folderOf(run.workspaceId, run.taskId))?.rootId : undefined);
+      if (!rootId) return null;
+      const members = await this.teamMembers(run.workspaceId, rootId);
+      // A root no team owns: the run reads its own folder only.
+      narrowing = members ? teamNarrowing(run.startedBy, members) : { shared: false, roots: [] };
+    } else {
+      const readers = run.chatId ? await this.chatReaders(run.workspaceId, run.chatId) : [];
+      narrowing = narrowingOf(chatMapScope(run.startedBy, readers));
+    }
     // Two first asks at once: the first one stored wins.
     await this.scopes
       .createQueryBuilder()
@@ -91,7 +108,7 @@ export class RunStorageService {
     return stored ? { shared: stored.shared, roots: stored.roots } : narrowing;
   }
 
-  /** Works out a run's narrowing when its context is read, if it is a chat run. Never fails the read. */
+  /** Works out a run's narrowing when its context is read. Never fails the read. */
   async atStart(runId: string): Promise<void> {
     try {
       const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
@@ -99,6 +116,29 @@ export class RunStorageService {
     } catch (error) {
       this.logger.warn(`Run ${runId}: its storage narrowing waits for its first token: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /**
+   * The members of the team whose folder is `rootId`, each still in the workspace, with what each
+   * can open: every member of the workspace for General, else the team's own members. Null for a
+   * root no team owns.
+   */
+  private async teamMembers(workspaceId: string, rootId: string): Promise<Array<{ userId: string; access: RootAccess }> | null> {
+    const teams: Array<{ id: string; is_general: boolean }> = await this.dataSource.query(
+      `SELECT "id", "is_general" FROM "teams" WHERE "workspace_id" = $1 AND "root_id" = $2`,
+      [workspaceId, rootId],
+    );
+    const team = teams[0];
+    if (!team) return null;
+    const rows: Array<{ user_id: string }> = team.is_general
+      ? await this.dataSource.query(`SELECT "user_id" FROM "workspace_members" WHERE "workspace_id" = $1`, [workspaceId])
+      : await this.dataSource.query(
+          `SELECT tm."user_id" FROM "team_members" tm
+           WHERE tm."team_id" = $1
+             AND EXISTS (SELECT 1 FROM "workspace_members" wm WHERE wm."workspace_id" = $2 AND wm."user_id" = tm."user_id")`,
+          [team.id, workspaceId],
+        );
+    return Promise.all(rows.map(async (row) => ({ userId: row.user_id, access: await this.shareRoots.accessOf(workspaceId, row.user_id) })));
   }
 
   /** A chat's readers now: its creator and its members, each still in the workspace, with what each can open. */

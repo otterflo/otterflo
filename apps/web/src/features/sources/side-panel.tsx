@@ -31,7 +31,7 @@ import { UnreachableBadge } from "./runner-source-bits";
 import { tableId } from "./table-query";
 
 /** Connect Postgres (W37), in Settings. */
-export const CONNECT = () => at.settings("connections/postgres");
+export const CONNECT = () => at.settings("plugins/postgres");
 
 /** The tables of a source as a list for the tree: every table for its managers, the caller's view for others. */
 export function useSourceTables(source: Source, enabled: boolean, manage: boolean) {
@@ -81,7 +81,7 @@ export function onTreeKeys(event: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * The Connections side panel (W38): each database, and its tables under it with how many columns
+ * The Plugins side panel (W38): each database, and its tables under it with how many columns
  * are masked. Owners and admins see every table; others see the tables their audience can read.
  */
 export function SourcesSidePanel() {
@@ -105,7 +105,7 @@ export function SourcesSidePanel() {
     <>
       <SidebarHeader>
         <SidebarTitle>
-          Connections
+          Plugins
           <div className="flex items-center gap-0.5">
             {manage ? (
               <Tooltip>
@@ -134,14 +134,14 @@ export function SourcesSidePanel() {
       </SidebarHeader>
       <SidebarContent className="px-2 pb-2">
         {sources.isPending ? (
-          <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading connections">
+          <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading plugins">
             {Array.from({ length: 4 }, (_, index) => (
               <SidebarMenuSkeleton key={index} showIcon />
             ))}
           </div>
         ) : sources.isError ? (
           <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
-            Can't load the connections.
+            Can't load the plugins.
             <Button size="sm" variant="outline" onClick={() => void sources.refetch()}>
               Try again
             </Button>
@@ -157,7 +157,7 @@ export function SourcesSidePanel() {
             ) : null}
           </div>
         ) : (
-          <Tree aria-label="Connections" onKeyDown={onTreeKeys}>
+          <Tree aria-label="Plugins" onKeyDown={onTreeKeys}>
             {sources.data.map((source, index) => (
               <SourceRows
                 key={source.id}
@@ -173,9 +173,9 @@ export function SourcesSidePanel() {
                     previous.includes(source.id) ? previous.filter((item) => item !== source.id) : [...previous, source.id],
                   )
                 }
-                onOpen={() => void navigate({ ...at.connection(source), search: {} })}
+                onOpen={() => void navigate({ ...at.database(source), search: {} })}
                 onOpenTable={(table) =>
-                  void navigate({ ...at.connection(source), search: (previous: { tab?: string }) => ({ tab: previous.tab, table }) })
+                  void navigate({ ...at.database(source), search: (previous: { tab?: string }) => ({ tab: previous.tab, table }) })
                 }
               />
             ))}
@@ -187,7 +187,7 @@ export function SourcesSidePanel() {
 }
 
 /**
- * A source and, when open, its tables: in the Connections panel at depth 0, and in its team
+ * A source and, when open, its tables: in the Plugins panel at depth 0, and in its team
  * folder in the Files explorer at depth 1 (W39).
  */
 export function SourceRows({

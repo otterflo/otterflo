@@ -368,7 +368,7 @@ function ApprovalRow({ approval, by, viewerId }: { approval: Approval; by: { use
         className={cn("size-3.5 shrink-0", approval.status === "pending" ? "text-warning" : "text-muted-foreground")}
       />
       <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-        Asked {who}: {approval.hidden ? `hidden, used ${hiddenNames(approval.sources, approval.dataSources) || "a folder you can't open"}` : approval.title}
+        Asked {who}: {approval.hidden ? `hidden, used ${hiddenNames(approval.sources, approval.dataSources, approval.plugins) || "a folder you can't open"}` : approval.title}
       </span>
       <span className={cn("shrink-0 text-xs", approval.status === "denied" ? "text-destructive" : "text-muted-foreground")}>{outcome[approval.status]}</span>
     </div>

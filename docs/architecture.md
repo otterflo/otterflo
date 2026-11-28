@@ -14,7 +14,7 @@ The **storage service** (Rust) owns bytes, the file tree and its history. The **
 │ Web app        │ ──────────────────▶ │ Product API (NestJS)     │
 │ Desktop app    │                     │ people, workspaces,      │
 │ Mobile apps    │ ◀── access token ── │ teams, chats, approvals, │
-│ CLI            │                     │ connections, MCP         │
+│ CLI            │                     │ plugins, MCP             │
 │ Agents (MCP)   │                     └─────┬──────────▲─────────┘
 │                │                           │ internal │ change
 │                │   tree, content,          │ API      │ events
@@ -43,7 +43,7 @@ The **storage service** (Rust) owns bytes, the file tree and its history. The **
 | People, workspaces, teams, roles | No | Owns them |
 | Chats, approvals, inbox | No | Owns them |
 | Routines: runs that start on a schedule, a change or a webhook ([contracts/routines.md](../contracts/routines.md)) | Emits the changes they hear | Owns them |
-| Connections, runners, mounted tools | No | Owns them |
+| Plugins, runners, mounted tools | No | Owns them |
 | Search index, audit log | Emits events | Builds them from events |
 | Workspace map: the layout every agent gets ([contracts/workspace-map.md](../contracts/workspace-map.md)) | Emits events, serves the tree | Builds it from the tree, keeps it current from events, filters it per person |
 
@@ -67,7 +67,8 @@ Permissions attach to **share roots**, not to individual files. A share root is 
 
 - Small files (64 KiB or less) are stored inline with their version.
 - Larger files are split into content-defined chunks (FastCDC, about 1 MiB on average) and hashed with BLAKE3. Saving a changed file uploads only the chunks that changed.
-- Chunks live in S3-compatible object storage (Cloudflare R2 in production, versitygw in development). R2 charges no egress, which matters for a sync product: every device and teammate downloads the files.
+- Chunks live in object storage: Cloudflare R2 in production, versitygw in development. R2 charges no egress, which matters for a sync product: every device and teammate downloads the files.
+- A self-hosted install picks its own with `STORAGE_BACKEND`: a local folder, AWS S3 (or any S3-compatible service), R2 or Backblaze B2 ([contracts/object-storage.md](../contracts/object-storage.md), [docs/self-hosting/storage.md](self-hosting/storage.md)). Only the storage service holds storage credentials, so nothing else changes with the backend. It checks its storage on start, and `otterflo-storage migrate` copies the chunks from one backend to another.
 - Chunks are kept per workspace. There is no deduplication across workspaces, so nothing about one workspace's files can be learned from another's.
 - Every change adds a version and an event. Rewind adds a version with the old content, so history is never rewritten.
 
@@ -83,7 +84,7 @@ Otterflo is agent-neutral, down to its built-in agent. No model vendor is wired 
 | Agents over MCP | ChatGPT, Claude, Gemini, Grok, Muse, Manus, Perplexity and any other MCP client connect to the MCP server with a workspace key or OAuth, and work with their owner's access. Otterflo can't start them: a task assigned to one waits until it next checks in (`next_task`), so the picker says "Assign" instead of "Start". The ones Otterflo knows are in the registry too, so pickers can list them |
 | Sign-in | On the person's own Mac (desktop app) or on a runner, a coding agent can use the person's own subscription: they sign in once with the agent's CLI, as in T3 Code, and the run uses their plan instead of credits. In the cloud, agents use the workspace's API keys |
 | Models | Workspace admins add providers with their own keys, or use the hosted cloud's included models. Each agent has a default model, and a run can pick another. An agent's small, quick calls (Claude Code's small fast model) go to the workspace's fast model |
-| Sandboxes | Pluggable: Docker on a self-hosted install or on a customer's runner, and a hosted microVM provider (E2B) in the cloud, where many customers' code shares machines. A run on a person's own Mac has none: it is their own Claude Code, in their workspace on that Mac. Each sandbox sits on an internal network of its own, where it reaches two things only: the API's MCP endpoint and the runner's model proxy. Sandboxes can't reach each other. Internet access ("egress") follows the run's `webfetch` rule, up to the server's own setting |
+| Sandboxes | Pluggable: Docker on a self-hosted install or on a customer's runner, and a hosted microVM provider (E2B) in the cloud, where many customers' code shares machines. A run on a person's own Mac has none: it is their own Claude Code, in their workspace on that Mac. Each sandbox sits on an internal network of its own, where it reaches only the API's MCP endpoint and the runner's proxies: models, git, the workspace view's storage, and the public package registries (installs only, with a token per run). Sandboxes can't reach each other. Internet access ("egress") follows the run's `webfetch` rule, up to the server's own setting |
 | Approvals and budgets | Part of the loop. The workspace's Allowed / Ask / Off rules decide whether a tool call runs, pauses for an approval card, or is never offered. A run picks one of three modes on top: Ask before changes (the default), Accept edits, or Full access, up to the highest mode the workspace allows. A coding agent's card that nobody answers expires after a few minutes, and the agent carries on without the tool. Every run has a time budget, plus a spend budget when it uses the workspace's keys, and can be stopped |
 | Keys and rules for coding agents | Nothing in a sandbox is trusted: the agent's shell can read whatever is there. So the real model key never enters it: the agent calls its model through the runner's model proxy with a token for the run, and the proxy adds the key and counts the tokens against the budget. And the MCP server applies the run's rules to every call made with the run's token, so a call can't skip its approval by going around the agent's own checks |
 
@@ -112,7 +113,7 @@ One runner can hold both at once, for example a machine that runs a self-hosted 
    └──┬───────────────────────┘   └──┬─────────────────────────────┘
       │ a sandbox per conversation,  │ a sandbox per run (a Mac runs
       │ paused between runs          │ without one), plus the
-      ▼ (microVMs in the cloud)      ▼ workspace's private connections
+      ▼ (microVMs in the cloud)      ▼ workspace's private databases
 ```
 
 **Where a run goes.** Every run has a `where`: the deployment's runners, a named runner, or a person's Mac. A workspace can use hosted runners, its own, or both. It sets a default per workspace or team, and a run can pick another ("Runs on" in the agent picker).
@@ -126,7 +127,7 @@ One runner can hold both at once, for example a machine that runs a self-hosted 
 5. Streams the run's events to the API, relays approval cards and answers, and stops the run when asked.
 6. Keeps a record of each run, so it can pick its runs back up after a restart.
 
-A remote runner also holds the workspace's private connections (a production database, say) and serves them as mounts, so their credentials never leave the customer's network ("Mounted tools").
+A remote runner also holds the workspace's private databases and serves them as mounts, so their credentials never leave the customer's network ("Mounted tools").
 
 **One protocol.** Claiming runs, context, events, approvals and stop are API calls, so a remote runner uses the same calls over its outbound connection. Server runners start on the internal job queue, and move to the same calls later, so there is one path and no runner needs a token that opens every run.
 
@@ -171,6 +172,16 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 - **Warehouses bill by the query.** A query that would cost more than a set limit asks first, using the same Allowed / Ask / Off rules and budgets as other tools.
 - **The same connectors run in two places:** in a remote runner, for private databases whose credentials never leave the customer's network; or in our cloud, as a direct connection to a database that is reachable from the internet.
 
+## Plugins and PrimaryAPI
+
+**Built 2026-11-28: `contracts/plugins.md`** (with a fake PrimaryAPI and a fake mail client in development and tests). A plugin is anything external a workspace's agents can use: an app account (a mailbox, a LinkedIn page, a Stripe account), GitHub and its repos, or a database. Settings › Plugins lists them in one grouped list.
+
+- **PrimaryAPI holds app accounts:** their OAuth consent, their tokens and the calls to each provider.
+- **Otterflo is the gatekeeper.** Its rules, approval cards and budgets apply before any call leaves Otterflo. Agents never see the PrimaryAPI key or its MCP server: they use Otterflo's own tools, and the product API calls PrimaryAPI's REST API for them.
+- **The open-source core doesn't need PrimaryAPI.** Without a key, GitHub (Otterflo's own GitHub App), databases and, on a self-hosted server, IMAP mailboxes on Otterflo's own mail client still work. A self-hosted owner can paste a PrimaryAPI key for their workspace; Otterflo cloud has one for every workspace.
+- **Reads run, changes ask.** Each account has a rule per ability (read, send, post, refund, spend…). A write waits on an approval card that shows exactly what goes out, and can wait in the Inbox for a day past its run. Plugin calls hold and spend money from the same budgets as model calls.
+- **What an agent read through an account is that account's.** In a shared chat, readers who couldn't use the account don't see the calls on it, nor anything the run said after them, as with folders ([contracts/chat-sharing.md](../contracts/chat-sharing.md), "Plugins").
+
 ## Deploying
 
 - Both services start on one Postgres cluster, in separate schemas with no cross-schema queries. Either can move to its own database later without code changes.
@@ -182,4 +193,4 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 2. Agent chat: agents that answer in chats and work on files, with approvals, Keep and Rewind.
 3. Runner (Rust): agent runs in server mode first (done: it runs every run). Then remote mode on a customer's machine (done: runs and PostgreSQL sources, `contracts/remote-runners.md`), with read-only, masked databases mounted in the tree: PostgreSQL, MySQL, SQL Server and Supabase first, then more databases and warehouses.
 4. Desktop app and sync engine, Mac first.
-5. More mounted tools and connections.
+5. More mounted tools and plugins.

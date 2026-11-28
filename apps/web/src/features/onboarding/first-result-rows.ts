@@ -25,7 +25,7 @@ export interface SetupRow {
   state: "done" | "running" | "open";
   detail?: string;
   /** A settings page of the workspace, or back to setup (`/onboarding`). */
-  link?: { page: "models" | "connections" | "members" | "teams" | "onboarding"; label: string };
+  link?: { page: "models" | "plugins" | "members" | "teams" | "onboarding"; label: string };
 }
 
 const RUNNING = new Set(["queued", "running", "waiting_approval"]);
@@ -54,7 +54,7 @@ export function setupRows(state: OnboardingState): SetupRow[] {
   rows.push(
     data.length > 0
       ? { key: "data", label: data.length === 2 ? "Database and files" : data[0] === "database" ? "Database" : "Files", state: "done", detail: state.tools.sourceId ? "Masked" : "Uploads" }
-      : { key: "data", label: "Database, files", state: "open", link: later({ page: "connections", label: "Add" }) },
+      : { key: "data", label: "Database, files", state: "open", link: later({ page: "plugins", label: "Add" }) },
   );
   if (state.firstResult.status === "skipped" || state.firstResult.status === "needs_model") {
     rows.push({ key: "answer", label: "First answer needs a model", state: "open", link: { page: "models", label: "Add" } });

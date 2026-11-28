@@ -32,6 +32,8 @@ export const RUN_EVENT_TYPES = [
   'post.created',
   // The runner's: the share roots a run's workspace view touched. Recorded, never sent to clients.
   'view.roots',
+  // The MCP server's: the app account a chat run's plugin call picked. Recorded, never sent to clients.
+  'plugin.used',
   'run.finished',
   'run.failed',
   'run.stopped',
@@ -39,7 +41,7 @@ export const RUN_EVENT_TYPES = [
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 
 /** Events the API keeps for itself: stored, in order, but never sent to clients. */
-export const INTERNAL_EVENT_TYPES: readonly string[] = ['view.roots'];
+export const INTERNAL_EVENT_TYPES: readonly string[] = ['view.roots', 'plugin.used'];
 
 /** The events after which a run sends nothing more. */
 export const FINAL_EVENT_TYPES: readonly RunEventType[] = ['run.finished', 'run.failed'];

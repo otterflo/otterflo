@@ -12,7 +12,7 @@ import { RepoReadsService } from '../services/repo-reads.service.js';
 @ApiBearerAuth()
 @ApiNotFoundResponse({ type: ErrorResponse })
 @ApiServiceUnavailableResponse({ type: ErrorResponse, description: "GitHub is off, the link is gone or suspended, or GitHub can't be read now." })
-@Controller('v1/repos/:mountId')
+@Controller('v1/plugins/repos/:mountId')
 export class RepoReadsController {
   constructor(private readonly reads: RepoReadsService) {}
 

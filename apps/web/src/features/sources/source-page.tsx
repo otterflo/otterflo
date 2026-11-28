@@ -24,14 +24,14 @@ import { useCanonicalAddress } from "@/lib/use-canonical-address";
 
 const TAB_LABELS: Record<SourceTab, string> = { tables: "Tables", masking: "Masking", access: "Access" };
 
-/** `/connections`: the first database, or the empty state. */
-export function ConnectionsHome() {
+/** `/plugins`: the first database, or the empty state. */
+export function PluginsHome() {
   const { workspace } = useActiveWorkspace();
   const sources = useQuery(sourcesQuery(workspace.id));
   const navigate = useNavigate();
   const first = sources.data?.[0];
   useEffect(() => {
-    if (first) void navigate({ ...at.connection(first), search: {}, replace: true });
+    if (first) void navigate({ ...at.database(first), search: {}, replace: true });
   }, [first, navigate]);
   if (sources.isPending || first) return <div className="flex-1 bg-background" />;
   const manage = workspace.role !== "member";
@@ -39,7 +39,7 @@ export function ConnectionsHome() {
     <div className="flex flex-1 flex-col items-center justify-center gap-3.5 bg-background pb-16">
       <DatabaseTile size={28} />
       <div className="flex flex-col items-center gap-1 text-center">
-        <h1 className="text-md font-semibold">{sources.isError ? "Can't load the connections" : "No databases yet"}</h1>
+        <h1 className="text-md font-semibold">{sources.isError ? "Can't load the plugins" : "No databases yet"}</h1>
         <p className="max-w-80 text-xs text-muted-foreground">
           {sources.isError
             ? "Try again in a moment."
@@ -85,7 +85,7 @@ export function SourcePage() {
     void navigate({ to: ".", search: (previous: SourceSearch) => ({ ...previous, tab: next === "tables" ? undefined : next }) });
 
   const team = useMemo(() => teams.data?.find((item) => item.id === source.data?.teamId), [teams.data, source.data?.teamId]);
-  useCanonicalAddress(source.data ? at.connection(source.data) : null, source.data ? params.source === namedParam(source.data) : true);
+  useCanonicalAddress(source.data ? at.database(source.data) : null, source.data ? params.source === namedParam(source.data) : true);
 
   if (source.isPending) return <SourcePageSkeleton />;
   if (source.isError) {

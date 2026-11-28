@@ -3,7 +3,9 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
-import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { registerPluginTools } from '../../../plugins/lib/plugin-tools.js';
+import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 
 /** The built-in agent's tools, as the API's MCP server lists them, with their input schemas. */
 async function serverTools() {
@@ -212,5 +214,23 @@ describe('where the design and comment tools work', () => {
     expect(stepPlaces(otterflo('design_add_asset'), { path: '/Marketing/a.design', name: 'x.png', from: 7 })).toBe(UNPLACED);
     expect(stepPlaces(otterflo('reply_comment'), { comment: 'c1', text: 'Done' })).toBe(UNPLACED);
     expect(stepPlaces(otterflo('design_bind_data'), { path: '/Marketing/a.design', source: 's1', sql: 'select 1' })).toBe(UNPLACED);
+  });
+});
+
+describe('where the plugin tools work', () => {
+  it('knows every plugin tool, and every argument of each', async () => {
+    const server = new McpServer({ name: 'otterflo', version: '0' });
+    registerPluginTools(server, () => ({}) as never, {}, undefined);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(clientSide);
+    const { tools } = await client.listTools();
+    await client.close();
+    expect(tools.map((tool) => tool.name).sort()).toEqual(Object.keys(PLUGIN_TOOL_ARGS).sort());
+    for (const tool of tools) {
+      // A new argument fails here until it is known: a plugin tool works in no folder, whatever it names.
+      expect(Object.keys(tool.inputSchema.properties ?? {}).sort(), tool.name).toEqual([...PLUGIN_TOOL_ARGS[tool.name]!].sort());
+    }
   });
 });

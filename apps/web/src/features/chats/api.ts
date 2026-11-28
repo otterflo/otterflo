@@ -50,6 +50,8 @@ export interface ShareCheck {
     hidden: Array<{ rootId: string; name: string; items: number }>;
     /** Servers before data sources leave it out. */
     dataSources?: Array<{ sourceId: string; name: string; items: number }>;
+    /** App accounts the chat's agents used that they couldn't use. Servers before plugins leave it out. */
+    plugins?: Array<{ accountId: string; name: string; items: number }>;
   }>;
 }
 
@@ -109,10 +111,17 @@ export const chatsApi = {
     if (options.limit) params.set("limit", String(options.limit));
     return parseApprovals(await api.request<unknown>("GET", `${ws(workspaceId)}/approvals?${params}`));
   },
-  decideApproval: async (approvalId: string, decision: ApprovalDecision, message?: string): Promise<Approval> => {
+  /** `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers"). */
+  decideApproval: async (
+    approvalId: string,
+    decision: ApprovalDecision,
+    message?: string,
+    inputs?: Array<Record<string, unknown> | null>,
+  ): Promise<Approval> => {
     const answer = await api.request<unknown>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, {
       decision,
       ...(message?.trim() ? { message: message.trim() } : {}),
+      ...(inputs ? { inputs } : {}),
     });
     const parsed = parseApproval(answer);
     if (!parsed) throw new Error("The answer was saved, but it came back in a form this page can't read. Reload to see it.");

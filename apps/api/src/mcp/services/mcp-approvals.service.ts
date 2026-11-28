@@ -16,6 +16,8 @@ import { approvalDetails, approvalTitle, redactInput } from '../lib/approval-tex
 const POLL_MS = 2_000;
 /** After this many approvals of a run time out, its calls that need one are refused at once. */
 export const MAX_EXPIRED_APPROVALS = 2;
+/** Redis keys saying an MCP server instance holds a plugin card's call (contracts/plugins.md, "Waiting actions"). */
+const PLUGIN_HELD_PREFIX = 'otterflo:plugins:held:';
 
 /** The run a held tool call belongs to. */
 export interface HeldRun {
@@ -170,6 +172,100 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
           'expired',
         );
     }
+  }
+
+  /**
+   * A write to an app account under Ask (contracts/plugins.md, "Approval cards for writes"): its
+   * card carries `plugin` (the preview) and expires at `expiresAt` (24 hours), while the call is
+   * held for MCP_APPROVAL_TIMEOUT_SECONDS only. Unanswered by then, the card stays pending as a
+   * waiting action (`plugin.waiting`), the run goes on, and the call answers `waiting`. A Redis key
+   * says the card is held, so a decision made meanwhile is left to the holder.
+   */
+  async holdPluginCard(input: {
+    run: HeldRun;
+    args: Record<string, unknown>;
+    signal: AbortSignal;
+    card: { title: string; details: string; plugin: Record<string, unknown> };
+    expiresAt: Date;
+    onCard: (approvalId: string) => Promise<void>;
+  }): Promise<{ status: 'allowed' | 'waiting'; approvalId: string } | { status: 'refused'; approvalId: string | null; result: CallToolResult }> {
+    const { run } = input;
+    const approvalId = randomUUID();
+    const deadline = new Date(Date.now() + this.timeoutSeconds * 1000);
+    let wake: () => void = () => {};
+    const woken = new Promise<void>((resolve) => (wake = resolve));
+    this.waiters.set(approvalId, () => wake());
+    const onAbort = () => wake();
+    input.signal.addEventListener('abort', onAbort, { once: true });
+    const heldKey = `${PLUGIN_HELD_PREFIX}${approvalId}`;
+    let held = false;
+    try {
+      await this.redis.client.set(heldKey, '1', 'EX', this.timeoutSeconds + 60).catch(() => undefined);
+      await input.onCard(approvalId);
+      await this.streams.appendEvent(run.id, 'approval.requested', {
+        approval: {
+          id: approvalId,
+          runId: run.id,
+          tool: 'run_plugin_api',
+          title: input.card.title,
+          details: input.card.details,
+          input: redactInput(input.args),
+          requestedFor: run.startedBy,
+          createdAt: new Date().toISOString(),
+          status: 'pending',
+          source: 'mcp',
+          expiresAt: input.expiresAt.toISOString(),
+          plugin: input.card.plugin,
+        },
+      });
+      await this.streams.hold(run.id, approvalId, 'hold').then(
+        () => (held = true),
+        (error: unknown) => this.logger.warn(`Run ${run.id}: could not pause its clock for approval ${approvalId}: ${String(error)}`),
+      );
+      let outcome = await this.wait(approvalId, deadline, woken, input.signal);
+      if (outcome.status === 'expired' || outcome.status === 'gone') {
+        // The hold is over: a decision from now on is the decision hook's. Read once more, in case one just landed.
+        await this.redis.client.del(heldKey).catch(() => undefined);
+        outcome = (await this.read(approvalId)) ?? { status: 'expired' };
+        if (outcome.status === 'expired') {
+          await this.dataSource.query(
+            `UPDATE "approvals" SET "plugin" = COALESCE("plugin", '{}'::jsonb) || '{"waiting": true}'::jsonb WHERE "id" = $1 AND "status" = 'pending'`,
+            [approvalId],
+          );
+          await this.streams
+            .appendEvent(run.id, 'approval.resolved', { approvalId, status: 'waiting', decision: null, by: null })
+            .catch((error: unknown) => this.logger.warn(`Could not record that approval ${approvalId} waits: ${String(error)}`));
+          return { status: 'waiting', approvalId };
+        }
+      }
+      if (outcome.status === 'allowed') return { status: 'allowed', approvalId };
+      if (outcome.status === 'denied') {
+        return {
+          status: 'refused',
+          approvalId,
+          result: toolError(
+            outcome.message
+              ? `The person you work for said no: ${outcome.message} Don't try it again; carry on without it.`
+              : "The person you work for said no. Don't try it again; carry on without it, or say what you need in your last message.",
+            'denied',
+          ),
+        };
+      }
+      return { status: 'refused', approvalId, result: toolError('The run ended before anyone answered, so the call did not run.', 'canceled') };
+    } catch (error) {
+      this.logger.error(`Run ${run.id}: holding a plugin call for an approval failed: ${String(error)}`);
+      return { status: 'refused', approvalId: null, result: toolError('Otterflo could not ask for an approval just now. Try again in a moment.') };
+    } finally {
+      this.waiters.delete(approvalId);
+      input.signal.removeEventListener('abort', onAbort);
+      await this.redis.client.del(heldKey).catch(() => undefined);
+      if (held) await this.streams.hold(run.id, approvalId, 'release').catch(() => undefined);
+    }
+  }
+
+  /** Whether an MCP server instance holds a plugin card's call now. */
+  async pluginCardHeld(approvalId: string): Promise<boolean> {
+    return (await this.redis.client.exists(`${PLUGIN_HELD_PREFIX}${approvalId}`).catch(() => 0)) === 1;
   }
 
   /** Waits for a decision, the deadline, the run's end or the agent hanging up. */

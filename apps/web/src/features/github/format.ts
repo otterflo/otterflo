@@ -168,7 +168,7 @@ export function commitDate(iso: string | null | undefined, now: Date = new Date(
   return SHORT_DAY.format(at);
 }
 
-/** A repo's last push in the Connections table (W113b): "updated 2 hours ago", "updated yesterday". */
+/** A repo's last push in the Plugins table (W113b): "updated 2 hours ago", "updated yesterday". */
 export function updatedAgo(iso: string | null | undefined, now: Date = new Date()): string | null {
   if (!iso) return null;
   const age = now.getTime() - new Date(iso).getTime();

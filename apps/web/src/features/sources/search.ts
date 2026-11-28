@@ -1,4 +1,4 @@
-/** The source page's search (`/connections/:sourceId?tab=masking&table=public.contacts`). */
+/** The source page's search (`/plugins/:sourceId?tab=masking&table=public.contacts`). */
 export type SourceTab = "tables" | "masking" | "access";
 
 export interface SourceSearch {

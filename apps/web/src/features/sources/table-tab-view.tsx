@@ -77,7 +77,7 @@ export function TableTabView({ id }: { id: string }) {
       manage={workspace.role !== "member"}
       crumbs={crumbs}
       onManage={(next) =>
-        void navigate({ ...at.connection(data), search: { table: tab.tableId, ...(next === "tables" ? {} : { tab: next }) } })
+        void navigate({ ...at.database(data), search: { table: tab.tableId, ...(next === "tables" ? {} : { tab: next }) } })
       }
     />
   );

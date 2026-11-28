@@ -9,17 +9,18 @@ import { ChatAccessRequest } from './entities/chat-access-request.entity.js';
 import { AccessRequestsService } from './services/access-requests.service.js';
 import { ChatReadersService } from './services/chat-readers.service.js';
 import { ShareRootsService } from './services/share-roots.service.js';
+import { PluginUsesService } from './services/plugin-uses.service.js';
 import { SourceUsesService } from './services/source-uses.service.js';
 
 /**
  * Who reads a shared chat, and which folders (share roots) its parts used, for the hidden parts
- * of contracts/chat-sharing.md, and the data sources its runs looked at, as which audience; and
- * requests for access to a chat. Runs and chats both build on it, so it depends on neither.
+ * of contracts/chat-sharing.md, the data sources its runs looked at, as which audience, and the
+ * app accounts they used; and requests for access to a chat. Runs and chats both build on it, so it depends on neither.
  */
 @Module({
   imports: [TypeOrmModule.forFeature([Chat, ChatMember, ChatAccessRequest]), TasksModule, WorkspacesModule],
   controllers: [AccessRequestsController],
-  providers: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService],
-  exports: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService],
+  providers: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService],
+  exports: [ShareRootsService, ChatReadersService, AccessRequestsService, SourceUsesService, PluginUsesService],
 })
 export class SharingModule {}

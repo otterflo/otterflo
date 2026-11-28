@@ -143,6 +143,14 @@ const desktopSignInRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/auth/desktop-sign-in"), "DesktopSignInPage"),
 });
 
+// The tab a provider's sign-in comes back to (W121b, contracts/plugins.md): it tells the tab that
+// started the connect and closes itself. Signed in or out; it reads its query string itself.
+const pluginConnectedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/plugins/connected",
+  component: lazyRouteComponent(() => import("@/features/plugins/connected-page"), "PluginConnectedPage"),
+});
+
 // `/` and the picker (W90) ------------------------------------------------------------------
 
 /**
@@ -253,6 +261,7 @@ const routeTree = rootRoute.addChildren([
   newWorkspaceRoute,
   inviteRoute,
   desktopSignInRoute,
+  pluginConnectedRoute,
   // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
   ...desktopRoutes(rootRoute),
   workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),

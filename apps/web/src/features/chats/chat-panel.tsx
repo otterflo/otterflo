@@ -358,7 +358,7 @@ export function ChatPanel({
                     <article key={item.key} className="flex flex-col gap-2.5">
                       <span className="text-sm font-semibold">{item.message.author.agent?.name ?? "Agent"}</span>
                       {item.message.hidden ? (
-                        <HiddenAnswer sources={item.message.sources} dataSources={item.message.dataSources} />
+                        <HiddenAnswer sources={item.message.sources} dataSources={item.message.dataSources} plugins={item.message.plugins} />
                       ) : (
                         <ChatMarkdown text={item.message.content} />
                       )}

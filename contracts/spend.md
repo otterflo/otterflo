@@ -149,6 +149,18 @@ The model proxy (`contracts/agent-runs.md`, "Model proxy") never spends money it
 - An API that can't be reached for about a minute counts as a refusal ("Otterflo couldn't check the workspace's budgets, so it stopped the run's model calls."): money is never spent without a budget's say.
 - **Settling.** The run's last event (`run.finished` or `run.failed`) carries its `usage`. Once the API stores it, it charges `usage.costCents` (or the last `spentCents` the run reported, if more) and gives back what the run borrowed and didn't spend. A last event without `usage` (the runner stopped in the middle of the run) is charged everything the run borrowed: what its calls cost can't be known, so the budgets assume the most. Settling happens once, however many times the run-ended listeners are called.
 
+## Plugin calls
+
+**Status: contract, 2026-11-28 (`contracts/plugins.md`, "Spend"). Not built.** PrimaryAPI charges credits for each plugin call it answers. Otterflo counts them in money, so the same budgets hold.
+
+- **Price.** Credits are counted in cents: a credit costs `PLUGIN_CREDIT_CENTS` cents (a decimal, such as `0.5`), or PrimaryAPI's price when that is unset. Direct mailboxes cost nothing.
+- **Before a call,** the API asks PrimaryAPI's quote for its `maxCredits` and holds that much of the run's own limit (`budget.maxCostCents`) and of each monthly budget that charges the run: its person, its team, the workspace. A call that doesn't fit is refused before it runs: "This run's budget is used up, so the call to gmail.send did not run." **After it,** the API charges what the call cost and releases the rest.
+- **A waiting write** approved after its run ended charges the monthly budgets of the run's month.
+- **An API key's call** (no run) charges its owner and the workspace.
+- **Apart from model spend.** Plugin calls are tracked in `run_spend.plugin_held_cents` and `plugin_spent_cents`, not in what the model proxy borrows. The run's own limit covers both. The run's `usage` and Usage gain `plugins: { calls, credits, costCents }`.
+- A call PrimaryAPI refuses, a `found: false` answer and a declined or expired card cost nothing.
+- **Open, not built:** what plugin calls cost on Otterflo cloud, and any included allowance for them.
+
 ## At 80% and 100%
 
 When a budget's spend for the month reaches 80% of its limit, and again at 100%, the budget's owners get an Inbox item: the workspace's owners and admins. Teams have no admins, so a team's budget goes to the workspace's owners and admins too. A budget that refuses a run or a slice counts as 100%. Each level comes once a month for each limit: raising a limit lets it come again at the new one. Once the 100% item is there, the same month's and limit's 80% item leaves the list. The person whose budget it is and the team's members aren't told: a refused run tells them.
@@ -195,7 +207,7 @@ The runner prices calls with its own table (`apps/runner/src/prices.rs`), which 
 |---|---|
 | `spend_budgets` | One row per budget: scope, team or person, `limit_cents` |
 | `spend_totals` | The ledger: for each workspace, month and scope (`subject_id` is the workspace, team or person), `spent_cents` and `held_cents` (numeric, hundredths of a cent) |
-| `run_spend` | One row per run: who it charges (person, team), its month, `money`, what it borrowed, holds and spent, and when it settled |
+| `run_spend` | One row per run: who it charges (person, team), its month, `money`, what it borrowed, holds and spent, what its plugin calls hold and spent (`plugin_held_cents`, `plugin_spent_cents`), and when it settled |
 | `budget_notices`, `budget_notice_done` | The 80% and 100% items, and who marked them done |
 | `model_prices` | Workspaces' prices for OpenAI-compatible models |
 | `spend_requests` | Requests to go over a budget: the asker, the budget a refusal named and every spent budget that charged the run (`budget_ids`), what to start once allowed, the answer and the run it started |

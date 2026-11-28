@@ -23,6 +23,7 @@ pub mod prices;
 pub mod protocol;
 pub mod proxy;
 pub mod records;
+pub mod registry_proxy;
 pub mod remote;
 pub mod rules;
 pub mod runner;

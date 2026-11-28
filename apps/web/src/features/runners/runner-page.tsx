@@ -359,7 +359,7 @@ function Serves({ runner, workspaceId, sources }: { runner: Runner; workspaceId:
       </ServeRow>
       <ServeRow label="Databases">
         {sources.length === 0 ? (
-          <span className="text-sm text-muted-foreground">None. Connect Postgres from this runner in Connections.</span>
+          <span className="text-sm text-muted-foreground">None. Connect Postgres from this runner in Plugins.</span>
         ) : (
           <ul className="flex w-full flex-col gap-1.5">
             {sources.map((source) => (
@@ -378,7 +378,7 @@ function Serves({ runner, workspaceId, sources }: { runner: Runner; workspaceId:
                       {source.status === "ready" || source.status === "warning" ? "Reachable" : statusLabel(source.status)}
                     </span>
                   )}
-                  <Link {...at.connection(source)} className="text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
+                  <Link {...at.database(source)} className="text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
                     Move
                   </Link>
                 </span>

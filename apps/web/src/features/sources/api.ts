@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { errorFromResponse, networkError } from "@/lib/http/errors";
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
-const src = (sourceId: string) => `/v1/sources/${encodeURIComponent(sourceId)}`;
+const src = (sourceId: string) => `/v1/plugins/databases/${encodeURIComponent(sourceId)}`;
 
 // Types -----------------------------------------------------------------------------------
 
@@ -217,7 +217,7 @@ export const sourceKeys = {
 export const sourcesQuery = (workspaceId: string) =>
   queryOptions({
     queryKey: sourceKeys.all(workspaceId),
-    queryFn: () => api.request<Source[]>("GET", `${ws(workspaceId)}/sources`),
+    queryFn: () => api.request<Source[]>("GET", `${ws(workspaceId)}/plugins/databases`),
     staleTime: 30_000,
   });
 
@@ -285,7 +285,7 @@ function useStoreSource(workspaceId: string) {
 export function useCreateSource(workspaceId: string) {
   const store = useStoreSource(workspaceId);
   return useMutation({
-    mutationFn: (input: CreateSourceInput) => api.request<Source>("POST", `${ws(workspaceId)}/sources`, input),
+    mutationFn: (input: CreateSourceInput) => api.request<Source>("POST", `${ws(workspaceId)}/plugins/databases`, input),
     onSuccess: store,
   });
 }

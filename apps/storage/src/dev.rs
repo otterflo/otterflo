@@ -198,7 +198,21 @@ pub fn all_actions() -> Vec<String> {
 
 const USAGE: &str = "\
 otterflo-storage [serve]
-      Run the storage service (the default).
+      Run the storage service (the default). It checks its object storage first.
+
+  check
+      Check the object storage settings (STORAGE_BACKEND and the rest): write, read, read a
+      range of, and delete a probe object. docs/self-hosting/storage.md lists the settings.
+
+  migrate --to <file or KEY=VALUE> [--to …] [options]
+      Copy every chunk from the current object storage to the one --to describes. Each --to is
+      a file of storage settings (the .env format; keep secrets there) or one KEY=VALUE; the
+      target reads nothing else from the environment. Safe to stop and run again: chunks the
+      target already has are skipped.
+        --dry-run           count what would be copied, copy nothing
+        --workspace <id>    only this workspace's chunks; repeatable (default: every workspace)
+        --jobs <n>          chunks copied at once, default 16
+        --sample <n>        chunks read back from the target and checked by hash, default 100
 
 DEVELOPMENT ONLY (debug builds):
 

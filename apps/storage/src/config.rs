@@ -2,6 +2,7 @@
 
 use anyhow::{Context, bail};
 
+use crate::backend::StorageSettings;
 use crate::gates::CommitLimits;
 
 #[derive(Debug, Clone)]
@@ -10,7 +11,8 @@ pub struct Config {
     pub database_url: String,
     /// Unset: change events are not added to the Redis Stream.
     pub redis_url: Option<String>,
-    pub s3: S3Config,
+    /// Where chunks are kept (`STORAGE_BACKEND` and its settings).
+    pub storage: StorageSettings,
     pub keys: KeyConfig,
     pub token_issuer: String,
     pub token_audience: String,
@@ -18,16 +20,6 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// `COMMIT_READBACK_LIMIT` and `COMMIT_READBACK_LIMIT_PER_WORKSPACE`.
     pub commit_limits: CommitLimits,
-}
-
-#[derive(Debug, Clone)]
-pub struct S3Config {
-    /// Unset: AWS S3. Set for R2 (`https://<account>.r2.cloudflarestorage.com`) or versitygw.
-    pub endpoint: Option<String>,
-    pub bucket: String,
-    pub region: String,
-    pub access_key_id: Option<String>,
-    pub secret_access_key: Option<String>,
 }
 
 /// Where token signing keys come from.
@@ -78,9 +70,7 @@ impl Config {
         };
         let keys = match (var("DEV_JWKS_JSON"), var("JWKS_URL")) {
             (Some(_), _) if !cfg!(debug_assertions) => {
-                bail!(
-                    "DEV_JWKS_JSON is for development and only honored by debug builds; unset it"
-                )
+                bail!("DEV_JWKS_JSON is for development and only honored by debug builds; unset it")
             }
             (Some(jwks), _) => KeyConfig::DevJwks(jwks),
             (None, Some(url)) => KeyConfig::Url(url),
@@ -90,13 +80,7 @@ impl Config {
             port,
             database_url: required("DATABASE_URL")?,
             redis_url: var("REDIS_URL"),
-            s3: S3Config {
-                endpoint: var("S3_ENDPOINT"),
-                bucket: required("S3_BUCKET")?,
-                region: var("S3_REGION").unwrap_or_else(|| "auto".into()),
-                access_key_id: var("S3_ACCESS_KEY_ID"),
-                secret_access_key: var("S3_SECRET_ACCESS_KEY"),
-            },
+            storage: StorageSettings::from_env()?,
             keys,
             token_issuer: var("TOKEN_ISSUER").unwrap_or_else(|| "otterflo-api".into()),
             token_audience: var("TOKEN_AUDIENCE").unwrap_or_else(|| "otterflo-storage".into()),

@@ -62,17 +62,18 @@ The desktop app signs in through the browser with PKCE (`contracts/desktop.md`, 
 
 ### Data retention
 
-A daily sweep (`src/retention`) keeps only what the Privacy Policy says (`apps/website/content/legal/privacy.md`, "How long we keep information"):
+A daily sweep (`src/retention`) keeps only what the Privacy Policy says (its "How long we keep information"; the policy is on the website, in its own repository, `otterflo/otterflo-website`):
 
 | What | When | How |
 |---|---|---|
 | Sign-in session records, with their IP address and browser | Within 90 days after they end | Signing out (or Sign out the others) deletes a session at once; an expired one is deleted by 90 days after its `expires_at` |
 | A company lookup's email address and client address (`contracts/onboarding.md`, "Company lookup") | Up to 30 days after the lookup | Cleared on a lookup a workspace was made from, which keeps its row; any other lookup is deleted |
+| A plugin action: what an agent did with an app account, in a line (`contracts/plugins.md`, "Actions") | 90 days after the call | Deleted |
 
-The sweep runs once a day, so it takes what is a day short of each limit (sessions that ended 89 days ago or more, lookups 29 days old or more): whatever reaches the limit is gone by then.
+The sweep runs once a day, so it takes what is a day short of each limit (sessions that ended 89 days ago or more, lookups 29 days old or more, plugin actions 89 days old or more): whatever reaches the limit is gone by then.
 
 - Every API instance checks each hour. The one that takes the Redis lock `otterflo:retention:daily` (for 23 hours) sweeps, so one sweep runs a day however many instances there are. While Redis is down, no instance sweeps; they check again in an hour.
-- Each statement changes at most 1,000 rows, chosen `FOR UPDATE SKIP LOCKED`, and runs again until fewer are left. A step that fails is logged and tried the next day; the other step still runs.
+- Each statement changes at most 1,000 rows, chosen `FOR UPDATE SKIP LOCKED`, and runs again until fewer are left. A step that fails is logged and tried the next day; the other steps still run.
 
 ### Settings · Account
 
@@ -106,7 +107,7 @@ Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it re
 
 ### One workspace per request
 
-Every request that acts in a workspace names it: in its path (`/v1/workspaces/:id/…`), by the item it names (a chat, a run, a routine, a source belongs to one workspace), or with `?workspaceId=` (task routes, by readable ID). A session's active workspace never decides, so two tabs on two workspaces each act in their own. An API key and a run token act in their own workspace.
+Every request that acts in a workspace names it: in its path (`/v1/workspaces/:id/…`), by the item it names (a chat, a run, a routine, a plugin belongs to one workspace), or with `?workspaceId=` (task routes, by readable ID). A session's active workspace never decides, so two tabs on two workspaces each act in their own. An API key and a run token act in their own workspace.
 
 - `/v1/tasks/:taskId…` (`contracts/tasks-api.md`): a signed-in person in more than one workspace must pass `?workspaceId=` (`400` `invalid` otherwise); someone in one workspace may leave it out.
 - `lastActiveAt` counts a session request for the workspace in its path or its `?workspaceId=` ("Members").
@@ -381,7 +382,7 @@ Each kind of item comes from its own list, and the web app puts them together:
 
 | Kind | What it is | Needs you until | List |
 |---|---|---|---|
-| `approval` | An agent's tool call waiting for the person a run acts for | It is answered or expires | `GET /v1/workspaces/:id/approvals` |
+| `approval` | An agent's tool call waiting for the person a run acts for. A write to an app account waits up to 24 hours, past its run's end (`contracts/plugins.md`, "Waiting actions") | It is answered or expires | `GET /v1/workspaces/:id/approvals` |
 | `review` | A run of theirs that ended with changed files, or a task run that finished | Marked done, or every file kept or rewound | `GET /v1/workspaces/:id/inbox/reviews` |
 | `access_request` | Someone asks for access to a chat the caller answers for: its creator, or owners and admins once the creator has left (`contracts/chat-sharing.md`, "Requesting access") | It is approved, denied, withdrawn or expires | `GET /v1/workspaces/:id/inbox/access-requests` |
 | `access_denied` | A request of the caller's for access to a chat was denied | Marked done | `GET /v1/workspaces/:id/inbox/access-requests` |
@@ -389,7 +390,7 @@ Each kind of item comes from its own list, and the web app puts them together:
 | `budget_spent` | A monthly budget reached 100%, or refused a run or a slice. Owners and admins | Marked done | `GET /v1/workspaces/:id/inbox/budgets` |
 | `spend_request` | Someone asks to go over a monthly budget that refused their run. Owners and admins, never the asker (`contracts/spend.md`, "Asking to go over") | It is allowed, raised, denied or expires | `GET /v1/workspaces/:id/inbox/spend-requests` |
 | `spend_outcome` | A request of the caller's to go over a budget was allowed, raised, denied or expired | Marked done | `GET /v1/workspaces/:id/inbox/spend-requests` |
-| `routine_paused` | Otterflo paused a routine (`failures`, `lost_access`, `taken_over`): for its owner. One whose owner left (`owner_left`): for the owners and admins (`contracts/routines.md`, "Pausing") | Marked done | `GET /v1/workspaces/:id/inbox/routines` |
+| `routine_paused` | Otterflo paused a routine (`failures`, `lost_access`, `taken_over`, `plugin_disconnected`: an account it used was disconnected, `contracts/plugins.md`, "Disconnecting"): for its owner. One whose owner left (`owner_left`): for the owners and admins (`contracts/routines.md`, "Pausing") | Marked done | `GET /v1/workspaces/:id/inbox/routines` |
 | `join_request` | Someone who isn't in the workspace asks to join (W89). Owners and admins ("Asking to join") | It is approved, denied or expires | `GET /v1/workspaces/:id/inbox/join-requests` |
 
 | Method and path | Body | Returns |
@@ -426,6 +427,19 @@ Each kind of item comes from its own list, and the web app puts them together:
 
 Runs that start by themselves, on a schedule, a change in a folder or a task, or a webhook, acting for their owner: `GET`, `POST /v1/workspaces/:id/routines`; `GET`, `PATCH`, `DELETE /v1/routines/:routineId` and its `pause`, `resume`, `run`, `take-over`, `webhook-secret` and `firings`; and the public `POST /v1/hooks/:hookId`, signed with the routine's secret. All in `contracts/routines.md`.
 
+## Plugins
+
+Everything external a workspace's agents use: app accounts (through PrimaryAPI, or an IMAP mailbox on Otterflo's own client), GitHub and its repos, and databases. All in `contracts/plugins.md`, which also has the old routes each one replaces ("Routes: old and new"); GitHub's and databases' own rules stay in `contracts/github.md` and `contracts/data-sources.md`.
+
+| Method and path | Returns |
+|---|---|
+| `GET /v1/workspaces/:id/plugins`, `GET /v1/workspaces/:id/plugins/catalog` | Every plugin the caller can see, by group; what can be connected here |
+| `GET`, `PUT`, `DELETE /v1/workspaces/:id/plugins/primaryapi` | The PrimaryAPI link: its mode, and on a self-hosted server the key an owner pastes |
+| `GET /v1/workspaces/:id/plugins/accounts`, `POST …/accounts/connect`, `POST …/accounts/imap`, `POST …/accounts/key`; `GET`, `PATCH`, `DELETE /v1/plugins/accounts/:accountId` and its `reconnect`, `test` and `actions`; `GET`, `DELETE /v1/plugins/connect-flows/:flowId` | App accounts: connecting, rules, who can use them, their actions, disconnecting |
+| `/v1/workspaces/:id/plugins/databases`, `/v1/plugins/databases/:databaseId…` | Databases (were `/sources`) |
+| `/v1/workspaces/:id/plugins/github…`, `/v1/workspaces/:id/plugins/repos`, `/v1/plugins/repos/:mountId…` | GitHub and repo mounts (were `/github` and `/repos`) |
+| `GET /v1/plugins/connect/return/:state`, `POST /v1/plugins/primaryapi/events[/:hookId]`, `GET /oauth/:provider/callback` | Public: a sign-in's return, PrimaryAPI's signed events, the sign-in address of a workspace's own apps |
+
 ## Spend
 
 Monthly budgets, model prices and usage are in `contracts/spend.md`:
@@ -435,6 +449,8 @@ Monthly budgets, model prices and usage are in `contracts/spend.md`:
 | `GET`, `PUT /v1/workspaces/:id/budgets`, `DELETE /v1/workspaces/:id/budgets/:budgetId` | The workspace's, teams' and people's monthly budgets, with this month's spend. Changes by owners and admins |
 | `GET`, `PUT /v1/workspaces/:id/model-prices`, `DELETE /v1/workspaces/:id/model-prices/:priceId` | Prices for OpenAI-compatible models. Changes by owners and admins |
 | `GET /v1/workspaces/:id/usage?month=YYYY-MM` | `200` Usage: totals by team, person, agent and model, and the top runs. Owners and admins see the workspace; members only their own runs |
+
+Plugin calls through PrimaryAPI cost credits, which count in money in the same budgets and in Usage (`contracts/plugins.md`, "Spend").
 
 ## Move tickets
 
@@ -490,6 +506,7 @@ Tools. Paths are workspace paths; the first segment is the team folder, as in `/
 | `workspace_map`, `describe_folder` | `{ path?, depth? }`, `{ path }` | The layout of the folders the person can open, as Markdown, top levels first and at most about 2,000 tokens; one folder in full, as JSON (`contracts/workspace-map.md`). Both only read |
 | `post_message` | `{ text, attachments?: [path] }` | Only for a run token whose run has `posts`. Posts to the people in the run's own chat (a task run: a comment on its own task). At most 20 a run. `contracts/agent-runs.md`, "Posts and the session" |
 | `list_sources`, `describe_source`, `query_source` | See `contracts/data-sources.md` | The data sources the run's person can query, their tables and columns as that person's audience sees them, and read-only query results with masking applied. `query_source` asks by default |
+| `list_plugins`, `find_plugin_apis`, `describe_plugin_api`, `run_plugin_api`, `get_plugin_result` | See `contracts/plugins.md`, "Agent tools" | The plugins the run can use, the APIs its app accounts offer, and running them through Otterflo (never PrimaryAPI's key or MCP server). Reads run; a write follows its account's rules, by default an approval card that shows exactly what goes out, and waits up to 24 hours. The group `plugins`, "Use plugins" |
 | `list_routines`, `create_routine`, `update_routine` | See `contracts/routines.md`, "MCP tools" | The routines the person can see; a new one that acts for the run's person (or the key's owner); changes, pause and resume. Making and changing ask by default, and a run a routine started can't do either. No webhook secret is ever returned |
 | `list_comments`, `add_comment`, `reply_comment`, `resolve_comment` | See `contracts/design.md`, "Comments" | The comment threads on a design or file the person can see, as their path resolves with the file tools' token (a task run: its team only); a new thread, pinned to an artboard or layer on a design; a reply; resolving a thread. Writing them is Allowed by default (the `design` group), and their agent mentions start no run |
 | `design_create`, `design_get_info`, `design_get_layers`, `design_get_html`, `design_check`, `design_create_artboard`, `design_write_html`, `design_update_styles`, `design_set_text`, `design_rename_nodes`, `design_move_nodes`, `design_duplicate_nodes`, `design_delete_nodes`, `design_add_asset` | See `contracts/design.md`, "Agents: the design tools" | Designs (`.design` folders of HTML artboards) as the person, with the file tools' token (a task run: its team only; a run kept to one folder writes there only). Writes go through the sanitizer and answer what it removed and brand warnings; each call publishes `design.activity` on the design's activity stream. The read tools are in the `read` group; the others are in `design`, Allowed by default |

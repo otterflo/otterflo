@@ -204,6 +204,8 @@ impl RemoteRunner {
             // Nor repos yet (contracts/github.md, "Not in v1").
             git: None,
             view: None,
+            // Nor a registry proxy: its sandboxes' network is its own machine's.
+            registry: None,
         });
         let images = parse_images(config.images.as_deref(), &default_images());
         tracing::info!(

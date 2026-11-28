@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { APPROVAL_DECISIONS, APPROVAL_STATUSES, type ApprovalDecision, type ApprovalStatus } from '../entities/approval.entity.js';
 
@@ -14,6 +14,19 @@ export class DecideApprovalDto {
   @IsString()
   @MaxLength(2000)
   message?: string;
+
+  @ApiPropertyOptional({
+    type: 'array',
+    items: { type: 'object', nullable: true, additionalProperties: true },
+    description:
+      'A write to an app account only (contracts/plugins.md, "Approval cards for writes"): the edited calls, in order, one per item of the card; ' +
+      '`null` drops one. Checked against the API before anything runs.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  inputs?: Array<Record<string, unknown> | null>;
 }
 
 class ApprovalRunDto {
@@ -79,6 +92,16 @@ export class ApprovalDto {
       'Null when the run waits as long as it takes.',
   })
   expiresAt: Date | null;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    description:
+      'A write to an app account (contracts/plugins.md, "Approval cards for writes"): `{ account, api, ability, items, preview, rule, notes, editable, waitsUntil }`, ' +
+      'and `waiting: true` once its call stopped being held. Null on every other card.',
+  })
+  plugin: Record<string, unknown> | null;
 
   @ApiProperty({ type: ApprovalRunDto, description: 'Where the run came from, for the Inbox.' })
   run: ApprovalRunDto;

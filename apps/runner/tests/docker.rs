@@ -914,3 +914,354 @@ async fn opencode_claude_code_and_the_built_in_agent_start_with_only_their_folde
         }
     }
 }
+
+/// The registry proxy (contracts/agent-runs.md, "Registry proxy"): a sandbox on an internal
+/// network, with no internet, installs from npm, PyPI and crates.io through the runner's proxy,
+/// and reaches nothing else. Needs the OpenCode image (make sandbox-image) and the registries;
+/// run from the runner's container, which joins the sandbox's network as the proxy's host.
+#[tokio::test]
+async fn installs_through_the_registry_proxy_and_reaches_nothing_else() {
+    use otterflo_runner::registry_proxy::{RegistryProxy, RegistryProxyOptions};
+    if !enabled() {
+        return;
+    }
+    let engine = engine();
+    if !engine.image_exists(SANDBOX_IMAGE).await.unwrap_or(false) {
+        eprintln!("Skipped: build {SANDBOX_IMAGE} first (make sandbox-image)");
+        return;
+    }
+    let port = std::net::TcpListener::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let proxy = RegistryProxy::start(RegistryProxyOptions {
+        host: "0.0.0.0".into(),
+        port,
+        public_url: format!("http://registry.otterflo.internal:{port}"),
+        no_proxy: vec!["registry.otterflo.internal".into()],
+        connect_to: Default::default(),
+    })
+    .await
+    .unwrap();
+    let provider = DockerProvider::new(
+        engine.clone(),
+        ProviderOptions {
+            image: Some(SANDBOX_IMAGE.into()),
+            command: Some(command(&["sleep", "86400"])),
+            init: true,
+            name_prefix: "otterflo-runner-test-".into(),
+            egress_network: "otterflo-runner-test-egress".into(),
+            limits: Limits {
+                cpus: 2.0,
+                memory_mb: 1536,
+                pids: 512,
+            },
+            run_networks: Some(RunNetworks {
+                attach: vec![(
+                    otterflo_runner::config::hostname(),
+                    "registry.otterflo.internal".into(),
+                )],
+                subnets: "10.214.0.0/16".into(),
+            }),
+            disk: Some(Disk::default()),
+            ..Default::default()
+        },
+    );
+    let sandbox = provider
+        .create(CreateOptions {
+            network: Some(SandboxNetwork::Internal),
+            workdir: Some("/workspace".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let opened = proxy.open("run-registry");
+    let run = |script: &str, seconds: u64| {
+        let sandbox = sandbox.clone();
+        let env = opened.env.clone();
+        let script = script.to_string();
+        async move {
+            sandbox
+                .exec(
+                    &command(&["sh", "-c", &script]),
+                    ExecOptions {
+                        cwd: Some("/workspace".into()),
+                        env,
+                        timeout: Some(Duration::from_secs(seconds)),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let said = |out: &ExecResult| format!("{}\n{}", out.stdout_text(), out.stderr);
+    let checked = async {
+        let npm = run("mkdir -p npm && cd npm && npm init -y >/dev/null && npm install --no-audit --no-fund left-pad@1.3.0 >/dev/null 2>&1 && test -f node_modules/left-pad/package.json && echo npm-ok", 300).await;
+        assert!(npm.stdout_text().contains("npm-ok"), "npm: {}", said(&npm));
+        let pip = run("python3 -m venv venv && venv/bin/pip install -q --disable-pip-version-check six==1.17.0 && venv/bin/python -c 'import six; print(\"pip-ok\")'", 300).await;
+        assert!(pip.stdout_text().contains("pip-ok"), "pip: {}", said(&pip));
+        let uv = run("uv pip install -q --python venv/bin/python idna==3.10 && venv/bin/python -c 'import idna; print(\"uv-ok\")'", 300).await;
+        assert!(uv.stdout_text().contains("uv-ok"), "uv: {}", said(&uv));
+        let cargo = run("mkdir -p crate/src && cd crate && printf '[package]\\nname = \"probe\"\\nversion = \"0.1.0\"\\nedition = \"2021\"\\n\\n[dependencies]\\nitoa = \"=1.0.15\"\\n' > Cargo.toml && echo 'fn main() { println!(\"{}\", itoa::Buffer::new().format(42)); }' > src/main.rs && cargo fetch -q && cargo run -q --offline", 600).await;
+        assert_eq!(cargo.stdout_text().trim(), "42", "cargo: {}", said(&cargo));
+        let pnpm = run("cd npm && pnpm --version", 300).await;
+        assert_eq!(pnpm.exit_code, 0, "pnpm through Corepack: {}", said(&pnpm));
+        let web = run("curl -sS -o /dev/null --max-time 10 https://example.com 2>&1; echo \"through $?\"; env -u HTTPS_PROXY -u https_proxy curl -sS -o /dev/null --max-time 10 https://example.com 2>&1; echo \"around $?\"; git ls-remote https://github.com/octocat/Hello-World.git >/dev/null 2>&1; echo \"git $?\"", 120).await;
+        let text = web.stdout_text();
+        for word in ["through", "around", "git"] {
+            assert!(
+                text.contains(&format!("{word} ")) && !text.contains(&format!("{word} 0\n")),
+                "{word}: {text}"
+            );
+        }
+        assert!(text.contains("403"), "the proxy's refusal shows: {text}");
+        assert_eq!(proxy.refused("run-registry"), ["example.com", "github.com"]);
+    };
+    // The sandbox goes whatever the checks say, a failed one included.
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(1500),
+        futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(checked)),
+    )
+    .await;
+    sandbox.stop().await.unwrap();
+    proxy.stop();
+    if let Err(panic) = outcome.expect("the checks finish") {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// As on E2B in production (contracts/agent-runs.md, "Registry proxy", "Where"): TLS in front of
+/// the registry proxy that passes the connection on as it is (nginx's `stream` module here, with a
+/// certificate from a test CA), and the package managers given an `https://` proxy address. The
+/// sandbox trusts the test CA through each tool's own setting; a real front's certificate needs
+/// none. Needs the OpenCode image, nginx:1.30.7-alpine (the dev stack's), and the registries.
+#[tokio::test]
+async fn installs_through_tls_in_front_of_the_registry_proxy() {
+    use bollard::models::{ContainerCreateBody, HostConfig};
+    use otterflo_runner::registry_proxy::{RegistryProxy, RegistryProxyOptions, env};
+    const FRONT_IMAGE: &str = "nginx:1.30.7-alpine";
+    const FRONT_HOST: &str = "registry-proxy.otterflo.example";
+    if !enabled() {
+        return;
+    }
+    let engine = engine();
+    if !engine.image_exists(SANDBOX_IMAGE).await.unwrap_or(false)
+        || !engine.image_exists(FRONT_IMAGE).await.unwrap_or(false)
+    {
+        eprintln!("Skipped: needs {SANDBOX_IMAGE} and {FRONT_IMAGE}");
+        return;
+    }
+    // A test CA and the front's certificate.
+    let dir = std::env::temp_dir().join(format!("otterflo-registry-tls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = format!(
+        "set -e; cd {dir}; \
+         openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 1 -subj '/CN=Otterflo test CA' -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign 2>/dev/null; \
+         openssl req -newkey rsa:2048 -nodes -keyout front.key -out front.csr -subj '/CN={FRONT_HOST}' 2>/dev/null; \
+         printf 'subjectAltName=DNS:{FRONT_HOST}\\nbasicConstraints=CA:FALSE\\nextendedKeyUsage=serverAuth\\n' > ext; \
+         openssl x509 -req -in front.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out front.pem -days 1 -extfile ext 2>/dev/null",
+        dir = dir.display()
+    );
+    let made = std::process::Command::new("sh")
+        .args(["-c", &script])
+        .status()
+        .unwrap();
+    assert!(made.success(), "the test certificates");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let (ca, cert, key) = (read("ca.pem"), read("front.pem"), read("front.key"));
+
+    let port = std::net::TcpListener::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let proxy = RegistryProxy::start(RegistryProxyOptions {
+        host: "0.0.0.0".into(),
+        port,
+        public_url: format!("https://{FRONT_HOST}"),
+        no_proxy: vec![],
+        connect_to: Default::default(),
+    })
+    .await
+    .unwrap();
+    // The front: TLS on 443, then the bytes as they are to the proxy in this container.
+    let upstream = std::env::var("OTTERFLO_TEST_RUNNER_HOST").unwrap_or_else(|_| "runner".into());
+    let conf = format!(
+        "events {{}}\nstream {{\n  server {{\n    listen 443 ssl;\n    ssl_certificate /etc/nginx/front.pem;\n    ssl_certificate_key /etc/nginx/front.key;\n    proxy_pass {upstream}:{port};\n  }}\n}}\n"
+    );
+    let docker = docker();
+    let front = format!("otterflo-runner-test-front-{}", std::process::id());
+    let body = ContainerCreateBody {
+        image: Some(FRONT_IMAGE.into()),
+        cmd: Some(command(&[
+            "sh",
+            "-c",
+            "printf '%s' \"$CONF\" > /etc/nginx/nginx.conf && printf '%s' \"$CERT\" > /etc/nginx/front.pem && printf '%s' \"$KEY\" > /etc/nginx/front.key && exec nginx -g 'daemon off;'",
+        ])),
+        env: Some(vec![
+            format!("CONF={conf}"),
+            format!("CERT={cert}"),
+            format!("KEY={key}"),
+        ]),
+        host_config: Some(HostConfig {
+            auto_remove: Some(true),
+            network_mode: Some(
+                std::env::var("OTTERFLO_TEST_NETWORK")
+                    .unwrap_or_else(|_| "otterflo_default".into()),
+            ),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    docker
+        .create_container(
+            Some(
+                bollard::query_parameters::CreateContainerOptionsBuilder::default()
+                    .name(&front)
+                    .build(),
+            ),
+            body,
+        )
+        .await
+        .expect("the front");
+    docker
+        .start_container(
+            &front,
+            None::<bollard::query_parameters::StartContainerOptions>,
+        )
+        .await
+        .expect("the front starts");
+    let provider = DockerProvider::new(
+        engine.clone(),
+        ProviderOptions {
+            image: Some(SANDBOX_IMAGE.into()),
+            command: Some(command(&["sleep", "86400"])),
+            init: true,
+            name_prefix: "otterflo-runner-test-".into(),
+            egress_network: "otterflo-runner-test-egress".into(),
+            limits: Limits {
+                cpus: 2.0,
+                memory_mb: 1536,
+                pids: 512,
+            },
+            run_networks: Some(RunNetworks {
+                attach: vec![(front.clone(), FRONT_HOST.into())],
+                subnets: "10.215.0.0/16".into(),
+            }),
+            disk: Some(Disk::default()),
+            ..Default::default()
+        },
+    );
+    let sandbox = provider
+        .create(CreateOptions {
+            network: Some(SandboxNetwork::Internal),
+            workdir: Some("/workspace".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let opened = proxy.open("run-tls");
+    assert!(opened.proxy_url.starts_with("https://otterflo:ofi_"));
+    // The test CA, for the front's certificate only: each tool's own setting.
+    let mut vars = env(&opened.proxy_url, &[]);
+    for (name, value) in [
+        ("NODE_EXTRA_CA_CERTS", "/workspace/ca.pem"),
+        ("PIP_CERT", "/workspace/bundle.pem"),
+        ("SSL_CERT_FILE", "/workspace/bundle.pem"),
+        ("CARGO_HTTP_CAINFO", "/workspace/bundle.pem"),
+    ] {
+        vars.insert(name.into(), value.into());
+    }
+    let run = |script: &str, seconds: u64| {
+        let sandbox = sandbox.clone();
+        let vars = vars.clone();
+        let script = script.to_string();
+        async move {
+            sandbox
+                .exec(
+                    &command(&["sh", "-c", &script]),
+                    ExecOptions {
+                        cwd: Some("/workspace".into()),
+                        env: vars,
+                        timeout: Some(Duration::from_secs(seconds)),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let said = |out: &ExecResult| format!("{}\n{}", out.stdout_text(), out.stderr);
+    let checked = async {
+        sandbox
+            .write_files(vec![SandboxFile::new("/workspace/ca.pem", ca.clone())])
+            .await
+            .unwrap();
+        let bundle = run(
+            "cat /etc/ssl/certs/ca-certificates.crt ca.pem > bundle.pem && echo ok",
+            30,
+        )
+        .await;
+        assert!(bundle.stdout_text().contains("ok"), "{}", said(&bundle));
+        let mut results = Vec::new();
+        for (tool, script) in [
+            (
+                "npm",
+                "mkdir -p npm && cd npm && npm init -y >/dev/null && npm install --no-audit --no-fund left-pad@1.3.0 >/dev/null 2>&1 && test -f node_modules/left-pad/package.json && echo ok",
+            ),
+            (
+                "pip",
+                "python3 -m venv venv && venv/bin/pip install -q --disable-pip-version-check six==1.17.0 && echo ok",
+            ),
+            (
+                "uv",
+                "uv pip install -q --python venv/bin/python idna==3.10 && echo ok",
+            ),
+            (
+                "cargo",
+                "mkdir -p crate/src && cd crate && printf '[package]\\nname = \"probe\"\\nversion = \"0.1.0\"\\nedition = \"2021\"\\n\\n[dependencies]\\nitoa = \"=1.0.15\"\\n' > Cargo.toml && echo 'fn main() {}' > src/main.rs && cargo fetch -q && echo ok",
+            ),
+            ("pnpm", "cd npm && pnpm --version >/dev/null && echo ok"),
+        ] {
+            let out = run(script, 600).await;
+            let ok = out.stdout_text().trim_end().ends_with("ok");
+            eprintln!(
+                "REGISTRY TLS {tool}: {}",
+                if ok {
+                    "ok".to_string()
+                } else {
+                    said(&out)
+                        .lines()
+                        .rev()
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                }
+            );
+            results.push((tool, ok));
+        }
+        let failed: Vec<&str> = results
+            .iter()
+            .filter(|(_, ok)| !ok)
+            .map(|(t, _)| *t)
+            .collect();
+        assert!(
+            failed.is_empty(),
+            "through an https proxy address: {failed:?}"
+        );
+    };
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(1500),
+        futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(checked)),
+    )
+    .await;
+    sandbox.stop().await.unwrap();
+    stop_gateway(&docker, &front).await;
+    proxy.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(panic) = outcome.expect("the checks finish") {
+        std::panic::resume_unwind(panic);
+    }
+}

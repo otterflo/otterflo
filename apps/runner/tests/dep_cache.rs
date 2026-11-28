@@ -387,6 +387,7 @@ fn plan_input<'a>(
         workdir: "/workspace",
         image,
         network,
+        registries: false,
         mirror,
         home: dir,
         provider,

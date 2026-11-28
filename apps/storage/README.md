@@ -1,6 +1,6 @@
 # otterflo-storage
 
-The storage service: the file tree, file contents (chunks in S3-compatible object storage), history (versions and Rewind) and the live change feed. The wire contracts are `contracts/storage-api.yaml`, `contracts/access-token.md` and `contracts/change-events.md` at the repository root.
+The storage service: the file tree, file contents (chunks in object storage: a local folder, AWS S3, Cloudflare R2, Backblaze B2 or another S3-compatible service), history (versions and Rewind) and the live change feed. The wire contracts are `contracts/storage-api.yaml`, `contracts/access-token.md`, `contracts/change-events.md` and `contracts/object-storage.md` at the repository root.
 
 ## Running it
 
@@ -8,7 +8,7 @@ The storage service: the file tree, file contents (chunks in S3-compatible objec
 
 **On the host:** run `make infra`, copy `.env.example` to `.env` in this folder, then `cargo run -p otterflo-storage`. It listens on http://localhost:4303.
 
-The service starts without the product API: it fetches the API's signing keys on the first request that needs them. `GET /health` answers as soon as the database is migrated.
+The service starts without the product API: it fetches the API's signing keys on the first request that needs them. It does need its object storage: after migrating the database it writes, reads and deletes a probe object, and stops with a plain message naming the likely cause when a step fails ("Storage" below). `GET /health` answers once that check has passed.
 
 ## Environment
 
@@ -17,10 +17,14 @@ The service starts without the product API: it fetches the API's signing keys on
 | `STORAGE_PORT` | no (4303) | HTTP port |
 | `DATABASE_URL` | yes | Postgres. Tables live in the `storage` schema, created by the embedded migrations in `migrations/` on start |
 | `REDIS_URL` | no | Change events are added to the Redis Stream `otterflo:changes`. Unset: they are not |
-| `S3_ENDPOINT` | no | S3-compatible endpoint (versitygw locally, `https://<account>.r2.cloudflarestorage.com` for R2). Unset: AWS S3. Plain `http://` is allowed only for an `http://` endpoint |
-| `S3_BUCKET` | yes | Bucket for chunks (`ws/<workspaceId>/chunks/<hash[0..2]>/<hash>`) |
-| `S3_REGION` | no (`auto`) | Region for request signing. versitygw accepts only its own region (`us-east-1` by default), so local setups use `us-east-1`; R2 treats `us-east-1` as `auto` |
-| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | no | Object storage credentials |
+| `STORAGE_BACKEND` | no (`s3`) | Where chunks are kept: `local`, `s3`, `r2` or `b2` ("Storage" below) |
+| `STORAGE_LOCAL_DIR` | with `local` | The folder chunks are kept in. Created if missing |
+| `S3_BUCKET` | with `s3`, `r2`, `b2` | Bucket for chunks (`ws/<workspaceId>/chunks/<hash[0..2]>/<hash>`) |
+| `S3_REGION` | with `b2`, and `s3` on AWS | The bucket's region. `s3` falls back to `AWS_REGION`, then to `us-east-1` with `S3_ENDPOINT`; `r2` uses `auto`. versitygw accepts only its own region (`us-east-1` by default) |
+| `S3_ENDPOINT` | no | An S3-compatible service for `s3` (versitygw locally, MinIO, Wasabi). Unset: AWS S3. With `r2` or `b2`, replaces the endpoint the preset works out. Plain `http://` is allowed only for an `http://` endpoint |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | with `r2`, `b2` | Object storage keys, both or neither. Without them, `s3` uses the machine's own AWS credentials |
+| `R2_ACCOUNT_ID` | with `r2` | The Cloudflare account ID. The endpoint is `https://<account>.r2.cloudflarestorage.com` |
+| `R2_JURISDICTION` | no | `eu` or `fedramp`, for a bucket created with that jurisdiction |
 | `JWKS_URL` | yes, unless `DEV_JWKS_JSON` | The product API's public keys |
 | `TOKEN_ISSUER`, `TOKEN_AUDIENCE` | no (`otterflo-api`, `otterflo-storage`) | Expected `iss` and `aud` |
 | `SERVICE_TOKEN` | yes | Shared secret for `/internal/v1/*`. Download links are signed with a key derived from it, so changing it ends every link |
@@ -30,6 +34,31 @@ The service starts without the product API: it fetches the API's signing keys on
 | `RUST_LOG` | no (`info,otterflo_storage=debug`) | Log filter |
 | `DEV_JWKS_JSON` | development only | A JWK Set that replaces the `JWKS_URL` fetch. Debug builds only; release builds refuse to start with it set |
 | `DEV_SIGNING_KEY` | development only | The private key `dev-token` signs with |
+
+## Storage
+
+`STORAGE_BACKEND` picks where chunks are kept. [docs/self-hosting/storage.md](../../docs/self-hosting/storage.md) sets up each one; `contracts/object-storage.md` has every rule.
+
+| `STORAGE_BACKEND` | Settings |
+|---|---|
+| `local` | `STORAGE_LOCAL_DIR` |
+| `s3` (the default) | `S3_BUCKET`, `S3_REGION`; keys optional on AWS (instance role, web identity, `AWS_*` variables); `S3_ENDPOINT` for other S3-compatible services |
+| `r2` | `R2_ACCOUNT_ID`, `S3_BUCKET`, keys |
+| `b2` | `S3_REGION` (such as `us-west-004`), `S3_BUCKET`, keys. Set the bucket's lifecycle to "Keep only the last version of the file", or deleted chunks keep billing |
+
+Development uses `s3` with versitygw (`S3_ENDPOINT`): the `objects` service in `.docker/docker-compose.dev.yml`.
+
+```sh
+cargo run -p otterflo-storage -- check
+```
+
+runs the start-up storage check on its own: write, read, range read and delete of a probe object, with a plain message when a step fails.
+
+```sh
+cargo run -p otterflo-storage -- migrate --to target.env [--dry-run] [--workspace <id>]
+```
+
+copies every chunk to the backend `target.env` describes (the same variables; `--to KEY=VALUE` works too). It skips chunks the target already has, so it is safe to stop and run again, checks each chunk's hash as it reads it, and reads a sample back from the target at the end.
 
 ## Tokens without the product API (development only)
 
@@ -56,7 +85,9 @@ make infra
 cargo test --workspace
 ```
 
-The integration tests need Postgres and Redis from `make infra` (or `DATABASE_URL` and `REDIS_URL`). Each test creates its own database on that server and drops it afterwards; the Redis test writes to a throwaway stream key. Object storage is in memory in tests.
+The integration tests need Postgres, Redis and versitygw from `make infra` (or `DATABASE_URL`, `REDIS_URL` and `OTTERFLO_TEST_S3_ENDPOINT`). Each test creates its own database on that server and drops it afterwards; the Redis test writes to a throwaway stream key. Object storage is in memory in most tests. `tests/backends.rs` runs the service on a local folder and on versitygw (under a new workspace's prefix in the dev bucket, deleted afterwards), checks the storage check's messages against a fake S3 (`tests/common/fake_s3.rs`), and migrates between a local folder and versitygw.
+
+`tests/live_backends.rs` runs the check and `migrate` against real AWS S3, R2 and B2 buckets. It is opt-in: `#[ignore]`, and each provider needs a settings file named by `OTTERFLO_LIVE_S3`, `OTTERFLO_LIVE_R2` or `OTTERFLO_LIVE_B2` (its header says how). Ask before running it: it makes real requests with real keys.
 
 ## Layout
 
@@ -67,6 +98,9 @@ The integration tests need Postgres and Redis from `make infra` (or `DATABASE_UR
 | `src/db.rs` | Queries |
 | `src/ingest.rs` | Server-side chunking of uploads |
 | `src/chunks.rs` | Storing uploaded chunks, and sweeping the ones no version uses |
+| `src/backend.rs` | `STORAGE_BACKEND` and its presets; building the object store |
+| `src/probe.rs` | The storage check and its plain-words explanations |
+| `src/migrate.rs` | `otterflo-storage migrate` |
 | `src/feed.rs` | The WebSocket feed and the `LISTEN otterflo_changes` fan-out |
 | `src/relay.rs` | The Redis Stream relay (outbox table, at-least-once) and stream trimming |
 | `src/auth.rs` | Access tokens (EdDSA JWTs, JWKS cache) and the service token |

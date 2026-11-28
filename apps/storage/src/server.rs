@@ -14,8 +14,9 @@ use tokio::sync::Notify;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::TokenVerifier;
+use crate::backend::{self, Tuning};
 use crate::config::{Config, KeyConfig};
-use crate::{AppState, chunks, db, feed, gates, objects, relay, router};
+use crate::{AppState, chunks, db, feed, gates, probe, relay, router};
 
 /// How long open requests get to finish after a shutdown signal.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -25,7 +26,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     db::migrate(&pool).await?;
     tracing::info!("database ready");
 
-    let objects = objects::from_config(&config.s3)?;
+    // Fail now, in plain words, rather than on the first upload.
+    probe::check_settings(&config.storage).await?;
+    tracing::info!(storage = %config.storage.describe(), "object storage ready");
+    if let Some(note) = probe::reminder(&config.storage) {
+        tracing::info!("{note}");
+    }
+    let objects = backend::build(&config.storage, Tuning::Serve)?;
     let tokens = match &config.keys {
         // The key set is fetched on first use, so the service starts without the product API.
         KeyConfig::Url(url) => {

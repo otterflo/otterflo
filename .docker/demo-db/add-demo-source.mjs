@@ -50,25 +50,25 @@ for (const [index, audience] of demo.audiences.entries()) {
   audienceTeams[audience.name] = await teamNamed(audience.team, ['orange', 'red', 'violet'][index % 3]);
 }
 
-const sources = await call('GET', `/v1/workspaces/${ws}/sources`);
+const sources = await call('GET', `/v1/workspaces/${ws}/plugins/databases`);
 let source = sources.find((s) => s.name.toLowerCase() === demo.name.toLowerCase());
 const settings = { teamId: folder.id, connection: demo.connection, schemas: demo.schemas };
 source = source
-  ? await call('PATCH', `/v1/sources/${source.id}`, settings)
-  : await call('POST', `/v1/workspaces/${ws}/sources`, { name: demo.name, kind: demo.kind, ...settings });
+  ? await call('PATCH', `/v1/plugins/databases/${source.id}`, settings)
+  : await call('POST', `/v1/workspaces/${ws}/plugins/databases`, { name: demo.name, kind: demo.kind, ...settings });
 console.log(`Source: ${source.name} (${source.id}), in ${demo.folder}`);
 
-const audiences = await call('PUT', `/v1/sources/${source.id}/audiences`, {
+const audiences = await call('PUT', `/v1/plugins/databases/${source.id}/audiences`, {
   audiences: demo.audiences.map((audience) => ({ name: audience.name, teamIds: [audienceTeams[audience.name].id], dbRole: audience.dbRole })),
 });
-await call('PATCH', `/v1/sources/${source.id}`, { enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole });
+await call('PATCH', `/v1/plugins/databases/${source.id}`, { enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole });
 // The first test reads the tables, so the rules can name their columns.
-await call('POST', `/v1/sources/${source.id}/test`);
-await call('PATCH', `/v1/sources/${source.id}/rules`, { columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) });
-const { check } = await call('POST', `/v1/sources/${source.id}/test`);
+await call('POST', `/v1/plugins/databases/${source.id}/test`);
+await call('PATCH', `/v1/plugins/databases/${source.id}/rules`, { columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) });
+const { check } = await call('POST', `/v1/plugins/databases/${source.id}/test`);
 console.log(`Connection test: ${check.status}. ${check.message}`);
 for (const line of [...check.problems, ...check.warnings]) console.log(`  ${line}`);
 console.log('');
 console.log('Try it, as yourself (your audience is the first whose team you are in):');
-console.log(`  curl -s ${api}/v1/sources/${source.id}/query -H "Authorization: Bearer $OTTERFLO_API_KEY" \\`);
+console.log(`  curl -s ${api}/v1/plugins/databases/${source.id}/query -H "Authorization: Bearer $OTTERFLO_API_KEY" \\`);
 console.log(`    -H 'content-type: application/json' -d '{"sql": "SELECT id, first_name, email FROM contacts ORDER BY id LIMIT 3"}'`);

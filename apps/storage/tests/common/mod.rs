@@ -1,10 +1,12 @@
 //! Test harness: a fresh Postgres database per test (never the dev database), an in-memory
-//! object store, and tokens signed with a throwaway key.
+//! object store (or the one a test picks), and tokens signed with a throwaway key.
 //!
 //! Postgres comes from `DATABASE_URL`, or the `make infra` default below. Each test creates its
 //! own database on that server and drops it afterwards, even when the test fails.
 
 #![allow(dead_code)]
+
+pub mod fake_s3;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +28,7 @@ use object_store::{
 use otterflo_storage::auth::TokenVerifier;
 use otterflo_storage::dev::{DevSigner, TokenSpec, all_actions};
 use otterflo_storage::gates::{CommitGates, CommitLimits};
+use otterflo_storage::objects::Objects;
 use otterflo_storage::{AppState, Timeouts, db, feed, router};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, Executor, PgConnection, PgPool};
@@ -116,7 +119,8 @@ pub struct TestApp {
     pub router: Router,
     pub signer: DevSigner,
     pub workspace_id: Uuid,
-    pub objects: Arc<InMemory>,
+    /// In memory, unless [`Options::objects`] picked another store.
+    pub objects: Objects,
     /// The object store the service uses: `objects`, with its reads counted.
     pub watched: Arc<Watched>,
     pub db: TestDb,
@@ -128,6 +132,8 @@ pub struct Options {
     pub ping: Duration,
     pub timeouts: Timeouts,
     pub commit_limits: CommitLimits,
+    /// The object store, in place of a new in-memory one.
+    pub objects: Option<Objects>,
 }
 
 impl Default for Options {
@@ -138,6 +144,7 @@ impl Default for Options {
             ping: Duration::from_secs(25),
             timeouts: Timeouts::default(),
             commit_limits: CommitLimits::default(),
+            objects: None,
         }
     }
 }
@@ -145,14 +152,14 @@ impl Default for Options {
 /// An object store that counts reads and can slow them down.
 #[derive(Debug)]
 pub struct Watched {
-    inner: Arc<InMemory>,
+    inner: Objects,
     reads: AtomicUsize,
     writes: AtomicUsize,
     read_delay: Mutex<Duration>,
 }
 
 impl Watched {
-    pub fn new(inner: Arc<InMemory>) -> Self {
+    pub fn new(inner: Objects) -> Self {
         Self {
             inner,
             reads: AtomicUsize::new(0),
@@ -252,7 +259,10 @@ impl TestApp {
         let tokens =
             TokenVerifier::fixed_with_leeway(&signer.jwks_json(), ISSUER, AUDIENCE, options.leeway)
                 .unwrap();
-        let objects = Arc::new(InMemory::new());
+        let objects: Objects = options
+            .objects
+            .clone()
+            .unwrap_or_else(|| Arc::new(InMemory::new()));
         let watched = Arc::new(Watched::new(objects.clone()));
         let mut state = AppState::new(
             db.pool.clone(),

@@ -24,7 +24,7 @@ import { RepoReadsService } from '../services/repo-reads.service.js';
 @ApiTags('GitHub')
 @ApiCookieAuth()
 @ApiBearerAuth()
-@Controller('v1/workspaces/:id/repos')
+@Controller('v1/workspaces/:id/plugins/repos')
 export class WorkspaceReposController {
   constructor(
     private readonly mounts: RepoMountsService,
@@ -55,7 +55,7 @@ export class WorkspaceReposController {
 @ApiTags('GitHub')
 @ApiCookieAuth()
 @ApiBearerAuth()
-@Controller('v1/repos')
+@Controller('v1/plugins/repos')
 export class ReposController {
   constructor(
     private readonly mounts: RepoMountsService,

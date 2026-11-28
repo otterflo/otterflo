@@ -18,10 +18,10 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | Path | What it is | Stack | Status |
 |---|---|---|---|
 | `apps/web` | The workbench: file tree, chat and previews. The same bundle runs inside the desktop app | React, Vite, shadcn/ui | In progress |
-| `apps/api` | Product API: accounts, workspaces, teams, chats, access tokens and the MCP server | NestJS | In progress |
-| `apps/storage` | Storage service: file tree, uploads, versions, Rewind and the live change feed | Rust, axum | In progress |
+| `apps/api` | Product API: accounts, workspaces, teams, chats, plugins (app accounts through PrimaryAPI, GitHub, databases), access tokens and the MCP server | NestJS | In progress |
+| `apps/storage` | Storage service: file tree, uploads, versions, Rewind and the live change feed, on a local folder, S3, R2 or B2 | Rust, axum | In progress |
 | `apps/otterflo-agent` | The built-in agent as its own sandbox image, speaking ACP to the runner (`contracts/builtin-agent.md`) | TypeScript, Mastra | In progress |
-| `apps/runner` | Carries out every agent run: a sandbox per conversation (a chat or a task, plus its person), paused between runs, the model proxy, events and approvals. Later it also runs inside a company's own network, next to its database and tools, and gives agents read-only, masked access | Rust | In progress |
+| `apps/runner` | Carries out every agent run: a sandbox per conversation (a chat or a task, plus its person), paused between runs, the model, git, storage and package registry proxies, events and approvals. Later it also runs inside a company's own network, next to its database and tools, and gives agents read-only, masked access | Rust | In progress |
 | `apps/desktop` | Desktop app for macOS, Windows and Linux: the workbench, with the workspace mounted as a folder | Tauri, Rust | Planned |
 | `apps/ios` | iPhone and iPad app | SwiftUI | Planned |
 | `apps/android` | Android app | Kotlin, Jetpack Compose | Planned |
@@ -30,7 +30,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | `sandbox` | The sandbox images agents run in, their versions, and the scripted models the smoke test uses | Docker | In progress |
 | `crates/otterflo-chunk` | Chunking, hashing and the version format, shared by every client and the server | Rust | In progress |
 | `crates/otterflo-sync` | Sync engine shared by the desktop app and the CLI | Rust | Planned |
-| `crates/otterflo-fuse` | The lazy, per-person workspace view for agents' sandboxes: listed on demand, read by chunk, saved back from a draft (`contracts/workspace-view.md`) | Rust, FUSE (Linux) | Built, not wired into runs |
+| `crates/otterflo-fuse` | The lazy, per-person workspace view for agents' sandboxes: listed on demand, read by chunk, saved back from a draft (`contracts/workspace-view.md`) | Rust, FUSE (Linux) | In progress: E2B runs mount it by default |
 | `crates/otterflo-core` | Client core for the desktop and mobile apps, with Swift and Kotlin bindings | Rust, UniFFI | Planned |
 | `packages/ui` | shadcn/ui components with the Otterflo theme | React, Tailwind | In progress |
 | `packages/typescript-config` | Shared TypeScript settings | | |

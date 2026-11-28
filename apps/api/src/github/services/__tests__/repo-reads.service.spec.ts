@@ -279,7 +279,7 @@ describe('the reads of a mounted repo (contracts/github.md, "Reads")', () => {
       expect(await failure(service(github(), { configured: false }).reads.tree(actor, mount.id, {}))).toMatchObject({ status: 503 });
       expect(await failure(service(github(), { connected: false }).reads.branches(actor, mount.id))).toEqual({
         status: 503,
-        message: "GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Settings › Connections.",
+        message: "GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Settings › Plugins.",
       });
     });
   });

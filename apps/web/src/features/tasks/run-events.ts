@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { env } from "@/env";
+import { readPluginApproval } from "@/features/plugins/approval";
 import type { Approval, Run, RunStatus } from "./types";
 
 /*
@@ -103,16 +104,21 @@ function endStatus(view: RunView, said: "finished" | "failed" | "stopped"): RunS
 
 const CANCELED = { status: "canceled", decision: null } as const;
 
-/** Cards nobody answered are canceled once the run stops or ends. */
+/**
+ * Cards nobody answered are canceled once the run stops or ends, except writes to app accounts:
+ * those wait for their person until they expire (contracts/plugins.md, "Waiting actions").
+ */
 function cancelPending(approvals: RunApproval[]): RunApproval[] {
-  return approvals.some((approval) => !approval.resolved)
-    ? approvals.map((approval) => (approval.resolved ? approval : { ...approval, resolved: CANCELED }))
-    : approvals;
+  const ends = (approval: RunApproval) => !approval.resolved && !approval.plugin;
+  return approvals.some(ends) ? approvals.map((approval) => (ends(approval) ? { ...approval, resolved: CANCELED } : approval)) : approvals;
 }
 
-/** Working, and waiting for an answer while a card is still pending. */
+/** A card the run waits on: unanswered, and not a write that waits past its call's hold (`plugin.waiting`). */
+const holdsRun = (approval: RunApproval) => !approval.resolved && !approval.plugin?.waiting;
+
+/** Working, and waiting for an answer while a card still holds the run. */
 function workingStatus(approvals: readonly RunApproval[]): RunStatus {
-  return approvals.some((approval) => !approval.resolved) ? "waiting_approval" : "running";
+  return approvals.some(holdsRun) ? "waiting_approval" : "running";
 }
 
 /** The view after one event. Events at or before `lastSeq` (a replay) change nothing. */
@@ -161,13 +167,20 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
         : over && approval.status === "pending"
           ? CANCELED
           : { status: approval.status, decision: approval.decision ?? null };
-      const approvals = [...next.approvals.filter((item) => item.id !== approval.id), { ...approval, resolved }];
+      const plugin = readPluginApproval(approval.plugin);
+      const approvals = [...next.approvals.filter((item) => item.id !== approval.id), { ...approval, plugin, resolved }];
       return { ...next, approvals, status: over ? next.status : workingStatus(approvals) };
     }
     case "approval.resolved": {
       const id = text(data.approvalId);
+      // `waiting`: nobody answered while the call was held. The card stays open for its person, and the run goes on.
+      const waiting = text(data.status) === "waiting";
       const approvals = next.approvals.map((approval) =>
-        approval.id === id ? { ...approval, resolved: { status: text(data.status) ?? "resolved", decision: text(data.decision) } } : approval,
+        approval.id !== id
+          ? approval
+          : waiting
+            ? { ...approval, plugin: approval.plugin ? { ...approval.plugin, waiting: true } : approval.plugin }
+            : { ...approval, resolved: { status: text(data.status) ?? "resolved", decision: text(data.decision) } },
       );
       return { ...next, approvals, status: rank(next.status) === 2 ? next.status : workingStatus(approvals) };
     }

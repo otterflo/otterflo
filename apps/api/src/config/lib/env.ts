@@ -142,6 +142,34 @@ export const envSchema = z
     GIT_PROXY_URL: httpUrl.default('http://models.otterflo.internal:4311'),
     /** The email address on agents' commits. */
     GIT_COMMIT_EMAIL: z.email().default('agents@otterflo.invalid'),
+    /**
+     * Plugins through PrimaryAPI (contracts/plugins.md, "The PrimaryAPI client"): `live`, its REST
+     * API; `fake`, in memory, for tests and development (never in production); `off`, none.
+     */
+    PRIMARYAPI_PROVIDER: z.enum(['live', 'fake', 'off']).default('live'),
+    PRIMARYAPI_URL: httpUrl.default('https://api.primaryapi.com'),
+    PRIMARYAPI_WEB_URL: httpUrl.default('https://primaryapi.com'),
+    /** Where GET /oauth/:provider/callback sends people: PrimaryAPI's callback for a workspace's own apps. */
+    PRIMARYAPI_CALLBACK_URL: httpUrl.default('https://primaryapi.com/_api/v1/connected-apps/callback'),
+    /** The server's own key and its webhook signing secret: deployment mode (Otterflo cloud). Never stored or logged. */
+    PRIMARYAPI_API_KEY: z.string().min(16, 'must be a PrimaryAPI API key').optional(),
+    PRIMARYAPI_WEBHOOK_SECRET: z.string().min(16, 'must be at least 16 characters').optional(),
+    /** Development: a JSON file the fake PrimaryAPI starts with. */
+    PRIMARYAPI_FAKE_SEED: z.string().optional(),
+    /** Cents per PrimaryAPI credit, such as 0.5. Unset: PrimaryAPI's own price for the key's workspace. */
+    PLUGIN_CREDIT_CENTS: z.coerce.number().min(0).max(100).optional(),
+    /** IMAP mailboxes: `direct` (Otterflo's own client), `primaryapi` (Otterflo cloud), `fake` (tests, development) or `off`. */
+    IMAP_PLUGIN: z.enum(['direct', 'primaryapi', 'fake', 'off']).default('direct'),
+    /** Mail hosts on private networks; set it to false on a server many workspaces share. */
+    ALLOW_PRIVATE_MAIL_HOSTS: flag(true),
+  })
+  .refine((env) => !!env.PRIMARYAPI_API_KEY === !!env.PRIMARYAPI_WEBHOOK_SECRET, {
+    message: 'Set both PRIMARYAPI_API_KEY and PRIMARYAPI_WEBHOOK_SECRET, or neither',
+    path: ['PRIMARYAPI_WEBHOOK_SECRET'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || (env.PRIMARYAPI_PROVIDER !== 'fake' && env.IMAP_PLUGIN !== 'fake'), {
+    message: 'the fake PrimaryAPI and the fake mail client are for tests and development only',
+    path: ['PRIMARYAPI_PROVIDER'],
   })
   .refine((env) => !!env.GITHUB_CLIENT_ID === !!env.GITHUB_CLIENT_SECRET, {
     message: 'Set both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or neither',

@@ -162,6 +162,7 @@ function WouldSee({ entry }: { entry: InboxAccessEntry }) {
   const places = hiddenPlaces(
     person?.hidden.map((folder) => folder.name),
     person?.dataSources?.map((source) => source.name),
+    person?.plugins?.map((account) => account.name),
   );
   return (
     <div className="flex min-h-9 flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-border px-3 py-2 text-xs">

@@ -22,7 +22,8 @@ import {
  * - sign-in session records are deleted within 90 days after they end (Better Auth deletes one at
  *   sign-out; an expired one stays until this);
  * - company lookups keep their email address and client address up to 30 days: then a lookup a
- *   workspace was made from keeps its row, without them, and any other is deleted.
+ *   workspace was made from keeps its row, without them, and any other is deleted;
+ * - plugin actions (contracts/plugins.md, "Actions") are deleted 90 days after their call.
  * Each step takes what is a day short of its limit (SWEEP_MARGIN_DAYS), so a sweep a day keeps it.
  *
  * Every API instance checks each hour; one a day sweeps, the one that takes the Redis lock. Each
@@ -75,9 +76,9 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
     return taken === 'OK' ? this.sweep(now) : null;
   }
 
-  /** Both steps, each on its own: one that fails leaves the other to run. */
+  /** Every step, each on its own: one that fails leaves the others to run. */
   async sweep(now: Date = new Date()): Promise<SweepResult> {
-    const result: SweepResult = { sessions: 0, lookupsDeleted: 0, lookupsCleared: 0 };
+    const result: SweepResult = { sessions: 0, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0 };
     try {
       result.sessions = await this.deleteEndedSessions(now);
     } catch (error) {
@@ -88,8 +89,15 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
     } catch (error) {
       this.logger.warn(`Retention sweep, company lookups: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (result.sessions || result.lookupsDeleted || result.lookupsCleared) {
-      this.logger.log(`Retention sweep: ${result.sessions} sessions deleted, ${result.lookupsDeleted} lookups deleted, ${result.lookupsCleared} lookups cleared.`);
+    try {
+      result.pluginActions = await this.deletePluginActions(now);
+    } catch (error) {
+      this.logger.warn(`Retention sweep, plugin actions: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (result.sessions || result.lookupsDeleted || result.lookupsCleared || result.pluginActions) {
+      this.logger.log(
+        `Retention sweep: ${result.sessions} sessions deleted, ${result.lookupsDeleted} lookups deleted, ${result.lookupsCleared} lookups cleared, ${result.pluginActions} plugin actions deleted.`,
+      );
     }
     return result;
   }
@@ -136,6 +144,19 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
       ),
     );
     return { lookupsDeleted, lookupsCleared };
+  }
+
+  /** Deletes the plugin actions whose call was made 89 days or more before `now` (contracts/plugins.md, "Actions"). */
+  async deletePluginActions(now: Date): Promise<number> {
+    const before = cutoff(now, RETENTION.pluginActionDays - SWEEP_MARGIN_DAYS);
+    return this.inBatches(() =>
+      this.dataSource.query(
+        `DELETE FROM "plugin_calls" WHERE "id" IN (
+           SELECT "id" FROM "plugin_calls" WHERE "created_at" < $1 LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING 1`,
+        [before, BATCH],
+      ),
+    );
   }
 
   /** Runs a statement until it changes fewer than BATCH rows; the rows it changed in all. */

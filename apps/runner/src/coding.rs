@@ -493,6 +493,9 @@ pub struct Coding {
     /// The storage proxy, with `WORKSPACE_VIEW=fuse` on E2B: coding agents' runs get the
     /// workspace view instead of a copy (contracts/workspace-view.md, "Runs"). None: they copy.
     pub view: Option<Arc<crate::storage_proxy::StorageProxy>>,
+    /// The registry proxy: coding agents' sandboxes on `internal` install packages through it
+    /// (contracts/agent-runs.md, "Registry proxy"). None: they reach no registry.
+    pub registry: Option<Arc<crate::registry_proxy::RegistryProxy>>,
 }
 
 /// Writes the last events that could not be written before, and forgets each run whose event
@@ -527,6 +530,14 @@ impl Coding {
         self.harnesses.lock().unwrap().get(id).cloned()
     }
 
+    /// Whether the run's sandbox mounts the workspace view: a coding agent's run, with the
+    /// storage proxy on and a storage service to read (contracts/workspace-view.md, "Runs").
+    pub fn mounts_view(&self, ctx: &RunContext) -> bool {
+        self.view.is_some()
+            && ctx.is_coding()
+            && (self.storage_url.is_some() || ctx.storage_url.is_some())
+    }
+
     /// Ends a run that can't start because its context can't be read: its person left the
     /// workspace, or the API stayed out of reach. Its last event is kept like any other's when
     /// it can't be written yet. True when it went out.
@@ -559,7 +570,12 @@ impl Coding {
         let events = EventSink::new(self.writer.clone(), &ctx.run.id);
         let segment = Segment::new(ctx.clone(), events.clone(), approvals);
         track(segment.clone());
-        events.send("run.started", json!({ "run": ctx.run_raw }));
+        // The API names a view run's checkouts by their paths in the view (contracts/github.md).
+        let mut started = json!({ "run": ctx.run_raw });
+        if self.mounts_view(&ctx) {
+            started["workspaceView"] = json!(true);
+        }
+        events.send("run.started", started);
         let harness_id = ctx.run.agent.harness.clone();
         let result = match self.harness(&harness_id) {
             None if SANDBOXED.contains(&harness_id.as_str()) => Ended::Failed(format!(
@@ -673,9 +689,26 @@ impl Coding {
             },
         };
         crate::git_worktree::register(&ctx.run.id, checkouts.clone());
+        let view_on = self.mounts_view(&ctx);
+        // A sandbox without the internet reaches the package registries through the registry
+        // proxy, with a token of the run's own (contracts/agent-runs.md, "Registry proxy").
+        if let (Some(registry), false, SandboxNetwork::Internal) = (
+            &self.registry,
+            built_in,
+            sandbox_network(&ctx.rules, self.networks),
+        ) {
+            let opened = registry.open(&ctx.run.id);
+            crate::registry_proxy::register(&ctx.run.id, opened.env);
+        }
         // Their dependencies: a cache to start from, or an install in the sandbox
-        // (contracts/agent-runs.md, "Dependency caches").
+        // (contracts/agent-runs.md, "Dependency caches"). With the view, a checkout is at its
+        // repo's own path under the mount, below the run's folder there.
         if !built_in {
+            let checkouts_in = if view_on {
+                crate::workspace_view::workdir_for(ctx.folder.as_deref())
+            } else {
+                SANDBOX_WORKDIR.to_string()
+            };
             crate::dep_cache::open(
                 &ctx,
                 &checkouts,
@@ -683,6 +716,7 @@ impl Coding {
                 crate::dep_cache::RunSandbox {
                     image: harness.image(),
                     workdir: SANDBOX_WORKDIR,
+                    checkouts_in: &checkouts_in,
                     network: sandbox_network(&ctx.rules, self.networks),
                 },
                 segment.clone(),
@@ -713,7 +747,7 @@ impl Coding {
         });
         // The workspace view, for task and chat runs alike: the person's tree, read on demand.
         let view = match (&self.view, &storage_url) {
-            (Some(proxy), Some(storage_url)) if !built_in => {
+            (Some(proxy), Some(storage_url)) if view_on => {
                 crate::workspace_view::register(crate::workspace_view::ViewRun {
                     proxy: proxy.clone(),
                     api: self.api.clone(),
@@ -803,6 +837,18 @@ impl Coding {
         if let Some(view) = &self.view {
             view.close(&ctx.run.id);
         }
+        // Hosts the registry proxy refused the run's sandbox go in its summary.
+        let mut notes = result.notes.clone();
+        if let Some(registry) = &self.registry {
+            if crate::registry_proxy::has(&ctx.run.id)
+                && let Some(note) =
+                    crate::registry_proxy::refused_note(&registry.refused(&ctx.run.id))
+            {
+                notes.push(note);
+            }
+            registry.close(&ctx.run.id);
+        }
+        crate::registry_proxy::forget(&ctx.run.id);
         self.proxy.close(&opened.token);
         if let Some(git) = &self.git {
             git.close(&ctx.run.id);
@@ -817,7 +863,7 @@ impl Coding {
             &result.deleted,
             result.save_error.as_deref(),
         );
-        segment.noted(&result.notes);
+        segment.noted(&notes);
         if segment.stop.is_cancelled() || result.status == Status::Stopped {
             return Ended::Stopped;
         }
@@ -1613,6 +1659,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             sessions: None,
             git: None,
             view: None,
+            registry: None,
         };
         Setup {
             coding,
@@ -2269,6 +2316,94 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             .await;
         assert_eq!(ended, Ended::Failed("The OpenAI key saved for this workspace can't be read on this server. An owner or admin can add it again under model providers.".into()));
         assert!(setup.harness.seen.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_internal_sandbox_gets_the_registry_proxy_and_its_summary_names_what_was_refused() {
+        const REGISTRY_RUN: &str = "6f0c1a2b-0000-4000-8000-0000000000aa";
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let registry = Arc::new(
+            crate::registry_proxy::RegistryProxy::start(
+                crate::registry_proxy::RegistryProxyOptions {
+                    host: "127.0.0.1".into(),
+                    port,
+                    public_url: format!("http://127.0.0.1:{port}"),
+                    no_proxy: vec!["models.otterflo.internal".into()],
+                    connect_to: Default::default(),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let setup = setup(Box::new(|run, _callbacks, _stop| {
+            Box::pin(async move {
+                // The agent's process and the run's installs find the run's variables.
+                assert!(crate::registry_proxy::has(&run.run_id));
+                let env = crate::registry_proxy::env_for(&run.run_id);
+                let proxy = reqwest::Url::parse(&env["HTTPS_PROXY"]).unwrap();
+                assert!(env["NO_PROXY"].starts_with("models.otterflo.internal,"));
+                // A git dependency asks the proxy for GitHub, and is refused.
+                use base64::Engine;
+                let auth = base64::engine::general_purpose::STANDARD.encode(format!(
+                    "{}:{}",
+                    proxy.username(),
+                    proxy.password().unwrap()
+                ));
+                let mut stream = tokio::net::TcpStream::connect((
+                    proxy.host_str().unwrap(),
+                    proxy.port().unwrap(),
+                ))
+                .await
+                .unwrap();
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                stream
+                    .write_all(format!("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\nProxy-Authorization: Basic {auth}\r\n\r\n").as_bytes())
+                    .await
+                    .unwrap();
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).await.unwrap();
+                assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+                HarnessResult::new(Status::Finished, "Updated the plan.")
+            })
+        }))
+        .await;
+        let coding = Coding {
+            registry: Some(registry.clone()),
+            ..setup.coding
+        };
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let mut ctx: RunContext = (*context("x", (500.0, 30.0), 300.0)).clone();
+        ctx.run.id = REGISTRY_RUN.into();
+        let ended = coding.run(Arc::new(ctx), approvals, |_| {}).await;
+        assert!(matches!(ended, Ended::Finished(_)), "{ended:?}");
+        let finished = setup
+            .memory
+            .of(REGISTRY_RUN)
+            .into_iter()
+            .find(|(kind, _)| kind == "run.finished")
+            .expect("run.finished");
+        let summary = finished.1["summary"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            summary.contains("This run's sandbox reaches package registries only, so it could not reach github.com."),
+            "{summary}"
+        );
+        // Its token ends with the run.
+        assert!(!crate::registry_proxy::has(REGISTRY_RUN));
+        assert!(registry.refused(REGISTRY_RUN).is_empty());
+        // run.started says nothing of a view this runner doesn't mount.
+        let started = setup.memory.of(REGISTRY_RUN)[0].clone();
+        assert_eq!(started.0, "run.started");
+        assert!(started.1.get("workspaceView").is_none());
     }
 
     #[tokio::test]

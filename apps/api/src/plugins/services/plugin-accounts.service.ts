@@ -1,0 +1,592 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
+import type { Actor } from '../../auth/lib/actor.js';
+import { forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { isUuid } from '../../common/lib/ids.js';
+import { isAtOrInside } from '../../github/lib/mount-paths.js';
+import { parseFolderPath, ScopePathError } from '../../secrets/lib/secret-rules.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import {
+  type AbilityId,
+  abilitiesOf,
+  abilityOfApi,
+  abilityTakes,
+  defaultAbilityRule,
+  groupOf,
+  isAbility,
+  isPluginRule,
+  OTHER_CHANGES,
+  type PluginGroup,
+  type PluginRule,
+} from '../lib/abilities.js';
+import { MAIL_APIS } from '../lib/mail/mail-client.js';
+import { PrimaryApiError, type PaApi } from '../lib/primaryapi-client.js';
+import type { AccountMail, AccountStatus } from '../entities/plugin-account.entity.js';
+import { PrimaryApiService } from './primaryapi.service.js';
+
+/** An account row as the service reads it. */
+export interface AccountRow {
+  id: string;
+  workspace_id: string;
+  provider: string;
+  via: 'primaryapi' | 'direct';
+  owner_kind: 'workspace' | 'person';
+  owner_user_id: string | null;
+  owner_name: string | null;
+  connected_app_id: string | null;
+  handle: string;
+  account_kind: string | null;
+  status: AccountStatus;
+  status_message: string | null;
+  rules: Record<string, string>;
+  mail: AccountMail | null;
+  password_sealed: string | null;
+  smtp_password_sealed: string | null;
+  created_by: string | null;
+  created_by_name: string | null;
+  created_at: Date;
+  connected_at: Date;
+  last_used_at: Date | null;
+}
+
+export interface AccessEntry {
+  teamId: string;
+  name: string;
+  rootId: string;
+  isGeneral: boolean;
+  subpath: string | null;
+}
+
+/** Who reaches what: a person in a workspace, and for a run, where it works. */
+export interface Reach {
+  workspaceId: string;
+  userId: string;
+  role: 'owner' | 'admin' | 'member';
+  /** Their teams, General included. */
+  teamIds: Set<string>;
+  /** `task`: a task run, kept to its task's folder. `chat`: a chat run or an API key: no folder. */
+  kind: 'task' | 'chat';
+  folder: { rootId: string; path: string } | null;
+}
+
+export interface AbilityView {
+  id: AbilityId;
+  label: string;
+  effect: 'read' | 'write';
+  rule: PluginRule;
+  default: PluginRule;
+  takes: PluginRule[];
+  apis: number;
+}
+
+export interface PluginView {
+  kind: 'account';
+  id: string;
+  provider: string;
+  providerName: string;
+  group: PluginGroup;
+  name: string;
+  owner: { kind: 'workspace' } | { kind: 'person'; userId: string; name: string };
+  usedBy: Array<{ teamId: string; name: string; folder: string | null }> | null;
+  status: AccountStatus;
+  statusMessage: string | null;
+  rules: { reads: PluginRule; changes: { ability: AbilityId; label: string; rule: PluginRule } | null; readOnly: boolean };
+  detail: { accountKind: string | null };
+  via: 'primaryapi' | 'direct';
+  createdBy: { userId: string; name: string } | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface AccountView extends PluginView {
+  handle: string;
+  accountKind: string | null;
+  abilities: AbilityView[];
+  canManage: boolean;
+  cantSee: Array<{ teamId: string; name: string }> | null;
+  routinesUsing: Array<{ id: string; name: string; owner: { userId: string; name: string } }>;
+  connectedAt: string;
+  mail: (Omit<AccountMail, never> & { hasPassword: boolean }) | null;
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  gmail: 'Gmail',
+  microsoft: 'Microsoft mail',
+  imap: 'Email (IMAP)',
+  github: 'GitHub',
+  slack: 'Slack',
+  discord: 'Discord',
+  linkedin: 'LinkedIn',
+  x: 'X',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  tiktok: 'TikTok',
+  'tiktok-business': 'TikTok for Business',
+  youtube: 'YouTube',
+  reddit: 'Reddit',
+  'meta-ads': 'Meta Ads',
+  'google-ads': 'Google Ads',
+  'google-analytics': 'Google Analytics',
+  'search-console': 'Google Search Console',
+  'google-tag-manager': 'Google Tag Manager',
+  'google-drive': 'Google Drive',
+  bing: 'Bing Webmaster Tools',
+  stripe: 'Stripe',
+  shopify: 'Shopify',
+  cloudflare: 'Cloudflare',
+};
+
+export const providerName = (provider: string): string =>
+  PROVIDER_NAMES[provider] ?? provider.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+
+/** How long a routine counts as needing an account after its runs last used it. */
+const ROUTINE_NEEDS_DAYS = 30;
+const MAX_USED_BY = 20;
+
+const ACCOUNT_COLUMNS = `a.*, o."name" AS "owner_name", c."name" AS "created_by_name"`;
+const ACCOUNT_FROM = `"plugin_accounts" a LEFT JOIN "users" o ON o."id" = a."owner_user_id" LEFT JOIN "users" c ON c."id" = a."created_by"`;
+
+/** A team folder entry's path: `/Sales` or `/Sales/Leads`. */
+export const entryPath = (entry: Pick<AccessEntry, 'name' | 'subpath'>): string => `/${entry.name}${entry.subpath ? `/${entry.subpath}` : ''}`;
+
+/** Whether one of a workspace account's entries reaches a run or a person (contracts/plugins.md, "Who can use it"). */
+export function entriesReach(entries: readonly AccessEntry[], reach: Reach): boolean {
+  if (reach.kind === 'task') {
+    const folder = reach.folder;
+    if (!folder) return false;
+    return entries.some((entry) => entry.rootId === folder.rootId && (entry.subpath === null || isAtOrInside(folder.path, entryPath(entry))));
+  }
+  const manager = reach.role !== 'member';
+  return entries.some((entry) => entry.subpath === null && (manager || entry.isGeneral || reach.teamIds.has(entry.teamId)));
+}
+
+/** Whether a run (or a key's owner) can use an account now. */
+export function accountReaches(account: Pick<AccountRow, 'owner_kind' | 'owner_user_id'>, entries: readonly AccessEntry[], reach: Reach): boolean {
+  if (account.owner_kind === 'person') return account.owner_user_id === reach.userId;
+  return entriesReach(entries, reach);
+}
+
+/**
+ * App accounts (contracts/plugins.md, "Accounts"): who sees and manages them, who can use them,
+ * their rules, and disconnecting. The connect flows (ConnectFlowsService) make them.
+ */
+@Injectable()
+export class PluginAccountsService {
+  private readonly logger = new Logger(PluginAccountsService.name);
+
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    private readonly access: WorkspaceAccessService,
+    private readonly primaryapi: PrimaryApiService,
+  ) {}
+
+  // --- reading ----------------------------------------------------------------------------------
+
+  async rows(workspaceId: string, where = 'TRUE', params: unknown[] = []): Promise<AccountRow[]> {
+    return this.db.query(`SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM} WHERE a."workspace_id" = $1 AND (${where}) ORDER BY lower(a."handle"), a."id"`, [workspaceId, ...params]);
+  }
+
+  async row(accountId: string, manager: EntityManager = this.db.manager): Promise<AccountRow | null> {
+    if (!isUuid(accountId)) return null;
+    const rows: AccountRow[] = await manager.query(`SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM} WHERE a."id" = $1`, [accountId]);
+    return rows[0] ?? null;
+  }
+
+  /** The account bound to a PrimaryAPI connected app, if any. */
+  async byConnectedApp(connectedAppId: string): Promise<AccountRow | null> {
+    const rows: AccountRow[] = await this.db.query(`SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM} WHERE a."connected_app_id" = $1`, [connectedAppId]);
+    return rows[0] ?? null;
+  }
+
+  /** Workspaces with accounts through PrimaryAPI, for the hourly status sync. */
+  async workspacesWithAccounts(): Promise<string[]> {
+    const rows: Array<{ workspace_id: string }> = await this.db.query(`SELECT DISTINCT "workspace_id" FROM "plugin_accounts" WHERE "via" = 'primaryapi' LIMIT 1000`);
+    return rows.map((row) => row.workspace_id);
+  }
+
+  async entries(accountIds: readonly string[]): Promise<Map<string, AccessEntry[]>> {
+    const map = new Map<string, AccessEntry[]>();
+    if (!accountIds.length) return map;
+    const rows: Array<{ account_id: string; team_id: string; name: string; root_id: string; is_general: boolean; subpath: string | null }> = await this.db.query(
+      `SELECT x."account_id", x."team_id", t."name", t."root_id", t."is_general", x."subpath"
+       FROM "plugin_account_access" x JOIN "teams" t ON t."id" = x."team_id" WHERE x."account_id" = ANY($1::uuid[])
+       ORDER BY t."is_general" DESC, lower(t."name"), x."subpath" NULLS FIRST`,
+      [accountIds],
+    );
+    for (const row of rows) {
+      const list = map.get(row.account_id) ?? [];
+      list.push({ teamId: row.team_id, name: row.name, rootId: row.root_id, isGeneral: row.is_general, subpath: row.subpath });
+      map.set(row.account_id, list);
+    }
+    return map;
+  }
+
+  /** A person's reach in a workspace, without a folder: their teams (General included) and role. */
+  async personReach(workspaceId: string, userId: string, role: Reach['role']): Promise<Reach> {
+    const rows: Array<{ id: string }> = await this.db.query(
+      `SELECT t."id" FROM "teams" t WHERE t."workspace_id" = $1
+         AND (t."is_general" OR EXISTS (SELECT 1 FROM "team_members" tm WHERE tm."team_id" = t."id" AND tm."user_id" = $2))`,
+      [workspaceId, userId],
+    );
+    return { workspaceId, userId, role, teamIds: new Set(rows.map((row) => row.id)), kind: 'chat', folder: null };
+  }
+
+  private seesWhole(account: AccountRow, entries: readonly AccessEntry[], reach: Reach): boolean {
+    if (account.owner_kind === 'person') return account.owner_user_id === reach.userId;
+    if (reach.role !== 'member') return true;
+    return entries.some((entry) => entry.isGeneral || reach.teamIds.has(entry.teamId));
+  }
+
+  private manages(account: AccountRow, reach: Reach): boolean {
+    return account.owner_kind === 'person' ? account.owner_user_id === reach.userId : reach.role !== 'member';
+  }
+
+  /** The account, for someone who may see it whole: 404 otherwise. */
+  async readable(actor: Actor, accountId: string): Promise<{ account: AccountRow; entries: AccessEntry[]; reach: Reach }> {
+    const account = await this.row(accountId);
+    if (!account) throw notFound('Account not found.');
+    const membership = await this.access.membership(actor, account.workspace_id).catch(() => {
+      throw notFound('Account not found.');
+    });
+    const reach = await this.personReach(account.workspace_id, actor.userId, membership.role);
+    const entries = (await this.entries([account.id])).get(account.id) ?? [];
+    if (!this.seesWhole(account, entries, reach)) throw notFound('Account not found.');
+    return { account, entries, reach };
+  }
+
+  /** The APIs of an account's provider: Otterflo's own for a direct mailbox, else PrimaryAPI's. */
+  async apisOf(account: Pick<AccountRow, 'provider' | 'via'>): Promise<PaApi[]> {
+    if (account.via === 'direct') {
+      return MAIL_APIS.map((api) => ({
+        sku: api.sku,
+        title: api.title,
+        summary: api.summary,
+        provider: 'imap',
+        capabilities: [],
+        writes: api.writes,
+        writesIf: null,
+        inputSchema: api.inputSchema,
+        outputSchema: api.outputSchema,
+        examples: api.examples,
+        fromCredits: 0,
+        maxCredits: 0,
+        notes: (api as { notes?: string }).notes ?? null,
+      }));
+    }
+    const client = this.primaryapi.client;
+    if (!client) return [];
+    try {
+      return (await client.catalog()).filter((api) => api.provider === account.provider);
+    } catch {
+      return [];
+    }
+  }
+
+  /** An account's rule for an ability: its own, else the default. */
+  ruleOf(account: Pick<AccountRow, 'rules'>, ability: AbilityId): PluginRule {
+    const set = account.rules?.[ability];
+    if (isPluginRule(set) && abilityTakes(ability).includes(set)) return set;
+    return defaultAbilityRule(ability);
+  }
+
+  abilities(account: AccountRow, apis: readonly PaApi[] | null): AbilityView[] {
+    const { abilities } = abilitiesOf(account.provider, account.handle);
+    const counts = new Map<AbilityId, number>();
+    for (const api of apis ?? []) {
+      const ability = abilityOfApi(account.provider, api.sku, api.writes);
+      counts.set(ability, (counts.get(ability) ?? 0) + 1);
+    }
+    const list = abilities.some((ability) => ability.id === 'change') || !counts.get('change') ? abilities : [...abilities, OTHER_CHANGES];
+    return list.map((ability) => ({
+      id: ability.id,
+      label: ability.label,
+      effect: ability.id === 'read' ? 'read' : 'write',
+      rule: this.ruleOf(account, ability.id),
+      default: defaultAbilityRule(ability.id),
+      takes: abilityTakes(ability.id),
+      apis: counts.get(ability.id) ?? 0,
+    }));
+  }
+
+  private summary(account: AccountRow, abilities: readonly AbilityView[]): PluginView['rules'] {
+    const { headline } = abilitiesOf(account.provider, account.handle);
+    const writes = abilities.filter((ability) => ability.effect === 'write');
+    return {
+      reads: this.ruleOf(account, 'read'),
+      changes: headline ? { ability: headline.ability, label: headline.label, rule: this.ruleOf(account, headline.ability) } : null,
+      readOnly: writes.length === 0 || writes.every((ability) => ability.rule === 'off'),
+    };
+  }
+
+  plugin(account: AccountRow, entries: readonly AccessEntry[]): PluginView {
+    const abilities = this.abilities(account, null);
+    return {
+      kind: 'account',
+      id: account.id,
+      provider: account.provider,
+      providerName: providerName(account.provider),
+      group: groupOf(account.provider),
+      name: account.handle,
+      owner: account.owner_kind === 'workspace' ? { kind: 'workspace' } : { kind: 'person', userId: account.owner_user_id!, name: account.owner_name ?? '' },
+      usedBy: account.owner_kind === 'workspace' ? entries.map((entry) => ({ teamId: entry.teamId, name: entry.name, folder: entry.subpath ? entryPath(entry) : null })) : null,
+      status: account.status,
+      statusMessage: account.status_message,
+      rules: this.summary(account, abilities),
+      detail: { accountKind: account.account_kind },
+      via: account.via,
+      createdBy: account.created_by ? { userId: account.created_by, name: account.created_by_name ?? '' } : null,
+      createdAt: new Date(account.created_at).toISOString(),
+      lastUsedAt: account.last_used_at ? new Date(account.last_used_at).toISOString() : null,
+    };
+  }
+
+  async view(account: AccountRow, entries: readonly AccessEntry[], reach: Reach, whole: boolean): Promise<AccountView> {
+    const apis = whole ? await this.apisOf(account) : null;
+    const abilities = this.abilities(account, apis);
+    const canManage = this.manages(account, reach);
+    let cantSee: AccountView['cantSee'] = null;
+    if (account.owner_kind === 'workspace' && reach.role !== 'member') {
+      const teams: Array<{ id: string; name: string }> = await this.db.query(
+        `SELECT "id", "name" FROM "teams" WHERE "workspace_id" = $1 AND NOT "is_general" ORDER BY lower("name")`,
+        [account.workspace_id],
+      );
+      const general = entries.some((entry) => entry.isGeneral && entry.subpath === null);
+      cantSee = general ? [] : teams.filter((team) => !entries.some((entry) => entry.teamId === team.id)).map((team) => ({ teamId: team.id, name: team.name }));
+    }
+    return {
+      ...this.plugin(account, entries),
+      rules: this.summary(account, abilities),
+      handle: account.handle,
+      accountKind: account.account_kind,
+      abilities: whole ? abilities : [],
+      canManage,
+      cantSee,
+      routinesUsing: whole ? await this.routinesUsing(account.id) : [],
+      connectedAt: new Date(account.connected_at).toISOString(),
+      mail:
+        whole && canManage && account.mail
+          ? { ...account.mail, hasPassword: !!account.password_sealed }
+          : null,
+    };
+  }
+
+  /** The accounts a person can see in a workspace (W120's rows), personal ones of others as bare rows for managers. */
+  async list(actor: Actor, workspaceId: string, provider?: string): Promise<AccountView[]> {
+    const membership = await this.access.membership(actor, workspaceId);
+    const reach = await this.personReach(workspaceId, actor.userId, membership.role);
+    const accounts = await this.rows(
+      workspaceId,
+      `(a."owner_kind" = 'workspace' OR EXISTS (SELECT 1 FROM "workspace_members" m WHERE m."workspace_id" = a."workspace_id" AND m."user_id" = a."owner_user_id"))${provider ? ' AND a."provider" = $2' : ''}`,
+      provider ? [provider] : [],
+    );
+    const entries = await this.entries(accounts.map((account) => account.id));
+    const views: AccountView[] = [];
+    for (const account of accounts) {
+      const list = entries.get(account.id) ?? [];
+      const whole = this.seesWhole(account, list, reach);
+      // Someone else's own account: owners and admins see its row, nothing more.
+      if (!whole && !(account.owner_kind === 'person' && reach.role !== 'member')) continue;
+      const view = await this.view(account, list, reach, false);
+      views.push(whole ? view : { ...view, canManage: false, cantSee: null });
+    }
+    return views;
+  }
+
+  async get(actor: Actor, accountId: string): Promise<AccountView> {
+    const { account, entries, reach } = await this.readable(actor, accountId);
+    return this.view(account, entries, reach, true);
+  }
+
+  // --- changing -------------------------------------------------------------------------------
+
+  /** Parses `usedBy` for a workspace account: teams of the workspace, whole or one folder in them. */
+  async parseUsedBy(workspaceId: string, input: unknown): Promise<Array<{ teamId: string; subpath: string | null }>> {
+    if (!Array.isArray(input) || input.length === 0) throw invalid('Pick at least one team or folder that can use it.', { field: 'usedBy' });
+    if (input.length > MAX_USED_BY) throw invalid(`At most ${MAX_USED_BY} teams and folders.`, { field: 'usedBy' });
+    const teams: Array<{ id: string; name: string }> = await this.db.query(`SELECT "id", "name" FROM "teams" WHERE "workspace_id" = $1`, [workspaceId]);
+    const out = new Map<string, { teamId: string; subpath: string | null }>();
+    for (const raw of input) {
+      const entry = raw as { teamId?: unknown; folder?: unknown };
+      const team = typeof entry?.teamId === 'string' ? teams.find((candidate) => candidate.id === entry.teamId) : undefined;
+      if (!team) throw invalid('Each entry names a team of this workspace.', { field: 'usedBy' });
+      let subpath: string | null = null;
+      if (entry.folder !== undefined && entry.folder !== null) {
+        let parsed: { teamName: string; subpath: string };
+        try {
+          parsed = parseFolderPath(entry.folder);
+        } catch (error) {
+          throw invalid(error instanceof ScopePathError ? error.message : 'Give the folder as a path, such as /Sales/Leads.', { field: 'usedBy' });
+        }
+        if (parsed.teamName.toLowerCase() !== team.name.toLowerCase()) throw invalid(`${String(entry.folder)} isn't in the ${team.name} team folder.`, { field: 'usedBy' });
+        subpath = parsed.subpath || null;
+      }
+      out.set(`${team.id}:${(subpath ?? '').toLowerCase()}`, { teamId: team.id, subpath });
+    }
+    return [...out.values()];
+  }
+
+  async replaceUsedBy(manager: EntityManager, accountId: string, usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>): Promise<void> {
+    await manager.query(`DELETE FROM "plugin_account_access" WHERE "account_id" = $1`, [accountId]);
+    for (const entry of usedBy) {
+      await manager.query(`INSERT INTO "plugin_account_access" ("account_id", "team_id", "subpath") VALUES ($1, $2, $3)`, [accountId, entry.teamId, entry.subpath]);
+    }
+  }
+
+  /** Changes rules and who can use it (PATCH; a direct mailbox's password and hosts go through MailboxesService). */
+  async update(actor: Actor, accountId: string, input: { rules?: unknown; usedBy?: unknown }): Promise<AccountView> {
+    const { account, reach } = await this.readable(actor, accountId);
+    if (!this.manages(account, reach)) {
+      throw forbidden(account.owner_kind === 'person' ? 'Only its person can change this account.' : 'Only owners and admins can change the workspace’s accounts.');
+    }
+    const rules = { ...(account.rules ?? {}) };
+    if (input.rules !== undefined) {
+      if (!input.rules || typeof input.rules !== 'object' || Array.isArray(input.rules)) throw invalid('rules is an object of ability and rule.', { field: 'rules' });
+      const known = new Set(this.abilities(account, await this.apisOf(account)).map((ability) => ability.id));
+      for (const [ability, rule] of Object.entries(input.rules as Record<string, unknown>)) {
+        if (!isAbility(ability) || !known.has(ability)) throw invalid(`${providerName(account.provider)} has no ability ${ability}.`, { field: 'rules' });
+        if (rule === null) {
+          delete rules[ability];
+          continue;
+        }
+        if (!isPluginRule(rule) || !abilityTakes(ability).includes(rule)) {
+          throw invalid(`${ability} takes ${abilityTakes(ability).join(' or ')}.`, { field: 'rules' });
+        }
+        rules[ability] = rule;
+      }
+    }
+    let usedBy: Array<{ teamId: string; subpath: string | null }> | null = null;
+    if (input.usedBy !== undefined) {
+      if (account.owner_kind !== 'workspace') throw invalid('Only the workspace’s accounts have teams that use them; yours is used by runs for you.', { field: 'usedBy' });
+      usedBy = await this.parseUsedBy(account.workspace_id, input.usedBy);
+    }
+    await this.db.transaction(async (manager) => {
+      await manager.query(`UPDATE "plugin_accounts" SET "rules" = $2, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [account.id, JSON.stringify(rules), actor.userId]);
+      if (usedBy) await this.replaceUsedBy(manager, account.id, usedBy);
+    });
+    return this.get(actor, account.id);
+  }
+
+  /** Marks what PrimaryAPI (or the mail server) says of an account. */
+  async setStatus(accountId: string, status: AccountStatus, message: string | null): Promise<void> {
+    await this.db.query(`UPDATE "plugin_accounts" SET "status" = $2, "status_message" = $3, "updated_at" = now() WHERE "id" = $1 AND ("status" <> $2 OR "status_message" IS DISTINCT FROM $3)`, [
+      accountId,
+      status,
+      message,
+    ]);
+  }
+
+  /** The routines whose runs used an account in the last 30 days, still active. */
+  async routinesUsing(accountId: string): Promise<AccountView['routinesUsing']> {
+    const rows: Array<{ id: string; name: string; owner_id: string; owner_name: string | null }> = await this.db.query(
+      `SELECT r."id", r."name", r."owner_id", u."name" AS "owner_name" FROM "routines" r LEFT JOIN "users" u ON u."id" = r."owner_id"
+       WHERE r."state" = 'active' AND r."id" IN (
+         SELECT DISTINCT c."routine_id" FROM "plugin_calls" c
+         WHERE c."account_id" = $1 AND c."routine_id" IS NOT NULL AND c."created_at" > now() - make_interval(days => $2))
+       ORDER BY lower(r."name")`,
+      [accountId, ROUTINE_NEEDS_DAYS],
+    );
+    return rows.map((row) => ({ id: row.id, name: row.name, owner: { userId: row.owner_id, name: row.owner_name ?? '' } }));
+  }
+
+  /**
+   * Pauses the routines that need an account that is gone (default 8): `plugin_disconnected`, with
+   * the Inbox item `routine_paused` for each owner.
+   */
+  async pauseRoutinesUsing(account: Pick<AccountRow, 'id' | 'workspace_id' | 'handle'>): Promise<Array<{ id: string; name: string }>> {
+    const routines = await this.routinesUsing(account.id);
+    const paused: Array<{ id: string; name: string }> = [];
+    for (const routine of routines) {
+      const done = await this.db.transaction(async (manager) => {
+        const rows: unknown[] = await manager.query(
+          `UPDATE "routines" SET "state" = 'paused', "paused_reason" = 'plugin_disconnected', "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
+           WHERE "id" = $1 AND "state" = 'active' RETURNING "id"`,
+          [routine.id],
+        );
+        const changed = Array.isArray(rows[0]) ? (rows[0] as unknown[]).length : rows.length;
+        if (!changed) return false;
+        await manager.query(
+          `INSERT INTO "routine_notices" ("workspace_id", "routine_id", "recipient_id", "reason", "message") VALUES ($1, $2, $3, 'plugin_disconnected', $4)`,
+          [account.workspace_id, routine.id, routine.owner.userId, `Paused: ${account.handle} was disconnected. Connect it again, or change the routine.`],
+        );
+        return true;
+      });
+      if (done) paused.push({ id: routine.id, name: routine.name });
+    }
+    return paused;
+  }
+
+  /**
+   * Disconnects an account (contracts/plugins.md, "Disconnecting"): agents stop at once, PrimaryAPI
+   * revokes it (a direct mailbox's passwords go), its waiting cards are canceled, the routines that
+   * need it pause, and the row goes. Its actions stay, with its handle.
+   */
+  async disconnect(actor: Actor, accountId: string): Promise<{ pausedRoutines: Array<{ id: string; name: string }> }> {
+    const account = await this.row(accountId);
+    if (!account) throw notFound('Account not found.');
+    const membership = await this.access.membership(actor, account.workspace_id).catch(() => {
+      throw notFound('Account not found.');
+    });
+    const reach = await this.personReach(account.workspace_id, actor.userId, membership.role);
+    const entries = (await this.entries([account.id])).get(account.id) ?? [];
+    const visible = this.seesWhole(account, entries, reach) || (account.owner_kind === 'person' && reach.role !== 'member');
+    if (!visible) throw notFound('Account not found.');
+    if (!this.manages(account, reach) && reach.role === 'member') throw forbidden('Only owners and admins can disconnect the workspace’s accounts.');
+    return this.remove(account);
+  }
+
+  /** Removes an account for whatever reason (its person left, the key went): no access checks. */
+  async remove(account: AccountRow): Promise<{ pausedRoutines: Array<{ id: string; name: string }> }> {
+    const pausedRoutines = await this.pauseRoutinesUsing(account);
+    if (account.via === 'primaryapi' && account.connected_app_id) {
+      const key = await this.primaryapi.keyFor(account.workspace_id);
+      if (key && this.primaryapi.client) {
+        await this.primaryapi.client.revokeConnectedApp(key, account.connected_app_id).catch((error: unknown) => {
+          this.logger.warn(`Account ${account.id}: PrimaryAPI didn't revoke its connected app: ${error instanceof PrimaryApiError ? error.code : String(error)}`);
+        });
+      }
+    }
+    await this.cancelWaiting(account.id, 'The account was disconnected, so this no longer applies.');
+    await this.db.query(`DELETE FROM "plugin_accounts" WHERE "id" = $1`, [account.id]);
+    return { pausedRoutines };
+  }
+
+  /** Cancels an account's pending write cards (their calls never run). */
+  async cancelWaiting(accountId: string, why: string): Promise<void> {
+    await this.db.query(
+      `UPDATE "approvals" SET "status" = 'canceled', "decided_at" = now(), "message" = $2
+       WHERE "status" = 'pending' AND "plugin" IS NOT NULL AND "plugin"->'account'->>'id' = $1`,
+      [accountId, why],
+    );
+    await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "finished_at" = now() WHERE "account_id" = $1 AND "outcome" = 'waiting'`, [accountId]);
+  }
+
+  /**
+   * An account PrimaryAPI no longer has (revoked there, or the key changed): `disconnected`, its
+   * routines paused, its waiting cards canceled. The row stays, so people see what happened.
+   */
+  async markDisconnected(account: AccountRow, message: string): Promise<void> {
+    if (account.status === 'disconnected') return;
+    await this.setStatus(account.id, 'disconnected', message);
+    await this.cancelWaiting(account.id, 'The account was disconnected, so this no longer applies.');
+    await this.pauseRoutinesUsing(account);
+  }
+
+  /** Every account through PrimaryAPI in a workspace, when its key is removed. */
+  async keyRemoved(workspaceId: string): Promise<void> {
+    for (const account of await this.rows(workspaceId, `a."via" = 'primaryapi'`)) {
+      await this.markDisconnected(account, 'The PrimaryAPI key was removed. Add a key, then reconnect it.');
+    }
+  }
+
+  /** Accounts of people who left their workspace: disconnected with them ("Accounts"). */
+  async sweepLeavers(): Promise<number> {
+    const rows: AccountRow[] = await this.db.query(
+      `SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM}
+       WHERE a."owner_kind" = 'person' AND NOT EXISTS (SELECT 1 FROM "workspace_members" m WHERE m."workspace_id" = a."workspace_id" AND m."user_id" = a."owner_user_id")
+       LIMIT 200`,
+    );
+    for (const account of rows) await this.remove(account);
+    return rows.length;
+  }
+}

@@ -156,16 +156,16 @@ The API checks every 15 seconds; one instance at a time does it (a Redis lock).
 
 - its token stops working at once, and a poll waiting on it answers `401`;
 - its open runs end: queued and running alike get `run.failed`, "The runner <name> was removed, so this run ended.", their leases stop working, and so do their MCP tokens (the run ended);
-- sources it served stay, `unreachable` until an owner or admin gives them another runner (`PATCH /v1/sources/:id { runnerId }`) or a connection.
+- sources it served stay, `unreachable` until an owner or admin gives them another runner (`PATCH /v1/plugins/databases/:databaseId { runnerId }`) or a connection.
 
 ## Sources on a runner
 
 A data source can be served by a runner instead of the deployment (`contracts/data-sources.md`):
 
-- `POST /v1/workspaces/:id/sources` with `runnerId` and no `connection`; `PATCH /v1/sources/:id` with `runnerId` (a runner, or `null` together with a `connection`). The API then stores no connection: the source shows `connection: null` and `runner: { id, name, status }`. Changing it sets the source back to `untested`.
+- `POST /v1/workspaces/:id/plugins/databases` with `runnerId` and no `connection`; `PATCH /v1/plugins/databases/:databaseId` with `runnerId` (a runner, or `null` together with a `connection`). The API then stores no connection: the source shows `connection: null` and `runner: { id, name, status }`. Changing it sets the source back to `untested`.
 - The runner keeps each source's settings in its sources file, by source id: `{ "sources": { "<id>": { "host", "port", "database", "user", "password" | "passwordEnv", "sslMode" } } }`. `passwordEnv` names an environment variable that holds the password. The file is read for every request, so edits apply at once.
 - The API sends the source's test, introspect and query requests to that runner only, as `source` items in its work poll, and waits for its reply as it waits for server runners' (25 seconds for a query, 30 for a test). The request is today's without `connection`; the runner fills it in from its file and refuses a source it has no settings for (`unreachable`: "This runner has no settings for the source <id>. Add it to its sources file.").
-- **The login role.** The API doesn't know the login the runner uses: the setup script (`GET /v1/sources/:id/setup-script`) names `otterflo_reader`. Use that login in the runner's sources file, or edit the script's role names before running it.
+- **The login role.** The API doesn't know the login the runner uses: the setup script (`GET /v1/plugins/databases/:databaseId/setup-script`) names `otterflo_reader`. Use that login in the runner's sources file, or edit the script's role names before running it.
 - The asker's levels still come from the API, and both masking layers run in the runner as today: the column check (b) and, under `enforcement: "database"`, the audience's role and views (a).
 - In Redis the request and the reply stay sealed with the key derived from `AGENTS_SERVICE_TOKEN`, as for server runners: the API instance that answers the poll opens the request, and the one that takes the reply seals it. Between the API and the runner they travel over HTTPS with the runner token.
 - Server runners never get a runner's sources' requests, and a remote runner never gets another source's.

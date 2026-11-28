@@ -6,7 +6,7 @@ import type { RunModel } from '../../runs/lib/run-types.js';
 export const ROUTINE_STATES = ['active', 'paused'] as const;
 export type RoutineState = (typeof ROUTINE_STATES)[number];
 
-export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over'] as const;
+export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over', 'plugin_disconnected'] as const;
 export type PausedReason = (typeof PAUSED_REASONS)[number];
 
 export const TRIGGER_KINDS = ['schedule', 'event', 'webhook', 'github'] as const;

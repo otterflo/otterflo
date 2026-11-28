@@ -1,6 +1,6 @@
 # Workspace view
 
-**Status: crate built (2026-11-27); wired into runs behind `WORKSPACE_VIEW=fuse` (2026-11-27), off by default.** `crates/otterflo-fuse` mounts the view on Linux through FUSE, on top of the sync engine (`crates/otterflo-sync`). With `WORKSPACE_VIEW=copy`, the default, runs still copy their folder in (`contracts/agent-runs.md`, "A coding agent's run"). With `fuse`, the runner mounts this view in E2B sandboxes instead ("Runs"). FUSE in E2B sandboxes is decided but not built yet: the product's sandbox templates don't have it, so the default stays `copy` until they do ("Runs", item 1).
+**Status: crate built (2026-11-27); wired into runs (2026-11-27); FUSE in the E2B templates and on by default on E2B (2026-11-28).** `crates/otterflo-fuse` mounts the view on Linux through FUSE, on top of the sync engine (`crates/otterflo-sync`). On E2B (`SANDBOX_PROVIDER=e2b`) `WORKSPACE_VIEW` defaults to `fuse`: the runner mounts this view in coding agents' sandboxes ("Runs"). Docker sandboxes always copy their folder in (`contracts/agent-runs.md`, "A coding agent's run"), with no device and no capability, and `WORKSPACE_VIEW=copy` makes E2B runs copy too.
 
 A run's sandbox sees the whole tree its person can open, mounted as a folder. Nothing is downloaded up front: at start only the token is checked; a folder is listed when something looks in it; a file's bytes are fetched chunk by chunk when they are first read. Every change goes to a draft on the sandbox's disk, and save-back turns the draft into versions with the conflict rule runs use today.
 
@@ -100,6 +100,7 @@ A repo folder is a hole in the view at its real path: the view shows nothing fro
 
 - `<path>` is a view path, such as `/Engineering/api`, whose folder storage has. A storage entry at that name is hidden while the hole is there.
 - Holes are set when the view mounts, and added or removed while mounted: `View::add_hole` and `View::remove_hole`, or the control socket's `hole` and `unhole`. Adding one where the draft has changes is refused.
+- **A dependency cache's files** (`contracts/agent-runs.md`, "Dependency caches", "With the workspace view"). A run's sandbox made from a cache's snapshot has the repo's dependency paths at the checkout's path on its own disk, which the mount would cover. So before a new daemon mounts, the runner moves what the disk has at each repo folder's path under `/workspace` into its local folder, when that folder is empty, and gives it to `otterflo-view` (the daemon reads and writes a repo folder as itself). A session's daemon that is still mounted keeps its folders as they are.
 - Renaming into or out of a repo folder fails with `EXDEV`. Names in a repo folder must be UTF-8.
 
 ## Virtual files
@@ -182,11 +183,11 @@ A request that can't be parsed answers `{ "error": "not a request: …" }`.
 
 ## Runs
 
-**Built behind `WORKSPACE_VIEW=fuse` (2026-11-27), off by default.** `copy`, the default, copies a task run's folder in as before (`contracts/agent-runs.md`, "A coding agent's run"). `fuse` mounts this view instead, for coding agents' runs in E2B sandboxes. Docker sandboxes always copy: they get no devices and no capabilities, and `fuse` with Docker is ignored with a warning. The built-in agent never gets a view: it works through the MCP server's tools only.
+**Built 2026-11-27; the default on E2B since 2026-11-28** (`WORKSPACE_VIEW=fuse`, decided by the founder: FUSE in E2B only). `copy` copies a task run's folder in as before (`contracts/agent-runs.md`, "A coding agent's run"); it is Docker's only way, and E2B's with `WORKSPACE_VIEW=copy`. `fuse` mounts this view instead, for coding agents' runs in E2B sandboxes. Docker sandboxes always copy: they get no devices and no capabilities, and `fuse` with Docker is ignored with a warning. The built-in agent never gets a view: it works through the MCP server's tools only.
 
 | What wiring the view in needs | |
 |---|---|
-| 1. FUSE in the sandbox | **Decided, not built yet.** The template needs `/dev/fuse` (E2B's kernel has it), a setuid `fusermount3` (the `fuse3` package), `user_allow_other` in `/etc/fuse.conf`, and the `otterflo-fuse` binary. The product's templates have none of them yet; the opt-in E2B test adds them to its own sandbox, as root, in their place. With `fuse` and a template without them, the run fails before the agent starts ("This sandbox can't mount the workspace view: its template has no FUSE…"). The agent's processes get no capability: only the daemon mounts |
+| 1. FUSE in the sandbox | Built 2026-11-28. The coding agents' E2B templates have a setuid `fusermount3` (the `fuse3` package), `user_allow_other` in `/etc/fuse.conf`, the system user `otterflo-view` and the `otterflo-fuse` binary; E2B's kernel has `/dev/fuse` (`contracts/agent-runs.md`, "Templates"). A template without them (an older build) fails the run before the agent starts ("This sandbox can't mount the workspace view: its template has no FUSE…"). The agent's processes get no capability: only the daemon mounts, as `otterflo-view`, through the setuid helper, so the agent's user can read and write through the view but can't unmount it or signal the daemon |
 | 2. The daemon apart from the agent | Built. As root, the runner makes the system user `otterflo-view` when the template has none, and its folders: `/var/lib/otterflo-view` (`0700`: the cache, the draft, repo folders) and `/run/otterflo-view` (`0700`: the token file, the control socket, the log, the map). It starts the daemon with `setsid -f runuser -u otterflo-view -- otterflo-fuse mount …`, with `--uid` and `--gid` of the agent's user and `--allow-other`. So the agent reads and writes through the view, and can't read the cache or the token, write the draft around the view, or reach the socket |
 | 3. No storage credentials in the sandbox | Built: the runner's storage proxy (`contracts/agent-runs.md`, "Storage proxy"). The daemon's `--token-file` holds a view token for the proxy, and `--storage-url` is the proxy |
 | 4. Run tokens with the person's roots | Built (`contracts/access-token.md`, "Run tokens") |
@@ -195,7 +196,7 @@ A request that can't be parsed answers `{ "error": "not a request: …" }`.
 | 7. Repo folders | Built: a hole for each of the run's repo mounts onto `/var/lib/otterflo-view/repos/<mount id>`, at mount (`--hole`) or with `hole` for one a later run of the session has. The checkout steps run as they are. Not tried live yet |
 | 8. The workspace map | Built: `--virtual AGENTS.md=… --virtual CLAUDE.md=…`, from files the runner writes for every run in `/run/otterflo-view/map` |
 | 9. Claude Code | `--hide .claude --hide .mcp.json` |
-| 10. Images | Waits for item 1: the binary (it links only libc), `fuse3` for the setuid helper, and the folders above on the sandbox's disk |
+| 10. Images | Built 2026-11-28, with item 1: the binary (it links only libc), built in the template, and `fuse3` for the setuid helper. The runner makes the folders above at mount |
 
 ### A run with the view
 

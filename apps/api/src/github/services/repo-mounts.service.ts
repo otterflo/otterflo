@@ -102,14 +102,29 @@ export class RepoMountsService {
   }
 
   /**
-   * `refusal` for an MCP caller: a task run is pointed to its checkout inside `/workspace` (the
-   * mount's path relative to its folder); anyone else to a git checkout of their own.
+   * `refusal` for an MCP caller: a task run is pointed to its checkout inside `/workspace`, where
+   * the run has it: the mount's path relative to its folder copied in, or with the workspace view
+   * (its `run.started` says `workspaceView`) the mount's own workspace path under the view's mount
+   * (contracts/github.md, "Repo mounts"); anyone else to a git checkout of their own.
    */
-  async refusalFor(workspaceId: string, path: string, run: Pick<Run, 'kind' | 'taskId' | 'workspaceId'> | null): Promise<string | null> {
+  async refusalFor(workspaceId: string, path: string, run: Pick<Run, 'id' | 'kind' | 'taskId' | 'workspaceId'> | null): Promise<string | null> {
     const folder = run?.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
-    return this.refusal(workspaceId, path, (mountPath) =>
-      folder && isAtOrInside(mountPath, folder.path) ? ['/workspace', relativeTo(mountPath, folder.path)].filter(Boolean).join('/') : null,
+    const view = folder && run ? await this.mountsView(run.id) : false;
+    return this.refusal(workspaceId, path, (mountPath) => {
+      if (!folder || !isAtOrInside(mountPath, folder.path)) return null;
+      if (view) return `/workspace${mountPath}`;
+      return ['/workspace', relativeTo(mountPath, folder.path)].filter(Boolean).join('/');
+    });
+  }
+
+  /** Whether the run's sandbox mounts the workspace view, as its runner said in `run.started`. */
+  private async mountsView(runId: string): Promise<boolean> {
+    if (!isUuid(runId)) return false;
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM "run_events" WHERE "run_id" = $1 AND "type" = 'run.started' AND "data"->>'workspaceView' = 'true' LIMIT 1`,
+      [runId],
     );
+    return rows.length > 0;
   }
 
   async list(actor: Actor, workspaceId: string, teamId?: string): Promise<RepoMountDto[]> {

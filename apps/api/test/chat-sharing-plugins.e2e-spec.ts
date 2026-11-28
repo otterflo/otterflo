@@ -1,0 +1,231 @@
+// App accounts in shared chats (contracts/chat-sharing.md, "Plugins"), with the fake PrimaryAPI: no
+// call leaves the test. The suite plays the runner (a chat run's events, and its MCP calls on its
+// run token) and the browser (connecting accounts through the fake consent screen).
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+
+const AGENTS_TOKEN = 'e2e-agents-service-token';
+process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
+
+const KEY = 'pa_live_sharing_0001abcd';
+type Person = Awaited<ReturnType<TestApp['signUp']>> & { key: string };
+type Json = Record<string, any>;
+const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
+const RUN_TOOL = { name: 'run_plugin_api', server: 'otterflo' };
+
+function parseSse(text: string): Array<{ id: number; event: string; data: Json }> {
+  return text
+    .split('\n\n')
+    .map((frame) => frame.split('\n').filter((line) => line && !line.startsWith(':')))
+    .filter((lines) => lines.length)
+    .map((lines) => {
+      const field = (name: string) => lines.find((line) => line.startsWith(`${name}: `))?.slice(name.length + 2) ?? '';
+      return { id: Number(field('id')), event: field('event'), data: JSON.parse(field('data')) };
+    });
+}
+
+const path = (url: string) => {
+  const parsed = new URL(url);
+  return `${parsed.pathname}${parsed.search}`;
+};
+
+describe('app accounts in shared chats (e2e)', () => {
+  let t: TestApp;
+  let ws: string;
+  /** Owner: the workspace's LinkedIn page is his to connect. */
+  let alex: Person;
+  /** Member, in Sales: his own Gmail. */
+  let sam: Person;
+  /** Admin: sees Sam's mailbox as a row in Settings, never what it holds. */
+  let dana: Person;
+  /** Member, General only. */
+  let riley: Person;
+  let general: Json;
+  let sales: Json;
+  let samGmail: string;
+  let linkedin: string;
+  let chatId: string;
+  const clients: Client[] = [];
+
+  const join = async (person: Awaited<ReturnType<TestApp['signUp']>>, role: string): Promise<Person> => {
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [ws, person.userId, role]);
+    const key = (await person.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string;
+    return { ...person, key };
+  };
+  const connect = async (person: Person, body: Json, account: string): Promise<string> => {
+    const flow = (await person.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send(body).expect(201)).body as Json;
+    const tab = await t.browser().get(`${path(flow.url)}?account=${encodeURIComponent(account)}`).expect(302);
+    await t.browser().get(path(tab.headers.location!)).expect(302);
+    return ((await person.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body as Json).account.id as string;
+  };
+  const emit = (runId: string, type: string, body: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(body));
+  const run = async (runId: string, person: Person = sam) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
+  const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
+  const contextOf = async (runId: string): Promise<Json> =>
+    (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
+  const events = async (person: Person, runId: string) => {
+    const res = await fetch(`${t.url}/v1/runs/${runId}/events`, { headers: { authorization: `Bearer ${person.key}` } });
+    expect(res.status).toBe(200);
+    return parseSse(await res.text());
+  };
+  const step = async (person: Person, runId: string, type: string, stepId: string) => (await events(person, runId)).find((e) => e.event === type && e.data.stepId === stepId)!.data;
+  const messagesOf = async (person: Person, runId: string) =>
+    ((await person.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).filter((m) => m.role === 'assistant' && m.runId === runId);
+  const ask = async (person: Person, content: string) =>
+    (await person.agent.post(`/v1/chats/${chatId}/messages`).send({ content, agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+  /** A chat run going, with an MCP client on its run token, as the runner would have. */
+  const started = async (runId: string): Promise<Client> => {
+    const { mcp } = await contextOf(runId);
+    await emit(runId, 'run.started', {});
+    await waitForStatus(runId, 'running');
+    const client = new Client({ name: 'otterflo-agent', version: '0.0.1' });
+    clients.push(client);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
+    return client;
+  };
+  /** One plugin call as a step: `step.started` (as the runner sends it), the call, then `step.finished` with what it said. */
+  const call = async (client: Client, runId: string, stepId: string, args: Json) => {
+    await emit(runId, 'step.started', { stepId, tool: RUN_TOOL, title: `Run ${args.api}`, input: args });
+    const result = (await client.callTool({ name: 'run_plugin_api', arguments: args })) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(result.isError).toBeFalsy();
+    await emit(runId, 'step.finished', { stepId, status: 'ok', summary: `${args.api}: 1 result` });
+  };
+  const finish = async (runId: string, text: string, summary: string) => {
+    await emit(runId, 'message.completed', { text });
+    await emit(runId, 'run.finished', { status: 'finished', summary, usage: ZERO, changedFiles: [] });
+    await waitForStatus(runId, 'finished');
+  };
+
+  beforeAll(async () => {
+    t = await startTestApp({ env: { PRIMARYAPI_PROVIDER: 'fake', IMAP_PLUGIN: 'fake' } });
+    const owner = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
+    alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+    sam = await join(await t.signUp('Sam Taylor'), 'member');
+    dana = await join(await t.signUp('Dana Brooks'), 'admin');
+    riley = await join(await t.signUp('Riley Hayes'), 'member');
+    const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
+    general = teams.find((team) => team.isGeneral)!;
+    sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'orange' }).expect(201)).body;
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${sales.id}/members`).send({ userId: sam.userId }).expect(204);
+
+    await alex.agent.put(`/v1/workspaces/${ws}/plugins/primaryapi`).send({ key: KEY }).expect(200);
+    samGmail = await connect(sam, { provider: 'gmail', owner: 'me' }, 'sam.taylor@acme.example');
+    linkedin = await connect(alex, { provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: general.id, folder: null }] }, 'Acme Sharing');
+
+    chatId = (await sam.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Trial follow-ups' }).expect(201)).body.id;
+    await sam.agent
+      .put(`/v1/chats/${chatId}/members`)
+      .send({ people: [{ userId: riley.userId, access: 'reply' }, { userId: dana.userId, access: 'view' }] })
+      .expect(200);
+  });
+
+  afterAll(async () => {
+    await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
+    await t?.close();
+  });
+
+  let mailRun: string;
+
+  it("hides what an agent read through someone's own mailbox from everyone else, owners and admins included", async () => {
+    mailRun = await ask(sam, 'Who replied to the trial emails?');
+    const client = await started(mailRun);
+    await call(client, mailRun, 'g1', { api: 'gmail.search', plugin: 'sam.taylor@acme.example', input: { query: 'trial' } });
+    // The call recorded its account before it ran: `plugin.used`, a step named `plugin`.
+    await eventually(async () => ((await t.db.query(`SELECT 1 FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [mailRun])).rowCount ? true : undefined));
+    expect((await t.db.query(`SELECT plugins FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [mailRun])).rows[0].plugins).toEqual([samGmail]);
+    // A reply waits for Sam on a card that shows exactly what goes out; he says Not now.
+    const held = client.callTool({
+      name: 'run_plugin_api',
+      arguments: { api: 'gmail.send', plugin: 'sam.taylor@acme.example', input: { to: ['riley@northwind.example'], subject: 'Thursday', text: 'See you at 10.' } },
+    });
+    const card = await eventually(async () => ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === mailRun));
+    expect(card.plugin.preview).toMatchObject({ kind: 'email', to: ['riley@northwind.example'], body: 'See you at 10.' });
+    await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
+    await held;
+    await finish(mailRun, 'Riley at Northwind replied: they want a call on Thursday.', 'Found 1 reply.');
+
+    for (const reader of [riley, dana]) {
+      expect(await step(reader, mailRun, 'step.started', 'g1')).toEqual({ stepId: 'g1', hidden: true, plugin: 'sam.taylor@acme.example', seq: expect.any(Number) });
+      expect(await step(reader, mailRun, 'step.finished', 'g1')).toEqual({ stepId: 'g1', status: 'ok', hidden: true, plugin: 'sam.taylor@acme.example', seq: expect.any(Number) });
+      const stream = await events(reader, mailRun);
+      // The API's own record never reaches a client, nor the step's.
+      expect(stream.map((e) => e.event)).not.toContain('plugin.used');
+      expect(JSON.stringify(stream)).not.toContain('pluginUses');
+      expect(JSON.stringify(stream)).not.toContain('Northwind');
+      expect(JSON.stringify(stream)).not.toContain('See you at 10');
+      // The card shows whom it waited for and how it ended, never what would have gone out.
+      const asked = stream.find((e) => e.event === 'approval.requested')!.data.approval;
+      expect(asked).toMatchObject({ id: card.id, hidden: true, plugins: ['sam.taylor@acme.example'], requestedFor: { userId: sam.userId } });
+      for (const field of ['tool', 'title', 'details', 'input', 'plugin']) expect(asked).not.toHaveProperty(field);
+      expect(stream.find((e) => e.event === 'message.completed')!.data).toMatchObject({ hidden: true, sources: [], dataSources: [], plugins: ['sam.taylor@acme.example'] });
+      expect(stream.find((e) => e.event === 'run.finished')!.data).toMatchObject({ summary: null, hidden: true, plugins: ['sam.taylor@acme.example'] });
+      expect(await messagesOf(reader, mailRun)).toEqual([expect.objectContaining({ content: '', hidden: true, plugins: ['sam.taylor@acme.example'] })]);
+      expect((await run(mailRun, reader)).summary).toBeNull();
+    }
+
+    // Sam, whose mailbox it is, sees it all.
+    expect(await step(sam, mailRun, 'step.started', 'g1')).toMatchObject({ title: 'Run gmail.search', tool: RUN_TOOL });
+    expect((await messagesOf(sam, mailRun))[0]!.content).toBe('Riley at Northwind replied: they want a call on Thursday.');
+    expect((await run(mailRun)).summary).toBe('Found 1 reply.');
+
+    const check = (await sam.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [riley.userId] }).expect(200)).body as Json;
+    // Share-check counts what it would hide: the call's step, the card and the agent's message.
+    expect(check.people[0]).toMatchObject({ hidden: [], dataSources: [], plugins: [{ accountId: samGmail, name: 'sam.taylor@acme.example', items: 3 }] });
+
+    // Search finds the message for Sam only.
+    const found = async (person: Person) =>
+      ((await person.agent.get(`/v1/workspaces/${ws}/search`).query({ q: 'Northwind', kind: 'chat' }).expect(200)).body.results as Json[]).length;
+    await eventually(async () => ((await found(sam)) > 0 ? true : undefined));
+    expect(await found(riley)).toBe(0);
+  });
+
+  it('shows what an agent read through an account the reader can use, and hides only the step that could have been any account', async () => {
+    const runId = await ask(sam, "What did Acme post this week?");
+    const client = await started(runId);
+    // Named: the step shows to everyone General reaches.
+    await call(client, runId, 'l1', { api: 'linkedin.posts', plugin: 'Acme Sharing', input: {} });
+    // Not named (Sam has one LinkedIn account): the step counts every account Sam could use, his mailbox among them, and is unplaced.
+    await call(client, runId, 'l2', { api: 'linkedin.posts', input: {} });
+    await finish(runId, 'Acme posted twice: the November release and a hiring note.', 'Read 2 posts.');
+
+    expect(await step(riley, runId, 'step.started', 'l1')).toMatchObject({ title: 'Run linkedin.posts', tool: RUN_TOOL });
+    expect(await step(riley, runId, 'step.finished', 'l1')).toMatchObject({ status: 'ok', summary: 'linkedin.posts: 1 result' });
+    expect(await step(riley, runId, 'step.started', 'l2')).toEqual({ stepId: 'l2', hidden: true, unplaced: true, seq: expect.any(Number) });
+    // What follows is hidden by the calls' own records, which named the LinkedIn page only.
+    expect((await messagesOf(riley, runId))[0]).toMatchObject({ content: 'Acme posted twice: the November release and a hiring note.' });
+    expect((await messagesOf(riley, runId))[0]).not.toHaveProperty('hidden');
+    expect((await run(runId, riley)).summary).toBe('Read 2 posts.');
+    expect((await run(runId, dana)).summary).toBe('Read 2 posts.');
+    expect((await sam.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [riley.userId] }).expect(200)).body.people[0].plugins).toEqual([
+      // The mailbox run's three parts, and the unplaced step of this one.
+      { accountId: samGmail, name: 'sam.taylor@acme.example', items: 4 },
+    ]);
+  });
+
+  it("leaves what Riley can't see out of the history of Riley's own run, and keeps what Riley can", async () => {
+    const runId = await ask(riley, 'Summarize this chat for me.');
+    const history = ((await contextOf(runId)).history as Json[]).map((message) => message.content as string);
+    expect(history.some((content) => content.includes('Northwind'))).toBe(false);
+    expect(history).toContain('Acme posted twice: the November release and a hiring note.');
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Summarized.', usage: ZERO, changedFiles: [] });
+    await waitForStatus(runId, 'finished');
+  });
+
+  it("follows the account's who-can-use-it as it is now, and a removed account hides from everyone", async () => {
+    // Taken off General and given to Sales: Riley can't use the page any more, so the LinkedIn run hides from her now.
+    await alex.agent.patch(`/v1/plugins/accounts/${linkedin}`).send({ usedBy: [{ teamId: sales.id }] }).expect(200);
+    const linkedinRun = ((await sam.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).find((m) => m.content.startsWith('Acme posted'))!.runId as string;
+    expect((await messagesOf(riley, linkedinRun))[0]).toMatchObject({ hidden: true, plugins: ['Acme Sharing'] });
+    expect(await step(riley, linkedinRun, 'step.started', 'l1')).toMatchObject({ hidden: true, plugin: 'Acme Sharing' });
+    // Dana is an admin: owners and admins count as in every team.
+    expect((await messagesOf(dana, linkedinRun))[0]).not.toHaveProperty('hidden');
+
+    // Sam disconnects his mailbox: what used it is "a removed account", hidden from everyone, Sam included.
+    await sam.agent.delete(`/v1/plugins/accounts/${samGmail}`).expect(200);
+    expect((await messagesOf(sam, mailRun))[0]).toMatchObject({ hidden: true, plugins: ['a removed account'] });
+  });
+});

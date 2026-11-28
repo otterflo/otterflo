@@ -28,7 +28,7 @@ export const sourceCommands: CommandSource = {
       highlight: match.ranges,
       icon: <DatabaseTile size={16} />,
       meta: item.folder.name,
-      run: () => void navigate({ ...at.connection(item), search: {} }),
+      run: () => void navigate({ ...at.database(item), search: {} }),
     }));
 
     // In the same group: the palette keys groups by heading, and Files has "Actions" already.

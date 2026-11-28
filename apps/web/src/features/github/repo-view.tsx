@@ -206,7 +206,7 @@ export function RepoFolderView({ node, mount }: { node: TreeNode; mount: RepoMou
 
           {mount.status === "disconnected" ? (
             <p className="rounded-lg border border-border bg-muted px-3.5 py-2.5 text-sm text-muted-foreground">
-              GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Settings › Connections.
+              GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Settings › Plugins.
             </p>
           ) : null}
 

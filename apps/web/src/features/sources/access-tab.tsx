@@ -225,7 +225,7 @@ export function AccessTab({ source }: { source: Source }) {
                   onSuccess: () => {
                     setConfirming(false);
                     toast.success(`Removed ${source.name}`);
-                    void navigate(at.connections());
+                    void navigate(at.plugins());
                   },
                   onError: (error) => toast.error(queryErrorText(error)),
                 })

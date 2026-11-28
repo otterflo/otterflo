@@ -42,6 +42,8 @@ import { bearerToken, RUN_LEASE_HEADER, RUN_LEASE_PREFIX } from '../../runners/l
 import { RunnersService } from '../../runners/services/runners.service.js';
 import { guardRepoFolders } from '../../github/lib/repo-folder-guard.js';
 import { RepoMountsService } from '../../github/services/repo-mounts.service.js';
+import { PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
+import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 
@@ -141,6 +143,7 @@ export class McpController {
     private readonly mapTools: WorkspaceMapToolsFactory,
     private readonly repoMounts: RepoMountsService,
     private readonly documentTools: DocumentToolsService,
+    private readonly pluginCalls: PluginCallsService,
   ) {}
 
   @Post()
@@ -244,6 +247,23 @@ export class McpController {
       // read_document and convert_document: the file tools' files, so a task run reaches its team only, and
       // convert_document saves as write_file does (write scope, repo folders) (contracts/documents.md).
       () => this.documentTools.for({ files: () => this.files(actor, agent, team, run) }),
+      // The plugin tools (contracts/plugins.md, "Agent tools"): accounts the run's person can use, run through
+      // Otterflo; run_plugin_api applies the run's rule for it with each account's own rules.
+      () =>
+        this.pluginCalls.toolsetFor({
+          actor,
+          workspaceId: actor.apiKey!.workspaceId,
+          agent: { id: agent.id, name: agent.name },
+          run,
+          toolRule: async () => (run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : 'allowed'),
+          held: run
+            ? async () => {
+                const record = await run();
+                return { id: record.id, workspaceId: record.workspaceId, startedBy: record.startedBy, agentName: record.agent.name };
+              }
+            : null,
+          signal: hangUp.signal,
+        }),
     );
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {

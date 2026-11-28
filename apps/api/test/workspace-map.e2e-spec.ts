@@ -147,8 +147,8 @@ describe('workspace map (e2e)', () => {
     marketingTask = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Draft the brief' }).expect(201)).body.id;
     // Databases mounted in General and in Finance (never tested: the map only names them).
     const connection = { host: 'db.acme.example', database: 'acme', user: 'reader' };
-    await alex.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: 'Orders', kind: 'postgres', teamId: general.id, connection }).expect(201);
-    await alex.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: 'Ledger', kind: 'postgres', teamId: finance.id, connection }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/plugins/databases`).send({ name: 'Orders', kind: 'postgres', teamId: general.id, connection }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/plugins/databases`).send({ name: 'Ledger', kind: 'postgres', teamId: finance.id, connection }).expect(201);
   });
   afterAll(async () => {
     for (const client of clients) await client.close().catch(() => undefined);

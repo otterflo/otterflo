@@ -354,14 +354,16 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     // One MCP token for the whole run: a coding agent can't fetch another one mid-run.
     expect(new Date(ctx.mcp.expiresAt).getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
 
-    // A storage token that reads what the person (an owner) can open and writes the run's folder's
-    // root only, recorded as the agent for the person (contracts/access-token.md, "Run tokens").
+    // A storage token that reads what every member of the task's team can open (Casey: General and
+    // Marketing; Alex, an owner, narrows nothing) and writes the run's folder's root only, recorded
+    // as the agent for the person (contracts/access-token.md, "Run tokens").
     const tokenRes = await fetch(`${t.url}/internal/runs/${created.id}/storage-token`, { method: 'POST', headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
     expect(tokenRes.status).toBe(200);
     const { token } = (await tokenRes.json()) as { token: string };
     const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8'));
     expect(claims).toMatchObject({ sub: alex.userId, ws, act: { type: 'agent', id: 'opencode', name: 'OpenCode' } });
-    expect(claims.roots).toEqual({ '*': ['list', 'read'], [marketing.rootId]: ['list', 'read', 'write'] });
+    const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+    expect(claims.roots).toEqual({ [general.rootId]: ['list', 'read'], [marketing.rootId]: ['list', 'read', 'write'] });
     expect((await fetch(`${t.url}/internal/runs/${created.id}/storage-token`, { method: 'POST' })).status).toBe(401);
 
     await finish(created.id);

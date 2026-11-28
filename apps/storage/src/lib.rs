@@ -1,10 +1,11 @@
-//! The Otterflo storage service: the file tree, file contents (chunks in S3-compatible object
-//! storage), history (versions and Rewind) and the live change feed.
+//! The Otterflo storage service: the file tree, file contents (chunks in object storage: a local
+//! folder or an S3-compatible bucket), history (versions and Rewind) and the live change feed.
 //!
 //! The wire contracts are in `contracts/`: `storage-api.yaml` (routes), `access-token.md`
 //! (who may do what) and `change-events.md` (the event journal and feed).
 
 pub mod auth;
+pub mod backend;
 pub mod chunks;
 pub mod config;
 pub mod db;
@@ -16,10 +17,12 @@ pub mod gates;
 pub mod grep;
 pub mod grep_literals;
 pub mod ingest;
+pub mod migrate;
 pub mod model;
 pub mod names;
 pub mod objects;
 pub mod ops;
+pub mod probe;
 pub mod relay;
 pub mod repo_folders;
 pub mod routes;

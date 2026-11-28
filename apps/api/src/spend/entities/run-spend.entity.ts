@@ -61,6 +61,13 @@ export class RunSpend {
   @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
   spentCents: string;
 
+  /** What the run's plugin calls hold now, and spent: apart from model spend (contracts/plugins.md, "Spend"). */
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  pluginHeldCents: string;
+
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  pluginSpentCents: string;
+
   /** False once it ended on a model without a price: its money is unknown. */
   @Column({ type: 'boolean', default: true })
   priced: boolean;

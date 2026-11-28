@@ -604,6 +604,7 @@ async fn a_sandbox_limited_to_two_hosts() {
         mcp: "https://example.net/mcp".into(),
         git_proxy: None,
         storage_proxy: None,
+        registry_proxy: None,
     });
     let provider = E2bProvider::new(settings).unwrap();
     clean(&provider).await;
@@ -793,6 +794,7 @@ async fn reaches_the_runner_through_the_tunnels() {
         mcp: mcp.clone(),
         git_proxy: None,
         storage_proxy: None,
+        registry_proxy: None,
     });
     let provider = E2bProvider::new(settings).unwrap();
     clean(&provider).await;

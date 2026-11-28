@@ -138,8 +138,8 @@ describe('chat sharing (e2e)', () => {
     const check = await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [sam.userId, reese.userId, sam.userId] }).expect(200);
     expect(check.body).toEqual({
       people: [
-        { userId: sam.userId, hidden: [{ rootId: finance.rootId, name: 'Finance', items: 1 }], dataSources: [] },
-        { userId: reese.userId, hidden: [], dataSources: [] },
+        { userId: sam.userId, hidden: [{ rootId: finance.rootId, name: 'Finance', items: 1 }], dataSources: [], plugins: [] },
+        { userId: reese.userId, hidden: [], dataSources: [], plugins: [] },
       ],
     });
     await alex.agent.post(`/v1/chats/${chat.id}/share-check`).send({ userIds: [peyton.userId] }).expect(400);

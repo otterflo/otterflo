@@ -21,7 +21,7 @@ import { GithubInstallationsService } from '../services/github-installations.ser
 @ApiTags('GitHub')
 @ApiCookieAuth()
 @ApiBearerAuth()
-@Controller('v1/workspaces/:id/github')
+@Controller('v1/workspaces/:id/plugins/github')
 export class GithubController {
   constructor(private readonly installations: GithubInstallationsService) {}
 

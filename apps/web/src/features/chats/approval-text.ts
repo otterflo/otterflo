@@ -42,10 +42,12 @@ export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
 }
 
 /**
- * Cards that ask every time: a secret in a chat (`use_secret`, contracts/secrets.md, "Chats").
+ * Cards that ask every time: a secret in a chat (`use_secret`, contracts/secrets.md, "Chats"), and
+ * a write to an app account (`run_plugin_api`: its rules change only in the account's rules,
+ * contracts/plugins.md).
  * They offer Allow once and Deny, never Always allow.
  */
-const ASK_EVERY_TIME = new Set(["use_secret"]);
+const ASK_EVERY_TIME = new Set(["use_secret", "run_plugin_api"]);
 
 export function offersAlwaysAllow(approval: Pick<Approval, "tool">): boolean {
   return !ASK_EVERY_TIME.has(toolName(approval.tool));
@@ -112,9 +114,9 @@ export function approvalPlace(approval: Pick<Approval, "tool" | "input">): strin
  * What a list names an approval by: its question, or for a card hidden from the reader the folders
  * and data sources it used.
  */
-export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources" | "dataSources">): string {
+export function approvalLabel(approval: Pick<Approval, "title" | "hidden" | "sources" | "dataSources" | "plugins">): string {
   if (approval.hidden) {
-    const names = hiddenNames(approval.sources, approval.dataSources);
+    const names = hiddenNames(approval.sources, approval.dataSources, approval.plugins);
     return `Hidden${names ? `: used ${names}` : ""}`;
   }
   return approvalQuestion(approval.title);

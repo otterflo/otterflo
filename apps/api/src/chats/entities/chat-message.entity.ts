@@ -78,6 +78,13 @@ export class ChatMessage {
   @Column({ type: 'text', array: true, nullable: true })
   sourceUses: string[] | null;
 
+  /**
+   * For an agent's message: the app accounts its run had used before it (contracts/chat-sharing.md,
+   * "Plugins"). A reader who couldn't use one of them gets the message hidden.
+   */
+  @Column({ type: 'uuid', array: true, default: () => "'{}'" })
+  pluginUses: string[];
+
   /** An agent's post or final answer; null for people's messages and agents' messages saved the old way. */
   @Column({ type: 'text', nullable: true })
   source: MessageSource | null;

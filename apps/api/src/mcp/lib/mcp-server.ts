@@ -13,6 +13,8 @@ import { AppError } from '../../common/lib/errors.js';
 import { type DocumentToolset, registerDocumentTools } from '../../documents/lib/document-tools.js';
 import { registerSearchTools, type SearchToolset } from '../../search/lib/mcp-tools.js';
 import { registerSourceTools, type SourceToolset } from '../../sources/lib/source-tools.js';
+import { registerPluginTools } from '../../plugins/lib/plugin-tools.js';
+import type { PluginToolset } from '../../plugins/services/plugin-calls.service.js';
 import { readDesignPath } from '../../tasks/lib/design-path.js';
 import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
@@ -35,6 +37,7 @@ export const MCP_INSTRUCTIONS = [
   'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
   'workspace_map shows the layout of the folders you can open; describe_folder tells one folder in full.',
   'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
+  "Plugins are the accounts your person connected (email, chat, social, ads, analytics, commerce): list_plugins, find_plugin_apis, describe_plugin_api, then run_plugin_api; reads run, changes ask your person first.",
   'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
   'Designs are .design folders of HTML artboards: design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
@@ -78,6 +81,7 @@ export function createMcpServer(
   designScreenshot?: () => DesignScreenshotToolset,
   workspaceMap?: () => WorkspaceMapToolset,
   documents?: () => DocumentToolset,
+  plugins?: () => PluginToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -194,6 +198,8 @@ export function createMcpServer(
   if (designData) registerDesignDataTools(server, designData, tools);
   // read_document and convert_document (contracts/documents.md).
   if (documents) registerDocumentTools(server, documents, tools);
+  // list_plugins, find_plugin_apis, describe_plugin_api, get_plugin_result and run_plugin_api (contracts/plugins.md, "Agent tools").
+  if (plugins) registerPluginTools(server, plugins, tools, gate);
   if (gate) applyGate(tools, gate);
   return server;
 }

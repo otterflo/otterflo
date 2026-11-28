@@ -78,7 +78,7 @@ export function hidePassword(text: string): string {
   );
 }
 
-/** What `POST /sources` and `PATCH` take. A string whose password is the dots keeps the saved one. */
+/** What `POST …/plugins/databases` and `PATCH` take. A string whose password is the dots keeps the saved one. */
 export function connectionInput(parsed: ParsedConnection): ConnectionInput {
   return {
     host: parsed.host,

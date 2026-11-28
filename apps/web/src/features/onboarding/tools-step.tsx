@@ -26,9 +26,9 @@ export interface ToolsDraft {
 }
 
 /**
- * W59, cut to what works without Connections: the tools spotted on the site (read only, noted in
+ * W59, cut to what works without app accounts: the tools spotted on the site (read only, noted in
  * company.md), a live database with its personal columns masked, and file uploads. Import cards
- * go in `imports` once Connections ships; until then nothing stands in for them.
+ * go in `imports` once Plugins can import; until then nothing stands in for them.
  */
 export function ToolsStep({
   state,
@@ -46,7 +46,7 @@ export function ToolsStep({
   onDone: (status: "done" | "skipped") => Promise<void>;
   busy: boolean;
   error: string | null;
-  /** The import cards' place, for when Connections ships. */
+  /** The import cards' place, for when Plugins can import. */
   imports?: ReactNode;
 }) {
   const tools = state.company.tools.filter((tool) => state.tools.detected.includes(tool.id));
@@ -125,7 +125,7 @@ export function ToolsStep({
         icon={PlugSocketIcon}
         note={
           <>
-            Add more any time in <span className="font-medium text-link">Settings / Connections</span>
+            Add more any time in <span className="font-medium text-link">Settings / Plugins</span>
           </>
         }
       >
@@ -241,7 +241,7 @@ function DatabaseCard({
     if (!result) return;
     setBusy(true);
     try {
-      const tested = await api.request<{ source: DatabaseResult["source"]; check: DatabaseResult["check"] }>("POST", `/v1/sources/${encodeURIComponent(result.source.id)}/test`);
+      const tested = await api.request<{ source: DatabaseResult["source"]; check: DatabaseResult["check"] }>("POST", `/v1/plugins/databases/${encodeURIComponent(result.source.id)}/test`);
       onResult({ ...result, source: tested.source, check: tested.check });
     } catch (failure) {
       setProblem(failure instanceof Error ? failure.message : "Couldn't test it. Try again.");

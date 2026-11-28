@@ -131,7 +131,7 @@ describe('database answers in chats (e2e)', () => {
     for (const member of members) await alex.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
     return created;
   };
-  const rules = (columns: Json[]) => alex.agent.patch(`/v1/sources/${larkspur}/rules`).send({ columns }).expect(200);
+  const rules = (columns: Json[]) => alex.agent.patch(`/v1/plugins/databases/${larkspur}/rules`).send({ columns }).expect(200);
   const emit = (runId: string, type: string, body: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(body));
   const run = async (runId: string, person: Person = rowan) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
@@ -188,7 +188,7 @@ describe('database answers in chats (e2e)', () => {
     finance = await team('Finance', 'red', [rowan, reese]);
 
     const created = await alex.agent
-      .post(`/v1/workspaces/${ws}/sources`)
+      .post(`/v1/workspaces/${ws}/plugins/databases`)
       .send({ name: 'Larkspur', kind: 'postgres', teamId: data.id, connection: { host: 'db.acme.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
       .expect(201);
     larkspur = created.body.id as string;
@@ -196,7 +196,7 @@ describe('database answers in chats (e2e)', () => {
     await t.db.query(`UPDATE sources SET catalog = $2, status = 'ready', checked_at = now() WHERE id = $1`, [larkspur, JSON.stringify(catalog)]);
     const audiences = (
       await alex.agent
-        .put(`/v1/sources/${larkspur}/audiences`)
+        .put(`/v1/plugins/databases/${larkspur}/audiences`)
         .send({ audiences: [{ name: 'Support', teamIds: [success.id] }, { name: 'Finance', teamIds: [finance.id] }] })
         .expect(200)
     ).body as Json[];

@@ -180,6 +180,20 @@ export const DOCUMENT_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>
 };
 
 /**
+ * The plugin tools (src/plugins/lib/plugin-tools.ts, contracts/plugins.md, "Agent tools") and their
+ * arguments. They work in no folder, whatever they name: `run_plugin_api` and `get_plugin_result`
+ * reach an app account, whose own rule hides them (plugin-uses.ts), and the others read nothing
+ * from an account. A unit test keeps their arguments in step with the server's.
+ */
+export const PLUGIN_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
+  list_plugins: ['kind', 'provider'],
+  find_plugin_apis: ['query', 'plugin', 'provider', 'limit'],
+  describe_plugin_api: ['api'],
+  get_plugin_result: ['requestId', 'fields', 'maxItems'],
+  run_plugin_api: ['api', 'plugin', 'input', 'inputs', 'reason', 'fields', 'maxItems'],
+};
+
+/**
  * Where a step works: every folder its person can open, or the places its input names. Every
  * folder is either where the step works (a search, a listing of "/", a call that names no place
  * and so works from the top), or `unplaced`: where it works couldn't be told, so it counts as
@@ -193,6 +207,8 @@ export type StepPlaces =
 export const EVERYWHERE: StepPlaces = { everywhere: true, unplaced: false };
 /** Where it works couldn't be told: every folder, fail closed, and no folder named for it. */
 export const UNPLACED: StepPlaces = { everywhere: true, unplaced: true };
+/** It works in no folder (a plugin tool). */
+export const NOWHERE: StepPlaces = { everywhere: false, paths: [], teams: [], taskIds: [] };
 
 /**
  * The team folder a workspace path starts with ("/Finance/q4.md" → "Finance"), or null for "/"
@@ -221,6 +237,7 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (tool.name === POST_TOOL_LOCATIONS.tool) return postPlaces(input);
   if (Object.hasOwn(PATH_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(PATH_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(DOCUMENT_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(DOCUMENT_TOOL_LOCATIONS[tool.name]!, input);
+  if (Object.hasOwn(PLUGIN_TOOL_ARGS, tool.name)) return NOWHERE;
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
   if (!locations) return UNPLACED;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;

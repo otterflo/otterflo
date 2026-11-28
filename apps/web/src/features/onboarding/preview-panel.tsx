@@ -137,21 +137,21 @@ export function PreviewPanel({ model }: { model: PreviewModel }) {
           )}
         </Section>
 
-        <Section label="Connections">
-          {model.connections && model.connections.length > 0 ? (
-            <ul className={cn("flex flex-col gap-px rounded-md", model.highlight === "connections" && "bg-tint")}>
-              {model.connections.map((connection) => (
-                <li key={connection.name} className="flex h-6.5 items-center gap-2 px-1.5">
-                  <span aria-hidden className="size-3.5 shrink-0 rounded-[4px]" style={{ backgroundColor: connection.color }} />
-                  <span className="min-w-0 flex-1 truncate text-sm">{connection.name}</span>
-                  <span className={cn("shrink-0 text-2xs", connection.tone === "agent" ? "text-agent-foreground" : connection.tone === "success" ? "text-success" : "text-muted-foreground")}>
-                    {connection.status}
+        <Section label="Plugins">
+          {model.plugins && model.plugins.length > 0 ? (
+            <ul className={cn("flex flex-col gap-px rounded-md", model.highlight === "plugins" && "bg-tint")}>
+              {model.plugins.map((plugin) => (
+                <li key={plugin.name} className="flex h-6.5 items-center gap-2 px-1.5">
+                  <span aria-hidden className="size-3.5 shrink-0 rounded-[4px]" style={{ backgroundColor: plugin.color }} />
+                  <span className="min-w-0 flex-1 truncate text-sm">{plugin.name}</span>
+                  <span className={cn("shrink-0 text-2xs", plugin.tone === "agent" ? "text-agent-foreground" : plugin.tone === "success" ? "text-success" : "text-muted-foreground")}>
+                    {plugin.status}
                   </span>
                 </li>
               ))}
             </ul>
           ) : (
-            <Placeholder glyph={<Blocks count={2} round={false} large />}>{model.connectionsPlaceholder}</Placeholder>
+            <Placeholder glyph={<Blocks count={2} round={false} large />}>{model.pluginsPlaceholder}</Placeholder>
           )}
         </Section>
       </div>

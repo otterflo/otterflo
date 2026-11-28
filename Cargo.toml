@@ -33,7 +33,8 @@ aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 mime = "0.3.18"
 mime_guess = "2.0.5"
-object_store = { version = "0.14.2", default-features = false, features = ["aws"] }
+# `aws` for S3, R2 and B2; `fs` for STORAGE_BACKEND=local (docs/self-hosting/storage.md).
+object_store = { version = "0.14.2", default-features = false, features = ["aws", "fs"] }
 redis = { version = "1.8.2", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "connection-manager", "streams"] }
 # `POST /v1/grep`: finite automata only, so a search runs in time linear in the text (no ReDoS).
 regex = "1.11"

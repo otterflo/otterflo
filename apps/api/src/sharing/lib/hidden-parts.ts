@@ -17,6 +17,7 @@ import {
   usesOfKeys,
 } from './source-uses.js';
 import { OTTERFLO_SERVER, teamFolderOf } from './step-places.js';
+import { accountNames, hiddenAccounts, isPluginCallTool, type PluginReader, recordedAccounts, USES_NO_PLUGINS } from './plugin-uses.js';
 
 /** A team and its folder (share root). */
 export interface TeamRoot {
@@ -109,18 +110,33 @@ export function messageUses(keys: readonly string[] | null, personUses: readonly
   return keys ? usesOfKeys(keys) : [...personUses];
 }
 
-/** What hides a part from a reader: folder names (`sources`) and data source names (`dataSources`). */
+/**
+ * What hides a part from a reader: folder names (`sources`), data source names (`dataSources`),
+ * and app accounts' handles (`plugins`, only when one hides it: contracts/chat-sharing.md, "Plugins").
+ */
 export interface HiddenBy {
   sources: string[];
   dataSources: string[];
+  plugins?: string[];
 }
 
-/** What hides a part that depends on these roots and source uses, or null when the reader sees it. */
-export function hiddenBy(roots: Iterable<string>, uses: Iterable<SourceUse>, reader: Reader, sources: SourceReader): HiddenBy | null {
+/** The app accounts a part depends on, and the reader's view of them. */
+export interface PluginUse {
+  accounts: Iterable<string>;
+  reader: PluginReader;
+}
+
+/** What hides a part that depends on these roots, source uses and app accounts, or null when the reader sees it. */
+export function hiddenBy(roots: Iterable<string>, uses: Iterable<SourceUse>, reader: Reader, sources: SourceReader, plugins?: PluginUse): HiddenBy | null {
   const folders = hiddenRoots(roots, reader);
   const looks = hiddenUses(uses, sources);
-  if (!folders.length && !looks.length) return null;
-  return { sources: folderNames(folders, reader), dataSources: sourceNames(looks, sources) };
+  const accounts = plugins ? hiddenAccounts(plugins.accounts, plugins.reader) : [];
+  if (!folders.length && !looks.length && !accounts.length) return null;
+  return {
+    sources: folderNames(folders, reader),
+    dataSources: sourceNames(looks, sources),
+    ...(accounts.length ? { plugins: accountNames(accounts, plugins!.reader) } : {}),
+  };
 }
 
 /** The roots an event recorded (`roots`); an event stored before sharing has none: every folder its person can open. */
@@ -133,9 +149,9 @@ function recordedRoots(data: Record<string, unknown>, personRoots: readonly stri
  * `answerUse`, which are the API's own and never go to clients.
  */
 export function withoutRoots(data: Record<string, unknown>): Record<string, unknown> {
-  // `unplaced` (a step whose place couldn't be told) is the API's own too.
-  if ('unplaced' in data) {
-    const { unplaced: _unplaced, ...rest } = data;
+  // `unplaced` (a step whose place couldn't be told) and `pluginUses` (the app accounts it used) are the API's own too.
+  if ('unplaced' in data || 'pluginUses' in data) {
+    const { unplaced: _unplaced, pluginUses: _plugins, ...rest } = data;
     return withoutRoots(rest);
   }
   if (!('roots' in data) && !('sourceUses' in data) && !('sourceUsesAll' in data) && !('answerKey' in data) && !('answerUse' in data)) return data;
@@ -145,7 +161,8 @@ export function withoutRoots(data: Record<string, unknown>): Record<string, unkn
 
 /**
  * A run as a reader of its chat sees it. Once the run used a folder they can't open, or looked at
- * a data source as an audience they may not see as (`sourcesHidden`), its summary and error are
+ * a data source as an audience they may not see as, or used an app account they couldn't use
+ * (`sourcesHidden`: either of the last two), its summary and error are
  * hidden (the agent's words may carry what it read); changed files they can't open are left out.
  */
 export function runFor(run: RunDto, used: Iterable<string>, reader: Reader, sourcesHidden = false): RunDto {
@@ -197,12 +214,19 @@ const toolOf = (value: unknown): { name: string; server: string } | null => {
  * - once the run used either, the agent's text (`message.*`), its approval cards and the run's
  *   summary and error arrive hidden, with the folders' names in `sources` and the data sources'
  *   in `dataSources`;
+ * - a plugin call's step on an app account the reader couldn't use arrives as
+ *   `{ stepId, hidden, plugin }`, and once a call picked such an account (`plugin.used`, or a
+ *   write card's own), what follows arrives hidden with its handle in `plugins`;
  * - changed files the reader can't open are left out.
- * `roots` and `sourceUses` (recorded by the API) never reach a client.
+ * `roots`, `sourceUses` and `pluginUses` (recorded by the API) never reach a client, nor does `plugin.used`.
  */
 export class RunEventsView {
   private readonly used: string[] = [];
   private readonly steps = new Map<string, string[]>();
+  /** App accounts the run's calls picked so far (`plugin.used`, write cards). */
+  private readonly usedAccounts: string[] = [];
+  /** A plugin call step's own accounts, by step id. */
+  private readonly stepAccounts = new Map<string, string[]>();
   /** Steps whose place couldn't be told: hidden without naming a folder or a data source. */
   private readonly unplaced = new Set<string>();
   /** The source parts seen so far, by step id (`s:`) or approval id (`a:`). */
@@ -215,15 +239,32 @@ export class RunEventsView {
     /** What the run's person can open now, for events stored before chats could be shared. */
     private readonly personRoots: readonly string[],
     private sourceContext: SourceContext = NO_SOURCES,
+    /** Which app accounts the reader could use now; none, unless given (fail closed). */
+    private plugins: PluginReader = USES_NO_PLUGINS,
   ) {}
 
-  /** The reader's access as it is now, and the data sources' rules and the run's calls. What the run used is kept. */
-  setReader(reader: Reader, sources?: SourceContext): void {
+  /** The reader's access as it is now, the data sources' rules and the run's calls, and the accounts they could use. What the run used is kept. */
+  setReader(reader: Reader, sources?: SourceContext, plugins?: PluginReader): void {
     this.reader = reader;
     if (sources) {
       this.sourceContext = sources;
       this.sourceUsesSoFar = null;
     }
+    if (plugins) this.plugins = plugins;
+  }
+
+  /** Whether the run used an app account the reader couldn't use. */
+  pluginsHidden(): boolean {
+    return hiddenAccounts(this.usedAccounts, this.plugins).length > 0;
+  }
+
+  /** Everything that hides the run's summary and error, its later messages and its cards from the reader. */
+  contentHidden(): boolean {
+    return this.sourcesHidden() || this.pluginsHidden();
+  }
+
+  private useAccounts(accounts: readonly string[]): void {
+    for (const id of accounts) if (!this.usedAccounts.includes(id)) this.usedAccounts.push(id);
   }
 
   /** Every share root the run used in the events seen so far. */
@@ -266,9 +307,9 @@ export class RunEventsView {
     return this.usesOf(part);
   }
 
-  /** Hidden parts so far: the names of the folders and data sources the reader may not see, or null when there are none. */
+  /** Hidden parts so far: the names of the folders, data sources and app accounts the reader may not see, or null when there are none. */
   private sources(): HiddenBy | null {
-    return hiddenBy(this.used, this.usedSources(), this.reader, this.sourceContext.reader);
+    return hiddenBy(this.used, this.usedSources(), this.reader, this.sourceContext.reader, { accounts: this.usedAccounts, reader: this.plugins });
   }
 
   /**
@@ -281,10 +322,14 @@ export class RunEventsView {
     const extra = status === undefined ? {} : { status };
     const part = folders.length ? undefined : this.sourceParts.get(`s:${stepId}`);
     const looks = part ? hiddenUses(this.usesOf(part), this.sourceContext.reader) : [];
-    if (!folders.length && !looks.length) return null;
+    // A plugin call's step: its own account, and once it finished, every account the run's calls picked before (its own call's among them).
+    const own = this.stepAccounts.get(stepId);
+    const accounts = folders.length || looks.length || !own ? [] : hiddenAccounts(status === undefined ? own : [...own, ...this.usedAccounts], this.plugins);
+    if (!folders.length && !looks.length && !accounts.length) return null;
     if (this.unplaced.has(stepId)) return { stepId, ...extra, hidden: true, unplaced: true };
     if (folders.length) return { stepId, ...extra, hidden: true, source: this.reader.nameOf(folders[0]!) };
-    return { stepId, ...extra, hidden: true, dataSource: this.sourceContext.reader.nameOf(looks[0]!.sourceId) };
+    if (looks.length) return { stepId, ...extra, hidden: true, dataSource: this.sourceContext.reader.nameOf(looks[0]!.sourceId) };
+    return { stepId, ...extra, hidden: true, plugin: this.plugins.nameOf(accounts[0]!) };
   }
 
   view(event: StoredRunEvent): StoredRunEvent {
@@ -299,6 +344,11 @@ export class RunEventsView {
         // A step started again keeps it: its roots still hold every folder.
         if (data.unplaced === true) this.unplaced.add(stepId);
         this.noteSources(`s:${stepId}`, toolOf(data.tool), data);
+        // A plugin call's step: the accounts its input named (every one its person could use, when it named none).
+        const tool = toolOf(data.tool);
+        if (tool && isPluginCallTool(tool)) {
+          this.stepAccounts.set(stepId, [...new Set([...(this.stepAccounts.get(stepId) ?? []), ...(recordedAccounts(data.pluginUses) ?? [])])]);
+        }
         const hidden = this.hiddenStep(stepId);
         return { ...event, data: hidden ?? withoutRoots(data) };
       }
@@ -324,14 +374,16 @@ export class RunEventsView {
       }
       case 'approval.requested': {
         this.use(recordedRoots(data, this.personRoots));
+        // A write card's own account counts as used from the card on, as its call's.
+        this.useAccounts(recordedAccounts(data.pluginUses) ?? []);
         const approval = (data.approval && typeof data.approval === 'object' ? data.approval : {}) as Record<string, unknown>;
         const id = typeof approval.id === 'string' ? approval.id : '';
         // A card for a source tool from before uses were recorded counts as every source its person can query.
         this.noteSources(`a:${id}`, typeof approval.tool === 'string' ? { name: approval.tool, server: OTTERFLO_SERVER } : null, data);
         const sources = this.sources();
         if (!sources) return { ...event, data: withoutRoots(data) };
-        // What the card asks (its tool, title, details and input) stays hidden; whom it waits for and its state don't.
-        const { tool: _tool, title: _title, details: _details, input: _input, ...shown } = approval;
+        // What the card asks (its tool, title, details, input, and a write card's preview) stays hidden; whom it waits for and its state don't.
+        const { tool: _tool, title: _title, details: _details, input: _input, plugin: _plugin, ...shown } = approval;
         return { ...event, data: { approval: { ...shown, hidden: true, ...sources } } };
       }
       case 'message.delta': {
@@ -346,7 +398,10 @@ export class RunEventsView {
         // An agent's post (contracts/agent-runs.md, "Posts and the session"): hidden as its message
         // is, by what the run used before it (the roots recorded when it was saved, its attachments'
         // among them, and the data sources seen so far); its attachments follow the attachment rule.
-        const hidden = hiddenBy([...recordedRoots(data, this.personRoots), ...this.used], this.usedSources(), this.reader, this.sourceContext.reader);
+        const hidden = hiddenBy([...recordedRoots(data, this.personRoots), ...this.used], this.usedSources(), this.reader, this.sourceContext.reader, {
+          accounts: this.usedAccounts,
+          reader: this.plugins,
+        });
         if (hidden) return { ...event, data: { messageId: data.messageId ?? null, source: data.source, hidden: true, ...hidden } };
         const attachments = (Array.isArray(data.attachments) ? data.attachments : []) as MessageAttachment[];
         return { ...event, data: { ...withoutRoots(data), attachments: attachments.map((attachment) => attachmentFor(attachment, this.reader, false)) } };
@@ -357,13 +412,18 @@ export class RunEventsView {
         this.use(recordedRoots(data, []));
         return { ...event, data: {} };
       }
+      case 'plugin.used': {
+        // The app account a call picked counts as used from here on (contracts/chat-sharing.md, "Plugins"). Never sent.
+        this.useAccounts(recordedAccounts(data.accounts) ?? []);
+        return { ...event, data: {} };
+      }
       case 'run.started': {
         // A chat run's workspace map: the folders it showed count as used from the start
         // (contracts/chat-sharing.md, "The workspace map"). Events from before it carry none.
         if (Array.isArray(data.roots)) this.use(recordedRoots(data, []));
         const run = data.run && typeof data.run === 'object' ? (data.run as RunDto) : null;
         const shown = withoutRoots(data);
-        return run ? { ...event, data: { ...shown, run: runFor(run, this.used, this.reader, this.sourcesHidden()) } } : { ...event, data: shown };
+        return run ? { ...event, data: { ...shown, run: runFor(run, this.used, this.reader, this.contentHidden()) } } : { ...event, data: shown };
       }
       case 'run.finished':
       case 'run.failed': {
@@ -377,6 +437,7 @@ export class RunEventsView {
           shown.hidden = true;
           shown.sources = sources.sources;
           shown.dataSources = sources.dataSources;
+          if (sources.plugins) shown.plugins = sources.plugins;
         }
         return { ...event, data: shown };
       }

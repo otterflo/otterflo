@@ -42,7 +42,7 @@ export function installationUrl(installation: GithubInstallation): string {
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
 /**
- * Settings › Connections, GitHub (W113a, W113b): install the app, then each repo it can see,
+ * Settings › Plugins, GitHub (W113a, W113b): install the app, then each repo it can see,
  * where it is in Files, and "Add to Files" for the ones that aren't.
  */
 export function GithubSection() {
@@ -55,7 +55,7 @@ export function GithubSection() {
 }
 
 /** `?github=connected` or `?github=error&reason=…`, from GitHub's install page: said once. */
-function useInstallResult() {
+export function useInstallResult() {
   const navigate = useNavigate();
   const search = useRouterState({ select: (router) => router.location.search as Record<string, unknown> });
   const result = typeof search.github === "string" ? search.github : null;

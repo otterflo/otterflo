@@ -16,7 +16,8 @@ Otterflo uses the local port block 4300.
 | 4379 | Redis | |
 | 4310 | The runner's model proxy, inside Docker only | |
 | 4311 | The runner's git proxy, for repo checkouts and pushes, inside Docker only: `contracts/agent-runs.md`, "Git proxy" | |
-| 4312 | The runner's storage proxy, for the workspace view, with `WORKSPACE_VIEW=fuse` only (E2B; off by default): `contracts/agent-runs.md`, "Storage proxy" | |
+| 4312 | The runner's storage proxy, for the workspace view, with `WORKSPACE_VIEW=fuse` only (E2B's default): `contracts/agent-runs.md`, "Storage proxy" | |
+| 4313 | The runner's registry proxy: sandboxes without the internet install packages through it, inside Docker only: `contracts/agent-runs.md`, "Registry proxy" | |
 | none | `demo-db`, the demo data source (Postgres), inside Docker only: see "Demo database" | |
 | 4304 | `design-renderer`, design screenshots and exports (headless Chromium), on an internal network only: see "Design renderer" | |
 
@@ -87,6 +88,15 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `GITHUB_API_URL`, `GITHUB_URL` | unset (`https://api.github.com`, `https://github.com`) | the same |
 | `GIT_PROXY_URL` | unset (`http://models.otterflo.internal:4311`) | unset. The runner's git proxy as sandboxes reach it; the runner's own `GIT_PROXY_URL` wins |
 | `GIT_COMMIT_EMAIL` | unset (`agents@otterflo.invalid`) | the same. The address on agents' commits |
+| `PRIMARYAPI_PROVIDER` | `fake` (`${PRIMARYAPI_PROVIDER:-fake}`) | unset (`live`). What talks to PrimaryAPI for plugins (`contracts/plugins.md`, "The PrimaryAPI client"): `live` (PrimaryAPI's REST API), `fake` (in memory, for tests and development; refused when `NODE_ENV=production`) or `off` (no PrimaryAPI: only GitHub, databases and IMAP) |
+| `PRIMARYAPI_URL` | unset (`https://api.primaryapi.com`) | the same |
+| `PRIMARYAPI_WEB_URL` | unset (`https://primaryapi.com`) | the same. PrimaryAPI's pages that Settings › Plugins opens |
+| `PRIMARYAPI_CALLBACK_URL` | unset (`https://primaryapi.com/_api/v1/connected-apps/callback`) | the same. Where `GET /oauth/:provider/callback` sends people |
+| `PRIMARYAPI_API_KEY`, `PRIMARYAPI_WEBHOOK_SECRET` | unset | unset. The server's own PrimaryAPI key and its signing secret: `deployment` mode, as on Otterflo cloud, for every workspace on the server. Both or neither. Read from the environment only: never stored or logged. Unset, an owner can paste a key for their own workspace |
+| `PRIMARYAPI_FAKE_SEED` | unset | unset. With `PRIMARYAPI_PROVIDER=fake`, a JSON file of providers, APIs and connected apps the fake starts with |
+| `PLUGIN_CREDIT_CENTS` | unset | unset. Cents per PrimaryAPI credit, a decimal such as `0.5` (`contracts/spend.md`, "Plugin calls"). Unset: PrimaryAPI's price |
+| `IMAP_PLUGIN` | `fake` (`${IMAP_PLUGIN:-fake}`) | unset (`direct`). What serves IMAP mailboxes (`contracts/plugins.md`, "IMAP mailboxes"): `direct` (Otterflo's own IMAP and SMTP client, in the API), `primaryapi` (through PrimaryAPI, as on Otterflo cloud), `fake` (in memory; tests and development only) or `off` |
+| `ALLOW_PRIVATE_MAIL_HOSTS` | unset (`true`) | unset (`true`). `false` refuses IMAP and SMTP hosts on private, loopback or link-local addresses: set it on a server many workspaces share |
 | `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` | `local-only-agents-service-token` |
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
 | `DESIGN_RENDERER_URL` | `http://design-renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Design renderer" |
@@ -111,14 +121,17 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `STORAGE_PORT` | `4303` | `4303` |
 | `DATABASE_URL` | `postgres://otterflo:otterflo@postgres:5432/otterflo` | `postgres://otterflo:otterflo@localhost:4332/otterflo` |
 | `REDIS_URL` | `redis://redis:6379` | `redis://localhost:4379` |
+| `STORAGE_BACKEND` | `s3` | `s3` (or `local` with `STORAGE_LOCAL_DIR`, and no versitygw) |
 | `S3_ENDPOINT` | `http://objects:7070` | `http://localhost:4371` |
 | `S3_BUCKET` | `otterflo-dev` | `otterflo-dev` |
-| `S3_REGION` | `us-east-1` | `us-east-1` (Cloudflare R2 treats it as `auto`; the local versitygw rejects `auto`) |
+| `S3_REGION` | `us-east-1` | `us-east-1` (the local versitygw rejects R2's `auto`) |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `otterflo`, `local-only-objects-secret` | same |
 | `JWKS_URL` | `http://api:4302/.well-known/jwks.json` | `http://localhost:4302/.well-known/jwks.json` |
 | `TOKEN_ISSUER`, `TOKEN_AUDIENCE` | `otterflo-api`, `otterflo-storage` | same |
 | `SERVICE_TOKEN` | `local-only-service-token` | same |
 | `CORS_ORIGINS` | `http://app.otterflo.localhost:4300` | `http://localhost:4301` |
+
+`STORAGE_BACKEND` picks where chunks are kept: `local` (a folder), `s3` (AWS S3 or an S3-compatible service such as versitygw), `r2` or `b2`. [docs/self-hosting/storage.md](self-hosting/storage.md) sets up each one. On start the service writes, reads and deletes a probe object, and stops with a plain message naming the likely cause if a step fails; `cargo run -p otterflo-storage -- check` runs that check alone. Its integration tests use versitygw too (`apps/storage/README.md`, "Tests").
 
 ### Runner (`apps/runner`)
 
@@ -165,12 +178,14 @@ Every agent's version is set in `sandbox/versions.ts` (`sandbox/README.md`).
 
 ### What a sandbox can reach
 
-Each sandbox gets an internal Docker network of its own (`SANDBOX_NETWORK=per-run`), with no route out. The runner makes it with the sandbox, and removes it with the sandbox. It attaches two containers to it, and on it the sandbox reaches two names and nothing else:
+Each sandbox gets an internal Docker network of its own (`SANDBOX_NETWORK=per-run`), with no route out. The runner makes it with the sandbox, and removes it with the sandbox. It attaches two containers to it, and on it the sandbox reaches these and nothing else:
 
 | Name | What answers |
 |---|---|
 | `mcp.otterflo.internal` | The `mcp-gateway` container (nginx, `.docker/mcp-gateway`), attached as the host of `SANDBOX_MCP_URL`. It forwards `/mcp` with a run token (`Bearer ofr_…`) to the API's internal path, `http://api:4302/internal/mcp`, and answers `401` or `404` for anything else. The API refuses run tokens on its public `/mcp` (`403`) |
 | `models.otterflo.internal:4310` | The runner's model proxy: the runner attaches its own container, as the host of `MODEL_PROXY_URL`. It takes the run's proxy token and calls the model with the workspace's real key |
+| `models.otterflo.internal:4311` | The runner's git proxy (`GIT_PROXY_URL`), on the same container: a task run's repo checkouts fetch and push through it, with a token per run (`contracts/agent-runs.md`, "Git proxy") |
+| `models.otterflo.internal:4313` | The runner's registry proxy (`REGISTRY_PROXY_URL`), on the same container: package managers install from npm, PyPI, crates.io, the Go module proxy and RubyGems through it, with a token per run, and reach no other host (`contracts/agent-runs.md`, "Registry proxy") |
 
 Sandboxes never share a network, so they can't reach each other. The API, storage, Postgres, Redis, the host and the internet are out of reach.
 
@@ -197,12 +212,12 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 
 | Command | What it runs |
 |---|---|
-| `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
+| `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, installs through the registry proxy, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` | Dependency caches (`contracts/agent-runs.md`, "Dependency caches"): a Node and a Rust repo whose second run starts from the cache. It reaches npm's registry. With `OTTERFLO_RUNNER_E2B=1` too, a cache template on E2B (it costs a little E2B time) |
 | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke` | OpenCode on a task and the built-in agent in a chat, against the running stack: the runner, the internal network and the MCP gateway. The scripted model runs in the `app` container |
 | `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
 | `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in `apps/runner/.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
-| `apps/runner/scripts/e2b-view.sh` | Opt-in, the same way: the workspace view in a live E2B sandbox, through a temporary tunnel to the storage proxy (`contracts/workspace-view.md`, "Runs") |
+| `apps/runner/scripts/e2b-view.sh` | Opt-in, the same way: the workspace view and the registry proxy in a live E2B sandbox, through temporary tunnels to the storage proxy and the registry proxy (`contracts/workspace-view.md`, "Runs"; `contracts/agent-runs.md`, "Registry proxy") |
 | `pnpm --filter @otterflo/otterflo-agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
 
 Each needs the images it runs, and skips without them. Their containers and networks are removed when they end: the smoke test's runs keep their sessions' sandboxes until its Start fresh removes them.
@@ -227,6 +242,15 @@ Set it to `false` on a server that many workspaces share. Then a provider's base
 - The runner's model proxy checks each call when it connects to the provider, since a host name can point somewhere else later, so a name can't point somewhere private between the check and the call. It answers the agent `403`.
 
 Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.env`).
+
+### Plugins in development
+
+The Docker stack runs the API with `PRIMARYAPI_PROVIDER=fake` and `IMAP_PLUGIN=fake` (`make up` with `PRIMARYAPI_PROVIDER=live` reaches the real one), so the whole connect flow (`contracts/plugins.md`, "Connecting an account") and the agent tools work with no PrimaryAPI and no mail server:
+
+- **The key:** in Settings › Plugins, an owner pastes any fake key, `pa_live_<name>_<letters and digits>` (`pa_live_dev_0001`); keys with the same `<name>` share one fake PrimaryAPI workspace. `pa_live_refused_0000000000` is refused, `pa_live_viewonly_0000000000` lacks full access.
+- **Connecting:** the fake's sign-in, `GET /v1/plugins/primaryapi/fake/consent/:inviteId`, connects a made-up account (`?account=hello@acme.example`) or says no (`?deny=1`), and comes back to Otterflo as PrimaryAPI would.
+- **IMAP:** the fake mail client takes the password `correct-app-password`; `wrong`, `app-password-required`, `imap-disabled` and `too-many-attempts` fail as their names say, and the host `closed.acme.example` is unreachable.
+- Calls, quotes and events stay in memory; restarting the API forgets them. Tests never call PrimaryAPI. Neither fake runs in production.
 
 ### Web app (`apps/web`)
 
@@ -332,6 +356,8 @@ Routines can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (
 - **The API.** The route is `@Public()`: no session or API key, only its HMAC signature (`Otterflo-Signature`). `configureApp` (`apps/api/src/app.setup.ts`) reads its body raw, whatever its content type, before any other parser, so the signature covers exactly the bytes sent; more than 256 KB answers `413`.
 - **nginx.** `.docker/nginx/default.conf` sends `location /v1/hooks/` on `api.otterflo.localhost` to the API with `client_max_body_size 256k`, so a big body is cut off before it reaches the API. A production proxy must do the same: route `/v1/hooks/` with no auth in front of it, keep the body and its `Content-Type` as they are (no rewriting, no decompressing), pass `Otterflo-Signature` on, and cap the body at 256 KB. Try it locally with `curl -X POST http://api.otterflo.localhost:4300/v1/hooks/<hookId> -H 'content-type: application/json' -H "otterflo-signature: t=$(date +%s),v1=<hex>" -d '{}'`.
 - **GitHub's webhooks** come to `POST /v1/github/webhooks` the same way: `@Public()`, signed (`X-Hub-Signature-256`), read raw by `configureApp`, at most 25 MB (`contracts/github.md`, "Webhooks"). In development they need a tunnel from GitHub; the e2e suite signs its own with the fake provider (`GITHUB_PROVIDER=fake`).
+- **PrimaryAPI's events** come to `POST /v1/plugins/primaryapi/events` (the server's own key) and `POST /v1/plugins/primaryapi/events/:hookId` (a workspace's key) the same way: `@Public()`, signed (`PrimaryAPI-Signature`), read raw by `configureApp`, at most 256 KB (`contracts/plugins.md`, "Events from PrimaryAPI"). A production proxy routes them with no auth in front, keeps the body and its `Content-Type` as they are, and passes `PrimaryAPI-Signature`, `PrimaryAPI-Event-Id` and `PrimaryAPI-Event-Type` on.
+- **Sign-in returns** are public browser GETs: `GET /v1/plugins/connect/return/:state` (back from a provider's sign-in) and `GET /oauth/:provider/callback` (a workspace's own OAuth apps). A production proxy routes `/v1/plugins/connect/return/` and `/oauth/` to the API as plain GETs.
 - **The scheduler.** Every API instance runs the routines' scheduler every 15 seconds and reads `otterflo:changes` with the group `api-routines`; they share the work through Postgres (`FOR UPDATE SKIP LOCKED`) and Redis, so add instances freely.
 
 ## Data retention
@@ -340,8 +366,9 @@ The API deletes what the Privacy Policy says it keeps for a limited time (`contr
 
 - **Sign-in sessions** within 90 days after they end (expire). Signing out deletes one at once.
 - **Company lookups' email address and client address** within 30 days after the lookup: cleared on a lookup a workspace was made from, and any other lookup deleted.
+- **Plugin actions** (what an agent did with an app account, in a line: `contracts/plugins.md`, "Actions") 90 days after the call.
 
-The sweep takes what is a day short of each limit (89 and 29 days), since it runs once a day.
+The sweep takes what is a day short of each limit (89, 29 and 89 days), since it runs once a day.
 
 Every API instance checks each hour, starting a minute after it starts, and the one that takes the Redis lock `otterflo:retention:daily` sweeps; the lock lasts 23 hours, so one sweep runs a day. To sweep now in development, delete the lock (`docker compose -p otterflo -f .docker/docker-compose.dev.yml exec redis redis-cli del otterflo:retention:daily`) and wait for the next hourly check, or restart the API. The e2e suite `test/retention.e2e-spec.ts` calls the sweep directly.
 

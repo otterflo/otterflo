@@ -9,8 +9,9 @@ export type RunRootKind = (typeof RUN_ROOT_KINDS)[number];
  * stored (contracts/chat-sharing.md, "Hidden parts"). A reader who can't open one of them gets
  * that part hidden, and the agent's later messages in the run too. Nothing is recorded for a
  * part that used no folder, nor for task runs' steps, whose readers all reach the task's team.
- * Two steps are the API's own: the workspace map (`workspace-map`, seq 0) and what a run's
- * workspace view touched (`workspace-view`, `view.roots`), recorded for task runs too.
+ * Three steps are the API's own: the workspace map (`workspace-map`, seq 0), what a run's
+ * workspace view touched (`workspace-view`, `view.roots`), recorded for task runs too, and the
+ * app account a call picked (`plugin`, `plugin.used`).
  */
 @Entity({ name: 'run_roots' })
 @Check(`"kind" IN (${RUN_ROOT_KINDS.map((kind) => `'${kind}'`).join(', ')})`)
@@ -42,4 +43,12 @@ export class RunRoot {
    */
   @Column({ type: 'text', array: true, default: () => "'{}'" })
   sources: string[];
+
+  /**
+   * App accounts (contracts/chat-sharing.md, "Plugins"): the one a call picked (`plugin.used`, a
+   * step named `plugin`), a write card's own, or a plugin tool's step's (every account its person
+   * could use, when its input didn't say).
+   */
+  @Column({ type: 'uuid', array: true, default: () => "'{}'" })
+  plugins: string[];
 }

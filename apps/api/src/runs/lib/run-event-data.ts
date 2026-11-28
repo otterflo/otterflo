@@ -101,6 +101,8 @@ export interface RequestedApproval {
   source: 'worker' | 'mcp';
   /** When the card expires if nobody answers: calls the MCP server holds, and coding agents' own asks. */
   expiresAt: Date | null;
+  /** A write to an app account: its account, API and preview (contracts/plugins.md, "Approval cards for writes"). */
+  plugin: Record<string, unknown> | null;
 }
 
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -123,5 +125,13 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
     input,
     source,
     expiresAt: expires && !Number.isNaN(expires.getTime()) ? expires : null,
+    plugin: cleanPlugin(approval.plugin),
   };
+}
+
+/** A plugin card's data: an object, as JSON, at most 128 KiB (its preview holds the text that goes out). */
+function cleanPlugin(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const plugin = safeJson(value as Record<string, unknown>);
+  return JSON.stringify(plugin).length > 2 * MAX_INPUT_BYTES ? null : plugin;
 }

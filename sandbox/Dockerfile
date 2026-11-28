@@ -45,6 +45,51 @@ RUN apt-get update \
 ENV PATH=/opt/otterflo-python/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1
 
+# Package managers (contracts/agent-runs.md, "Templates"), for repos' installs and the agents'
+# own, which reach the registries through the runner's registry proxy on a sandbox without the
+# internet ("Registry proxy"). sandbox/README.md has what each adds to the image.
+#
+# uv, beside pip, in the same environment: pinned with its hashes in python-tools.txt.
+COPY python-tools.txt /opt/otterflo-python-tools.txt
+RUN /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-tools.txt \
+ && /opt/otterflo-python/bin/uv --version
+
+# pnpm and Yarn through Corepack, from npm (Node 26 no longer ships it). Its shims are in
+# /usr/local/bin. On first use it fetches the version a repo's packageManager names, else the one
+# it pins (COREPACK_DEFAULT_TO_LATEST=0), from registry.npmjs.org into the user's home. Yarn is
+# pointed at registry.npmjs.org: its default, registry.yarnpkg.com, isn't a host the registry
+# proxy reaches, and neither is repo.yarnpkg.com, where Corepack would fetch Yarn 2+ from.
+RUN npm install --global --no-fund --no-audit --no-update-notifier corepack@0.36.0 \
+ && corepack enable pnpm yarn \
+ && npm cache clean --force \
+ && corepack --version
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_ENABLE_AUTO_PIN=0 \
+    COREPACK_DEFAULT_TO_LATEST=0 \
+    COREPACK_NPM_REGISTRY=https://registry.npmjs.org \
+    YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org \
+    YARN_REGISTRY=https://registry.npmjs.org
+
+# A C compiler and linker: Cargo links with it, and crates' build scripts compile C with it.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# Rust: Debian's rustup, whose cargo, rustc, rustfmt and clippy proxies are in /usr/bin, and the
+# toolchain this repository pins (rust-toolchain.toml), with rustfmt and clippy, in /opt/rustup,
+# read-only like the rest of the image, so a repo pinning it needs no download. Cargo's own home
+# stays the user's (~/.cargo), where its registry cache goes.
+ENV RUSTUP_HOME=/opt/rustup
+RUN export RUSTUP_HOME=/opt/rustup \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends rustup \
+ && rm -rf /var/lib/apt/lists/* \
+ && CARGO_HOME=/tmp/cargo-home rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy \
+ && rustup default 1.100.0 \
+ && rm -rf /tmp/cargo-home /opt/rustup/downloads /opt/rustup/tmp \
+ && chmod -R a+rX /opt/rustup \
+ && cargo --version && cargo clippy --version && rustfmt --version
+
 # The base image's `node` user (uid 1000) becomes `agent`.
 # /etc/otterflo is owned by root: the harness writes the run's agent config there, so the
 # agent can read it but not change it.

@@ -234,7 +234,7 @@ export function sessionLog(state: RunState, agentName: string): string {
   if (run) lines.push(`${agentName} for ${run.startedBy.name} · ${run.model.id} · ${run.status}`);
   for (const block of state.blocks) {
     if (block.kind === "text") {
-      if (block.hidden) lines.push(`(hidden: used ${hiddenNames(block.hidden, block.hiddenDataSources) || "a folder you can't open"})`);
+      if (block.hidden) lines.push(`(hidden: used ${hiddenNames(block.hidden, block.hiddenDataSources, block.hiddenPlugins) || "a folder you can't open"})`);
       else if (block.text.trim()) lines.push(...block.text.trim().split("\n").map((line) => `> ${line}`));
     } else if (block.kind === "steps") {
       for (const step of block.steps) {
@@ -244,7 +244,7 @@ export function sessionLog(state: RunState, agentName: string): string {
     } else {
       const approval = state.approvals[block.approvalId];
       if (approval) {
-        const shown = approval.hidden ? `hidden, used ${hiddenNames(approval.sources, approval.dataSources) || "a folder you can't open"}` : approval.title;
+        const shown = approval.hidden ? `hidden, used ${hiddenNames(approval.sources, approval.dataSources, approval.plugins) || "a folder you can't open"}` : approval.title;
         lines.push(`- approval for ${approval.requestedFor.name}: ${shown} (${approval.status})`);
       }
     }

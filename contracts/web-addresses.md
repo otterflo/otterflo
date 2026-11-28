@@ -25,8 +25,9 @@ Where each page of the web app lives, so links built by the web app, the API (em
 | Inbox | `/w/{ws}/inbox` |
 | Routines: the person's own, the paused ones, a team folder's | `/w/{ws}/routines`, `/w/{ws}/routines/paused`, `/w/{ws}/routines/teams/{name}-{id}` |
 | A routine, its editor, a new one | `/w/{ws}/routines/{name}-{id}`, `/w/{ws}/routines/{name}-{id}/edit`, `/w/{ws}/routines/new?team={id}` |
-| Connections, one data source | `/w/{ws}/connections`, `/w/{ws}/connections/{name}-{id}` |
-| Settings | `/w/{ws}/settings/{page}`: `account`, `workspace`, `members`, `teams`, `api-keys`, `connections`, `models`, `agent-rules`, `usage`, `budgets`; in the Otterflo app only, `this-mac`, `this-mac/drives`, `this-mac/claude-code` (`contracts/desktop.md`) |
+| The Plugins activity (databases and their tables), one database | `/w/{ws}/plugins`, `/w/{ws}/plugins/{name}-{id}` |
+| Settings | `/w/{ws}/settings/{page}`: `account`, `workspace`, `members`, `teams`, `api-keys`, `plugins`, `models`, `agent-rules`, `usage`, `budgets`; in the Otterflo app only, `this-mac`, `this-mac/drives`, `this-mac/claude-code` (`contracts/desktop.md`) |
+| An account in Settings › Plugins (W122), GitHub's own section (W113a, W113b), Connect Postgres | `/w/{ws}/settings/plugins/accounts/{handle}-{id}`, `/w/{ws}/settings/plugins/github`, `/w/{ws}/settings/plugins/postgres` (`contracts/plugins.md`, "Web app") |
 | The Otterflo app's own pages | `/desktop/setup` (first run, D10), `/desktop/menu-bar` (the menu bar extra's panel, D12): in the app only; a browser goes to `/`. `/desktop/sign-in` is the browser's side of signing in (`contracts/desktop.md`, "Signing in") |
 
 - `{id}` is the item's UUID without its dashes: 32 lowercase hex digits. `{taskId}` is the task's readable ID (`MKT-12`).
@@ -47,6 +48,7 @@ One function, `readableSlug(text)`, in the web app (`apps/web/src/lib/links.ts`)
 | A chat | Its title | `Q4 renewals` → `q4-renewals-…` |
 | A task | Its title | `/tasks/MKT-12/draft-launch-emails` |
 | A project, a team, a data source, a routine | Its name | `spring-launch-…` |
+| An account (a plugin) | Its handle | `hello@acme.example` → `hello-acme-example-…` |
 
 - A text that leaves nothing (no title yet, only symbols, a script without Latin letters) gives the id alone: `/w/acme/chats/4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b`. A task without one is `/tasks/MKT-12`.
 - **A slug never says more than its reader may see.** A link with a name is built only for someone who can see the item, from what they see. Opening it checks access as always: someone who can't see the item learns nothing from the address but what the link already said.
@@ -59,6 +61,7 @@ These stay at the top, outside any workspace: `/sign-in`, `/sign-up`, `/forgot-p
 |---|---|
 | `/` | The last workspace this browser used, at its home. With none known: the only workspace, or the picker (W90) for people in several (as after signing in on a new browser). With none at all: onboarding |
 | `/workspaces` | The picker (W90), always: each workspace with its address, the person's role and when they were last active there, and New workspace. `?next=/tasks/MKT-12` opens that page in the one picked |
+| `/plugins/connected?flow=&status=` | The tab that closes after a sign-in at a provider: it tells the first tab and closes itself, or shows "Back to Otterflo" (`contracts/plugins.md`, "Connecting an account") |
 
 ## Redirects
 
@@ -75,7 +78,7 @@ These stay at the top, outside any workspace: `/sign-in`, `/sign-up`, `/forgot-p
 | `/chats`, `/chats/{uuid}` | `/w/{ws}/chats`, `/w/{ws}/chats/{id}` |
 | `/tasks/{taskId}` | `/w/{ws}/tasks/{taskId}` |
 | `/tasks/teams/{uuid}`, `/tasks/projects/{uuid}` | `/w/{ws}/tasks/teams/{id}`, `/w/{ws}/projects/{id}` |
-| `/connections/{uuid}` | `/w/{ws}/connections/{id}` |
+| `/connections/{uuid}` (a data source, before Connections became Plugins) | `/w/{ws}/plugins/{id}`: the web app still takes the old `connections` prefix |
 | `/monitors` (the placeholder Routines replaced) | `/w/{ws}/routines` |
 | `/search`, `/inbox`, `/settings/…`, any other workspace page | The same path under `/w/{ws}` |
 
@@ -94,3 +97,5 @@ The API builds links into the app from `WEB_URL` with `apps/api/src/common/lib/a
 | An invitation email | `WEB_URL/invite/{invitationId}` (no workspace: the invitee isn't in it yet) |
 | A request to join, emailed to owners and admins | `WEB_URL/w/{ws}/inbox` |
 | An approved request, emailed to the person | `WEB_URL/w/{ws}` |
+| GitHub's install return (`contracts/github.md`) | `WEB_URL/w/{ws}/settings/plugins?github=connected`, or `?github=error&reason=` |
+| A connect return, after a sign-in at a provider (`contracts/plugins.md`) | `WEB_URL/plugins/connected?flow=&status=` (no workspace: the flow names it) |

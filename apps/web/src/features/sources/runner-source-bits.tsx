@@ -219,7 +219,7 @@ export function SourcesSnippet({
   );
 }
 
-/** Copies the setup script (GET /v1/sources/:id/setup-script): it names `otterflo_reader`. */
+/** Copies the setup script (GET /v1/plugins/databases/:id/setup-script): it names `otterflo_reader`. */
 function SetupScriptLink({ sourceId }: { sourceId: string }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);

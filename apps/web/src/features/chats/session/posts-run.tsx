@@ -79,9 +79,9 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
     previous.current = run;
   }, [run, chatId, queryClient]);
 
-  const decide = (approvalId: string, decision: ApprovalDecision, message?: string) => {
+  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
     store
-      .decide(runId, approvalId, decision, { message, by: { userId: viewerId, name: "" } })
+      .decide(runId, approvalId, decision, { message, inputs, by: { userId: viewerId, name: "" } })
       .then(() => onDenyingChange(null))
       .catch((error: unknown) => toast.error("Couldn't answer", { description: error instanceof Error ? error.message : "Try again." }));
   };
@@ -108,7 +108,7 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
           deciding: run.deciding[approval.id],
           denying: denyingId === approval.id,
           onDenyingChange: (denying: boolean) => onDenyingChange(denying ? approval.id : null),
-          onDecide: (decision: ApprovalDecision, message?: string) => decide(approval.id, decision, message),
+          onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => decide(approval.id, decision, message, inputs),
         };
         return approval.hidden ? <HiddenApprovalCard key={approval.id} {...props} /> : <ApprovalCard key={approval.id} {...props} agent={agent} viewerId={viewerId} />;
       }}
@@ -248,7 +248,7 @@ function FinalAnswerMark({ agentName }: { agentName: string }) {
 
 /** One post: its text, or that it is hidden from this reader (by folders or data sources), and the files it attached. */
 export function Post({ post, onOpen }: { post: Message; onOpen: (path: string) => void }) {
-  if (post.hidden) return <HiddenLine sources={post.sources} dataSources={post.dataSources} />;
+  if (post.hidden) return <HiddenLine sources={post.sources} dataSources={post.dataSources} plugins={post.plugins} />;
   return (
     <>
       <ChatMarkdown text={post.content} />

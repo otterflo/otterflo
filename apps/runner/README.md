@@ -114,17 +114,28 @@ With `e2b`, `SANDBOX_IMAGES` names templates instead of images (`opencode=otterf
 
 ### The workspace view (`WORKSPACE_VIEW=fuse`)
 
-**Built, off by default (2026-11-27).** With `WORKSPACE_VIEW=fuse` and `SANDBOX_PROVIDER=e2b`, a coding agent's sandbox mounts the person's whole tree at `/workspace` with `otterflo-fuse` (`crates/otterflo-fuse`), read on demand, instead of copying a task run's folder in: [contracts/workspace-view.md](../../contracts/workspace-view.md), "Runs". It stays `copy` until FUSE is in the product's E2B templates (decided, not built yet): they have no FUSE yet (`fusermount3`, `user_allow_other`, the binary), and a `fuse` run in a template without them fails before the agent starts, saying so. Docker sandboxes always copy: `fuse` with Docker is ignored with a warning.
+**Built 2026-11-27; E2B's default since 2026-11-28.** With `SANDBOX_PROVIDER=e2b`, a coding agent's sandbox mounts the person's whole tree at `/workspace` with `otterflo-fuse` (`crates/otterflo-fuse`), read on demand, instead of copying a task run's folder in: [contracts/workspace-view.md](../../contracts/workspace-view.md), "Runs". The coding agents' E2B templates have FUSE (a setuid `fusermount3`, `user_allow_other`, the `otterflo-view` user and the binary); a run in an older template without them fails before the agent starts, saying so. `WORKSPACE_VIEW=copy` makes E2B runs copy. Docker sandboxes always copy, with no device and no capability: `fuse` with Docker is ignored with a warning.
 
 - `src/workspace_view.rs` starts the daemon as the system user `otterflo-view` (as root, like the E2B lockdown), writes its token file and map files, adds repo holes, asks for the roots it touched every 2 seconds (sent as `view.roots`) and fails the run when it stops answering, and saves back through its control socket.
 - `src/storage_proxy.rs` is the storage proxy the daemon reaches: view tokens signed by the runner, the run's storage token from the API swapped in every 20 seconds, the view's routes only ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Storage proxy").
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `WORKSPACE_VIEW` | no (`copy`) | `copy` or `fuse` |
+| `WORKSPACE_VIEW` | no (`fuse` with `e2b`, else `copy`) | `copy` or `fuse` |
 | `STORAGE_PROXY_PUBLIC_URL` | with `fuse` | The storage proxy as E2B sandboxes reach it: `https`, port 443, at the root of its host. It joins an internal sandbox's hosts. Without it the view stays off, with a warning |
 | `STORAGE_PROXY_PORT` | no (4312) | Where the storage proxy listens; 0 turns it off, and the view with it |
 | `STORAGE_PROXY_HOST` | no (`MODEL_PROXY_HOST`) | |
+
+### The registry proxy
+
+**Built 2026-11-28.** `src/registry_proxy.rs`: sandboxes on `internal` (no internet) install packages from npm, PyPI, crates.io, the Go module proxy and RubyGems through a `CONNECT` proxy in the runner that opens tunnels to those hosts only, on 443, and never reads inside them ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Registry proxy"). Each run and each dependency cache build gets its own token, in the proxy address's user info; the agent's process and the runner's installs get `HTTPS_PROXY` and the other variables, with the runner's own hosts in `NO_PROXY`. Hosts it refused go in the install step and the run's summary.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `REGISTRY_PROXY_PORT` | no (4313) | Where it listens; 0 turns it off |
+| `REGISTRY_PROXY_HOST` | no (`MODEL_PROXY_HOST`) | |
+| `REGISTRY_PROXY_URL` | no (`MODEL_PROXY_URL`'s host on `REGISTRY_PROXY_PORT`) | The proxy as Docker sandboxes reach it, such as `http://models.otterflo.internal:4313` |
+| `REGISTRY_PROXY_PUBLIC_URL` | no | On E2B: TLS in front of the proxy's port that passes the connection on as it is (a TCP proxy after TLS, such as nginx's `stream` module), `https`, port 443. It joins an internal sandbox's hosts. Without it internal E2B sandboxes reach no registry |
 
 ## Environment
 
@@ -198,7 +209,9 @@ OTTERFLO_RUNNER_E2B=1 cargo test -p otterflo-runner --test e2b_spike -- --nocapt
 
 It prints `SPIKE` lines: how long a sandbox takes to make from each template; whether FUSE mounts in a sandbox, as root and as a system user, for the agent's user to read (`scripts/e2b-fuse-hello`, fuser's hello example, built in the sandbox); pause and resume times at 2, 4 and 8 GB with this repository's packages installed and a process holding memory; whether a sandbox can be limited to two hosts; and a burst of 10 creates, then how many run at once (up to `E2B_SPIKE_MAX_CONCURRENT`, 30). `scripts/e2b-spike.sh` runs it all from the host: it builds the templates, runs the tests, then opens two temporary cloudflared quick tunnels (development only) to the model proxy and the MCP gateway, runs OpenCode on a task in an E2B sandbox through them (`SMOKE_SANDBOX=e2b` with the smoke test), puts the runner back on Docker, and closes the tunnels, saying what was exposed and for how long.
 
-The workspace view's live test is opt-in the same way (`E2B_API_KEY` in `.env`, the OpenCode template built): `scripts/e2b-view.sh` opens a temporary cloudflared quick tunnel (development only) to the storage proxy the test starts on port 4312 in the runner's container, and runs `tests/e2b_view.rs` there against the dev stack. As root, the test gives its own sandbox what a FUSE template would have (`fuse3`, `user_allow_other`, `otterflo-fuse` built in the sandbox from this repository), mounts the view the way a `WORKSPACE_VIEW=fuse` run does, reads a file outside the task's folder as the agent's user, writes one inside it, saves back, and checks the read reaches `run_roots`. It prints `VIEW` lines, removes its sandbox, and the script closes the tunnel, saying what was exposed and for how long. Nothing in the product turns on.
+The workspace view's and the registry proxy's live test is opt-in the same way (`E2B_API_KEY` in `.env`, the OpenCode template built): `scripts/e2b-view.sh` opens two temporary cloudflared quick tunnels (development only), one to the storage proxy the test starts on port 4312 in the runner's container and a TCP one to the registry proxy it starts on port 4314, and runs `tests/e2b_view.rs` there against the dev stack. The sandbox is the product's OpenCode template, on `internal`. The test mounts the view the way a `WORKSPACE_VIEW=fuse` run does, checks reads are lazy (the daemon's counters), reads a file outside the task's folder as the agent's user, writes one inside it, saves back, checks the read reaches `run_roots`, and checks the agent's user can neither unmount the view nor signal its daemon. Then, with the tunnel's client in the sandbox standing in for the TLS that fronts the registry proxy in production, npm, pip, uv, Cargo and Corepack install through the proxy, while `curl https://example.com` fails through it and around it. It prints `VIEW` lines, removes its sandbox, and the script closes the tunnels, saying what was exposed and for how long.
+
+`tests/docker.rs` checks the registry proxy on Docker too (`OTTERFLO_RUNNER_DOCKER=1`, the OpenCode image): installs on an `internal` network through it, and through TLS in front of it with an `https://` proxy address, as on E2B.
 
 Dependency caches, with real sandboxes (they reach npm's registry; no model is called):
 
@@ -231,7 +244,7 @@ make up
 - `docker.rs`, `sandbox.rs`: sandboxes and their networks through the Docker Engine API.
 - `e2b.rs`, `e2b_templates.rs`, `backend.rs`: sandboxes on E2B, the agents' E2B templates, and which provider a server runner uses.
 - `proxy.rs`, `calls.rs`, `usage.rs`, `prices.rs`, `endpoints.rs`: the model proxy, its request allowlist, token counting and prices.
-- `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions. `workspace_view.rs`, `storage_proxy.rs`: the workspace view instead (`WORKSPACE_VIEW=fuse`), and its storage proxy.
+- `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions. `workspace_view.rs`, `storage_proxy.rs`: the workspace view instead (`WORKSPACE_VIEW=fuse`), and its storage proxy. `registry_proxy.rs`: package installs from sandboxes without the internet.
 - `sources/`: data sources. `postgres.rs` the connector, `checker.rs` the read-only and masking check, `mask.rs` the masks, `errors.rs` value-free errors, `protocol.rs` the sealed requests over Redis.
 - `api.rs`, `protocol.rs`, `events.rs`, `text.rs`, `rules.rs`, `titles.rs`, `config.rs`: the API client, the wire formats, event text and the run's tool rules.
 - `remote/`: remote mode. `mod.rs` the work poll, claims, heartbeats and restarts; `client.rs` the channel and each run's lease; `store.rs` the record file; `relay.rs` the MCP relay; `sources.rs` the sources file.

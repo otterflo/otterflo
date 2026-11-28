@@ -20,7 +20,7 @@ import { SourcesService } from '../services/sources.service.js';
 @ApiTags('Data sources')
 @ApiCookieAuth()
 @ApiBearerAuth()
-@Controller('v1/workspaces/:id/sources')
+@Controller('v1/workspaces/:id/plugins/databases')
 export class WorkspaceSourcesController {
   constructor(private readonly sources: SourcesService) {}
 
@@ -36,7 +36,7 @@ export class WorkspaceSourcesController {
   @Post()
   @ApiOperation({
     summary: 'Connect a data source',
-    description: 'Owners and admins. The password is stored encrypted and never returned. The source is untested until POST /v1/sources/:sourceId/test passes.',
+    description: 'Owners and admins. The password is stored encrypted and never returned. The source is untested until POST /v1/plugins/databases/:databaseId/test passes.',
   })
   @ApiCreatedResponse({ type: SourceDto })
   @ApiForbiddenResponse({ type: ErrorResponse })

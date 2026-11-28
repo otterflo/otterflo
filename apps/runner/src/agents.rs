@@ -198,6 +198,10 @@ pub fn instructions(run: &HarnessRun) -> String {
             "- Use the otterflo tools for other workspace files, tasks and connections.".into(),
         );
     }
+    // Installs reach the package registries only (contracts/agent-runs.md, "Registry proxy").
+    if crate::registry_proxy::has(&run.run_id) {
+        lines.push("- This sandbox has no internet, except package installs: npm, pnpm, Yarn, pip, uv and Cargo reach their public registries (npm, PyPI, crates.io), and the Go module proxy and RubyGems are open too. Git dependencies, private registries and other downloads fail.".into());
+    }
     lines.push("- Nobody can answer questions while you work. If you need something, say what in your last message.".into());
     lines.push("- End with a short, plain summary of what you did.".into());
     lines.push(String::new());

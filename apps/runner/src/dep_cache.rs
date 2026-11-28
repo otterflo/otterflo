@@ -562,7 +562,11 @@ pub struct CacheKey {
     /// The checkout's path in the sandbox, such as `/workspace/projects/acme/app`.
     pub dir: String,
     pub image: String,
-    /// `egress` or `none`: what the install could reach.
+    /// On E2B, the template's fingerprint (`e2b_templates::fingerprint`): a snapshot holds the
+    /// template's whole disk. Empty on Docker, and left out of the key then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub template: String,
+    /// `egress`, `registries` (the registry proxy) or `none`: what the install could reach.
     pub network: String,
     /// The lockfiles' hash at the base branch's tip (`lock_hash`).
     pub lock_hash: String,
@@ -590,10 +594,13 @@ pub fn lock_hash(files: &BTreeMap<String, Option<String>>) -> String {
     sha256(text.as_bytes())
 }
 
-/// The network a build gets for a run's network: the internet only when the run has it.
-pub fn build_network(run: SandboxNetwork) -> SandboxNetwork {
+/// The network a build gets for a run's network: the internet only when the run has it; the
+/// package registries through the registry proxy when the run's sandbox has those (`registries`);
+/// else nothing.
+pub fn build_network(run: SandboxNetwork, registries: bool) -> SandboxNetwork {
     match run {
         SandboxNetwork::Egress => SandboxNetwork::Egress,
+        SandboxNetwork::Internal if registries => SandboxNetwork::Internal,
         SandboxNetwork::Internal | SandboxNetwork::None => SandboxNetwork::None,
     }
 }
@@ -601,7 +608,8 @@ pub fn build_network(run: SandboxNetwork) -> SandboxNetwork {
 fn network_name(network: SandboxNetwork) -> &'static str {
     match network {
         SandboxNetwork::Egress => "egress",
-        _ => "none",
+        SandboxNetwork::Internal => "registries",
+        SandboxNetwork::None => "none",
     }
 }
 
@@ -653,6 +661,8 @@ pub struct PlanInput<'a> {
     pub image: &'a str,
     /// The run's network; the build gets `build_network` of it.
     pub network: SandboxNetwork,
+    /// The registry proxy is on: an `internal` run's build reaches the registries through it.
+    pub registries: bool,
     pub mirror: &'a Path,
     pub home: &'a Path,
     /// `docker` or `e2b`.
@@ -865,7 +875,7 @@ pub async fn plan(input: &PlanInput<'_>) -> Result<Option<Plan>, String> {
         .map(|path| (path.clone(), contents.get(path).map(|bytes| sha256(bytes))))
         .collect();
     let lock = lock_hash(&hashes);
-    let network = build_network(input.network);
+    let network = build_network(input.network, input.registries);
     let key = CacheKey {
         provider: input.provider.to_string(),
         workspace_id: input.workspace_id.to_string(),
@@ -873,6 +883,11 @@ pub async fn plan(input: &PlanInput<'_>) -> Result<Option<Plan>, String> {
         base_branch: input.base_branch.to_string(),
         dir: input.dir.to_string(),
         image: input.image.to_string(),
+        template: if input.provider == "e2b" {
+            crate::e2b_templates::fingerprint(input.image).unwrap_or_default()
+        } else {
+            String::new()
+        },
         network: network_name(network).to_string(),
         lock_hash: lock.clone(),
         steps: steps.clone(),
@@ -1607,7 +1622,11 @@ async fn run_steps(
     plan: &Plan,
     timeout: Duration,
     stop: Option<&CancellationToken>,
+    registry: &BTreeMap<String, String>,
 ) -> Result<(), String> {
+    // On `internal`, the registry proxy's variables (contracts/agent-runs.md, "Registry proxy").
+    let mut env = install_env(plan.network);
+    env.extend(registry.iter().map(|(k, v)| (k.clone(), v.clone())));
     let deadline = Instant::now() + timeout;
     for step in &plan.steps {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -1620,7 +1639,7 @@ async fn run_steps(
             &args,
             ExecOptions {
                 cwd: Some(folder_dir(&plan.dir, &step.folder)),
-                env: install_env(plan.network),
+                env: env.clone(),
                 timeout: Some(left),
                 stdin: None,
             },
@@ -1666,6 +1685,54 @@ printf 'marker %s\n' "${marker:--}"
 [ "$#" -gt 0 ] && printf '%s\0' "$@" | xargs -0 sha256sum -z -- 2>/dev/null
 exit 0
 "#;
+
+/// Whether a cache's dependency paths (`$2`…) are in the checkout (`$1`): `present` when one of
+/// its paths in the repo is, or, for a cache of home paths only, one of those. Else `missing`.
+pub const PRESENT: &str = r#"dir="$1"; shift
+cd "$dir" 2>/dev/null || { echo missing; exit 0; }
+repo=0
+for pattern in "$@"; do
+  case "$pattern" in
+    "~/"*) continue ;;
+    *"**/"*)
+      repo=1
+      prefix=${pattern%%"**/"*}; name=${pattern##*"**/"}
+      [ -d "./$prefix" ] || continue
+      found=$(find "./$prefix" -maxdepth 6 -name "$name" -print 2>/dev/null | head -n 1)
+      [ -n "$found" ] && { echo present; exit 0; }
+      ;;
+    *)
+      repo=1
+      for found in $pattern; do [ -e "$found" ] && { echo present; exit 0; }; done
+      ;;
+  esac
+done
+if [ "$repo" = 0 ]; then
+  for pattern in "$@"; do
+    for found in "$HOME"/${pattern#"~/"}; do [ -e "$found" ] && { echo present; exit 0; }; done
+  done
+fi
+echo missing
+"#;
+
+/// Whether a cache's files are in the run's checkout: checked before a cache counts as restored.
+async fn present(sandbox: &dyn Sandbox, plan: &Plan) -> bool {
+    let mut args = command(&["sh", "-c", PRESENT, "present", &plan.dir]);
+    args.extend(plan.keep.iter().cloned());
+    matches!(
+        sandbox
+            .exec(
+                &args,
+                ExecOptions {
+                    cwd: Some("/".into()),
+                    timeout: Some(Duration::from_secs(60)),
+                    ..Default::default()
+                },
+            )
+            .await,
+        Ok(out) if out.exit_code == 0 && out.stdout_text().trim() == "present"
+    )
+}
 
 /// Records what is installed in a checkout (`$2`, the marker, or nothing) and keeps the
 /// dependency paths (`$3`…, lines of `.git/info/exclude`) out of git's commits.
@@ -1855,6 +1922,9 @@ pub struct DepCaches {
     /// Caches being built on this runner.
     queued: Mutex<HashSet<String>>,
     tasks: TaskTracker,
+    /// The registry proxy: builds for `internal` runs reach the registries through it, with a
+    /// token of their own, and installs say which hosts it refused.
+    registry: Option<Arc<crate::registry_proxy::RegistryProxy>>,
 }
 
 static MANAGER: OnceLock<Arc<DepCaches>> = OnceLock::new();
@@ -1870,7 +1940,11 @@ pub fn manager() -> Option<Arc<DepCaches>> {
 
 /// The runner's caches, from its settings and the environment (`DEP_CACHE_*`), on the provider
 /// its sandboxes use. Nothing when `DEP_CACHE=off` or the provider can't be used.
-pub fn install_from_config(config: &crate::config::Config, redis: redis::aio::ConnectionManager) {
+pub fn install_from_config(
+    config: &crate::config::Config,
+    redis: redis::aio::ConnectionManager,
+    registry: Option<Arc<crate::registry_proxy::RegistryProxy>>,
+) {
     let kind = if config.e2b.is_some() {
         CacheKind::E2b
     } else {
@@ -1896,12 +1970,15 @@ pub fn install_from_config(config: &crate::config::Config, redis: redis::aio::Co
             None => return,
         },
     };
-    install(Arc::new(DepCaches::new(
-        backend,
-        Arc::new(RedisCacheStore::new(redis)),
-        settings,
-        &config.consumer,
-    )));
+    install(Arc::new(
+        DepCaches::new(
+            backend,
+            Arc::new(RedisCacheStore::new(redis)),
+            settings,
+            &config.consumer,
+        )
+        .with_registry(registry),
+    ));
 }
 
 impl DepCaches {
@@ -1919,7 +1996,17 @@ impl DepCaches {
             owner: owner.to_string(),
             queued: Mutex::default(),
             tasks: TaskTracker::new(),
+            registry: None,
         }
+    }
+
+    /// With the registry proxy (contracts/agent-runs.md, "Registry proxy").
+    pub fn with_registry(
+        mut self,
+        registry: Option<Arc<crate::registry_proxy::RegistryProxy>>,
+    ) -> DepCaches {
+        self.registry = registry;
+        self
     }
 
     pub fn kind(&self) -> CacheKind {
@@ -2153,7 +2240,28 @@ impl DepCaches {
                 ));
             }
             let installing = Instant::now();
-            run_steps(sandbox.as_ref(), plan, self.settings.build_timeout, None).await?;
+            // On `internal`, through the registry proxy with the build's own token.
+            let owner = format!("build:{}", plan.id);
+            let registry = match (&self.registry, plan.network) {
+                (Some(registry), SandboxNetwork::Internal) => Some(registry),
+                _ => None,
+            };
+            let env = registry
+                .map(|registry| registry.open(&owner).env)
+                .unwrap_or_default();
+            let installed =
+                run_steps(sandbox.as_ref(), plan, self.settings.build_timeout, None, &env).await;
+            let refused = registry
+                .map(|registry| {
+                    let refused = registry.refused(&owner);
+                    registry.close(&owner);
+                    refused
+                })
+                .unwrap_or_default();
+            installed.map_err(|reason| match crate::registry_proxy::install_note(&refused) {
+                Some(note) => format!("{}. {note}", reason.trim_end_matches('.')),
+                None => reason,
+            })?;
             let install_ms = installing.elapsed().as_millis() as u64;
             let stage = if docker {
                 format!("{}/{META_DIR}", plan.workdir.trim_end_matches('/'))
@@ -2371,6 +2479,11 @@ fn apply(deps: &RunDeps, options: &mut CreateOptions) -> Vec<usize> {
         match deps.caches.kind() {
             CacheKind::E2b => {
                 if used.is_empty() {
+                    // The snapshot is no template the runner defines: it keeps the agent
+                    // template's environment, which E2B gives sandboxes only when asked.
+                    for (name, value) in crate::e2b_templates::env_of(&options.image) {
+                        options.env.entry(name).or_insert(value);
+                    }
                     options.image = artifact.clone();
                     used.push(i);
                 }
@@ -2454,7 +2567,7 @@ pub async fn prepare(sandbox: &dyn Sandbox, run_id: &str, stop: &CancellationTok
             title: format!("Install dependencies for {}", repo.plan.repo),
             input: None,
         });
-        let (status, summary) = prepare_repo(&deps, repo, sandbox, stop).await;
+        let (status, summary) = prepare_repo(&deps, repo, sandbox, run_id, stop).await;
         tracing::info!(
             "Run {run_id}: dependencies for {}: {summary}",
             repo.plan.repo
@@ -2471,6 +2584,7 @@ async fn prepare_repo(
     deps: &RunDeps,
     repo: &RepoDeps,
     sandbox: &dyn Sandbox,
+    run_id: &str,
     stop: &CancellationToken,
 ) -> (StepStatus, String) {
     let started = Instant::now();
@@ -2513,7 +2627,14 @@ async fn prepare_repo(
     let used = repo.used.load(Ordering::SeqCst);
     if let (true, Some(record)) = (used, repo.ready()) {
         match deps.caches.kind() {
-            CacheKind::E2b => restored = true,
+            // The sandbox was made from the snapshot: its files are in place, unless something
+            // covers them (the workspace view moves them into its repo folder first).
+            CacheKind::E2b => {
+                restored = present(sandbox, plan).await;
+                if !restored {
+                    notes.push("The dependency cache's files weren't in the sandbox.".into());
+                }
+            }
             CacheKind::Docker => {
                 let mount = repo.mount.clone().unwrap_or_default();
                 let relative = plan
@@ -2588,13 +2709,24 @@ async fn prepare_repo(
     }
     let labels: Vec<&str> = plan.steps.iter().map(|s| s.label.as_str()).collect();
     let installing = Instant::now();
+    let registry = deps.caches.registry.as_ref();
+    let refused_before = registry.map(|r| r.refused(run_id)).unwrap_or_default();
     let installed = run_steps(
         sandbox,
         plan,
         deps.caches.settings.install_timeout,
         Some(stop),
+        &crate::registry_proxy::env_for(run_id),
     )
     .await;
+    // Hosts the registry proxy refused during the install (contracts/agent-runs.md, "How a
+    // person sees a refusal").
+    let refused: Vec<String> = registry
+        .map(|r| r.refused(run_id))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|host| !refused_before.contains(host))
+        .collect();
     let took = seconds(installing.elapsed());
     // A cache for the next runs, built from the base branch whatever this run's install did.
     let queued = queue && !stop.is_cancelled();
@@ -2619,15 +2751,22 @@ async fn prepare_repo(
         }
         Err(reason) => {
             finish_checkout(sandbox, plan, &inspection, None).await;
-            let mut summary = format!(
-                "{}. {}",
-                sentence(reason.trim_end_matches('.')),
-                if plan.network == SandboxNetwork::Egress {
-                    "The agent can install them itself."
-                } else {
-                    "The sandbox has no internet for this run, so nothing could be downloaded."
-                }
-            );
+            let mut summary = match crate::registry_proxy::install_note(&refused) {
+                Some(note) => format!(
+                    "{}. {note} The agent can install them itself.",
+                    sentence(reason.trim_end_matches('.'))
+                ),
+                None => format!(
+                    "{}. {}",
+                    sentence(reason.trim_end_matches('.')),
+                    if plan.network == SandboxNetwork::Egress || crate::registry_proxy::has(run_id)
+                    {
+                        "The agent can install them itself."
+                    } else {
+                        "The sandbox has no internet for this run, so nothing could be downloaded."
+                    }
+                ),
+            };
             if queued {
                 summary.push_str(" A cache is being built for the next runs.");
             }
@@ -2641,8 +2780,11 @@ async fn prepare_repo(
 pub struct RunSandbox<'a> {
     /// The agent's image or E2B template.
     pub image: &'a str,
-    /// The sandbox's workdir, which the checkouts' paths are relative to.
+    /// The sandbox's workdir: a Docker build's volume takes its place.
     pub workdir: &'a str,
+    /// The folder the checkouts' paths are relative to: the workdir when the run's folder is
+    /// copied in, the run's folder under the mount with the workspace view.
+    pub checkouts_in: &'a str,
     pub network: SandboxNetwork,
 }
 
@@ -2681,7 +2823,7 @@ impl DepCaches {
         let installs = rule_for(&ToolRef::sandbox("shell", "shell"), &ctx.rules) != Rule::Off;
         let mut plans = Vec::new();
         for checkout in checkouts.iter().filter(|checkout| !checkout.sparse) {
-            let dir = folder_dir(sandbox.workdir, &checkout.relative);
+            let dir = folder_dir(sandbox.checkouts_in, &checkout.relative);
             let mirror = mirrors.path(&ctx.workspace.id, &checkout.repo);
             let input = PlanInput {
                 workspace_id: &ctx.workspace.id,
@@ -2692,6 +2834,7 @@ impl DepCaches {
                 workdir: sandbox.workdir,
                 image: sandbox.image,
                 network: sandbox.network,
+                registries: self.registry.is_some(),
                 mirror: &mirror,
                 home: mirrors.root(),
                 provider: self.kind().name(),
@@ -2910,6 +3053,7 @@ mod tests {
             base_branch: "main".into(),
             dir: "/workspace/app".into(),
             image: "otterflo-sandbox:opencode-2.3.2".into(),
+            template: String::new(),
             network: "egress".into(),
             lock_hash: "abc".into(),
             steps: vec![Step {
@@ -2935,10 +3079,14 @@ mod tests {
             Box::new(|k| k.dir = "/workspace/projects/app".into()),
             Box::new(|k| k.image = "otterflo-sandbox:opencode-2.3.3".into()),
             Box::new(|k| k.network = "none".into()),
+            Box::new(|k| k.network = "registries".into()),
+            Box::new(|k| k.template = "0123456789ab".into()),
             Box::new(|k| k.lock_hash = "abd".into()),
             Box::new(|k| k.steps[0].command = "npm install".into()),
             Box::new(|k| k.keep.push("~/.npm".into())),
         ];
+        // Docker's keys have no template, and keep the ids they had before it was a part.
+        assert!(!serde_json::to_string(&base).unwrap().contains("template"));
         let mut seen = HashSet::from([base.id()]);
         for change in changes {
             let mut changed = key();
@@ -2957,11 +3105,17 @@ mod tests {
         b.insert("api/Cargo.lock".to_string(), Some("22".to_string()));
         assert_ne!(lock_hash(&a), lock_hash(&b));
         assert_eq!(
-            build_network(SandboxNetwork::Internal),
+            build_network(SandboxNetwork::Internal, false),
             SandboxNetwork::None
         );
+        // With the registry proxy, an internal run's build reaches the registries through it.
         assert_eq!(
-            build_network(SandboxNetwork::Egress),
+            build_network(SandboxNetwork::Internal, true),
+            SandboxNetwork::Internal
+        );
+        assert_eq!(network_name(SandboxNetwork::Internal), "registries");
+        assert_eq!(
+            build_network(SandboxNetwork::Egress, false),
             SandboxNetwork::Egress
         );
     }
@@ -3167,6 +3321,7 @@ mod tests {
             workdir: "/workspace",
             image: "otterflo-sandbox:opencode-2.3.2",
             network,
+            registries: false,
             mirror,
             home: dir,
             provider: "docker",
@@ -3322,6 +3477,8 @@ mod tests {
         install_stderr: String,
         prune_out: String,
         restore_out: String,
+        /// The install asks the registry proxy for github.com, as a git dependency would.
+        asks_for_git: bool,
     }
 
     impl Default for Script {
@@ -3331,6 +3488,7 @@ mod tests {
                 install_stderr: String::new(),
                 prune_out: "kept 1\nsize 120\n".into(),
                 restore_out: "restored\n".into(),
+                asks_for_git: false,
             }
         }
     }
@@ -3343,6 +3501,8 @@ mod tests {
         lock: Option<String>,
         marker: Option<String>,
         exclude: Vec<String>,
+        /// The cache's dependency paths are hidden (`PRESENT` says `missing`): a mount covers them.
+        hidden: bool,
     }
 
     type Checkouts = Arc<Mutex<HashMap<String, FakeCheckout>>>;
@@ -3386,6 +3546,19 @@ mod tests {
                         return None;
                     }
                     Some(match body {
+                        PRESENT => {
+                            let checkout =
+                                held.lock().unwrap().get(&id).cloned().unwrap_or_default();
+                            result(
+                                0,
+                                if checkout.hidden {
+                                    "missing\n"
+                                } else {
+                                    "present\n"
+                                },
+                                "",
+                            )
+                        }
                         INSPECT => {
                             let checkout =
                                 held.lock().unwrap().get(&id).cloned().unwrap_or_default();
@@ -3421,6 +3594,17 @@ mod tests {
                         }
                         INSTALL => {
                             seen.lock().unwrap().push(command[4].clone());
+                            // A git dependency, with the registry proxy's variables: the proxy is
+                            // asked for its host, and refuses it.
+                            if script.asks_for_git
+                                && let Some(proxy) = _options.env.get("HTTPS_PROXY")
+                            {
+                                // Blocking, as a real install is: its worker's other tasks
+                                // (the proxy's) move to another thread meanwhile.
+                                tokio::task::block_in_place(|| {
+                                    connect_through(proxy, "github.com:443")
+                                });
+                            }
                             result(script.install_exit, "", &script.install_stderr)
                         }
                         UNPACK => result(0, "", ""),
@@ -3498,6 +3682,115 @@ mod tests {
 
     /// A plan for a repo checked out at /workspace/app with a package-lock.json, built from a
     /// real bare repo (builds read it).
+    /// `CONNECT target` through a proxy address with user info, as a package manager sends it.
+    fn connect_through(proxy: &str, target: &str) -> String {
+        use std::io::{Read, Write};
+        let url = reqwest::Url::parse(proxy).unwrap();
+        let auth = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            format!("{}:{}", url.username(), url.password().unwrap_or_default()),
+        );
+        let mut stream =
+            std::net::TcpStream::connect((url.host_str().unwrap(), url.port().unwrap())).unwrap();
+        write!(
+            stream,
+            "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: Basic {auth}\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = [0u8; 256];
+        let n = stream.read(&mut answer).unwrap_or(0);
+        String::from_utf8_lossy(&answer[..n]).into_owned()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_internal_install_goes_through_the_registry_proxy_and_names_what_it_refused() {
+        let dir = TempDir::new("deps-registry");
+        let mut plan = node_plan(&dir.0).await;
+        plan.network = SandboxNetwork::Internal;
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let proxy = Arc::new(
+            crate::registry_proxy::RegistryProxy::start(
+                crate::registry_proxy::RegistryProxyOptions {
+                    host: "127.0.0.1".into(),
+                    port,
+                    public_url: format!("http://127.0.0.1:{port}"),
+                    no_proxy: vec![],
+                    connect_to: HashMap::new(),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let backend = FakeBackend::new(
+            CacheKind::Docker,
+            Script {
+                install_exit: 1,
+                install_stderr: "npm error code E403".into(),
+                asks_for_git: true,
+                ..Script::default()
+            },
+        );
+        let store = Arc::new(MemoryCacheStore::default());
+        let caches = Arc::new(
+            DepCaches::new(
+                backend.clone(),
+                store,
+                CacheSettings::defaults(CacheKind::Docker),
+                "runner-a",
+            )
+            .with_registry(Some(proxy.clone())),
+        );
+        let events = Arc::new(Recorder::default());
+        let run = run_id();
+        crate::registry_proxy::register(&run, proxy.open(&run).env);
+        caches
+            .open_run(&run, vec![plan.clone()], events.clone(), true)
+            .await;
+        let sandbox = create(backend.as_ref(), &run, sandbox_options())
+            .await
+            .unwrap();
+        check_out(&backend, &backend.provider.sandbox(), LOCK);
+        prepare(sandbox.as_ref(), &run, &CancellationToken::new()).await;
+        let (status, summary) = events.finished()[0].clone();
+        assert_eq!(status, StepStatus::Error);
+        assert!(
+            summary
+                .contains("The sandbox reaches package registries only, and github.com isn't one"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("The agent can install them itself."),
+            "{summary}"
+        );
+        assert_eq!(proxy.refused(&run), ["github.com"]);
+        crate::registry_proxy::forget(&run);
+        proxy.close(&run);
+        forget(&run);
+
+        // The build it queued, for an internal run, reaches the registries with a token of its
+        // own, closed after: the proxy's refusal is in why it failed.
+        caches.wait_builds().await;
+        let record = caches
+            .store()
+            .get(&plan.id)
+            .await
+            .unwrap()
+            .expect("a record");
+        let reason = record.error.unwrap_or_default();
+        assert!(reason.contains("github.com isn't one"), "{reason}");
+        let owner = format!("build:{}", plan.id);
+        assert!(
+            proxy.refused(&owner).is_empty(),
+            "the build's token is closed"
+        );
+        let build_env = backend.provider.created.lock().unwrap().len();
+        assert_eq!(build_env, 2, "the run's sandbox and the build's");
+    }
+
     async fn node_plan(dir: &Path) -> Plan {
         let mirror = mirror_with(
             dir,
@@ -3547,6 +3840,7 @@ mod tests {
                 lock: Some(lock.to_string()),
                 marker: None,
                 exclude: vec!["# git ls-files --others".into(), "/AGENTS.md".into()],
+                hidden: false,
             },
         );
     }
@@ -3978,6 +4272,7 @@ mod tests {
         let sandbox = RunSandbox {
             image: "otterflo-sandbox:opencode-2.3.2",
             workdir: "/workspace",
+            checkouts_in: "/workspace",
             network: SandboxNetwork::Egress,
         };
         let run = run_id();
@@ -4081,6 +4376,36 @@ mod tests {
         );
         assert!(store.get(&plan.id).await.unwrap().is_none());
         forget(&next);
+
+        // A snapshot whose files something covers isn't counted as restored: it installs again.
+        backend.missing.lock().unwrap().clear();
+        store.put(&record).await.unwrap();
+        let covered = run_id();
+        let heard = Arc::new(Recorder::default());
+        caches
+            .open_run(&covered, vec![plan.clone()], heard.clone(), true)
+            .await;
+        let sandbox = create(backend.as_ref(), &covered, sandbox_options())
+            .await
+            .unwrap();
+        let made = backend.provider.created.lock().unwrap()[2].clone();
+        assert_eq!(made.0.image, record.artifact.clone().unwrap());
+        check_out(&backend, &made.1, LOCK);
+        backend
+            .checkouts
+            .lock()
+            .unwrap()
+            .get_mut(&made.1.id)
+            .unwrap()
+            .hidden = true;
+        prepare(sandbox.as_ref(), &covered, &CancellationToken::new()).await;
+        let summary = heard.finished()[0].1.clone();
+        assert!(summary.starts_with("Installed in "), "{summary}");
+        assert!(
+            summary.contains("The dependency cache's files weren't in the sandbox."),
+            "{summary}"
+        );
+        forget(&covered);
     }
 
     #[tokio::test]

@@ -5,8 +5,10 @@ import { isUuid } from '../../common/lib/ids.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import { folderKey, type Reader, readerFor, type RootAccess, type TeamRoot } from '../lib/hidden-parts.js';
+import { isPluginCallTool } from '../lib/plugin-uses.js';
 import { isSourceTool, type SourceUse } from '../lib/source-uses.js';
 import { stepPlaces, teamFolderOf } from '../lib/step-places.js';
+import { PluginUsesService, type StepAccounts } from './plugin-uses.service.js';
 import { SourceUsesService } from './source-uses.service.js';
 
 const NONE: RootAccess = { all: false, roots: new Set() };
@@ -16,9 +18,12 @@ export interface StepUse {
   roots: string[];
   /** Set for `query_source` and `describe_source` only. */
   sources: { uses: SourceUse[]; all: boolean } | null;
+  /** Set for `run_plugin_api` and `get_plugin_result` only: the app accounts it used (contracts/chat-sharing.md, "Plugins"). */
+  plugins?: StepAccounts | null;
   /**
    * Where it works couldn't be told (lib/step-places.ts, `UNPLACED`): `roots` are every folder its
-   * person can open, fail closed, and its hidden marker names none of them.
+   * person can open, fail closed, and its hidden marker names none of them. For a plugin call,
+   * its account couldn't be told: `plugins` is every account its person could use.
    */
   unplaced?: true;
 }
@@ -41,6 +46,7 @@ export class ShareRootsService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly tasks: TasksService,
     private readonly sourceUses: SourceUsesService,
+    private readonly pluginUses: PluginUsesService,
   ) {}
 
   /** The workspace's teams and their folders. */
@@ -91,6 +97,11 @@ export class ShareRootsService {
    * tools: `rootsForStep`.
    */
   async useOfStep(run: { workspaceId: string; startedBy: string }, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
+    if (isPluginCallTool(tool)) {
+      // A plugin call works in no folder; its account hides it (contracts/chat-sharing.md, "Plugins").
+      const plugins = await this.pluginUses.forStep(run, tool, input);
+      return { roots: [], sources: null, plugins, ...(plugins.unplaced ? { unplaced: true as const } : {}) };
+    }
     if (!isSourceTool(tool)) {
       const { roots, unplaced } = await this.rootsForStep(run, tool, input);
       return { roots, sources: null, ...(unplaced ? { unplaced: true as const } : {}) };

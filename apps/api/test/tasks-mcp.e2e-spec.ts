@@ -98,6 +98,12 @@ describe('MCP task tools (e2e)', () => {
       // contracts/documents.md: test/documents.e2e-spec.ts covers these.
       'read_document',
       'convert_document',
+      // contracts/plugins.md, "Agent tools": run_plugin_api comes last, outside the rules gate's wrapping.
+      'list_plugins',
+      'find_plugin_apis',
+      'describe_plugin_api',
+      'get_plugin_result',
+      'run_plugin_api',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     expect(byName.list_tasks!.annotations).toMatchObject({ readOnlyHint: true });

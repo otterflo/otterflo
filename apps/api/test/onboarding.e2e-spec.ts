@@ -865,7 +865,7 @@ describe('onboarding (e2e)', () => {
       expect(level('clinics', 'plan')).toEqual(['visible', 'visible', 'full']);
 
       // The source's own schema, as a member sees it: masked columns masked, hidden ones gone.
-      const schema = (await alex.agent.get(`/v1/sources/${sourceId}/schema`).expect(200)).body as Json;
+      const schema = (await alex.agent.get(`/v1/plugins/databases/${sourceId}/schema`).expect(200)).body as Json;
       const patients = schema.tables.find((table: Json) => table.name === 'patients');
       expect(patients.columns.map((column: Json) => [column.name, column.access])).toEqual([
         ['id', 'visible'],

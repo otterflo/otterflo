@@ -1,3 +1,4 @@
+import type { PluginApproval } from "@/features/plugins/types";
 import type { RunStatus, TaskAssignee, TaskPriority, TaskStatus } from "@otterflo/ui/lib/tasks";
 
 /*
@@ -188,6 +189,8 @@ export interface Approval {
   message?: string | null;
   decidedAt?: string | null;
   run?: { kind: "chat" | "task"; chatId: string | null; taskId: string | null; agent: RunAgent };
+  /** A write to an app account (contracts/plugins.md, W125): what goes out. Null on other cards. */
+  plugin?: PluginApproval | null;
 }
 
 /** What `POST /v1/workspaces/:id/tasks/check` read from a task file's text (contracts/tasks-api.md). */

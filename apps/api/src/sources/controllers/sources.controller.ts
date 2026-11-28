@@ -27,11 +27,11 @@ import {
 } from '../dto/sources.dto.js';
 import { SourcesService } from '../services/sources.service.js';
 
-/** One data source (contracts/data-sources.md, "REST"). */
+/** One database plugin (contracts/data-sources.md, "REST"). */
 @ApiTags('Data sources')
 @ApiCookieAuth()
 @ApiBearerAuth()
-@Controller('v1/sources/:sourceId')
+@Controller('v1/plugins/databases/:databaseId')
 export class SourcesController {
   constructor(private readonly sources: SourcesService) {}
 
@@ -40,16 +40,16 @@ export class SourcesController {
   @ApiOkResponse({ type: SourceDto })
   @ApiForbiddenResponse({ type: ErrorResponse })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  get(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string): Promise<SourceDto> {
-    return this.sources.get(actor, sourceId);
+  get(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string): Promise<SourceDto> {
+    return this.sources.get(actor, databaseId);
   }
 
   @Patch()
   @ApiOperation({ summary: 'Change a data source', description: 'Owners and admins. A new connection, schema or enforcement sets it back to untested.' })
   @ApiOkResponse({ type: SourceDto })
   @ApiForbiddenResponse({ type: ErrorResponse })
-  update(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string, @Body() body: UpdateSourceDto): Promise<SourceDto> {
-    return this.sources.update(actor, sourceId, body);
+  update(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Body() body: UpdateSourceDto): Promise<SourceDto> {
+    return this.sources.update(actor, databaseId, body);
   }
 
   @Delete()
@@ -57,8 +57,8 @@ export class SourcesController {
   @ApiOperation({ summary: 'Remove a data source', description: 'Owners and admins. Its password goes with it.' })
   @ApiNoContentResponse()
   @ApiForbiddenResponse({ type: ErrorResponse })
-  async remove(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string): Promise<void> {
-    await this.sources.remove(actor, sourceId);
+  async remove(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string): Promise<void> {
+    await this.sources.remove(actor, databaseId);
   }
 
   @Post('test')
@@ -69,34 +69,34 @@ export class SourcesController {
   })
   @ApiOkResponse({ type: SourceTestDto })
   @ApiServiceUnavailableResponse({ type: ErrorResponse })
-  test(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string): Promise<SourceTestDto> {
-    return this.sources.test(actor, sourceId);
+  test(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string): Promise<SourceTestDto> {
+    return this.sources.test(actor, databaseId);
   }
 
   @Get('schema')
   @ApiOperation({ summary: 'Its tables, as your audience sees them', description: 'Hidden columns, and tables with none left, are left out.' })
-  schema(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string) {
-    return this.sources.schema(actor, sourceId);
+  schema(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string) {
+    return this.sources.schema(actor, databaseId);
   }
 
   @Get('rules')
   @ApiOperation({ summary: 'Its column rules', description: 'Owners and admins: every column, each audience’s level, its mask and a suggestion.' })
   @ApiForbiddenResponse({ type: ErrorResponse })
-  rules(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string) {
-    return this.sources.rules(actor, sourceId);
+  rules(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string) {
+    return this.sources.rules(actor, databaseId);
   }
 
   @Put('audiences')
   @ApiOperation({ summary: 'Set its audiences', description: 'Owners and admins. Most permissive first. Replaces the list.' })
   @ApiOkResponse({ type: AudienceDto, isArray: true })
-  putAudiences(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string, @Body() body: PutAudiencesDto): Promise<AudienceDto[]> {
-    return this.sources.putAudiences(actor, sourceId, body);
+  putAudiences(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Body() body: PutAudiencesDto): Promise<AudienceDto[]> {
+    return this.sources.putAudiences(actor, databaseId, body);
   }
 
   @Patch('rules')
   @ApiOperation({ summary: 'Change column rules', description: 'Owners and admins. Merges: what an entry leaves out stays.' })
-  patchRules(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string, @Body() body: PatchRulesDto) {
-    return this.sources.patchRules(actor, sourceId, body);
+  patchRules(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Body() body: PatchRulesDto) {
+    return this.sources.patchRules(actor, databaseId, body);
   }
 
   @Get('setup-script')
@@ -108,8 +108,8 @@ export class SourcesController {
     description: 'Owners and admins. SQL that makes the read-only login role, and a role and masked views for each audience (masking layer (a)).',
   })
   @ApiConflictResponse({ type: ErrorResponse })
-  setupScript(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string): Promise<string> {
-    return this.sources.setupScriptFor(actor, sourceId);
+  setupScript(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string): Promise<string> {
+    return this.sources.setupScriptFor(actor, databaseId);
   }
 
   @Post('query')
@@ -122,7 +122,7 @@ export class SourcesController {
   @ApiForbiddenResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse })
   @ApiServiceUnavailableResponse({ type: ErrorResponse })
-  query(@CurrentActor() actor: Actor, @Param('sourceId') sourceId: string, @Body() body: QuerySourceDto): Promise<QueryResultDto> {
-    return this.sources.query(actor, sourceId, body);
+  query(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Body() body: QuerySourceDto): Promise<QueryResultDto> {
+    return this.sources.query(actor, databaseId, body);
   }
 }

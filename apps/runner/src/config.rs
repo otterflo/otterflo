@@ -69,7 +69,7 @@ pub struct Config {
     /// Set in remote mode: the runner dials out to the API with its runner token. Then
     /// `service_token` and `redis_url` are empty and never read.
     pub remote: Option<RemoteSettings>,
-    /// `WORKSPACE_VIEW`: `copy` (the default) or `fuse`, the workspace view, which only E2B
+    /// `WORKSPACE_VIEW`: `fuse` (the default on E2B) or `copy` (Docker's only way), the workspace view, which only E2B
     /// sandboxes get (contracts/workspace-view.md, "Runs").
     pub workspace_view: crate::workspace_view::Mode,
 }
@@ -337,11 +337,16 @@ impl Config {
             max_paused: whole("SESSION_MAX_PAUSED", 20, 0..=10_000, &mut problems) as usize,
             paused_memory_mb: whole("SESSION_PAUSED_MEMORY_MB", 0, 0..=16_777_216, &mut problems),
         };
-        let workspace_view = crate::workspace_view::Mode::parse(var("WORKSPACE_VIEW").as_deref())
-            .unwrap_or_else(|problem| {
-                problems.push(problem);
-                crate::workspace_view::Mode::Copy
-            });
+        // The workspace view is E2B's default: its templates have FUSE (contracts/workspace-view.md).
+        let workspace_view = match var("WORKSPACE_VIEW") {
+            None => crate::workspace_view::Mode::default_for(wants_e2b),
+            Some(value) => {
+                crate::workspace_view::Mode::parse(Some(&value)).unwrap_or_else(|problem| {
+                    problems.push(problem);
+                    crate::workspace_view::Mode::Copy
+                })
+            }
+        };
         let mut config = Config {
             api_url,
             service_token,

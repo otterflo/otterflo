@@ -8,15 +8,15 @@ const NOW = new Date('2026-11-25T03:00:00.000Z');
 const DAY = 24 * 60 * 60_000;
 
 /** A database that answers each statement with the next count of rows for its kind, as `[rows, count]`. */
-function fakeDatabase(counts: { sessions?: number[]; deleted?: number[]; cleared?: number[] }, failing?: 'sessions' | 'lookups') {
+function fakeDatabase(counts: { sessions?: number[]; deleted?: number[]; cleared?: number[]; actions?: number[] }, failing?: 'sessions' | 'lookups') {
   const calls: Array<{ kind: string; params: unknown[] }> = [];
   const next = (list: number[] | undefined) => list?.shift() ?? 0;
   const dataSource = {
     query: async (sql: string, params: unknown[]) => {
-      const kind = sql.includes('"sessions"') ? 'sessions' : sql.startsWith('DELETE') ? 'deleted' : 'cleared';
+      const kind = sql.includes('"sessions"') ? 'sessions' : sql.includes('"plugin_calls"') ? 'actions' : sql.startsWith('DELETE') ? 'deleted' : 'cleared';
       calls.push({ kind, params });
       if (failing === 'sessions' && kind === 'sessions') throw new Error('sessions table is locked');
-      if (failing === 'lookups' && kind !== 'sessions') throw new Error('lookups table is locked');
+      if (failing === 'lookups' && (kind === 'deleted' || kind === 'cleared')) throw new Error('lookups table is locked');
       const count = next(counts[kind as keyof typeof counts]);
       return [Array.from({ length: count }, () => ({ '?column?': 1 })), count];
     },
@@ -40,26 +40,28 @@ function fakeRedis(state: { away?: boolean } = {}) {
 
 describe('the retention sweep', () => {
   it('deletes sessions by the time they ended 90 days ago and forgets lookups by 30, a day early, in batches', async () => {
-    const { dataSource, calls } = fakeDatabase({ sessions: [BATCH, 3], deleted: [2], cleared: [BATCH, BATCH, 0] });
+    const { dataSource, calls } = fakeDatabase({ sessions: [BATCH, 3], deleted: [2], cleared: [BATCH, BATCH, 0], actions: [7] });
     const service = new RetentionService(dataSource, fakeRedis().redis);
-    expect(await service.sweep(NOW)).toEqual({ sessions: BATCH + 3, lookupsDeleted: 2, lookupsCleared: 2 * BATCH });
-    expect(calls.map((call) => call.kind)).toEqual(['sessions', 'sessions', 'deleted', 'cleared', 'cleared', 'cleared']);
+    expect(await service.sweep(NOW)).toEqual({ sessions: BATCH + 3, lookupsDeleted: 2, lookupsCleared: 2 * BATCH, pluginActions: 7 });
+    expect(calls.map((call) => call.kind)).toEqual(['sessions', 'sessions', 'deleted', 'cleared', 'cleared', 'cleared', 'actions']);
     expect(calls[0]!.params).toEqual([new Date(NOW.getTime() - 89 * DAY), BATCH]);
     expect(calls[2]!.params).toEqual([new Date(NOW.getTime() - 29 * DAY), BATCH]);
+    // Plugin actions: 90 days after their call (contracts/plugins.md, "Actions").
+    expect(calls[6]!.params).toEqual([new Date(NOW.getTime() - 89 * DAY), BATCH]);
   });
 
   it('runs one step when the other fails', async () => {
     const lookupsFail = fakeDatabase({ sessions: [4] }, 'lookups');
-    expect(await new RetentionService(lookupsFail.dataSource, fakeRedis().redis).sweep(NOW)).toEqual({ sessions: 4, lookupsDeleted: 0, lookupsCleared: 0 });
+    expect(await new RetentionService(lookupsFail.dataSource, fakeRedis().redis).sweep(NOW)).toEqual({ sessions: 4, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0 });
     const sessionsFail = fakeDatabase({ deleted: [1], cleared: [5] }, 'sessions');
-    expect(await new RetentionService(sessionsFail.dataSource, fakeRedis().redis).sweep(NOW)).toEqual({ sessions: 0, lookupsDeleted: 1, lookupsCleared: 5 });
+    expect(await new RetentionService(sessionsFail.dataSource, fakeRedis().redis).sweep(NOW)).toEqual({ sessions: 0, lookupsDeleted: 1, lookupsCleared: 5, pluginActions: 0 });
   });
 
   it('sweeps once a day across instances: the one that takes the lock', async () => {
     const { redis, held } = fakeRedis();
     const first = new RetentionService(fakeDatabase({ sessions: [1] }).dataSource, redis);
     const second = new RetentionService(fakeDatabase({ sessions: [1] }).dataSource, redis);
-    expect(await first.runIfDue(NOW)).toEqual({ sessions: 1, lookupsDeleted: 0, lookupsCleared: 0 });
+    expect(await first.runIfDue(NOW)).toEqual({ sessions: 1, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0 });
     expect(await second.runIfDue(NOW)).toBeNull();
     expect(await first.runIfDue(NOW)).toBeNull();
     expect(held.get(SWEEP_LOCK_KEY)).toEqual([expect.any(String), 'PX', SWEEP_LOCK_MS, 'NX']);

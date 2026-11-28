@@ -8,9 +8,11 @@ import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, readerFor, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse, usesOfKeys } from '../../sharing/lib/source-uses.js';
 import { AccessRequestsService } from '../../sharing/services/access-requests.service.js';
 import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
+import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
@@ -94,6 +96,7 @@ export class ChatsService {
     private readonly storage: StoragePublicClient,
     private readonly searchIndex: SearchIndexService,
     private readonly sourceUses: SourceUsesService,
+    private readonly pluginUses: PluginUsesService,
   ) {}
 
   /**
@@ -303,6 +306,8 @@ export class ChatsService {
     const used = await this.usedRoots(chat, teams);
     const sources = await this.sourceUses.sources(chat.workspaceId);
     const looks = sources.length ? await this.usedSources(chat, sources) : [];
+    const accounts = await this.pluginUses.accounts(chat.workspaceId);
+    const calls = await this.usedAccounts(chat);
     return {
       people: await Promise.all(
         people.map(async (userId) => {
@@ -312,7 +317,8 @@ export class ChatsService {
             .map(([rootId, items]) => ({ rootId, name: reader.nameOf(rootId), items }))
             .sort((a, b) => a.name.localeCompare(b.name) || a.rootId.localeCompare(b.rootId));
           const dataSources = hiddenSourceCounts(looks, await this.sourceUses.reader(chat.workspaceId, userId, sources));
-          return { userId, hidden, dataSources };
+          const plugins = hiddenAccountCounts(calls, await this.pluginUses.reader(chat.workspaceId, userId, accounts));
+          return { userId, hidden, dataSources, plugins };
         }),
       ),
     };
@@ -436,7 +442,28 @@ export class ChatsService {
     const sources = await this.sourceUses.sources(workspaceId);
     const sourceReader = await this.sourceUses.reader(workspaceId, userId, sources);
     const legacySources = await this.legacySources(workspaceId, messages, sources);
-    return messages.map((message) => shownMessage(message, reader, userId, legacy, sourceReader, legacySources));
+    const plugins = await this.pluginUses.reader(workspaceId, userId);
+    return messages.map((message) => shownMessage(message, reader, userId, legacy, sourceReader, legacySources, plugins));
+  }
+
+  /**
+   * The app accounts the chat's parts used, with how many used each: plugin calls' steps, approval
+   * cards and agents' messages (contracts/chat-sharing.md, "Plugins"). The calls' own records
+   * (`plugin.used`) aren't parts anyone sees, so they aren't counted.
+   */
+  private async usedAccounts(chat: Chat): Promise<Map<string, number>> {
+    const rows: Array<{ account: string; items: number }> = await this.dataSource.query(
+      `SELECT x."account", sum(x."items")::int AS "items" FROM (
+         SELECT p."account"::text AS "account", count(*) AS "items"
+         FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id", unnest(rr."plugins") AS p("account")
+         WHERE r."chat_id" = $1 AND rr."ref" <> $2 GROUP BY 1
+         UNION ALL
+         SELECT p."account"::text, count(*) FROM "chat_messages" m, unnest(m."plugin_uses") AS p("account")
+         WHERE m."chat_id" = $1 AND m."role" = 'assistant' GROUP BY 1
+       ) x GROUP BY 1`,
+      [chat.id, PLUGIN_USE_REF],
+    );
+    return new Map(rows.filter((row) => isUuid(row.account)).map((row) => [row.account, row.items]));
   }
 
   /**
@@ -550,6 +577,14 @@ function hiddenSourceCounts(parts: readonly SourceUse[][], reader: SourceReader)
     .sort((a, b) => a.name.localeCompare(b.name) || a.sourceId.localeCompare(b.sourceId));
 }
 
+/** For each app account, how many parts used it that the reader couldn't use: share-check's `plugins`, by handle. */
+function hiddenAccountCounts(used: ReadonlyMap<string, number>, reader: PluginReader): Array<{ accountId: string; name: string; items: number }> {
+  return [...used]
+    .filter(([accountId]) => !reader.canUse(accountId))
+    .map(([accountId, items]) => ({ accountId, name: reader.nameOf(accountId), items }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.accountId.localeCompare(b.accountId));
+}
+
 /**
  * One message as a reader sees it. `legacy`: what the people of agents' messages from before
  * sharing can open; `legacySources`: the sources they can query, for messages from before those
@@ -562,12 +597,13 @@ function shownMessage(
   legacy: ReadonlyMap<string, string[]>,
   sources: SourceReader,
   legacySources: ReadonlyMap<string, SourceUse[]>,
+  plugins: PluginReader,
 ): MessageDto {
   const dto = toMessageDto(message);
   if (message.role === 'assistant') {
     const roots = messageRoots(message.sourceRoots, (message.authorUserId && legacy.get(message.authorUserId)) || []);
     const uses = messageUses(message.sourceUses, (message.authorUserId && legacySources.get(message.authorUserId)) || []);
-    const hidden = hiddenBy(roots, uses, reader, sources);
+    const hidden = hiddenBy(roots, uses, reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
     if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden };
     // A post's attachments follow the attachment rule too (their folders are among its roots already).
     return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };

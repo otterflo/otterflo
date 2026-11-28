@@ -23,6 +23,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { FileIcon } from "@/features/files/file-icon";
+import { PluginApprovalCard } from "@/features/plugins/approval-card";
 import { ApprovalInput } from "./approval-input";
 import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, offersAlwaysAllow, toolName } from "./approval-text";
 import { baseName, clockTime, firstName, timeLeft } from "./format";
@@ -77,6 +78,42 @@ export function ApprovalCard({
   /** The answer on its way to the API. */
   deciding: ApprovalDecision | undefined;
   /** The reason field is open. */
+  denying: boolean;
+  onDenyingChange: (denying: boolean) => void;
+  /** `inputs`: a write card's edited calls (W125's Edit the draft). */
+  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
+}) {
+  // A write to an app account shows what goes out, with Send, Edit and Not now (W125).
+  if (approval.plugin) {
+    return (
+      <PluginApprovalCard
+        approval={{ ...approval, plugin: approval.plugin }}
+        agentName={agentName}
+        viewerId={viewerId}
+        deciding={deciding}
+        denying={denying}
+        onDecide={(decision, inputs) => onDecide(decision, undefined, inputs)}
+      />
+    );
+  }
+  return <ToolApprovalCard approval={approval} agent={agent} agentName={agentName} viewerId={viewerId} deciding={deciding} denying={denying} onDenyingChange={onDenyingChange} onDecide={onDecide} />;
+}
+
+function ToolApprovalCard({
+  approval,
+  agent,
+  agentName,
+  viewerId,
+  deciding,
+  denying,
+  onDenyingChange,
+  onDecide,
+}: {
+  approval: Approval;
+  agent: AgentLogoProps["agent"];
+  agentName: string;
+  viewerId: string;
+  deciding: ApprovalDecision | undefined;
   denying: boolean;
   onDenyingChange: (denying: boolean) => void;
   onDecide: (decision: ApprovalDecision, message?: string) => void;
@@ -250,15 +287,18 @@ export function HiddenApprovalCard({
   stopping?: boolean;
 }) {
   const platform = useKbdPlatform();
-  const places = hiddenPlaces(approval.sources, approval.dataSources);
+  const places = hiddenPlaces(approval.sources, approval.dataSources, approval.plugins);
   const first = places[0] ?? null;
   const folders = places.filter((place) => place.kind === "folder").map((place) => place.name);
   const dataSources = places.filter((place) => place.kind === "dataSource").map((place) => place.name);
+  const plugins = places.filter((place) => place.kind === "plugin").map((place) => place.name);
   const lost = folders.length
     ? { lead: `You can't open ${folders.join(" and ")}`, tail: "any more" }
     : dataSources.length
       ? { lead: `You see less of ${dataSources.join(" and ")}`, tail: "than the agent read" }
-      : { lead: "You can't open what it used", tail: "any more" };
+      : plugins.length
+        ? { lead: `You can't use ${plugins.join(" and ")}`, tail: "any more" }
+        : { lead: "You can't open what it used", tail: "any more" };
   return (
     <ShortcutScope
       data-approval-card={approval.id}
@@ -341,7 +381,7 @@ export function HiddenApprovalRow({
   expired?: boolean;
 }) {
   const now = useNow(30_000, approval.status === "pending");
-  const places = hiddenPlaces(approval.sources, approval.dataSources);
+  const places = hiddenPlaces(approval.sources, approval.dataSources, approval.plugins);
   const status = expired && approval.status === "pending" ? "expired" : approval.status;
   const asked = approval.requestedFor.userId === viewerId ? "you" : firstName(approval.requestedFor.name);
   const waitedMs = approval.createdAt ? now - Date.parse(approval.createdAt) : Number.NaN;

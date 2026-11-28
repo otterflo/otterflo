@@ -120,9 +120,9 @@ export function RunView({
   const accessNote = shared && personName ? `with ${forViewer ? "your" : `${firstName(personName)}'s`} access` : null;
   const firstSteps = run.blocks.find((block) => block.kind === "steps")?.key;
 
-  const decide = (approvalId: string, decision: ApprovalDecision, message?: string) => {
+  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
     store
-      .decide(runId, approvalId, decision, { message, by: { userId: viewerId, name: "" } })
+      .decide(runId, approvalId, decision, { message, inputs, by: { userId: viewerId, name: "" } })
       .then(() => onDenyingChange(null))
       .catch((error: unknown) => toast.error("Couldn't answer", { description: errorText(error) }));
   };
@@ -147,7 +147,7 @@ export function RunView({
               );
             }
             if (block.kind === "text") {
-              if (block.hidden) return <HiddenAnswer key={block.key} sources={block.hidden} dataSources={block.hiddenDataSources} />;
+              if (block.hidden) return <HiddenAnswer key={block.key} sources={block.hidden} dataSources={block.hiddenDataSources} plugins={block.hiddenPlugins} />;
               return block.text.trim() ? <ChatMarkdown key={block.key} text={block.text} /> : null;
             }
             const approval = run.approvals[block.approvalId];
@@ -165,14 +165,14 @@ export function RunView({
                 viewerId={viewerId}
                 denying={denyingId === approval.id}
                 onDenyingChange={(denying) => onDenyingChange(denying ? approval.id : null)}
-                onDecide={(decision, message) => decide(approval.id, decision, message)}
+                onDecide={(decision, message, inputs) => decide(approval.id, decision, message, inputs)}
                 onStop={active ? stop : undefined}
               />
             );
           })
         : replies.map((reply) =>
             reply.hidden ? (
-              <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} />
+              <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} plugins={reply.plugins} />
             ) : (
               <ChatMarkdown key={reply.id} text={reply.content} />
             ),
@@ -296,7 +296,7 @@ function ApprovalBlock({
   viewerId: string;
   denying: boolean;
   onDenyingChange: (denying: boolean) => void;
-  onDecide: (decision: ApprovalDecision, message?: string) => void;
+  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
   /** Stops the run (a hidden card that waits for the reader offers Stop). */
   onStop?: () => void;
 }) {
@@ -360,7 +360,7 @@ function RunEnd({
   // A failed run shows what it got done the same way a finished one does (runEndParts).
   const end = runEndParts(run);
   if (!end) return null;
-  if (end.hidden) return <HiddenRunEnd run={run} hidden={end.hidden} dataSources={end.hiddenDataSources} durationMs={end.durationMs} />;
+  if (end.hidden) return <HiddenRunEnd run={run} hidden={end.hidden} dataSources={end.hiddenDataSources} plugins={end.hiddenPlugins} durationMs={end.durationMs} />;
 
   return (
     <div className="flex flex-col gap-2">
@@ -410,16 +410,18 @@ function HiddenRunEnd({
   run,
   hidden,
   dataSources,
+  plugins,
   durationMs,
 }: {
   run: RunState;
   hidden: readonly string[];
   dataSources: readonly string[] | null;
+  plugins: readonly string[] | null;
   durationMs: number | null;
 }) {
   const status = run.status === "failed" ? "failed" : run.status === "stopped" ? "stopped" : "finished";
   const lead = hiddenEndLead(status, durationMs !== null && durationMs >= 1000 ? duration(durationMs) : null);
-  const places = hiddenPlaces(hidden, dataSources);
+  const places = hiddenPlaces(hidden, dataSources, plugins);
   return (
     <p className="flex min-h-4.5 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-0.5 text-xs">
       {status === "failed" ? (

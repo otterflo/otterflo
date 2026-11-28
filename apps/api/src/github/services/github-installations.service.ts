@@ -4,6 +4,7 @@ import type { Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { workspaceUrl } from '../../common/lib/app-links.js';
 import { conflict, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { GithubRepositoryDto, GithubStatusDto } from '../dto/github.dto.js';
@@ -105,14 +106,19 @@ export class GithubInstallationsService {
    * can), and the installation, then saves it. Returns where the browser goes next.
    */
   async setup(actor: Actor, query: SetupQuery): Promise<string> {
-    const back = (outcome: string) => `${this.env.WEB_URL}/settings/connections?${outcome}`;
+    // Settings › Plugins of the state's workspace once it is known; before that, the web app's
+    // old `/settings/…` address, which it sends to the last workspace this browser used
+    // (contracts/web-addresses.md, "Redirects").
+    let slug: string | null = null;
+    const back = (outcome: string) =>
+      slug ? workspaceUrl(this.env.WEB_URL, slug, `/settings/plugins?${outcome}`) : `${this.env.WEB_URL.replace(/\/+$/, '')}/settings/plugins?${outcome}`;
     const failed = (reason: string) => back(`github=error&reason=${encodeURIComponent(reason)}`);
     if (!this.provider.configured) return failed("GitHub isn't set up on this server.");
     const state = readSetupState(this.env.BETTER_AUTH_SECRET, query.state);
     if (!state) return failed('The install link expired. Start again from Otterflo.');
     if (state.userId !== actor.userId) return failed('Sign in as the person who started the install, then try again.');
     try {
-      await this.access.requireAdmin(actor, state.workspaceId, 'connect GitHub');
+      slug = (await this.access.requireAdmin(actor, state.workspaceId, 'connect GitHub')).workspace.slug;
     } catch {
       return failed('Only owners and admins can connect GitHub.');
     }

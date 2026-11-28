@@ -5,25 +5,26 @@ import { SourcesSidePanel } from "./side-panel";
 import { validateSourceSearch } from "./search";
 
 /**
- * Connections (W38, W39): the databases mounted in the person's team folders, each with its
- * tables, and for owners and admins its masking and access. Connecting one is in Settings (W37).
+ * Plugins (W38, W39; was Connections until 2026-11-28): the databases mounted in the person's
+ * team folders, each with its tables, and for owners and admins its masking and access.
+ * Connecting one is in Settings › Plugins (W37).
  */
 export const sourcesActivity = defineActivity({
-  id: "connections",
-  label: "Connections",
+  id: "plugins",
+  label: "Plugins",
   icon: ConnectIcon,
-  path: "/connections",
+  path: "/plugins",
   sidePanel: SourcesSidePanel,
   routes: (parent: AnyRoute) => [
     createRoute({
       getParentRoute: () => parent,
-      path: "/connections",
-      component: lazyRouteComponent(() => import("./source-page"), "ConnectionsHome"),
+      path: "/plugins",
+      component: lazyRouteComponent(() => import("./source-page"), "PluginsHome"),
     }),
     createRoute({
       getParentRoute: () => parent,
       // `{name}-{id}` (contracts/web-addresses.md).
-      path: "/connections/$source",
+      path: "/plugins/$source",
       validateSearch: validateSourceSearch,
       component: lazyRouteComponent(() => import("./source-page"), "SourcePage"),
     }),

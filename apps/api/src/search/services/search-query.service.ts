@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
+import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import type { DocumentKind } from '../entities/search-document.entity.js';
 import { decodeCursor, encodeCursor, type SearchCursor } from '../lib/cursor.js';
@@ -76,6 +77,7 @@ export class SearchQueryService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly sourceUses: SourceUsesService,
+    private readonly pluginUses: PluginUsesService,
   ) {}
 
   async search(workspaceId: string, scope: ReaderScope, query: ParsedQuery, options: { limit?: number; cursor?: SearchCursor | null } = {}): Promise<SearchPage> {
@@ -124,7 +126,7 @@ export class SearchQueryService {
              ) AND (
                (cm.source_uses IS NOT NULL AND cm.source_uses <@ $13::text[])
                OR (cm.source_uses IS NULL AND cm.author_user_id = $8::uuid)
-             ))
+             ) AND cm.plugin_uses <@ $14::uuid[])
            )))
        ),
        best AS (
@@ -150,6 +152,8 @@ export class SearchQueryService {
         cursor?.key ?? null,
         limit + 1,
         chatsAllowed ? await this.sourceUses.visibleKeys(workspaceId, scope.userId) : [],
+        // The app accounts the reader could use: an agent's message after a call on another is hidden from them (contracts/chat-sharing.md, "Plugins").
+        chatsAllowed && isUuid(scope.userId) ? await this.pluginUses.usable(workspaceId, scope.userId) : [],
       ],
     );
     const page = rows.slice(0, limit);

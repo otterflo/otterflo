@@ -141,10 +141,10 @@ impl Api {
         }
     }
 
-    /// `GET /v1/workspaces/:id/repos`: the repo mounts whose folders the person can read. A
+    /// `GET /v1/workspaces/:id/plugins/repos`: the repo mounts whose folders the person can read. A
     /// server without GitHub (`503 unavailable`) has none.
     pub async fn repos(&self, token: &str, workspace_id: &str) -> Result<Vec<RepoMount>, ApiError> {
-        let url = self.url_parts(&["v1", "workspaces", workspace_id, "repos"]);
+        let url = self.url_parts(&["v1", "workspaces", workspace_id, "plugins", "repos"]);
         match self.send(self.http.get(url).bearer_auth(token)).await {
             Err(ApiError::Status { status: 503, .. }) => Ok(Vec::new()),
             other => other,

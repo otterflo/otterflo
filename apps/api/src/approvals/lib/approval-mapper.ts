@@ -17,6 +17,7 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
     message: approval.message,
     decidedAt: approval.decidedAt,
     expiresAt: approval.expiresAt ?? null,
+    plugin: approval.plugin ?? null,
     run: { kind: run.kind, chatId: run.chatId, taskId: run.taskId, agent: { id: run.agent.id, name: run.agent.name } },
   };
 }
@@ -36,6 +37,7 @@ export function rowToApproval(row: Record<string, unknown>): Approval {
     source: row.source ?? 'worker',
     expiresAt: row.expires_at ?? null,
     usedAt: row.used_at ?? null,
+    plugin: row.plugin ?? null,
     createdAt: row.created_at,
     runId: row.run_id,
     workspaceId: row.workspace_id,

@@ -255,8 +255,9 @@ export class MessageDto {
   @ApiPropertyOptional({
     enum: [true],
     description:
-      "An agent's message whose run used a folder the caller can't open, or looked at a data source as an audience the caller may not see as: " +
-      '`content` is empty, `sources` names the folders and `dataSources` the data sources (both present; either may be empty).',
+      "An agent's message whose run used a folder the caller can't open, looked at a data source as an audience the caller may not see as, " +
+      "or used an app account the caller couldn't use: `content` is empty, `sources` names the folders and `dataSources` the data sources " +
+      '(both present; either may be empty), and `plugins` the accounts when one hides it.',
   })
   hidden?: true;
 
@@ -270,6 +271,14 @@ export class MessageDto {
     description: 'For a hidden message: the data sources it came from ("a deleted data source" for one that is gone).',
   })
   dataSources?: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    isArray: true,
+    example: ['hello@acme.example'],
+    description: 'For a message hidden by app accounts the caller couldn\'t use: their handles ("a removed account" for one that is gone).',
+  })
+  plugins?: string[];
 
   @ApiProperty({ type: MessageAttachmentDto, isArray: true })
   attachments: MessageAttachmentDto[];
@@ -394,6 +403,17 @@ class ShareCheckDataSourceDto {
   items: number;
 }
 
+class ShareCheckPluginDto {
+  @ApiProperty({ format: 'uuid' })
+  accountId: string;
+
+  @ApiProperty({ example: 'hello@acme.example', description: 'Its handle, or "a removed account".' })
+  name: string;
+
+  @ApiProperty({ example: 2, description: 'How many of the chat\'s steps, approval cards and agent messages used it, and will be hidden.' })
+  items: number;
+}
+
 class ShareCheckPersonDto {
   @ApiProperty({ format: 'uuid' })
   userId: string;
@@ -407,6 +427,13 @@ class ShareCheckPersonDto {
     description: 'Data sources the chat\'s agents looked at as an audience they may not see as. Empty, with `hidden` empty: they will see everything.',
   })
   dataSources: ShareCheckDataSourceDto[];
+
+  @ApiProperty({
+    type: ShareCheckPluginDto,
+    isArray: true,
+    description: 'App accounts the chat\'s agents used that they couldn\'t use (contracts/chat-sharing.md, "Plugins").',
+  })
+  plugins: ShareCheckPluginDto[];
 }
 
 export class ShareCheckResultDto {

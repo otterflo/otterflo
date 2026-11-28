@@ -22,6 +22,8 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
   app.use('/v1/hooks', hookBodyParser(LIMITS.hookBodyBytes));
   // GitHub's webhooks are signed over their exact bytes too (contracts/github.md, "Webhooks"); GitHub sends at most 25 MB.
   app.use('/v1/github/webhooks', hookBodyParser(GITHUB_LIMITS.webhookBytes));
+  // PrimaryAPI's events are signed over their exact bytes too (contracts/plugins.md, "Events from PrimaryAPI"): at most 256 KB.
+  app.use('/v1/plugins/primaryapi/events', hookBodyParser(LIMITS.hookBodyBytes));
   app.enableCors({
     origin: trustedOrigins(env),
     credentials: true,

@@ -46,9 +46,14 @@ export const settingsActivity = defineActivity({
           component: lazyRouteComponent(() => import("./teams-page"), "TeamsPage"),
         }),
         page("api-keys", lazyRouteComponent(() => import("./api-keys-page"), "ApiKeysPage")),
-        page("connections", lazyRouteComponent(() => import("./connections-page"), "ConnectionsPage")),
+        // Plugins (W120 to W124b): features/plugins. `?github=` comes back from GitHub's install page.
+        page("plugins", lazyRouteComponent(() => import("@/features/plugins/plugins-page"), "PluginsPage")),
         // Connect Postgres (W37): features/sources.
-        page("connections/postgres", lazyRouteComponent(() => import("@/features/sources/connect-page"), "ConnectSourcePage")),
+        page("plugins/postgres", lazyRouteComponent(() => import("@/features/sources/connect-page"), "ConnectSourcePage")),
+        // GitHub's section (W113a, W113b): features/github.
+        page("plugins/github", lazyRouteComponent(() => import("@/features/plugins/github-page"), "GithubPluginPage")),
+        // An app account (W122): `{handle}-{id}`.
+        page("plugins/accounts/$account", lazyRouteComponent(() => import("@/features/plugins/account-page"), "AccountPage")),
         // Secrets (W117a–c): features/secrets. `?secret=<id>` opens one on the right.
         createRoute({
           getParentRoute: () => settings,

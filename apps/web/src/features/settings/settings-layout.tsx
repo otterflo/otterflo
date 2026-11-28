@@ -55,7 +55,8 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
     label: "Access",
     items: [
       { page: "api-keys", label: "API keys and agents", icon: Key01Icon },
-      { page: "connections", label: "Connections", icon: ConnectIcon },
+      // W120 to W124b (features/plugins).
+      { page: "plugins", label: "Plugins", icon: ConnectIcon },
       // W117a–c (features/secrets).
       { page: "secrets", label: "Secrets", icon: VaultIcon },
       { page: "models", label: "Models", icon: CpuIcon },

@@ -17,6 +17,7 @@ export const TOOL_GROUPS = [
   { id: 'restore', title: 'Restore old versions' },
   { id: 'tasks', title: 'Create and update tasks' },
   { id: 'data', title: 'Query data sources' },
+  { id: 'plugins', title: 'Use plugins' },
   { id: 'routines', title: 'Routines' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
@@ -167,9 +168,23 @@ export const DOCUMENT_TOOLS: readonly ToolInfo[] = [
  */
 export const SECRET_TOOLS: readonly ToolInfo[] = [{ tool: 'use_secret', title: 'Use a secret in a chat', source: 'sandbox', readOnly: false, group: 'secrets' }];
 
+/**
+ * The plugin tools (src/plugins/lib/plugin-tools.ts, contracts/plugins.md, "Agent tools"). Four only
+ * read; run_plugin_api runs by default (ALLOW_BY_DEFAULT): each account's own rules decide, and a
+ * write asks there.
+ */
+export const PLUGIN_TOOLS: readonly ToolInfo[] = [
+  { tool: 'list_plugins', title: 'List plugins', source: 'otterflo', readOnly: true, group: 'plugins' },
+  { tool: 'find_plugin_apis', title: 'Find plugin APIs', source: 'otterflo', readOnly: true, group: 'plugins' },
+  { tool: 'describe_plugin_api', title: 'Describe a plugin API', source: 'otterflo', readOnly: true, group: 'plugins' },
+  { tool: 'run_plugin_api', title: 'Run a plugin API', source: 'otterflo', readOnly: false, group: 'plugins' },
+  { tool: 'get_plugin_result', title: 'Get a plugin result', source: 'otterflo', readOnly: true, group: 'plugins' },
+];
+
 export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...OTTERFLO_TOOLS,
   ...SOURCE_TOOLS,
+  ...PLUGIN_TOOLS,
   ...ROUTINE_TOOLS,
   ...SANDBOX_TOOLS,
   ...POST_TOOLS,
@@ -186,6 +201,8 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
  */
 export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
   'post_message',
+  // Each account's own rules decide (contracts/plugins.md, "Rules").
+  'run_plugin_api',
   // Every tool in the design group: the comment tools that write, and the design tools.
   ...TOOL_CATALOG.filter((tool) => tool.group === 'design').map((tool) => tool.tool),
 ]);

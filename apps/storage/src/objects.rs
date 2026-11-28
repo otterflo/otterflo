@@ -1,38 +1,16 @@
-//! Chunk objects in S3-compatible storage (Cloudflare R2 in production, versitygw locally).
+//! Chunk objects in object storage: a local folder, AWS S3, Cloudflare R2, Backblaze B2 or another
+//! S3-compatible service (`backend.rs`; versitygw in development).
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use object_store::aws::AmazonS3Builder;
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
 use otterflo_chunk::Hash;
 use uuid::Uuid;
 
-use crate::config::S3Config;
-
 pub type Objects = Arc<dyn ObjectStore>;
-
-pub fn from_config(config: &S3Config) -> anyhow::Result<Objects> {
-    let mut builder = AmazonS3Builder::new()
-        .with_bucket_name(&config.bucket)
-        .with_region(&config.region)
-        // Path-style URLs (endpoint/bucket/key): what versitygw and R2 expect.
-        .with_virtual_hosted_style_request(false);
-    if let Some(endpoint) = &config.endpoint {
-        builder = builder
-            .with_endpoint(endpoint)
-            .with_allow_http(endpoint.starts_with("http://"));
-    }
-    if let Some(key) = &config.access_key_id {
-        builder = builder.with_access_key_id(key);
-    }
-    if let Some(secret) = &config.secret_access_key {
-        builder = builder.with_secret_access_key(secret);
-    }
-    Ok(Arc::new(builder.build()?))
-}
 
 /// `ws/<workspaceId>/chunks/<hash[0..2]>/<hash>` (contracts/storage-api.yaml).
 pub fn chunk_path(workspace_id: Uuid, hash: &Hash) -> Path {

@@ -278,7 +278,7 @@ function LastRun({ result, loading, error }: { result: BindingResult | undefined
 
 function RulesLink({ source }: { source: Source }) {
   return (
-    <Link {...at.connection(source)} className="w-fit text-2xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
+    <Link {...at.database(source)} className="w-fit text-2xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
       Rules from {source.name}
     </Link>
   );

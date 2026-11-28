@@ -6,6 +6,7 @@ import { RoutineProposalCard } from "@/features/routines/proposal-card";
 import { PROPOSAL_TOOLS, readProposal } from "@/features/routines/proposal";
 import { readGitPush } from "@/features/github/format";
 import { GitPushBody, isGitPush } from "@/features/github/push-body";
+import { PluginPreviewBody } from "@/features/plugins/approval-card";
 import { approvalInputText, inputWasCut, previewLines, toolName } from "./approval-text";
 import type { Approval } from "./run-types";
 
@@ -21,7 +22,7 @@ export function ApprovalInput({
   mine,
   className,
 }: {
-  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "requestedFor">>;
+  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "requestedFor" | "plugin">>;
   agentName: string;
   /** The viewer answers this one: the note says what they can do. */
   mine: boolean;
@@ -35,6 +36,8 @@ export function ApprovalInput({
   // A routine an agent asks to create (W53): what it would make, not its raw input.
   const proposal = PROPOSAL_TOOLS.has(toolName(approval.tool)) && !inputWasCut(approval) ? readProposal(approval.input) : null;
   if (proposal && approval.requestedFor) return <RoutineProposalCard proposal={proposal} input={approval.input} requestedFor={approval.requestedFor} />;
+  // A write to an app account (W125): what goes out, not raw JSON.
+  if (approval.plugin) return <PluginPreviewBody plugin={approval.plugin} />;
   // A push to GitHub (W115a): the branch, its commits and the files they change, not raw JSON.
   const push = isGitPush(toolName(approval.tool)) ? readGitPush(approval.input) : null;
   if (push) return <GitPushBody push={push} />;

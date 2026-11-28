@@ -12,8 +12,8 @@
 //!   is alive; three misses in a row fail the run.
 //! - **Save-back** is the daemon's, through its control socket.
 //!
-//! FUSE in sandboxes waits for the founder's decision: the product's templates have no FUSE
-//! yet, and Docker sandboxes always copy. This is the path that turns on with the switch.
+//! FUSE is in the coding agents' E2B templates (decided 2026-11-28), where `fuse` is the default;
+//! Docker sandboxes always copy, with no device and no capability.
 
 use crate::api::Api;
 use crate::harness::{Callbacks, HarnessEvent, HarnessRun};
@@ -72,6 +72,11 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// The default: `fuse` on E2B, whose templates have FUSE; `copy` on Docker.
+    pub fn default_for(e2b: bool) -> Mode {
+        if e2b { Mode::Fuse } else { Mode::Copy }
+    }
+
     /// `copy` (also unset) or `fuse`.
     pub fn parse(value: Option<&str>) -> Result<Mode, String> {
         match value.map(|v| v.trim().to_lowercase()).as_deref() {
@@ -208,6 +213,27 @@ if grep -qs ' {MOUNTPOINT} ' /proc/mounts; then umount -l {MOUNTPOINT} || true; 
 mkdir -p {MOUNTPOINT}
 chown {VIEW_USER}:{VIEW_USER} {MOUNTPOINT}
 chmod 0755 {MOUNTPOINT}
+"#
+    )
+}
+
+/// As root, before a new daemon mounts: what the sandbox's own disk has at each repo folder's
+/// path under the mount point (a dependency cache's files, in a sandbox made from its snapshot)
+/// moves into the folder's local folder, when that is empty, and becomes the daemon's user's, who
+/// reads and writes repo folders. Arguments: view path, local folder, view path, local folder…
+/// Symbolic links are moved and owned as they are, never followed.
+fn adopt_script() -> String {
+    format!(
+        r#"set -u
+while [ "$#" -ge 2 ]; do
+  from="{MOUNTPOINT}$1"; to="$2"; shift 2
+  [ -d "$from" ] && [ ! -L "$from" ] || continue
+  [ -d "$to" ] && [ -z "$(ls -A -- "$to" 2>/dev/null)" ] || continue
+  [ -n "$(ls -A -- "$from" 2>/dev/null)" ] || continue
+  find "$from" -mindepth 1 -maxdepth 1 -exec mv -t "$to" -- {{}} + || continue
+  chown -R -h {VIEW_USER}:{VIEW_USER} "$to" && echo "adopted $from"
+done
+exit 0
 "#
     )
 }
@@ -567,8 +593,8 @@ pub async fn storage_proxy(
     };
     match crate::storage_proxy::StorageProxyOptions::from_vars(var, &config.proxy_host, reach) {
         Ok(Some(options)) => {
-            tracing::warn!(
-                "WORKSPACE_VIEW=fuse: coding agents' runs mount the workspace view; their sandboxes' templates need FUSE"
+            tracing::info!(
+                "WORKSPACE_VIEW=fuse: coding agents' runs on E2B mount the workspace view"
             );
             Ok(Some(Arc::new(StorageProxy::start(options).await?)))
         }
@@ -579,7 +605,9 @@ pub async fn storage_proxy(
             Ok(None)
         }
         Err(problem) => {
-            tracing::warn!("The workspace view is off ({problem}), so runs copy their folder in");
+            tracing::warn!(
+                "The workspace view is off ({problem}), so runs copy their folder in. WORKSPACE_VIEW=copy says so without this warning"
+            );
             Ok(None)
         }
     }
@@ -678,6 +706,33 @@ async fn prepare(
             .exec_root(&make, root_options(CONTROL_TIMEOUT, None))
             .await
             .map_err(|e| e.message)?;
+    }
+    if !alive && !holes.is_empty() {
+        // A dependency cache's files, which the mount would cover (contracts/workspace-view.md,
+        // "Repo folders").
+        let mut adopt = command(&["sh", "-c", &adopt_script(), "sh"]);
+        for (path, dir) in &holes {
+            adopt.extend([path.clone(), dir.clone()]);
+        }
+        match sandbox
+            .exec_root(&adopt, root_options(Duration::from_secs(300), None))
+            .await
+        {
+            Ok(done) => {
+                for line in done
+                    .stdout_text()
+                    .lines()
+                    .filter(|l| l.starts_with("adopted "))
+                {
+                    tracing::info!("Run {}: the workspace view {line}", view.run_id);
+                }
+            }
+            Err(error) => tracing::warn!(
+                "Run {}: a dependency cache's files could not be moved into the view's repo folders: {}",
+                view.run_id,
+                error.message
+            ),
+        }
     }
     if alive {
         // The session's daemon: its new repos become holes; those it has stay.
@@ -814,6 +869,8 @@ pub(crate) mod tests {
         pub holes: Vec<(String, String)>,
         pub saves: usize,
         pub frozen: usize,
+        /// The view paths and local folders a new daemon's mount took a cache's files into.
+        pub adopted: Vec<Vec<String>>,
     }
 
     fn answer(exit_code: i64, stdout: impl Into<Vec<u8>>, stderr: &str) -> Option<ExecResult> {
@@ -888,6 +945,12 @@ pub(crate) mod tests {
                     d.files
                         .insert(path.to_string(), options.stdin.clone().unwrap_or_default());
                     answer(0, "", "")
+                }
+                [ROOT, "sh", "-c", script, "sh", pairs @ ..] if script.contains("adopted") => {
+                    assert!(d.mounted.is_none(), "before the mount covers them");
+                    d.adopted
+                        .push(pairs.iter().map(|s| s.to_string()).collect());
+                    answer(0, format!("adopted {MOUNTPOINT}{}\n", pairs[0]), "")
                 }
                 [ROOT, "install", ..] | [ROOT, "rm", ..] => answer(0, "", ""),
                 _ => None,
@@ -1176,8 +1239,65 @@ pub(crate) mod tests {
                 "/var/lib/otterflo-view/repos/m-1".to_string()
             )]
         );
+        // The session's repo folders keep what they have: nothing is moved into them.
+        assert!(d.adopted.is_empty());
         drop(d);
         mounted.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_new_daemon_takes_a_caches_files_into_its_repo_folders_before_it_mounts() {
+        let daemon = Arc::new(Mutex::new(Daemon::default()));
+        let sandbox = sandbox_with(daemon.clone());
+        let (proxy, api, heard) = (proxy().await, TokenApi::new(), Arc::new(Heard::default()));
+        crate::git_worktree::register(
+            "run-adopt",
+            vec![crate::git_worktree::Checkout {
+                mount_id: "m-2".into(),
+                relative: "api".into(),
+                repo: "acme/api".into(),
+                base_branch: "main".into(),
+                branch: "otterflo/ENG-2-fix".into(),
+                url: "https://git.otterflo.example/acme/api.git".into(),
+                token: "ofg_test".into(),
+                author_name: "Alex Morgan".into(),
+                author_email: "alex@acme.example".into(),
+                commit_message: String::new(),
+                sparse: false,
+            }],
+        );
+        let view = ViewRun {
+            run_id: "run-adopt".into(),
+            ..view_run(proxy, api, heard, Some("/Engineering"))
+        };
+        let mounted = mount(
+            sandbox,
+            view,
+            "opencode",
+            &harness_run(Some("/Engineering"), None),
+        )
+        .await;
+        crate::git_worktree::forget("run-adopt");
+        let mounted = mounted.unwrap();
+        let (adopted, was_mounted) = {
+            let d = daemon.lock().unwrap();
+            (d.adopted.clone(), d.mounted.is_some())
+        };
+        assert_eq!(
+            adopted,
+            [vec![
+                "/Engineering/api".to_string(),
+                "/var/lib/otterflo-view/repos/m-2".to_string()
+            ]]
+        );
+        assert!(was_mounted);
+        mounted.close().await;
+        // The script moves only into an empty folder, never follows a link, and hands the files
+        // to the daemon's user without following links either.
+        let script = adopt_script();
+        assert!(script.contains("[ ! -L \"$from\" ]"));
+        assert!(script.contains("[ -z \"$(ls -A -- \"$to\""));
+        assert!(script.contains("chown -R -h otterflo-view:otterflo-view"));
     }
 
     #[tokio::test]

@@ -48,6 +48,8 @@ export type RunBlock =
       hidden?: string[];
       /** And the data sources it drew on, queried as an audience more open than the reader's. */
       hiddenDataSources?: string[];
+      /** And the app accounts it drew on, which the reader couldn't use. */
+      hiddenPlugins?: string[];
     }
   | { kind: "steps"; key: string; steps: StepView[] }
   | { kind: "approval"; key: string; approvalId: string };
@@ -80,6 +82,8 @@ export interface RunState {
   endHidden: string[] | null;
   /** The data sources that keep the summary and error from this reader, when `endHidden` is set. */
   endHiddenDataSources: string[] | null;
+  /** The app accounts that do, when `endHidden` is set. */
+  endHiddenPlugins: string[] | null;
   /** The run's last event (`run.finished` or `run.failed`) was applied. */
   ended: boolean;
   /** Set by the store: how its event stream is doing. */
@@ -110,6 +114,7 @@ export function emptyRunState(runId: string): RunState {
     stoppedBy: null,
     endHidden: null,
     endHiddenDataSources: null,
+    endHiddenPlugins: null,
     ended: false,
     stream: "idle",
     hidden: false,
@@ -155,6 +160,14 @@ function union(a: readonly string[], b: readonly string[]): string[] {
 
 /** `hiddenDataSources` on a hidden text block, when there are any. */
 const withDataSources = (dataSources: string[]) => (dataSources.length ? { hiddenDataSources: dataSources } : {});
+/** `hiddenPlugins` on a hidden text block, when there are any. */
+const withPlugins = (plugins: string[]) => (plugins.length ? { hiddenPlugins: plugins } : {});
+
+/**
+ * A card that still holds the run: pending, and not a write to an app account that waits past its
+ * call's hold (`plugin.waiting`), which the run goes on without (contracts/plugins.md, "Waiting actions").
+ */
+const holdsRun = (approval: Approval) => approval.status === "pending" && !approval.plugin?.waiting;
 
 function textBlocksSinceLastCompleted(blocks: RunBlock[]): number[] {
   const indexes: number[] = [];
@@ -211,12 +224,16 @@ function interruptSteps(blocks: RunBlock[]): RunBlock[] {
   return changed ? next : blocks;
 }
 
-/** Approvals nobody answered before the run ended are canceled. */
+/**
+ * Approvals nobody answered before the run ended are canceled, except writes to app accounts:
+ * those wait for their person until they expire, whether or not the run is still going.
+ */
 function cancelPending(approvals: Readonly<Record<string, Approval>>): Readonly<Record<string, Approval>> {
-  if (!Object.values(approvals).some((approval) => approval.status === "pending")) return approvals;
+  const ends = (approval: Approval) => approval.status === "pending" && !approval.plugin;
+  if (!Object.values(approvals).some(ends)) return approvals;
   const next: Record<string, Approval> = {};
   for (const [id, approval] of Object.entries(approvals)) {
-    next[id] = approval.status === "pending" ? { ...approval, status: "canceled" } : approval;
+    next[id] = ends(approval) ? { ...approval, status: "canceled" } : approval;
   }
   return next;
 }
@@ -239,12 +256,14 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       const open = last?.kind === "text" && !last.completed ? last : null;
       if (event.hidden) {
         const dataSources = event.hiddenDataSources ?? [];
+        const plugins = event.hiddenPlugins ?? [];
         if (open?.hidden) {
           const blocks = state.blocks.slice();
           blocks[blocks.length - 1] = {
             ...open,
             hidden: union(open.hidden, event.hidden),
             ...withDataSources(union(open.hiddenDataSources ?? [], dataSources)),
+            ...withPlugins(union(open.hiddenPlugins ?? [], plugins)),
           };
           next.blocks = blocks;
         } else {
@@ -258,6 +277,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
               messageId: null,
               hidden: event.hidden,
               ...withDataSources(dataSources),
+              ...withPlugins(plugins),
             },
           ];
         }
@@ -286,6 +306,10 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
           (all, index) => union(all, (state.blocks[index] as Extract<RunBlock, { kind: "text" }>).hiddenDataSources ?? []),
           event.hiddenDataSources ?? [],
         );
+        const plugins = open.reduce<string[]>(
+          (all, index) => union(all, (state.blocks[index] as Extract<RunBlock, { kind: "text" }>).hiddenPlugins ?? []),
+          event.hiddenPlugins ?? [],
+        );
         blocks.push({
           kind: "text",
           key: `text-${event.seq}`,
@@ -294,6 +318,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
           messageId: event.messageId,
           hidden: sources,
           ...withDataSources(dataSources),
+          ...withPlugins(plugins),
         });
         next.blocks = blocks;
         return next;
@@ -378,12 +403,20 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         }
         next.blocks = [...state.blocks, { kind: "approval", key: `approval-${approval.id}`, approvalId: approval.id }];
       }
-      if (approval.status === "pending" && isActiveRunStatus(state.status ?? "queued")) next.status = "waiting_approval";
+      if (holdsRun(approval) && isActiveRunStatus(state.status ?? "queued")) next.status = "waiting_approval";
       return next;
     }
 
     case "approval.resolved": {
       const approval = state.approvals[event.approvalId];
+      if (event.status === "waiting") {
+        // Nobody answered while the call was held: the card stays pending, waiting for its person
+        // past the run, and the run goes on (contracts/plugins.md, "Waiting actions").
+        if (approval?.plugin) next.approvals = { ...state.approvals, [event.approvalId]: { ...approval, plugin: { ...approval.plugin, waiting: true } } };
+        const holding = Object.values(next.approvals).some(holdsRun);
+        if (state.status === "waiting_approval" && !holding) next.status = "running";
+        return next;
+      }
       if (approval) {
         // The answer is never hidden, and carries the person's words: a denial's reason, also
         // when the events are read again after a reload.
@@ -398,7 +431,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         };
       }
       next.decidedBy = { ...state.decidedBy, [event.approvalId]: event.by };
-      const stillPending = Object.values(next.approvals).some((item) => item.status === "pending");
+      const stillPending = Object.values(next.approvals).some(holdsRun);
       if (state.status === "waiting_approval" && !stillPending) next.status = "running";
       return next;
     }
@@ -419,6 +452,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       next.conflicts = event.conflicts;
       next.endHidden = event.hidden ?? null;
       next.endHiddenDataSources = event.hidden ? (event.hiddenDataSources ?? []) : null;
+      next.endHiddenPlugins = event.hidden ? (event.hiddenPlugins ?? []) : null;
       next.approvals = cancelPending(state.approvals);
       next.blocks = interruptSteps(state.blocks);
       next.ended = true;
@@ -433,6 +467,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       // Hidden from this reader: no error or summary, not even one known from before.
       next.endHidden = event.hidden ?? null;
       next.endHiddenDataSources = event.hidden ? (event.hiddenDataSources ?? []) : null;
+      next.endHiddenPlugins = event.hidden ? (event.hiddenPlugins ?? []) : null;
       next.error = event.hidden ? null : event.error;
       next.summary = event.hidden ? null : (event.summary ?? state.summary);
       next.usage = event.usage ?? state.usage;
@@ -457,7 +492,7 @@ export function applyRunEvents(state: RunState, events: readonly RunEvent[]): Ru
 export function withApprovalAnswer(state: RunState, answer: Approval, by: PersonRef | null): RunState {
   const current = state.approvals[answer.id];
   const approvals = { ...state.approvals, [answer.id]: current ? { ...current, ...answer } : answer };
-  const stillPending = Object.values(approvals).some((approval) => approval.status === "pending");
+  const stillPending = Object.values(approvals).some(holdsRun);
   return {
     ...state,
     approvals,
@@ -562,6 +597,8 @@ export interface RunEndParts {
   hidden: readonly string[] | null;
   /** And the data sources (null unless `hidden` is set). */
   hiddenDataSources: readonly string[] | null;
+  /** And the app accounts (null unless `hidden` is set). */
+  hiddenPlugins: readonly string[] | null;
   /** How long the run took, when both ends are known. */
   durationMs: number | null;
 }
@@ -587,6 +624,7 @@ export function runEndParts(state: RunState): RunEndParts | null {
     usage: state.ended ? usageLine(state.usage, duration) : "",
     hidden,
     hiddenDataSources: hidden ? (state.endHiddenDataSources ?? []) : null,
+    hiddenPlugins: hidden ? (state.endHiddenPlugins ?? []) : null,
     durationMs: duration,
   };
 }

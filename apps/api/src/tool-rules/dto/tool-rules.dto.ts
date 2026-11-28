@@ -128,7 +128,7 @@ export class ToolRulesDto {
   @ApiProperty({
     type: ToolInfoDto,
     isArray: true,
-    description: 'The tools rules apply to: the Otterflo MCP tools and the sandbox tools coding agents use. Other names (MCP tools of connections) work too.',
+    description: 'The tools rules apply to: the Otterflo MCP tools and the sandbox tools coding agents use. Other names (MCP tools of plugins) work too.',
   })
   tools: ToolInfoDto[];
 

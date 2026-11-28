@@ -78,13 +78,13 @@ describe('data sources in shared chats (e2e)', () => {
   const takeOff = (group: Json, person: Person) => alex.agent.delete(`/v1/workspaces/${ws}/teams/${group.id}/members/${person.userId}`).expect(204);
   const source = async (name: string, teamId: string, table: string, columns: string[]) => {
     const created = await alex.agent
-      .post(`/v1/workspaces/${ws}/sources`)
+      .post(`/v1/workspaces/${ws}/plugins/databases`)
       .send({ name, kind: 'postgres', teamId, connection: { host: 'db.acme.example', database: 'crm', user: 'otterflo_reader', password: 'local-only-password' } })
       .expect(201);
     await t.db.query(`UPDATE sources SET catalog = $2 WHERE id = $1`, [created.body.id, JSON.stringify(catalog(table, columns))]);
     return created.body.id as string;
   };
-  const rules = (columns: Json[]) => alex.agent.patch(`/v1/sources/${larkspur}/rules`).send({ columns }).expect(200);
+  const rules = (columns: Json[]) => alex.agent.patch(`/v1/plugins/databases/${larkspur}/rules`).send({ columns }).expect(200);
   const emit = (runId: string, type: string, body: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(body));
   const run = async (runId: string, person: Person = alex) => (await person.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   const waitForStatus = (runId: string, status: string) => eventually(async () => ((await run(runId)).status === status ? true : undefined));
@@ -125,7 +125,7 @@ describe('data sources in shared chats (e2e)', () => {
     larkspur = await source('Larkspur', data.id, 'contacts', ['id', 'email']);
     const audiences = (
       await alex.agent
-        .put(`/v1/sources/${larkspur}/audiences`)
+        .put(`/v1/plugins/databases/${larkspur}/audiences`)
         .send({ audiences: [{ name: 'Support', teamIds: [success.id] }, { name: 'Finance', teamIds: [finance.id] }] })
         .expect(200)
     ).body as Json[];
@@ -137,7 +137,7 @@ describe('data sources in shared chats (e2e)', () => {
     ]);
     ledger = await source('Ledger', finance.id, 'invoices', ['id', 'amount']);
     await alex.agent
-      .patch(`/v1/sources/${ledger}/rules`)
+      .patch(`/v1/plugins/databases/${ledger}/rules`)
       .send({ columns: [{ schema: 'public', table: 'invoices', column: 'id', default: 'visible' }, { schema: 'public', table: 'invoices', column: 'amount', default: 'visible' }] })
       .expect(200);
 
@@ -219,8 +219,8 @@ describe('data sources in shared chats (e2e)', () => {
     // Share-check counts the step and the message for each data source.
     const check = await alex.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [dana.userId, reese.userId] }).expect(200);
     expect(check.body.people).toEqual([
-      { userId: dana.userId, hidden: [], dataSources: [{ sourceId: larkspur, name: 'Larkspur', items: 2 }] },
-      { userId: reese.userId, hidden: [], dataSources: [] },
+      { userId: dana.userId, hidden: [], dataSources: [{ sourceId: larkspur, name: 'Larkspur', items: 2 }], plugins: [] },
+      { userId: reese.userId, hidden: [], dataSources: [], plugins: [] },
     ]);
 
     // Search finds the reply for Rowan, never for Dana.
@@ -355,7 +355,7 @@ describe('data sources in shared chats (e2e)', () => {
     // Alex reads her own run in full.
     expect((await messagesOf(alex, runId))[0]!.content).toBe('Invoices total 40.');
     // A deleted source: what looked at it stays hidden from everyone, its recorded levels gone with it.
-    await alex.agent.delete(`/v1/sources/${ledger}`).expect(204);
+    await alex.agent.delete(`/v1/plugins/databases/${ledger}`).expect(204);
     expect(await stepOf(jamie, runId, 'ledger')).toMatchObject({ hidden: true, dataSource: 'a deleted data source' });
   });
 });

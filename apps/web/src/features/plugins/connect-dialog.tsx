@@ -1,0 +1,633 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { Button } from "@otterflo/ui/components/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
+import { FieldError } from "@otterflo/ui/components/field";
+import { toast } from "@otterflo/ui/components/sonner";
+import {
+  ArrowTurnBackwardIcon,
+  Folder01Icon,
+  HugeiconsIcon,
+  LockIcon,
+  Shield01Icon,
+  Tick02Icon,
+  UserIcon,
+} from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
+import { WorkspaceAvatar } from "@/shell/workspace-avatar";
+import { accountQuery, pluginsApi, useRefreshAfterConnect, useUpdateAccount } from "./api";
+import { providerLine, usedByLine } from "./format";
+import { onReturn, openBlankTab, sendTabTo, STALE_AFTER_MS } from "./hand-off";
+import { ConnectedTile, OutMark } from "./plugin-bits";
+import { ProviderTile } from "./provider-tile";
+import { AbilitiesHeading, AbilityRows } from "./rules";
+import { TeamChip, toggleEntry, UsedByField, UsedByMenu, useUsedByChoices } from "./used-by";
+import type { Account, CatalogEntry, ConnectFlow, OwnerChoice, UsedByEntry } from "./types";
+
+/*
+ * Connecting an account (W121a to W121c): whose account it is and who can use it, the hand-off
+ * to the provider in a new tab and the wait for it, then the account connected with its rules.
+ * A Reconnect (W122) starts at the wait.
+ */
+
+/** A Reconnect brings the tab its click opened (`openBlankTab`): one opened later would be blocked. */
+export type ConnectStart = { kind: "connect"; entry: CatalogEntry } | { kind: "reconnect"; account: Account; tab: Window | null };
+
+export function ConnectDialog({
+  start,
+  onClose,
+  onConnected,
+}: {
+  start: ConnectStart | null;
+  onClose: () => void;
+  /** A new account (not a refreshed one) is marked "New" in the list. */
+  onConnected?: (accountId: string, refreshed: boolean) => void;
+}) {
+  const shown = useRef<ConnectStart | null>(null);
+  if (start) shown.current = start;
+  const current = start ?? shown.current;
+  return (
+    <Dialog open={start !== null} onOpenChange={(open) => !open && onClose()}>
+      {current ? (
+        <ConnectContent
+          key={current.kind === "connect" ? `connect:${current.entry.provider}` : `reconnect:${current.account.id}`}
+          start={current}
+          onClose={onClose}
+          onConnected={onConnected}
+        />
+      ) : null}
+    </Dialog>
+  );
+}
+
+/** What W121a says for a provider's kind of account. */
+function ownerCopy(entry: Pick<CatalogEntry, "group" | "provider">) {
+  if (entry.group === "social") return { yours: "Your own profile", yoursKind: "profile", shared: "A shared page, like the company page", sharedKind: "company page", pick: "Pick the page" };
+  if (entry.group === "email") return { yours: "Your own mailbox", yoursKind: "mailbox", shared: "A shared mailbox, like the support inbox", sharedKind: "shared mailbox", pick: "Pick the mailbox" };
+  return { yours: "Your own account", yoursKind: "account", shared: "An account the team shares", sharedKind: "account", pick: "Pick the account" };
+}
+
+type Phase =
+  | { step: "choose" }
+  | { step: "waiting"; flow: ConnectFlow; startedAt: number }
+  | { step: "ended"; flow: ConnectFlow }
+  | { step: "connected"; accountId: string; refreshed: boolean };
+
+function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; onClose: () => void; onConnected?: (accountId: string, refreshed: boolean) => void }) {
+  const { workspace, me } = useActiveWorkspace();
+  const provider = start.kind === "connect" ? { provider: start.entry.provider, name: start.entry.name, group: start.entry.group } : { provider: start.account.provider, name: start.account.providerName, group: start.account.group };
+  const [phase, setPhase] = useState<Phase>({ step: "choose" });
+  const refresh = useRefreshAfterConnect(workspace.id);
+  const tab = useRef<Window | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // A Reconnect goes straight to the provider, in the tab its click opened.
+  const reconnecting = useRef(false);
+  useEffect(() => {
+    if (start.kind !== "reconnect" || reconnecting.current) return;
+    reconnecting.current = true;
+    tab.current = start.tab;
+    void begin(() => pluginsApi.reconnect(start.account.id));
+  }, []);
+
+  async function begin(create: () => Promise<ConnectFlow>) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const flow = await create();
+      if (flow.url) sendTabTo(tab.current, flow.url);
+      setPhase({ step: "waiting", flow, startedAt: Date.now() });
+    } catch (error) {
+      tab.current?.close();
+      tab.current = null;
+      setProblem(error instanceof Error ? error.message : "Couldn't start. Try again.");
+      if (start.kind === "reconnect") setPhase({ step: "ended", flow: endedFlow(provider.provider, error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function finished(flow: ConnectFlow) {
+    if (flow.status === "connected" && flow.account) {
+      refresh(flow.account.id);
+      onConnected?.(flow.account.id, flow.refreshed);
+      if (flow.refreshed) toast.success(`${provider.name} is connected again`, { description: "Same account, refreshed." });
+      setPhase({ step: "connected", accountId: flow.account.id, refreshed: flow.refreshed });
+    } else {
+      setPhase({ step: "ended", flow });
+    }
+  }
+
+  if (phase.step === "waiting") {
+    return (
+      <Waiting
+        provider={provider}
+        flow={phase.flow}
+        startedAt={phase.startedAt}
+        onOpenAgain={() => phase.flow.url && sendTabTo(null, phase.flow.url)}
+        onCancel={() => {
+          void pluginsApi.cancelFlow(phase.flow.id).catch(() => undefined);
+          onClose();
+        }}
+        onFinished={finished}
+      />
+    );
+  }
+  if (phase.step === "ended") {
+    return (
+      <Ended
+        provider={provider}
+        flow={phase.flow}
+        onTryAgain={start.kind === "connect" ? () => setPhase({ step: "choose" }) : null}
+        onClose={onClose}
+      />
+    );
+  }
+  if (phase.step === "connected") return <Connected accountId={phase.accountId} onClose={onClose} />;
+  if (start.kind === "reconnect") {
+    // Waiting for the API to answer the reconnect.
+    return (
+      <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+        <DialogTitle className="sr-only">Reconnecting {provider.name}</DialogTitle>
+        <WaitingCard provider={provider} title={`Opening ${provider.name}`} line={problem ?? "One moment"} spinning />
+      </DialogContent>
+    );
+  }
+  return (
+    <Choose
+      entry={start.entry}
+      workspace={workspace}
+      me={me.user}
+      busy={busy}
+      problem={problem}
+      onContinue={(owner, usedBy) => {
+        // Open the tab on the click: browsers block one opened after the request returns.
+        tab.current = openBlankTab();
+        void begin(() =>
+          pluginsApi.connect(workspace.id, {
+            provider: start.entry.provider,
+            owner,
+            ...(owner === "workspace" ? { usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })) } : {}),
+          }),
+        );
+      }}
+    />
+  );
+}
+
+function endedFlow(provider: string, error: unknown): ConnectFlow {
+  return {
+    id: "",
+    provider,
+    owner: "me",
+    status: "failed",
+    url: null,
+    expiresAt: new Date().toISOString(),
+    account: null,
+    refreshed: false,
+    error: { code: "internal_error", message: error instanceof Error ? error.message : "Couldn't start. Try again." },
+  };
+}
+
+// W121a: whose account it is ---------------------------------------------------------------------
+
+function Choose({
+  entry,
+  workspace,
+  me,
+  busy,
+  problem,
+  onContinue,
+}: {
+  entry: CatalogEntry;
+  workspace: ReturnType<typeof useActiveWorkspace>["workspace"];
+  me: { id: string; name: string };
+  busy: boolean;
+  problem: string | null;
+  onContinue: (owner: OwnerChoice, usedBy: UsedByEntry[]) => void;
+}) {
+  const admin = workspace.role !== "member";
+  const [owner, setOwner] = useState<OwnerChoice>(admin ? "workspace" : "me");
+  const [usedBy, setUsedBy] = useState<UsedByEntry[]>([]);
+  const [missing, setMissing] = useState(false);
+  const copy = ownerCopy(entry);
+  const usedById = useId();
+  const submit = () => {
+    if (owner === "workspace" && usedBy.length === 0) {
+      setMissing(true);
+      return;
+    }
+    onContinue(owner, usedBy);
+  };
+  return (
+    <DialogContent className="gap-0 p-0 sm:max-w-[600px]">
+      <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
+        <ProviderTile provider={entry.provider} name={entry.name} size={32} />
+        <div className="flex min-w-0 flex-col gap-1">
+          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Connect {entry.name}</DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground">Whose account is it? You can change who may use it later.</DialogDescription>
+        </div>
+      </div>
+      <div role="radiogroup" aria-label="Whose account" className="flex gap-3 px-5 pt-4">
+        <OwnerCard
+          checked={owner === "me"}
+          onCheck={() => setOwner("me")}
+          mark={
+            <span className="flex size-9 items-center justify-center rounded-full bg-tint">
+              <HugeiconsIcon icon={UserIcon} strokeWidth={1.6} aria-hidden className="size-5 text-tint-foreground" />
+            </span>
+          }
+          title="Yours"
+          line={copy.yours}
+          points={[
+            { icon: "check", text: "Only runs for you use it" },
+            { icon: "check", text: "Anyone can add their own" },
+          ]}
+          sample={
+            <>
+              <span aria-hidden className="flex size-[22px] items-center justify-center rounded-full bg-tint text-[9px] font-semibold text-tint-foreground">
+                {initials(me.name)}
+              </span>
+              <span className="text-xs font-medium text-foreground">{me.name}</span>
+              <span className="text-xs text-muted-foreground">{copy.yoursKind}</span>
+            </>
+          }
+        />
+        <OwnerCard
+          checked={owner === "workspace"}
+          disabled={!admin}
+          onCheck={() => setOwner("workspace")}
+          mark={<WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={32} className="size-9 rounded-lg" />}
+          title={`${workspace.name}’s`}
+          line={copy.shared}
+          points={[
+            { icon: "check", text: "Teams and folders you pick use it" },
+            { icon: "shield", text: "Owners and admins only" },
+          ]}
+          sample={
+            <>
+              <ProviderTile provider={entry.provider} name={entry.name} size={22} />
+              <span className="text-xs font-medium text-foreground">{workspace.name}</span>
+              <span className="text-xs text-muted-foreground">{copy.sharedKind}</span>
+            </>
+          }
+        />
+      </div>
+      {owner === "workspace" ? (
+        <div className="flex flex-col gap-2 px-5 pt-5">
+          <label htmlFor={usedById} className="text-sm font-medium text-foreground">
+            Who can use it
+          </label>
+          <UsedByField
+            id={usedById}
+            value={usedBy}
+            workspaceId={workspace.id}
+            invalid={missing && usedBy.length === 0}
+            onChange={(next) => {
+              setUsedBy(next);
+              setMissing(false);
+            }}
+          />
+          {missing && usedBy.length === 0 ? <FieldError>Pick at least one team or folder.</FieldError> : null}
+        </div>
+      ) : null}
+      <div className="mx-5 mt-5 flex items-center gap-2.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
+        <Step mark={<ProviderTile provider={entry.provider} name={entry.name} size={28} />} text={`Sign in at ${entry.name}`} />
+        <StepArrow />
+        <Step
+          mark={
+            <span className="flex size-7 items-center justify-center rounded-[7px] border border-border bg-background">
+              <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.8} aria-hidden className="size-4 text-foreground" />
+            </span>
+          }
+          text={copy.pick}
+        />
+        <StepArrow />
+        <Step
+          mark={
+            <span className="flex size-7 items-center justify-center rounded-[7px] bg-tint">
+              <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={1.8} aria-hidden className="size-4 text-tint-foreground" />
+            </span>
+          }
+          text="Back here"
+        />
+      </div>
+      {problem ? <p className="px-5 pt-3 text-xs text-destructive">{problem}</p> : null}
+      <div className="mt-5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
+        <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 text-xs text-muted-foreground">Otterflo never sees your {entry.name} password.</span>
+        <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
+        <Button loading={busy} onClick={submit}>
+          Continue to {entry.name}
+          <OutMark />
+        </Button>
+      </div>
+    </DialogContent>
+  );
+}
+
+function OwnerCard({
+  checked,
+  disabled = false,
+  onCheck,
+  mark,
+  title,
+  line,
+  points,
+  sample,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onCheck: () => void;
+  mark: React.ReactNode;
+  title: string;
+  line: string;
+  points: Array<{ icon: "check" | "shield"; text: string }>;
+  sample: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      aria-disabled={disabled || undefined}
+      onClick={() => !disabled && onCheck()}
+      className={cn(
+        "flex min-w-0 flex-1 basis-0 flex-col gap-3 rounded-lg border p-4 text-left outline-none transition-colors",
+        checked ? "border-primary ring-3 ring-primary/14" : "border-border hover:border-border-focus focus-visible:border-border-focus",
+        disabled && "cursor-not-allowed opacity-60 hover:border-border",
+      )}
+    >
+      <span className="flex items-center justify-between">
+        {mark}
+        {checked ? (
+          <span aria-hidden className="flex size-4.5 items-center justify-center rounded-full bg-primary">
+            <span className="size-1.5 rounded-full bg-white" />
+          </span>
+        ) : (
+          <span aria-hidden className="size-4.5 rounded-full border-[1.5px] border-border-focus" />
+        )}
+      </span>
+      <span className="flex flex-col gap-0.5">
+        <span className="text-sm font-semibold text-foreground">{title}</span>
+        <span className="text-xs text-muted-foreground">{line}</span>
+      </span>
+      <span className="flex flex-col gap-1.5">
+        {points.map((point) => (
+          <span key={point.text} className="flex items-center gap-2 text-xs text-foreground">
+            <HugeiconsIcon
+              icon={point.icon === "check" ? Tick02Icon : Shield01Icon}
+              strokeWidth={2}
+              aria-hidden
+              className={cn("size-3.5 shrink-0", point.icon === "check" ? "text-success" : "text-muted-foreground")}
+            />
+            {point.text}
+          </span>
+        ))}
+      </span>
+      <span className="flex items-center gap-2 rounded-md bg-muted px-2.5 py-2">{sample}</span>
+    </button>
+  );
+}
+
+function Step({ mark, text }: { mark: React.ReactNode; text: string }) {
+  return (
+    <span className="flex min-w-0 flex-1 basis-0 items-center gap-2">
+      {mark}
+      <span className="truncate text-xs text-foreground">{text}</span>
+    </span>
+  );
+}
+
+function StepArrow() {
+  return (
+    <svg aria-hidden width="28" height="12" viewBox="0 0 40 12" className="shrink-0" fill="none" stroke="var(--color-border-focus)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 6H36M32 2L36 6L32 10" />
+    </svg>
+  );
+}
+
+// W121b: the wait, and its endings ------------------------------------------------------------
+
+/** The small card: the provider in a ring, a title and a line, then its buttons. */
+function WaitingCard({
+  provider,
+  title,
+  line,
+  spinning,
+  children,
+}: {
+  provider: { provider: string; name: string };
+  title: string;
+  line: string;
+  spinning: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-3.5 px-5 pt-6 pb-5">
+      <span className="relative flex size-14 items-center justify-center">
+        <ProviderTile provider={provider.provider} name={provider.name} size={36} />
+        <svg aria-hidden width="56" height="56" viewBox="0 0 56 56" className="absolute inset-0" fill="none" strokeWidth="2.5">
+          <circle cx="28" cy="28" r="26" stroke="var(--color-border)" />
+          {spinning ? <path d="M28 2A26 26 0 0 1 54 28" stroke="var(--color-primary)" strokeLinecap="round" className="origin-center animate-spin [animation-duration:1.4s]" /> : null}
+        </svg>
+      </span>
+      <span className="flex flex-col items-center gap-1 text-center">
+        <span className="text-[15px] leading-5 font-semibold text-foreground">{title}</span>
+        <span className="text-xs text-muted-foreground">{line}</span>
+      </span>
+      {children ? <span className="flex gap-2">{children}</span> : null}
+    </div>
+  );
+}
+
+function Waiting({
+  provider,
+  flow,
+  startedAt,
+  onOpenAgain,
+  onCancel,
+  onFinished,
+}: {
+  provider: { provider: string; name: string };
+  flow: ConnectFlow;
+  startedAt: number;
+  onOpenAgain: () => void;
+  onCancel: () => void;
+  onFinished: (flow: ConnectFlow) => void;
+}) {
+  // Every 2 seconds while it waits, and at once when the last tab says it is back.
+  const polled = useQuery({
+    queryKey: ["plugin-flows", flow.id],
+    queryFn: () => pluginsApi.flow(flow.id),
+    initialData: flow,
+    refetchInterval: (query) => (query.state.data?.status === "pending" ? 2_000 : false),
+    refetchIntervalInBackground: true,
+  });
+  const { refetch } = polled;
+  useEffect(() => onReturn((message) => message.flow === flow.id && void refetch()), [flow.id, refetch]);
+  const current = polled.data ?? flow;
+  const finishedOnce = useRef(false);
+  useEffect(() => {
+    if (current.status === "pending" || finishedOnce.current) return;
+    finishedOnce.current = true;
+    onFinished(current);
+  }, [current, onFinished]);
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setStale(true), Math.max(0, startedAt + STALE_AFTER_MS - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [startedAt]);
+  return (
+    <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+      <DialogTitle className="sr-only">Waiting for {provider.name}</DialogTitle>
+      <WaitingCard
+        provider={provider}
+        title={`Waiting for ${provider.name}`}
+        line={stale ? `Taking a while? Open ${provider.name} again to start over.` : `Finish in the ${provider.name} tab`}
+        spinning
+      >
+        <Button variant="outline" size="sm" className="h-7.5 px-2.5" onClick={onOpenAgain} disabled={!flow.url}>
+          Open {provider.name} again
+          <OutMark className="text-muted-foreground" />
+        </Button>
+        <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-muted-foreground" onClick={onCancel}>
+          Cancel
+        </Button>
+      </WaitingCard>
+    </DialogContent>
+  );
+}
+
+/** Canceled at the provider, expired, or refused: nothing was saved. */
+function Ended({
+  provider,
+  flow,
+  onTryAgain,
+  onClose,
+}: {
+  provider: { provider: string; name: string };
+  flow: ConnectFlow;
+  onTryAgain: (() => void) | null;
+  onClose: () => void;
+}) {
+  const line =
+    flow.status === "expired"
+      ? "It took too long, so nothing was saved."
+      : flow.error?.code === "access_denied"
+        ? "Nothing was saved."
+        : (flow.error?.message ?? "Nothing was saved.");
+  return (
+    <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+      <DialogTitle className="sr-only">{provider.name} didn’t connect</DialogTitle>
+      <WaitingCard provider={provider} title={`${provider.name} didn’t connect`} line={line} spinning={false}>
+        {onTryAgain ? (
+          <Button variant="outline" size="sm" className="h-7.5 px-2.5" onClick={onTryAgain}>
+            Try again
+          </Button>
+        ) : null}
+        <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-muted-foreground" onClick={onClose}>
+          Close
+        </Button>
+      </WaitingCard>
+    </DialogContent>
+  );
+}
+
+// W121c: connected, what agents may do ----------------------------------------------------------
+
+function Connected({ accountId, onClose }: { accountId: string; onClose: () => void }) {
+  const { workspace } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const account = useQuery(accountQuery(accountId));
+  if (!account.data) {
+    return (
+      <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+        <DialogTitle className="sr-only">Connected</DialogTitle>
+        <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">{account.isError ? "Connected. Its rules didn’t load." : "Connected"}</div>
+      </DialogContent>
+    );
+  }
+  return <ConnectedView account={account.data} workspaceId={workspace.id} onClose={onClose} onSeeAccount={() => {
+    onClose();
+    void navigate(at.pluginAccount(account.data));
+  }} />;
+}
+
+export function ConnectedView({
+  account,
+  workspaceId,
+  onClose,
+  onSeeAccount,
+}: {
+  account: Account;
+  workspaceId: string;
+  onClose: () => void;
+  onSeeAccount: () => void;
+}) {
+  const own = account.owner.kind === "person";
+  return (
+    <DialogContent className="gap-0 p-0 sm:max-w-[600px]">
+      <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
+        <ConnectedTile provider={account.provider} name={account.providerName} />
+        <div className="flex min-w-0 flex-col gap-1">
+          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">{account.handle} is connected</DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground">
+            {providerLine(account.providerName, account.accountKind)} · {own ? "only runs for you" : usedByLine(account.usedBy)}
+          </DialogDescription>
+        </div>
+      </div>
+      <div className="flex flex-col gap-2 px-5 pt-4">
+        <AbilitiesHeading />
+        <AbilityRows account={account} workspaceId={workspaceId} />
+      </div>
+      {own ? null : <UsedByRow account={account} workspaceId={workspaceId} />}
+      <div className="mt-5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
+        <span className="min-w-0 flex-1 text-xs text-muted-foreground">Same rules for every agent and routine.</span>
+        <Button variant="outline" onClick={onSeeAccount}>
+          See the account
+        </Button>
+        <Button onClick={onClose}>Done</Button>
+      </div>
+    </DialogContent>
+  );
+}
+
+/** "Used by [Marketing] … Change": Change opens the picker, and each pick saves. */
+function UsedByRow({ account, workspaceId }: { account: Account; workspaceId: string }) {
+  const update = useUpdateAccount(workspaceId);
+  const { choices, teamOf } = useUsedByChoices(workspaceId);
+  const value = account.usedBy ?? [];
+  const save = (next: UsedByEntry[]) =>
+    update.mutate(
+      { accountId: account.id, patch: { usedBy: next.map(({ teamId, folder }) => ({ teamId, folder })) } },
+      { onError: (error) => toast.error("Couldn't change who can use it", { description: error instanceof Error ? error.message : undefined }) },
+    );
+  return (
+    <div className="mx-5 mt-4 flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-sidebar px-3.5 py-3">
+      <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <span className="text-xs text-muted-foreground">Used by</span>
+      {value.map((entry) => (
+        <TeamChip key={`${entry.teamId}:${entry.folder ?? ""}`} entry={entry} team={teamOf(entry.teamId)} className="border border-border bg-background pr-2" />
+      ))}
+      <span className="flex-1" />
+      {account.canManage ? (
+        <UsedByMenu
+          value={value}
+          choices={choices}
+          align="end"
+          onToggle={(entry) => save(toggleEntry(value, entry))}
+          trigger={
+            <button type="button" disabled={update.isPending} className="text-xs font-medium text-link outline-none hover:underline focus-visible:underline disabled:opacity-50">
+              Change
+            </button>
+          }
+        />
+      ) : null}
+    </div>
+  );
+}

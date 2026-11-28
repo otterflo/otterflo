@@ -1,35 +1,43 @@
-//! The workspace view on E2B, live (contracts/workspace-view.md, "Runs"). Opt in, with the dev
-//! stack up (`make up`) and `E2B_API_KEY` in apps/runner/.env:
+//! The workspace view and the registry proxy on E2B, live (contracts/workspace-view.md, "Runs";
+//! contracts/agent-runs.md, "Registry proxy"). Opt in, with the dev stack up (`make up`), the
+//! OpenCode template built (`otterflo-runner e2b-templates --build opencode`) and `E2B_API_KEY` in
+//! apps/runner/.env:
 //!
 //! ```sh
 //! apps/runner/scripts/e2b-view.sh
 //! ```
 //!
-//! It opens a temporary tunnel to this test's storage proxy (E2B sandboxes reach the runner over
-//! HTTPS on 443 only) and runs this file in the runner's container, which reaches the stack's API,
-//! storage, Redis and Postgres:
+//! It opens two temporary tunnels (E2B sandboxes reach the runner over TLS on 443 only): one to
+//! this test's storage proxy, and a TCP one to this test's registry proxy. It runs this file in the
+//! runner's container, which reaches the stack's API, storage, Redis and Postgres:
 //!
 //! ```sh
-//! OTTERFLO_RUNNER_E2B=1 E2B_VIEW_STORAGE_PROXY_URL=https://… cargo test -p otterflo-runner --test e2b_view -- --nocapture
+//! OTTERFLO_RUNNER_E2B=1 E2B_VIEW_STORAGE_PROXY_URL=https://… E2B_VIEW_REGISTRY_TUNNEL=https://… \
+//!   cargo test -p otterflo-runner --test e2b_view -- --nocapture
 //! ```
 //!
-//! FUSE in the product's sandboxes waits for the founder's decision, so the product's templates
-//! have none of it. As root, this test gives its own sandbox what such a template would have
-//! (`fuse3`'s setuid `fusermount3`, `user_allow_other`, and `otterflo-fuse` built from this
-//! repository), then takes the runner's `WORKSPACE_VIEW=fuse` path on it: a task run's view reads
-//! a file outside its task's folder, writes one inside it, saves back, and the read shows up in
-//! `run_roots`. Its sandbox carries `dev.otterflo.view-test=1` and is removed when it ends (and
-//! when the next one starts). It never prints the key, the tokens, or the tunnel's traffic.
+//! The sandbox is the product's OpenCode template, which has FUSE (decided 2026-11-28), on the
+//! `internal` network: it reaches the two tunnels' hosts and nothing else. The runner's
+//! `WORKSPACE_VIEW=fuse` path mounts the view; a task run's view lists and reads only what is
+//! looked at, reads a file outside its task's folder, writes one inside it, saves back, and the
+//! read shows up in `run_roots`; the agent's user can neither unmount the view nor signal its
+//! daemon. Then npm, pip and Cargo install through the registry proxy while `curl
+//! https://example.com` fails. In production TLS in front of the registry proxy passes the
+//! connection on as it is; here the tunnel's client, `cloudflared access tcp`, run in the sandbox
+//! as root, stands in for that TLS, and the package managers reach the proxy through it.
 //!
-//! Each step prints a `VIEW <point>: …` line.
+//! Its sandbox carries `dev.otterflo.view-test=1` and is removed when it ends (and when the next
+//! one starts). It never prints the key, the tokens, or the tunnels' traffic. Each step prints a
+//! `VIEW <point>: …` line.
 
 use otterflo_runner::api::{Api, ApiClient};
-use otterflo_runner::e2b::{E2bProvider, E2bSandbox, E2bSettings, default_templates};
+use otterflo_runner::e2b::{E2bProvider, E2bSandbox, E2bSettings, PublicUrls, default_templates};
 use otterflo_runner::events::{EventWriter, RedisEventWriter};
 use otterflo_runner::harness::{
     ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent, HarnessFiles, HarnessModel,
     HarnessRun,
 };
+use otterflo_runner::registry_proxy::{RegistryProxy, RegistryProxyOptions, hosts_of};
 use otterflo_runner::sandbox::{
     CreateOptions, ExecOptions, ExecResult, Sandbox, SandboxFile, SandboxNetwork, command,
 };
@@ -37,13 +45,14 @@ use otterflo_runner::storage_proxy::{StorageProxy, StorageProxyOptions};
 use otterflo_runner::workspace_view::{self, ViewRun};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const LABEL: &str = "dev.otterflo.view-test";
 const WEB: &str = "http://app.otterflo.localhost:4300";
 const LOCAL_MODEL: &str = "local-model";
+/// Where the tunnel's client listens in the sandbox: the registry proxy, as its tools reach it.
+const TUNNEL_CLIENT_PORT: u16 = 14313;
 
 fn spoke(point: &str, line: impl AsRef<str>) {
     eprintln!("VIEW {point}: {}", line.as_ref());
@@ -56,8 +65,8 @@ fn env(name: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
-/// The key, when the test is asked for, the key is there and the tunnel is open. Never printed.
-fn setup() -> Option<(String, String)> {
+/// The key, when the test is asked for, the key is there and the tunnels are open. Never printed.
+fn setup() -> Option<(String, String, String)> {
     if std::env::var("OTTERFLO_RUNNER_E2B").as_deref() != Ok("1") {
         eprintln!("skip: the E2B view test runs with OTTERFLO_RUNNER_E2B=1");
         return None;
@@ -71,11 +80,22 @@ fn setup() -> Option<(String, String)> {
         );
         return None;
     };
+    let Some(registry) = std::env::var("E2B_VIEW_REGISTRY_TUNNEL")
+        .ok()
+        .filter(|v| v.starts_with("https://"))
+    else {
+        eprintln!(
+            "skip: E2B_VIEW_REGISTRY_TUNNEL is not set (apps/runner/scripts/e2b-view.sh opens it)"
+        );
+        return None;
+    };
     let _ = dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"));
     match std::env::var("E2B_API_KEY") {
-        Ok(key) if !key.trim().is_empty() => {
-            Some((key.trim().to_string(), public.trim_end_matches('/').into()))
-        }
+        Ok(key) if !key.trim().is_empty() => Some((
+            key.trim().to_string(),
+            public.trim_end_matches('/').into(),
+            registry.trim_end_matches('/').into(),
+        )),
         _ => {
             eprintln!("VIEW blocked: E2B_API_KEY is not set (apps/runner/.env)");
             None
@@ -255,65 +275,45 @@ async fn as_root(sandbox: &E2bSandbox, script: &str, seconds: u64) -> ExecResult
 }
 
 async fn as_agent(sandbox: &E2bSandbox, script: &str) -> ExecResult {
+    as_agent_with(sandbox, script, BTreeMap::new(), 60).await
+}
+
+async fn as_agent_with(
+    sandbox: &E2bSandbox,
+    script: &str,
+    env: BTreeMap<String, String>,
+    seconds: u64,
+) -> ExecResult {
     sandbox
-        .exec(&command(&["sh", "-c", script]), long(60))
+        .exec(
+            &command(&["sh", "-c", script]),
+            ExecOptions {
+                env,
+                ..long(seconds)
+            },
+        )
         .await
         .unwrap()
 }
 
-/// The three crates `otterflo-fuse` needs, and a workspace of just them, as sandbox files.
-fn sources(repo: &Path, into: &str) -> Vec<SandboxFile> {
-    let mut files = Vec::new();
-    let manifest = std::fs::read_to_string(repo.join("Cargo.toml")).unwrap();
-    let members = manifest
+/// The daemon's counters (`otterflo-fuse status`), as root.
+async fn status(sandbox: &E2bSandbox) -> Value {
+    let out = as_root(
+        sandbox,
+        &format!("otterflo-fuse status --control {}", workspace_view::CONTROL),
+        30,
+    )
+    .await;
+    out.stdout_text()
         .lines()
-        .find(|line| line.starts_with("members = "))
-        .expect("the workspace's members");
-    let manifest = manifest.replace(
-        members,
-        r#"members = ["crates/otterflo-chunk", "crates/otterflo-sync", "crates/otterflo-fuse"]"#,
-    );
-    files.push(SandboxFile::new(format!("{into}/Cargo.toml"), manifest));
-    files.push(SandboxFile::new(
-        format!("{into}/Cargo.lock"),
-        std::fs::read(repo.join("Cargo.lock")).unwrap(),
-    ));
-    for krate in ["otterflo-chunk", "otterflo-sync", "otterflo-fuse"] {
-        let root = repo.join("crates").join(krate);
-        for name in ["Cargo.toml", "uniffi.toml", "build.rs"] {
-            if let Ok(bytes) = std::fs::read(root.join(name)) {
-                files.push(SandboxFile::new(
-                    format!("{into}/crates/{krate}/{name}"),
-                    bytes,
-                ));
-            }
-        }
-        let mut stack = vec![root.join("src")];
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else {
-                    let relative = path
-                        .strip_prefix(repo)
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned();
-                    files.push(SandboxFile::new(
-                        format!("{into}/{relative}"),
-                        std::fs::read(&path).unwrap(),
-                    ));
-                }
-            }
-        }
-    }
-    files
+        .rev()
+        .find_map(|line| serde_json::from_str(line.trim()).ok())
+        .unwrap_or(Value::Null)
 }
 
 #[tokio::test]
 async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_reports_the_read() {
-    let Some((key, public_url)) = setup() else {
+    let Some((key, public_url, registry_tunnel)) = setup() else {
         return;
     };
     let api_url = env("API_INTERNAL_URL", "http://api:4302");
@@ -321,6 +321,18 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
     let service_token =
         std::env::var("AGENTS_SERVICE_TOKEN").expect("the runner's AGENTS_SERVICE_TOKEN");
     let port: u16 = env("E2B_VIEW_PROXY_PORT", "4312").parse().unwrap();
+    let registry_port: u16 = env("E2B_VIEW_REGISTRY_PORT", "4314").parse().unwrap();
+    // The registry proxy, which the TCP tunnel exposes. The sandbox's tools reach it through the
+    // tunnel's client in the sandbox, at this address.
+    let registry = RegistryProxy::start(RegistryProxyOptions {
+        host: "0.0.0.0".into(),
+        port: registry_port,
+        public_url: format!("http://127.0.0.1:{TUNNEL_CLIENT_PORT}"),
+        no_proxy: hosts_of([public_url.as_str(), registry_tunnel.as_str()]),
+        connect_to: Default::default(),
+    })
+    .await
+    .expect("the registry proxy listens");
 
     // The runner's storage proxy, which the tunnel exposes at the public URL.
     let proxy = Arc::new(
@@ -383,6 +395,14 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
     stack
         .put_file(&finance_root, "q4.md", "Revenue: 12\n")
         .await;
+    // A bigger file beside it, which a lazy view never fetches unless it is read.
+    stack
+        .put_file(
+            &finance_root,
+            "ledger.csv",
+            &"2026-11-28,Acme,12\n".repeat(60_000),
+        )
+        .await;
     let task = stack
         .post(
             &format!("/v1/workspaces/{ws}/tasks"),
@@ -420,10 +440,31 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
         format!("a task run in {folder}, with Finance outside it"),
     );
 
-    // A sandbox from the OpenCode template, given what a FUSE template would have.
+    // A sandbox from the product's OpenCode template, which has FUSE, on the internal network:
+    // it reaches the tunnels' hosts by name over TLS, and nothing else.
     let mut settings = E2bSettings::new(&key);
     settings.timeout_seconds = 1800;
     settings.max_timeout_seconds = 3600;
+    settings.public = Some(PublicUrls {
+        model_proxy: public_url.clone(),
+        mcp: public_url.clone(),
+        git_proxy: None,
+        storage_proxy: Some(public_url.clone()),
+        registry_proxy: Some(registry_tunnel.clone()),
+    });
+    // A new tunnel's name takes a few seconds to resolve; the sandbox's hosts are pinned to it.
+    for url in [&public_url, &registry_tunnel] {
+        let host = url.trim_start_matches("https://").to_string();
+        for _ in 0..60 {
+            if tokio::net::lookup_host((host.as_str(), 443))
+                .await
+                .is_ok_and(|mut found| found.next().is_some())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
     let provider = E2bProvider::new(settings).unwrap();
     let labels = BTreeMap::from([(LABEL.to_string(), "1".to_string())]);
     let _ = provider.remove_where(&labels).await;
@@ -432,7 +473,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
     let sandbox = provider
         .create_sandbox(CreateOptions {
             image: template.clone(),
-            network: Some(SandboxNetwork::Egress),
+            network: Some(SandboxNetwork::Internal),
             workdir: Some(workspace_view::MOUNTPOINT.into()),
             labels: labels.clone(),
             ..Default::default()
@@ -442,24 +483,21 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
     let sandbox_dyn: Arc<dyn Sandbox> = sandbox.clone();
     spoke(
         "3 sandbox",
-        format!("{template} in {} ms", made.elapsed().as_millis()),
+        format!(
+            "{template} on internal in {} ms",
+            made.elapsed().as_millis()
+        ),
     );
 
     let result = async {
-        let built = Instant::now();
-        let install = as_root(&sandbox, "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends fuse3 rustup build-essential ca-certificates pkg-config >/dev/null && HOME=/root rustup toolchain install 1.100.0 --profile minimal >/dev/null 2>&1 && HOME=/root rustup default 1.100.0 >/dev/null && (grep -q '^user_allow_other' /etc/fuse.conf || echo user_allow_other >> /etc/fuse.conf) && stat -c '%a %U' \"$(command -v fusermount3)\"", 900).await;
-        assert_eq!(install.exit_code, 0, "fuse3 and Rust: {}", said(&install));
-        spoke("4 template stand-in", format!("fuse3 (fusermount3 {}), user_allow_other, Rust 1.100.0", install.stdout_text().trim()));
-        let repo = otterflo_runner::e2b_templates::default_repo();
-        sandbox.write_files(sources(&repo, "/tmp/view-src")).await.expect("the sources");
-        let build = as_root(
-            &sandbox,
-            "cd /tmp/view-src && HOME=/root CARGO_TARGET_DIR=/root/view-target rustup run 1.100.0 cargo build --release -q -p otterflo-fuse --bin otterflo-fuse 2>&1 | tail -20 && install -m 0755 /root/view-target/release/otterflo-fuse /usr/local/bin/otterflo-fuse && otterflo-fuse --help | head -2",
-            2400,
-        )
-        .await;
-        assert_eq!(build.exit_code, 0, "otterflo-fuse: {}", said(&build));
-        spoke("4 template stand-in", format!("otterflo-fuse built and installed in {} s", built.elapsed().as_secs()));
+        // What the template has for the view: no install, no build.
+        let fuse = as_root(&sandbox, "stat -c '%a %U' \"$(command -v fusermount3)\" && grep -c '^user_allow_other' /etc/fuse.conf && id -u otterflo-view >/dev/null && echo user && otterflo-fuse --help | head -1", 60).await;
+        let text = fuse.stdout_text();
+        assert!(text.starts_with("4755 root") && text.contains("\nuser\n"), "fusermount3 is setuid root, and otterflo-view is there: {}", said(&fuse));
+        // The agent's user gets the template's environment: its package managers.
+        let tools = as_agent(&sandbox, "echo \"PATH=$PATH RUSTUP_HOME=${RUSTUP_HOME:-}\"; cargo --version && uv --version && node --version && corepack --version").await;
+        assert_eq!(tools.exit_code, 0, "the package managers, as the agent's user: {}", said(&tools));
+        spoke("4 template", format!("fusermount3 4755 root, user_allow_other, otterflo-view, otterflo-fuse; as the agent's user: {}", tools.stdout_text().lines().skip(1).collect::<Vec<_>>().join("; ")));
 
         // The runner's WORKSPACE_VIEW=fuse path.
         let heard = Arc::new(Heard::default());
@@ -505,10 +543,19 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
         spoke("5 mount", format!("mounted at /workspace as otterflo-view in {} ms", mounting.elapsed().as_millis()));
 
         // The agent's user: reads a file outside its folder, writes inside it, can't write outside.
+        // Lazily: mounted, nothing is read; one file read fetches that file only.
+        let before = status(&sandbox).await;
         let reading = Instant::now();
-        let read = as_agent(&sandbox, "cat /workspace/Finance/q4.md").await;
-        assert_eq!(read.stdout_text(), "Revenue: 12\n", "{}", said(&read));
-        spoke("6 read", format!("/Finance/q4.md read by the agent's user in {} ms", reading.elapsed().as_millis()));
+        let read = as_agent(&sandbox, "ls /workspace/Finance && cat /workspace/Finance/q4.md").await;
+        assert!(read.stdout_text().ends_with("Revenue: 12\n"), "{}", said(&read));
+        assert!(read.stdout_text().contains("ledger.csv"), "{}", said(&read));
+        let after = status(&sandbox).await;
+        let count = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+        assert_eq!(count(&before, "manifests"), 0, "nothing read at mount: {before}");
+        assert_eq!(count(&before, "chunkDownloads"), 0, "{before}");
+        assert_eq!(count(&after, "manifests"), 1, "one file's manifest: {after}");
+        assert!(count(&after, "bytesDownloaded") < 64 * 1024, "the ledger isn't fetched: {after}");
+        spoke("6 read", format!("/Finance/q4.md read by the agent's user in {} ms, lazily: before {} listings and {} manifests, after {} listings, {} manifest, {} chunk downloads, {} bytes; the 1.1 MB ledger beside it listed, not fetched", reading.elapsed().as_millis(), count(&before, "listings"), count(&before, "manifests"), count(&after, "listings"), count(&after, "manifests"), count(&after, "chunkDownloads"), count(&after, "bytesDownloaded")));
         let wrote = as_agent(&sandbox, "cd '/workspace/Marketing/Spring launch' && printf 'Launch on Monday.\\n' > launch.md && cat launch.md && cat /workspace/AGENTS.md | head -3").await;
         assert_eq!(wrote.exit_code, 0, "{}", said(&wrote));
         let outside = as_agent(&sandbox, "(printf x > /workspace/Finance/new.md) 2>&1; echo exit $?; (printf x > /workspace/Marketing/other.md) 2>&1; echo exit $?").await;
@@ -520,6 +567,18 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
         let daemon = as_root(&sandbox, "pgrep -u otterflo-view -x otterflo-fuse >/dev/null && echo daemon as otterflo-view", 30).await;
         assert!(daemon.stdout_text().contains("daemon as otterflo-view"), "{}", said(&daemon));
         spoke("6 write", "launch.md written in the task's folder; Finance and the rest of Marketing refuse writes; the token, cache and draft are out of the agent's reach; the daemon runs as otterflo-view");
+
+        // The agent's user can't take the view away: no unmount, no signal to its daemon.
+        let away = as_agent(&sandbox, "fusermount3 -u /workspace 2>&1; echo \"fusermount exit $?\"; umount /workspace 2>&1; echo \"umount exit $?\"; umount -l /workspace 2>&1; echo \"lazy exit $?\"; pid=$(pgrep -u otterflo-view -x otterflo-fuse); kill -TERM \"$pid\" 2>&1; echo \"term exit $?\"; kill -KILL \"$pid\" 2>&1; echo \" kill exit $?\"; pkill -x otterflo-fuse 2>&1; echo \"pkill exit $?\"").await;
+        let text = away.stdout_text();
+        for word in ["fusermount", "umount", "lazy", "term", " kill"] {
+            assert!(text.contains(&format!("{word} exit ")) && !text.contains(&format!("{word} exit 0")), "{word}: {}", said(&away));
+        }
+        let still = as_agent(&sandbox, "grep -c ' /workspace fuse' /proc/mounts; cat /workspace/Finance/q4.md").await;
+        assert!(still.stdout_text().ends_with("Revenue: 12\n"), "the view is still there: {}", said(&still));
+        let daemon = as_root(&sandbox, "pgrep -u otterflo-view -x otterflo-fuse >/dev/null && echo alive", 30).await;
+        assert!(daemon.stdout_text().contains("alive"), "{}", said(&daemon));
+        spoke("6 walls", format!("as the agent's user: fusermount3 -u, umount, umount -l, kill -TERM, kill -KILL and pkill all refused ({}); the view still reads and its daemon is alive", text.lines().filter(|l| l.contains(" exit ")).map(|l| l.trim()).collect::<Vec<_>>().join(", ")));
 
         mounted.report().await.expect("the daemon answers");
         let saved = mounted.save_back().await.expect("save-back");
@@ -534,7 +593,8 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
         let client = redis::Client::open(env("REDIS_URL", "redis://redis:6379")).unwrap();
         let manager = redis::aio::ConnectionManager::new(client).await.unwrap();
         let writer = RedisEventWriter::new(manager);
-        for batch in heard.0.lock().unwrap().clone() {
+        let batches = heard.0.lock().unwrap().clone();
+        for batch in batches {
             writer.write(&run_id, "view.roots", &json!({ "roots": batch })).await.unwrap();
         }
         let db = sqlx::postgres::PgPool::connect(&env("E2B_VIEW_DATABASE_URL", "postgres://otterflo:otterflo@postgres:5432/otterflo"))
@@ -557,12 +617,72 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
         }
         assert!(recorded.contains(&finance_root), "run_roots has the read: {recorded:?}");
         spoke("8 run_roots", format!("the run's workspace-view step holds {} root(s), Finance among them", recorded.len()));
+
+        // The registry proxy. The tunnel's client stands in for the TLS in front of it.
+        let client = std::fs::read(env("E2B_VIEW_CLOUDFLARED", "/repo/target/e2b-view/cloudflared-amd64"))
+            .expect("cloudflared for linux/amd64 (apps/runner/scripts/e2b-view.sh fetches it)");
+        sandbox
+            .write_files(vec![SandboxFile::new("/tmp/tunnel-client", client)])
+            .await
+            .expect("the tunnel's client");
+        let host = registry_tunnel.trim_start_matches("https://").to_string();
+        let started = as_root(&sandbox, &format!("install -m 0755 /tmp/tunnel-client /usr/local/sbin/tunnel-client && rm -f /tmp/tunnel-client && (setsid -f /usr/local/sbin/tunnel-client access tcp --hostname {host} --url 127.0.0.1:{TUNNEL_CLIENT_PORT} > /var/log/tunnel-client.log 2>&1 < /dev/null) && for i in $(seq 1 50); do grep -q 'Start Websocket listener' /var/log/tunnel-client.log && exit 0; sleep 0.2; done; tail -5 /var/log/tunnel-client.log; exit 1"), 60).await;
+        assert_eq!(started.exit_code, 0, "the tunnel's client: {}", said(&started));
+        let opened = registry.open(&run_id);
+        let env = opened.env.clone();
+        let mut proxied = String::new();
+        for _ in 0..20 {
+            let probe = as_agent_with(&sandbox, "curl -s -o /dev/null -w '%{http_connect}' --max-time 15 https://registry.npmjs.org/left-pad", env.clone(), 30).await;
+            proxied = probe.stdout_text();
+            if proxied == "200" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        assert_eq!(proxied, "200", "the proxy opens a tunnel to npm's registry");
+        spoke("9 registry", format!("the sandbox reaches the registry proxy through the tunnel ({host}); its CONNECT to registry.npmjs.org answers 200"));
+
+        let npm = Instant::now();
+        let out = as_agent_with(&sandbox, "mkdir -p /tmp/probe-npm && cd /tmp/probe-npm && npm init -y >/dev/null && npm install --no-audit --no-fund left-pad@1.3.0 2>&1 | tail -3 && test -f node_modules/left-pad/package.json && echo npm-ok", env.clone(), 300).await;
+        assert!(out.stdout_text().contains("npm-ok"), "npm install: {}", said(&out));
+        spoke("10 npm", format!("npm install left-pad@1.3.0 in {} ms", npm.elapsed().as_millis()));
+        let pip = Instant::now();
+        let out = as_agent_with(&sandbox, "python3 -m venv /tmp/probe-venv && /tmp/probe-venv/bin/pip install --disable-pip-version-check six==1.17.0 2>&1 | tail -2 && /tmp/probe-venv/bin/python -c 'import six; print(\"pip-ok\", six.__version__)'", env.clone(), 300).await;
+        assert!(out.stdout_text().contains("pip-ok 1.17.0"), "pip install: {}", said(&out));
+        spoke("11 pip", format!("pip install six==1.17.0 into a venv in {} ms", pip.elapsed().as_millis()));
+        let uv = Instant::now();
+        let out = as_agent_with(&sandbox, "cd /tmp && uv pip install --python /tmp/probe-venv/bin/python idna==3.10 2>&1 | tail -2 && /tmp/probe-venv/bin/python -c 'import idna; print(\"uv-ok\")'", env.clone(), 300).await;
+        assert!(out.stdout_text().contains("uv-ok"), "uv pip install: {}", said(&out));
+        spoke("12 uv", format!("uv pip install idna==3.10 in {} ms", uv.elapsed().as_millis()));
+        let cargo = Instant::now();
+        let out = as_agent_with(&sandbox, "mkdir -p /tmp/probe-crate/src && cd /tmp/probe-crate && printf '[package]\\nname = \"probe\"\\nversion = \"0.1.0\"\\nedition = \"2021\"\\n\\n[dependencies]\\nitoa = \"=1.0.15\"\\n' > Cargo.toml && echo 'fn main() { println!(\"{}\", itoa::Buffer::new().format(42)); }' > src/main.rs && cargo fetch 2>&1 | tail -3 && cargo run -q --offline 2>&1 | tail -1 && echo cargo-ok", env.clone(), 600).await;
+        let text = out.stdout_text();
+        assert!(text.contains("cargo-ok") && text.contains("42"), "cargo fetch: {}", said(&out));
+        spoke("13 cargo", format!("cargo fetch (itoa 1.0.15 from crates.io), then an offline build and run, in {} ms", cargo.elapsed().as_millis()));
+        let pnpm = as_agent_with(&sandbox, "cd /tmp/probe-npm && pnpm --version 2>&1 | tail -1", env.clone(), 300).await;
+        spoke("14 corepack", format!("pnpm through Corepack, fetched through the proxy: {}", pnpm.stdout_text().trim()));
+
+        // Nothing else: not through the proxy, and not around it.
+        let web = as_agent_with(&sandbox, "curl -sS -o /dev/null --max-time 15 https://example.com 2>&1; echo \"through exit $?\"; env -u HTTPS_PROXY -u https_proxy curl -sS -o /dev/null --max-time 15 https://example.com 2>&1; echo \"around exit $?\"; curl -sS -o /dev/null --max-time 15 https://github.com 2>&1; echo \"github exit $?\"", env.clone(), 120).await;
+        let text = web.stdout_text();
+        for word in ["through", "around", "github"] {
+            assert!(text.contains(&format!("{word} exit ")) && !text.contains(&format!("{word} exit 0\n")), "{word}: {}", said(&web));
+        }
+        assert!(text.contains("403"), "the proxy's refusal shows: {}", said(&web));
+        let refused = registry.refused(&run_id);
+        assert!(refused.contains(&"example.com".to_string()) && refused.contains(&"github.com".to_string()), "{refused:?}");
+        spoke("15 closed", format!("curl https://example.com fails through the proxy (403) and around it (no DNS, no route); github.com is refused too. Refused for the run: {refused:?}. {}", text.lines().filter(|l| l.contains("curl:")).map(str::trim).collect::<Vec<_>>().join(" | ")));
+        registry.close(&run_id);
+        let closed = as_agent_with(&sandbox, "curl -s -o /dev/null -w '%{http_connect}' --max-time 15 https://registry.npmjs.org/left-pad", env.clone(), 30).await;
+        assert_eq!(closed.stdout_text(), "407", "the run's token stops when it ends");
+        spoke("16 end", "the run's token closed: the proxy answers 407");
         Ok::<(), String>(())
     }
     .await;
 
     let _ = sandbox.stop().await;
     proxy.stop();
+    registry.stop();
     let _ = http()
         .post(format!("{api_url}/v1/runs/{run_id}/stop"))
         .header("origin", WEB)
@@ -579,5 +699,5 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
         .send()
         .await;
     result.unwrap();
-    spoke("9 clean", "sandbox removed, run stopped, runner revoked");
+    spoke("17 clean", "sandbox removed, run stopped, runner revoked");
 }

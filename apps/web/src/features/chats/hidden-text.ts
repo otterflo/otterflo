@@ -3,19 +3,24 @@ import type { HiddenKind } from "./run-types";
 
 /*
  * The words and groups for the hidden parts of a shared chat (W28; contracts/chat-sharing.md,
- * "Hidden parts"). A part is hidden because its run used a folder the reader can't open, or
- * queried a data source as an audience more open than theirs. The reader learns which folders and
- * data sources, never what was in them. Plain data, so the rules are tested without a browser.
+ * "Hidden parts"). A part is hidden because its run used a folder the reader can't open, queried
+ * a data source as an audience more open than theirs, or used an app account they couldn't use
+ * ("Plugins"). The reader learns which folders, data sources and accounts, never what was in them.
+ * Plain data, so the rules are tested without a browser.
  */
 
-/** A folder or a data source, by name, as a hidden part names it. */
+/** A folder, a data source or an app account, by name, as a hidden part names it. */
 export interface HiddenPlace {
   name: string;
   kind: HiddenKind;
 }
 
-/** The places of a hidden part: its folders, then its data sources, each once. */
-export function hiddenPlaces(folders: readonly string[] | null | undefined, dataSources?: readonly string[] | null): HiddenPlace[] {
+/** The places of a hidden part: its folders, then its data sources, then its app accounts, each once. */
+export function hiddenPlaces(
+  folders: readonly string[] | null | undefined,
+  dataSources?: readonly string[] | null,
+  plugins?: readonly string[] | null,
+): HiddenPlace[] {
   const places: HiddenPlace[] = [];
   const seen = new Set<string>();
   const add = (name: string, kind: HiddenKind) => {
@@ -26,21 +31,23 @@ export function hiddenPlaces(folders: readonly string[] | null | undefined, data
   };
   for (const name of folders ?? []) add(name, "folder");
   for (const name of dataSources ?? []) add(name, "dataSource");
+  for (const name of plugins ?? []) add(name, "plugin");
   return places;
 }
 
 /**
  * Why a part is hidden, around the chips that name its places: "It used [Customer data] which you
- * can't open", "It read [Larkspur] with more access than yours", or for both kinds "It used
- * [Customer data] and [Larkspur], which you can't see in full". No places: "It used a folder you
- * can't open" (a part stored before sharing, with nothing on record).
+ * can't open", "It read [Larkspur] with more access than yours", "It used [alex@acme.example]
+ * which you can't use", or for more than one kind "It used [Customer data] and [Larkspur], which
+ * you can't see in full". No places: "It used a folder you can't open" (a part stored before
+ * sharing, with nothing on record).
  */
 export function hiddenReason(places: readonly HiddenPlace[]): { lead: string; tail: string } {
-  const folders = places.some((place) => place.kind === "folder");
-  const dataSources = places.some((place) => place.kind === "dataSource");
-  if (folders && dataSources) return { lead: "It used", tail: ", which you can't see in full" };
-  if (dataSources) return { lead: "It read", tail: "with more access than yours" };
-  if (folders) return { lead: "It used", tail: "which you can't open" };
+  const kinds = new Set(places.filter((place) => place.kind !== "unplaced").map((place) => place.kind));
+  if (kinds.size > 1) return { lead: "It used", tail: ", which you can't see in full" };
+  if (kinds.has("dataSource")) return { lead: "It read", tail: "with more access than yours" };
+  if (kinds.has("plugin")) return { lead: "It used", tail: "which you can't use" };
+  if (kinds.has("folder")) return { lead: "It used", tail: "which you can't open" };
   return { lead: "It used a folder you can't open", tail: "" };
 }
 
@@ -97,9 +104,9 @@ export function hiddenEndLead(status: "finished" | "failed" | "stopped", duratio
   return duration ? `Finished in ${duration}` : "Finished";
 }
 
-/** A hidden part's places as plain text, folders then data sources: "Customer data, Larkspur"; "" for none. */
-export function hiddenNames(folders: readonly string[] | null | undefined, dataSources?: readonly string[] | null): string {
-  return hiddenPlaces(folders, dataSources)
+/** A hidden part's places as plain text, folders, data sources then accounts: "Customer data, Larkspur"; "" for none. */
+export function hiddenNames(folders: readonly string[] | null | undefined, dataSources?: readonly string[] | null, plugins?: readonly string[] | null): string {
+  return hiddenPlaces(folders, dataSources, plugins)
     .map((place) => place.name)
     .join(", ");
 }

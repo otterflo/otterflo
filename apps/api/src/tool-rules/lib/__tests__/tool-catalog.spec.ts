@@ -7,7 +7,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -54,6 +54,11 @@ describe('tool groups for the agent rules page', () => {
       ['list_sources', 'Query data sources'],
       ['describe_source', 'Query data sources'],
       ['query_source', 'Query data sources'],
+      ['list_plugins', 'Use plugins'],
+      ['find_plugin_apis', 'Use plugins'],
+      ['describe_plugin_api', 'Use plugins'],
+      ['run_plugin_api', 'Use plugins'],
+      ['get_plugin_result', 'Use plugins'],
       ['list_routines', 'Routines'],
       ['create_routine', 'Routines'],
       ['update_routine', 'Routines'],
@@ -75,6 +80,7 @@ describe('tool groups for the agent rules page', () => {
       'Restore old versions',
       'Create and update tasks',
       'Query data sources',
+      'Use plugins',
       'Routines',
       'Run shell commands',
       'Edit code',
@@ -85,7 +91,7 @@ describe('tool groups for the agent rules page', () => {
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 

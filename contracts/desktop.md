@@ -156,7 +156,7 @@ Everything on the drive's "Never synced" list, plus these. The engine keeps them
 
 ### Repo folders
 
-The app lists the workspace's repo mounts with `GET /v1/workspaces/:id/repos` (the person's session; only mounts whose folder they can read) when the folder starts, every 5 minutes, and when D18b opens. A server without GitHub (`503`) has none.
+The app lists the workspace's repo mounts with `GET /v1/workspaces/:id/plugins/repos` (the person's session; only mounts whose folder they can read) when the folder starts, every 5 minutes, and when D18b opens. A server without GitHub (`503`) has none.
 
 - **Cloning.** The app runs the person's own `git`, found on the login shell's `PATH` as `claude` is:
   1. It picks the address their git can reach: `git ls-remote git@github.com:<owner>/<name>.git HEAD`, else `https://github.com/<owner>/<name>.git`.

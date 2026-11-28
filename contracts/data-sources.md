@@ -1,6 +1,8 @@
 # Data sources
 
-**Status: v1 built (2026-11-23), read-only, PostgreSQL only.** The web app's screens are in `apps/web/src/features/sources` (Paper boards W37 to W40): Connect Postgres under Settings › Connections, and the Connections activity with each database's Tables, Masking and Access. Since 2026-11-24 a table opens as a tab in Files (W39), Masking shows a made-up sample row as each audience gets it (W38), and a chat's query and describe steps show their answers (W40). The architecture is in `docs/architecture.md`, "Databases and warehouses".
+**Status: v1 built (2026-11-23), read-only, PostgreSQL only.** The web app's screens are in `apps/web/src/features/sources` (Paper boards W37 to W40): Connect Postgres under Settings › Plugins, and the Plugins activity with each database's Tables, Masking and Access (both were "Connections" until 2026-11-28). Since 2026-11-24 a table opens as a tab in Files (W39), Masking shows a made-up sample row as each audience gets it (W38), and a chat's query and describe steps show their answers (W40). The architecture is in `docs/architecture.md`, "Databases and warehouses".
+
+**A database is a plugin** (2026-11-28, `contracts/plugins.md`): it is listed with every other plugin in `GET /v1/workspaces/:id/plugins` (`kind: "database"`), and its routes moved under `/v1/workspaces/:id/plugins/databases` and `/v1/plugins/databases/:databaseId`, with no aliases ("Routes: old and new" there). Bodies and answers didn't change. Inside the API it is still the `sources` module, and the MCP tools keep their names.
 
 A workspace connects a database it already has. An owner or admin decides, for each column and each audience, whether people see it as it is (**visible**), see it masked (**masked**), or don't see it at all (**hidden**). People, and the agents working for them, then query the database, and each sees only what their audience may.
 
@@ -80,7 +82,7 @@ The output keeps Postgres' column names. When a column is masked in one branch o
 
 ### (a) Database roles and masked views (`enforcement: "database"`)
 
-`GET /v1/sources/:id/setup-script` generates SQL for the database's owner to run:
+`GET /v1/plugins/databases/:databaseId/setup-script` generates SQL for the database's owner to run:
 
 - a login role for the source (`otterflo_reader` unless the source's `user` names another): `LOGIN NOINHERIT`, no superuser, create or replication rights, and `default_transaction_read_only = on`. The script grants it no write rights; a login that has some from elsewhere is allowed with a warning ("Connection test");
 - a role and a schema for each audience and for the default audience, named by `dbRole`. The schema holds one view per table of the source's first schema, `WITH (security_barrier)`, with visible columns as they are, masked columns through the same masks in SQL, and hidden columns left out. The audience's role gets `USAGE` on its schema and `SELECT` on its views, and nothing else;
@@ -95,7 +97,7 @@ The runner then works as the asker's audience: `SET LOCAL ROLE <dbRole>` and `SE
 
 ## Connection test
 
-`POST /v1/sources/:id/test` (owners and admins). The runner connects and reports; the API sets `status`:
+`POST /v1/plugins/databases/:databaseId/test` (owners and admins). The runner connects and reports; the API sets `status`:
 
 | Check | Fails as |
 |---|---|
@@ -129,18 +131,18 @@ Every query runs in `BEGIN READ ONLY`, through a cursor (`DECLARE … NO SCROLL 
 
 | Method and path | Who | Body | Returns |
 |---|---|---|---|
-| `GET /v1/workspaces/:id/sources?teamId=` | Members | | `200` Source[]: the sources whose folder the caller can read, by name. `teamId` keeps one folder's |
-| `POST /v1/workspaces/:id/sources` | Owners, admins | `{ name, kind: "postgres", teamId, connection: { host, port?, database, user, password?, sslMode? }, schemas? }`, or `runnerId` in place of `connection` | `201` Source, `untested`. `400` for both or neither |
-| `GET /v1/sources/:sourceId` | Who can read its folder | | `200` Source |
-| `PATCH /v1/sources/:sourceId` | Owners, admins | `{ name?, teamId?, connection?, runnerId?, schemas?, enforcement?, defaultDbRole? }`. In `connection`, a missing `password` keeps the saved one; `null` removes it. `runnerId`: a runner serves it from now on, and its connection and password here are dropped; `null` together with a whole `connection` goes back to the deployment's runners. Either sets `status` back to `untested` | `200` Source |
-| `DELETE /v1/sources/:sourceId` | Owners, admins | | `204` |
-| `POST /v1/sources/:sourceId/test` | Owners, admins | | `200` `{ source, check }`. `check`: `{ status, message, problems: string[], warnings: string[], serverVersion, tables }` |
-| `GET /v1/sources/:sourceId/schema` | Who can read its folder | | `200` `{ audience, tables: [{ schema, name, kind, rows, columns: [{ name, type, nullable, primaryKey, access, mask }] }] }`, as the caller's audience sees it: hidden columns, and tables with none left, are left out |
-| `GET /v1/sources/:sourceId/rules` | Owners, admins | | `200` `{ audiences, defaultAudience: { dbRole }, tables: [{ schema, name, kind, rows, columns: [{ name, type, default, audiences: { [audienceId]: level }, mask, suggestion }] }] }`. `rows` is the introspection's approximate count. `default` is the default audience's level; a column with no rule shows `hidden`. `suggestion` is `{ access, mask, defaultAccess, reason }` or null |
-| `PUT /v1/sources/:sourceId/audiences` | Owners, admins | `{ audiences: [{ id?, name, teamIds, dbRole? }] }`, most permissive first | `200` Audience[]. Replaces the list: an audience left out is deleted, with its levels; one without `id` is new |
-| `PATCH /v1/sources/:sourceId/rules` | Owners, admins | `{ columns: [{ schema, table, column, default?, audiences?: { [audienceId]: level }, mask? }] }`, at most 2,000 | `200`, the rules as `GET`. Merges: what a column entry leaves out stays |
-| `GET /v1/sources/:sourceId/setup-script` | Owners, admins | | `200` `text/plain`: the SQL of (a) |
-| `POST /v1/sources/:sourceId/query` | Who can read its folder | `{ sql, maxRows? }` | `200` QueryResult |
+| `GET /v1/workspaces/:id/plugins/databases?teamId=` | Members | | `200` Source[]: the sources whose folder the caller can read, by name. `teamId` keeps one folder's |
+| `POST /v1/workspaces/:id/plugins/databases` | Owners, admins | `{ name, kind: "postgres", teamId, connection: { host, port?, database, user, password?, sslMode? }, schemas? }`, or `runnerId` in place of `connection` | `201` Source, `untested`. `400` for both or neither |
+| `GET /v1/plugins/databases/:databaseId` | Who can read its folder | | `200` Source |
+| `PATCH /v1/plugins/databases/:databaseId` | Owners, admins | `{ name?, teamId?, connection?, runnerId?, schemas?, enforcement?, defaultDbRole? }`. In `connection`, a missing `password` keeps the saved one; `null` removes it. `runnerId`: a runner serves it from now on, and its connection and password here are dropped; `null` together with a whole `connection` goes back to the deployment's runners. Either sets `status` back to `untested` | `200` Source |
+| `DELETE /v1/plugins/databases/:databaseId` | Owners, admins | | `204` |
+| `POST /v1/plugins/databases/:databaseId/test` | Owners, admins | | `200` `{ source, check }`. `check`: `{ status, message, problems: string[], warnings: string[], serverVersion, tables }` |
+| `GET /v1/plugins/databases/:databaseId/schema` | Who can read its folder | | `200` `{ audience, tables: [{ schema, name, kind, rows, columns: [{ name, type, nullable, primaryKey, access, mask }] }] }`, as the caller's audience sees it: hidden columns, and tables with none left, are left out |
+| `GET /v1/plugins/databases/:databaseId/rules` | Owners, admins | | `200` `{ audiences, defaultAudience: { dbRole }, tables: [{ schema, name, kind, rows, columns: [{ name, type, default, audiences: { [audienceId]: level }, mask, suggestion }] }] }`. `rows` is the introspection's approximate count. `default` is the default audience's level; a column with no rule shows `hidden`. `suggestion` is `{ access, mask, defaultAccess, reason }` or null |
+| `PUT /v1/plugins/databases/:databaseId/audiences` | Owners, admins | `{ audiences: [{ id?, name, teamIds, dbRole? }] }`, most permissive first | `200` Audience[]. Replaces the list: an audience left out is deleted, with its levels; one without `id` is new |
+| `PATCH /v1/plugins/databases/:databaseId/rules` | Owners, admins | `{ columns: [{ schema, table, column, default?, audiences?: { [audienceId]: level }, mask? }] }`, at most 2,000 | `200`, the rules as `GET`. Merges: what a column entry leaves out stays |
+| `GET /v1/plugins/databases/:databaseId/setup-script` | Owners, admins | | `200` `text/plain`: the SQL of (a) |
+| `POST /v1/plugins/databases/:databaseId/query` | Who can read its folder | `{ sql, maxRows? }` | `200` QueryResult |
 
 - QueryResult: `{ columns: [{ name, type, masked }], rows: unknown[][], rowCount, truncated, audience: { id, name }, elapsedMs }`. Values are JSON: numbers for integer and float columns, `true`/`false` for booleans, parsed JSON for `json` and `jsonb`, strings for everything else (numeric included, as Postgres prints it), null for null. A masked value is always a string.
 - Someone who can't read the source's folder gets `404` for a source they can't see at all, and `403` for one in a folder they know but can't read (a member of the workspace asking for a source in another team's folder): "You can't open the Customer data folder, so you can't query sources in it."
@@ -203,7 +205,7 @@ Connectors live in the runner, and source queries never run in a sandbox: agents
 
 A source is mounted in one team folder (`teamId`), General included. Who can read that folder can query it; owners and admins can read every folder. Moving a source to another folder is `PATCH { teamId }`.
 
-The tree's mount entries in the storage service are out of scope for v1: the API lists sources per folder (`GET /v1/workspaces/:id/sources?teamId=`), and the web app shows them in the tree beside the folder's files.
+The tree's mount entries in the storage service are out of scope for v1: the API lists sources per folder (`GET /v1/workspaces/:id/plugins/databases?teamId=`), and the web app shows them in the tree beside the folder's files.
 
 ## Not in v1
 

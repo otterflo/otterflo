@@ -77,6 +77,9 @@ pub struct PublicUrls {
     pub git_proxy: Option<String>,
     /// The storage proxy, for the workspace view (`WORKSPACE_VIEW=fuse`).
     pub storage_proxy: Option<String>,
+    /// The registry proxy, so internal sandboxes install packages (contracts/agent-runs.md,
+    /// "Registry proxy").
+    pub registry_proxy: Option<String>,
 }
 
 impl PublicUrls {
@@ -87,6 +90,7 @@ impl PublicUrls {
             .chain(std::iter::once(&self.mcp))
             .chain(self.git_proxy.iter())
             .chain(self.storage_proxy.iter())
+            .chain(self.registry_proxy.iter())
         {
             if let Some(host) = reqwest::Url::parse(url)
                 .ok()
@@ -216,6 +220,12 @@ impl E2bSettings {
             "https://storage-proxy.otterflo.example",
             false,
         );
+        // TLS in front of the registry proxy, passing the connection on as it is.
+        let registry_proxy = public(
+            "REGISTRY_PROXY_PUBLIC_URL",
+            "https://registry-proxy.otterflo.example",
+            false,
+        );
         let mut seconds = |name: &str, fallback: u64, least: u64, most: u64| match var(name)
             .map(|v| v.parse::<u64>())
         {
@@ -274,6 +284,7 @@ impl E2bSettings {
                 mcp: mcp?,
                 git_proxy,
                 storage_proxy,
+                registry_proxy,
             }),
             addresses: BTreeMap::new(),
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
@@ -1543,13 +1554,17 @@ impl E2bProvider {
             }
             SandboxNetwork::Egress => true,
         };
+        // The template's own environment, which E2B gives its build steps only; the run's wins.
+        // A dependency cache's snapshot has its agent template's, from `dep_cache::apply`.
+        let mut env = crate::e2b_templates::env_of(&template);
+        env.extend(options.env.clone());
         let mut body = json!({
             "templateID": template,
             "timeout": self.settings.timeout_seconds,
             "autoPause": true,
             "pausedRetentionSeconds": self.settings.paused_retention_seconds,
             "metadata": metadata,
-            "envVars": options.env,
+            "envVars": env,
             "network": net,
         });
         // Internal sandboxes reach their hosts through `allowOut` alone.
@@ -1787,7 +1802,7 @@ impl E2bSandbox {
         let mut command = crate::sandbox::command(&[
             "sh",
             "-c",
-            "set -e; for line in \"$@\"; do printf '%s\\n' \"$line\" >> /etc/hosts; done; : > /etc/resolv.conf",
+            "set -e; for line in \"$@\"; do awk -v h=\"${line##* }\" '$NF != h' /etc/hosts > /etc/hosts.otterflo; cat /etc/hosts.otterflo > /etc/hosts; rm -f /etc/hosts.otterflo; printf '%s\\n' \"$line\" >> /etc/hosts; done; : > /etc/resolv.conf",
             "sh",
         ]);
         command.extend(
@@ -2426,6 +2441,7 @@ pub mod testing {
                     mcp: "https://mcp.otterflo.example/mcp".into(),
                     git_proxy: None,
                     storage_proxy: None,
+                    registry_proxy: None,
                 }),
                 addresses: BTreeMap::from([
                     (
@@ -2972,6 +2988,14 @@ pub mod testing {
                 }
                 let hosts = vm.files.get_mut("/etc/hosts").unwrap();
                 for line in &args[3.min(args.len())..] {
+                    // A host pinned again replaces its line, as the script does.
+                    let host = line.rsplit(' ').next().unwrap_or_default();
+                    let kept: String = String::from_utf8_lossy(&hosts.content)
+                        .lines()
+                        .filter(|l| l.rsplit(' ').next() != Some(host))
+                        .map(|l| format!("{l}\n"))
+                        .collect();
+                    hosts.content = kept.into_bytes();
                     hosts
                         .content
                         .extend_from_slice(format!("{line}\n").as_bytes());
@@ -3265,6 +3289,15 @@ mod tests {
         assert_eq!(body["timeout"], json!(300));
         assert_eq!(body["pausedRetentionSeconds"], json!(604_800));
         assert_eq!(body["envVars"]["HELLO"], "world");
+        // The template's own environment, which E2B gives its build steps only.
+        assert_eq!(body["envVars"]["OPENCODE_DISABLE_PROJECT_CONFIG"], "1");
+        assert_eq!(body["envVars"]["RUSTUP_HOME"], "/opt/rustup");
+        assert!(
+            body["envVars"]["PATH"]
+                .as_str()
+                .unwrap()
+                .starts_with("/opt/otterflo-python/bin:")
+        );
         assert!(body.get("memoryMB").is_none());
         let metadata = e2b.vm(&id, |vm| vm.metadata.clone());
         assert_eq!(metadata["dev.otterflo.sandbox"], "1");
@@ -3299,6 +3332,35 @@ mod tests {
         assert!(commands[1].1[2].contains("/etc/hosts"));
         assert!(commands[2].1[2].starts_with("id -u"));
         assert_eq!(sandbox.workdir(), "/workspace");
+    }
+
+    #[tokio::test]
+    async fn pins_a_host_again_in_place_of_its_old_line() {
+        let (e2b, provider) = fake().await;
+        let sandbox = provider
+            .create_sandbox(options(SandboxNetwork::Internal))
+            .await
+            .unwrap();
+        // A sandbox from a dependency cache's snapshot has the build's pins already.
+        sandbox
+            .pin_hosts(&[("models.otterflo.example".into(), "203.0.113.99".into())])
+            .await
+            .unwrap();
+        let hosts =
+            String::from_utf8(e2b.file(sandbox.id(), "/etc/hosts").unwrap().content).unwrap();
+        assert_eq!(
+            hosts.matches("models.otterflo.example").count(),
+            1,
+            "{hosts}"
+        );
+        assert!(
+            hosts.contains("203.0.113.99 models.otterflo.example"),
+            "{hosts}"
+        );
+        assert!(
+            hosts.contains("203.0.113.11 mcp.otterflo.example"),
+            "{hosts}"
+        );
     }
 
     #[tokio::test]
@@ -3419,6 +3481,7 @@ mod tests {
                 mcp: "https://mcp.otterflo.invalid/mcp".into(),
                 git_proxy: None,
                 storage_proxy: None,
+                registry_proxy: None,
             }),
             addresses: BTreeMap::new(),
             ..e2b.settings()

@@ -25,10 +25,10 @@ export interface PreviewModel {
   /** Null until the Teams step: a dashed placeholder. */
   teams: Array<{ key: string; name: string; color: TeamColor; icon: string }> | null;
   people: { invited: number; initials: string[]; domainJoin: string | null } | null;
-  connections: Array<{ name: string; status: string; color: string; tone: "muted" | "agent" | "success" }> | null;
-  connectionsPlaceholder: string;
+  plugins: Array<{ name: string; status: string; color: string; tone: "muted" | "agent" | "success" }> | null;
+  pluginsPlaceholder: string;
   /** The part the current step is changing, tinted. */
-  highlight: "teams" | "people" | "connections" | null;
+  highlight: "teams" | "people" | "plugins" | null;
   /** With a model, the first answer starts at Company confirm and can be opened early (W61). */
   /** The first answer's chat, in the workspace onboarding made. */
   firstAnswer: { chatId: string; workspaceId: string; ready: boolean } | null;
@@ -112,11 +112,11 @@ export function previewModel(
         ? { invited: 0, initials: [], domainJoin: state.people.domainJoin ? state.people.domain : null }
         : null;
 
-    const connections: NonNullable<PreviewModel["connections"]> = [];
-    if (position === "tools" && draft.database) connections.push({ name: draft.database.name, status: draft.database.status, color: "#4169E1", tone: "muted" });
-    else if (state?.tools.sourceId) connections.push({ name: "Database", status: "Connected", color: "#4169E1", tone: "success" });
-    if (position === "tools" && draft.uploads) connections.push({ name: `${draft.uploads} ${draft.uploads === 1 ? "file" : "files"}`, status: "Uploads", color: "#8E8E96", tone: "muted" });
-    else if (state?.tools.uploads) connections.push({ name: "Uploads", status: "General", color: "#8E8E96", tone: "muted" });
+    const plugins: NonNullable<PreviewModel["plugins"]> = [];
+    if (position === "tools" && draft.database) plugins.push({ name: draft.database.name, status: draft.database.status, color: "#4169E1", tone: "muted" });
+    else if (state?.tools.sourceId) plugins.push({ name: "Database", status: "Connected", color: "#4169E1", tone: "success" });
+    if (position === "tools" && draft.uploads) plugins.push({ name: `${draft.uploads} ${draft.uploads === 1 ? "file" : "files"}`, status: "Uploads", color: "#8E8E96", tone: "muted" });
+    else if (state?.tools.uploads) plugins.push({ name: "Uploads", status: "General", color: "#8E8E96", tone: "muted" });
 
     return {
       name: company?.name ?? "",
@@ -127,16 +127,16 @@ export function previewModel(
       company: { state: companyState, note, files },
       teams: teams && teams.length > 0 ? teams.map(({ key, name, color, icon }) => ({ key, name, color, icon })) : null,
       people,
-      connections: connections.length ? connections : null,
-      connectionsPlaceholder: "Database and files · step 5",
+      plugins: plugins.length ? plugins : null,
+      pluginsPlaceholder: "Database and files · step 5",
       firstAnswer: state?.firstResult.chatId ? { chatId: state.firstResult.chatId, workspaceId: state.workspaceId, ready: state.timer.firstAnswerAt !== null || state.firstResult.status === "finished" } : null,
       highlight:
         position === "teams" && draft.teams
           ? "teams"
           : position === "people" && peopleDraft
             ? "people"
-            : position === "tools" && connections.length
-              ? "connections"
+            : position === "tools" && plugins.length
+              ? "plugins"
               : null,
     };
   }

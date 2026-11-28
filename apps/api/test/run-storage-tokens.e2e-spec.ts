@@ -1,6 +1,6 @@
 // Run tokens with the person's roots (contracts/access-token.md, "Run tokens"): a run's storage
 // token reads what its person can open and writes only a task run's folder's root, narrowed at
-// the start of a run in a chat already shared. And the workspace view's reads (`view.roots`,
+// the start of a task run to what its team can open, and of a run in a chat already shared. And the workspace view's reads (`view.roots`,
 // contracts/workspace-view.md, "Reporting reads"), which hide what came after them from readers
 // who can't open those folders. The test plays the runner.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -104,6 +104,37 @@ describe('run tokens and the workspace view (e2e)', () => {
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
     await finish(created.id, sam);
     expect((await internal(created.id, '/storage-token')).status).toBe(409);
+  });
+
+  it('narrows a task run to what every member of its team could open at its start', async () => {
+    // Riley joins Marketing: its members are Sam (General, Marketing) and Riley (General, Marketing, Finance).
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: reese.userId }).expect(204);
+    const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Plan the launch budget' }).expect(201)).body.id as string;
+    const created = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+    await readContext(created.id);
+    // Alex opens every folder, but Sam can't open Finance: the run reads General and Marketing only.
+    expect(await tokenRoots(created.id)).toEqual({ [general.rootId]: READ, [marketing.rootId]: WRITE });
+    const { rows } = await t.db.query(`SELECT shared, roots FROM run_storage_scopes WHERE run_id = $1`, [created.id]);
+    expect(rows).toEqual([{ shared: true, roots: [general.rootId, marketing.rootId].sort() }]);
+    // Sam leaving the team during the run widens nothing: the start decides.
+    await alex.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${sam.userId}`).expect(204);
+    expect(await tokenRoots(created.id)).toEqual({ [general.rootId]: READ, [marketing.rootId]: WRITE });
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
+    await finish(created.id, alex);
+    await alex.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${reese.userId}`).expect(204);
+
+    // A team of owners and admins only narrows nothing: the run reads every folder its person can.
+    const leadership = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Leadership', color: 'saffron' }).expect(201)).body;
+    const ownTask = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: leadership.id, title: 'Review the quarter' }).expect(201)).body.id as string;
+    const ownRun = (await alex.agent.post(`/v1/tasks/${ownTask}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+    expect(await tokenRoots(ownRun.id)).toEqual({ '*': READ, [leadership.rootId]: WRITE });
+    await finish(ownRun.id, alex);
+
+    // A task in General: every member of the workspace is on its team, so it reads General only.
+    const generalTask = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: 'Tidy the handbook' }).expect(201)).body.id as string;
+    const generalRun = (await alex.agent.post(`/v1/tasks/${generalTask}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
+    expect(await tokenRoots(generalRun.id)).toEqual({ [general.rootId]: WRITE });
+    await finish(generalRun.id, alex);
   });
 
   it('gives a chat only its person reads every root they can open, to read only, as their access is now', async () => {

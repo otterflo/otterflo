@@ -15,7 +15,7 @@ export interface GithubInstallation {
   createdAt: string;
 }
 
-/** `GET /v1/workspaces/:id/github`. */
+/** `GET /v1/workspaces/:id/plugins/github`. */
 export interface GithubStatus {
   configured: boolean;
   provider: "direct" | "fake" | "primaryapi";
@@ -23,7 +23,7 @@ export interface GithubStatus {
   installation: GithubInstallation | null;
 }
 
-/** A repo the App can see (`GET …/github/repositories`). */
+/** A repo the App can see (`GET …/plugins/github/repositories`). */
 export interface GithubRepository {
   repo: string;
   private: boolean;
@@ -103,7 +103,7 @@ export interface MadeBy {
   agent: { id: string; name: string } | null;
 }
 
-/** `GET /v1/repos/:mountId/branches`. */
+/** `GET /v1/plugins/repos/:mountId/branches`. */
 export interface RepoBranch {
   name: string;
   default: boolean;
@@ -121,7 +121,7 @@ export interface RepoBranch {
   pullRequest: PullRequest | null;
 }
 
-/** `GET /v1/repos/:mountId/pull-requests`. */
+/** `GET /v1/plugins/repos/:mountId/pull-requests`. */
 export interface RepoPull {
   number: number;
   url: string;
@@ -150,7 +150,7 @@ export interface RepoEntry {
   change?: "added" | "modified" | null;
 }
 
-/** `GET /v1/repos/:mountId/tree`: one folder, a page at a time. */
+/** `GET /v1/plugins/repos/:mountId/tree`: one folder, a page at a time. */
 export interface RepoTree {
   ref: string;
   /** The commit `ref` is at. */
@@ -164,7 +164,7 @@ export interface RepoTree {
   nextCursor?: string | null;
 }
 
-/** `GET /v1/repos/:mountId/file`. */
+/** `GET /v1/plugins/repos/:mountId/file`. */
 export interface RepoFile {
   ref: string;
   sha?: string;

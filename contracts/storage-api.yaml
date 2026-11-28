@@ -30,8 +30,8 @@ info:
     - Hashes are BLAKE3, lowercase hex (64 characters). `contentHash` is the hash of the whole file.
     - Content of 64 KiB or less is stored inline with the version. Larger content is split with
       FastCDC (chunker "v1": min 256 KiB, average 1 MiB, max 4 MiB) by `crates/otterflo-chunk`.
-    - Chunks are stored per workspace at `ws/<workspaceId>/chunks/<hash[0..2]>/<hash>` in the
-      bucket. There is no deduplication across workspaces.
+    - Chunks are stored per workspace at `ws/<workspaceId>/chunks/<hash[0..2]>/<hash>` in object
+      storage (`object-storage.md`). There is no deduplication across workspaces.
     - A chunk counts as present for a token (`/v1/uploads`, `/v1/commit`) only when the token can
       read every share root, can read a file that uses the chunk, or its person uploaded the
       chunk in the last 24 hours. Otherwise the token is asked to upload it, which shows it has

@@ -56,9 +56,9 @@ function placeholderActivity(options: {
 
 export const searchActivity = placeholderActivity({ id: "search", label: "Search", icon: Search01Icon, path: "/search" });
 
-export const connectionsActivity = placeholderActivity({
-  id: "connections",
-  label: "Connections",
+export const pluginsActivity = placeholderActivity({
+  id: "plugins",
+  label: "Plugins",
   icon: ConnectIcon,
-  path: "/connections",
+  path: "/plugins",
 });

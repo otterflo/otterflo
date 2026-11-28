@@ -36,6 +36,11 @@ x-node-env: &node-env
   INCLUDED_FAST_MODEL: ${INCLUDED_FAST_MODEL:-}
   INCLUDED_PRICE_INPUT_USD_PER_MTOK: ${INCLUDED_PRICE_INPUT_USD_PER_MTOK:-0}
   INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: ${INCLUDED_PRICE_OUTPUT_USD_PER_MTOK:-0}
+  # Plugins in development (docs/development.md, "Plugins in development"): PrimaryAPI and the mail
+  # client in memory, so the connect flow, the IMAP form and the agent tools work with no live calls.
+  # `make up` with PRIMARYAPI_PROVIDER=live (and a key in Settings › Plugins) reaches the real one.
+  PRIMARYAPI_PROVIDER: ${PRIMARYAPI_PROVIDER:-fake}
+  IMAP_PLUGIN: ${IMAP_PLUGIN:-fake}
   SMTP_URL: smtp://mailpit:1025
   MAIL_FROM: Otterflo <hello@otterflo.localhost>
   VITE_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
@@ -159,10 +164,11 @@ services:
       STORAGE_PORT: "4303"
       DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
       REDIS_URL: redis://redis:6379
+      # Object storage (docs/self-hosting/storage.md): s3 with the local versitygw below.
+      STORAGE_BACKEND: s3
       S3_ENDPOINT: http://objects:7070
       S3_BUCKET: otterflo-dev
-      # versitygw accepts only its own region (us-east-1 by default) and rejects "auto".
-      # Cloudflare R2 treats us-east-1 as an alias of "auto".
+      # versitygw accepts only its own region (us-east-1 by default) and rejects R2's "auto".
       S3_REGION: us-east-1
       S3_ACCESS_KEY_ID: otterflo
       S3_SECRET_ACCESS_KEY: local-only-objects-secret

@@ -381,10 +381,10 @@ describe('remote runners (e2e)', () => {
   it('serves a source from a runner: the API keeps no connection, sends the asker’s levels, and fails clearly while the runner is offline', async () => {
     const runner = await newRunner('Runner S');
     const both = await alex.agent
-      .post(`/v1/workspaces/${ws}/sources`)
+      .post(`/v1/workspaces/${ws}/plugins/databases`)
       .send({ name: 'Both', kind: 'postgres', teamId: marketing.id, runnerId: runner.id, connection: { host: 'db', database: 'x', user: 'y' } });
     expect(both.status).toBe(400);
-    const created = (await alex.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: 'Warehouse replica', kind: 'postgres', teamId: marketing.id, runnerId: runner.id }).expect(201))
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/databases`).send({ name: 'Warehouse replica', kind: 'postgres', teamId: marketing.id, runnerId: runner.id }).expect(201))
       .body as Json;
     expect(created).toMatchObject({ connection: null, runner: { id: runner.id, name: 'Runner S', status: 'online' }, status: 'untested' });
     const row = (await t.db.query(`SELECT connection, password_sealed, runner_id FROM sources WHERE id = $1`, [created.id])).rows[0];
@@ -433,7 +433,7 @@ describe('remote runners (e2e)', () => {
       ],
     };
     // Sent now (supertest sends on then), answered by the runner below.
-    const tested = alex.agent.post(`/v1/sources/${created.id}/test`).then((res) => res);
+    const tested = alex.agent.post(`/v1/plugins/databases/${created.id}/test`).then((res) => res);
     await answer((request) => {
       expect(request.op).toBe('test');
       return { ok: true, result: check };
@@ -447,12 +447,12 @@ describe('remote runners (e2e)', () => {
     expect(testedRes.body.check).toMatchObject({ status: 'ready', tables: 1 });
 
     // Alex is in Marketing, the Support audience: email masked, phone left without a rule (hidden).
-    const [support] = (await alex.agent.put(`/v1/sources/${created.id}/audiences`).send({ audiences: [{ name: 'Support', teamIds: [marketing.id] }] }).expect(200)).body as Json[];
+    const [support] = (await alex.agent.put(`/v1/plugins/databases/${created.id}/audiences`).send({ audiences: [{ name: 'Support', teamIds: [marketing.id] }] }).expect(200)).body as Json[];
     await alex.agent
-      .patch(`/v1/sources/${created.id}/rules`)
+      .patch(`/v1/plugins/databases/${created.id}/rules`)
       .send({ columns: [{ schema: 'public', table: 'contacts', column: 'id', default: 'visible', audiences: { [support.id]: 'visible' } }, { schema: 'public', table: 'contacts', column: 'email', audiences: { [support.id]: 'masked' }, mask: 'email' }] })
       .expect(200);
-    const queried = alex.agent.post(`/v1/sources/${created.id}/query`).send({ sql: 'SELECT id, email FROM contacts' }).then((res) => res);
+    const queried = alex.agent.post(`/v1/plugins/databases/${created.id}/query`).send({ sql: 'SELECT id, email FROM contacts' }).then((res) => res);
     const queryRequest = await answer(() => ({
       ok: true,
       result: { columns: [{ name: 'id', type: 'int4', masked: false }, { name: 'email', type: 'text', masked: true }], rows: [[1, 'a•••@example.com']], rowCount: 1, truncated: false, elapsedMs: 3 },
@@ -475,7 +475,7 @@ describe('remote runners (e2e)', () => {
     expect((await call(stranger.token, 'POST', `/v1/runner/source-requests/${randomUUID()}/reply`, { ok: true, result: {} })).status).toBe(404);
 
     await t.db.query(`UPDATE runners SET last_seen_at = now() - interval '2 minutes' WHERE id = $1`, [runner.id]);
-    const offline = await alex.agent.post(`/v1/sources/${created.id}/query`).send({ sql: 'SELECT id FROM contacts' }).expect(503);
+    const offline = await alex.agent.post(`/v1/plugins/databases/${created.id}/query`).send({ sql: 'SELECT id FROM contacts' }).expect(503);
     expect(offline.body.error.message).toBe("The runner Runner S is offline, so Warehouse replica can't be read.");
   });
 
@@ -514,7 +514,7 @@ describe('remote runners (e2e)', () => {
         return;
       }
       runner = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'Larkspur office' }).expect(201)).body;
-      const source = (await alex.agent.post(`/v1/workspaces/${ws}/sources`).send({ name: demo.name, kind: 'postgres', teamId: marketing.id, runnerId: runner.id, schemas: demo.schemas }).expect(201)).body;
+      const source = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/databases`).send({ name: demo.name, kind: 'postgres', teamId: marketing.id, runnerId: runner.id, schemas: demo.schemas }).expect(201)).body;
       sourceId = source.id;
       const dir = `/tmp/otterflo-remote-e2e-${randomUUID().slice(0, 8)}`;
       // Its settings live on the runner's machine only.
@@ -571,31 +571,31 @@ describe('remote runners (e2e)', () => {
       }
       const audiences = (
         await alex.agent
-          .put(`/v1/sources/${sourceId}/audiences`)
+          .put(`/v1/plugins/databases/${sourceId}/audiences`)
           .send({ audiences: [{ name: 'Support', teamIds: [marketing.id], dbRole: 'otterflo_support' }, { name: 'Finance', teamIds: [], dbRole: 'otterflo_finance' }] })
           .expect(200)
       ).body as Json[];
       support = audiences[0]!;
-      await alex.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
-      const tested = (await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
+      await alex.agent.patch(`/v1/plugins/databases/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
+      const tested = (await alex.agent.post(`/v1/plugins/databases/${sourceId}/test`).expect(200)).body as Json;
       expect(tested.check.tables).toBe(6);
-      await alex.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
-      expect((await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
+      await alex.agent.patch(`/v1/plugins/databases/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
+      expect((await alex.agent.post(`/v1/plugins/databases/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
       // Alex is Support: emails visible to Support in demo-db's rules; a hidden column doesn't exist for her.
       const sql = 'SELECT id, first_name, email FROM contacts ORDER BY id LIMIT 1';
-      const rows = (await alex.agent.post(`/v1/sources/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
+      const rows = (await alex.agent.post(`/v1/plugins/databases/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
       expect(rows.audience).toEqual({ id: support.id, name: 'Support' });
       expect(rows.rows).toEqual([[1, 'Ash', 'ash.holloway@quillfeathersystems.example']]);
       // Into Finance's audience by team: the same query comes back masked.
       const finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
       await alex.agent
-        .put(`/v1/sources/${sourceId}/audiences`)
+        .put(`/v1/plugins/databases/${sourceId}/audiences`)
         .send({ audiences: [{ id: audiences[1]!.id, name: 'Finance', teamIds: [finance.id, marketing.id], dbRole: 'otterflo_finance' }, { id: support.id, name: 'Support', teamIds: [marketing.id], dbRole: 'otterflo_support' }] })
         .expect(200);
-      const masked = (await alex.agent.post(`/v1/sources/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
+      const masked = (await alex.agent.post(`/v1/plugins/databases/${sourceId}/query`).send({ sql }).expect(200)).body as Json;
       expect(masked.audience.name).toBe('Finance');
       expect(masked.rows).toEqual([[1, 'A•••', 'a•••@quillfeathersystems.example']]);
-      const refused = (await alex.agent.post(`/v1/sources/${sourceId}/query`).send({ sql: "SELECT id FROM contacts WHERE email LIKE 'a%'" }).expect(400)).body.error;
+      const refused = (await alex.agent.post(`/v1/plugins/databases/${sourceId}/query`).send({ sql: "SELECT id FROM contacts WHERE email LIKE 'a%'" }).expect(400)).body.error;
       expect(refused.details).toEqual({ reason: 'check' });
     }, 120_000);
   });

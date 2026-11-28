@@ -20,8 +20,8 @@ export function createSecretsApi(request: Requester) {
     create: (workspaceId: string, input: CreateSecretInput) => request<Secret>("POST", `${ws(workspaceId)}/secrets`, input),
     update: (workspaceId: string, secretId: string, input: UpdateSecretInput) => request<Secret>("PATCH", one(workspaceId, secretId), input),
     remove: (workspaceId: string, secretId: string) => request<void>("DELETE", one(workspaceId, secretId)),
-    /** The repos mounted in Files, for "A repo" (contracts/github.md, "REST"). */
-    repos: (workspaceId: string) => request<RepoMount[]>("GET", `${ws(workspaceId)}/repos`),
+    /** The repos mounted in Files, for "A repo" (contracts/github.md, "REST"; under `plugins` since 2026-11-28). */
+    repos: (workspaceId: string) => request<RepoMount[]>("GET", `${ws(workspaceId)}/plugins/repos`),
   };
 }
 

@@ -133,5 +133,5 @@ The runner never writes values to its records (`otterflo:runner:*`) or its logs;
 
 - Remote runners and the desktop app ("Run on my Mac") getting secrets.
 - AWS KMS envelope encryption (with hosting).
-- Secrets for MCP connections or data sources: these are environment variables for sandboxes only.
+- Secrets for plugins or databases: these are environment variables for sandboxes only. Plugins and databases keep their own credentials (`contracts/plugins.md`, `contracts/data-sources.md`).
 - Masking values the agent changed (encoded, split or reversed): only the value as saved, and its JSON-escaped form, are masked.

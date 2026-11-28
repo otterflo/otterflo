@@ -91,6 +91,13 @@ export class Approval {
   @Column({ type: 'timestamptz', nullable: true })
   usedAt: Date | null;
 
+  /**
+   * A write to an app account (contracts/plugins.md, "Approval cards for writes"): the account,
+   * the API, the preview of what goes out. Null on every other card.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  plugin: Record<string, unknown> | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 

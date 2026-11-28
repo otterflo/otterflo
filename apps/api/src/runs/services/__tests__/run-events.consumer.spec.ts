@@ -94,6 +94,7 @@ function consumerWith(deliveries = 1) {
     {} as never,
     shareRoots as never,
     { personUses: vi.fn(async () => []), recordedPersonUses: vi.fn(async () => []) } as never,
+    { forStep: vi.fn(async () => ({ accounts: [], unplaced: true })) } as never,
   );
   const redis = {
     xack: vi.fn(async () => 1),
@@ -228,7 +229,7 @@ describe('run events of a chat run', () => {
     await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', input }));
     expect(shareRoots.rootsForStep).toHaveBeenCalledWith(expect.objectContaining({ id: runId, chatId }), { name: 'read_file', server: 'otterflo' }, input);
     expect(stored).toEqual([{ type: 'step.started', data: { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [root] } }]);
-    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], []]]);
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [], []]]);
   });
 
   it('records the data source a source tool looked at, as which audience and with which levels', async () => {
@@ -250,7 +251,7 @@ describe('run events of a chat run', () => {
       answerKey: expect.stringMatching(/^[0-9a-f]{32}$/),
     });
     expect(JSON.stringify(stored[0]!.data)).not.toContain('SELECT');
-    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [`${use.sourceId}:default:${use.levelsId}`]]]);
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [`${use.sourceId}:default:${use.levelsId}`], []]]);
   });
 
   it("takes the call's answer into a source tool step's step.finished, and keeps it out of Redis", async () => {
@@ -297,7 +298,7 @@ describe('run events of a chat run', () => {
     expect(stored[0]!.data.roots).toEqual([root]);
     // Its hidden marker names no folder (contracts/chat-sharing.md, "Hidden parts").
     expect(stored[0]!.data.unplaced).toBe(true);
-    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], []]]);
+    expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [], []]]);
   });
 
   it('records nothing for a step that used no folder, and asks nothing for a task run', async () => {

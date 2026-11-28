@@ -175,13 +175,13 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
 
     sourceId = (
       await alex.agent
-        .post(`/v1/workspaces/${ws}/sources`)
+        .post(`/v1/workspaces/${ws}/plugins/databases`)
         .send({ name: demo.name, kind: 'postgres', teamId: customerData.id, connection: demo.connection, schemas: demo.schemas })
         .expect(201)
     ).body.id;
     const audiences = (
       await alex.agent
-        .put(`/v1/sources/${sourceId}/audiences`)
+        .put(`/v1/plugins/databases/${sourceId}/audiences`)
         .send({
           audiences: [
             { name: 'Support', teamIds: [success.id], dbRole: 'otterflo_support' },
@@ -190,10 +190,10 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
         })
         .expect(200)
     ).body as Json[];
-    await alex.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
-    await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200);
-    await alex.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
-    expect((await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
+    await alex.agent.patch(`/v1/plugins/databases/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
+    await alex.agent.post(`/v1/plugins/databases/${sourceId}/test`).expect(200);
+    await alex.agent.patch(`/v1/plugins/databases/${sourceId}/rules`).send({ columns: demoRules(Object.fromEntries(audiences.map((a) => [a.name, a.id]))) }).expect(200);
+    expect((await alex.agent.post(`/v1/plugins/databases/${sourceId}/test`).expect(200)).body.check.status).toBe('ready');
 
     // A design in the Customer data folder, with an artboard of two frames to bind.
     const made = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: `/${demo.folder}`, name: 'Q4 one-pager', template: 'one-pager' }).expect(201)).body as Json;

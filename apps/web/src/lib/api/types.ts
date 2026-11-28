@@ -150,6 +150,8 @@ export interface Message {
   sources?: string[];
   /** The data sources a hidden message drew on, queried as an audience more open than the reader's. */
   dataSources?: string[];
+  /** The app accounts a hidden message drew on, which the reader couldn't use. */
+  plugins?: string[];
   /**
    * How an agent's message came to be (contracts/agent-runs.md, "Posts and the session"): `post`,
    * `final_answer` (its run posted nothing), or `legacy` (saved the old way). Null for people's.

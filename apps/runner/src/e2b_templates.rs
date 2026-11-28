@@ -17,6 +17,18 @@ use std::time::Duration;
 
 /// The sandbox images' base, as `NODE_IMAGE` in both Dockerfiles.
 pub const NODE_IMAGE: &str = "node:26.13.1-trixie-slim";
+/// Corepack, from npm, for pnpm and Yarn: 0.36.0 (2026-08-28), as in sandbox/Dockerfile.
+pub const COREPACK_VERSION: &str = "0.36.0";
+/// The Rust toolchain in the coding agents' images: this repository's (rust-toolchain.toml).
+pub const RUST_TOOLCHAIN: &str = "1.100.0";
+/// Where `otterflo-fuse` is built inside a coding agent's template, then removed.
+const FUSE_BUILD_DIR: &str = "/opt/otterflo-fuse-build";
+/// The crates `otterflo-fuse` is built from, copied into its build folder.
+const FUSE_CRATES: [&str; 3] = [
+    "crates/otterflo-chunk",
+    "crates/otterflo-sync",
+    "crates/otterflo-fuse",
+];
 /// Where the built-in agent's sources are built, inside its template, then removed.
 const BUILD_DIR: &str = "/opt/otterflo-agent-build";
 /// How long a build may take: E2B stops builds after an hour.
@@ -97,6 +109,39 @@ fn coding_base() -> Vec<Step> {
             ),
             ("PYTHONDONTWRITEBYTECODE", "1".into()),
         ]),
+        // Package managers (contracts/agent-runs.md, "Templates"). E2B runs a RUN step as root
+        // without the template's ENV so far (PATH, RUSTUP_HOME), so the steps name their paths
+        // and set RUSTUP_HOME themselves; the sandboxes get the ENV. uv, beside pip, pinned with
+        // its hashes.
+        Step::Copy {
+            source: "sandbox/python-tools.txt",
+            dest: "/opt/otterflo-python-tools.txt".into(),
+        },
+        run(
+            "/opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-tools.txt && /opt/otterflo-python/bin/uv --version",
+        ),
+        // pnpm and Yarn through Corepack, fetched on first use from registry.npmjs.org, which
+        // Yarn is pointed at too.
+        run(format!(
+            "npm install --global --no-fund --no-audit --no-update-notifier corepack@{COREPACK_VERSION} && corepack enable pnpm yarn && npm cache clean --force && corepack --version"
+        )),
+        Step::Env(vec![
+            ("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0".into()),
+            ("COREPACK_ENABLE_AUTO_PIN", "0".into()),
+            ("COREPACK_DEFAULT_TO_LATEST", "0".into()),
+            ("COREPACK_NPM_REGISTRY", "https://registry.npmjs.org".into()),
+            ("YARN_NPM_REGISTRY_SERVER", "https://registry.npmjs.org".into()),
+            ("YARN_REGISTRY", "https://registry.npmjs.org".into()),
+        ]),
+        // A C compiler and linker, for Cargo and crates' build scripts.
+        run(
+            "apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*",
+        ),
+        // Rust: Debian's rustup and the repository's toolchain, read-only in /opt/rustup.
+        Step::Env(vec![("RUSTUP_HOME", "/opt/rustup".into())]),
+        run(format!(
+            "export RUSTUP_HOME=/opt/rustup && apt-get update && apt-get install -y --no-install-recommends rustup && rm -rf /var/lib/apt/lists/* && CARGO_HOME=/tmp/cargo-home rustup toolchain install {RUST_TOOLCHAIN} --profile minimal --component rustfmt,clippy && rustup default {RUST_TOOLCHAIN} && rm -rf /tmp/cargo-home /opt/rustup/downloads /opt/rustup/tmp && chmod -R a+rX /opt/rustup && cargo --version && cargo clippy --version && rustfmt --version"
+        )),
         // The base image's `node` user (uid 1000) becomes `agent`. On Docker the runner's folders
         // (/etc/otterflo/run, /etc/claude-code) are volumes; here they are folders of root's.
         run(
@@ -105,9 +150,42 @@ fn coding_base() -> Vec<Step> {
     ]
 }
 
+/// The workspace view's needs, in the coding agents' E2B templates only (contracts/agent-runs.md,
+/// "Templates"; contracts/workspace-view.md, "Runs"): `fuse3`, whose `fusermount3` is setuid
+/// root, `user_allow_other`, the daemon's system user, and `otterflo-fuse`, built here from this
+/// repository's crates with the template's Rust, its build folder removed after. The Docker
+/// images get none of it: Docker sandboxes keep no devices and no capabilities, and copy.
+fn workspace_view() -> Vec<Step> {
+    let into = |path: &str| format!("{FUSE_BUILD_DIR}/{path}");
+    let mut steps = vec![run(
+        "apt-get update && apt-get install -y --no-install-recommends fuse3 && rm -rf /var/lib/apt/lists/* && (grep -qs '^user_allow_other' /etc/fuse.conf || echo user_allow_other >> /etc/fuse.conf) && test -u \"$(command -v fusermount3)\" && (id -u otterflo-view >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin otterflo-view)",
+    )];
+    for source in ["Cargo.toml", "Cargo.lock"].into_iter().chain(FUSE_CRATES) {
+        steps.push(Step::Copy {
+            source,
+            dest: into(source),
+        });
+    }
+    // A workspace of just the three crates: no `--locked`, as Cargo drops the other crates'
+    // packages from the lockfile; the ones kept stay at their locked versions.
+    let members = FUSE_CRATES
+        .iter()
+        .map(|krate| format!("\"{krate}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    steps.push(run(format!(
+        "export RUSTUP_HOME=/opt/rustup && cd {FUSE_BUILD_DIR} && sed -i 's|^members = .*|members = [{members}]|' Cargo.toml && CARGO_HOME={FUSE_BUILD_DIR}/cargo-home CARGO_TARGET_DIR={FUSE_BUILD_DIR}/target cargo build --release -q -p otterflo-fuse --bin otterflo-fuse && install -m 0755 {FUSE_BUILD_DIR}/target/release/otterflo-fuse /usr/local/bin/otterflo-fuse && cd / && rm -rf {FUSE_BUILD_DIR} && otterflo-fuse --help >/dev/null"
+    )));
+    steps
+}
+
+/// What a coding agent's template leaves out of its COPY steps, as `.dockerignore` would.
+const CODING_IGNORE: [&str; 2] = ["target", "node_modules"];
+
 /// Every agent the runner starts from a sandbox image, as an E2B template.
 pub fn definitions() -> Vec<Definition> {
     let mut opencode = coding_base();
+    opencode.extend(workspace_view());
     opencode.extend([
         run(format!(
             "npm install --global --allow-scripts=@opencode/cli --no-fund --no-audit --no-update-notifier \"@opencode/cli@{OPENCODE_VERSION}\" && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules && npm cache clean --force && opencode --version"
@@ -122,6 +200,7 @@ pub fn definitions() -> Vec<Definition> {
         Step::Workdir("/workspace"),
     ]);
     let mut claude_code = coding_base();
+    claude_code.extend(workspace_view());
     claude_code.extend([
         run(format!(
             "npm install --global --no-fund --no-audit --no-update-notifier \"@agentclientprotocol/claude-agent-acp@{CLAUDE_CODE_VERSION}\" && npm cache clean --force && mkdir -p /etc/claude-code"
@@ -197,24 +276,24 @@ pub fn definitions() -> Vec<Definition> {
             harness: "opencode",
             name: "otterflo-opencode",
             version: OPENCODE_VERSION,
-            mirrors: "sandbox/Dockerfile, targets base and opencode",
+            mirrors: "sandbox/Dockerfile, targets base and opencode, plus the workspace view",
             from_image: NODE_IMAGE,
             steps: opencode,
             cpu_count: 2,
             memory_mb: 2048,
-            ignore: Vec::new(),
+            ignore: CODING_IGNORE.to_vec(),
             third_party: false,
         },
         Definition {
             harness: "claude-code",
             name: "otterflo-claude-code",
             version: CLAUDE_CODE_VERSION,
-            mirrors: "sandbox/Dockerfile, targets base and claude-code",
+            mirrors: "sandbox/Dockerfile, targets base and claude-code, plus the workspace view",
             from_image: NODE_IMAGE,
             steps: claude_code,
             cpu_count: 2,
             memory_mb: 2048,
-            ignore: Vec::new(),
+            ignore: CODING_IGNORE.to_vec(),
             third_party: true,
         },
         Definition {
@@ -275,6 +354,66 @@ pub fn describe(definition: &Definition) -> String {
         out.push_str(&format!("  {line}\n"));
     }
     out
+}
+
+/// The environment the template `reference` (`name:version`) sets with its `ENV` steps, in order.
+/// E2B applies a template's `ENV` to its build steps only, not to the processes envd starts in its
+/// sandboxes, so the runner passes it when it makes a sandbox (`e2b.rs`): the agents' settings
+/// (`OPENCODE_DISABLE_PROJECT_CONFIG`, `DISABLE_AUTOUPDATER`…) and the package managers' paths.
+/// Empty for a template the runner doesn't define.
+pub fn env_of(reference: &str) -> std::collections::BTreeMap<String, String> {
+    let mut env = std::collections::BTreeMap::new();
+    if let Some(definition) = definitions()
+        .into_iter()
+        .find(|definition| definition.reference() == reference)
+    {
+        for step in &definition.steps {
+            if let Step::Env(pairs) = step {
+                for (name, value) in pairs {
+                    env.insert(name.to_string(), value.clone());
+                }
+            }
+        }
+    }
+    env
+}
+
+/// A short fingerprint of the template `reference` (`name:version`) names: the first 12 hex
+/// digits of the SHA-256 of its steps as `describe` prints them. Dependency caches put it in
+/// their keys (contracts/agent-runs.md, "Dependency caches", "Key"): an E2B cache is a snapshot of
+/// the template's whole disk, so changed steps need new caches. COPY steps count by their files'
+/// content too where this runner's repository is on its disk, else by source and destination.
+/// None for a template the runner doesn't define.
+pub fn fingerprint(reference: &str) -> Option<String> {
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::LazyLock::new(Default::default);
+    if let Some(known) = KNOWN.lock().unwrap().get(reference) {
+        return Some(known.clone());
+    }
+    let definition = definitions()
+        .into_iter()
+        .find(|definition| definition.reference() == reference)?;
+    // The COPY steps' files too, where this runner's repository is (development, tests): a
+    // change to otterflo-fuse's sources makes a new template, whose snapshots need new caches.
+    let mut text = describe(&definition);
+    let repo = default_repo();
+    for step in &definition.steps {
+        if let Step::Copy { source, dest } = step
+            && let Ok((_, hash)) = copy_archive(&repo, source, dest, &definition.ignore)
+        {
+            text.push_str(&hash);
+        }
+    }
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, text.as_bytes());
+    let found: String = digest.as_ref()[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    KNOWN
+        .lock()
+        .unwrap()
+        .insert(reference.to_string(), found.clone());
+    Some(found)
 }
 
 // --- COPY archives -----------------------------------------------------------------------------
@@ -729,6 +868,29 @@ mod tests {
     use crate::e2b::testing::FakeE2b;
 
     #[test]
+    fn gives_each_templates_environment_for_its_sandboxes() {
+        let opencode = env_of(&format!("otterflo-opencode:{OPENCODE_VERSION}"));
+        for (name, value) in [
+            ("OPENCODE_DISABLE_PROJECT_CONFIG", "1"),
+            ("OPENCODE_CONFIG_DIR", "/etc/otterflo/opencode"),
+            ("RUSTUP_HOME", "/opt/rustup"),
+            ("COREPACK_NPM_REGISTRY", "https://registry.npmjs.org"),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+        ] {
+            assert_eq!(
+                opencode.get(name).map(String::as_str),
+                Some(value),
+                "{name}"
+            );
+        }
+        assert!(opencode["PATH"].starts_with("/opt/otterflo-python/bin:"));
+        let claude = env_of(&format!("otterflo-claude-code:{CLAUDE_CODE_VERSION}"));
+        assert_eq!(claude["DISABLE_AUTOUPDATER"], "1");
+        assert!(!claude.contains_key("OPENCODE_CONFIG_DIR"));
+        assert!(env_of("otterflo-deps-0123456789abcdef01234567").is_empty());
+    }
+
+    #[test]
     fn mirrors_each_image_pinned_to_sandbox_versions() {
         let all = definitions();
         let names: Vec<String> = all.iter().map(Definition::reference).collect();
@@ -768,6 +930,151 @@ mod tests {
                 "{dockerfile}"
             );
         }
+    }
+
+    /// The `RUN` commands and `ENV` pairs of a Dockerfile's stage, continuation lines joined and
+    /// whitespace collapsed.
+    fn dockerfile_stage(text: &str, stage: &str) -> (Vec<String>, Vec<String>) {
+        let mut joined = Vec::new();
+        let mut current = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if current.is_empty() && (line.is_empty() || line.starts_with('#')) {
+                continue;
+            }
+            match line.strip_suffix('\\') {
+                Some(head) => {
+                    current.push_str(head);
+                    current.push(' ');
+                }
+                None => {
+                    current.push_str(line);
+                    joined.push(current.split_whitespace().collect::<Vec<_>>().join(" "));
+                    current.clear();
+                }
+            }
+        }
+        let (mut runs, mut envs, mut inside) = (Vec::new(), Vec::new(), false);
+        for line in joined {
+            if let Some(from) = line.strip_prefix("FROM ") {
+                inside = from.ends_with(&format!(" AS {stage}"));
+            } else if inside && let Some(command) = line.strip_prefix("RUN ") {
+                runs.push(command.to_string());
+            } else if inside && let Some(pairs) = line.strip_prefix("ENV ") {
+                envs.extend(pairs.split_whitespace().map(str::to_string));
+            }
+        }
+        (runs, envs)
+    }
+
+    fn collapsed(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn the_coding_base_mirrors_the_dockerfiles_base_stage() {
+        let text = std::fs::read_to_string(default_repo().join("sandbox/Dockerfile")).unwrap();
+        let (runs, envs) = dockerfile_stage(&text, "base");
+        let base = coding_base();
+        // The last step renames the user and makes the runner's folders, which on Docker are
+        // volumes: it differs on purpose.
+        for step in &base[..base.len() - 1] {
+            match step {
+                Step::Run { command, .. } => assert!(
+                    runs.contains(&collapsed(command)),
+                    "not in sandbox/Dockerfile's base stage: {command}"
+                ),
+                Step::Env(pairs) => {
+                    for (key, value) in pairs.iter().filter(|(key, _)| *key != "PATH") {
+                        assert!(
+                            envs.contains(&format!("{key}={value}")),
+                            "ENV {key}={value}"
+                        );
+                    }
+                }
+                Step::Copy { source, .. } => {
+                    let name = source.trim_start_matches("sandbox/");
+                    assert!(text.contains(&format!("COPY {name} ")), "COPY {name}");
+                }
+                _ => {}
+            }
+        }
+        assert!(text.contains(&format!("corepack@{COREPACK_VERSION}")));
+        // The toolchain is this repository's, so a repo pinning it needs no download.
+        let pinned = std::fs::read_to_string(default_repo().join("rust-toolchain.toml")).unwrap();
+        assert!(
+            pinned.contains(&format!("channel = \"{RUST_TOOLCHAIN}\"")),
+            "rust-toolchain.toml pins {RUST_TOOLCHAIN}"
+        );
+        for component in ["rustfmt", "clippy"] {
+            assert!(pinned.contains(component) && text.contains("--component rustfmt,clippy"));
+        }
+    }
+
+    #[test]
+    fn only_the_coding_agents_templates_get_fuse_and_never_the_docker_images() {
+        let repo = default_repo();
+        for definition in definitions() {
+            let text = describe(&definition);
+            let coding = definition.harness != BUILT_IN_HARNESS;
+            for needed in [
+                "fuse3",
+                "user_allow_other",
+                "test -u",
+                "useradd --system --no-create-home --shell /usr/sbin/nologin otterflo-view",
+                "install -m 0755 /opt/otterflo-fuse-build/target/release/otterflo-fuse /usr/local/bin/otterflo-fuse",
+                "rm -rf /opt/otterflo-fuse-build",
+            ] {
+                assert_eq!(
+                    text.contains(needed),
+                    coding,
+                    "{}: {needed}",
+                    definition.reference()
+                );
+            }
+            if coding {
+                assert_eq!(definition.ignore, vec!["target", "node_modules"]);
+                for krate in FUSE_CRATES {
+                    assert!(
+                        text.contains(&format!("COPY {krate} {FUSE_BUILD_DIR}/{krate}")),
+                        "{krate}"
+                    );
+                    assert!(repo.join(krate).join("Cargo.toml").exists(), "{krate}");
+                }
+                // FUSE comes before the agent: the agent's own steps are last.
+                let fuse = definition
+                    .steps
+                    .iter()
+                    .position(|step| matches!(step, Step::Run { command, .. } if command.contains("fuse3")))
+                    .unwrap();
+                assert_eq!(fuse, coding_base().len());
+            }
+        }
+        // The members line the build rewrites is there to rewrite.
+        let manifest = std::fs::read_to_string(repo.join("Cargo.toml")).unwrap();
+        assert!(manifest.lines().any(|line| line.starts_with("members = ")));
+        for step in &definitions()[0].steps {
+            if let Step::Copy { source, .. } = step {
+                assert!(repo.join(source).exists(), "{source}");
+            }
+        }
+        // Docker sandboxes keep no devices and no capabilities: their images have no FUSE.
+        let dockerfile = std::fs::read_to_string(repo.join("sandbox/Dockerfile")).unwrap();
+        for word in ["fuse3", "fusermount", "otterflo-fuse", "user_allow_other"] {
+            assert!(!dockerfile.contains(word), "sandbox/Dockerfile: {word}");
+        }
+    }
+
+    #[test]
+    fn fingerprints_a_template_by_its_steps() {
+        let all = definitions();
+        let opencode = fingerprint(&all[0].reference()).unwrap();
+        assert_eq!(opencode.len(), 12);
+        assert!(opencode.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(fingerprint(&all[0].reference()), Some(opencode.clone()));
+        assert_ne!(fingerprint(&all[1].reference()), Some(opencode.clone()));
+        assert_eq!(fingerprint("otterflo-opencode:0.0.0"), None);
+        assert_eq!(fingerprint("otterflo-deps-0123456789abcdef01234567"), None);
     }
 
     #[test]

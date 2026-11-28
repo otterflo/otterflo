@@ -1,0 +1,110 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { ApiBearerAuth, ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
+import type { Actor } from '../../auth/lib/actor.js';
+import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithKeyDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
+import { ConnectFlowsService } from '../services/connect-flows.service.js';
+import { PluginAccountsService } from '../services/plugin-accounts.service.js';
+import { PluginCallsService } from '../services/plugin-calls.service.js';
+
+/** App accounts in a workspace: listing and connecting (contracts/plugins.md, "Account routes"). */
+@ApiTags('Plugins')
+@ApiCookieAuth()
+@ApiBearerAuth()
+@Controller('v1/workspaces/:id/plugins/accounts')
+export class WorkspaceAccountsController {
+  constructor(
+    private readonly accounts: PluginAccountsService,
+    private readonly flows: ConnectFlowsService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'The app accounts the caller can see' })
+  @ApiOkResponse({ schema: { type: 'array', items: { type: 'object' } } })
+  list(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: ListAccountsQueryDto) {
+    return this.accounts.list(actor, id, query.provider);
+  }
+
+  @Post('connect')
+  @ApiOperation({ summary: 'Connect an account through PrimaryAPI', description: 'Anyone for their own, owners and admins for the workspace’s (W121a). Open `url` in a new tab.' })
+  @ApiCreatedResponse({ schema: { type: 'object' } })
+  connect(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectAccountDto) {
+    return this.flows.start(actor, id, body);
+  }
+
+  @Post('key')
+  @ApiOperation({ summary: 'Connect an account with a pasted key', description: 'Providers PrimaryAPI connects with a key (Stripe). The key goes to PrimaryAPI only.' })
+  @ApiCreatedResponse({ schema: { type: 'object' } })
+  key(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectWithKeyDto) {
+    return this.flows.connectWithKey(actor, id, body);
+  }
+
+  @Post('imap')
+  @ApiOperation({ summary: 'Test or connect an IMAP mailbox (W123)', description: '`dryRun: true` answers the checks and keeps nothing (200); otherwise 201 with the account, or 400 with the checks.' })
+  @ApiCreatedResponse({ schema: { type: 'object' } })
+  async imap(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectMailboxDto, @Res({ passthrough: true }) res: Response) {
+    const answer = await this.flows.connectMailbox(actor, id, body as unknown as Record<string, unknown>);
+    // A test keeps nothing: 200. A connected mailbox: 201.
+    if (body.dryRun === true) res.status(200);
+    return answer;
+  }
+}
+
+/** One app account (contracts/plugins.md, "Account routes"). */
+@ApiTags('Plugins')
+@ApiCookieAuth()
+@ApiBearerAuth()
+@Controller('v1/plugins/accounts/:accountId')
+export class AccountsController {
+  constructor(
+    private readonly accounts: PluginAccountsService,
+    private readonly flows: ConnectFlowsService,
+    private readonly calls: PluginCallsService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'An account, whole (W122)' })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  get(@CurrentActor() actor: Actor, @Param('accountId') accountId: string) {
+    return this.accounts.get(actor, accountId);
+  }
+
+  @Patch()
+  @ApiOperation({ summary: 'Change its rules, who can use it, or a direct mailbox’s login' })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  async update(@CurrentActor() actor: Actor, @Param('accountId') accountId: string, @Body() body: UpdateAccountDto) {
+    if (body.password !== undefined || body.mail !== undefined) await this.flows.updateMailbox(actor, accountId, body);
+    if (body.rules !== undefined || body.usedBy !== undefined) return this.accounts.update(actor, accountId, body);
+    return this.accounts.get(actor, accountId);
+  }
+
+  @Post('reconnect')
+  @ApiOperation({ summary: 'Reconnect it (W122)', description: 'A connect flow for the same account.' })
+  @ApiCreatedResponse({ schema: { type: 'object' } })
+  reconnect(@CurrentActor() actor: Actor, @Param('accountId') accountId: string) {
+    return this.flows.reconnect(actor, accountId);
+  }
+
+  @Post('test')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Test a direct mailbox again (W123)' })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  test(@CurrentActor() actor: Actor, @Param('accountId') accountId: string) {
+    return this.flows.testMailbox(actor, accountId);
+  }
+
+  @Get('actions')
+  @ApiOperation({ summary: 'Recent agent actions (W122)', description: 'Newest first. Never the calls’ input or output.' })
+  @ApiOkResponse({ schema: { type: 'array', items: { type: 'object' } } })
+  actions(@CurrentActor() actor: Actor, @Param('accountId') accountId: string, @Query() query: ActionsQueryDto) {
+    return this.calls.actions(actor, accountId, query);
+  }
+
+  @Delete()
+  @ApiOperation({ summary: 'Disconnect it', description: 'Default 8: allowed; routines that need it pause and their owners get an Inbox item.' })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  disconnect(@CurrentActor() actor: Actor, @Param('accountId') accountId: string) {
+    return this.accounts.disconnect(actor, accountId);
+  }
+}

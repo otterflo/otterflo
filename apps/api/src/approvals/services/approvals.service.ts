@@ -13,6 +13,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import { toApprovalDto } from '../lib/approval-mapper.js';
 import type { ApprovalDto, DecideApprovalDto } from '../dto/approvals.dto.js';
 import { Approval, APPROVAL_STATUSES, type ApprovalStatus } from '../entities/approval.entity.js';
+import { PluginDecisions } from './plugin-decisions.service.js';
 
 /** `?status=` for approval lists: `pending` (the default), `all`, or statuses separated by commas. Null: every status. */
 export function parseApprovalStatuses(value: string | undefined): ApprovalStatus[] | null {
@@ -42,6 +43,7 @@ export class ApprovalsService {
     private readonly toolRules: ToolRulesService,
     private readonly streams: RunStreamsService,
     private readonly redis: RedisService,
+    private readonly pluginDecisions: PluginDecisions,
   ) {}
 
   /**
@@ -87,11 +89,27 @@ export class ApprovalsService {
 
     const message = input.message?.trim() || null;
     const status: ApprovalStatus = input.decision === 'deny' ? 'denied' : 'allowed';
+    // A write to an app account (contracts/plugins.md, "Approval cards for writes"): no Always allow (an
+    // account's rules change in its rules), and edits are checked before the answer is saved.
+    const plugin = approval.plugin;
+    if (input.inputs !== undefined && (!plugin || input.decision === 'deny')) throw invalid('Only an allowed write to an app account takes edited inputs.');
+    if (plugin && input.decision === 'always_allow') input = { ...input, decision: 'allow_once' };
+    if (plugin && input.inputs) {
+      if (!this.pluginDecisions.check) throw invalid('Edits can’t be checked on this server.');
+      await this.pluginDecisions.check(approval.id, plugin, input.inputs);
+    }
     // Only one decision counts, even when two arrive at once, and none once the card expired.
     const decided = await this.approvals
       .createQueryBuilder()
       .update()
-      .set({ status, decision: input.decision, message, decidedAt: () => 'now()', decidedBy: actor.userId })
+      .set({
+        status,
+        decision: input.decision,
+        message,
+        decidedAt: () => 'now()',
+        decidedBy: actor.userId,
+        ...(plugin && input.inputs ? { plugin: { ...plugin, edited: input.inputs } } : {}),
+      })
       .where(`"id" = :id AND "status" = 'pending' AND ("expires_at" IS NULL OR "expires_at" > now())`, { id: approval.id })
       .execute();
     if (!decided.affected) {
@@ -112,6 +130,11 @@ export class ApprovalsService {
         .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message })
         .catch((error: unknown) => this.logger.warn(`Could not record the decision on approval ${approval.id}: ${String(error)}`));
       if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
+      if (plugin && this.pluginDecisions.decided) {
+        await this.pluginDecisions
+          .decided({ approvalId: approval.id, status: status === 'denied' ? 'denied' : 'allowed', by, inputs: input.inputs ?? null })
+          .catch((error: unknown) => this.logger.error(`Approval ${approval.id}: the plugin call after the decision failed: ${String(error)}`));
+      }
       return this.view(approval, by.name);
     }
 

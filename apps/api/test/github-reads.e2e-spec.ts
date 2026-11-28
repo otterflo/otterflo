@@ -38,7 +38,7 @@ describe('GitHub reads: branches, pull requests, folders and files of a mounted 
       .set('x-hub-signature-256', githubSignature(WEBHOOK_SECRET, body))
       .send(body.toString('utf8'));
   };
-  const read = (person: Person, path: string) => person.agent.get(`/v1/repos/${mount.id}${path}`);
+  const read = (person: Person, path: string) => person.agent.get(`/v1/plugins/repos/${mount.id}${path}`);
 
   beforeAll(async () => {
     t = await startTestApp({ env: { GITHUB_PROVIDER: 'fake', GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET } });
@@ -68,10 +68,10 @@ describe('GitHub reads: branches, pull requests, folders and files of a mounted 
     ]);
 
     // Connected, and acme/web mounted in Engineering.
-    const { url } = (await alex.agent.post(`/v1/workspaces/${ws}/github/install`).expect(200)).body;
+    const { url } = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(200)).body;
     const state = new URL(url).searchParams.get('state')!;
     await alex.agent.get(`/v1/github/setup?installation_id=${INSTALLATION}&setup_action=install&state=${encodeURIComponent(state)}`).expect(302);
-    mount = (await alex.agent.post(`/v1/workspaces/${ws}/repos`).send({ repo: 'acme/web', path: '/Engineering/web' }).expect(201)).body;
+    mount = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send({ repo: 'acme/web', path: '/Engineering/web' }).expect(201)).body;
 
     // A task in Engineering whose branch it is, started by Alex.
     const created = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: engineering.id, title: 'Add CSV export' }).expect(201)).body;
@@ -158,9 +158,9 @@ describe('GitHub reads: branches, pull requests, folders and files of a mounted 
   });
 
   it("gives the repo's open pull requests, its picker details, and a task's branch its checks and commits ahead", async () => {
-    expect((await casey.agent.get(`/v1/workspaces/${ws}/repos`).expect(200)).body).toEqual([expect.objectContaining({ repo: 'acme/web', openPullRequests: 2 })]);
-    expect((await casey.agent.get(`/v1/repos/${mount.id}`).expect(200)).body.openPullRequests).toBe(2);
-    expect((await alex.agent.get(`/v1/workspaces/${ws}/github/repositories`).expect(200)).body).toEqual([
+    expect((await casey.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body).toEqual([expect.objectContaining({ repo: 'acme/web', openPullRequests: 2 })]);
+    expect((await casey.agent.get(`/v1/plugins/repos/${mount.id}`).expect(200)).body.openPullRequests).toBe(2);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/plugins/github/repositories`).expect(200)).body).toEqual([
       { repo: 'acme/web', private: true, defaultBranch: 'main', mounted: true, description: 'The storefront and checkout', language: 'TypeScript', pushedAt: '2026-11-27T09:00:00Z' },
     ]);
     const [branch] = (await casey.agent.get(`/v1/tasks/ENG-1/pull-requests?workspaceId=${ws}`).expect(200)).body as Json[];
@@ -172,18 +172,18 @@ describe('GitHub reads: branches, pull requests, folders and files of a mounted 
       const res = await read(sam, path).expect(404);
       expect(res.body.error).toEqual({ code: 'not_found', message: 'Repo not found.' });
     }
-    expect((await sam.agent.get(`/v1/workspaces/${ws}/repos`).expect(200)).body).toEqual([]);
+    expect((await sam.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body).toEqual([]);
     // Someone outside the workspace, and a mount that isn't there.
     const stranger = await t.signUp('Riley Hayes');
     await read(stranger, '/branches').expect(404);
-    await casey.agent.get('/v1/repos/00000000-0000-4000-8000-000000000000/branches').expect(404);
+    await casey.agent.get('/v1/plugins/repos/00000000-0000-4000-8000-000000000000/branches').expect(404);
   });
 
   it('answers 503 while the link is suspended, and reads again once it is back', async () => {
     await webhook('installation', { action: 'suspend' }).expect(200);
     const off = await read(casey, '/tree').expect(503);
-    expect(off.body.error.message).toBe("GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Settings › Connections.");
-    expect((await casey.agent.get(`/v1/workspaces/${ws}/repos`).expect(200)).body[0].openPullRequests).toBeNull();
+    expect(off.body.error.message).toBe("GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Settings › Plugins.");
+    expect((await casey.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body[0].openPullRequests).toBeNull();
     await webhook('installation', { action: 'unsuspend' }).expect(200);
     await read(casey, '/tree').expect(200);
   });

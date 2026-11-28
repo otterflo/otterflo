@@ -34,7 +34,7 @@ describe("the secrets API (contracts/secrets.md, Endpoints)", () => {
     await api.repos("ws-1");
     expect(calls).toEqual([
       { method: "GET", path: "/v1/workspaces/ws%201/secrets" },
-      { method: "GET", path: "/v1/workspaces/ws-1/repos" },
+      { method: "GET", path: "/v1/workspaces/ws-1/plugins/repos" },
     ]);
   });
 

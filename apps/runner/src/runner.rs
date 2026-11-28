@@ -312,8 +312,13 @@ impl Runner {
         // (contracts/workspace-view.md, "Runs").
         let view =
             crate::workspace_view::storage_proxy(&config, &|name| std::env::var(name).ok()).await?;
+        // The registry proxy: sandboxes without the internet install packages through it
+        // (contracts/agent-runs.md, "Registry proxy").
+        let registry =
+            crate::registry_proxy::start_from_config(&config, &|name| std::env::var(name).ok())
+                .await?;
         // Dependency caches for task runs' repos (contracts/agent-runs.md, "Dependency caches").
-        crate::dep_cache::install_from_config(&config, redis.clone());
+        crate::dep_cache::install_from_config(&config, redis.clone(), registry.clone());
         let coding = Arc::new(Coding {
             api: api.clone(),
             writer: writer.clone(),
@@ -356,6 +361,7 @@ impl Runner {
             // The git proxy for task runs' repos (contracts/agent-runs.md, "Git proxy").
             git,
             view,
+            registry,
         });
         let images = parse_images(
             config.images.as_deref(),

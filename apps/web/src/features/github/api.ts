@@ -5,7 +5,8 @@ import type { Run, StartRunInput } from "@/features/tasks/types";
 import type { GithubRepository, GithubStatus, RepoBranch, RepoFile, RepoMount, RepoPull, RepoTree, TaskBranch } from "./types";
 
 /*
- * GitHub's routes (contracts/github.md, "REST" and "Reads"). A server without GitHub, or a repo
+ * GitHub's routes (contracts/github.md, "REST" and "Reads"), under `plugins` since 2026-11-28
+ * (contracts/plugins.md, "Routes: old and new"). A server without GitHub, or a repo
  * whose link is gone, answers 503 `unavailable`; a ref or path that isn't there, or a server from
  * before the reads, answers 404: the screens leave that part out instead of showing an error.
  */
@@ -13,7 +14,7 @@ import type { GithubRepository, GithubStatus, RepoBranch, RepoFile, RepoMount, R
 export type Requester = <T>(method: string, path: string, body?: unknown) => Promise<T>;
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
-const mount = (mountId: string) => `/v1/repos/${encodeURIComponent(mountId)}`;
+const mount = (mountId: string) => `/v1/plugins/repos/${encodeURIComponent(mountId)}`;
 const at = (ref: string | null | undefined, path: string) => {
   const query = new URLSearchParams();
   if (ref) query.set("ref", ref);
@@ -24,12 +25,12 @@ const at = (ref: string | null | undefined, path: string) => {
 
 export function createGithubApi(request: Requester) {
   return {
-    status: (workspaceId: string) => request<GithubStatus>("GET", `${ws(workspaceId)}/github`),
-    installLink: (workspaceId: string) => request<{ url: string }>("POST", `${ws(workspaceId)}/github/install`),
-    disconnect: (workspaceId: string) => request<void>("DELETE", `${ws(workspaceId)}/github`),
-    repositories: (workspaceId: string) => request<GithubRepository[]>("GET", `${ws(workspaceId)}/github/repositories`),
-    mounts: (workspaceId: string) => request<RepoMount[]>("GET", `${ws(workspaceId)}/repos`),
-    addToFiles: (workspaceId: string, input: { repo: string; path: string }) => request<RepoMount>("POST", `${ws(workspaceId)}/repos`, input),
+    status: (workspaceId: string) => request<GithubStatus>("GET", `${ws(workspaceId)}/plugins/github`),
+    installLink: (workspaceId: string) => request<{ url: string }>("POST", `${ws(workspaceId)}/plugins/github/install`),
+    disconnect: (workspaceId: string) => request<void>("DELETE", `${ws(workspaceId)}/plugins/github`),
+    repositories: (workspaceId: string) => request<GithubRepository[]>("GET", `${ws(workspaceId)}/plugins/github/repositories`),
+    mounts: (workspaceId: string) => request<RepoMount[]>("GET", `${ws(workspaceId)}/plugins/repos`),
+    addToFiles: (workspaceId: string, input: { repo: string; path: string }) => request<RepoMount>("POST", `${ws(workspaceId)}/plugins/repos`, input),
     removeFromFiles: (mountId: string) => request<void>("DELETE", mount(mountId)),
     taskBranches: (workspaceId: string, taskId: string) =>
       request<TaskBranch[]>("GET", `/v1/tasks/${encodeURIComponent(taskId)}/pull-requests?workspaceId=${encodeURIComponent(workspaceId)}`),

@@ -1,7 +1,7 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { Fragment, useContext } from "react";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { DatabaseIcon, Folder01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { ConnectIcon, DatabaseIcon, Folder01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { queryKeys } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
@@ -12,7 +12,8 @@ import { hiddenPlaces, hiddenReason, type HiddenPlace } from "./hidden-text";
 /*
  * The hidden parts of a shared chat (W28; contracts/chat-sharing.md, "Hidden parts"): what the
  * reader learns about a part they can't see, which is where it came from and nothing more. A
- * folder shows as its team's square, a data source as a database mark.
+ * folder shows as its team's square, a data source as a database mark, an app account as the
+ * Plugins mark.
  */
 
 /**
@@ -25,10 +26,10 @@ function useLoadedTeams(): readonly Team[] | undefined {
   return active && client ? client.getQueryData<Team[]>(queryKeys.teams(active.workspace.id)) : undefined;
 }
 
-/** A folder's team square (by the folder's name), or a data source's mark. 12px, as in running text. */
+/** A folder's team square (by the folder's name), or a data source's or an app account's mark. 12px, as in running text. */
 export function PlaceMark({ place, size = 12 }: { place: HiddenPlace; size?: 12 | 20 }) {
   const teams = useLoadedTeams();
-  if (place.kind === "dataSource") {
+  if (place.kind === "dataSource" || place.kind === "plugin") {
     return (
       <span
         aria-hidden
@@ -37,7 +38,7 @@ export function PlaceMark({ place, size = 12 }: { place: HiddenPlace; size?: 12 
           size === 12 ? "size-3 rounded-[3px]" : "size-5 rounded-[5px]",
         )}
       >
-        <HugeiconsIcon icon={DatabaseIcon} strokeWidth={2.25} className={size === 12 ? "size-2" : "size-3"} />
+        <HugeiconsIcon icon={place.kind === "plugin" ? ConnectIcon : DatabaseIcon} strokeWidth={2.25} className={size === 12 ? "size-2" : "size-3"} />
       </span>
     );
   }
@@ -107,13 +108,15 @@ export function PlaceList({ places, boxed = false }: { places: readonly HiddenPl
 export function HiddenAnswer({
   sources,
   dataSources,
+  plugins,
   label = "Answer hidden",
 }: {
   sources: readonly string[] | undefined;
   dataSources?: readonly string[] | undefined;
+  plugins?: readonly string[] | undefined;
   label?: string;
 }) {
-  const places = hiddenPlaces(sources, dataSources);
+  const places = hiddenPlaces(sources, dataSources, plugins);
   const reason = hiddenReason(places);
   return (
     <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-muted px-3 py-2 text-sm">
@@ -127,6 +130,14 @@ export function HiddenAnswer({
 }
 
 /** A part of a shared chat the reader can't see: an agent's message or an approval card. */
-export function HiddenLine({ sources, dataSources }: { sources: readonly string[] | undefined; dataSources?: readonly string[] | undefined }) {
-  return <HiddenAnswer sources={sources} dataSources={dataSources} />;
+export function HiddenLine({
+  sources,
+  dataSources,
+  plugins,
+}: {
+  sources: readonly string[] | undefined;
+  dataSources?: readonly string[] | undefined;
+  plugins?: readonly string[] | undefined;
+}) {
+  return <HiddenAnswer sources={sources} dataSources={dataSources} plugins={plugins} />;
 }

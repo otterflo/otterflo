@@ -22,7 +22,7 @@ A routine is a run that starts by itself: on a schedule, on a change in a folder
 | `triggers` | 1 to 5 ("Triggers") |
 | `limits` | `{ maxRunsPerDay }`: 1–288, default 24 ("Limits") |
 | `state` | `active` or `paused` |
-| `pausedReason` | `manual`, `failures`, `owner_left`, `lost_access` or `taken_over`; null while active |
+| `pausedReason` | `manual`, `failures`, `owner_left`, `lost_access`, `taken_over` or `plugin_disconnected`; null while active |
 | `pausedAt`, `pausedBy` | When, and who (`{ userId, name }`, null when Otterflo paused it) |
 | `runsToday` | Runs it started today (UTC), against `maxRunsPerDay` |
 | `nextRunAt` | The earliest `nextAt` of its schedule triggers; null without one or while paused |
@@ -57,9 +57,10 @@ A create or change that adds a webhook trigger, a rotation of its secret, and a 
 | `lost_access` | At a firing, its owner can't read its folder any more, or its project folder is gone | Its owner |
 | `owner_left` | Its owner left or was removed from the workspace (seen within about 15 seconds) | The workspace's owners and admins, worked out when the Inbox is read |
 | `taken_over` | Someone took it over | Its new owner, and its previous owner while they are a member |
+| `plugin_disconnected` | An account its runs used in the last 30 days was disconnected (`contracts/plugins.md`, "Disconnecting"). Message: "Paused: hello@acme.example was disconnected. Connect it again, or change the routine." | Its owner |
 
 - `POST …/resume` makes it `active` again and starts the failure count over. Schedules carry on from the next slot after now: slots that passed while it was paused aren't fired or recorded.
-  - Its owner, or an owner or admin, may resume one paused for `manual`, `failures` or `taken_over`: it keeps acting for its owner, so that doesn't change what it does.
+  - Its owner, or an owner or admin, may resume one paused for `manual`, `failures`, `taken_over` or `plugin_disconnected`: it keeps acting for its owner, so that doesn't change what it does.
   - One paused for `lost_access` resumes too; the access check runs again at its next firing, which pauses it again if its owner still can't read its folder.
   - One paused for `owner_left` comes back only through a take-over: resume answers `409` (`details.pausedReason: "owner_left"`), as it does for any routine whose owner is no longer a member.
 - While paused, changes are not listened to and schedules don't fire. A webhook that arrives is recorded as skipped (`paused`). Run now works while paused: it is the owner asking.

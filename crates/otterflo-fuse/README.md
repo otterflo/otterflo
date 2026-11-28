@@ -6,7 +6,7 @@ License: MIT (`LICENSE`), like `crates/otterflo-chunk` and `crates/otterflo-sync
 
 It is built on the sync engine (`crates/otterflo-sync`): the engine's storage client (retries, `401` refresh), its tokens and its chunk cache. The engine's `engine/view.rs` adds what a view needs: listings stored nowhere, manifests, checked chunks, a fresh token's roots, and commits that report conflicts instead of keeping both.
 
-The runner mounts it in E2B sandboxes with `WORKSPACE_VIEW=fuse`, off by default until FUSE is in the product's E2B templates (decided, not built yet): the contract's "Runs" has how, and what is still to do.
+The runner mounts it in E2B sandboxes with `WORKSPACE_VIEW=fuse`, E2B's default since 2026-11-28, when FUSE went into the product's E2B templates: the contract's "Runs" has how, and what is still to do.
 
 ## Layout
 

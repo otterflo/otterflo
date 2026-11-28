@@ -55,17 +55,18 @@ An agent acting for a person gets a token with `act` set, and where possible few
 
 ### Run tokens
 
-The runner's storage tokens for a run (`POST /internal/runs/:runId/storage-token`) can `list` and `read` what the run's person can open, and `write` only where the run may change files (decided 2026-11-27). The runner copies a task run's folder in with them, or lets the run's workspace view use them through its storage proxy (`contracts/workspace-view.md`, "Runs"), so the view shows the person's tree.
+The runner's storage tokens for a run (`POST /internal/runs/:runId/storage-token`) can `list` and `read` what the run's person can open, narrowed to what the people who will see the run's work can open, and `write` only where the run may change files (decided 2026-11-27; task runs narrowed 2026-11-28). The runner copies a task run's folder in with them, or lets the run's workspace view use them through its storage proxy (`contracts/workspace-view.md`, "Runs"), so the view shows the person's tree.
 
 | Run | `list` and `read` | `write` |
 |---|---|---|
-| A task run | Every share root its person can open | The share root of the task's folder, as the task is now, where the person has `write` there. The runner changes files in the folder itself only |
+| A task run | The share roots that every member of the task's team could open when the run started, of those its person can open. The task's own team folder is always one of them | The share root of the task's folder, as the task is now, where the person has `write` there. The runner changes files in the folder itself only |
 | A chat run, in a chat only its person read when the run started | Every share root its person can open | None: a chat run changes files through the MCP server's tools, with their approvals |
 | A chat run, in a chat already shared when the run started | The share roots that every reader of the chat could open then, of those its person can open | None |
 
+- **A task run is narrowed to its team** (a lead decision, 2026-11-28). The whole team sees a task's run and what it writes (`contracts/agent-runs.md`, "Who can see runs"), so the run reads only folders every one of them can open, and its output can't carry what some of them can't see. The team's members are the people who can reach its team folder: every member of the workspace for General, else the team's members. Owners and admins narrow nothing, as they open every folder; the run's person counts whether or not they are in the team. It is worked out once, like a chat run's, and kept with the run (`run_storage_scopes`): someone who joins the team during the run doesn't narrow it.
 - **Narrowed at the start.** A chat run's readers are read once, when the runner first reads the run's context or asks for its first token, whichever comes first, and the narrowing is kept with the run (`run_storage_scopes`). It is the workspace map's rule, at the same moment (`contracts/workspace-map.md`, "The run context"): owners and admins narrow nothing, as they open every folder, and the run's person counts as a reader whether or not they are in the chat. Someone the chat is shared with during the run doesn't narrow it; what the run reads after that is reported, and hidden from them (`contracts/chat-sharing.md`, "Hidden parts").
 - **Access now.** Every token is minted from what the person can open at that moment, within the narrowing, so a root they lost is gone from the next token.
-- **No token** (`403`): its person left the workspace, or a task run's person can no longer reach the task's folder. A chat run whose narrowing leaves none of its person's roots gets a token with no roots: its view is empty.
+- **No token** (`403`): its person left the workspace, or a task run's person can no longer reach the task's folder. A chat run whose narrowing leaves none of its person's roots gets a token with no roots: its view is empty. A task run's narrowing always holds its team folder.
 - **Remote runners** (`contracts/remote-runners.md`) never mount the view, so their route keeps a task run's token to its folder's share root, as before, and gives chat runs none (`400`).
 - **The MCP server's tokens are unchanged:** the calls a task run's agent makes with its run's token get the root of its task's team folder only, as the task is now. When the person can no longer reach that root, they get no token.
 

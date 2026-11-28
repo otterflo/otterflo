@@ -75,8 +75,13 @@ export const tasksApi = {
   getRun: (runId: string) => api.request<Run>("GET", `/v1/runs/${encodeURIComponent(runId)}`),
   stopRun: (runId: string) => api.request<void>("POST", `/v1/runs/${encodeURIComponent(runId)}/stop`),
   pendingApprovals: (workspaceId: string) => api.request<Approval[]>("GET", `${ws(workspaceId)}/approvals?status=pending`),
-  answerApproval: (approvalId: string, decision: ApprovalDecision, message?: string) =>
-    api.request<unknown>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, message ? { decision, message } : { decision }),
+  /** `inputs`: a write card's edited calls, one per item, null for one taken out (contracts/plugins.md, "Answers"). */
+  answerApproval: (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) =>
+    api.request<unknown>("POST", `/v1/approvals/${encodeURIComponent(approvalId)}`, {
+      decision,
+      ...(message ? { message } : {}),
+      ...(inputs ? { inputs } : {}),
+    }),
 };
 
 /** The current task a stale `baseVersion` came back with (`409`, `error.current`), or null. */

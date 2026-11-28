@@ -86,7 +86,10 @@ describe("targets", () => {
     expect(pathIn("acme", at.project({ id: ID, name: "Spring launch" }))).toBe(`/w/acme/projects/spring-launch-${HEX}`);
     expect(pathIn("acme", at.team({ id: ID, name: "Marketing" }))).toBe(`/w/acme/tasks/teams/marketing-${HEX}`);
     expect(pathIn("acme", at.teamProjects({ id: ID, name: "Marketing" }))).toBe(`/w/acme/tasks/teams/marketing-${HEX}/projects`);
-    expect(pathIn("acme", at.connection({ id: ID, name: "Larkspur" }))).toBe(`/w/acme/connections/larkspur-${HEX}`);
+    expect(pathIn("acme", at.database({ id: ID, name: "Larkspur" }))).toBe(`/w/acme/plugins/larkspur-${HEX}`);
+    expect(pathIn("acme", at.plugins())).toBe("/w/acme/plugins");
+    expect(pathIn("acme", at.pluginAccount({ id: ID, handle: "hello@acme.example" }))).toBe(`/w/acme/settings/plugins/accounts/hello-acme-example-${HEX}`);
+    expect(pathIn("acme", at.settings("plugins/postgres"))).toBe("/w/acme/settings/plugins/postgres");
     expect(pathIn("acme", at.table({ id: ID, name: "Larkspur" }, "public.contacts"))).toBe(`/w/acme/tables/larkspur-${HEX}/public.contacts`);
     expect(pathIn("acme", at.settings("members"))).toBe("/w/acme/settings/members");
     expect(pathIn("acme", at.settings())).toBe("/w/acme/settings");
@@ -132,7 +135,11 @@ describe("old links", () => {
     expect(legacyTarget(`/tasks/projects/${ID}`, "?tab=files")).toBe(`/projects/${HEX}?tab=files`);
     expect(legacyTarget(`/tasks/teams/${ID}`, "?view=list")).toBe(`/tasks/teams/${HEX}?view=list`);
     expect(legacyTarget(`/tasks/teams/${ID}/projects`, "")).toBe(`/tasks/teams/${HEX}/projects`);
-    expect(legacyTarget(`/connections/${ID}`, "?tab=masking")).toBe(`/connections/${HEX}?tab=masking`);
+    // Connections became Plugins (contracts/plugins.md): old links land on Plugins.
+    expect(legacyTarget(`/connections/${ID}`, "?tab=masking")).toBe(`/plugins/${HEX}?tab=masking`);
+    expect(legacyTarget("/connections", "")).toBe("/plugins");
+    expect(legacyTarget("/settings/connections", "?github=connected")).toBe("/settings/plugins?github=connected");
+    expect(legacyTarget("/settings/connections/postgres", "")).toBe("/settings/plugins/postgres");
     expect(legacyTarget("/search", "?q=launch")).toBe("/search?q=launch");
     expect(legacyTarget("/inbox", "")).toBe("/inbox");
     expect(legacyTarget("/settings/members", "")).toBe("/settings/members");

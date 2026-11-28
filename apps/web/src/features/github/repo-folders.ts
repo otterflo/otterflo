@@ -8,7 +8,7 @@ import type { RepoMount } from "./types";
 
 /*
  * Repo folders in Files (W113d, W114a–c): the tree's folders where a repo is mounted, found by
- * path from `GET …/repos`. Storage keeps the folder (empty: git owns what is in it), so the tree
+ * path from `GET …/plugins/repos`. Storage keeps the folder (empty: git owns what is in it), so the tree
  * has a node for it.
  */
 

@@ -17,12 +17,13 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { agentDisplayName } from "@/lib/agents";
 import { Markdown } from "@/lib/markdown";
 import { firstName, formatDay, timeAgo } from "./format";
-import { useAddComment } from "./queries";
+import { useAddComment, useAnswerApproval } from "./queries";
 import { ApprovalCard, RunCard } from "./run-card";
 import { isGitPush } from "@/features/github/push-body";
 import { TaskGitPushCard, TaskRunGithub } from "@/features/github/task-code";
+import { PluginApprovalCard, type PluginDecision } from "@/features/plugins/approval-card";
 import { fixNote, wasFixed } from "./task-fixes";
-import type { RunView } from "./run-events";
+import type { RunApproval, RunView } from "./run-events";
 import { AgentTile, PersonMark } from "./task-bits";
 import type { ActivityItem, AuthorRef, Change, Run } from "./types";
 
@@ -323,7 +324,10 @@ function RunItem({
       />
       <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} onStartAgain={onStartAgain} starting={starting} />
       {asking.map((approval) =>
-        // A push to GitHub (W115a) has its own card: the branch, its commits, Push and open.
+        // A write to an app account (W125) shows what goes out: Send, Edit the draft, Not now.
+        approval.plugin ? (
+          <TaskPluginApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
+        ) : // A push to GitHub (W115a) has its own card: the branch, its commits, Push and open.
         isGitPush(approval.tool) ? (
           <TaskGitPushCard key={approval.id} approval={approval} run={run} workspaceId={workspaceId} taskId={taskId} />
         ) : (
@@ -367,5 +371,25 @@ function CommentComposer({ workspaceId, taskId }: { workspaceId: string; taskId:
         </Kbd>
       </div>
     </div>
+  );
+}
+
+/** W125's card in a task's activity: the answer goes to `POST /v1/approvals/:id`, with the edits. */
+function TaskPluginApprovalCard({ approval, agentName, viewerId, workspaceId }: { approval: RunApproval; agentName: string; viewerId: string; workspaceId: string }) {
+  const answer = useAnswerApproval(workspaceId);
+  const [sent, setSent] = useState<PluginDecision | undefined>(undefined);
+  if (!approval.plugin) return null;
+  return (
+    <PluginApprovalCard
+      approval={{ ...approval, plugin: approval.plugin }}
+      agentName={agentName}
+      viewerId={viewerId}
+      deciding={sent}
+      onDecide={(decision, inputs) => {
+        setSent(decision);
+        answer.mutate({ approvalId: approval.id, decision, inputs }, { onError: () => setSent(undefined) });
+      }}
+      className="w-full"
+    />
   );
 }

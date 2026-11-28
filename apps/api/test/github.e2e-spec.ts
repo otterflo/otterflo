@@ -87,9 +87,9 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
   });
 
   it('connects the workspace: an owner installs the App, and GitHub sends them back', async () => {
-    expect((await sam.agent.get(`/v1/workspaces/${ws}/github`).expect(200)).body).toEqual({ configured: true, provider: 'fake', actsAs: 'app', installation: null });
-    await casey.agent.post(`/v1/workspaces/${ws}/github/install`).expect(403);
-    const { url } = (await alex.agent.post(`/v1/workspaces/${ws}/github/install`).expect(200)).body;
+    expect((await sam.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body).toEqual({ configured: true, provider: 'fake', actsAs: 'app', installation: null });
+    await casey.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(403);
+    const { url } = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(200)).body;
     const state = new URL(url).searchParams.get('state')!;
     expect(state).toBeTruthy();
 
@@ -100,27 +100,28 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     expect(forged.headers.location).toContain('github=error');
 
     const back = await alex.agent.get(`/v1/github/setup?installation_id=${INSTALLATION}&setup_action=install&state=${encodeURIComponent(state)}`).expect(302);
-    expect(back.headers.location).toBe('http://localhost:4301/settings/connections?github=connected');
-    const status = (await alex.agent.get(`/v1/workspaces/${ws}/github`).expect(200)).body;
+    const { slug } = (await alex.agent.get(`/v1/workspaces/${ws}`).expect(200)).body;
+    expect(back.headers.location).toBe(`http://localhost:4301/w/${slug}/settings/plugins?github=connected`);
+    const status = (await alex.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body;
     expect(status.installation).toMatchObject({ id: INSTALLATION, account: { login: 'acme', type: 'Organization' }, suspended: false, installedBy: { userId: alex.userId } });
-    await alex.agent.post(`/v1/workspaces/${ws}/github/install`).expect(409);
+    await alex.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(409);
 
     // An installation belongs to one workspace.
     const other = await t.signUp('Dana Brooks');
     const otherWs = (await t.createWorkspace(other.agent, 'Elsewhere')).id;
-    const otherState = new URL((await other.agent.post(`/v1/workspaces/${otherWs}/github/install`).expect(200)).body.url).searchParams.get('state')!;
+    const otherState = new URL((await other.agent.post(`/v1/workspaces/${otherWs}/plugins/github/install`).expect(200)).body.url).searchParams.get('state')!;
     const taken = await other.agent.get(`/v1/github/setup?installation_id=${INSTALLATION}&state=${encodeURIComponent(otherState)}`).expect(302);
     expect(decodeURIComponent(taken.headers.location)).toContain('belongs to another workspace');
 
-    expect((await alex.agent.get(`/v1/workspaces/${ws}/github/repositories`).expect(200)).body).toEqual([
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/plugins/github/repositories`).expect(200)).body).toEqual([
       { repo: 'acme/app', private: true, defaultBranch: 'main', mounted: false, description: null, language: null, pushedAt: null },
       { repo: 'acme/lib', private: true, defaultBranch: 'main', mounted: false, description: null, language: null, pushedAt: null },
     ]);
   });
 
   it('mounts a repo at a real path in a team folder: never inside another repo, never over files', async () => {
-    await casey.agent.post(`/v1/workspaces/${ws}/repos`).send({ repo: 'acme/app', path: '/Engineering/projects/app' }).expect(403);
-    mount = (await alex.agent.post(`/v1/workspaces/${ws}/repos`).send({ repo: 'acme/app', path: '/engineering/projects/app' }).expect(201)).body;
+    await casey.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send({ repo: 'acme/app', path: '/Engineering/projects/app' }).expect(403);
+    mount = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send({ repo: 'acme/app', path: '/engineering/projects/app' }).expect(201)).body;
     expect(mount).toMatchObject({
       kind: 'repo',
       workspaceId: ws,
@@ -157,7 +158,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     expect(beside.status).toBe(201);
 
     const refused = async (body: Json, status: number, message: RegExp) => {
-      const res = await alex.agent.post(`/v1/workspaces/${ws}/repos`).send(body).expect(status);
+      const res = await alex.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send(body).expect(status);
       expect(res.body.error.message).toMatch(message);
     };
     await refused({ repo: 'acme/lib', path: '/Engineering/projects/app/libs' }, 409, /inside the repo acme\/app/);
@@ -185,11 +186,11 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     expect(map.folder.children).toEqual([expect.objectContaining({ kind: 'repo', path: '/Engineering/projects/app', repo: { repo: 'acme/app', defaultBranch: 'main', build: null, test: null } })]);
 
     // Who sees it: whoever can read its folder.
-    expect((await casey.agent.get(`/v1/workspaces/${ws}/repos`).expect(200)).body.map((m: Json) => m.repo)).toEqual(['acme/app']);
-    expect((await sam.agent.get(`/v1/workspaces/${ws}/repos`).expect(200)).body).toEqual([]);
-    await sam.agent.get(`/v1/repos/${mount.id}`).expect(404);
-    await casey.agent.delete(`/v1/repos/${mount.id}`).expect(403);
-    expect((await alex.agent.get(`/v1/workspaces/${ws}/github/repositories?q=app`).expect(200)).body).toEqual([
+    expect((await casey.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body.map((m: Json) => m.repo)).toEqual(['acme/app']);
+    expect((await sam.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body).toEqual([]);
+    await sam.agent.get(`/v1/plugins/repos/${mount.id}`).expect(404);
+    await casey.agent.delete(`/v1/plugins/repos/${mount.id}`).expect(403);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/plugins/github/repositories?q=app`).expect(200)).body).toEqual([
       { repo: 'acme/app', private: true, defaultBranch: 'main', mounted: true, description: null, language: null, pushedAt: null },
     ]);
   });
@@ -457,10 +458,38 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     expect((await webhook('pull_request', { action: 'opened', pull_request: { number: 3, state: 'open', head: { ref: 'feature/x', sha: '2'.repeat(40) }, base: { ref: 'main' } } })).body).toEqual({ status: 'ignored' });
   });
 
+  it("points a task run's agent to its checkout where the run has it: copied in, or in the workspace view", async () => {
+    const created = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: engineering.id, title: 'Update the readme' }).expect(201)).body;
+    const runId = (await alex.agent.post(`/v1/tasks/${created.id}/runs?workspaceId=${ws}`).send({ agent: 'opencode', mode: 'accept_edits' }).expect(201)).body.id as string;
+    const ctx = await contextOf(runId);
+    const client = new Client({ name: 'opencode', version: '2.3.2' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${ctx.mcp.token}` } } }));
+    const refusal = async () => {
+      const refused = (await client.callTool({ name: 'write_file', arguments: { path: '/Engineering/projects/app/README.md', content: '# App' } })) as Json;
+      expect(refused.isError).toBe(true);
+      return refused.content[0].text as string;
+    };
+    const intro = "/Engineering/projects/app is the GitHub repo acme/app. Git owns the files there, so Otterflo doesn't save them as versions.";
+    try {
+      // The run's folder, /Engineering, copied into /workspace: the checkout is under it.
+      expect(await refusal()).toBe(`${intro} Change them in your checkout at /workspace/projects/app, commit, and they leave as a pull request.`);
+      // The runner says the run mounts the workspace view: the checkout is at the repo's own path there.
+      await emit(runId, 'run.started', { workspaceView: true });
+      await eventually(async () => {
+        const { rows } = await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'run.started'`, [runId]);
+        return rows[0]?.data.workspaceView === true ? true : undefined;
+      });
+      expect(await refusal()).toBe(`${intro} Change them in your checkout at /workspace/Engineering/projects/app, commit, and they leave as a pull request.`);
+    } finally {
+      await client.close();
+    }
+    await finish(runId);
+  });
+
   it('unmounts: the links go, the folder takes writes again, and runs get no repo', async () => {
     const folder = [...t.storage.nodes.values()].find((n) => n.workspaceId === ws && !n.deleted && t.storage.pathOf(n) === '/Engineering/projects/app')!;
-    await alex.agent.delete(`/v1/repos/${mount.id}`).expect(204);
-    expect((await alex.agent.get(`/v1/workspaces/${ws}/repos`).expect(200)).body).toEqual([]);
+    await alex.agent.delete(`/v1/plugins/repos/${mount.id}`).expect(204);
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body).toEqual([]);
     expect(t.storage.repoFolders.has(folder.id)).toBe(false);
     const created = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: engineering.id, title: 'No repo now' }).expect(201)).body;
     const runId = (await alex.agent.post(`/v1/tasks/${created.id}/runs?workspaceId=${ws}`).send({ agent: 'opencode' }).expect(201)).body.id;

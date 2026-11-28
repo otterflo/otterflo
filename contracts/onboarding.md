@@ -317,7 +317,7 @@ DomainJoin: `{ "domain": "acme.example", "enabled": true, "available": true, "re
 
 ## Tools (W59)
 
-`tools.detected` lists the tools the lookup found, read only: they are written in `company.md` and nothing is imported. Their import cards come with Connections, later.
+`tools.detected` lists the tools the lookup found, read only: they are written in `company.md` and nothing is imported. Their import cards come with Plugins, later.
 
 ### A database
 
@@ -326,9 +326,9 @@ The existing data source flow (`contracts/data-sources.md`) in two calls:
 | Method and path | Who | Body | Answer |
 |---|---|---|---|
 | `POST /v1/workspaces/:id/onboarding/database` | Owners, admins | `{ "name", "teamId"?, "connection": { host, port?, database, user, password?, sslMode? }, "schemas"? }` | `201 { "source", "check", "personal": [{ "schema", "table", "column", "type", "mask", "reason" }], "columns": 42 }` |
-| `POST /v1/workspaces/:id/onboarding/database/:sourceId/rules` | Owners, admins | `{ "columns"?: [{ "schema", "table", "column", "level", "mask"? }] }` | `200` the rules, as `GET /v1/sources/:id/rules` |
+| `POST /v1/workspaces/:id/onboarding/database/:sourceId/rules` | Owners, admins | `{ "columns"?: [{ "schema", "table", "column", "level", "mask"? }] }` | `200` the rules, as `GET /v1/plugins/databases/:databaseId/rules` |
 
-- The first creates the source (in the team folder `teamId`, General by default) and tests it, as `POST /v1/workspaces/:id/sources` and `POST /v1/sources/:id/test` do. `personal` lists the columns whose names look personal, with the suggested mask (the source's suggestions); `columns` counts every column. A test that fails still answers `201`, with the `check` that says why; when no runner answers, the source is kept `untested` (`check.status: "untested"`): test it again with `POST /v1/sources/:id/test`. A name that is taken answers `409`, as for any source.
+- The first creates the source (in the team folder `teamId`, General by default) and tests it, as `POST /v1/workspaces/:id/plugins/databases` and `POST /v1/plugins/databases/:databaseId/test` do. `personal` lists the columns whose names look personal, with the suggested mask (the source's suggestions); `columns` counts every column. A test that fails still answers `201`, with the `check` that says why; when no runner answers, the source is kept `untested` (`check.status: "untested"`): test it again with `POST /v1/plugins/databases/:databaseId/test`. A name that is taken answers `409`, as for any source.
 - The second applies what the person confirmed, as W59 shows it ("4 columns look personal · Masked for everyone until you change it"): an audience **Everyone** (the team General, so every member) and, for every column, `masked` with its suggested mask when it looks personal and `visible` otherwise; the default audience gets `hidden` and `visible`. `columns` overrides any column's level (`visible`, `masked` or `hidden`) and mask. It replaces the source's audiences and rules, and is the admin's own choice: the data sources rule that suggestions are never applied on their own still holds outside onboarding.
 - Both record the source in `tools.sourceId`, for the first result.
 

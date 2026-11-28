@@ -112,8 +112,10 @@ export type SettingsPage =
   | "members"
   | "teams"
   | "api-keys"
-  | "connections"
-  | "connections/postgres"
+  // Settings › Plugins (W120, W124a–b; contracts/plugins.md), Connect Postgres (W37) and GitHub (W113a–b).
+  | "plugins"
+  | "plugins/postgres"
+  | "plugins/github"
   // Settings › Secrets (W117a–c, contracts/secrets.md).
   | "secrets"
   | "models"
@@ -159,8 +161,13 @@ export const at = {
   newRoutine: () => page("/routines/new"),
   routine: (routine: NamedRef) => page("/routines/$routine", { routine: namedParam(routine) }),
   editRoutine: (routine: NamedRef) => page("/routines/$routine/edit", { routine: namedParam(routine) }),
-  connections: () => page("/connections"),
-  connection: (source: NamedRef) => page("/connections/$source", { source: namedParam(source) }),
+  /** The Plugins activity (W38, W39): the databases in the person's team folders. */
+  plugins: () => page("/plugins"),
+  /** A database's page in the Plugins activity: `/plugins/prod-database-4f0e…`. */
+  database: (source: NamedRef) => page("/plugins/$source", { source: namedParam(source) }),
+  /** An app account in Settings › Plugins (W122): `/settings/plugins/accounts/hello-acme-example-4f0e…`. */
+  pluginAccount: (account: { id: string; handle?: string | null }) =>
+    page("/settings/plugins/accounts/$account", { account: slugWithId(account.handle, account.id) }),
   settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),
   /** A remote runner's page in Settings › Runners (W101): `/settings/runners/alexs-mac-4f0e…`. */
   runner: (runner: NamedRef) => page("/settings/runners/$runner", { runner: namedParam(runner) }),
@@ -225,6 +232,9 @@ export function onFilesPage(pathname: string): boolean {
 /** Where the paths of workspace pages used to start, before `/w/{slug}`. */
 const OLD_PREFIXES = ["chats", "tasks", "search", "inbox", "connections", "settings", "monitors", "routines"];
 
+/** Connections became Plugins (2026-11-28, contracts/plugins.md): its old links land on Plugins. */
+const RENAMED_SETTINGS: Record<string, string> = { connections: "plugins", "connections/postgres": "plugins/postgres" };
+
 /**
  * Where an old link without `/w/` goes, as a path inside the workspace with its query
  * (`/tasks/MKT-12`, `/files/4f0e…?chat=…`), or null when it isn't one. contracts/web-addresses.md,
@@ -257,7 +267,11 @@ export function legacyTarget(pathname: string, searchStr: string): string | null
   // Monitors was the placeholder Routines replaced.
   if (first === "monitors") return withQuery("/routines");
   if (first === "chats" && second) return withQuery(`/${encode(["chats", compactId(second)])}`);
-  if (first === "connections" && second) return withQuery(`/${encode(["connections", compactId(second)])}`);
+  if (first === "connections") return withQuery(second ? `/${encode(["plugins", compactId(second)])}` : "/plugins");
+  if (first === "settings" && second) {
+    const renamed = RENAMED_SETTINGS[parts.slice(1).join("/")];
+    if (renamed) return withQuery(`/settings/${renamed}`);
+  }
   if (first === "tasks" && second === "projects" && third) return withQuery(`/${encode(["projects", compactId(third)])}`);
   if (first === "tasks" && second === "teams" && third) {
     return withQuery(`/${encode(["tasks", "teams", compactId(third), ...(fourth ? [fourth] : [])])}`);

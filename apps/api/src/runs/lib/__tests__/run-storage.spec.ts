@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { limitWrites, narrowGrants } from '../../../tokens/services/storage-access.service.js';
 import { type RootGrants, rootGrants } from '../../../tokens/lib/access-token.js';
 import { chatMapScope } from '../../../workspace-map/lib/chat-scope.js';
-import { allows, narrowingOf, runTokenOptions } from '../run-storage.js';
+import { allows, narrowingOf, runTokenOptions, teamNarrowing } from '../run-storage.js';
 
 const GENERAL = '00000000-0000-4000-8000-0000000000a1';
 const MARKETING = '00000000-0000-4000-8000-0000000000a2';
@@ -28,6 +28,45 @@ describe("a run's storage token", () => {
     expect(minted(owner, options)).toEqual({ '*': ['list', 'read'], [MARKETING]: ['list', 'read', 'write'] });
     // Without write in the folder's root, it writes nowhere.
     expect(minted({ [MARKETING]: ['list', 'read'] }, options)).toEqual({ [MARKETING]: ['list', 'read'] });
+  });
+
+  it("for a task run reads only what every member of its team can open, its folder's root always among them", () => {
+    // Marketing's members: Alex (the run's person, who opens every folder), Sam (General and
+    // Marketing) and Dana (General, Marketing and Finance). Sam can't open Finance.
+    const narrowing = teamNarrowing('u-alex', [
+      { userId: 'u-alex', access: { all: true, roots: new Set() } },
+      { userId: 'u-sam', access: { all: false, roots: new Set([GENERAL, MARKETING]) } },
+      { userId: 'u-dana', access: { all: false, roots: new Set([GENERAL, MARKETING, FINANCE]) } },
+    ]);
+    expect(narrowing).toEqual({ shared: true, roots: [GENERAL, MARKETING].sort() });
+    const options = runTokenOptions({ kind: 'task' }, { taskRoot: MARKETING, narrowing });
+    expect(minted(owner, options)).toEqual({ [GENERAL]: ['list', 'read'], [MARKETING]: ['list', 'read', 'write'] });
+    expect(minted(member, options)).toEqual({ [GENERAL]: ['list', 'read'], [MARKETING]: ['list', 'read', 'write'] });
+    // A narrowing that misses the task's folder (it moved since) still reaches the folder.
+    const moved = runTokenOptions({ kind: 'task' }, { taskRoot: FINANCE, narrowing });
+    expect(moved.onlyRoots).toEqual([GENERAL, MARKETING, FINANCE].sort());
+    expect(minted(member, moved)).toEqual({ [GENERAL]: ['list', 'read'], [MARKETING]: ['list', 'read'], [FINANCE]: ['list', 'read', 'write'] });
+  });
+
+  it('for a task run in a team of its person, owners and admins, narrows nothing', () => {
+    expect(teamNarrowing('u-sam', [{ userId: 'u-sam', access: { all: false, roots: new Set([GENERAL, MARKETING]) } }])).toEqual({ shared: false, roots: null });
+    // The run's person narrows nothing whether or not they are among the members: their own access is the ceiling.
+    expect(teamNarrowing('u-sam', [])).toEqual({ shared: false, roots: null });
+    const narrowing = teamNarrowing('u-sam', [
+      { userId: 'u-sam', access: { all: false, roots: new Set([GENERAL, MARKETING]) } },
+      { userId: 'u-alex', access: { all: true, roots: new Set() } },
+    ]);
+    expect(narrowing).toEqual({ shared: true, roots: null });
+    expect(minted(member, runTokenOptions({ kind: 'task' }, { taskRoot: MARKETING, narrowing }))).toEqual({
+      [GENERAL]: ['list', 'read'],
+      [MARKETING]: ['list', 'read', 'write'],
+      [FINANCE]: ['list', 'read'],
+    });
+  });
+
+  it('for a task run in a folder no team owns, reads that folder only', () => {
+    const options = runTokenOptions({ kind: 'task' }, { taskRoot: MARKETING, narrowing: { shared: false, roots: [] } });
+    expect(minted(owner, options)).toEqual({ [MARKETING]: ['list', 'read', 'write'] });
   });
 
   it('for a chat only its person reads, reads every root they can open and writes nothing', () => {

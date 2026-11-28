@@ -97,6 +97,9 @@ interface RunSpendRow {
   included: boolean;
   /** As text, like `month`. */
   included_day: string | null;
+  /** What its plugin calls hold now, and spent (contracts/plugins.md, "Spend"): apart from model spend. */
+  plugin_held_cents: string;
+  plugin_spent_cents: string;
 }
 
 /** The two included caps' implicit budgets (contracts/spend.md, "Included AI"). Never in `spend_budgets`. */
@@ -112,7 +115,7 @@ const INCLUDED_MESSAGES = {
 /** The day a run counts in for the daily cap, UTC: `YYYY-MM-DD`. */
 export const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 
-const RUN_COLUMNS = `"run_id", "workspace_id", "month"::text AS "month", "user_id", "team_id", "money", "limit_cents", "borrowed_cents", "held_cents", "spent_cents", "settled_at", "included", "included_day"::text AS "included_day"`;
+const RUN_COLUMNS = `"run_id", "workspace_id", "month"::text AS "month", "user_id", "team_id", "money", "limit_cents", "borrowed_cents", "held_cents", "spent_cents", "settled_at", "included", "included_day"::text AS "included_day", "plugin_held_cents", "plugin_spent_cents"`;
 
 interface BudgetRow {
   id: string;
@@ -435,7 +438,8 @@ export class LedgerService {
       const allowances = await this.allowancesOf(tx, runId);
       const plan = planGrant({
         budgets: withAllowances(budgets, allowances),
-        runRemainingCents: run.limit_cents - used,
+        // The run's own limit covers its plugin calls too (contracts/plugins.md, "Spend").
+        runRemainingCents: run.limit_cents - used - num(run.plugin_spent_cents) - num(run.plugin_held_cents),
         minCents: input.minCents,
         wantCents: input.wantCents,
       });
@@ -544,6 +548,67 @@ export class LedgerService {
       await this.notices.reached(done.run.workspace_id, done.month, budgets);
     }
     return true;
+  }
+
+  /**
+   * Holds money for a plugin call (contracts/plugins.md, "Spend"): what PrimaryAPI's quote says it
+   * costs at most, out of every monthly budget that charges the run (or, without a run, the
+   * person's and the workspace's) and out of the run's own limit while the run goes. A call that
+   * doesn't fit is refused with `403` `budget_spent`. Answers the month it counts in.
+   */
+  async pluginHold(input: { runId: string | null; workspaceId: string; userId: string; teamId: string | null; cents: number }): Promise<string> {
+    const cost = cents(input.cents);
+    const outcome = await this.dataSource.transaction(async (tx) => {
+      const rows: RunSpendRow[] = input.runId && isUuid(input.runId) ? await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [input.runId]) : [];
+      const run = rows[0] ?? null;
+      const charge = run ? { workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id } : { workspaceId: input.workspaceId, userId: input.userId, teamId: input.teamId };
+      const month = run ? run.month : monthOf(new Date());
+      if (cost <= 0 || (run && !run.money)) return { month, refused: null };
+      const subjects = subjectsOf(charge);
+      await this.lockTotals(tx, charge.workspaceId, month, subjects);
+      const budgets = await this.budgetsFor(charge.workspaceId, month, { userId: charge.userId, teamId: charge.teamId }, tx);
+      const short = budgets.find((budget) => budget.limitCents - budget.spentCents - budget.heldCents < cost);
+      if (short) return { month, refused: short };
+      if (run && !run.settled_at) {
+        const used = Math.max(num(run.borrowed_cents), num(run.spent_cents) + num(run.held_cents)) + num(run.plugin_spent_cents) + num(run.plugin_held_cents);
+        if (run.limit_cents - used < cost) return { month, refused: 'run' as const, limit: run.limit_cents };
+      }
+      await this.addToTotals(tx, charge.workspaceId, month, subjects, 0, cost);
+      if (run) await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = "plugin_held_cents" + $2 WHERE "run_id" = $1`, [run.run_id, cost]);
+      return { month, refused: null };
+    });
+    if (outcome.refused === 'run') {
+      throw spendError('budget_spent', `This run's spending limit of ${dollars((outcome as { limit: number }).limit)} is used up, so the call did not run.`, 403, {
+        budget: null,
+        month: monthKey(outcome.month),
+      });
+    }
+    if (outcome.refused) {
+      throw spendError('budget_spent', `${refusalSummary(outcome.refused, outcome.month)} The call did not run. An owner or admin can raise the budget.`, 403, {
+        budget: budgetRef(outcome.refused),
+        month: monthKey(outcome.month),
+      });
+    }
+    return outcome.month;
+  }
+
+  /** Charges a plugin call what it cost, and lets go of what `pluginHold` held for it. */
+  async pluginSettle(input: { runId: string | null; workspaceId: string; userId: string; teamId: string | null; month: string; heldCents: number; spentCents: number }): Promise<void> {
+    const held = cents(input.heldCents);
+    const spent = cents(input.spentCents);
+    if (held <= 0 && spent <= 0) return;
+    await this.dataSource.transaction(async (tx) => {
+      const rows: RunSpendRow[] = input.runId && isUuid(input.runId) ? await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [input.runId]) : [];
+      const run = rows[0] ?? null;
+      if (run && !run.money) return;
+      const charge = run ? { workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id } : { workspaceId: input.workspaceId, userId: input.userId, teamId: input.teamId };
+      const subjects = subjectsOf(charge);
+      await this.lockTotals(tx, charge.workspaceId, input.month, subjects);
+      await this.addToTotals(tx, charge.workspaceId, input.month, subjects, spent, -held);
+      if (run) {
+        await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = GREATEST("plugin_held_cents" - $2, 0), "plugin_spent_cents" = "plugin_spent_cents" + $3 WHERE "run_id" = $1`, [run.run_id, held, spent]);
+      }
+    });
   }
 
   private async lockRun(tx: EntityManager, runId: string): Promise<RunSpendRow> {

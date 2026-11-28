@@ -102,7 +102,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     for (const member of members) await alex.agent.post(`/v1/workspaces/${ws}/teams/${created.id}/members`).send({ userId: member.userId }).expect(204);
     return created;
   };
-  const query = (person: Person, sql: string, maxRows?: number) => person.agent.post(`/v1/sources/${sourceId}/query`).send({ sql, ...(maxRows ? { maxRows } : {}) });
+  const query = (person: Person, sql: string, maxRows?: number) => person.agent.post(`/v1/plugins/databases/${sourceId}/query`).send({ sql, ...(maxRows ? { maxRows } : {}) });
 
   beforeAll(async () => {
     t = await startTestApp();
@@ -118,7 +118,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     const finance = await team('Finance', 'red', [rowan]);
 
     const created = await alex.agent
-      .post(`/v1/workspaces/${ws}/sources`)
+      .post(`/v1/workspaces/${ws}/plugins/databases`)
       .send({ name: demo.name, kind: 'postgres', teamId: data.id, connection: demo.connection, schemas: demo.schemas })
       .expect(201);
     sourceId = created.body.id;
@@ -127,7 +127,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     expect(JSON.stringify(created.body)).not.toContain(demo.connection.password);
     const audiences = (
       await alex.agent
-        .put(`/v1/sources/${sourceId}/audiences`)
+        .put(`/v1/plugins/databases/${sourceId}/audiences`)
         .send({
           audiences: [
             { name: 'Support', teamIds: [success.id], dbRole: 'otterflo_support' },
@@ -136,13 +136,13 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
         })
         .expect(200)
     ).body as Json[];
-    await alex.agent.patch(`/v1/sources/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
+    await alex.agent.patch(`/v1/plugins/databases/${sourceId}`).send({ enforcement: demo.enforcement, defaultDbRole: demo.defaultDbRole }).expect(200);
     // The first test reads the tables; the rules can name their columns after it.
-    const first = (await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
+    const first = (await alex.agent.post(`/v1/plugins/databases/${sourceId}/test`).expect(200)).body as Json;
     expect(first.check.tables).toBe(6);
     expect(first.check.status).toBe('warning');
     const idsByName = Object.fromEntries(audiences.map((audience) => [audience.name, audience.id]));
-    await alex.agent.patch(`/v1/sources/${sourceId}/rules`).send({ columns: demoRules(idsByName) }).expect(200);
+    await alex.agent.patch(`/v1/plugins/databases/${sourceId}/rules`).send({ columns: demoRules(idsByName) }).expect(200);
   });
 
   afterAll(async () => {
@@ -155,7 +155,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
   });
 
   it("passes its connection test as a read-only role with each audience's views", async () => {
-    const tested = (await alex.agent.post(`/v1/sources/${sourceId}/test`).expect(200)).body as Json;
+    const tested = (await alex.agent.post(`/v1/plugins/databases/${sourceId}/test`).expect(200)).body as Json;
     expect(tested.check).toEqual({
       status: 'ready',
       message: 'Connected as otterflo_reader, read-only.',
@@ -165,23 +165,23 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
       tables: 6,
     });
     // The setup script for these rules is the one demo-db was made with.
-    const script = (await alex.agent.get(`/v1/sources/${sourceId}/setup-script`).expect(200)).text;
+    const script = (await alex.agent.get(`/v1/plugins/databases/${sourceId}/setup-script`).expect(200)).text;
     const committed = readFileSync(new URL('../../../.docker/demo-db/20-otterflo-setup.sql', import.meta.url), 'utf8');
     expect(script.split('\n').slice(2)).toEqual(committed.split('\n').slice(2));
     // A login that can write is allowed, with a warning: every query still runs read-only.
     const writer = await alex.agent
-      .post(`/v1/workspaces/${ws}/sources`)
+      .post(`/v1/workspaces/${ws}/plugins/databases`)
       .send({ name: 'Writer', kind: 'postgres', teamId: tested.source.teamId, connection: { ...demo.connection, user: 'demo_writer', password: 'local-only-demo-writer' } })
       .expect(201);
-    const writes = (await alex.agent.post(`/v1/sources/${writer.body.id}/test`).expect(200)).body as Json;
+    const writes = (await alex.agent.post(`/v1/plugins/databases/${writer.body.id}/test`).expect(200)).body as Json;
     expect(writes.check).toMatchObject({ status: 'warning', message: 'This login can write. Every query still runs read-only.', problems: [] });
     await alex.agent
-      .patch(`/v1/sources/${writer.body.id}/rules`)
+      .patch(`/v1/plugins/databases/${writer.body.id}/rules`)
       .send({ columns: [{ schema: 'public', table: 'accounts', column: 'id', default: 'visible' }] })
       .expect(200);
-    const read = (await alex.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'SELECT id FROM accounts ORDER BY id LIMIT 1' }).expect(200)).body as Json;
+    const read = (await alex.agent.post(`/v1/plugins/databases/${writer.body.id}/query`).send({ sql: 'SELECT id FROM accounts ORDER BY id LIMIT 1' }).expect(200)).body as Json;
     expect(read.rows).toEqual([[1]]);
-    const write = (await alex.agent.post(`/v1/sources/${writer.body.id}/query`).send({ sql: 'DELETE FROM accounts' }).expect(400)).body.error as Json;
+    const write = (await alex.agent.post(`/v1/plugins/databases/${writer.body.id}/query`).send({ sql: 'DELETE FROM accounts' }).expect(400)).body.error as Json;
     expect(write.details).toEqual({ reason: 'check' });
   });
 
@@ -210,7 +210,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     expect(refused).toEqual({ code: 'invalid', message: 'Unknown column first_name.', details: { reason: 'check' } });
     expect((await query(dana, 'SELECT id, title FROM contacts ORDER BY id LIMIT 1').expect(200)).body.rows).toEqual([[1, 'Data Analyst']]);
     // Each sees the schema as their audience.
-    const schema = (await rowan.agent.get(`/v1/sources/${sourceId}/schema`).expect(200)).body as Json;
+    const schema = (await rowan.agent.get(`/v1/plugins/databases/${sourceId}/schema`).expect(200)).body as Json;
     const contacts = schema.tables.find((table: Json) => table.name === 'contacts');
     expect(contacts.columns.map((column: Json) => `${column.name}:${column.access}`)).toEqual([
       'id:visible',
@@ -251,15 +251,15 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     expect((await query(max, 'SELECT id FROM accounts').expect(403)).body.error.message).toBe(
       "You can't open the Customer data folder, so you can't query sources in it.",
     );
-    await max.agent.get(`/v1/sources/${sourceId}`).expect(403);
-    expect((await max.agent.get(`/v1/workspaces/${ws}/sources`).expect(200)).body).toEqual([]);
-    const listed = (await sam.agent.get(`/v1/workspaces/${ws}/sources`).expect(200)).body as Json[];
+    await max.agent.get(`/v1/plugins/databases/${sourceId}`).expect(403);
+    expect((await max.agent.get(`/v1/workspaces/${ws}/plugins/databases`).expect(200)).body).toEqual([]);
+    const listed = (await sam.agent.get(`/v1/workspaces/${ws}/plugins/databases`).expect(200)).body as Json[];
     expect(listed.map((source) => source.name)).toEqual([demo.name, 'Writer']);
     expect(listed[0].connection).toBeUndefined();
-    await sam.agent.patch(`/v1/sources/${sourceId}`).send({ name: 'Mine now' }).expect(403);
-    await sam.agent.get(`/v1/sources/${sourceId}/rules`).expect(403);
+    await sam.agent.patch(`/v1/plugins/databases/${sourceId}`).send({ name: 'Mine now' }).expect(403);
+    await sam.agent.get(`/v1/plugins/databases/${sourceId}/rules`).expect(403);
     const outsider = await t.signUp('Peyton Mills');
-    await outsider.agent.get(`/v1/sources/${sourceId}`).expect(404);
+    await outsider.agent.get(`/v1/plugins/databases/${sourceId}`).expect(404);
   });
 
   it("serves an agent run through the MCP tools as the run's person, and asks before a query", async () => {
@@ -319,7 +319,7 @@ describe.skipIf('skip' in worker)('data sources (e2e)', () => {
     expect(first.stdout).toContain('Connection test: ready. Connected as otterflo_reader, read-only.');
     // Run again, it puts the same settings back.
     expect((await runHelper()).stdout).toContain('Connection test: ready.');
-    const listed = (await owner.agent.get(`/v1/workspaces/${other}/sources`).expect(200)).body as Json[];
+    const listed = (await owner.agent.get(`/v1/workspaces/${other}/plugins/databases`).expect(200)).body as Json[];
     expect(listed.map((source) => [source.name, source.folder.name, source.enforcement])).toEqual([[demo.name, demo.folder, 'database']]);
   });
 });

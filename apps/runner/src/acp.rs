@@ -1539,6 +1539,9 @@ impl Harness for AcpHarness {
                 }
                 // Secrets go to the agent's process only, never into the container's configuration.
                 let mut env = (agent.env)(&session_run);
+                // The registry proxy, for a sandbox without the internet (contracts/agent-runs.md,
+                // "Registry proxy").
+                crate::registry_proxy::add_env(&session_run.run_id, &mut env);
                 // So do the run's own secrets (contracts/secrets.md); the agent's variables win.
                 crate::secrets::add_env(&session_run.run_id, &mut env);
                 let process = sandbox

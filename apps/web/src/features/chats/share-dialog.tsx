@@ -218,7 +218,10 @@ function ShareForm({
   const checkFor = (userId: string) => check.data?.people.find((person) => person.userId === userId);
   const hiddenFor = (userId: string) => checkFor(userId)?.hidden ?? [];
   const dataSourcesFor = (userId: string) => checkFor(userId)?.dataSources ?? [];
-  const blocked = picked.filter((person) => hiddenFor(person.userId).length > 0 || dataSourcesFor(person.userId).length > 0);
+  const pluginsFor = (userId: string) => checkFor(userId)?.plugins ?? [];
+  const blocked = picked.filter(
+    (person) => hiddenFor(person.userId).length > 0 || dataSourcesFor(person.userId).length > 0 || pluginsFor(person.userId).length > 0,
+  );
   const canInvite = workspace.role === "owner" || workspace.role === "admin";
 
   return (
@@ -354,7 +357,7 @@ function ShareForm({
         ))}
 
         {blocked.map((person) => {
-          const hidden = [...hiddenFor(person.userId), ...dataSourcesFor(person.userId)];
+          const hidden = [...hiddenFor(person.userId), ...dataSourcesFor(person.userId), ...pluginsFor(person.userId)];
           const items = hidden.reduce((sum, folder) => sum + folder.items, 0);
           const folders = hidden.map((folder) => folder.name);
           return (

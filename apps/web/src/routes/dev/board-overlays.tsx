@@ -182,7 +182,7 @@ function Alerts() {
       </Alert>
       <Alert variant="warning">
         <AlertTitle>Waiting for Sam</AlertTitle>
-        <AlertDescription>Sam has to approve the Gmail connection first.</AlertDescription>
+        <AlertDescription>Sam has to approve the Gmail account first.</AlertDescription>
       </Alert>
       <Alert variant="destructive" icon={<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.5} />}>
         <AlertTitle>2 files didn't sync</AlertTitle>

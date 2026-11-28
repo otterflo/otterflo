@@ -1458,6 +1458,7 @@ mod tests {
             mcp: "https://mcp.otterflo.example/mcp".into(),
             git_proxy: Some("https://git.otterflo.example".into()),
             storage_proxy: None,
+            registry_proxy: None,
         }
         .hosts();
         assert!(

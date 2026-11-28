@@ -12,7 +12,9 @@ import { OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { isPluginCallTool, PLUGIN_USE_REF } from '../../sharing/lib/plugin-uses.js';
 import { isSourceTool, useKey } from '../../sharing/lib/source-uses.js';
+import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService, type StepUse } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import type { Run } from '../entities/run.entity.js';
@@ -200,6 +202,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     @InjectEnv() private readonly env: Env,
     private readonly shareRoots: ShareRootsService,
     private readonly sourceUses: SourceUsesService,
+    private readonly pluginUses: PluginUsesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -443,7 +446,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           ? await client.query<{ roots: string[] }>(`SELECT "roots" FROM "run_roots" WHERE "run_id" = $1 AND "seq" = $2 AND "ref" = $3`, [run.id, MAP_ROOTS_SEQ, MAP_ROOTS_REF])
           : null;
         const roots = mapped?.rows[0]?.roots;
-        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...(roots?.length ? { roots } : {}) }) };
+        // The runner says when the run mounts the workspace view (contracts/agent-runs.md, "Events").
+        const view = data.workspaceView === true ? { workspaceView: true } : {};
+        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...view, ...(roots?.length ? { roots } : {}) }) };
       }
       case 'message.delta': {
         const text = cleanDelta(data.text);
@@ -456,15 +461,17 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A run with posts saves no message: its text is its session (contracts/agent-runs.md).
         if (run.kind === 'chat' && run.chatId && !run.posts) {
           // `source_roots`: the share roots the run used before this message, for its chat's hidden parts;
-          // `source_uses`: the data sources it looked at, as which audience, at its steps and in its calls.
+          // `source_uses`: the data sources it looked at, as which audience, at its steps and in its calls;
+          // `plugin_uses`: the app accounts its calls picked and its write cards named (contracts/chat-sharing.md, "Plugins").
           const saved = await client.query<{ id: string }>(
-            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source_roots", "source_uses")
+            `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source_roots", "source_uses", "plugin_uses")
              VALUES ($1, 'assistant', $2, '[]', $3, $4, $5, $6,
                (SELECT COALESCE(array_agg(DISTINCT u."root"), '{}') FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $6),
                (SELECT COALESCE(array_agg(DISTINCT k."key"), '{}') FROM (
                   SELECT unnest(rr."sources") AS "key" FROM "run_roots" rr WHERE rr."run_id" = $6
                   UNION SELECT c."source_id"::text || ':' || c."audience_key" || ':' || c."levels_id" FROM "run_source_calls" c WHERE c."run_id" = $6
-                ) k))
+                ) k),
+               ${PLUGIN_USES_SQL.replaceAll('$RUN', '$6')})
              RETURNING "id"`,
             [run.chatId, text, person.name, JSON.stringify({ id: run.agent.id, name: run.agent.name }), run.startedBy, run.id],
           );
@@ -507,6 +514,17 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           after: (seq) => this.recordRoots(client, run.id, seq, 'step', VIEW_ROOTS_REF, { roots, sources: null }),
         };
       }
+      case 'plugin.used': {
+        // The app account a chat run's call picked, from the MCP server (contracts/chat-sharing.md,
+        // "Plugins"): recorded as a step named `plugin`, kept with the event for the order of hidden
+        // parts, and never sent to clients. Task runs record nothing.
+        const accounts = cleanAccounts(data.accounts);
+        if (!accounts || !isChatRun(run)) return null;
+        return {
+          data: { accounts },
+          after: (seq) => this.recordRoots(client, run.id, seq, 'step', PLUGIN_USE_REF, { roots: [], sources: null, plugins: { accounts, unplaced: false } }),
+        };
+      }
       case 'step.finished': {
         const step = cleanStepFinished(data);
         if (!step) return null;
@@ -520,8 +538,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A run someone already stopped gets the approval, but nobody is asked.
         const status = isActiveStatus(run.status) ? 'pending' : 'canceled';
         const inserted = await client.query(
-          `INSERT INTO "approvals" ("id", "run_id", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT ("id") DO NOTHING RETURNING *`,
+          `INSERT INTO "approvals" ("id", "run_id", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT ("id") DO NOTHING RETURNING *`,
           [
             approval.id,
             run.id,
@@ -534,6 +552,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
             status,
             approval.source,
             approval.expiresAt,
+            approval.plugin === null ? null : JSON.stringify(approval.plugin),
           ],
         );
         const row = inserted.rows[0] as Record<string, unknown> | undefined;
@@ -544,26 +563,34 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A card the MCP server holds is for an Otterflo tool, and so is any card of the built-in
         // agent, whose tools are all Otterflo's; a coding agent's own cards are for its sandbox's tools.
         const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
-        const used = await this.useFor(run, { name: approval.tool, server }, approval.input);
+        const asked = await this.useFor(run, { name: approval.tool, server }, approval.input);
+        // A write card's own account is its call's, as the MCP server picked it (contracts/chat-sharing.md, "Plugins").
+        const account = cardAccount(approval.plugin);
+        const used: StepUse = account ? { roots: asked.roots, sources: asked.sources, plugins: { accounts: [account], unplaced: false } } : asked;
         return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
       }
       case 'approval.resolved': {
         const approvalId = isUuid(data.approvalId) ? data.approvalId : null;
         // Nobody answered a tool call the MCP server held: the card goes, if it is still open.
         const expired = data.status === 'expired';
+        // A write to an app account nobody answered in time: its card stays, waiting, and the run goes on (contracts/plugins.md, "Waiting actions").
+        const waiting = data.status === 'waiting';
         if (expired && approvalId) {
           await client.query(
             `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now() WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending'`,
             [approvalId, run.id],
           );
         }
-        const open = await client.query(`SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' LIMIT 1`, [run.id]);
+        const open = await client.query(
+          `SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND NOT COALESCE(("plugin"->>'waiting')::boolean, false) LIMIT 1`,
+          [run.id],
+        );
         const changes: Record<string, ColumnValue> = run.status === 'waiting_approval' && !open.rowCount ? { status: 'running' } : {};
         const decision = data.decision === 'allow_once' || data.decision === 'always_allow' || data.decision === 'deny' ? data.decision : null;
-        const status = expired ? 'expired' : decision === 'deny' ? 'denied' : 'allowed';
+        const status = expired ? 'expired' : waiting ? 'waiting' : decision === 'deny' ? 'denied' : 'allowed';
         // What the person said with the decision (a denial's reason), as the card has it.
         let message: string | null = null;
-        if (!expired && approvalId) {
+        if (!expired && !waiting && approvalId) {
           const said = await client.query<{ message: string | null }>(`SELECT "message" FROM "approvals" WHERE "id" = $1 AND "run_id" = $2`, [
             approvalId,
             run.id,
@@ -572,7 +599,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         }
         return {
           changes,
-          data: { approvalId, status, decision: expired ? null : decision, by: expired ? null : cleanPerson(data.by), message },
+          data: { approvalId, status, decision: expired || waiting ? null : decision, by: expired || waiting ? null : cleanPerson(data.by), message },
         };
       }
       case 'run.stopped': {
@@ -626,19 +653,21 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     } catch (error) {
       if (isTransientError(error)) throw error;
       this.logger.warn(`Run ${run.id}: could not tell where ${tool.name} works, so it counts as every folder: ${describe(error)}`);
+      if (isPluginCallTool(tool)) return { roots: [], sources: null, plugins: await this.pluginUses.forStep(run, tool, undefined), unplaced: true };
       const roots = await this.shareRoots.rootsOf(run.workspaceId, run.startedBy);
       if (!isSourceTool(tool)) return { roots, sources: null, unplaced: true };
       return { roots, sources: { uses: await this.sourceUses.recordedPersonUses(run.workspaceId, run.startedBy), all: true }, unplaced: true };
     }
   }
 
-  /** Records the share roots and data sources a chat run's step or approval card used (none: nothing recorded). */
+  /** Records the share roots, data sources and app accounts a chat run's step or approval card used (none: nothing recorded). */
   private async recordRoots(client: pg.Client, runId: string, seq: number, kind: RunRootKind, ref: string, used: StepUse): Promise<void> {
     const sources = (used.sources?.uses ?? []).map(useKey);
-    if (!used.roots.length && !sources.length) return;
+    const plugins = used.plugins?.accounts ?? [];
+    if (!used.roots.length && !sources.length && !plugins.length) return;
     await client.query(
-      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots", "sources") VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
-      [runId, seq, kind, ref, used.roots, sources],
+      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots", "sources", "plugins") VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+      [runId, seq, kind, ref, used.roots, sources, plugins],
     );
   }
 
@@ -655,7 +684,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     attachments: Array<{ nodeId: string; rootId: string }>,
   ): Promise<{ id: string; roots: string[] }> {
     const saved = await client.query<{ id: string; source_roots: string[] }>(
-      `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source", "model", "source_roots", "source_uses")
+      `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "run_id", "source", "model", "source_roots", "source_uses", "plugin_uses")
        VALUES ($1, 'assistant', $2, $3, $4, $5, $6, $7, $8, $9,
          (SELECT COALESCE(array_agg(DISTINCT x."root"), '{}') FROM (
             SELECT u."root" FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = $7
@@ -664,7 +693,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
          (SELECT COALESCE(array_agg(DISTINCT k."key"), '{}') FROM (
             SELECT unnest(rr."sources") AS "key" FROM "run_roots" rr WHERE rr."run_id" = $7
             UNION SELECT c."source_id"::text || ':' || c."audience_key" || ':' || c."levels_id" FROM "run_source_calls" c WHERE c."run_id" = $7
-          ) k))
+          ) k),
+         -- The app accounts its run's calls picked before it, as an agent's message records them.
+         ${PLUGIN_USES_SQL.replaceAll('$RUN', '$7')})
        RETURNING "id", "source_roots"`,
       [
         run.chatId,
@@ -745,7 +776,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   }
 
   private async cancelApprovals(client: pg.Client, runId: string): Promise<void> {
-    await client.query(`UPDATE "approvals" SET "status" = 'canceled' WHERE "run_id" = $1 AND "status" = 'pending'`, [runId]);
+    // A write to an app account waits past its run's end (contracts/plugins.md, "Waiting actions").
+    await client.query(`UPDATE "approvals" SET "status" = 'canceled' WHERE "run_id" = $1 AND "status" = 'pending' AND "plugin" IS NULL`, [runId]);
   }
 
   /** Numbers the event (`last_seq`) and applies `changes`; returns the run as updated. */
@@ -939,6 +971,28 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
 }
 
 /**
+ * The app accounts a chat run had used so far (`$RUN`: its id's parameter), for an agent's message:
+ * the ones its calls picked (`plugin.used`, steps named `plugin`) and its write cards named. A plugin
+ * step's own guess (every account, when its input didn't say) hides only that step.
+ */
+const PLUGIN_USES_SQL = `(SELECT COALESCE(array_agg(DISTINCT p."account"), '{}') FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
+   WHERE rr."run_id" = $RUN AND (rr."kind" = 'approval' OR rr."ref" = '${PLUGIN_USE_REF}'))`;
+
+/** The accounts of a `plugin.used` event: 1 to 50 account ids. */
+function cleanAccounts(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const accounts = [...new Set(value.filter((id): id is string => isUuid(id)).map((id) => id.toLowerCase()))];
+  return accounts.length ? accounts.slice(0, 50) : null;
+}
+
+/** A write card's account id (`plugin.account.id`), or null on other cards. */
+function cardAccount(plugin: Record<string, unknown> | null): string | null {
+  const account = plugin?.account;
+  const id = account && typeof account === 'object' ? (account as { id?: unknown }).id : null;
+  return isUuid(id) ? id.toLowerCase() : null;
+}
+
+/**
  * An event as it goes to the other API instances. An answer (a source tool's rows or columns)
  * stays out of Redis: the event goes without it, marked `reload`, and each stream reads it from
  * the table instead.
@@ -956,6 +1010,8 @@ function liveEvent(event: StoredRunEvent): StoredRunEvent {
  */
 function storedUse(used: StepUse): Record<string, unknown> {
   const unplaced = used.unplaced ? { unplaced: true } : {};
+  // A plugin call's accounts, or a write card's own (contracts/chat-sharing.md, "Plugins").
+  if (used.plugins) return { roots: used.roots, pluginUses: used.plugins.accounts, ...unplaced };
   if (!used.sources) return { roots: used.roots, ...unplaced };
   // The levels themselves are in `source_level_sets`; the event keeps their id.
   const sourceUses = used.sources.uses.map(({ sourceId, audienceId, levelsId }) => ({ sourceId, audienceId, levelsId }));

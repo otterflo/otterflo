@@ -15,7 +15,7 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
   useActiveWorkspace: () => ({ workspace: { id: "ws_1", name: "Acme", role: "owner" }, me: "u1" }),
 }));
 
-const { GithubCard, installationUrl, repoRows } = await import("../connections-github");
+const { GithubCard, installationUrl, repoRows } = await import("../plugins-github");
 const { githubKeys } = await import("../api");
 
 const installation = {
@@ -41,7 +41,7 @@ function render(status: GithubStatus | null, options: { manage?: boolean; seed?:
   );
 }
 
-describe("GitHub on Connections, not connected (W113a)", () => {
+describe("GitHub on Plugins, not connected (W113a)", () => {
   it("offers Install on GitHub to an owner, with what the app can and never does", () => {
     const html = render({ configured: true, provider: "direct", actsAs: "app", installation: null });
     expect(html).toContain("Not connected");
@@ -65,7 +65,7 @@ describe("GitHub on Connections, not connected (W113a)", () => {
   });
 });
 
-describe("GitHub on Connections, connected (W113b)", () => {
+describe("GitHub on Plugins, connected (W113b)", () => {
   it("shows the installation, the four facts and the repos while they load", () => {
     const html = render(connected);
     expect(html).toContain("Connected");

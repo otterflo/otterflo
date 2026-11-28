@@ -1,5 +1,5 @@
 // The demo source (demo-source.json) as the API takes it: its column rules for
-// PATCH /v1/sources/:id/rules, and its audiences for PUT /v1/sources/:id/audiences.
+// PATCH /v1/plugins/databases/:id/rules, and its audiences for PUT /v1/plugins/databases/:id/audiences.
 // Shared by add-demo-source.mjs, generate-setup.mjs and the API's e2e test. Plain JavaScript, no
 // dependencies.
 import { readFileSync } from 'node:fs';

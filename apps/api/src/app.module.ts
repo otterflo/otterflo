@@ -21,6 +21,7 @@ import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { McpModule } from './mcp/mcp.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
+import { PluginsModule } from './plugins/plugins.module.js';
 import { RetentionModule } from './retention/retention.module.js';
 import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
@@ -114,6 +115,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     GithubModule,
     // Secrets: environment variables runs get in their sandboxes, values write-only (contracts/secrets.md).
     SecretsModule,
+    // Plugins: app accounts through PrimaryAPI or Otterflo's own IMAP client, the agent tools, PrimaryAPI's events (contracts/plugins.md).
+    PluginsModule,
     // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
     OnboardingModule,
     // The daily retention sweep: ended sessions after 90 days, lookups' email and IP after 30 (contracts/product-api.md).

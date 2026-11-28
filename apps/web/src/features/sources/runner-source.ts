@@ -8,7 +8,7 @@ import { passwordEnvFor, type SourceSettings } from "@/features/runners/setup-co
 import type { Source, SourceCheck } from "./api";
 import { checkRows, parseConnectionString, type CheckContext, type CheckRow, type ParsedConnection } from "./connect";
 
-/** The login the setup script names (GET /v1/sources/:id/setup-script): the API doesn't know the runner's. */
+/** The login the setup script names (GET /v1/plugins/databases/:id/setup-script): the API doesn't know the runner's. */
 export const RUNNER_LOGIN = "otterflo_reader";
 
 /** What the address field starts as: where the database is, as the runner's machine reaches it. No password. */
