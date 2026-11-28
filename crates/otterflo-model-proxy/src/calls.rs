@@ -424,7 +424,7 @@ fn check_chat_call(
     let max = positive(fields.get("max_completion_tokens"))
         .or_else(|| positive(fields.get("max_tokens")));
     // Each choice may write the most a call may write, so `n` multiplies the default too.
-    let each = max.unwrap_or(crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS);
+    let each = max.unwrap_or(crate::DEFAULT_MAX_OUTPUT_TOKENS);
     checked.max_output_tokens = Some(each.saturating_mul(choices));
     if let Some(tools) = fields.get("tools") {
         let Some(tools) = tools.as_array() else {
@@ -736,7 +736,7 @@ mod tests {
         let checked = check(Shape::ChatCompletions, body(unbounded), OFF).unwrap();
         assert_eq!(
             checked.max_output_tokens,
-            Some(4 * crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS)
+            Some(4 * crate::DEFAULT_MAX_OUTPUT_TOKENS)
         );
         let one = check(
             Shape::ChatCompletions,
@@ -746,7 +746,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             one.max_output_tokens,
-            Some(crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS)
+            Some(crate::DEFAULT_MAX_OUTPUT_TOKENS)
         );
         let bounded = json!({ "model": "m", "messages": [], "n": 3, "max_completion_tokens": 100 });
         assert_eq!(
@@ -1081,7 +1081,7 @@ mod tests {
             check(Shape::ChatCompletions, body(none), OFF)
                 .unwrap()
                 .max_output_tokens,
-            Some(crate::proxy::DEFAULT_MAX_OUTPUT_TOKENS)
+            Some(crate::DEFAULT_MAX_OUTPUT_TOKENS)
         );
     }
 

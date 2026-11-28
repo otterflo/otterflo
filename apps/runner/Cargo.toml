@@ -18,6 +18,9 @@ bytes.workspace = true
 chrono.workspace = true
 dotenvy.workspace = true
 futures.workspace = true
+# The model proxy's rules (routes, request checks, headers, usage reading, pricing), shared with
+# Otterflo Cloud's model gateway.
+otterflo-model-proxy.workspace = true
 redis.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true

@@ -244,7 +244,7 @@ make up
 - `dep_cache.rs`: dependency caches for task runs' repos: lockfiles and setup files read from the mirrors, cache builds (Docker volumes, E2B snapshots), and restoring or installing before the agent starts.
 - `docker.rs`, `sandbox.rs`: sandboxes and their networks through the Docker Engine API.
 - `e2b.rs`, `e2b_templates.rs`, `backend.rs`: sandboxes on E2B, the agents' E2B templates, and which provider a server runner uses.
-- `proxy.rs`, `calls.rs`, `usage.rs`, `prices.rs`, `endpoints.rs`: the model proxy, its request allowlist, token counting and prices.
+- `proxy.rs`, `prices.rs`, `endpoints.rs`: the model proxy, its prices and private endpoints. Its request allowlist, routes, header rules, token counting and pricing arithmetic are in `crates/otterflo-model-proxy` (MIT), which Otterflo Cloud's model gateway shares.
 - `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions. `workspace_view.rs`, `storage_proxy.rs`: the workspace view instead (`WORKSPACE_VIEW=fuse`), and its storage proxy. `registry_proxy.rs`: package installs from sandboxes without the internet.
 - `sources/`: data sources. `postgres.rs` the connector, `checker.rs` the read-only and masking check, `mask.rs` the masks, `errors.rs` value-free errors, `protocol.rs` the sealed requests over Redis.
 - `api.rs`, `protocol.rs`, `events.rs`, `text.rs`, `rules.rs`, `titles.rs`, `config.rs`: the API client, the wire formats, event text and the run's tool rules.

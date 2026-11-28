@@ -8,13 +8,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rates {
-    pub input: f64,
-    pub output: f64,
-    /// Input tokens read from the provider's prompt cache.
-    pub cached_input: Option<f64>,
-}
+// The counts, the rates and the arithmetic live in the shared crate (crates/otterflo-model-proxy),
+// which Otterflo Cloud's model gateway prices with too; the table and the workspaces' own prices
+// stay here.
+pub use otterflo_model_proxy::pricing::{CACHE_WRITE_1H, CACHE_WRITE_5M, Rates, StepUsage};
 
 pub struct ModelPrice {
     pub key: &'static str,
@@ -241,44 +238,11 @@ pub fn highest_rates_with(
     })
 }
 
-/// Cache writes cost more than plain input (Anthropic): 1.25 times the input price for five
-/// minutes, twice for an hour. From https://platform.claude.com/docs/en/about-claude/pricing,
-/// checked 2026-11-22.
-pub const CACHE_WRITE_5M: f64 = 1.25;
-pub const CACHE_WRITE_1H: f64 = 2.0;
-
 /// What one web search on the provider's side costs, in US dollars, by provider. Anthropic:
 /// $10 per 1,000 searches, from the same page, checked 2026-11-22. A provider that isn't here
 /// has no price for its web search, so the proxy refuses it.
 pub fn web_search_dollars(provider: &str) -> Option<f64> {
     (provider == "anthropic").then_some(0.01)
-}
-
-/// One model call's counts, as the model proxy reads them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StepUsage {
-    /// Every input token, cache reads and writes included.
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    /// Input tokens read from the prompt cache.
-    pub cached_input_tokens: u64,
-    /// Input tokens written to the prompt cache.
-    pub cache_write_tokens: u64,
-    /// Of those, the ones written for an hour.
-    pub cache_write_1h_tokens: u64,
-    /// Web searches the provider ran for the call.
-    pub web_searches: u64,
-}
-
-impl StepUsage {
-    pub fn tokens(input: u64, output: u64, cached: u64) -> StepUsage {
-        StepUsage {
-            input_tokens: input,
-            output_tokens: output,
-            cached_input_tokens: cached,
-            ..Default::default()
-        }
-    }
 }
 
 /// A run's usage. `cost_cents` is None when a call's model has no price.
@@ -324,22 +288,8 @@ pub fn step_cost_cents_with(
     usage: StepUsage,
     date: DateTime<Utc>,
 ) -> Option<f64> {
-    let input = usage.input_tokens;
-    let rates = rates_with(custom, provider, model, input, date)?;
-    let cached = usage.cached_input_tokens.min(input);
-    let writes = usage.cache_write_tokens.min(input - cached);
-    let long_writes = usage.cache_write_1h_tokens.min(writes);
-    let plain = input - cached - writes;
-    let tokens = plain as f64 * rates.input
-        + cached as f64 * rates.cached_input.unwrap_or(rates.input)
-        + (writes - long_writes) as f64 * rates.input * CACHE_WRITE_5M
-        + long_writes as f64 * rates.input * CACHE_WRITE_1H
-        + usage.output_tokens as f64 * rates.output;
-    let searches = match usage.web_searches {
-        0 => 0.0,
-        n => n as f64 * web_search_dollars(provider)?,
-    };
-    Some((tokens / 1_000_000.0 + searches) * 100.0)
+    let rates = rates_with(custom, provider, model, usage.input_tokens, date)?;
+    otterflo_model_proxy::pricing::cost_cents(rates, usage, web_search_dollars(provider))
 }
 
 /// Usage plus one call. Once any call has no price, the run's cost is unknown.

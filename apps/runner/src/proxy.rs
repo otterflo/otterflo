@@ -27,27 +27,24 @@
 //! Tokens live in this process only, never in Redis or the database, and stop working when the
 //! run ends.
 
-use crate::calls::{self, Allowance, Entries, Shape};
 use crate::endpoints::{is_private, is_private_literal, private_message};
 use crate::prices::{
     CACHE_WRITE_1H, CustomPrice, StepUsage, highest_rates_with, web_search_dollars,
 };
-use crate::usage::{Reading, UsageReader};
 use async_trait::async_trait;
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use futures::Stream;
-use serde::de::{Deserializer, MapAccess, Visitor};
-use serde_json::value::RawValue;
+use futures::TryStreamExt;
+use otterflo_model_proxy::calls::{Allowance, Shape};
+use otterflo_model_proxy::usage::{Reading, UsageReader};
+use otterflo_model_proxy::{body, headers, pricing, routes, stream};
 use std::collections::HashMap;
 use std::fmt;
 use std::net::SocketAddr;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -55,32 +52,13 @@ use tokio_util::sync::CancellationToken;
 pub const TOKEN_PREFIX: &str = "ofp_";
 /// Model calls one run may have going at once. More wait for a place.
 pub const MAX_IN_FLIGHT: usize = 4;
-/// The output a call that names no limit is reserved for.
-pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 128_000;
-/// A call's input tokens are reserved as its size in bytes divided by this.
-pub const BYTES_PER_INPUT_TOKEN: u64 = 4;
+pub use otterflo_model_proxy::{BYTES_PER_INPUT_TOKEN, DEFAULT_MAX_OUTPUT_TOKENS};
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// A model call that sends nothing for this long is cut off.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 
-/// Response headers not passed back: hop-by-hop ones, and cookies.
-const DROPPED_RESPONSE_HEADERS: [&str; 6] = [
-    "connection",
-    "keep-alive",
-    "transfer-encoding",
-    "content-length",
-    "set-cookie",
-    "upgrade",
-];
-
 /// The API an agent speaks to its model.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Api {
-    /// Anthropic Messages. The base URL is the API root, without /v1.
-    Anthropic,
-    /// OpenAI-style: Chat Completions and Responses. The base URL ends in /v1.
-    OpenAi,
-}
+pub use otterflo_model_proxy::routes::Api;
 
 /// Where a run's model calls go.
 #[derive(Clone)]
@@ -396,182 +374,8 @@ impl IntoResponse for ProxyError {
 }
 
 fn token_of(headers: &HeaderMap) -> Option<String> {
-    if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok())
-        && key.starts_with(TOKEN_PREFIX)
-    {
-        return Some(key.trim().to_string());
-    }
-    let authorization = headers.get("authorization").and_then(|v| v.to_str().ok())?;
-    let (scheme, token) = authorization.split_once(char::is_whitespace)?;
-    let token = token.trim();
-    (scheme.eq_ignore_ascii_case("bearer") && token.starts_with(TOKEN_PREFIX))
-        .then(|| token.to_string())
-}
-
-/// A URL path with `.` and `..` segments resolved (also when written as `%2e`), as a URL
-/// parser does, and without any leading `/v1`.
-fn normalize_path(raw: &str) -> String {
-    let mut segments: Vec<&str> = Vec::new();
-    let parts: Vec<&str> = raw.split('/').skip(1).collect();
-    let dots = |segment: &str| segment.replace("%2e", ".").replace("%2E", ".");
-    let mut trailing = false;
-    for (i, segment) in parts.iter().enumerate() {
-        let last = i + 1 == parts.len();
-        match dots(segment).as_str() {
-            "." => trailing = last,
-            ".." => {
-                segments.pop();
-                trailing = last;
-            }
-            _ => {
-                segments.push(segment);
-                trailing = false;
-            }
-        }
-    }
-    let mut path = format!("/{}", segments.join("/"));
-    if trailing && !path.ends_with('/') {
-        path.push('/');
-    }
-    // Agents add /v1 or not depending on their convention; both reach the same call.
-    loop {
-        if path == "/v1" {
-            return "/".into();
-        }
-        match path.strip_prefix("/v1/") {
-            Some(rest) => path = format!("/{rest}"),
-            None => return path,
-        }
-    }
-}
-
-fn id_chars(value: &str, extra: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
-}
-
-/// What the proxy does with a call it forwards.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Forward {
-    /// The shape of its body, which the proxy checks; None: it sends none.
-    shape: Option<Shape>,
-    /// A model call: it costs tokens, so it is reserved and counted.
-    model_call: bool,
-}
-
-/// The calls the proxy forwards. Everything else is refused.
-fn route(api: Api, method: &Method, path: &str) -> Option<Forward> {
-    let post = method == Method::POST;
-    let get = method == Method::GET;
-    let plain = Forward {
-        shape: None,
-        model_call: false,
-    };
-    match api {
-        Api::Anthropic => match path {
-            "/messages" if post => Some(Forward {
-                shape: Some(Shape::Messages),
-                model_call: true,
-            }),
-            "/messages/count_tokens" if post => Some(Forward {
-                shape: Some(Shape::Messages),
-                model_call: false,
-            }),
-            "/models" if get => Some(plain),
-            _ if get => path
-                .strip_prefix("/models/")
-                .filter(|id| id_chars(id, "._:-"))
-                .map(|_| plain),
-            _ => None,
-        },
-        Api::OpenAi => match path {
-            "/chat/completions" if post => Some(Forward {
-                shape: Some(Shape::ChatCompletions),
-                model_call: true,
-            }),
-            "/responses" | "/responses/compact" if post => Some(Forward {
-                shape: Some(Shape::Responses),
-                model_call: true,
-            }),
-            "/models" if get => Some(plain),
-            _ => {
-                if let Some(rest) = path.strip_prefix("/responses/") {
-                    if get && id_chars(rest, "_-") {
-                        return Some(plain);
-                    }
-                    if post
-                        && let Some(id) = rest.strip_suffix("/cancel")
-                        && id_chars(id, "_-")
-                    {
-                        return Some(plain);
-                    }
-                    return None;
-                }
-                if get {
-                    path.strip_prefix("/models/")
-                        .filter(|id| id_chars(id, "._:/-"))
-                        .map(|_| plain)
-                } else {
-                    None
-                }
-            }
-        },
-    }
-}
-
-/// A JSON object's top-level entries, in order, with their values as they were written.
-struct TopLevel(Entries);
-
-impl<'de> serde::Deserialize<'de> for TopLevel {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = TopLevel;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<TopLevel, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((key, value)) = map.next_entry::<String, Box<RawValue>>()? {
-                    entries.push((key, value));
-                }
-                Ok(TopLevel(entries))
-            }
-        }
-        deserializer.deserialize_map(V)
-    }
-}
-
-/// The body that goes out: the checked fields, in the agent's order, written afresh.
-struct Outgoing(Vec<(String, serde_json::Value)>);
-
-impl Outgoing {
-    fn value(&self, key: &str) -> Option<&serde_json::Value> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-    }
-
-    fn set(&mut self, key: &str, value: serde_json::Value) {
-        match self.0.iter_mut().find(|(k, _)| k == key) {
-            Some(entry) => entry.1 = value,
-            None => self.0.push((key.to_string(), value)),
-        }
-    }
-
-    fn to_bytes(&self) -> Vec<u8> {
-        let mut out = String::from("{");
-        for (i, (key, value)) in self.0.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push_str(&serde_json::to_string(key).unwrap_or_default());
-            out.push(':');
-            out.push_str(&serde_json::to_string(value).unwrap_or_default());
-        }
-        out.push('}');
-        out.into_bytes()
-    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    routes::token_of(header("x-api-key"), header("authorization"), TOKEN_PREFIX)
 }
 
 /// A model call as it goes out.
@@ -602,42 +406,20 @@ fn rewrite(
             web_searches: 0,
         });
     }
-    let invalid = || {
-        ProxyError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_request_error",
-            "A model call must send a JSON object.",
-        )
-    };
-    let parsed: TopLevel = serde_json::from_slice(raw).map_err(|_| invalid())?;
-    let checked = calls::check(shape, parsed.0, allowance)
+    let mut call = body::parse(raw, shape, allowance)
         .map_err(|why| ProxyError::new(StatusCode::BAD_REQUEST, "invalid_request_error", why))?;
-    let mut call = Outgoing(checked.entries);
-    let asked = call.value("model").and_then(|v| v.as_str());
-    let model = match (&route.fast_model, asked) {
+    let model = match (&route.fast_model, call.model()) {
         (Some(fast), Some(asked)) if fast == asked => fast.clone(),
         _ => route.model.clone(),
     };
-    call.set("model", serde_json::Value::String(model.clone()));
-    if route.api == Api::OpenAi
-        && path == "/chat/completions"
-        && call.value("stream") == Some(&serde_json::Value::Bool(true))
-    {
-        let mut options = match call.value("stream_options") {
-            Some(serde_json::Value::Object(options)) => options.clone(),
-            _ => serde_json::Map::new(),
-        };
-        options.insert("include_usage".into(), serde_json::Value::Bool(true));
-        call.set("stream_options", serde_json::Value::Object(options));
-    }
+    call.set_model(&model);
+    call.ask_for_stream_usage(route.api, path);
     Ok(Rewritten {
         body: call.to_bytes(),
         model,
-        max_output_tokens: checked
-            .max_output_tokens
-            .unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS),
-        web_input_tokens: checked.web_input_tokens,
-        web_searches: checked.web_searches,
+        max_output_tokens: call.max_output_tokens,
+        web_input_tokens: call.web_input_tokens,
+        web_searches: call.web_searches,
     })
 }
 
@@ -650,13 +432,12 @@ fn worst_case(
     body_bytes: usize,
     call: &Rewritten,
 ) -> (StepUsage, Option<f64>) {
-    let input = (body_bytes as u64).div_ceil(BYTES_PER_INPUT_TOKEN) + call.web_input_tokens;
-    let usage = StepUsage {
-        input_tokens: input,
-        output_tokens: call.max_output_tokens,
-        web_searches: call.web_searches,
-        ..Default::default()
-    };
+    let usage = pricing::worst_case_usage(
+        body_bytes,
+        call.max_output_tokens,
+        call.web_input_tokens,
+        call.web_searches,
+    );
     let write = if route.api == Api::Anthropic {
         CACHE_WRITE_1H
     } else {
@@ -668,12 +449,7 @@ fn worst_case(
     };
     let cents = highest_rates_with(&route.prices, &route.provider, model, chrono::Utc::now())
         .zip(searches)
-        .map(|(rates, searches)| {
-            (input as f64 * rates.input * write + call.max_output_tokens as f64 * rates.output)
-                / 1_000_000.0
-                * 100.0
-                + searches
-        });
+        .map(|(rates, searches)| pricing::worst_case_cents(rates, write, usage, searches));
     (usage, cents)
 }
 
@@ -718,23 +494,7 @@ impl Ticket {
     /// at its worst case, with the input it reported, if any. A provider error counts what it
     /// reported, usually nothing.
     fn charge(&self, status: StatusCode, reading: Reading) -> Option<StepUsage> {
-        if reading.complete || !status.is_success() {
-            return reading.usage;
-        }
-        let seen = reading.usage.unwrap_or_default();
-        let input = if seen.input_tokens > 0 {
-            seen.input_tokens
-        } else {
-            self.worst.input_tokens
-        };
-        Some(StepUsage {
-            input_tokens: input,
-            output_tokens: self.worst.output_tokens.max(seen.output_tokens),
-            cached_input_tokens: seen.cached_input_tokens.min(input),
-            cache_write_tokens: seen.cache_write_tokens,
-            cache_write_1h_tokens: seen.cache_write_1h_tokens,
-            web_searches: self.worst.web_searches.max(seen.web_searches),
-        })
+        stream::charge(self.worst, status.is_success(), reading)
     }
 }
 
@@ -941,9 +701,9 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
         .cloned()
         .ok_or_else(ProxyError::token)?;
     let route_info = &entry.run.route;
-    let path = normalize_path(request.uri().path());
+    let path = routes::normalize_path(request.uri().path());
     let method = request.method().clone();
-    let Some(forwarded) = route(route_info.api, &method, &path) else {
+    let Some(forwarded) = routes::route(route_info.api, method.as_str(), &path) else {
         return Err(ProxyError::new(
             StatusCode::NOT_FOUND,
             "not_found_error",
@@ -1031,19 +791,19 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
         .header("user-agent", "otterflo-runner");
     match route_info.api {
         Api::Anthropic => {
-            let version = calls::anthropic_version(
+            let sent = headers::anthropic_headers(
                 headers
                     .get("anthropic-version")
                     .and_then(|v| v.to_str().ok()),
+                headers
+                    .get_all("anthropic-beta")
+                    .iter()
+                    .filter_map(|v| v.to_str().ok()),
+                allowance,
             );
-            outgoing = outgoing.header("anthropic-version", version);
-            let betas = headers
-                .get_all("anthropic-beta")
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .collect::<Vec<_>>()
-                .join(",");
-            let kept = calls::anthropic_betas(&betas, allowance);
+            outgoing = outgoing.header("anthropic-version", sent.version);
+            let betas = sent.asked;
+            let kept = sent.betas;
             if !betas.is_empty() && kept.as_deref() != Some(betas.as_str()) {
                 tracing::debug!(
                     "Model proxy: sent anthropic-beta {:?} of {betas:?}",
@@ -1111,7 +871,7 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     for (name, value) in answer.headers() {
-        if !DROPPED_RESPONSE_HEADERS.contains(&name.as_str())
+        if headers::passes_back(name.as_str())
             && let (Ok(name), Ok(value)) = (
                 HeaderName::from_bytes(name.as_str().as_bytes()),
                 HeaderValue::from_bytes(value.as_bytes()),
@@ -1120,14 +880,15 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
             response = response.header(name, value);
         }
     }
-    let counted = Counted {
-        inner: Box::pin(answer.bytes_stream()),
-        reader: UsageReader::new(content_type.as_deref()),
-        ticket,
-        entry: entry.clone(),
-        status: StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
-        finished: false,
-    };
+    let status = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let run_id = entry.run.run_id.clone();
+    // The call is counted once: at its end, when it breaks off, or when the agent hangs up.
+    let counted = stream::Metered::new(
+        answer.bytes_stream(),
+        UsageReader::new(content_type.as_deref()),
+        move |reading| settle(ticket, status, reading, &run_id),
+    )
+    .map_err(|error| std::io::Error::other(describe(&error)));
     response.body(Body::from_stream(counted)).map_err(|_| {
         ProxyError::new(
             StatusCode::BAD_GATEWAY,
@@ -1145,63 +906,17 @@ fn authority(url: &reqwest::Url) -> String {
     }
 }
 
-/// The answer as it streams back to the agent, counted on the way.
-struct Counted {
-    inner: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>,
-    reader: UsageReader,
-    ticket: Option<Ticket>,
-    entry: Arc<Entry>,
-    status: StatusCode,
-    finished: bool,
-}
-
-impl Counted {
-    /// Counts the call once: at its end, when it breaks off, or when the agent hangs up.
-    fn settle(&mut self) {
-        if self.finished {
-            return;
+/// Counts a finished call. Only model calls count: reading a stored response or the model list
+/// costs nothing.
+fn settle(ticket: Option<Ticket>, status: StatusCode, reading: Reading, run_id: &str) {
+    if let Some(mut ticket) = ticket {
+        let usage = ticket.charge(status, reading);
+        if !reading.complete && status.is_success() {
+            tracing::warn!(
+                "Model proxy: run {run_id}: a model call ended without its usage, so it counts at its worst case"
+            );
         }
-        self.finished = true;
-        let reading = self.reader.end();
-        // Only model calls count: reading a stored response or the model list costs nothing.
-        if let Some(mut ticket) = self.ticket.take() {
-            let usage = ticket.charge(self.status, reading);
-            if !reading.complete && self.status.is_success() {
-                tracing::warn!(
-                    "Model proxy: run {}: a model call ended without its usage, so it counts at its worst case",
-                    self.entry.run.run_id
-                );
-            }
-            ticket.finish(usage);
-        }
-    }
-}
-
-impl Stream for Counted {
-    type Item = Result<Bytes, std::io::Error>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match self.inner.as_mut().poll_next(cx) {
-            Poll::Ready(Some(Ok(chunk))) => {
-                self.reader.push(&chunk);
-                Poll::Ready(Some(Ok(chunk)))
-            }
-            Poll::Ready(Some(Err(error))) => {
-                self.settle();
-                Poll::Ready(Some(Err(std::io::Error::other(describe(&error)))))
-            }
-            Poll::Ready(None) => {
-                self.settle();
-                Poll::Ready(None)
-            }
-            Poll::Pending => Poll::Pending,
-        }
-    }
-}
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        self.settle();
+        ticket.finish(usage);
     }
 }
 
@@ -1265,6 +980,7 @@ impl reqwest::dns::Resolve for PublicOnly {
 mod tests {
     use super::*;
     use crate::prices::{Usage, add_step};
+    use axum::body::Bytes;
     use axum::extract::State as AxumState;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2497,7 +2213,7 @@ mod tests {
         // It goes out with a limit on its searches, and without the MCP beta.
         assert_eq!(
             seen[0].body["tools"][0]["max_uses"],
-            crate::calls::WEB_MAX_USES
+            otterflo_model_proxy::calls::WEB_MAX_USES
         );
         assert_eq!(
             seen[0].headers.get("anthropic-beta").unwrap(),
@@ -2798,19 +2514,5 @@ mod tests {
             seen.headers.get("anthropic-beta").unwrap(),
             "prompt-caching-2024-07-31"
         );
-    }
-
-    #[test]
-    fn normalizes_paths_like_a_url_parser() {
-        assert_eq!(normalize_path("/v1/messages"), "/messages");
-        assert_eq!(normalize_path("/v1/v1/messages"), "/messages");
-        assert_eq!(normalize_path("/v1"), "/");
-        assert_eq!(normalize_path("/v1x/messages"), "/v1x/messages");
-        assert_eq!(normalize_path("/v1/chat/completions/../../files"), "/files");
-        assert_eq!(
-            normalize_path("/v1/./chat/completions"),
-            "/chat/completions"
-        );
-        assert_eq!(normalize_path("/v1/models/a/.."), "/models/");
     }
 }

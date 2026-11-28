@@ -10,7 +10,7 @@
 //! - OpenAI Responses: `{ input_tokens, output_tokens, input_tokens_details.cached_tokens }`, in
 //!   `response.completed` (or `incomplete`, `failed`) while streaming.
 
-use crate::prices::StepUsage;
+use crate::pricing::StepUsage;
 use serde_json::Value;
 
 /// One server-sent event line longer than this is skipped.

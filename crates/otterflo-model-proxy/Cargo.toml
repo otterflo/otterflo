@@ -1,0 +1,18 @@
+[package]
+name = "otterflo-model-proxy"
+description = "The rules Otterflo's model proxies apply to agents' model calls: routes, request checks, headers, usage reading and pricing"
+version.workspace = true
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures.workspace = true
+serde.workspace = true
+# raw_value: a call's fields are checked as the agent wrote them (calls.rs, body.rs).
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
