@@ -180,7 +180,10 @@ async fn create_time_from_each_template() {
             if round == 0 {
                 let agent = match harness.as_str() {
                     "opencode" => "opencode --version",
-                    "claude-code" => "command -v claude-agent-acp",
+                    // Installed at sandbox start, not in the template (agent_install.rs).
+                    "claude-code" => {
+                        "command -v claude-agent-acp || echo no Claude Code in the template"
+                    }
                     _ => "command -v otterflo-agent",
                 };
                 // What the agent's user can do as root: sudo, or E2B's own `user` (which has sudo).
@@ -825,6 +828,116 @@ async fn reaches_the_runner_through_the_tunnels() {
     }
     sandbox.stop().await.unwrap();
     clean(&provider).await;
+}
+
+// --- 7. Claude Code installed at sandbox start --------------------------------------------------
+
+/// Claude Code at sandbox start (contracts/agent-runs.md, "Claude Code at sandbox start"): the
+/// runner's own install (`agent_install::ensure`, as root, from sandbox/claude-code's lockfile) in
+/// a sandbox from the OpenCode template, which has the same base steps as Claude Code's and no
+/// Claude Code, on `egress` (straight to npm). It times the install, a session's next run (the
+/// stamp), the adapter's start, and npm's install again with its cache warm, then removes it.
+#[tokio::test]
+async fn claude_code_installs_at_sandbox_start() {
+    use otterflo_runner::agent_install::{Installed, claude_code, ensure};
+    let Some(key) = key() else { return };
+    let provider = E2bProvider::new(settings(&key)).unwrap();
+    clean(&provider).await;
+    for tag in [
+        format!(
+            "otterflo-claude-code:{}",
+            otterflo_runner::agents::CLAUDE_CODE_VERSION
+        ),
+        template("claude-code"),
+    ] {
+        let built = provider.has_template(&tag).await.unwrap_or(false);
+        spike(
+            "7 claude code",
+            format!(
+                "template {tag}: {}",
+                if built {
+                    "built in this team"
+                } else {
+                    "not built"
+                }
+            ),
+        );
+    }
+    let opencode = template("opencode");
+    if !provider.has_template(&opencode).await.unwrap_or(false) {
+        spike(
+            "7 claude code",
+            format!("{opencode}: not built in this team, skipped"),
+        );
+        return;
+    }
+    let started = Instant::now();
+    let sandbox = provider
+        .create_sandbox(options(&opencode, SandboxNetwork::Egress, "/workspace"))
+        .await
+        .unwrap();
+    let made = started.elapsed();
+    let checked = async {
+        let install = claude_code();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let first = ensure(sandbox.as_ref(), &install, "spike-claude-code", &stop)
+            .await
+            .unwrap();
+        let Installed::Now(cold) = first else {
+            panic!("a new sandbox had Claude Code already");
+        };
+        let started = Instant::now();
+        let again = ensure(sandbox.as_ref(), &install, "spike-claude-code", &stop)
+            .await
+            .unwrap();
+        let stamp_check = started.elapsed();
+        assert_eq!(again, Installed::Already);
+        let started = Instant::now();
+        let version = sh(&sandbox, "claude-agent-acp --version").await;
+        let adapter = started.elapsed();
+        assert_eq!(
+            version.stdout_text().trim(),
+            install.version,
+            "{}",
+            said(&version)
+        );
+        // The agent's user runs it and can't change it.
+        let theirs = said(&sh(&sandbox, "id -un; touch /opt/otterflo/claude-code/x 2>/dev/null && echo can write || echo cannot write; test -w /usr/local/bin/claude-agent-acp && echo link writable || echo link not writable; ls /opt/otterflo/claude-code/node_modules/@anthropic-ai | tr '\\n' ' '; du -sm /opt/otterflo/claude-code | cut -f1").await).replace('\n', " | ");
+        assert!(
+            theirs.contains("cannot write") && theirs.contains("link not writable"),
+            "{theirs}"
+        );
+        assert!(theirs.contains("claude-agent-sdk-linux-x64"), "{theirs}");
+        // npm's install again, cold and then from a warm cache in the same sandbox: what a cache
+        // of the download could save.
+        let timed = |cache: &str, offline: bool| {
+            format!(
+                "cd /opt/otterflo/claude-code && rm -rf node_modules && s=$(date +%s%N) && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error --cache {cache}{} >/dev/null && e=$(date +%s%N) && echo $(( (e - s) / 1000000 ))",
+                if offline { " --prefer-offline" } else { "" }
+            )
+        };
+        let cold2 = root(&sandbox, &timed("/tmp/spike-npm", false), 300).await;
+        let warm = root(&sandbox, &timed("/tmp/spike-npm", true), 300).await;
+        spike(
+            "7 claude code",
+            format!(
+                "{opencode} on egress: sandbox made in {} ms; installed in {:.1} s (npm ci from the lockfile, as root); again, cold: {} ms; with npm's cache warm: {} ms; a session's next run (the stamp): {} ms; `claude-agent-acp --version` as the agent's user: {} ms; inside: {theirs}",
+                ms(made),
+                cold.as_secs_f64(),
+                cold2.stdout_text().trim(),
+                warm.stdout_text().trim(),
+                ms(stamp_check),
+                ms(adapter),
+            ),
+        );
+    };
+    let outcome = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(checked)).await;
+    sandbox.stop().await.unwrap();
+    clean(&provider).await;
+    spike("7 claude code", "sandbox removed");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 /// With `E2B_SPIKE_REMOVE_RUNNER` (the script, once the runner is back on Docker): removes the

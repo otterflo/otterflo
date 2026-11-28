@@ -60,6 +60,9 @@ pub struct AcpAgent {
     pub tools_from_meta: bool,
     /// A failed prompt's message is the run's error word for word: the agent writes it for people.
     pub plain_errors: bool,
+    /// Installed in the sandbox as it starts, before the agent runs, instead of in its image:
+    /// Claude Code on E2B (`agent_install.rs`). None: the image has it.
+    pub install: Option<crate::agent_install::StartInstall>,
 }
 
 fn servers(run: &HarnessRun) -> Vec<&str> {
@@ -395,6 +398,7 @@ pub fn opencode() -> AcpAgent {
         },
         tools_from_meta: false,
         plain_errors: false,
+        install: None,
     }
 }
 
@@ -414,6 +418,7 @@ pub fn claude_code() -> AcpAgent {
         model: |_| None,
         tools_from_meta: false,
         plain_errors: false,
+        install: None,
     }
 }
 
@@ -438,6 +443,7 @@ pub fn codex() -> AcpAgent {
         model: |run| Some(run.model.id.clone()),
         tools_from_meta: false,
         plain_errors: false,
+        install: None,
     }
 }
 
@@ -469,6 +475,7 @@ pub fn otterflo_agent() -> AcpAgent {
         model: |_| None,
         tools_from_meta: true,
         plain_errors: true,
+        install: None,
     }
 }
 

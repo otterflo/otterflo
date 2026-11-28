@@ -190,6 +190,21 @@ export interface SourceContext {
 /** No data sources known: a part that used one stays hidden (fail closed). */
 export const NO_SOURCES: SourceContext = { reader: SEES_NO_SOURCES, personUses: [], calls: [] };
 
+/**
+ * A task run's readers (contracts/plugins.md, "Task runs", "What people see"): everyone who sees
+ * one reaches its task's team, so no folder and no data source hides anything there; only what
+ * it drew from someone's own account does. With these, `RunEventsView` hides by app accounts only.
+ */
+export const OPENS_EVERY_FOLDER: Reader = {
+  canOpen: () => true,
+  nameOf: () => GONE_FOLDER,
+  // Any path counts as in a folder the reader opens: a task run's changed files stay listed.
+  rootsOfPath: (path) => [path],
+};
+
+/** No data source hides anything: the task-run counterpart of `NO_SOURCES`. */
+export const SEES_EVERY_SOURCE: SourceContext = { reader: { canSee: () => true, nameOf: () => '' }, personUses: [], calls: [] };
+
 /** A step or approval card's look at data sources, as its event recorded it. */
 interface SourcePart {
   tool: { name: string; server: string } | null;

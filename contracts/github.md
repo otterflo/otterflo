@@ -1,6 +1,6 @@
 # GitHub
 
-**Status: backend built 2026-11-27 (stream S3), with the `direct` and `fake` providers; nothing here is on until a provider is set up. The `primaryapi` provider is a placeholder. Screens W113–W115 built 2026-11-27 (stream UI-GH), and the reads they need (stream S3b): "Reads".** The architecture is in `docs/architecture.md`, "Mounted tools". Runs, approvals and rule keys are in `contracts/agent-runs.md` ("Git proxy"); GitHub triggers for routines in `contracts/routines.md`.
+**Status: backend built 2026-11-27 (stream S3), with the `direct` and `fake` providers; nothing here is on until a provider is set up. The `primaryapi` placeholder is replaced by the `cloud` provider, Otterflo Cloud's GitHub App and git proxy (contract 2026-11-28, not built: `contracts/cloud-services.md`, "GitHub"; "Providers" below). Screens W113–W115 built 2026-11-27 (stream UI-GH), and the reads they need (stream S3b): "Reads".** The architecture is in `docs/architecture.md`, "Mounted tools". Runs, approvals and rule keys are in `contracts/agent-runs.md` ("Git proxy"); GitHub triggers for routines in `contracts/routines.md`.
 
 **GitHub is a plugin** (2026-11-28, `contracts/plugins.md`): the link is listed with every other plugin in `GET /v1/workspaces/:id/plugins` (`kind: "github"`), its screens are under Settings › Plugins (was Settings › Connections), and its routes moved under `/v1/workspaces/:id/plugins/github`, `/v1/workspaces/:id/plugins/repos` and `/v1/plugins/repos/:mountId`, with no aliases ("REST"). Bodies and answers didn't change. **Unchanged, because GitHub has them registered:** `GET /v1/github/setup` (the App's Setup URL and Callback URL) and `POST /v1/github/webhooks` (its webhook URL); also `GET /v1/tasks/:taskId/pull-requests` and the runner's `/internal/runs/:runId/github/*`.
 
@@ -16,25 +16,31 @@ The rules above everything else:
 
 Everything that talks to GitHub for Otterflo goes through one **provider** (`GithubProvider`, `apps/api/src/github/lib/github-provider.ts`), chosen by `GITHUB_PROVIDER`. Three seams go through it:
 
-| Seam | What | `direct` | `primaryapi` (later) |
+| Seam | What | `direct` | `cloud` (contract, not built) |
 |---|---|---|---|
-| (a) Git upstream | Where the runner's git proxy and mirror fetch from and push to, and the one `Authorization` header it adds (`gitUpstream`) | GitHub itself, `<GITHUB_URL>/<owner>/<name>.git`, with an installation token for that repo alone, as Basic auth | PrimaryAPI's own git proxy, with a credential for the run, so GitHub tokens never leave PrimaryAPI |
-| (b) REST | Link a workspace, list and read repos, check a branch, open and find pull requests, read checks, comment; the reads' fallback: branches, pull requests, a folder, a file, a compare ("Reads") | GitHub's REST API with installation tokens | PrimaryAPI's GitHub capabilities (repos_read, repos_manage, pull_requests_manage, issues, actions_manage) |
-| (c) Webhooks | Intake at `POST /v1/github/webhooks`, returning `{ deliveryId, event, payload }` in GitHub's own shape (`readWebhook`) | GitHub's own signature (`X-Hub-Signature-256`) | GitHub's events forwarded by PrimaryAPI, signed with PrimaryAPI's key |
+| (a) Git upstream | Where the runner's git proxy and mirror fetch from and push to, and the one `Authorization` header it adds (`gitUpstream`) | GitHub itself, `<GITHUB_URL>/<owner>/<name>.git`, with an installation token for that repo alone, as Basic auth | Otterflo Cloud's git proxy, `https://git.otterflo.com/<installation>/<owner>/<name>.git` (DNS only with a public certificate, not proxied through Cloudflare; git traffic free for now, metered only: **Decided 2026-11-28**), with a git token for the run, repo and branch (`ofcg_…`), so the installation token never leaves the cloud. Hosted's runners get GitHub itself with an installation token, as `direct` (**Decided 2026-11-28**) |
+| (b) REST | Link a workspace, list and read repos, check a branch, open and find pull requests, read checks, comment; the reads' fallback: branches, pull requests, a folder, a file, a compare ("Reads") | GitHub's REST API with installation tokens | The same calls, sent to the cloud's pass-through (`/v1/github/installations/:id/api/<GitHub path>`, an allowlist of exactly these) with the server's key; GitHub's answers come back as they are, so both providers share the REST code |
+| (c) Webhooks | Intake at `POST /v1/github/webhooks`, returning `{ deliveryId, event, payload }` in GitHub's own shape (`readWebhook`) | GitHub's own signature (`X-Hub-Signature-256`) | GitHub delivers to the cloud, which routes by installation; the server reads them as `github.delivery` events over its outbound long poll and handles them as this route does. `readWebhook` answers null |
+
+**Linking under `cloud`:** `installUrl(state)` becomes async (`Promise<string>`): it asks the cloud for an install session, and GitHub's Setup URL is the cloud's, which proves the person can open the installation, binds it to the workspace and sends the browser to this server's `GET /v1/github/setup` with `cloud_session`; `confirmLink` reads that session (`verifiedPerson: true`). An installation belongs to one workspace across Otterflo Cloud (`409` `installation_in_use`; **Decided 2026-11-28**). All of it: `contracts/cloud-services.md`, "GitHub".
 
 | `GITHUB_PROVIDER` | What |
 |---|---|
-| `direct` (the default) | Otterflo's own GitHub App: the self-hosted option ("The direct provider") |
+| `auto` (**Proposed** default, with the port) | `direct` when `GITHUB_APP_ID` is set, else `cloud` when the server is linked to Otterflo Cloud with `github` on, else GitHub is off |
+| `direct` (the default until then) | Otterflo's own GitHub App: the self-hosted option ("The direct provider") |
+| `cloud` | Otterflo Cloud's GitHub App ("Otterflo", acting as the App), through the server's link; hosted Otterflo uses it with its service token |
 | `fake` | GitHub in memory, for the e2e suites and development (`apps/api/src/github/services/fake-github.provider.ts`): tests seed installations, repos and branches and read the pull requests it opened; it reads webhooks signed as GitHub signs them, with `GITHUB_WEBHOOK_SECRET`. In development, `GITHUB_FAKE_SEED` names a JSON file it starts with (`{ installations: [{ id, login }], repos: [{ installationId, repo, defaultBranch?, private?, description?, language?, gitUrl?, branches?: { <name>: { files: { <path>: <text> }, ahead?, date? } }, pulls?, checks? }] }`); a repo's `gitUrl` (a local bare repo, `file:///…`) is the upstream it gives the runner, so mirrors, reads and checkouts work against it. Refused when `NODE_ENV=production` |
-| `primaryapi` | A placeholder: no code calls PrimaryAPI yet, so GitHub stays off (`configured: false`). Its plan is in `apps/api/src/github/services/primaryapi-github.provider.ts`. Until it is built, the plugins' catalog leaves PrimaryAPI's own GitHub account out, so GitHub shows once, as this plugin (`contracts/plugins.md`, "The catalog") |
+| `primaryapi` | Built as a placeholder (GitHub stays off, `configured: false`); **goes with the port**, replaced by `cloud`. The plugins' catalog leaves the connect service's own GitHub account out either way, so GitHub shows once, as this plugin (`contracts/plugins.md`, "The catalog") |
 
 - **Who the agent acts as on GitHub.** A provider acts as the **App** (`actsAs: "app"`: installation tokens) or as a **person** (`actsAs: "person"`: user-to-server tokens, acting as whoever connected). Every call that writes says whom it is for (the run's person), so a person-acting provider can use that person's own connection. **Commits are authored as "<agent> for <person>" either way**: the runner writes the author into the checkout, whatever token pushes.
 
-| | `direct` | `primaryapi` |
+| | `direct` | `cloud` |
 |---|---|---|
-| Pushes, as GitHub records the pusher | The App's bot, `<slug>[bot]` | The person whose connection serves the run (the run's person when they connected PrimaryAPI's GitHub, else the one who linked the workspace) |
-| Pull requests open as | The App's bot | That person |
+| Pushes, as GitHub records the pusher | The App's bot, `<slug>[bot]` | Otterflo's App's bot, `otterflo[bot]` (`actsAs: "app"`, **Decided 2026-11-28**, as the direct provider) |
+| Pull requests open as | The App's bot | `otterflo[bot]` |
 | Commits' author | "Claude Code for Alex Morgan" | The same |
+
+A person-acting provider (user-to-server tokens) stays possible behind the same seam later; none is planned for v1.
 
 - The git proxy, its mirrors, the checkouts, the branch-only rule and push approvals are Otterflo's runner's under every provider ("Runs"); they never move to a provider.
 - The workspace's link remembers the provider that made it (`github_installations.provider`): a link made by another provider than the configured one counts as no link.
@@ -45,7 +51,7 @@ One GitHub App serves the whole deployment. Each workspace installs it once, on 
 
 | Variable (API) | What |
 |---|---|
-| `GITHUB_PROVIDER` | `direct` (the default), `fake` or `primaryapi` ("Providers") |
+| `GITHUB_PROVIDER` | `direct` (the default), `fake`, `primaryapi` (built placeholder), and with the port `cloud` and `auto` ("Providers") |
 | `GITHUB_APP_ID` | The App's id |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | A file holding the App's private key (PEM). Read at start; never logged or returned |
 | `GITHUB_WEBHOOK_SECRET` | The App's webhook secret: `X-Hub-Signature-256` is checked with it |
@@ -349,7 +355,8 @@ Then, for the API: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, the private key saved to 
 ## Not in v1
 
 - Checkouts for runs on remote runners and on a person's Mac (their contexts get `repos: []`). A desktop workspace folder's repo folders are the person's own git clones (`contracts/desktop.md`, "Workspace folder").
-- The `primaryapi` provider (a placeholder: "Providers").
+- The `cloud` provider (a contract: "Providers", `contracts/cloud-services.md`, "GitHub").
+- A person-acting provider.
 - More than one installation per workspace; GitHub Enterprise Server (`GITHUB_API_URL` and `GITHUB_URL` are a start).
 - Review comments (`pull_request_review_comment`) and reviews as triggers.
 - Pruning runners' mirrors of repos nobody mounts any more.

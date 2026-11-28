@@ -151,15 +151,15 @@ The model proxy (`contracts/agent-runs.md`, "Model proxy") never spends money it
 
 ## Plugin calls
 
-**Status: contract, 2026-11-28 (`contracts/plugins.md`, "Spend"). Not built.** PrimaryAPI charges credits for each plugin call it answers. Otterflo counts them in money, so the same budgets hold.
+**Status: contract, 2026-11-28, changed the same day for Otterflo Cloud (`contracts/plugins.md`, "Spend"; `contracts/cloud-services.md`, "Billing hooks"). Not built.**
 
-- **Price.** Credits are counted in cents: a credit costs `PLUGIN_CREDIT_CENTS` cents (a decimal, such as `0.5`), or PrimaryAPI's price when that is unset. Direct mailboxes cost nothing.
-- **Before a call,** the API asks PrimaryAPI's quote for its `maxCredits` and holds that much of the run's own limit (`budget.maxCostCents`) and of each monthly budget that charges the run: its person, its team, the workspace. A call that doesn't fit is refused before it runs: "This run's budget is used up, so the call to gmail.send did not run." **After it,** the API charges what the call cost and releases the rest.
-- **A waiting write** approved after its run ended charges the monthly budgets of the run's month.
-- **An API key's call** (no run) charges its owner and the workspace.
-- **Apart from model spend.** Plugin calls are tracked in `run_spend.plugin_held_cents` and `plugin_spent_cents`, not in what the model proxy borrows. The run's own limit covers both. The run's `usage` and Usage gain `plugins: { calls, credits, costCents }`.
-- A call PrimaryAPI refuses, a `found: false` answer and a declined or expired card cost nothing.
-- **Open, not built:** what plugin calls cost on Otterflo cloud, and any included allowance for them.
+**Decided 2026-11-28, until plugin pricing is set with Otterflo Cloud's prices: plugin calls through Otterflo Cloud's connect service are part of the server's or the workspace's plan, so they count no money here.** Providers that charge per call (X) stay off until priced. The cloud keeps a usage record of each call and refuses calls past the plan's limits (`plan_limit`) before they run.
+
+- **No price, no hold.** `PLUGIN_CREDIT_CENTS` and the quote before a call go. The plugin hold and settle (`run_spend.plugin_held_cents`, `plugin_spent_cents`) stay at zero, so a priced call can use them later; then: before a call, hold its worst case from the run's own limit and each monthly budget that charges it (its person, its team, the workspace); after it, charge what it cost and release the rest; a waiting write approved after its run ended charges the run's month; an API key's call charges its owner and the workspace.
+- **Usage.** The run's `usage` and Usage gain `plugins: { calls, items }`, from the run's actions.
+- Direct mailboxes cost nothing.
+- **Otterflo Cloud models** are model calls: they count in money at the cloud's per-token rates (`contracts/cloud-services.md`, "Models") in every budget, like any model's, and the plan's allowance is enforced in the cloud on top.
+- (The first version of this section, written for PrimaryAPI: credits per call at `PLUGIN_CREDIT_CENTS`, held from PrimaryAPI's quote and settled at what it cost.)
 
 ## At 80% and 100%
 

@@ -215,3 +215,31 @@ describe("task text", () => {
     ]);
   });
 });
+
+describe("a task run's parts drawn from someone's own account (contracts/plugins.md, \"Task runs\")", () => {
+  it("shows a hidden step by its place and a hidden card by what hides it, never what they hold", () => {
+    const view = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["step.started", { seq: 2, stepId: "g1", hidden: true, plugin: "sam@acme.example" }],
+      ["step.finished", { seq: 3, stepId: "g1", status: "ok", hidden: true, plugin: "sam@acme.example" }],
+      ["step.started", { seq: 4, stepId: "g2", hidden: true, unplaced: true }],
+      [
+        "approval.requested",
+        {
+          seq: 5,
+          approval: { id: "ap-2", runId: "run-1", requestedFor: { userId: "u_sam", name: "Sam Taylor" }, status: "pending", hidden: true, sources: [], dataSources: [], plugins: ["sam@acme.example"] },
+        },
+      ],
+      ["message.completed", { seq: 6, hidden: true, sources: [], dataSources: [], plugins: ["sam@acme.example"] }],
+    ]);
+    expect(view.steps.map((step) => [step.title, step.status, step.summary])).toEqual([
+      ["A step in sam@acme.example", "ok", null],
+      ["A step Otterflo couldn't place", "running", null],
+    ]);
+    expect(view.approvals[0]).toMatchObject({ id: "ap-2", title: "Use sam@acme.example", details: "", resolved: null });
+    expect(view.status).toBe("waiting_approval");
+    expect(view.lastMessage).toBeNull();
+    const ended = play([["run.finished", { seq: 7, status: "finished", summary: null, hidden: true, plugins: ["sam@acme.example"], changedFiles: [] }]], view);
+    expect(ended.summary).toBeNull();
+  });
+});

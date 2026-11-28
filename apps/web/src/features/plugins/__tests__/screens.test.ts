@@ -23,7 +23,7 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
 
 const { PluginsPage } = await import("../plugins-page");
 const { AccountView } = await import("../account-page");
-const { PluginApprovalCard } = await import("../approval-card");
+const { cardImageSrc, PluginApprovalCard } = await import("../approval-card");
 const { appRows } = await import("../primaryapi-card");
 const { pluginKeys } = await import("../api");
 const { queryKeys } = await import("@/lib/api/queries");
@@ -187,7 +187,9 @@ describe("Write cards (W125)", () => {
     const html = card(POST_CARD);
     expect(html).toContain("Post to LinkedIn as Acme?");
     expect(html).toContain("Checkout is twice as fast this month.");
-    expect(html).toContain('src="https://api.otterflo.example/media/1"');
+    // Through Otterflo's API, which fetches it for the people who see the card.
+    expect(html).toContain(`src="${cardImageSrc("ap-1", "https://api.otterflo.example/media/1").replaceAll("&", "&amp;")}"`);
+    expect(cardImageSrc("ap-1", "https://images.acme.example/a b.png?x=1&y=2")).toMatch(/\/v1\/approvals\/ap-1\/media\?url=https%3A%2F%2Fimages\.acme\.example%2Fa%20b\.png%3Fx%3D1%26y%3D2$/);
     expect(html).toContain("Text and 1 image · public");
     expect(html).toContain("Post now");
     expect(html).toContain("Edit the post");

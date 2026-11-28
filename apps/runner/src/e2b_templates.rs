@@ -7,7 +7,7 @@
 //! `sandbox/otterflo-agent.Dockerfile`. Change both together. The versions come from
 //! sandbox/versions.ts (build.rs), as the runner's own do.
 
-use crate::agents::{CLAUDE_CODE_VERSION, OPENCODE_VERSION, OTTERFLO_AGENT_VERSION};
+use crate::agents::{OPENCODE_VERSION, OTTERFLO_AGENT_VERSION};
 use crate::e2b::{Api, Call, E2bSettings};
 use crate::protocol::BUILT_IN_HARNESS;
 use reqwest::Method;
@@ -29,6 +29,11 @@ const FUSE_CRATES: [&str; 3] = [
     "crates/otterflo-sync",
     "crates/otterflo-fuse",
 ];
+/// The Claude Code template's tag. It holds no Claude Code (installed at sandbox start,
+/// `agent_install.rs`), so its tag doesn't follow `CLAUDE_CODE_VERSION`: a new Claude Code needs
+/// no new template. `start-` sets it apart from the tags that did follow it, whose builds held
+/// Claude Code; raise the number only for a new tag beside an old one.
+pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-1";
 /// Where the built-in agent's sources are built, inside its template, then removed.
 const BUILD_DIR: &str = "/opt/otterflo-agent-build";
 /// How long a build may take: E2B stops builds after an hour.
@@ -57,7 +62,8 @@ pub struct Definition {
     /// The harness id the runner starts it for.
     pub harness: &'static str,
     pub name: &'static str,
-    /// Its tag: the agent's version.
+    /// Its tag: the agent's version, or for Claude Code, which it doesn't hold,
+    /// `CLAUDE_CODE_TEMPLATE_TAG`.
     pub version: &'static str,
     /// The Dockerfile stages it mirrors.
     pub mirrors: &'static str,
@@ -121,7 +127,7 @@ fn coding_base() -> Vec<Step> {
             "/opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-tools.txt && /opt/otterflo-python/bin/uv --version",
         ),
         // pnpm and Yarn through Corepack, fetched on first use from registry.npmjs.org, which
-        // Yarn is pointed at too.
+        // Yarn is pointed at too (repo.yarnpkg.com isn't a host the registry proxy reaches).
         run(format!(
             "npm install --global --no-fund --no-audit --no-update-notifier corepack@{COREPACK_VERSION} && corepack enable pnpm yarn && npm cache clean --force && corepack --version"
         )),
@@ -199,12 +205,12 @@ pub fn definitions() -> Vec<Definition> {
         Step::User("agent"),
         Step::Workdir("/workspace"),
     ]);
+    // Claude Code itself isn't in its template (decided 2026-11-28): each sandbox installs it from
+    // npm as it starts (agent_install.rs). The template has the rest of its Dockerfile stage.
     let mut claude_code = coding_base();
     claude_code.extend(workspace_view());
     claude_code.extend([
-        run(format!(
-            "npm install --global --no-fund --no-audit --no-update-notifier \"@agentclientprotocol/claude-agent-acp@{CLAUDE_CODE_VERSION}\" && npm cache clean --force && mkdir -p /etc/claude-code"
-        )),
+        run("mkdir -p /etc/claude-code"),
         Step::Env(vec![
             ("DISABLE_AUTOUPDATER", "1".into()),
             ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
@@ -287,14 +293,14 @@ pub fn definitions() -> Vec<Definition> {
         Definition {
             harness: "claude-code",
             name: "otterflo-claude-code",
-            version: CLAUDE_CODE_VERSION,
-            mirrors: "sandbox/Dockerfile, targets base and claude-code, plus the workspace view",
+            version: CLAUDE_CODE_TEMPLATE_TAG,
+            mirrors: "sandbox/Dockerfile, targets base and claude-code without Claude Code itself (installed at sandbox start), plus the workspace view",
             from_image: NODE_IMAGE,
             steps: claude_code,
             cpu_count: 2,
             memory_mb: 2048,
             ignore: CODING_IGNORE.to_vec(),
-            third_party: true,
+            third_party: false,
         },
         Definition {
             harness: BUILT_IN_HARNESS,
@@ -884,7 +890,7 @@ mod tests {
             );
         }
         assert!(opencode["PATH"].starts_with("/opt/otterflo-python/bin:"));
-        let claude = env_of(&format!("otterflo-claude-code:{CLAUDE_CODE_VERSION}"));
+        let claude = env_of(&format!("otterflo-claude-code:{CLAUDE_CODE_TEMPLATE_TAG}"));
         assert_eq!(claude["DISABLE_AUTOUPDATER"], "1");
         assert!(!claude.contains_key("OPENCODE_CONFIG_DIR"));
         assert!(env_of("otterflo-deps-0123456789abcdef01234567").is_empty());
@@ -898,15 +904,16 @@ mod tests {
             names,
             vec![
                 format!("otterflo-opencode:{OPENCODE_VERSION}"),
-                format!("otterflo-claude-code:{CLAUDE_CODE_VERSION}"),
+                format!("otterflo-claude-code:{CLAUDE_CODE_TEMPLATE_TAG}"),
                 format!("otterflo-agent:{OTTERFLO_AGENT_VERSION}"),
             ]
         );
         let text = |d: &Definition| describe(d);
         assert!(text(&all[0]).contains(&format!("@opencode/cli@{OPENCODE_VERSION}")));
-        assert!(text(&all[1]).contains(&format!(
-            "@agentclientprotocol/claude-agent-acp@{CLAUDE_CODE_VERSION}"
-        )));
+        // Claude Code isn't in its template: sandboxes install it as they start (agent_install.rs).
+        assert!(!text(&all[1]).contains("claude-agent-acp"));
+        assert!(!text(&all[1]).contains("@anthropic-ai"));
+        assert!(text(&all[1]).contains("RUN (root) mkdir -p /etc/claude-code"));
         assert!(
             text(&all[2]).contains(&format!("OTTERFLO_AGENT_VERSION={OTTERFLO_AGENT_VERSION}"))
         );
@@ -920,7 +927,8 @@ mod tests {
         }
         assert_eq!(all[0].steps[n_last(&all[0])], Step::Workdir("/workspace"));
         assert_eq!(all[2].steps[n_last(&all[2])], Step::Workdir("/home/agent"));
-        assert!(all[1].third_party && !all[0].third_party && !all[2].third_party);
+        // No template installs third-party software under its own license.
+        assert!(all.iter().all(|definition| !definition.third_party));
         // The Dockerfiles pin the same base image.
         for dockerfile in ["Dockerfile", "otterflo-agent.Dockerfile"] {
             let path = default_repo().join("sandbox").join(dockerfile);

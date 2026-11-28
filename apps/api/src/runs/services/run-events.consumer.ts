@@ -50,6 +50,7 @@ import { RunEventsHub } from './run-events.hub.js';
 import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 import { rowToRun, toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
+import { RunStorageService } from './run-storage.service.js';
 import { isActiveStatus, type PersonRef, type RunStatus } from '../lib/run-types.js';
 
 /** Only the API instance holding this Postgres advisory lock reads the stream ("ofre"). */
@@ -99,6 +100,9 @@ export const VIEW_ROOTS_REF = 'workspace-view';
 
 /** A chat run: its steps record the share roots they use, for its chat's hidden parts. */
 const isChatRun = (run: Run) => run.kind === 'chat' && !!run.chatId;
+
+/** A task run: it records only what it drew from someone's own account (contracts/plugins.md, "Task runs"). */
+const isTaskRun = (run: Run) => run.kind === 'task' && !!run.taskId;
 
 interface Stored {
   event?: StoredRunEvent;
@@ -203,6 +207,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     private readonly shareRoots: ShareRootsService,
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
+    private readonly runStorage: RunStorageService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -493,7 +498,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'step.started': {
         const step = cleanStepStarted(data);
         if (!step) return null;
-        if (!isChatRun(run)) return { data: { ...step } };
+        if (!isChatRun(run)) {
+          // A task run's plugin call on someone's own account shows only to that person (contracts/plugins.md, "Task runs").
+          const own = isTaskRun(run) && isPluginCallTool(step.tool) ? await this.taskStepUse(client, run, step.tool, data.input) : null;
+          if (!own) return { data: { ...step } };
+          return { data: { ...step, ...storedUse(own) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, own) };
+        }
         // Where the step works, from the runner's `input` (never stored): its chat's hidden parts.
         const used = await this.useFor(run, step.tool, data.input);
         // A source tool's step keeps the key of its call (`answerKey`), to take the call's answer when it finishes.
@@ -517,9 +527,10 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'plugin.used': {
         // The app account a chat run's call picked, from the MCP server (contracts/chat-sharing.md,
         // "Plugins"): recorded as a step named `plugin`, kept with the event for the order of hidden
-        // parts, and never sent to clients. Task runs record nothing.
-        const accounts = cleanAccounts(data.accounts);
-        if (!accounts || !isChatRun(run)) return null;
+        // parts, and never sent to clients. A task run's, only for someone's own account
+        // (contracts/plugins.md, "Task runs"): its person alone sees what follows.
+        const accounts = isTaskRun(run) ? await this.pluginUses.ownAmong(run.workspaceId, cleanAccounts(data.accounts) ?? []) : cleanAccounts(data.accounts);
+        if (!accounts?.length || !(isChatRun(run) || isTaskRun(run))) return null;
         return {
           data: { accounts },
           after: (seq) => this.recordRoots(client, run.id, seq, 'step', PLUGIN_USE_REF, { roots: [], sources: null, plugins: { accounts, unplaced: false } }),
@@ -559,7 +570,14 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         if (!row) return null;
         const changes: Record<string, ColumnValue> = status === 'pending' ? { status: 'waiting_approval' } : {};
         const dto = toApprovalDto(rowToApproval(row), run, person.name);
-        if (!isChatRun(run)) return { changes, data: { approval: dto } };
+        if (!isChatRun(run)) {
+          // A task run's write card for someone's own account shows only to that person (contracts/plugins.md, "Task runs").
+          const account = isTaskRun(run) ? cardAccount(approval.plugin) : null;
+          const own = account ? await this.pluginUses.ownAmong(run.workspaceId, [account]) : [];
+          if (!own.length) return { changes, data: { approval: dto } };
+          const used: StepUse = { roots: [], sources: null, plugins: { accounts: own, unplaced: false } };
+          return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
+        }
         // A card the MCP server holds is for an Otterflo tool, and so is any card of the built-in
         // agent, whose tools are all Otterflo's; a coding agent's own cards are for its sandbox's tools.
         const server = approval.source === 'mcp' || run.agent.harness === OTTERFLO_SERVER ? OTTERFLO_SERVER : 'sandbox';
@@ -657,6 +675,27 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       const roots = await this.shareRoots.rootsOf(run.workspaceId, run.startedBy);
       if (!isSourceTool(tool)) return { roots, sources: null, unplaced: true };
       return { roots, sources: { uses: await this.sourceUses.recordedPersonUses(run.workspaceId, run.startedBy), all: true }, unplaced: true };
+    }
+  }
+
+  /**
+   * The accounts a task run's plugin call step drew from that hide it: someone's own accounts in
+   * the run's set (contracts/plugins.md, "Task runs"), or null. When they can't be worked out for
+   * a reason another try won't fix, every own account in the set, unplaced (fail closed).
+   */
+  private async taskStepUse(client: pg.Client, run: Run, tool: { name: string; server: string }, input: unknown): Promise<StepUse | null> {
+    // Read only: this transaction holds the run's row, so nothing here may write what refers to it.
+    // The set is kept when the runner reads the context; until then, what it would be now.
+    const kept = await client.query<{ plugin_accounts: string[] | null }>(`SELECT "plugin_accounts" FROM "run_storage_scopes" WHERE "run_id" = $1`, [run.id]);
+    const set = kept.rows[0]?.plugin_accounts ?? (await this.runStorage.pluginAccountsNow(run)) ?? [];
+    try {
+      const found = await this.pluginUses.forTaskStep(run, set, tool, input);
+      return found ? { roots: [], sources: null, plugins: found, ...(found.unplaced ? { unplaced: true as const } : {}) } : null;
+    } catch (error) {
+      if (isTransientError(error)) throw error;
+      this.logger.warn(`Run ${run.id}: could not tell which account ${tool.name} used, so it counts as every one of its person's: ${describe(error)}`);
+      const own = await this.pluginUses.ownAmong(run.workspaceId, set);
+      return own.length ? { roots: [], sources: null, plugins: { accounts: own, unplaced: true }, unplaced: true } : null;
     }
   }
 

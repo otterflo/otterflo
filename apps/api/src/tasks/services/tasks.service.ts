@@ -7,6 +7,7 @@ import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { decodeText, mediaTypeFor } from '../../mcp/lib/paths.js';
 import { rowToRun, toRunDto } from '../../runs/lib/run-mapper.js';
+import { taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { Author, StorageNode, StorageVersion } from '../../storage/lib/storage.types.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
@@ -286,6 +287,9 @@ export class TasksService {
           : Promise.resolve([]),
         row.owns_id ? this.index.taskRuns(scope.workspaceId, row.task_id!) : Promise.resolve([]),
       ]);
+      // Someone else's run that used someone's own app account shows no summary or error (contracts/plugins.md, "Task runs").
+      const ran = runs.map((found) => rowToRun(found));
+      const hidden = await taskRunsHiddenFrom((sql, params) => this.comments.manager.query(sql, params), actor.userId, ran);
       const items: ActivityItemDto[] = [
         ...versions.map((v) => ({
           type: 'version' as const,
@@ -296,14 +300,15 @@ export class TasksService {
           changes: null as ChangeDto[] | null,
         })),
         ...comments.map((c) => ({ type: 'comment' as const, at: c.createdAt, by: toCommentDto(c).author, comment: toCommentDto(c) })),
-        ...runs.map((found) => {
-          const run = rowToRun(found);
+        ...runs.map((found, index) => {
+          const run = ran[index]!;
           const name = personName(found.person_name, found.person_email);
+          const dto = toRunDto(run, name);
           return {
             type: 'run' as const,
             at: new Date(run.createdAt),
             by: { userId: run.startedBy, name, agent: { id: run.agent.id, name: run.agent.name } },
-            run: toRunDto(run, name),
+            run: hidden.has(run.id) ? { ...dto, summary: null, error: null } : dto,
           };
         }),
       ];

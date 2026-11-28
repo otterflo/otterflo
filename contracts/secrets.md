@@ -83,6 +83,7 @@ Approved default (2026-11-27): secrets in chats are **off unless picked** (`chat
 | `DELETE /v1/workspaces/:id/secrets/:secretId` | Owners, admins | | `204`. Its value is deleted with it; its uses stay in the audit trail |
 | `GET /v1/workspaces/:id/secrets/:secretId/uses?limit=` | Owners, admins | | `200` `[{ runId, kind, use, agent: { id, name }, startedBy: { userId, name }, chatId, taskId, routineId, approvalId, usedAt }]`, newest first; `limit` 1–200, default 50 |
 
+- **Owners and admins manage secrets: decided by the founder on 2026-11-28.** W117a's footer said "Only owners add and change secrets"; the founder kept owners and admins, as built, so this is the rule, not a departure from W117. The page's footer says "Only owners and admins add and change secrets."
 - Members get `403` for the routes that change secrets and for `uses`. A workspace they aren't in answers `404`, as everywhere.
 - An API key acts as its owner.
 - `scope` in a body: `{ kind: "workspace" }`, `{ kind: "folder", path }` or `{ kind: "repo", mountId }`. A folder path must start with a team folder of the workspace (`400` "Marketing2 isn't a team folder in this workspace."), with names as storage allows them.

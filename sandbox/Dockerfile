@@ -56,9 +56,9 @@ RUN /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-ch
 
 # pnpm and Yarn through Corepack, from npm (Node 26 no longer ships it). Its shims are in
 # /usr/local/bin. On first use it fetches the version a repo's packageManager names, else the one
-# it pins (COREPACK_DEFAULT_TO_LATEST=0), from registry.npmjs.org into the user's home. Yarn is
-# pointed at registry.npmjs.org: its default, registry.yarnpkg.com, isn't a host the registry
-# proxy reaches, and neither is repo.yarnpkg.com, where Corepack would fetch Yarn 2+ from.
+# it pins (COREPACK_DEFAULT_TO_LATEST=0), from registry.npmjs.org into the user's home. Corepack
+# and Yarn are pointed at registry.npmjs.org: repo.yarnpkg.com, where Corepack would fetch Yarn 2+
+# from, isn't a host the registry proxy reaches. (registry.yarnpkg.com is, for Yarn 1 lockfiles.)
 RUN npm install --global --no-fund --no-audit --no-update-notifier corepack@0.36.0 \
  && corepack enable pnpm yarn \
  && npm cache clean --force \

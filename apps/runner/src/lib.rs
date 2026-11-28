@@ -2,6 +2,7 @@
 //! docs/architecture.md.
 
 pub mod acp;
+pub mod agent_install;
 pub mod agents;
 pub mod api;
 pub mod backend;

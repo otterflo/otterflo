@@ -26,6 +26,11 @@ pub trait Backend: SandboxProvider + Sandboxes {
         &self,
         labels: &BTreeMap<String, String>,
     ) -> Result<usize, SandboxError>;
+    /// Its sandboxes install some agents as they start instead of holding them: Claude Code on
+    /// E2B, whose template doesn't hold it (`agent_install.rs`). Docker's images hold every agent.
+    fn installs_agents_at_start(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -58,6 +63,10 @@ impl Backend for DockerProvider {
 impl Backend for E2bProvider {
     fn name(&self) -> &'static str {
         "E2B"
+    }
+
+    fn installs_agents_at_start(&self) -> bool {
+        true
     }
 
     fn address(&self) -> String {

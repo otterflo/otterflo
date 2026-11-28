@@ -20,7 +20,19 @@ import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.j
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { canOpenPath, hiddenBy, hiddenRoots, messageRoots, messageUses, type Reader, RunEventsView, runFor, type SourceContext } from '../../sharing/lib/hidden-parts.js';
+import {
+  canOpenPath,
+  hiddenBy,
+  hiddenRoots,
+  messageRoots,
+  messageUses,
+  OPENS_EVERY_FOLDER,
+  type Reader,
+  RunEventsView,
+  runFor,
+  SEES_EVERY_SOURCE,
+  type SourceContext,
+} from '../../sharing/lib/hidden-parts.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { monthOf } from '../../spend/lib/budget-math.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
@@ -31,7 +43,7 @@ import { LedgerService, type RunCharge } from '../../spend/services/ledger.servi
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import type { SourceUse } from '../../sharing/lib/source-uses.js';
-import { hiddenAccounts, PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
+import { hiddenAccounts, PLUGIN_USE_REF, type PluginReader, taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
@@ -77,6 +89,9 @@ const MODE_NAMES: Record<RunMode, string> = {
   full_access: 'Full access',
 };
 
+/** A task run: it hides only what it drew from someone's own account (contracts/plugins.md, "Task runs"). */
+const isTaskRun = (run: Pick<Run, 'kind' | 'taskId'>) => run.kind === 'task' && !!run.taskId;
+
 /** A run as one person may see it. */
 export interface RunView {
   run: Run;
@@ -87,6 +102,11 @@ export interface RunView {
    * their access says (contracts/chat-sharing.md, "Hidden parts").
    */
   sharedChat: boolean;
+  /**
+   * A task run: its parts drawn from someone's own account are hidden from everyone but that
+   * person, owners and admins included (contracts/plugins.md, "Task runs", "What people see").
+   */
+  taskRun: boolean;
 }
 
 /** Tools a run kept to one folder (`writeScope`) never gets: they write elsewhere, or reach the web. */
@@ -434,8 +454,14 @@ export class RunsService {
   }
 
   async get(actor: Actor, runId: string): Promise<RunDto> {
-    const { run, contentHidden, sharedChat } = await this.findForActor(actor, runId);
+    const { run, contentHidden, sharedChat, taskRun } = await this.findForActor(actor, runId);
     const dto = toRunDto(run, await this.personName(run, actor), { contentHidden });
+    if (taskRun) {
+      // Its person sees it all; anyone else, nothing of what it said once it used someone's own account.
+      if (run.startedBy === actor.userId) return dto;
+      const hidden = await taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, [run]);
+      return hidden.has(run.id) ? { ...dto, summary: null, error: null } : dto;
+    }
     if (!sharedChat) return dto;
     const view = await this.readerView(run, actor.userId, run.lastSeq);
     return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId), view.contentHidden());
@@ -452,20 +478,48 @@ export class RunsService {
     return async (event) => {
       if (Date.now() - readAt > READER_REFRESH_MS) {
         readAt = Date.now();
-        view.setReader(await this.shareRoots.reader(run.workspaceId, userId), await this.sourceContext(run, userId), await this.pluginUses.reader(run.workspaceId, userId));
+        if (isTaskRun(run)) view.setReader(OPENS_EVERY_FOLDER, SEES_EVERY_SOURCE, await this.pluginUses.taskReader(run.workspaceId, userId, run.startedBy));
+        else view.setReader(await this.shareRoots.reader(run.workspaceId, userId), await this.sourceContext(run, userId), await this.pluginUses.reader(run.workspaceId, userId));
       }
       return view.view(event);
     };
   }
 
-  /** A reader's view of a chat run, having seen the run's steps and approval cards up to `uptoSeq`. */
+  /**
+   * Whether `actor` sees an approval card's content: the person it waits for always (their Inbox),
+   * anyone else when they may read the run's events and the card isn't hidden from them (a shared
+   * chat's hidden parts, or a task run's part drawn from someone's own account). For what a card
+   * shows from elsewhere, such as its images (contracts/plugins.md, "Images on a card").
+   */
+  async approvalShownTo(actor: Actor, approval: { id: string; runId: string; requestedFor: string }): Promise<boolean> {
+    const found = await this.findForActor(actor, approval.runId, 'events').catch(() => null);
+    if (!found) return false;
+    if (approval.requestedFor === actor.userId) return true;
+    if (!found.sharedChat && !found.taskRun) return false;
+    const rows: Array<{ seq: number; data: Record<string, unknown> }> = await this.dataSource.query(
+      `SELECT "seq", "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'approval.requested' AND "data" -> 'approval' ->> 'id' = $2 ORDER BY "seq" LIMIT 1`,
+      [approval.runId, approval.id],
+    );
+    const event = rows[0];
+    if (!event) return false;
+    const view = await this.readerView(found.run, actor.userId, event.seq - 1);
+    const shown = view.view({ runId: approval.runId, seq: event.seq, type: 'approval.requested', data: event.data });
+    const card = shown.data.approval as Record<string, unknown> | undefined;
+    return !!card && card.hidden !== true;
+  }
+
+  /**
+   * A reader's view of a chat run, having seen the run's steps and approval cards up to `uptoSeq`.
+   * A task run's hides only what it drew from someone's own account (contracts/plugins.md, "Task runs").
+   */
   private async readerView(run: Run, userId: string, uptoSeq: number): Promise<RunEventsView> {
-    const teams = await this.shareRoots.teams(run.workspaceId);
+    const task = isTaskRun(run);
+    const teams = task ? [] : await this.shareRoots.teams(run.workspaceId);
     const [reader, personRoots, sources, plugins, rows] = await Promise.all([
-      this.shareRoots.reader(run.workspaceId, userId, teams),
-      this.shareRoots.rootsOf(run.workspaceId, run.startedBy, teams),
-      this.sourceContext(run, userId),
-      this.pluginUses.reader(run.workspaceId, userId),
+      task ? Promise.resolve(OPENS_EVERY_FOLDER) : this.shareRoots.reader(run.workspaceId, userId, teams),
+      task ? Promise.resolve([]) : this.shareRoots.rootsOf(run.workspaceId, run.startedBy, teams),
+      task ? Promise.resolve(SEES_EVERY_SOURCE) : this.sourceContext(run, userId),
+      task ? this.pluginUses.taskReader(run.workspaceId, userId, run.startedBy) : this.pluginUses.reader(run.workspaceId, userId),
       uptoSeq > 0
         ? this.events.find({
             // `run.started`: the folders a chat run's workspace map showed (contracts/chat-sharing.md, "The workspace map").
@@ -517,18 +571,18 @@ export class RunsService {
         if (access === 'stop' && !isPerson && chat?.access !== 'owner' && membership.role === 'member') {
           throw forbidden("Only the person this run works for, the chat's creator, or an owner or admin can stop it.");
         }
-        return { run, contentHidden: false, sharedChat: !!chat };
+        return { run, contentHidden: false, sharedChat: !!chat, taskRun: false };
       }
       if (membership.role === 'member') throw missing;
       if (access === 'events') {
         throw forbidden(`Only ${await this.personName(run)} and the people their chat is shared with can see what happens in this run. Owners and admins see the run and can stop it.`);
       }
-      return { run, contentHidden: true, sharedChat: false };
+      return { run, contentHidden: true, sharedChat: false, taskRun: false };
     }
-    if (isPerson || membership.role !== 'member') return { run, contentHidden: false, sharedChat: false };
+    if (isPerson || membership.role !== 'member') return { run, contentHidden: false, sharedChat: false, taskRun: true };
     if (!(await this.tasks.canSeeRuns(actor, run.workspaceId, run.taskId))) throw missing;
     if (access === 'stop') throw forbidden('Only the person this run works for, or an owner or admin, can stop it.');
-    return { run, contentHidden: false, sharedChat: false };
+    return { run, contentHidden: false, sharedChat: false, taskRun: true };
   }
 
   /**
@@ -550,9 +604,12 @@ export class RunsService {
     const userIds = [...new Set(rows.map((row) => row.startedBy))].filter((userId) => userId !== actor.userId);
     const users = userIds.length ? await this.users.findBy({ id: In(userIds) }) : [];
     const names = new Map<string, string>([[actor.userId, displayName(actor)], ...users.map((user) => [user.id, displayName(user)] as [string, string])]);
-    return rows.map((row) =>
-      toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }),
-    );
+    // Someone else's task runs that used someone's own account: no summary or error (contracts/plugins.md, "Task runs").
+    const hidden = await taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, rows);
+    return rows.map((row) => {
+      const dto = toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId });
+      return hidden.has(row.id) ? { ...dto, summary: null, error: null } : dto;
+    });
   }
 
   /** A run by id, or null. No access checks: for the MCP server, which has checked the run token. */

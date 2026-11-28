@@ -377,7 +377,9 @@ export class PluginCallsService implements OnModuleInit {
         throw new ToolError(account ? this.outsideText(account, { reach, task }) : `${row.account_handle} can't be used in this task run.`);
       }
     }
-    await this.noteUse(ctx, row.account_id);
+    // A task run's own-account result is recorded too, so it needs the account's owner.
+    const owner = ctx.run?.kind === 'task' ? ((await this.accounts.row(row.account_id))?.owner_kind ?? 'person') : 'workspace';
+    await this.noteUse(ctx, { id: row.account_id, owner_kind: owner });
     const { client, key } = await this.primaryapi.require(caller.workspaceId);
     try {
       const result = await client.request(key, input.requestId, { fields: input.fields, maxItems: input.maxItems });
@@ -433,7 +435,7 @@ export class PluginCallsService implements OnModuleInit {
       // A batch of reads runs call by call; no card.
     }
     // From here the call reaches the account, or shows a card drawn from it: a shared chat hides what follows.
-    await this.noteUse(ctx, account.id);
+    await this.noteUse(ctx, account);
     if (rule === 'allowed') {
       const outcome = await this.execute(ctx, account, api, ability, inputs, { fields: input.fields, maxItems: input.maxItems, approvalId: null, callId: null });
       return json(outcome);
@@ -522,18 +524,23 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   /**
-   * A chat run's call picked this account: `plugin.used` on the run's events, before anything goes
-   * to the account, so its shared chat hides what follows from readers who couldn't use it
-   * (contracts/chat-sharing.md, "Plugins"). The call doesn't run when that can't be recorded.
+   * A run's call picked this account: `plugin.used` on the run's events, before anything goes to
+   * the account. A chat run's shared chat hides what follows from readers who couldn't use it
+   * (contracts/chat-sharing.md, "Plugins"); a task run records only someone's own account, whose
+   * person alone then sees what follows (contracts/plugins.md, "Task runs"). The call doesn't run
+   * when that can't be recorded.
    */
-  private async noteUse(ctx: CallContext, accountId: string): Promise<void> {
+  private async noteUse(ctx: CallContext, account: { id: string; owner_kind: string }): Promise<void> {
     const run = ctx.run;
-    if (!run || run.kind !== 'chat' || !run.chatId) return;
+    if (!run) return;
+    const chat = run.kind === 'chat' && !!run.chatId;
+    const task = run.kind === 'task' && !!run.taskId && account.owner_kind === 'person';
+    if (!chat && !task) return;
     try {
-      await this.streams.appendEvent(run.id, 'plugin.used', { accounts: [accountId] });
+      await this.streams.appendEvent(run.id, 'plugin.used', { accounts: [account.id] });
     } catch (error) {
-      this.logger.warn(`Run ${run.id}: could not record its use of account ${accountId}: ${String(error)}`);
-      throw new ToolError('Otterflo could not record this call for its chat just now, so it did not run. Try again in a moment.');
+      this.logger.warn(`Run ${run.id}: could not record its use of account ${account.id}: ${String(error)}`);
+      throw new ToolError(`Otterflo could not record this call for its ${chat ? 'chat' : 'task'} just now, so it did not run. Try again in a moment.`);
     }
   }
 

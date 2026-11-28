@@ -1531,6 +1531,17 @@ impl Harness for AcpHarness {
         let files_ref = &files;
         let worker: crate::harness::Agent<'_> = Box::new(move |sandbox| {
             Box::pin(async move {
+                // An agent its image doesn't hold (Claude Code on E2B) is installed first, once
+                // per sandbox (contracts/agent-runs.md, "Claude Code at sandbox start").
+                if let Some(install) = &agent.install {
+                    crate::agent_install::ensure(
+                        sandbox.as_ref(),
+                        install,
+                        &session_run.run_id,
+                        &stop_for_agent,
+                    )
+                    .await?;
+                }
                 if let Some(files) = files_ref.get().filter(|f| !f.is_empty()) {
                     sandbox
                         .write_files(files.clone())
@@ -2947,6 +2958,82 @@ mod tests {
                 "WebSearch"
             ])
         );
+    }
+
+    /// Claude Code on E2B (contracts/agent-runs.md, "Claude Code at sandbox start"): installed as
+    /// root before the agent starts, and a run whose install fails ends before it, saying why.
+    #[tokio::test]
+    async fn installs_claude_code_before_it_starts_when_its_sandbox_lacks_it() {
+        use crate::sandbox::testing::ROOT;
+        for exit_code in [0, 1] {
+            let fake = FakeAgent::new(Arc::new(|c: AgentContext| {
+                Box::pin(async move {
+                    c.say("Done.", "m");
+                    json!({ "stopReason": "end_turn" })
+                })
+            }));
+            *fake.config_options.lock().unwrap() = json!([{ "id": "mode", "category": "mode", "type": "select", "currentValue": "auto", "options": [{ "value": "default" }, { "value": "auto" }] }]);
+            let fake = Arc::new(fake);
+            let provider = Arc::new(FakeProvider::default());
+            let spawning = fake.clone();
+            *provider.configure.lock().unwrap() = Box::new(move |sandbox| {
+                let fake = spawning.clone();
+                *sandbox.on_spawn.lock().unwrap() = Some(Box::new(move |_, _| fake.process()));
+                *sandbox.on_exec.lock().unwrap() = Some(Box::new(move |command, _| {
+                    (command.first().map(String::as_str) == Some(ROOT)).then(|| {
+                        crate::sandbox::ExecResult {
+                            exit_code,
+                            stdout: Vec::new(),
+                            stderr: "npm error code ETIMEDOUT".into(),
+                            truncated: false,
+                        }
+                    })
+                }));
+            });
+            let harness = AcpHarness {
+                agent: AcpAgent {
+                    install: crate::agent_install::at_start("claude-code", true),
+                    ..claude_code()
+                },
+                provider: provider.clone(),
+                stop_timeout: Duration::from_millis(300),
+            };
+            let result = harness
+                .run(
+                    run(
+                        model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                        base_rules(),
+                    ),
+                    Recorder::new(|_| allow()),
+                    CancellationToken::new(),
+                )
+                .await;
+            let sandbox = provider.sandbox();
+            let installs = sandbox
+                .execs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|command| command.first().map(String::as_str) == Some(ROOT))
+                .count();
+            assert_eq!(installs, 1);
+            if exit_code == 0 {
+                assert_eq!(result.status, Status::Finished, "{}", result.summary);
+                assert_eq!(sandbox.spawns.lock().unwrap().len(), 1);
+            } else {
+                assert_eq!(result.status, Status::Failed);
+                assert_eq!(
+                    result.summary,
+                    "The run failed: Claude Code couldn't be installed in the sandbox: npm ci failed (exit 1): npm error code ETIMEDOUT"
+                );
+                assert!(sandbox.spawns.lock().unwrap().is_empty());
+                assert!(
+                    sandbox
+                        .text("/etc/claude-code/managed-settings.json")
+                        .is_none()
+                );
+            }
+        }
     }
 
     #[tokio::test]

@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { StoredRunEvent } from '../../../runs/lib/run-events.js';
-import { readerFor, RunEventsView, type TeamRoot } from '../hidden-parts.js';
+import { OPENS_EVERY_FOLDER, readerFor, RunEventsView, SEES_EVERY_SOURCE, type TeamRoot } from '../hidden-parts.js';
 import {
   type AccountFacts,
   accountsNamed,
   GONE_ACCOUNT,
+  ownAccountsAmong,
   pluginReaderFor,
   pluginStepTarget,
+  type RunQuery,
   type TaskAccountFacts,
   taskRunAccounts,
+  taskRunPluginReader,
+  taskRunsHiddenFrom,
+  taskStepAccounts,
   usableAccounts,
 } from '../plugin-uses.js';
 import { NOWHERE, stepPlaces } from '../step-places.js';
@@ -182,5 +187,91 @@ describe('the accounts a task run may use (contracts/plugins.md, "Task runs")', 
 
   it('uses nothing without members to check (a task with no team)', () => {
     expect(taskRunAccounts(taskAccounts, sales, [])).toEqual([]);
+  });
+});
+
+describe("a task run's parts drawn from someone's own account (contracts/plugins.md, \"Task runs\")", () => {
+  const OWNER = owner.userId;
+  const GONE = '00000000-0000-4000-8000-0000000000ff';
+  let seq = 0;
+  const event = (type: string, data: Record<string, unknown>): StoredRunEvent => ({ runId: 'r2', seq: ++seq, type, data });
+  const tool = { name: 'run_plugin_api', server: 'otterflo' };
+  // Alex's one-person team: the run reads his own mailbox, then posts as the workspace's page.
+  const events = () => [
+    event('step.started', { stepId: 's1', title: 'Search Gmail', tool, roots: [], pluginUses: [MAILBOX] }),
+    event('plugin.used', { accounts: [MAILBOX] }),
+    event('step.finished', { stepId: 's1', status: 'ok', summary: '3 invoices from Northwind' }),
+    event('step.started', { stepId: 's2', title: 'Read /Sales/plan.md', tool: { name: 'read_file', server: 'otterflo' } }),
+    event('message.completed', { messageId: null, text: 'Northwind sent 3 invoices this week.' }),
+    event('run.finished', { status: 'finished', summary: 'Answered from 3 invoices.', changedFiles: ['/Sales/notes.md', '/Elsewhere/x.md'], conflicts: [] }),
+  ];
+
+  it("shows only to that person: an owner outside the team sees the step and what followed hidden, naming the account", () => {
+    const view = new RunEventsView(OPENS_EVERY_FOLDER, [], SEES_EVERY_SOURCE, taskRunPluginReader(accounts, OWNER, ALEX));
+    const [started, used, finished, other, message, end] = events().map((item) => view.view(item));
+    expect(started!.data).toEqual({ stepId: 's1', hidden: true, plugin: 'alex@acme.example' });
+    expect(used!.data).toEqual({});
+    expect(finished!.data).toEqual({ stepId: 's1', status: 'ok', hidden: true, plugin: 'alex@acme.example' });
+    // Folders hide nothing in a task run: a step that used none of the account stays.
+    expect(other!.data).toEqual({ stepId: 's2', title: 'Read /Sales/plan.md', tool: { name: 'read_file', server: 'otterflo' } });
+    expect(message!.data).toEqual({ messageId: null, hidden: true, sources: [], dataSources: [], plugins: ['alex@acme.example'] });
+    // Changed files stay listed, wherever they are; the summary goes.
+    expect(end!.data).toMatchObject({ summary: null, hidden: true, plugins: ['alex@acme.example'], changedFiles: ['/Sales/notes.md', '/Elsewhere/x.md'] });
+  });
+
+  it('shows it all to the person, and workspace accounts to everyone', () => {
+    const view = new RunEventsView(OPENS_EVERY_FOLDER, [], SEES_EVERY_SOURCE, taskRunPluginReader(accounts, ALEX, ALEX));
+    const shown = events().map((item) => view.view(item).data);
+    expect(shown[0]).toEqual({ stepId: 's1', title: 'Search Gmail', tool });
+    expect(shown[5]).toMatchObject({ summary: 'Answered from 3 invoices.' });
+    expect(JSON.stringify(shown)).not.toContain('pluginUses');
+    const reader = taskRunPluginReader(accounts, SAM, ALEX);
+    expect([SALES_INBOX, LINKEDIN, LEADS_ONLY].map((id) => reader.canUse(id))).toEqual([true, true, true]);
+    expect(reader.canUse(MAILBOX)).toBe(false);
+  });
+
+  it('keeps showing an account removed since to the run’s person only', () => {
+    expect(taskRunPluginReader(accounts, ALEX, ALEX).canUse(GONE)).toBe(true);
+    expect(taskRunPluginReader(accounts, OWNER, ALEX).canUse(GONE)).toBe(false);
+    expect(taskRunPluginReader(accounts, OWNER, ALEX).nameOf(GONE)).toBe(GONE_ACCOUNT);
+  });
+
+  it("records a step only for someone's own account in the run's set, unplaced when the step doesn't say which", () => {
+    expect(ownAccountsAmong(accounts, [SALES_INBOX, MAILBOX, MAILBOX])).toEqual([MAILBOX]);
+    const set = [MAILBOX, LINKEDIN];
+    expect(taskStepAccounts(accounts, set, { kind: 'plugin', name: 'alex@acme.example' }, null)).toEqual({ accounts: [MAILBOX], unplaced: false });
+    // A workspace account hides nothing.
+    expect(taskStepAccounts(accounts, set, { kind: 'plugin', name: 'Acme' }, null)).toBeNull();
+    expect(taskStepAccounts(accounts, set, { kind: 'request', requestId: 'req_1' }, LINKEDIN)).toBeNull();
+    expect(taskStepAccounts(accounts, set, { kind: 'request', requestId: 'req_1' }, MAILBOX)).toEqual({ accounts: [MAILBOX], unplaced: false });
+    // Can't tell, or names nothing in the set: every own account of the set, unplaced.
+    expect(taskStepAccounts(accounts, set, { kind: 'unknown' }, null)).toEqual({ accounts: [MAILBOX], unplaced: true });
+    expect(taskStepAccounts(accounts, set, { kind: 'plugin', name: 'sales@acme.example' }, null)).toEqual({ accounts: [MAILBOX], unplaced: true });
+    // A set with no one's own account records nothing.
+    expect(taskStepAccounts(accounts, [LINKEDIN, SALES_INBOX], { kind: 'unknown' }, null)).toBeNull();
+  });
+
+  it("hides the summary of someone else's task run that used someone's own account, in one query for a list", async () => {
+    const rows = [
+      { run_id: 'r-mail', account: MAILBOX, owner_kind: 'person', owner_user_id: ALEX },
+      { run_id: 'r-page', account: LINKEDIN, owner_kind: 'workspace', owner_user_id: null },
+      { run_id: 'r-gone', account: GONE, owner_kind: null, owner_user_id: null },
+    ];
+    const asked: unknown[][] = [];
+    const query: RunQuery = async (_sql, params) => {
+      asked.push(params);
+      return rows.filter((row) => (params[0] as string[]).includes(row.run_id));
+    };
+    const runs = [
+      { id: 'r-mail', kind: 'task', startedBy: ALEX },
+      { id: 'r-page', kind: 'task', startedBy: ALEX },
+      { id: 'r-gone', kind: 'task', startedBy: ALEX },
+      { id: 'r-chat', kind: 'chat', startedBy: ALEX },
+    ];
+    expect([...(await taskRunsHiddenFrom(query, OWNER, runs))].sort()).toEqual(['r-gone', 'r-mail']);
+    expect(asked).toEqual([[['r-mail', 'r-page', 'r-gone']]]);
+    // The run's own person: no query, nothing hidden.
+    expect((await taskRunsHiddenFrom(query, ALEX, runs)).size).toBe(0);
+    expect(asked).toHaveLength(1);
   });
 });

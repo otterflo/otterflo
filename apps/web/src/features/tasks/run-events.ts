@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { env } from "@/env";
+import { hiddenNames, hiddenStepsLead } from "@/features/chats/hidden-text";
 import { readPluginApproval } from "@/features/plugins/approval";
 import type { Approval, Run, RunStatus } from "./types";
 
@@ -121,6 +122,23 @@ function workingStatus(approvals: readonly RunApproval[]): RunStatus {
   return approvals.some(holdsRun) ? "waiting_approval" : "running";
 }
 
+/**
+ * A hidden step's line (contracts/plugins.md, "Task runs"): a task run's part drawn from someone's
+ * own app account reaches only that person, so everyone else gets the step's place, in W28's words:
+ * "A step in sam@acme.example", or "A step Otterflo couldn't place".
+ */
+function hiddenStepTitle(data: Data): string {
+  if (data.unplaced === true) return hiddenStepsLead(1, { kind: "unplaced" });
+  const place = text(data.plugin) ?? text(data.dataSource) ?? text(data.source);
+  return place ? `${hiddenStepsLead(1)} ${place}` : hiddenStepsLead(1, { kind: "unplaced" });
+}
+
+/** What a hidden card asks, for its line ("Asks to use sam@acme.example"): only the places that hide it. */
+function hiddenCardTitle(approval: Data): string {
+  const names = hiddenNames(strings(approval.sources), strings(approval.dataSources), strings(approval.plugins));
+  return names ? `Use ${names}` : "Do something you can't see";
+}
+
 /** The view after one event. Events at or before `lastSeq` (a replay) change nothing. */
 export function applyRunEvent(view: RunView, type: string, data: Data): RunView {
   const seq = typeof data.seq === "number" ? data.seq : null;
@@ -140,7 +158,8 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       const stepId = text(data.stepId);
       if (!stepId) return next;
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as RunStep["tool"]) : null;
-      const step: RunStep = { stepId, title: text(data.title) ?? tool?.name ?? "Working", tool, status: "running", summary: null };
+      const title = data.hidden === true ? hiddenStepTitle(data) : (text(data.title) ?? tool?.name ?? "Working");
+      const step: RunStep = { stepId, title, tool, status: "running", summary: null };
       return { ...next, status: working, steps: [...next.steps.filter((item) => item.stepId !== stepId), step] };
     }
     case "step.finished": {
@@ -156,8 +175,10 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       };
     }
     case "approval.requested": {
-      const approval = data.approval as Approval | undefined;
-      if (!approval?.id) return next;
+      const sent = data.approval as (Approval & { hidden?: boolean }) | undefined;
+      if (!sent?.id) return next;
+      // A card hidden from this reader comes without what it asks: its line names only what hides it.
+      const approval: Approval = sent.hidden === true ? { ...sent, tool: sent.tool ?? "", title: hiddenCardTitle(sent as unknown as Data), details: "", input: {} } : sent;
       // A card asked for after the run stopped or ended is stored as canceled; one already
       // answered comes with its answer. Only a pending card on a working run waits for someone.
       const over = rank(next.status) === 2;

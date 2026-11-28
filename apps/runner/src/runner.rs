@@ -216,6 +216,9 @@ pub fn docker_provider(config: &Config) -> Option<Arc<DockerProvider>> {
     }
 }
 
+/// Said once: an agent installed at sandbox start stays off without the registry proxy.
+static NO_REGISTRY_WARNED: AtomicBool = AtomicBool::new(false);
+
 /// Checks the sandbox images (or E2B templates) and turns agents on or off in `coding`.
 /// `docker_up` keeps whether the provider answered last time, so a change is logged once.
 pub async fn refresh_harnesses(
@@ -235,6 +238,17 @@ pub async fn refresh_harnesses(
     for id in SANDBOXED {
         let image = images.get(id).cloned().unwrap_or_default();
         let present = up && provider.has_image(&image).await.unwrap_or(false);
+        // On E2B, Claude Code is installed from npm as each sandbox starts (agent_install.rs), so
+        // a runner whose internal sandboxes reach no package registry doesn't offer it.
+        let install = crate::agent_install::at_start(id, provider.installs_agents_at_start());
+        let unreachable = install.is_some() && coding.registry.is_none();
+        if present && unreachable && !NO_REGISTRY_WARNED.swap(true, Ordering::SeqCst) {
+            tracing::warn!(
+                "Coding agents: {id} stays off: on {} it is installed from npm as each sandbox starts, and this runner's internal sandboxes reach no package registry (set REGISTRY_PROXY_PUBLIC_URL).",
+                provider.name()
+            );
+        }
+        let present = present && !unreachable;
         let has = coding.harnesses.lock().unwrap().contains_key(id);
         if present && !has {
             let agent = match id {
@@ -245,6 +259,7 @@ pub async fn refresh_harnesses(
             let harness: Arc<dyn Harness> = Arc::new(AcpHarness {
                 agent: agents::AcpAgent {
                     image: image.clone(),
+                    install,
                     ..agent
                 },
                 provider: provider.clone(),

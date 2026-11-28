@@ -9,9 +9,12 @@ import {
   type PluginPerson,
   type PluginReader,
   pluginReaderFor,
+  ownAccountsAmong,
   pluginStepTarget,
   type TaskAccountFacts,
   taskRunAccounts,
+  taskRunPluginReader,
+  taskStepAccounts,
   usableAccounts,
 } from '../lib/plugin-uses.js';
 
@@ -104,6 +107,40 @@ export class PluginUsesService {
       entries: (row.entries ?? []).map((entry) => ({ rootId: entry.rootId, folder: entry.subpath ? `/${entry.team}/${entry.subpath}` : null })),
     }));
     return taskRunAccounts(accounts, folder, members);
+  }
+
+  /**
+   * One reader's view of a task run's parts (contracts/plugins.md, "Task runs", "What people
+   * see"): what the run drew from someone's own account shows only to that person.
+   */
+  async taskReader(workspaceId: string, readerId: string, runPersonId: string, accounts?: readonly AccountFacts[]): Promise<PluginReader> {
+    return taskRunPluginReader(accounts ?? (await this.accounts(workspaceId)), readerId, runPersonId);
+  }
+
+  /** The ids among `ids` of someone's own accounts in the workspace. */
+  async ownAmong(workspaceId: string, ids: readonly string[]): Promise<string[]> {
+    return ids.length ? ownAccountsAmong(await this.accounts(workspaceId), ids) : [];
+  }
+
+  /**
+   * The accounts a task run's `run_plugin_api` or `get_plugin_result` step drew from that hide it
+   * from others: someone's own accounts among the run's set (`setIds`), from its input as for a
+   * chat run's step. Null when it hides nothing (contracts/plugins.md, "Task runs").
+   */
+  async forTaskStep(run: { workspaceId: string; startedBy: string }, setIds: readonly string[], tool: { name: string }, input: unknown): Promise<StepAccounts | null> {
+    if (!setIds.length) return null;
+    const accounts = await this.accounts(run.workspaceId);
+    if (!ownAccountsAmong(accounts, setIds).length) return null;
+    const target = pluginStepTarget(tool, input);
+    let requestAccount: string | null = null;
+    if (target.kind === 'request') {
+      const rows: Array<{ account_id: string | null }> = await this.dataSource.query(
+        `SELECT "account_id" FROM "plugin_calls" WHERE "workspace_id" = $1 AND "user_id" = $2 AND $3 = ANY("request_ids") AND "account_id" IS NOT NULL LIMIT 1`,
+        [run.workspaceId, run.startedBy, target.requestId],
+      );
+      requestAccount = rows[0]?.account_id ?? null;
+    }
+    return taskStepAccounts(accounts, setIds, target, requestAccount);
   }
 
   /**

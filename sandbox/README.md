@@ -8,6 +8,7 @@ What the runner (`apps/runner`) starts agents in. One container per run, on a ne
 | `Dockerfile` | The coding agents' images, one target each: `opencode`, `claude-code`, `codex` |
 | `python-requirements.txt` | The Python document libraries in the coding agents' images (`python-docx`, `openpyxl`, `python-pptx`, `pypdf` and their dependencies), pinned with their hashes, each at least 7 days old (`contracts/documents.md`, "Sandbox images") |
 | `python-tools.txt` | uv, beside pip in the same environment, pinned with its hashes ("Package managers", below) |
+| `claude-code/package.json`, `claude-code/package-lock.json` | Claude Code as E2B sandboxes install it at start, pinned: Otterflo's own lockfile, names, URLs and hashes only ("Claude Code on E2B", below) |
 | `otterflo-agent.Dockerfile` | The built-in agent's image (`apps/otterflo-agent`, `contracts/builtin-agent.md`). It builds our own code, so its context is the repository root; `otterflo-agent.Dockerfile.dockerignore` keeps that small |
 | `fixtures/scripted-model.mjs`, `fixtures/scripted-anthropic.mjs` | Scripted models (OpenAI-style Chat Completions and Anthropic Messages) for the smoke test, so no real model is called |
 
@@ -43,8 +44,20 @@ The coding agents' images (the `base` stage, so OpenCode, Claude Code and Codex 
 | `otterflo-sandbox:codex-2.9.0` | 844 MB | 1,720 MB (its own layer also grew 99 MB, from its npm dependencies, which aren't pinned) |
 
 - **Left out**, measured the same way: Go 1.27.4 (the official tarball) would add 239 MB; Ruby (Debian's 3.3, with `ruby-bundler` and `ruby-dev` for native gems) 44 MB. Neither is needed for Otterflo's own repos, which are Rust and TypeScript.
-- Yarn and Corepack are pointed at registry.npmjs.org (`YARN_REGISTRY`, `YARN_NPM_REGISTRY_SERVER`, `COREPACK_NPM_REGISTRY`): Yarn's default, registry.yarnpkg.com, and repo.yarnpkg.com, where Corepack fetches Yarn 2 and later by default, aren't hosts the registry proxy reaches. A Yarn 1 `yarn.lock` whose `resolved` URLs name registry.yarnpkg.com still fetches from there, so its install needs the internet.
+- Yarn and Corepack are pointed at registry.npmjs.org (`YARN_REGISTRY`, `YARN_NPM_REGISTRY_SERVER`, `COREPACK_NPM_REGISTRY`): repo.yarnpkg.com, where Corepack fetches Yarn 2 and later by default, isn't a host the registry proxy reaches. A Yarn 1 `yarn.lock` whose `resolved` URLs name registry.yarnpkg.com (Yarn 1's default) fetches from there, and the registry proxy reaches that host too (decided 2026-11-28), so it installs without the internet.
 - A repo whose `rust-toolchain.toml` names this toolchain (with `rustfmt` and `clippy`) needs no download; another toolchain or component makes rustup fetch it from static.rust-lang.org, which the registry proxy doesn't reach.
 - The sizes are the arm64 images built on a Mac; the x86_64 images and E2B templates are about the same.
 
 On E2B (`SANDBOX_PROVIDER=e2b`) each image is an E2B template instead, built from the same steps: `apps/runner/src/e2b_templates.rs` mirrors these Dockerfiles, so change both together (`apps/runner/README.md`, "E2B"); its tests check that the base stage's steps match. The coding agents' templates add what the workspace view needs, which the Docker images never get: `fuse3` (a setuid `fusermount3`), `user_allow_other`, the system user `otterflo-view`, and `otterflo-fuse`, built in the template from `crates/otterflo-chunk`, `crates/otterflo-sync` and `crates/otterflo-fuse` (`contracts/workspace-view.md`, "Runs").
+
+## Claude Code on E2B
+
+The `otterflo-claude-code` E2B template holds no Claude Code (decided 2026-11-28: its license doesn't yet clear putting it in a template). Each run's sandbox installs it as it starts, from npm, as root into `/opt/otterflo/claude-code` (`contracts/agent-runs.md`, "Claude Code at sandbox start"; `apps/runner/src/agent_install.rs`), with `npm ci` from the two files in `claude-code/`: the adapter at `CLAUDE_CODE_VERSION`, and every package it pulls in pinned by version and `sha512` integrity, for Linux on x86_64 and arm64. The runner builds them in, and its tests check the adapter's version matches `versions.ts`. The Docker image (`make sandbox-image-claude-code`) still installs it at build time, on your own machine.
+
+To raise the version, set `CLAUDE_CODE_VERSION`, put the same version in `claude-code/package.json`, and make the lockfile again in a throwaway container, with nothing newer than the version's own release (here 0.109.1, released 2026-11-21T15:37Z), so every package is at least as old as it:
+
+```
+cd sandbox/claude-code && rm package-lock.json && docker run --rm -v "$PWD":/w -w /w node:26.13.1-trixie-slim npm install --package-lock-only --ignore-scripts --no-audit --no-fund --no-update-notifier --before=2026-11-21T15:40:00Z
+```
+
+The lockfile in the repository was made that way on 2026-11-28 (npm 11.20.0): 116 entries, every one from registry.npmjs.org with its integrity, none with an install script, `@anthropic-ai/claude-agent-sdk` 0.3.330 with its native binaries as optional packages (one per platform; npm installs only the sandbox's).

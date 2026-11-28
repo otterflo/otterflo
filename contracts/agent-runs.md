@@ -179,13 +179,14 @@ An Otterflo MCP tool (`contracts/product-api.md`, "MCP server"), listed for a ru
 | The person the run acts for | See, stop, answer approvals | See, stop, answer approvals |
 | The chat's creator | See the run and its events, with hidden parts, and stop it | |
 | Members the chat is shared with | See the run and its events, with hidden parts. Stopping answers `403` | |
-| Owners and admins | See that the run exists, with its agent, status and cost, and stop it. Not its content: `contentHidden: true`, and its events answer `403`, unless the chat is shared with them | See and stop |
-| Anyone who can reach the task's team | | See the run and its events. Stopping answers `403` |
+| Owners and admins | See that the run exists, with its agent, status and cost, and stop it. Not its content: `contentHidden: true`, and its events answer `403`, unless the chat is shared with them | See and stop, with what it drew from someone's own app account hidden |
+| Anyone who can reach the task's team | | See the run and its events, with what it drew from someone's own app account hidden. Stopping answers `403` |
 | Everyone else | | Nothing |
 
 - "See" covers `GET /v1/runs/:runId` and its events, and for owners and admins `GET /v1/workspaces/:id/runs`. A run someone can't see answers `404`, as if it didn't exist.
 - Only the person a run acts for answers its approvals, and only they get its approval cards. In a shared chat that is whoever sent the message that started the run.
 - A task run belongs to the file that owns the task's ID, in the team folder the ID is bound to (`contracts/tasks-api.md`, "Index"). A copy that claims the ID in another team doesn't make the run visible there.
+- **Someone's own app account in a task run** (2026-11-28): only a one-person team's run uses its person's own account, and owners and admins outside the team see it. What the run drew from that account (the call's step, then its messages, approval cards, summary and error) shows only to that person, as a shared chat's hidden parts do (`contracts/plugins.md`, "Task runs", "What people see").
 
 ## Run modes
 
@@ -401,11 +402,11 @@ A task run whose folder holds a GitHub repo works on a git checkout of it (`cont
 
 ## Registry proxy
 
-**Built 2026-11-28** (decided by the founder the same day). A sandbox without the internet (`internal`) still installs packages: its package managers reach the public package registries through the runner's **registry proxy**, an HTTP `CONNECT` proxy that opens tunnels to those hosts and nothing else. It never reads inside a tunnel: TLS goes from the package manager to the registry, end to end, so no certificate of Otterflo's is involved and no package is changed on the way.
+**Built 2026-11-28** (decided by the founder the same day; `registry.yarnpkg.com` added the same day, also the founder's). A sandbox without the internet (`internal`) still installs packages: its package managers reach the public package registries through the runner's **registry proxy**, an HTTP `CONNECT` proxy that opens tunnels to those hosts and nothing else. It never reads inside a tunnel: TLS goes from the package manager to the registry, end to end, so no certificate of Otterflo's is involved and no package is changed on the way.
 
 | Registry | Hosts, on port 443 only |
 |---|---|
-| npm (npm, pnpm, Yarn, Corepack) | `registry.npmjs.org` |
+| npm (npm, pnpm, Yarn, Corepack) | `registry.npmjs.org`, `registry.yarnpkg.com` (Yarn's name for the same registry, which Yarn 1 lockfiles name) |
 | PyPI (pip, uv) | `pypi.org`, `files.pythonhosted.org` |
 | crates.io (Cargo) | `index.crates.io`, `static.crates.io`, `crates.io` |
 | The Go module proxy | `proxy.golang.org`, `sum.golang.org` |
@@ -439,7 +440,7 @@ The proxy reaches the hosts above and nothing else, so on `internal` these fail,
 | Downloads outside the registries | `node-gyp`'s Node headers from nodejs.org, browsers for Playwright or Puppeteer, binaries an install script fetches from GitHub releases | The same |
 | Toolchains | rustup fetching a toolchain or a component a repo's `rust-toolchain.toml` names that the image doesn't have (static.rust-lang.org); Corepack fetching Yarn from repo.yarnpkg.com | The images carry Rust 1.100.0 with `rustfmt` and `clippy`, and point Corepack and Yarn at registry.npmjs.org (`COREPACK_NPM_REGISTRY`, `YARN_NPM_REGISTRY_SERVER`, `npm_config_registry`), so the usual cases need neither |
 
-`registry.yarnpkg.com`, Yarn's own default, is the npm registry behind another name; it isn't on the list, so the images set Yarn's registry to `registry.npmjs.org`, which serves Yarn 2 and later. **Yarn 1 lockfiles** are the exception: Yarn 1 fetches each package from the URL its `yarn.lock` names, so a `yarn.lock` with `registry.yarnpkg.com` URLs (Yarn 1's default) fails on `internal` until its URLs name `registry.npmjs.org` (a find and replace, then `yarn install`) or the run uses the web. Adding `registry.yarnpkg.com` to the list is the founder's to decide.
+**Yarn 1 lockfiles install as they are** (decided by the founder 2026-11-28). Yarn 1 fetches each package from the URL its `yarn.lock` names, and Yarn 1's default writes `registry.yarnpkg.com` there, Yarn's own name for the npm registry, so that host is on the list too, and only that one: `repo.yarnpkg.com` (Corepack's default for Yarn 2 and later, above) and every other `yarnpkg.com` host stay refused. The images still point Corepack and Yarn at `registry.npmjs.org`, so Corepack fetches Yarn 1 itself (`packageManager: "yarn@1.22.22"`) and Yarn 2 and later from there. `tests/docker.rs` installs from a Yarn 1 lockfile with `registry.yarnpkg.com` URLs on `internal`.
 
 ### How a person sees a refusal
 
@@ -655,19 +656,39 @@ A sandbox runs in E2B's cloud, so it can't reach a model proxy or an MCP gateway
 
 ### Templates
 
-Each agent's sandbox image is an E2B template, named for the agent and tagged with its version from `sandbox/versions.ts`. The runner offers an agent while its template's tag has a ready build, checked every minute, as it checks images on Docker.
+Each agent's sandbox image is an E2B template, named for the agent and tagged with its version from `sandbox/versions.ts`, except Claude Code's, which holds no Claude Code ("Claude Code at sandbox start"). The runner offers an agent while its template's tag has a ready build, checked every minute, as it checks images on Docker.
 
 | Template | Mirrors | Built with |
 |---|---|---|
 | `otterflo-opencode:<OPENCODE_VERSION>` | `sandbox/Dockerfile`, target `opencode` | `otterflo-runner e2b-templates --build opencode` |
-| `otterflo-claude-code:<CLAUDE_CODE_VERSION>` | `sandbox/Dockerfile`, target `claude-code` | `otterflo-runner e2b-templates --build claude-code` |
+| `otterflo-claude-code:start-1` | `sandbox/Dockerfile`, target `claude-code`, without Claude Code itself: its settings folder and variables only. The tag doesn't follow `CLAUDE_CODE_VERSION`, so a new Claude Code needs no new template; `start-` sets it apart from the old tags, whose builds would have held Claude Code (none was ever built: checked 2026-11-28) | `otterflo-runner e2b-templates --build claude-code` |
 | `otterflo-agent:<OTTERFLO_AGENT_VERSION>` | `sandbox/otterflo-agent.Dockerfile` | `otterflo-runner e2b-templates --build otterflo` |
 
 - E2B builds a template from steps (`RUN`, `COPY`, `ENV`, `USER`, `WORKDIR`), with no build stages, so each template lists the same steps as its Dockerfile's stages (`apps/runner/src/e2b_templates.rs`). Change both together.
 - **FUSE, on E2B only** (decided 2026-11-28). The coding agents' templates add what the workspace view needs (`contracts/workspace-view.md`, "Runs"): `fuse3`, whose `fusermount3` is setuid root, `user_allow_other` in `/etc/fuse.conf`, the system user `otterflo-view`, and `otterflo-fuse` at `/usr/local/bin`, built in the template from `crates/otterflo-fuse` at this repository's commit (its sources are COPY steps) with the template's own Rust, its build folder removed after. E2B's kernel has `/dev/fuse`. The Docker images get none of it: Docker sandboxes keep no devices, no capabilities and `no-new-privileges`, and copy. The built-in agent's template gets none either: it never mounts the view.
 - **Package managers** (decided 2026-11-28), in the coding agents' Docker images and templates alike: Node's npm, with pnpm and Yarn through Corepack; Python's pip and uv; Rust 1.100.0 (rustup's minimal profile, with `rustfmt` and `clippy`) and a C compiler and linker for crates' build scripts. Go and Ruby are left out. `sandbox/README.md` has what each adds to an image's size.
 - `otterflo-runner e2b-templates` with no flag prints the steps and builds nothing. `--build` needs `E2B_API_KEY`, and builds only the templates it names.
-- Templates stay private to the E2B team: nothing is published. The Claude Code template installs Claude Code, under its own license, on E2B's builders: build it only once that is cleared.
+- Templates stay private to the E2B team: nothing is published. No template installs third-party software under its own license: Claude Code is installed in each sandbox as it starts (below), never on E2B's builders.
+
+### Claude Code at sandbox start
+
+**Built 2026-11-28** (decided by the founder the same day: Claude Code's license doesn't yet clear putting it in an E2B template, and counsel will look). On E2B, each Claude Code run's sandbox installs Claude Code from npm itself, as a person installs it, so Otterflo stores and redistributes nothing of it (`apps/runner/src/agent_install.rs`). Docker images keep it in the image, as before (`make sandbox-image-claude-code`, built on your own machine).
+
+| | |
+|---|---|
+| What | `@agentclientprotocol/claude-agent-acp` at `CLAUDE_CODE_VERSION` (`sandbox/versions.ts`), with Claude Code's SDK and its native binary for the sandbox's platform (`@anthropic-ai/claude-agent-sdk-linux-x64` on E2B): 108 packages, about 440 MB on disk, a 175 MB download |
+| Pinned how | `sandbox/claude-code/package.json` and its `package-lock.json`, Otterflo's own files: every package's name, version, npm URL and `sha512` integrity, no install scripts, no package's bytes. The runner holds them (built in) and runs `npm ci --omit=dev --ignore-scripts` from them, so every sandbox gets the same bytes, checked by npm. The lockfile covers Linux on x86_64 and arm64; it was made with `npm install --package-lock-only --before=<the version's release>`, so nothing in it is newer than the version itself (`sandbox/README.md`, "Claude Code on E2B") |
+| When | In the run's sandbox, after its files (the copy or the view), checkouts and dependencies, right before the agent starts, and before its settings and tokens are written |
+| As whom, where | As root (envd's root user), into `/opt/otterflo/claude-code`, root's, with `claude-agent-acp` linked into `/usr/local/bin`: the agent's user runs it and can change neither (the lockdown keeps `/usr/local` root's, "Root"). npm's cache goes to `/tmp` and is removed after |
+| Through what | On `internal`, the registry proxy with the run's own token ("Registry proxy"): `registry.npmjs.org` only. On `egress`, straight to npm |
+| How long | At most 5 minutes. Measured 2026-11-28 on E2B (`egress`, the OpenCode template, which has the same base steps): **10.1 s** for the whole install the first time (`npm ci` alone 6.7 s cold, 5.3 s with npm's cache warm: writing 440 MB, not the download, takes most of it), 0.6 s for the adapter to start, 1.3 s to make the sandbox. On Docker, through the registry proxy on an internal network: 3.1 s |
+| Once per sandbox | A stamp, `/opt/otterflo/claude-code/.otterflo-installed`, holds the version and the lockfile's SHA-256, written last. A session's later runs find it (0.2 s) and install nothing; another version or lockfile installs again. A warm sandbox ("Warm pool") holds none, so the run that takes it installs it |
+| Failure | The run fails before the agent starts: "The run failed: Claude Code couldn't be installed in the sandbox: npm ci failed (exit 1): <its last lines>", with any address's user info (the proxy token) taken out. A stop ends the install. It is no step of the run: a runner step would hide everything after it in a shared chat (`contracts/chat-sharing.md`, "It fails closed"), so it goes to the runner's log only |
+| Without the registry proxy | An E2B runner without `REGISTRY_PROXY_PUBLIC_URL` (or with `REGISTRY_PROXY_PORT=0`) doesn't offer Claude Code: its `internal` sandboxes couldn't reach npm. It says so once in its log |
+
+- **Never in a template or a snapshot.** Only a run's sandbox installs it. A dependency cache's build never does ("Dependency caches", "Builds"), so no snapshot template (`otterflo-deps-<id>`) holds it, and a run that starts from one installs it after. Caching the install would mean a snapshot of a sandbox that has it, which is a template like any other, so it isn't done; a cache of npm's download alone would save about 1.4 s of the 6.7 s. **For counsel:** a session's sandbox keeps its own copy while it is paused, at E2B, for at most its paused retention (`E2B_PAUSED_RETENTION_SECONDS`, 7 days), as any installed tool; it is that sandbox's disk, never shared or started from.
+- **Raising the version:** set `CLAUDE_CODE_VERSION`, make the lockfile again (`sandbox/README.md`), and rebuild the Docker image. The E2B template stays.
+- Each sandbox's install downloads 175 MB. On `internal` it goes through the runner's registry proxy (one tunnel per package, never read), so it counts against the runner's bandwidth.
 
 ### Settings
 
@@ -679,7 +700,7 @@ Each agent's sandbox image is an E2B template, named for the agent and tagged wi
 | `GIT_PROXY_PUBLIC_URL` | | Optional, as above |
 | `WORKSPACE_VIEW` | `fuse` with `e2b`, else `copy` | `copy` or `fuse`: how a coding agent's sandbox gets the workspace's files (`contracts/workspace-view.md`, "Runs"). `fuse` takes effect on E2B only: with Docker it is ignored, with a warning |
 | `STORAGE_PROXY_PUBLIC_URL` | | Required with `WORKSPACE_VIEW=fuse`, as above. Without it, runs copy, with a warning |
-| `REGISTRY_PROXY_PUBLIC_URL` | | Optional, as above: without it, `internal` E2B sandboxes reach no package registry |
+| `REGISTRY_PROXY_PUBLIC_URL` | | Optional, as above: without it, `internal` E2B sandboxes reach no package registry, and the runner doesn't offer Claude Code ("Claude Code at sandbox start") |
 | `REGISTRY_PROXY_HOST`, `REGISTRY_PROXY_PORT`, `REGISTRY_PROXY_URL` | the model proxy's host, `4313` (`0`: off), the model proxy's URL with that port | Where the registry proxy listens, and where Docker sandboxes reach it ("Registry proxy") |
 | `STORAGE_PROXY_HOST`, `STORAGE_PROXY_PORT`, `STORAGE_PROXY_URL` | the model proxy's host, `4312`, the model proxy's URL with that port | Where the storage proxy listens, and where Docker sandboxes would reach it ("Storage proxy") |
 | `E2B_API_URL` | `https://api.e2b.app` | |
@@ -822,6 +843,7 @@ The cache is an E2B snapshot template of the build's sandbox, named `otterflo-de
 - A build's sandbox is `egress`, `internal` or `none`, as its key says, and a run starts only from a cache built on its own network. A run from the snapshot sets up its network as usual; for `internal` the runner pins its hosts again, replacing the build's lines in `/etc/hosts`.
 - Snapshots count toward the E2B team's storage, not its running sandboxes. Builds do count while they run (10 at once on Hobby), which is why `DEP_CACHE_BUILDS` defaults to 1.
 - Removing a cache deletes its template (`DELETE /templates/:templateID`).
+- **No snapshot holds Claude Code.** A build's sandbox is made from the agent's template and runs only the installs, never the agent, so a Claude Code task's cache has no Claude Code in it: the run made from it installs Claude Code after, as any run does ("Claude Code at sandbox start").
 
 ### Cleanup
 
@@ -874,6 +896,29 @@ On E2B runs mount the workspace view at `/workspace` by default (`contracts/work
 
 - Caches for repos too big to check out whole, and for remote runners.
 - Sharing one cache between repos (a monorepo's packages mounted one by one).
+
+## What changed for someone's own account in task runs, and cards' images (2026-11-28)
+
+- **Task runs** record `plugin.used`, their plugin steps' accounts and their write cards' accounts for someone's own app account only (a one-person team's run), and hide what followed from everyone but that person, owners and admins included: in `GET /v1/runs/:runId` and its events, `GET /v1/workspaces/:id/runs` and a task's activity ("Who can see runs"; `contracts/plugins.md`, "Task runs", "What people see"). Every reader of a task run, its person included, now gets its events through the hidden-parts view, which hides nothing from that person and leaves out the API's own fields (`pluginUses`).
+- **`GET /v1/approvals/:approvalId/media?url=`**: an image a pending write card's post shows from another site, fetched by the API for the people who see the card (`contracts/plugins.md`, "Images on a card").
+
+## What changed for Yarn 1 and Claude Code on E2B (2026-11-28)
+
+Both decided by the founder on 2026-11-28. Nothing changes for the API.
+
+- **Yarn 1.** The registry proxy reaches `registry.yarnpkg.com` too, and only that `yarnpkg.com` host, so a Yarn 1 `yarn.lock` with its default URLs installs on `internal` as it is ("Registry proxy", "What is blocked").
+- **Claude Code on E2B** is installed in each run's sandbox as it starts, from npm, pinned by Otterflo's lockfile (`sandbox/claude-code`), as root into `/opt/otterflo/claude-code`, through the registry proxy on `internal`: about 10 s on a sandbox's first run, nothing on a session's later ones ("Claude Code at sandbox start"). Its template, now `otterflo-claude-code:start-1`, holds no Claude Code, and no dependency cache's snapshot does either. An E2B runner without `REGISTRY_PROXY_PUBLIC_URL` doesn't offer Claude Code. Docker images are unchanged.
+
+## What changed for Otterflo Cloud (2026-11-28, contract, not built)
+
+A self-hosted server linked to Otterflo Cloud, and hosted Otterflo, can run models through Otterflo Cloud's model gateway (`contracts/cloud-services.md`, "Models"). For runs:
+
+- **Model resolution:** a workspace with no model provider of its own runs on **Otterflo Cloud models** when the server is linked with `models` on; the operator's `INCLUDED_MODELS_*` win when both are set, and the workspace's own providers win over both, as today. `GET …/model-providers` shows them as one read-only row, `{ id: "cloud", label: "Otterflo Cloud", included: true, … }`. Only verified email addresses run them.
+- **The context:** `model.providerId` is `cloud`, `model.apiKey` is a token for this run from the cloud (`ofcm_…`, minted when the runner reads the context, revoked when the run ends), never the server's key, and `model.baseUrl` is the gateway's base for the model's provider. `model.prices` are the cloud's rates.
+- **The model proxy** sends every call of a `cloud` run to `model.baseUrl`, whatever the provider (today only OpenAI-compatible providers take a `baseUrl`), with the run token as the provider key. Everything else in "Model proxy" stays; the gateway checks each call again.
+- **A refusal from the gateway** (`plan_limit`: the plan's model allowance is used up) stops the run as a spent budget does, with its message.
+- **Remote runners and a person's Mac** never get a cloud model in v1: a run on one sent there answers `400`, as for included models.
+- **Git:** under `GITHUB_PROVIDER=cloud`, `POST /internal/runs/:runId/github/upstream` answers Otterflo Cloud's git proxy and a git token for the run's repo and branch; the git proxy here works as today (`contracts/github.md`, "Providers").
 
 ## What changed for plugins (2026-11-28)
 

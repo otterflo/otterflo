@@ -26,7 +26,7 @@ Where each page of the web app lives, so links built by the web app, the API (em
 | Routines: the person's own, the paused ones, a team folder's | `/w/{ws}/routines`, `/w/{ws}/routines/paused`, `/w/{ws}/routines/teams/{name}-{id}` |
 | A routine, its editor, a new one | `/w/{ws}/routines/{name}-{id}`, `/w/{ws}/routines/{name}-{id}/edit`, `/w/{ws}/routines/new?team={id}` |
 | The Plugins activity (databases and their tables), one database | `/w/{ws}/plugins`, `/w/{ws}/plugins/{name}-{id}` |
-| Settings | `/w/{ws}/settings/{page}`: `account`, `workspace`, `members`, `teams`, `api-keys`, `plugins`, `models`, `agent-rules`, `usage`, `budgets`; in the Otterflo app only, `this-mac`, `this-mac/drives`, `this-mac/claude-code` (`contracts/desktop.md`) |
+| Settings | `/w/{ws}/settings/{page}`: `account`, `workspace`, `members`, `teams`, `api-keys`, `plugins`, `models`, `agent-rules`, `usage`, `budgets`, `otterflo-cloud` (the server's Otterflo Cloud link, `contracts/cloud-services.md`; contract, not built); in the Otterflo app only, `this-mac`, `this-mac/drives`, `this-mac/claude-code` (`contracts/desktop.md`) |
 | An account in Settings › Plugins (W122), GitHub's own section (W113a, W113b), Connect Postgres | `/w/{ws}/settings/plugins/accounts/{handle}-{id}`, `/w/{ws}/settings/plugins/github`, `/w/{ws}/settings/plugins/postgres` (`contracts/plugins.md`, "Web app") |
 | The Otterflo app's own pages | `/desktop/setup` (first run, D10), `/desktop/menu-bar` (the menu bar extra's panel, D12): in the app only; a browser goes to `/`. `/desktop/sign-in` is the browser's side of signing in (`contracts/desktop.md`, "Signing in") |
 
@@ -62,6 +62,7 @@ These stay at the top, outside any workspace: `/sign-in`, `/sign-up`, `/forgot-p
 | `/` | The last workspace this browser used, at its home. With none known: the only workspace, or the picker (W90) for people in several (as after signing in on a new browser). With none at all: onboarding |
 | `/workspaces` | The picker (W90), always: each workspace with its address, the person's role and when they were last active there, and New workspace. `?next=/tasks/MKT-12` opens that page in the one picked |
 | `/plugins/connected?flow=&status=` | The tab that closes after a sign-in at a provider: it tells the first tab and closes itself, or shows "Back to Otterflo" (`contracts/plugins.md`, "Connecting an account") |
+| `/link-done?status=` | The tab that closes after linking the server at otterflo.com: it tells the first tab and closes itself (`contracts/cloud-services.md`, "Sign-in and return"; contract, not built) |
 
 ## Redirects
 

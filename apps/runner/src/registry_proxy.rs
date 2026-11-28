@@ -29,9 +29,12 @@ pub const TOKEN_PREFIX: &str = "ofi_";
 /// The user name in the proxy's address. Any is taken: the token is what counts.
 pub const PROXY_USER: &str = "otterflo";
 /// The public registries, by name, on port 443 only (contracts/agent-runs.md, "Registry proxy").
-/// The founder's list (2026-11-28): a new host is a decision, not a fix.
-pub const HOSTS: [&str; 10] = [
+/// The founder's list (2026-11-28): a new host is a decision, not a fix. `registry.yarnpkg.com`
+/// (Yarn's name for the npm registry) joined it the same day, so Yarn 1 lockfiles install as they
+/// are: Yarn 1 fetches each package from the URL its `yarn.lock` names.
+pub const HOSTS: [&str; 11] = [
     "registry.npmjs.org",
+    "registry.yarnpkg.com",
     "pypi.org",
     "files.pythonhosted.org",
     "index.crates.io",
@@ -888,13 +891,17 @@ mod tests {
             "rubygems.org",
             "index.rubygems.org",
             "registry.npmjs.org.",
+            "registry.yarnpkg.com",
+            "Registry.YarnPkg.com",
         ] {
             assert!(allowed(host), "{host}");
         }
         for host in [
             "",
             "github.com",
-            "registry.yarnpkg.com",
+            "yarnpkg.com",
+            "repo.yarnpkg.com",
+            "evil.registry.yarnpkg.com",
             "npm.pkg.github.com",
             "evil.registry.npmjs.org",
             "registry.npmjs.org.evil.example",

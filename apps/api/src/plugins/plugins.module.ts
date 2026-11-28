@@ -8,6 +8,7 @@ import { SpendModule } from '../spend/spend.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { AccountsController, WorkspaceAccountsController } from './controllers/accounts.controller.js';
+import { CardMediaController } from './controllers/card-media.controller.js';
 import { ConnectFlowsController } from './controllers/connect-flows.controller.js';
 import { FakePrimaryApiController } from './controllers/fake-primaryapi.controller.js';
 import { OAuthForwarderController } from './controllers/oauth-forwarder.controller.js';
@@ -18,6 +19,8 @@ import { PluginAccount } from './entities/plugin-account.entity.js';
 import { PluginCall } from './entities/plugin-call.entity.js';
 import { PluginConnectFlow } from './entities/plugin-connect-flow.entity.js';
 import { PrimaryApiLink } from './entities/primaryapi-link.entity.js';
+import { CARD_MEDIA_FETCH_POLICY, DEFAULT_CARD_MEDIA_POLICY } from './lib/card-media.js';
+import { CardMediaService } from './services/card-media.service.js';
 import { ConnectFlowsService } from './services/connect-flows.service.js';
 import { MailClientService } from './services/mail-client.service.js';
 import { PluginAccountsService } from './services/plugin-accounts.service.js';
@@ -50,8 +53,20 @@ import { PrimaryApiService } from './services/primaryapi.service.js';
     PrimaryApiEventsController,
     OAuthForwarderController,
     FakePrimaryApiController,
+    CardMediaController,
   ],
-  providers: [PrimaryApiService, MailClientService, PluginAccountsService, ConnectFlowsService, PluginCallsService, PluginEventsService, PluginsListService],
+  providers: [
+    PrimaryApiService,
+    MailClientService,
+    PluginAccountsService,
+    ConnectFlowsService,
+    PluginCallsService,
+    PluginEventsService,
+    PluginsListService,
+    // Images on write cards (lib/card-media.ts): the e2e tests point the fetcher at a local server.
+    { provide: CARD_MEDIA_FETCH_POLICY, useValue: DEFAULT_CARD_MEDIA_POLICY },
+    CardMediaService,
+  ],
   exports: [PluginCallsService, PluginAccountsService, PrimaryApiService, MailClientService],
 })
 export class PluginsModule {}

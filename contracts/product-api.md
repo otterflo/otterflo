@@ -429,16 +429,17 @@ Runs that start by themselves, on a schedule, a change in a folder or a task, or
 
 ## Plugins
 
-Everything external a workspace's agents use: app accounts (through PrimaryAPI, or an IMAP mailbox on Otterflo's own client), GitHub and its repos, and databases. All in `contracts/plugins.md`, which also has the old routes each one replaces ("Routes: old and new"); GitHub's and databases' own rules stay in `contracts/github.md` and `contracts/data-sources.md`.
+Everything external a workspace's agents use: app accounts (through Otterflo Cloud's connect service, or an IMAP mailbox on Otterflo's own client), GitHub and its repos, and databases. The server's link to Otterflo Cloud and its four services are in `contracts/cloud-services.md` (contract 2026-11-28, replacing the built PrimaryAPI link). All in `contracts/plugins.md`, which also has the old routes each one replaces ("Routes: old and new"); GitHub's and databases' own rules stay in `contracts/github.md` and `contracts/data-sources.md`.
 
 | Method and path | Returns |
 |---|---|
 | `GET /v1/workspaces/:id/plugins`, `GET /v1/workspaces/:id/plugins/catalog` | Every plugin the caller can see, by group; what can be connected here |
-| `GET`, `PUT`, `DELETE /v1/workspaces/:id/plugins/primaryapi` | The PrimaryAPI link: its mode, and on a self-hosted server the key an owner pastes |
+| `GET`, `PATCH`, `DELETE /v1/server/cloud`, `POST /v1/server/cloud/link`, `GET`, `DELETE …/link/:id`, `PUT …/key`, `POST …/key/rotate` | The server's Otterflo Cloud link: its mode and services, linking by sign-in and return or a pasted key, rotation, unlinking (`contracts/cloud-services.md`). Replaces the built `GET`, `PUT`, `DELETE /v1/workspaces/:id/plugins/primaryapi` |
 | `GET /v1/workspaces/:id/plugins/accounts`, `POST …/accounts/connect`, `POST …/accounts/imap`, `POST …/accounts/key`; `GET`, `PATCH`, `DELETE /v1/plugins/accounts/:accountId` and its `reconnect`, `test` and `actions`; `GET`, `DELETE /v1/plugins/connect-flows/:flowId` | App accounts: connecting, rules, who can use them, their actions, disconnecting |
+| `GET /v1/approvals/:approvalId/media?url=` | An image a pending write card's post shows from another site, fetched by the API for the people who see the card, so the web app's Content-Security-Policy stays strict: that card's own image URLs only, PNG, JPEG, GIF or WebP by their bytes, at most 5 MB, never from a private address, no cookies or credentials sent, kept 5 minutes (`contracts/plugins.md`, "Images on a card") |
 | `/v1/workspaces/:id/plugins/databases`, `/v1/plugins/databases/:databaseId…` | Databases (were `/sources`) |
 | `/v1/workspaces/:id/plugins/github…`, `/v1/workspaces/:id/plugins/repos`, `/v1/plugins/repos/:mountId…` | GitHub and repo mounts (were `/github` and `/repos`) |
-| `GET /v1/plugins/connect/return/:state`, `POST /v1/plugins/primaryapi/events[/:hookId]`, `GET /oauth/:provider/callback` | Public: a sign-in's return, PrimaryAPI's signed events, the sign-in address of a workspace's own apps |
+| `GET /v1/plugins/connect/return/:state`, `GET /v1/server/cloud/link/return` | Public: a provider sign-in's return; a server link's return. (Built, going with the port: `POST /v1/plugins/primaryapi/events[/:hookId]` and `GET /oauth/:provider/callback`; Otterflo Cloud's events come over an outbound long poll instead) |
 
 ## Spend
 
@@ -450,7 +451,7 @@ Monthly budgets, model prices and usage are in `contracts/spend.md`:
 | `GET`, `PUT /v1/workspaces/:id/model-prices`, `DELETE /v1/workspaces/:id/model-prices/:priceId` | Prices for OpenAI-compatible models. Changes by owners and admins |
 | `GET /v1/workspaces/:id/usage?month=YYYY-MM` | `200` Usage: totals by team, person, agent and model, and the top runs. Owners and admins see the workspace; members only their own runs |
 
-Plugin calls through PrimaryAPI cost credits, which count in money in the same budgets and in Usage (`contracts/plugins.md`, "Spend").
+Plugin calls through Otterflo Cloud are part of the plan (**Decided 2026-11-28**, until priced): they count no money in budgets, and Usage counts them (`contracts/plugins.md`, "Spend"). Otterflo Cloud models count in money at the cloud's rates, as model calls do (`contracts/cloud-services.md`, "Billing hooks").
 
 ## Move tickets
 
@@ -506,7 +507,7 @@ Tools. Paths are workspace paths; the first segment is the team folder, as in `/
 | `workspace_map`, `describe_folder` | `{ path?, depth? }`, `{ path }` | The layout of the folders the person can open, as Markdown, top levels first and at most about 2,000 tokens; one folder in full, as JSON (`contracts/workspace-map.md`). Both only read |
 | `post_message` | `{ text, attachments?: [path] }` | Only for a run token whose run has `posts`. Posts to the people in the run's own chat (a task run: a comment on its own task). At most 20 a run. `contracts/agent-runs.md`, "Posts and the session" |
 | `list_sources`, `describe_source`, `query_source` | See `contracts/data-sources.md` | The data sources the run's person can query, their tables and columns as that person's audience sees them, and read-only query results with masking applied. `query_source` asks by default |
-| `list_plugins`, `find_plugin_apis`, `describe_plugin_api`, `run_plugin_api`, `get_plugin_result` | See `contracts/plugins.md`, "Agent tools" | The plugins the run can use, the APIs its app accounts offer, and running them through Otterflo (never PrimaryAPI's key or MCP server). Reads run; a write follows its account's rules, by default an approval card that shows exactly what goes out, and waits up to 24 hours. The group `plugins`, "Use plugins" |
+| `list_plugins`, `find_plugin_apis`, `describe_plugin_api`, `run_plugin_api`, `get_plugin_result` | See `contracts/plugins.md`, "Agent tools" | The plugins the run can use, the APIs its app accounts offer, and running them through Otterflo (never the server's Otterflo Cloud key). Reads run; a write follows its account's rules, by default an approval card that shows exactly what goes out, and waits up to 24 hours. The group `plugins`, "Use plugins" |
 | `list_routines`, `create_routine`, `update_routine` | See `contracts/routines.md`, "MCP tools" | The routines the person can see; a new one that acts for the run's person (or the key's owner); changes, pause and resume. Making and changing ask by default, and a run a routine started can't do either. No webhook secret is ever returned |
 | `list_comments`, `add_comment`, `reply_comment`, `resolve_comment` | See `contracts/design.md`, "Comments" | The comment threads on a design or file the person can see, as their path resolves with the file tools' token (a task run: its team only); a new thread, pinned to an artboard or layer on a design; a reply; resolving a thread. Writing them is Allowed by default (the `design` group), and their agent mentions start no run |
 | `design_create`, `design_get_info`, `design_get_layers`, `design_get_html`, `design_check`, `design_create_artboard`, `design_write_html`, `design_update_styles`, `design_set_text`, `design_rename_nodes`, `design_move_nodes`, `design_duplicate_nodes`, `design_delete_nodes`, `design_add_asset` | See `contracts/design.md`, "Agents: the design tools" | Designs (`.design` folders of HTML artboards) as the person, with the file tools' token (a task run: its team only; a run kept to one folder writes there only). Writes go through the sanitizer and answer what it removed and brand warnings; each call publishes `design.activity` on the design's activity stream. The read tools are in the `read` group; the others are in `design`, Allowed by default |

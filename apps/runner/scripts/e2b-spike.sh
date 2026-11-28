@@ -5,9 +5,10 @@
 #   apps/runner/scripts/e2b-spike.sh
 #
 # 1. Builds the OpenCode and built-in agent templates on E2B, private to the E2B team (Claude
-#    Code's too with E2B_SPIKE_CLAUDE_CODE=1, once its license on E2B's builders is cleared).
+#    Code's too with E2B_SPIKE_CLAUDE_CODE=1; it holds no Claude Code, which each sandbox installs
+#    as it starts, so it is left out only to save build time).
 # 2. Runs apps/runner/tests/e2b_spike.rs: create times, FUSE, pause and resume at 2, 4 and 8 GB,
-#    the network allowlist, and a burst of creates.
+#    the network allowlist, a burst of creates, and Claude Code's install at sandbox start.
 # 3. Development only: opens two temporary cloudflared quick tunnels (no account; each ends when
 #    its container stops) to the runner's model proxy and to the MCP gateway. Both take a run's
 #    token and nothing else. An internal E2B sandbox checks it reaches both. Then the runner

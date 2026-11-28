@@ -22,7 +22,7 @@ export function ApprovalInput({
   mine,
   className,
 }: {
-  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "requestedFor" | "plugin">>;
+  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "id" | "requestedFor" | "plugin">>;
   agentName: string;
   /** The viewer answers this one: the note says what they can do. */
   mine: boolean;
@@ -37,7 +37,7 @@ export function ApprovalInput({
   const proposal = PROPOSAL_TOOLS.has(toolName(approval.tool)) && !inputWasCut(approval) ? readProposal(approval.input) : null;
   if (proposal && approval.requestedFor) return <RoutineProposalCard proposal={proposal} input={approval.input} requestedFor={approval.requestedFor} />;
   // A write to an app account (W125): what goes out, not raw JSON.
-  if (approval.plugin) return <PluginPreviewBody plugin={approval.plugin} />;
+  if (approval.plugin) return <PluginPreviewBody plugin={approval.plugin} approvalId={approval.id ?? null} />;
   // A push to GitHub (W115a): the branch, its commits and the files they change, not raw JSON.
   const push = isGitPush(toolName(approval.tool)) ? readGitPush(approval.input) : null;
   if (push) return <GitPushBody push={push} />;

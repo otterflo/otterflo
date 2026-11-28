@@ -94,7 +94,8 @@ function consumerWith(deliveries = 1) {
     {} as never,
     shareRoots as never,
     { personUses: vi.fn(async () => []), recordedPersonUses: vi.fn(async () => []) } as never,
-    { forStep: vi.fn(async () => ({ accounts: [], unplaced: true })) } as never,
+    { forStep: vi.fn(async () => ({ accounts: [], unplaced: true })), ownAmong: vi.fn(async () => []), forTaskStep: vi.fn(async () => null) } as never,
+    { pluginAccountsNow: vi.fn(async () => []) } as never,
   );
   const redis = {
     xack: vi.fn(async () => 1),

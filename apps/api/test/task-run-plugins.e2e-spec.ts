@@ -23,6 +23,20 @@ const SAMS_OWN =
   "sam@acme.example is Sam Taylor's own account, and everyone on the Sales team sees what this task's runs do, so a task run can't use it. " +
   'Use a workspace account the whole team can use, or do this from a chat instead.';
 
+const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
+const RUN_TOOL = { name: 'run_plugin_api', server: 'otterflo' };
+
+function parseSse(text: string): Array<{ id: number; event: string; data: Json }> {
+  return text
+    .split('\n\n')
+    .map((frame) => frame.split('\n').filter((line) => line && !line.startsWith(':')))
+    .filter((lines) => lines.length)
+    .map((lines) => {
+      const field = (name: string) => lines.find((line) => line.startsWith(`${name}: `))?.slice(name.length + 2) ?? '';
+      return { id: Number(field('id')), event: field('event'), data: JSON.parse(field('data')) };
+    });
+}
+
 const path = (url: string) => {
   const parsed = new URL(url);
   return `${parsed.pathname}${parsed.search}`;
@@ -175,6 +189,77 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     await t.db.query(`UPDATE run_storage_scopes SET plugin_accounts = NULL WHERE run_id = $1`, [runId]);
     expect(await names(client)).toEqual(['sam@acme.example']);
     expect(await kept(runId)).toEqual({ shared: false, plugin_accounts: [samGmail] });
+  });
+
+  it("hides what a one-person team's run drew from its person's own account from everyone else, owners and admins included", async () => {
+    const dana = await join(await t.signUp('Dana Brooks'), 'admin');
+    const taskId = (await sam.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: support.id, title: 'Who asked for a refund?' }).expect(201)).body.id as string;
+    const runId = (await sam.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    const client = await started(runId, sam);
+    const args = { api: 'gmail.search', plugin: 'sam@acme.example', input: { query: 'refund' } };
+    await emit(runId, 'step.started', { stepId: 'g1', tool: RUN_TOOL, title: 'Run gmail.search', input: args });
+    expect((await tool(client, 'run_plugin_api', args)).body).toMatchObject({ status: 'done' });
+    await emit(runId, 'step.finished', { stepId: 'g1', status: 'ok', summary: 'gmail.search: 1 result' });
+    // The call recorded Sam's own account before it ran, as a chat run's does.
+    await eventually(async () => ((await t.db.query(`SELECT 1 FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [runId])).rowCount ? true : undefined));
+    expect((await t.db.query(`SELECT plugins FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [runId])).rows[0].plugins).toEqual([samGmail]);
+    // A reply waits for Sam on a card that shows exactly what goes out; he says Not now.
+    const held = tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@northwind.example'], subject: 'Your refund', text: 'It went out today.' } });
+    const card = await eventually(async () => ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId));
+    await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
+    await held;
+    await emit(runId, 'message.completed', { text: 'Riley at Northwind asked for a refund.' });
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Found 1 refund request.', usage: ZERO, changedFiles: [] });
+    await eventually(async () => ((await sam.agent.get(`/v1/runs/${runId}`).expect(200)).body.status === 'finished' ? true : undefined));
+
+    const events = async (person: Person) => {
+      const res = await fetch(`${t.url}/v1/runs/${runId}/events`, { headers: { authorization: `Bearer ${person.key}` } });
+      expect(res.status).toBe(200);
+      return parseSse(await res.text());
+    };
+    const activityRun = async (person: Person) =>
+      ((await person.agent.get(`/v1/tasks/${taskId}/activity?workspaceId=${ws}`).expect(200)).body as Json[]).find((item) => item.type === 'run' && item.run.id === runId)!.run;
+    // Alex (the owner) and Dana (an admin) see Support's runs without being in it: never what Sam's mailbox held.
+    for (const reader of [alex, dana]) {
+      const stream = await events(reader);
+      expect(stream.find((e) => e.event === 'step.started' && e.data.stepId === 'g1')!.data).toEqual({ stepId: 'g1', hidden: true, plugin: 'sam@acme.example', seq: expect.any(Number) });
+      expect(stream.find((e) => e.event === 'step.finished' && e.data.stepId === 'g1')!.data).toEqual({
+        stepId: 'g1',
+        status: 'ok',
+        hidden: true,
+        plugin: 'sam@acme.example',
+        seq: expect.any(Number),
+      });
+      expect(stream.map((e) => e.event)).not.toContain('plugin.used');
+      for (const secret of ['Northwind', 'It went out today', 'refund', 'pluginUses']) expect(JSON.stringify(stream)).not.toContain(secret);
+      const asked = stream.find((e) => e.event === 'approval.requested')!.data.approval;
+      expect(asked).toMatchObject({ id: card.id, hidden: true, plugins: ['sam@acme.example'], requestedFor: { userId: sam.userId } });
+      for (const field of ['tool', 'title', 'details', 'input', 'plugin']) expect(asked).not.toHaveProperty(field);
+      expect(stream.find((e) => e.event === 'message.completed')!.data).toMatchObject({ hidden: true, plugins: ['sam@acme.example'] });
+      expect(stream.find((e) => e.event === 'run.finished')!.data).toMatchObject({ summary: null, hidden: true, plugins: ['sam@acme.example'] });
+      expect((await reader.agent.get(`/v1/runs/${runId}`).expect(200)).body).toMatchObject({ status: 'finished', summary: null, error: null });
+      expect(((await reader.agent.get(`/v1/workspaces/${ws}/runs`).expect(200)).body as Json[]).find((one) => one.id === runId)).toMatchObject({ summary: null });
+      expect(await activityRun(reader)).toMatchObject({ id: runId, summary: null });
+    }
+
+    // Sam, whose mailbox it is, sees it all.
+    const own = await events(sam);
+    expect(own.find((e) => e.event === 'step.started' && e.data.stepId === 'g1')!.data).toMatchObject({ title: 'Run gmail.search', tool: RUN_TOOL });
+    expect(own.find((e) => e.event === 'message.completed')!.data).toMatchObject({ text: 'Riley at Northwind asked for a refund.' });
+    expect(own.find((e) => e.event === 'approval.requested')!.data.approval).toMatchObject({ plugin: { preview: { kind: 'email', to: ['riley@northwind.example'] } } });
+    expect(JSON.stringify(own)).not.toContain('pluginUses');
+    expect((await sam.agent.get(`/v1/runs/${runId}`).expect(200)).body.summary).toBe('Found 1 refund request.');
+    expect(((await sam.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[]).find((one) => one.id === runId)).toMatchObject({ summary: 'Found 1 refund request.' });
+    expect(await activityRun(sam)).toMatchObject({ summary: 'Found 1 refund request.' });
+
+    // A run that used only the workspace's accounts hides nothing from them.
+    const page = await taskRun(sam, { teamId: sales.id, title: 'What did Acme post?' });
+    await emit(page.runId, 'step.started', { stepId: 'l1', tool: RUN_TOOL, title: 'Run linkedin.posts', input: { api: 'linkedin.posts', input: {} } });
+    expect((await tool(page.client, 'run_plugin_api', { api: 'linkedin.posts', input: {} })).body).toMatchObject({ status: 'done' });
+    await emit(page.runId, 'run.finished', { status: 'finished', summary: 'Read 2 posts.', usage: ZERO, changedFiles: [] });
+    await eventually(async () => ((await alex.agent.get(`/v1/runs/${page.runId}`).expect(200)).body.summary === 'Read 2 posts.' ? true : undefined));
+    const pageEvents = parseSse(await (await fetch(`${t.url}/v1/runs/${page.runId}/events`, { headers: { authorization: `Bearer ${dana.key}` } })).text());
+    expect(pageEvents.find((e) => e.event === 'step.started' && e.data.stepId === 'l1')!.data).toMatchObject({ title: 'Run linkedin.posts' });
   });
 
   it('offers a workspace account to the folder its entry names, whoever is on the team', async () => {

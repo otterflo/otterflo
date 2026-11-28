@@ -5,6 +5,7 @@ import { Input } from "@otterflo/ui/components/input";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import { Alert02Icon, ArrowRight01Icon, Cancel01Icon, Clock01Icon, HugeiconsIcon, Image01Icon, MagicWand01Icon, Shield01Icon, Video01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { env } from "@/env";
 import { initials } from "@/lib/api/use-workspace";
 import { firstName } from "@/features/chats/format";
 import { cardAccount, editedInputs, editLabel, hasEdits, recipients, sendLabel, type CardEdits } from "./format";
@@ -93,7 +94,7 @@ export function PluginApprovalCard({
         </div>
       </div>
 
-      <Preview plugin={plugin} editing={editing && mine} edits={edits} onEdit={(next) => setEdits((previous) => ({ ...previous, ...next }))} />
+      <Preview approvalId={approval.id} plugin={plugin} editing={editing && mine} edits={edits} onEdit={(next) => setEdits((previous) => ({ ...previous, ...next }))} />
 
       <div className="flex flex-wrap items-center gap-1.5">
         <Chip>
@@ -164,10 +165,10 @@ function Chip({ children }: { children: ReactNode }) {
 }
 
 /** The plate everything shows on: what will go out, or its fields while editing. */
-function Preview({ plugin, editing, edits, onEdit }: { plugin: PluginApproval; editing: boolean; edits: CardEdits; onEdit: (edits: CardEdits) => void }) {
+function Preview({ approvalId, plugin, editing, edits, onEdit }: { approvalId: string | null; plugin: PluginApproval; editing: boolean; edits: CardEdits; onEdit: (edits: CardEdits) => void }) {
   const preview = plugin.preview;
   if (preview.kind === "email") return <EmailPlate preview={preview} editing={editing} edits={edits} onEdit={onEdit} />;
-  if (preview.kind === "post") return <PostPlate plugin={plugin} preview={preview} editing={editing} edits={edits} onEdit={onEdit} />;
+  if (preview.kind === "post") return <PostPlate approvalId={approvalId} plugin={plugin} preview={preview} editing={editing} edits={edits} onEdit={onEdit} />;
   if (preview.kind === "message") return <MessagePlate preview={preview} editing={editing} edits={edits} onEdit={onEdit} />;
   return <FieldsPlate preview={preview} />;
 }
@@ -242,7 +243,21 @@ function EmailPlate({ preview, editing, edits, onEdit }: { preview: EmailPreview
   );
 }
 
-function PostPlate({ plugin, preview, editing, edits, onEdit }: { plugin: PluginApproval; preview: PostPreview; editing: boolean; edits: CardEdits; onEdit: (edits: CardEdits) => void }) {
+function PostPlate({
+  approvalId,
+  plugin,
+  preview,
+  editing,
+  edits,
+  onEdit,
+}: {
+  approvalId: string | null;
+  plugin: PluginApproval;
+  preview: PostPreview;
+  editing: boolean;
+  edits: CardEdits;
+  onEdit: (edits: CardEdits) => void;
+}) {
   return (
     <div className="flex flex-col gap-2.5 rounded-sm border border-border bg-muted p-3">
       <div className="flex items-center gap-2">
@@ -258,20 +273,30 @@ function PostPlate({ plugin, preview, editing, edits, onEdit }: { plugin: Plugin
         <p className="text-sm leading-[19px] whitespace-pre-wrap text-foreground">{preview.text}</p>
       )}
       {preview.media.map((item, index) => (
-        <MediaItem key={`${item.name}:${index}`} item={item} />
+        <MediaItem key={`${item.name}:${index}`} approvalId={approvalId} item={item} />
       ))}
     </div>
   );
 }
 
 /**
- * An image or video the post carries: the image itself, or its name when it can't show (the app's
- * content policy loads images only from Otterflo's own services, and a video never plays here).
+ * Where the card's image from another site loads from: Otterflo's API fetches it for the people who
+ * see the card (contracts/plugins.md, "Images on a card"), since the app's content policy loads
+ * images only from Otterflo's own services.
  */
-function MediaItem({ item }: { item: PreviewMedia }) {
+export function cardImageSrc(approvalId: string, url: string): string {
+  return `${env.apiUrl}/v1/approvals/${encodeURIComponent(approvalId)}/media?url=${encodeURIComponent(url)}`;
+}
+
+/**
+ * An image or video the post carries: the image itself, through the API, or its name when it can't
+ * show (the API refused it: not a plain image, too large, on a private network; or a video, which
+ * never plays here).
+ */
+function MediaItem({ approvalId, item }: { approvalId: string | null; item: PreviewMedia }) {
   const [failed, setFailed] = useState(false);
-  if (item.kind === "image" && item.url && !failed) {
-    return <img src={item.url} alt={item.name} onError={() => setFailed(true)} className="max-h-60 w-full rounded-md object-cover" />;
+  if (item.kind === "image" && item.url && approvalId && !failed) {
+    return <img src={cardImageSrc(approvalId, item.url)} alt={item.name} onError={() => setFailed(true)} className="max-h-60 w-full rounded-md object-cover" />;
   }
   return (
     <span className="flex h-7 w-fit max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground">
@@ -310,11 +335,14 @@ function FieldsPlate({ preview }: { preview: FieldsPreview }) {
   );
 }
 
-/** The card's middle alone, for a list that keeps its own buttons (the Inbox): what goes out, and its chips. */
-export function PluginPreviewBody({ plugin }: { plugin: PluginApproval }) {
+/**
+ * The card's middle alone, for a list that keeps its own buttons (the Inbox): what goes out, and
+ * its chips. Without the card's id its images show by name.
+ */
+export function PluginPreviewBody({ plugin, approvalId = null }: { plugin: PluginApproval; approvalId?: string | null }) {
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
-      <Preview plugin={plugin} editing={false} edits={{}} onEdit={() => undefined} />
+      <Preview approvalId={approvalId} plugin={plugin} editing={false} edits={{}} onEdit={() => undefined} />
       <div className="flex flex-wrap items-center gap-1.5">
         <Chip>
           <HugeiconsIcon icon={Shield01Icon} strokeWidth={2} aria-hidden className="size-3 text-foreground" />
