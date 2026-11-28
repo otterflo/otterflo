@@ -99,7 +99,8 @@ describe('routines (e2e)', () => {
       if (!String(error).includes('BUSYGROUP')) throw error;
     });
     redis.disconnect();
-    t = await startTestApp();
+    // Slots fire at their time here: the routines' own delays (ROUTINE_JITTER_SECONDS) are off.
+    t = await startTestApp({ env: { ROUTINE_JITTER_SECONDS: '0' } });
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string };

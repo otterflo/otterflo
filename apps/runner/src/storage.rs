@@ -75,6 +75,35 @@ pub struct Content {
     pub media_type: Option<String>,
 }
 
+/// What a save or a new file became (the storage service's `CommitResult`). Either is None when
+/// the answer didn't say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Committed {
+    pub node_id: Option<String>,
+    pub version: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CommitBody {
+    node: Option<CommitNode>,
+    version: Option<StorageVersion>,
+}
+
+#[derive(Deserialize)]
+struct CommitNode {
+    id: String,
+}
+
+fn committed(body: &[u8]) -> Committed {
+    match serde_json::from_slice::<CommitBody>(body) {
+        Ok(body) => Committed {
+            node_id: body.node.map(|node| node.id),
+            version: body.version.map(|version| version.version),
+        },
+        Err(_) => Committed::default(),
+    }
+}
+
 fn encode(value: &str) -> String {
     let mut out = String::new();
     for byte in value.as_bytes() {
@@ -188,7 +217,7 @@ impl StorageClient {
         bytes: Vec<u8>,
         base_version: u64,
         media_type: Option<&str>,
-    ) -> Result<(), StorageError> {
+    ) -> Result<Committed, StorageError> {
         let path = format!(
             "/v1/nodes/{}/content?baseVersion={base_version}",
             encode(node_id)
@@ -200,7 +229,7 @@ impl StorageClient {
             Some(media_type.unwrap_or("application/octet-stream")),
         )
         .await
-        .map(|_| ())
+        .map(|(_, body)| committed(&body))
     }
 
     /// Creates a file. A taken name fails with 409 (`name_taken`).
@@ -210,7 +239,7 @@ impl StorageClient {
         name: &str,
         bytes: Vec<u8>,
         media_type: &str,
-    ) -> Result<(), StorageError> {
+    ) -> Result<Committed, StorageError> {
         let path = format!(
             "/v1/files?parentId={}&name={}",
             encode(parent_id),
@@ -218,7 +247,7 @@ impl StorageClient {
         );
         self.send(reqwest::Method::POST, &path, Some(bytes), Some(media_type))
             .await
-            .map(|_| ())
+            .map(|(_, body)| committed(&body))
     }
 
     /// Renames a node in its folder, such as `Brief.md` to `brief.md`.
@@ -657,7 +686,9 @@ pub mod testing {
         store.nodes[i]
             .versions
             .push((version + 1, body.to_vec(), media));
-        axum::Json(serde_json::json!({})).into_response()
+        let node = store.json(i);
+        axum::Json(serde_json::json!({ "node": node, "version": { "version": version + 1 } }))
+            .into_response()
     }
 
     async fn create_file(
@@ -697,7 +728,12 @@ pub mod testing {
             deleted: false,
             versions: vec![(1, body.to_vec(), media)],
         });
-        (StatusCode::CREATED, axum::Json(serde_json::json!({}))).into_response()
+        let node = store.json(store.nodes.len() - 1);
+        (
+            StatusCode::CREATED,
+            axum::Json(serde_json::json!({ "node": node, "version": { "version": 1 } })),
+        )
+            .into_response()
     }
 
     async fn create_node(

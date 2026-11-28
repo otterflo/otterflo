@@ -632,6 +632,10 @@ impl Callbacks for Segment {
                 );
             }
             HarnessEvent::Changed(paths) => self.changed(&paths),
+            // The folders the workspace view touched (contracts/chat-sharing.md, "Hidden parts").
+            HarnessEvent::ViewRoots(roots) => {
+                self.events.send("view.roots", json!({ "roots": roots }));
+            }
         }
     }
 

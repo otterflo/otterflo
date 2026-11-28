@@ -458,7 +458,7 @@ describe('agents working on tasks (e2e)', () => {
     const edits = (await start(sam, 'GEN-1', { agent: 'otterflo', mode: 'accept_edits', budget: { maxMinutes: 5 } }).expect(201)).body;
     expect(edits).toMatchObject({ mode: 'accept_edits', budget: { maxCostCents: 500, maxMinutes: 5 }, startedBy: { name: 'Sam Taylor' } });
     // Accept edits covers the sandbox's edit tool too, but not its shell.
-    expect((await contextOf(edits.id)).rules).toEqual({ restore_version: 'off', write_file: 'allowed', create_task: 'allowed', update_task: 'allowed', edit: 'allowed', webfetch: 'off' });
+    expect((await contextOf(edits.id)).rules).toEqual({ restore_version: 'off', write_file: 'allowed', convert_document: 'allowed', create_task: 'allowed', update_task: 'allowed', edit: 'allowed', webfetch: 'off' });
     expect((await contextOf(edits.id)).instruction).toContain('Work in the team folder /General');
     await sam.agent.post(`/v1/runs/${edits.id}/stop`).expect(202);
     await waitForRun(edits.id, 'stopped');
@@ -626,7 +626,7 @@ describe('agents working on tasks (e2e)', () => {
     expect(await task(taskId)).toMatchObject({ status: 'in_progress', running: null });
   });
 
-  it("refuses a run's storage token when the run is gone or ended, is a chat run, or its person left", async () => {
+  it("refuses a run's storage token when the run is gone or ended, or its person left; a chat run's reads only", async () => {
     const storageToken = async (runId: string) => {
       const res = await fetch(`${t.url}/internal/runs/${runId}/storage-token`, { method: 'POST', headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
       return { status: res.status, body: (await res.json()) as Json };
@@ -634,7 +634,10 @@ describe('agents working on tasks (e2e)', () => {
     expect((await storageToken(randomUUID())).status).toBe(404);
     const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id;
     const chatRun = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Hi', agent: { id: 'otterflo' } }).expect(201)).body.runId;
-    expect(await storageToken(chatRun)).toMatchObject({ status: 400, body: { error: { message: 'Only task runs work on a workspace folder.' } } });
+    // A chat run's token reads what its person opens and writes nothing (contracts/access-token.md, "Run tokens").
+    const chatToken = await storageToken(chatRun);
+    expect(chatToken.status).toBe(200);
+    expect(JSON.parse(Buffer.from((chatToken.body.token as string).split('.')[1]!, 'base64url').toString('utf8')).roots).toEqual({ '*': ['list', 'read'] });
     await alex.agent.post(`/v1/runs/${chatRun}/stop`).expect(202);
 
     const tate = await join(await t.signUp('Tate Foster'), 'member');

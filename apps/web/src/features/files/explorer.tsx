@@ -55,10 +55,18 @@ import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/stor
 import { childrenOf, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
+import { isMapTab } from "@/features/workspace-map/map-tab";
+import { MapTreeRow } from "@/features/workspace-map/map-tree-row";
 import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
 import { isBrandKitFolder } from "@/features/design/brand-kit/kit-folder";
 import { NewDesignHost } from "@/features/design/new-design/new-design-dialog";
+import { isCodeTab, taskIdFromBranch } from "@/features/github/format";
+import type { RepoMount } from "@/features/github/types";
+import { RepoBadge, RepoFolderIcon } from "@/features/github/github-bits";
+import { askRepoDrop, dropLabel, RepoDropHost } from "@/features/github/repo-drop-dialog";
+import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
+import { RepoTreeRows } from "@/features/github/repo-view";
 import { NEW_DESIGN_SHORTCUT, openNewDesign } from "@/features/design/new-design/store";
 import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
@@ -100,6 +108,8 @@ export function FilesSidePanel() {
   const syncing = useSyncActivity();
   const taskFiles = useTaskFiles();
   const progressOf = useProjectProgress();
+  // Folders where a GitHub repo is mounted (W113d, W114a-c, features/github).
+  const repos = useRepoFolders(workspace.id, state);
 
   const roots = useMemo(() => orderedRoots(state, order), [state, order]);
   const rows = useMemo(() => explorerRows(state, roots, files.expanded, files.edit), [state, roots, files.expanded, files.edit]);
@@ -123,8 +133,8 @@ export function FilesSidePanel() {
 
   // Files that were deleted or moved out of reach leave their tabs and selection.
   useEffect(() => {
-    // A database table's tab (W39) isn't a node: it stays, and says so itself if its table is gone.
-    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id));
+    // A database table's tab (W39) and the map's (W116) aren't nodes: they stay.
+    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id));
   }, [state, store]);
 
   const busyFolders = useMemo(() => {
@@ -195,7 +205,8 @@ export function FilesSidePanel() {
     if (node.kind === "folder" && !isDesignNode(node)) {
       store.select(node.id);
       // A brand kit opens its Kit view too (W107), and stays open in the tree.
-      if (isKitFolder(node) && files.tabs.active !== node.id) {
+      // A repo folder opens its repo's tab too (W114a).
+      if ((isKitFolder(node) || repos.mountOf(node)) && files.tabs.active !== node.id) {
         actions.open(node.id);
         store.setExpanded(node.id, true);
       } else {
@@ -310,6 +321,35 @@ export function FilesSidePanel() {
     event.preventDefault();
     event.stopPropagation();
     const dragged = event.dataTransfer.getData(NODE_DRAG_TYPE);
+    const dropped = Array.from(event.dataTransfer.files);
+    // Git owns a repo folder: ask first, beside the repo or into it (W114c, features/github).
+    const repo = repos.containing(folderId);
+    if (repo && (dragged || dropped.length > 0)) {
+      const beside = repo.folder.parentId;
+      const besideNode = beside ? getNode(state, beside) : undefined;
+      if (!beside || !besideNode) return;
+      const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      const draggedNode = dragged ? getNode(state, dragged) : undefined;
+      askRepoDrop({
+        workspaceId: workspace.id,
+        mount: repo.mount,
+        folderName: repo.folder.name,
+        besideName: besideNode.name,
+        label: dropLabel(draggedNode ? [displayName(draggedNode, state)] : dropped.map((file) => file.name)),
+        at: { x: row.right + 14, y: Math.max(8, row.top - 22) },
+        putBeside: async () => {
+          if (!dragged) return (await actions.upload(beside, dropped)).length > 0;
+          const problem = checkMove(state, dragged, beside);
+          if (problem === "unchanged") return true;
+          if (problem) {
+            toast.error(problem);
+            return false;
+          }
+          return actions.move(dragged, beside);
+        },
+      });
+      return;
+    }
     if (dragged) {
       const problem = checkMove(state, dragged, folderId);
       if (problem === "unchanged") return;
@@ -320,7 +360,6 @@ export function FilesSidePanel() {
       void actions.move(dragged, folderId);
       return;
     }
-    const dropped = Array.from(event.dataTransfer.files);
     if (dropped.length > 0) void actions.upload(folderId, dropped);
   }
 
@@ -450,6 +489,8 @@ export function FilesSidePanel() {
                 />
               }
             >
+              {/* W116: the workspace map, first in the tree. */}
+              <MapTreeRow />
               {rows.map((row) =>
                 row.type === "create" ? (
                   <TreeRow
@@ -481,6 +522,8 @@ export function FilesSidePanel() {
                       focusable={currentFocus === row.node.id}
                       renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
                       dropTarget={dropTargetId === row.node.id}
+                      repo={repos.mountOf(row.node)}
+                      repoBranch={repos.mountOf(row.node) ? (viewedRef(files.tabs.active, repos.mountOf(row.node)!) ?? null) : null}
                       trailing={
                         agents.nodes.has(row.node.id) ? (
                           <TreeAgentWorking />
@@ -508,6 +551,10 @@ export function FilesSidePanel() {
                       onDragEnd={endDrag}
                       downloadLinks={downloadLinks}
                     />
+                    {/* An open repo folder lists the repo's files at its branch (W114a, features/github). */}
+                    {repos.mountOf(row.node) && files.expanded.has(row.node.id) ? (
+                      <RepoTreeRows mount={repos.mountOf(row.node)!} depth={row.depth + 1} refName={viewedRef(files.tabs.active, repos.mountOf(row.node)!)} />
+                    ) : null}
                     {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
                     {row.node.parentId === null && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
                   </Fragment>
@@ -571,6 +618,8 @@ export function FilesSidePanel() {
 
       {/* New › Design (W111, ⌥⌘D): features/design/new-design. */}
       <NewDesignHost />
+      {/* A drop on a repo folder: beside it, or into it (W114c). */}
+      <RepoDropHost />
     </>
   );
 }
@@ -587,6 +636,8 @@ function ExplorerNodeRow({
   focusable,
   renaming,
   dropTarget,
+  repo,
+  repoBranch,
   trailing,
   onActivate,
   onToggle,
@@ -609,6 +660,10 @@ function ExplorerNodeRow({
   focusable: boolean;
   renaming: boolean;
   dropTarget: boolean;
+  /** The GitHub repo mounted at this folder (features/github): its mark, branch and pull requests. */
+  repo?: RepoMount | null;
+  /** The branch its open code tab shows, else its default. */
+  repoBranch?: string | null;
   trailing: ReactNode;
   onActivate: () => void;
   onToggle: () => void;
@@ -632,7 +687,9 @@ function ExplorerNodeRow({
     hoverTimer.current = null;
   };
   useEffect(() => stopHover, []);
-  const icon = isRoot ? (
+  const icon = repo ? (
+    <RepoFolderIcon />
+  ) : isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
   ) : node.kind === "folder" && role !== "design" ? (
     <FolderIcon />
@@ -694,7 +751,10 @@ function ExplorerNodeRow({
           onCancel={onCancelRename}
         />
       ) : (
-        <span className="truncate">{label}</span>
+        <>
+          <span className="truncate">{label}</span>
+          {repo ? <RepoBadge branch={repoBranch ? (taskIdFromBranch(repoBranch) ?? repoBranch) : (repo.defaultBranch ?? null)} pulls={repo.openPullRequests} /> : null}
+        </>
       )}
     </TreeRow>
   );

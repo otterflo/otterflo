@@ -1,6 +1,6 @@
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { ChatStopKey } from "@/features/chats/chat-stop-key";
@@ -9,7 +9,9 @@ import { useStoredState } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { sourcesQuery } from "@/features/sources/api";
 import { isTableTab, parseTableTab, tableTabId } from "@/features/sources/table-tab";
-import { at, idFromSlug, type Target } from "@/lib/links";
+import { at, idFromSlug, type Target, workspaceRelativePath } from "@/lib/links";
+import { isMapTab, MAP_TAB_ID } from "@/features/workspace-map/map-tab";
+import { isCodeTab } from "@/features/github/format";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import { useDesignFocus } from "@/features/design/design-focus";
 import { isDesignNode } from "./display-name";
@@ -37,10 +39,13 @@ export interface FilesParams {
   file?: string;
   source?: string;
   table?: string;
+  /** The address is the workspace map's, `/w/{ws}/map` (W116): no router param, read from the path. */
+  map?: boolean;
 }
 
 /** The tab an address opens: the file's node id, or the table's tab id. */
 export function linkedTab(params: FilesParams): string | undefined {
+  if (params.map) return MAP_TAB_ID;
   if (params.file) return idFromSlug(params.file) ?? undefined;
   const sourceId = idFromSlug(params.source);
   return sourceId && params.table ? tableTabId(sourceId, params.table) : undefined;
@@ -49,6 +54,9 @@ export function linkedTab(params: FilesParams): string | undefined {
 /** Where a tab lives: its file, its table, or the workspace's home with no tab open. */
 export function tabTarget(tabId: string | null | undefined, names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined }): Target {
   if (!tabId) return at.home();
+  if (isMapTab(tabId)) return at.map();
+  // A repo's file at a branch (W114b) has no address of its own yet: the workspace's home.
+  if (isCodeTab(tabId)) return at.home();
   const table = parseTableTab(tabId);
   if (table) return at.table({ id: table.sourceId, name: names.source(table.sourceId) }, table.tableId);
   return at.file({ id: tabId, name: names.file(tabId) });
@@ -59,7 +67,8 @@ export function showsTarget(params: FilesParams, target: Target): boolean {
   const want = target.params ?? {};
   if (want.file) return params.file === want.file;
   if (want.source) return params.source === want.source && params.table === want.table;
-  return !params.file && !params.source;
+  if (target.to === at.map().to) return Boolean(params.map);
+  return !params.file && !params.source && !params.map;
 }
 
 /**
@@ -108,7 +117,9 @@ export function FilesWorkbench() {
   const { byRoot } = useTeamsByRoot();
   const ChatPanel = useShellSlot("chatPanel");
   const search = useSearch({ strict: false }) as FilesSearch;
-  const params = useParams({ strict: false }) as FilesParams;
+  const routeParams = useParams({ strict: false }) as FilesParams;
+  const pathname = useRouterState({ select: (router) => router.location.pathname });
+  const params: FilesParams = workspaceRelativePath(pathname) === "/map" ? { ...routeParams, map: true } : routeParams;
   const linked = linkedTab(params);
   const navigate = useNavigate();
   const [layout, setLayout] = useStoredState<Layout>("otterflo.files.layout", { swapped: false, maximized: false }, isLayout);
@@ -122,7 +133,7 @@ export function FilesWorkbench() {
     if (!linked || (!first && linked === files.tabs.active)) return;
     const node = state.nodes.get(linked);
     if (node?.kind === "file" || isDesignNode(node)) actions.open(linked);
-    else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
+    else if (isTableTab(linked) || isMapTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
 

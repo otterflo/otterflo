@@ -6,6 +6,7 @@
 use crate::protocol::Decision;
 use crate::rules::Rules;
 use crate::sandbox::{CreateOptions, Sandbox, SandboxNetwork, SandboxProvider};
+use crate::sessions::{self, Lease, SessionSpec};
 use crate::storage::{StorageClient, Tokens};
 use crate::workspace::{self, Snapshot};
 use async_trait::async_trait;
@@ -62,6 +63,12 @@ pub struct HarnessRun {
     pub labels: BTreeMap<String, String>,
     /// The built-in agent's run file (contracts/builtin-agent.md). None for coding agents.
     pub run_file: Option<Value>,
+    /// The inline workspace map (contracts/workspace-map.md), written into the workdir after the
+    /// folder is copied in. None for the built-in agent, which has it in its run file.
+    pub workspace_map: Option<String>,
+    /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
+    /// woken for the run and kept after it. None: a sandbox of its own, removed at the end.
+    pub session: Option<crate::sessions::RunSession>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +107,9 @@ pub enum HarnessEvent {
     },
     /// Workspace paths a tool call changed (the built-in agent's writes through MCP).
     Changed(Vec<String>),
+    /// Share roots the run's workspace view touched, not reported before (`view.roots`,
+    /// contracts/workspace-view.md, "Reporting reads").
+    ViewRoots(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,8 +214,10 @@ fn with_saved(result: &mut HarnessResult, saved: workspace::SaveResult) {
     result.deleted = saved.deleted;
 }
 
-/// Runs `agent` in a fresh sandbox with the run's files, and always cleans up. `prepare` runs
-/// before anything is made, so a run that can't work fails without making a sandbox.
+/// Runs `agent` in the run's session's sandbox (woken, its copy of the folder refreshed), or in
+/// a fresh one with the run's files, and always cleans up: a session's sandbox is given back to
+/// it, any other removed. `prepare` runs before anything is made, so a run that can't work fails
+/// without making a sandbox.
 pub async fn run_in_sandbox(
     provider: &dyn SandboxProvider,
     image: &str,
@@ -222,17 +234,72 @@ pub async fn run_in_sandbox(
         return HarnessResult::new(Status::Failed, format!("The run failed: {error}"));
     }
     let mut labels = run.labels.clone();
-    labels.insert("dev.otterflo.run".into(), run.run_id.clone());
     labels.insert("dev.otterflo.harness".into(), harness.into());
-    let created = provider
-        .create(CreateOptions {
+    // With the workspace view (WORKSPACE_VIEW=fuse), the sandbox's workdir is the view's mount
+    // and the agent works in its folder there; nothing is copied in (workspace_view.rs).
+    let view = run
+        .files
+        .as_ref()
+        .and_then(|_| crate::workspace_view::of_run(&run.run_id));
+    let sandbox_workdir = match &view {
+        Some(_) => crate::workspace_view::MOUNTPOINT.to_string(),
+        None => run.workdir.clone(),
+    };
+    // A session's sandbox is labeled with its session, not with the run that made it.
+    let mut lease: Option<Lease> = None;
+    if let Some(session) = &run.session {
+        let spec = SessionSpec {
             image: image.into(),
-            network: Some(run.network),
-            workdir: Some(run.workdir.clone()),
-            labels,
-            ..Default::default()
-        })
-        .await;
+            harness: harness.into(),
+            network: run.network,
+            workdir: sandbox_workdir.clone(),
+            // The view holds no copy to refresh.
+            folder: match &view {
+                Some(_) => None,
+                None => run.files.as_ref().map(|files| files.folder.clone()),
+            },
+            storage_url: run.files.as_ref().map(|files| files.storage_url.clone()),
+            labels: labels.clone(),
+            view: view.is_some(),
+        };
+        match session.sessions.acquire(session, &spec, &run.run_id).await {
+            Ok(held) => lease = held,
+            Err(error) => {
+                if stop.is_cancelled() {
+                    return HarnessResult::new(Status::Stopped, "Stopped.");
+                }
+                tracing::warn!(
+                    "Run {}: the session's sandbox did not start: {}",
+                    run.run_id,
+                    error.message
+                );
+                return HarnessResult::new(
+                    Status::Failed,
+                    format!("The run failed: {}", error.message),
+                );
+            }
+        }
+    }
+    let created = match &lease {
+        Some(lease) => Ok(lease.sandbox.clone()),
+        None => {
+            labels.insert("dev.otterflo.run".into(), run.run_id.clone());
+            // From the run's dependency cache when it has one (contracts/agent-runs.md,
+            // "Dependency caches").
+            crate::dep_cache::create(
+                provider,
+                &run.run_id,
+                CreateOptions {
+                    image: image.into(),
+                    network: Some(run.network),
+                    workdir: Some(sandbox_workdir.clone()),
+                    labels,
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
     let sandbox = match created {
         Ok(sandbox) => sandbox,
         Err(error) => {
@@ -253,21 +320,72 @@ pub async fn run_in_sandbox(
 
     let mut storage: Option<StorageClient> = None;
     let mut snapshot: Option<Snapshot> = None;
+    let mut mounted: Option<Arc<crate::workspace_view::Mounted>> = None;
     let worked: Result<Outcome, String> = async {
-        if let Some(files) = &run.files {
-            let client = StorageClient::new(&files.storage_url, files.tokens.clone());
-            snapshot = Some(
-                workspace::copy_in(
-                    &client,
-                    sandbox.as_ref(),
-                    &files.folder,
-                    &run.workdir,
-                    workspace::DEFAULT_LIMITS,
-                )
-                .await?,
+        if let Some(view) = &view {
+            mounted = Some(
+                crate::workspace_view::mount(sandbox.clone(), view.clone(), harness, run).await?,
             );
+        } else if let Some(files) = &run.files {
+            let client = StorageClient::new(&files.storage_url, files.tokens.clone());
+            match lease.as_mut().and_then(|lease| lease.snapshot.take()) {
+                // A session's later run: the copy it has, brought up to date first.
+                Some(synced) => {
+                    let synced = snapshot.insert(synced);
+                    let refreshed = sessions::refresh(
+                        &client,
+                        sandbox.as_ref(),
+                        synced,
+                        workspace::DEFAULT_LIMITS,
+                    )
+                    .await?;
+                    tracing::info!(
+                        "Run {}: refreshed its session's copy ({} written, {} removed, {} kept with unsaved changes)",
+                        run.run_id,
+                        refreshed.updated.len(),
+                        refreshed.removed.len(),
+                        refreshed.kept.len()
+                    );
+                }
+                None => {
+                    snapshot = Some(
+                        workspace::copy_in(
+                            &client,
+                            sandbox.as_ref(),
+                            &files.folder,
+                            &run.workdir,
+                            workspace::DEFAULT_LIMITS,
+                        )
+                        .await?,
+                    );
+                }
+            }
+            if let (Some(lease), Some(session), Some(snapshot)) =
+                (&lease, &run.session, &snapshot)
+            {
+                session.sessions.synced(lease, snapshot).await;
+            }
             storage = Some(client);
         }
+        // The view has the map as its virtual files already.
+        if let Some(map) = run.workspace_map.as_ref().filter(|_| mounted.is_none()) {
+            let generated = workspace::write_workspace_map(
+                sandbox.as_ref(),
+                &run.workdir,
+                snapshot.as_ref(),
+                map,
+            )
+            .await?;
+            if let Some(snapshot) = &mut snapshot {
+                snapshot.generated = generated;
+            }
+        }
+        // The run's repo checkouts, at their paths in the workdir (contracts/github.md, "Checkouts").
+        crate::git_worktree::check_out(sandbox.as_ref(), &run.run_id, &run.workdir, snapshot.as_mut())
+            .await?;
+        // Their dependencies, restored from a cache or installed, before the agent starts. It
+        // never fails the run (contracts/agent-runs.md, "Dependency caches").
+        crate::dep_cache::prepare(sandbox.as_ref(), &run.run_id, stop).await;
         if stop.is_cancelled() {
             return Ok(Outcome {
                 status: Status::Stopped,
@@ -275,7 +393,14 @@ pub async fn run_in_sandbox(
                 notes: Vec::new(),
             });
         }
-        agent(sandbox.clone()).await
+        match &mounted {
+            // A daemon that stops answering fails the run: the agent's files go with it.
+            Some(view) => tokio::select! {
+                outcome = agent(sandbox.clone()) => outcome,
+                _ = view.died() => Err(crate::workspace_view::DIED.to_string()),
+            },
+            None => agent(sandbox.clone()).await,
+        }
     }
     .await;
     let mut result = match worked {
@@ -285,48 +410,94 @@ pub async fn run_in_sandbox(
         },
         Err(_) if stop.is_cancelled() => HarnessResult::new(Status::Stopped, "Stopped."),
         Err(error) => {
-            tracing::warn!("Run {}: {}", run.run_id, error);
+            // What the agent said can hold a secret's value (contracts/secrets.md, "Masking").
+            let logged = crate::secrets::mask_text(&run.run_id, &error);
+            tracing::warn!("Run {}: {}", run.run_id, logged);
             HarnessResult::new(Status::Failed, format!("The run failed: {error}"))
         }
     };
 
+    // A finished run's leftover work in its repo checkouts is committed, and their branches pushed
+    // through the git proxy, which asks the person first (contracts/github.md, "Checkouts").
+    let finished = result.status == Status::Finished && !stop.is_cancelled();
+    let pushed = crate::git_worktree::finish(
+        sandbox.as_ref(),
+        &run.run_id,
+        &run.workdir,
+        finished,
+        snapshot.as_ref(),
+    )
+    .await;
+    result.notes.extend(pushed);
+
     // A sandbox whose changed files could not be saved is kept for a while, not removed with them.
     let mut keep = false;
-    if let (Some(storage), Some(snapshot)) = (&storage, &mut snapshot) {
-        let retry = run
-            .files
-            .as_ref()
-            .map(|files| files.retry)
-            .unwrap_or(workspace::DEFAULT_RETRY);
-        match workspace::save_back(
-            storage,
-            sandbox.as_ref(),
-            snapshot,
-            workspace::DEFAULT_LIMITS,
-            retry,
-        )
-        .await
-        {
+    let saved = match (&mounted, &storage, &mut snapshot) {
+        // The view's daemon saves its draft back (contracts/workspace-view.md, "Runs").
+        (Some(view), _, _) => {
+            let saved = view.save_back().await;
+            view.close().await;
+            Some(saved)
+        }
+        (None, Some(storage), Some(snapshot)) => {
+            let retry = run
+                .files
+                .as_ref()
+                .map(|files| files.retry)
+                .unwrap_or(workspace::DEFAULT_RETRY);
+            Some(
+                workspace::save_back(
+                    storage,
+                    sandbox.as_ref(),
+                    snapshot,
+                    workspace::DEFAULT_LIMITS,
+                    retry,
+                )
+                .await,
+            )
+        }
+        _ => None,
+    };
+    if let Some(saved) = saved {
+        match saved {
             Ok(saved) => with_saved(&mut result, saved),
             Err(error) => {
-                keep = true;
+                // A session's sandbox keeps them anyway, for its next run's save-back.
+                keep = lease.is_none();
                 with_saved(&mut result, error.partial);
                 tracing::warn!(
-                    "Run {}: could not save the changed files ({}); the sandbox is kept for an hour",
+                    "Run {}: could not save the changed files ({}); {}",
                     run.run_id,
-                    error.message
+                    error.message,
+                    if keep {
+                        "the sandbox is kept for an hour"
+                    } else {
+                        "they stay in the session's sandbox"
+                    }
                 );
                 if result.status == Status::Finished {
                     result.status = Status::Failed;
                 }
-                result.save_error = Some(format!(
-                    "{} The run's sandbox is kept for an hour, so they can be recovered.",
-                    error.message
-                ));
+                result.save_error = Some(if keep {
+                    format!(
+                        "{} The run's sandbox is kept for an hour, so they can be recovered.",
+                        error.message
+                    )
+                } else {
+                    format!(
+                        "{} They stay in the session's sandbox, and its next run saves them.",
+                        error.message
+                    )
+                });
             }
         }
     }
-    if keep {
+    if let (Some(lease), Some(session)) = (lease, &run.session) {
+        session
+            .sessions
+            .release(lease, session, snapshot.as_ref())
+            .await;
+    } else if keep {
         let until = chrono::Utc::now().timestamp_millis() + KEEP_FAILED_SANDBOX.as_millis() as i64;
         if let Err(error) = sandbox.keep_until(until).await {
             tracing::warn!(
@@ -379,6 +550,8 @@ mod tests {
             network: SandboxNetwork::Internal,
             labels: BTreeMap::from([("dev.otterflo.runner".to_string(), "runner-a".to_string())]),
             run_file: None,
+            workspace_map: None,
+            session: None,
         }
     }
 
@@ -484,6 +657,60 @@ mod tests {
             Some("runner-a")
         );
         assert!(sandbox.is_stopped());
+    }
+
+    #[tokio::test]
+    async fn writes_the_workspace_map_after_the_copy_and_never_saves_it_back() {
+        let storage = FakeStorage::default();
+        storage.with(|s| s.add_file("/Engineering/api/README.md", "# API"));
+        let url = storage.serve().await;
+        let provider = FakeProvider::default();
+        let mut run = run(Some(HarnessFiles {
+            storage_url: url,
+            folder: "/Engineering/api".into(),
+            tokens: tokens(&["storage-token"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        }));
+        run.workspace_map =
+            Some("# Workspace map\n\n- /Engineering/ · team Engineering (ENG)\n".into());
+        let result = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &CancellationToken::new(),
+            || Ok(()),
+            Box::new(move |sandbox| {
+                Box::pin(async move {
+                    let agents =
+                        String::from_utf8(sandbox.read_file("AGENTS.md", 1 << 20).await.unwrap())
+                            .unwrap();
+                    assert!(agents.starts_with(workspace::GENERATED_MARKER), "{agents}");
+                    assert!(
+                        agents.contains("- /Engineering/ · team Engineering (ENG)"),
+                        "{agents}"
+                    );
+                    assert!(sandbox.read_file("CLAUDE.md", 1 << 20).await.is_ok());
+                    Ok(Outcome {
+                        status: Status::Finished,
+                        summary: "Read the map.".into(),
+                        notes: Vec::new(),
+                    })
+                })
+            }),
+        )
+        .await;
+        assert_eq!(result.status, Status::Finished);
+        assert!(
+            result.changed_files.is_empty(),
+            "{:?}",
+            result.changed_files
+        );
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
+        storage.with(|s| {
+            assert!(!s.exists("/Engineering/api/AGENTS.md"));
+            assert!(!s.exists("/Engineering/api/CLAUDE.md"));
+        });
     }
 
     fn api_folder(storage: &FakeStorage, url: String, retry: workspace::Retry) -> HarnessFiles {

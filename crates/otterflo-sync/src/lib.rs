@@ -11,6 +11,10 @@
 //! - [`Mirror`]: a two-way mirror into a plain folder, for testing without File Provider and as
 //!   the CLI's start (`otterflo-sync-demo`).
 //! - [`never_synced`]: the "Never synced" list, in one place.
+//! - [`folder_rules`]: what else never syncs in a workspace folder (a [`Mirror`] with
+//!   [`FolderRules`], in the desktop app): repos, generated folders, `.gitignore`.
+//! - [`Engine::list_folder`], [`Engine::manifest`], [`Engine::chunk`], [`Engine::fresh_access`]
+//!   and [`Engine::save_file`]: what a lazy view of the workspace needs (`crates/otterflo-fuse`).
 //!
 //! The README documents the API, the errors and how Swift maps them.
 
@@ -23,6 +27,7 @@ mod engine;
 mod error;
 mod feed;
 mod ffi;
+pub mod folder_rules;
 mod labels;
 pub mod mirror;
 mod model;
@@ -33,15 +38,18 @@ mod token;
 
 pub use api_credentials::ApiCredentials;
 pub use cache::DEFAULT_CACHE_MAX_BYTES;
+pub use engine::view::{Access, ChunkRead, SaveContent, SaveOutcome, SaveTarget};
 pub use engine::{ConflictChoice, Engine, EngineConfig, ProgressListener};
 pub use error::SyncError;
 pub use feed::{ChangeListener, FeedHandle, FeedStatus, start_feed};
 pub use ffi::DriveEngine;
+pub use folder_rules::{FolderRules, Skip};
 pub use labels::{LABEL_SECS, LABELS_FILE};
-pub use mirror::{Mirror, MirrorReport};
+pub use mirror::{Mirror, MirrorListener, MirrorReport};
 pub use model::{
     AgentRef, Author, ChangeSet, EngineStatus, FetchedContents, ItemCapabilities, ItemChanges,
-    ItemKind, ItemPage, ItemVersion, ROOT_ITEM_ID, SyncConflict, SyncItem, WriteOutcome,
+    ItemKind, ItemPage, ItemVersion, Node, NodeKind, ROOT_ITEM_ID, SyncConflict, SyncItem,
+    WriteOutcome,
 };
 pub use state::{Held, read_conflicts, record_agent_edit};
 pub use token::{Credentials, CredentialsError, StorageToken, TokenRequest};

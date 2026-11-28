@@ -22,6 +22,14 @@ export interface FileEntry {
   updatedBy: string;
 }
 
+/** What write_file (and convert_document) saves: text, or bytes with their media type. */
+export interface WriteFileInput {
+  path: string;
+  content: string | Uint8Array;
+  baseVersion?: number;
+  mediaType?: string;
+}
+
 /** "Claude Code for Alex Morgan", or "Alex Morgan" when the person acted directly. */
 export function describeAuthor(author: Author | undefined): string {
   if (!author) return 'unknown';
@@ -128,13 +136,17 @@ export class WorkspaceFiles {
     return { version: found.version, size: found.size, mediaType: found.mediaType ?? null };
   }
 
-  /** Creates the file (and any missing folders) or saves a new version of it. */
-  async writeFile(input: { path: string; content: string; baseVersion?: number }) {
+  /**
+   * Creates the file (and any missing folders) or saves a new version of it. `content` is text,
+   * or bytes with their `mediaType` (the document tools' files, contracts/documents.md).
+   */
+  async writeFile(input: WriteFileInput) {
     const path = normalizePath(input.path);
     if (depthOf(path) < 2) {
       throw new ToolError('Write to a file inside a team folder, for example /General/notes.md.');
     }
-    const bytes = Buffer.from(input.content, 'utf8');
+    const text = typeof input.content === 'string' ? input.content : null;
+    const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
     const { parent, name } = splitPath(path);
     const existing = await this.storage.resolve(path).catch((error) => explain(error, path));
 
@@ -146,14 +158,14 @@ export class WorkspaceFiles {
           existing.id,
           baseVersion,
           bytes,
-          existing.mediaType && existing.mediaType.startsWith('text/') ? existing.mediaType : mediaTypeFor(name),
+          input.mediaType ?? (existing.mediaType && existing.mediaType.startsWith('text/') ? existing.mediaType : mediaTypeFor(name)),
         );
         return {
           path: saved.node.path,
           version: saved.version.version,
           size: saved.version.size,
           created: false,
-          ...taskProblem(saved.node.path, input.content),
+          ...taskProblem(saved.node.path, text),
         };
       } catch (error) {
         if (error instanceof StorageError && error.status === 409) throw this.conflict(existing.path, baseVersion, error.current);
@@ -166,13 +178,13 @@ export class WorkspaceFiles {
     }
     const folder = await this.folder(parent);
     try {
-      const created = await this.storage.createFile(folder.id, name, bytes, mediaTypeFor(name));
+      const created = await this.storage.createFile(folder.id, name, bytes, input.mediaType ?? mediaTypeFor(name));
       return {
         path: created.node.path,
         version: created.version.version,
         size: created.version.size,
         created: true,
-        ...taskProblem(created.node.path, input.content),
+        ...taskProblem(created.node.path, text),
       };
     } catch (error) {
       if (error instanceof StorageError && error.status === 409) {
@@ -188,6 +200,22 @@ export class WorkspaceFiles {
     if (!query) throw new ToolError('Search for part of a file or folder name.');
     const listing = await this.storage.list({ match: query, limit: MAX_MATCHES }).catch((error) => explain(error, '/'));
     return { query: input.query, matches: listing.nodes.map(entry).sort(byPath), truncated: listing.truncated };
+  }
+
+  /**
+   * A file's latest bytes for the document tools (contracts/documents.md): never more than
+   * `maxBytes`, refused before reading when the file says it is larger.
+   */
+  async readBytes(input: { path: string; maxBytes: number }) {
+    const path = normalizePath(input.path);
+    const node = await this.file(path);
+    const tooBig = () => new ToolError(`${node.path} is larger than ${Math.round(input.maxBytes / 1024 / 1024)} MiB, so it isn't read.`);
+    if (node.size != null && node.size > input.maxBytes) throw tooBig();
+    const content = await this.storage.readContent(node.id, undefined, { maxBytes: input.maxBytes }).catch((error) => {
+      if (error instanceof FileTooLargeError) throw tooBig();
+      return explain(error, path);
+    });
+    return { meta: this.meta(node, content.version ?? node.version ?? null, content.bytes.length, content.mediaType), bytes: content.bytes };
   }
 
   async listVersions(input: { path: string }) {
@@ -299,7 +327,7 @@ export class ScopedWorkspaceFiles extends WorkspaceFiles {
     if (!path.startsWith(`${this.scopeFolder}/`)) throw new ToolError(`This run can only change files in ${this.scopeFolder}.`);
   }
 
-  override async writeFile(input: { path: string; content: string; baseVersion?: number }) {
+  override async writeFile(input: WriteFileInput) {
     this.inside(input.path);
     return super.writeFile(input);
   }

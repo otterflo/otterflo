@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SearchBackfillService } from '../src/search/services/search-backfill.service.js';
+import { INDEX_VERSION, SearchBackfillService } from '../src/search/services/search-backfill.service.js';
 import type { MockStorage } from './mock-storage/mock-storage.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
@@ -284,11 +284,16 @@ describe('search (e2e)', () => {
     // Nothing in an answer counts what was left out.
     expect(Object.keys(forSam).sort()).toEqual(['nextCursor', 'results']);
 
-    // Once Reese, who opens Finance, is in the chat, the answer is hers to find; out again, it isn't.
+    // Once Reese is in the chat, the answer is hers to find only if she opens every folder the run
+    // used: Finance, read by its step, and Marketing, which its workspace map showed when the chat
+    // was shared with Sam (contracts/chat-sharing.md, "The workspace map"). Out again, it isn't.
     await alex.agent.put(`/v1/chats/${reviewChat}/members`).send({ people: [{ userId: reese.userId, access: 'view' }] }).expect(200);
+    expect(found(await search(reese, 'acquisition'))).toEqual([]);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: reese.userId }).expect(204);
     expect(found(await search(reese, 'acquisition'))).toEqual(['chat:Q4 review']);
     await alex.agent.delete(`/v1/chats/${reviewChat}/members/${reese.userId}`).expect(204);
     expect(found(await search(reese, 'acquisition'))).toEqual([]);
+    await alex.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${reese.userId}`).expect(204);
     // Taking Sam out of Marketing applies at once too.
     await alex.agent.delete(`/v1/workspaces/${ws}/teams/${marketing.id}/members/${sam.userId}`).expect(204);
     expect(found(await search(sam, 'campaign'))).toEqual([]);
@@ -407,7 +412,7 @@ describe('search (e2e)', () => {
     expect(found(await search(alex, 'ghost'))).toEqual(['file:/Finance/meanwhile.md']);
     await t.db.query(`DELETE FROM search_documents WHERE node_id = $1`, [meanwhile]);
     expect(await t.db.query(`SELECT index_version, lease_until FROM search_state WHERE workspace_id = $1`, [ws]).then((r) => r.rows[0])).toEqual({
-      index_version: 1,
+      index_version: INDEX_VERSION,
       lease_until: null,
     });
 

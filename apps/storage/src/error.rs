@@ -18,6 +18,8 @@ pub struct ApiError {
     pub current: Option<Box<Version>>,
     /// Seconds to wait before trying again (`Retry-After`).
     pub retry_after: Option<u64>,
+    /// More fields beside `code` and `message`, such as a repo folder's `repo` and `path`.
+    pub details: Option<serde_json::Value>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -30,7 +32,14 @@ impl ApiError {
             message: message.into(),
             current: None,
             retry_after: None,
+            details: None,
         }
+    }
+
+    /// Adds fields beside `code` and `message` (an object's keys).
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
     }
 
     /// Tells the client to try again after `seconds` (`Retry-After`).
@@ -74,6 +83,7 @@ impl ApiError {
             ),
             current: Some(Box::new(current)),
             retry_after: None,
+            details: None,
         }
     }
 
@@ -138,6 +148,13 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut body = json!({ "error": { "code": self.code, "message": self.message } });
+        if let Some(serde_json::Value::Object(details)) = self.details {
+            for (key, value) in details {
+                if key != "code" && key != "message" {
+                    body["error"][key] = value;
+                }
+            }
+        }
         if let Some(current) = self.current {
             body["current"] = serde_json::to_value(*current).unwrap_or_default();
         }

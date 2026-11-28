@@ -53,6 +53,21 @@ pub struct CreatedKey {
     pub key: String,
 }
 
+/// A GitHub repo mounted in the workspace's tree (contracts/github.md, "Repo mounts"): what a
+/// workspace folder clones. Fields the app doesn't use are ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoMount {
+    pub id: String,
+    /// The workspace path, `/Development/web`.
+    pub path: String,
+    /// `owner/name`.
+    pub repo: String,
+    pub default_branch: String,
+    #[serde(default)]
+    pub status: String,
+}
+
 #[derive(Clone)]
 pub struct Api {
     base: Url,
@@ -126,6 +141,44 @@ impl Api {
         }
     }
 
+    /// `GET /v1/workspaces/:id/repos`: the repo mounts whose folders the person can read. A
+    /// server without GitHub (`503 unavailable`) has none.
+    pub async fn repos(&self, token: &str, workspace_id: &str) -> Result<Vec<RepoMount>, ApiError> {
+        let url = self.url_parts(&["v1", "workspaces", workspace_id, "repos"]);
+        match self.send(self.http.get(url).bearer_auth(token)).await {
+            Err(ApiError::Status { status: 503, .. }) => Ok(Vec::new()),
+            other => other,
+        }
+    }
+
+    /// `GET /v1/workspaces/:id/map` (contracts/workspace-map.md): the map as the person can open
+    /// it, as JSON, `depth` levels deep.
+    pub async fn workspace_map(&self, token: &str, workspace_id: &str, depth: u8) -> Result<serde_json::Value, ApiError> {
+        let mut url = self.url_parts(&["v1", "workspaces", workspace_id, "map"]);
+        url.query_pairs_mut().append_pair("depth", &depth.clamp(1, 10).to_string());
+        self.send(self.http.get(url).bearer_auth(token)).await
+    }
+
+    /// The same map as Markdown: the inline map an agent gets.
+    pub async fn workspace_map_markdown(&self, token: &str, workspace_id: &str) -> Result<String, ApiError> {
+        let mut url = self.url_parts(&["v1", "workspaces", workspace_id, "map"]);
+        url.query_pairs_mut().append_pair("format", "markdown");
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(token)
+            .header("accept", "text/markdown")
+            .send()
+            .await
+            .map_err(|error| ApiError::Network(error.without_url().to_string()))?;
+        let status = response.status();
+        let body = response.bytes().await.map_err(|error| ApiError::Network(error.to_string()))?;
+        if status.is_success() {
+            return Ok(String::from_utf8_lossy(&body).into_owned());
+        }
+        Err(error_from(status.as_u16(), &body))
+    }
+
     /// Better Auth's sign-out, with this session's token. An already ended session is signed out.
     pub async fn sign_out(&self, token: &str) -> Result<(), ApiError> {
         let request = self.http.post(self.url("/api/auth/sign-out")).bearer_auth(token).json(&json!({}));
@@ -174,6 +227,17 @@ mod tests {
             ApiError::Status { message, .. } => assert_eq!(message, "Otterflo turned the request down."),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn reads_repo_mounts_as_the_api_lists_them() {
+        let mounts: Vec<RepoMount> = serde_json::from_str(
+            r#"[{"kind":"repo","id":"m1","workspaceId":"w1","teamId":"t1","path":"/Development/web","subpath":"web","name":"web","repo":"acme/web","defaultBranch":"main","installationId":7,"private":true,"status":"connected","createdBy":null,"createdAt":"2026-11-27T10:00:00.000Z"}]"#,
+        )
+        .unwrap();
+        assert_eq!(mounts[0].path, "/Development/web");
+        assert_eq!(mounts[0].repo, "acme/web");
+        assert_eq!(mounts[0].default_branch, "main");
     }
 
     #[test]

@@ -12,6 +12,7 @@ import {
   ArrowReloadHorizontalIcon,
   ArrowUpRight01Icon,
   CheckmarkCircle02Icon,
+  FolderCodeIcon,
   HugeiconsIcon,
   Idea01Icon,
   PauseIcon,
@@ -30,8 +31,10 @@ import { ProviderLogo } from "@/features/settings/provider-logo";
 import { SettingsPage } from "@/features/settings/settings-page";
 import { bridgeErrorMessage } from "./bridge";
 import { ClaudeCodeMark, useClaudeCodeActions } from "./claude-code-actions";
+import { folderTarget } from "./folder";
 import { driveFor, formatBytes, shortDate, syncLine } from "./format";
-import { useBridge, useDesktopDrives, useSyncStatus } from "./queries";
+import { MacRunsCard } from "./mac-runs-card";
+import { useBridge, useDesktopDrives, useMacRuns, useSyncStatus } from "./queries";
 
 /** How to use a Max, Ultra or Team plan's API credits: an API key from the linked Console organization. */
 export const PLAN_API_KEY_URL = "https://docs.claude.com/en/api/getting-started";
@@ -51,6 +54,8 @@ export function ThisMacPage() {
   const status = sync.data?.find((item) => item.driveId === drive?.id);
   const paused = status?.state === "paused";
   const device = claude.status.data?.device ?? "This Mac";
+  // D19: tasks and chats the person starts can run here with their own Claude Code.
+  const macRuns = useMacRuns(workspace.id, me.user.id);
 
   const pause = () => {
     void bridge.pauseSync(!paused).catch((error) => toast.error(bridgeErrorMessage(error)));
@@ -59,7 +64,7 @@ export function ThisMacPage() {
   return (
     <SettingsPage
       title="This Mac"
-      description={drive?.on ? `${device} · settings for the ${workspace.name} drive` : device}
+      description={drive?.on ? `${device} · settings for the ${workspace.name} ${drive.mode === "folder" ? "folder" : "drive"}` : device}
     >
       <div className="-mt-3 flex flex-col gap-5">
         {drives.isPending ? (
@@ -78,6 +83,23 @@ export function ThisMacPage() {
             >
               Turn on
             </Button>
+          </div>
+        ) : drive.mode === "folder" ? (
+          <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
+            <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.75} aria-hidden className="size-5 shrink-0 text-primary" />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-sm font-semibold">Workspace folder · {syncLine(status).text}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {formatBytes(drive.onThisMac)} on this Mac · <span className="font-mono text-[11.5px]">{drive.displayPath}</span>
+              </span>
+            </div>
+            <Button variant="outline" size="sm" shortcut="shift+mod+p" onClick={pause}>
+              <HugeiconsIcon icon={paused ? PlayIcon : PauseIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
+              {paused ? "Resume syncing" : "Pause syncing"}
+            </Button>
+            <Link {...folderTarget(drive.id)} className={cn(buttonVariants({ size: "sm" }))}>
+              Open
+            </Link>
           </div>
         ) : (
           <SyncCard
@@ -138,7 +160,10 @@ export function ThisMacPage() {
           </div>
         ) : null}
 
-        <RunsOtterfloStarts workspaceId={workspace.id} />
+        {drive?.on && macRuns.data ? <MacRunsCard macRuns={macRuns.data} workspaceId={workspace.id} userId={me.user.id} device={device} /> : null}
+
+        {/* D19 leaves out the plan's API key tip: with Run my tasks on this Mac, the plan works directly. */}
+        <RunsOtterfloStarts workspaceId={workspace.id} planTip={!(drive?.on && macRuns.data)} />
 
         <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3.5">
           <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={1.75} aria-hidden className="size-5 shrink-0 text-muted-foreground" />
@@ -263,8 +288,8 @@ function SyncCard({
   );
 }
 
-/** Runs Otterflo starts use the workspace's provider key, never the person's Claude Code (D16). */
-function RunsOtterfloStarts({ workspaceId }: { workspaceId: string }) {
+/** Runs Otterflo starts use the workspace's provider key, never the person's Claude Code (D16, D19). */
+function RunsOtterfloStarts({ workspaceId, planTip }: { workspaceId: string; planTip: boolean }) {
   const providers = useQuery(modelProvidersQuery(workspaceId));
   const anthropic = providers.data?.find((provider) => provider.provider === "anthropic" && !provider.included);
   return (
@@ -274,11 +299,11 @@ function RunsOtterfloStarts({ workspaceId }: { workspaceId: string }) {
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-sm font-semibold">Runs Otterflo starts</span>
           <span className="text-xs text-muted-foreground">
-            Tasks given to an agent, routines and teammates’ requests use the workspace’s API key, never your Claude Code.
+            Routines, teammates’ requests and anything sent to Otterflo cloud use the workspace’s API key, never your Claude Code.
           </span>
         </div>
       </div>
-      <div className="flex items-center gap-3 border-b border-border px-4 py-2.5">
+      <div className={cn("flex items-center gap-3 px-4 py-2.5", planTip && "border-b border-border")}>
         <ProviderLogo provider="anthropic" size={18} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm font-medium">Anthropic API key</span>
@@ -290,14 +315,16 @@ function RunsOtterfloStarts({ workspaceId }: { workspaceId: string }) {
           {anthropic ? "Change" : "Add"}
         </Link>
       </div>
-      <div className="flex items-center gap-3 bg-tint px-4 py-2.5 text-xs text-tint-foreground">
-        <HugeiconsIcon icon={Idea01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
-        <span className="flex-1">On a Max, Ultra or Team plan? Its monthly API credits work through an API key from the Claude Console organization linked to that plan.</span>
-        <a href={PLAN_API_KEY_URL} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1 font-medium text-link hover:underline">
-          How to get it
-          <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-        </a>
-      </div>
+      {planTip ? (
+        <div className="flex items-center gap-3 bg-tint px-4 py-2.5 text-xs text-tint-foreground">
+          <HugeiconsIcon icon={Idea01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
+          <span className="flex-1">On a Max, Ultra or Team plan? Its monthly API credits work through an API key from the Claude Console organization linked to that plan.</span>
+          <a href={PLAN_API_KEY_URL} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1 font-medium text-link hover:underline">
+            How to get it
+            <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
+          </a>
+        </div>
+      ) : null}
     </div>
   );
 }

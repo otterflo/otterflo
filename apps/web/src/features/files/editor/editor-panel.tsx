@@ -35,6 +35,12 @@ import { descendantIds, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
+import { isMapTab } from "@/features/workspace-map/map-tab";
+import { MapFileTab, MapTabView } from "@/features/workspace-map/map-page";
+import { isCodeTab } from "@/features/github/format";
+import { RepoFolderIcon } from "@/features/github/github-bits";
+import { useRepoFolders } from "@/features/github/repo-folders";
+import { CodeFileTab, RepoCodeView, RepoFolderView } from "@/features/github/repo-view";
 import { KitFolderView } from "@/features/design/brand-kit/kit-view";
 import { DesignView } from "@/features/design/design-view";
 import { useTaskFiles } from "@/features/tasks/task-files";
@@ -95,6 +101,9 @@ export function EditorPanel({
 
   const activeId = files.tabs.active;
   const node = activeId ? getNode(state, activeId) : undefined;
+  // A folder where a GitHub repo is mounted opens as the repo (features/github).
+  const repos = useRepoFolders(workspace.id, state);
+  const repoMount = repos.mountOf(node?.kind === "folder" ? node : null);
 
   // Warn before leaving with unsaved text.
   const dirty = Object.keys(files.drafts).length > 0;
@@ -136,6 +145,10 @@ export function EditorPanel({
           if (isTableTab(id)) {
             return <TableFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
           }
+          // The workspace map (W116).
+          if (isMapTab(id)) return <MapFileTab key={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
+          // A repo's file at a branch (W114b, features/github).
+          if (isCodeTab(id)) return <CodeFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
           const tab = getNode(state, id);
           if (!tab) return null;
           const working = agents.nodes.has(id) || (isDesignNode(tab) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
@@ -154,13 +167,17 @@ export function EditorPanel({
               key={id}
               active={id === activeId}
               icon={
-                <NodeIcon
-                  name={tab.name}
-                  mediaType={tab.mediaType}
-                  role={role}
-                  status={role === "task" ? taskFiles.taskOf(tab)?.status : null}
-                  strokeWidth={1.5}
-                />
+                repos.mountOf(tab) ? (
+                  <RepoFolderIcon />
+                ) : (
+                  <NodeIcon
+                    name={tab.name}
+                    mediaType={tab.mediaType}
+                    role={role}
+                    status={role === "task" ? taskFiles.taskOf(tab)?.status : null}
+                    strokeWidth={1.5}
+                  />
+                )
               }
               label={label}
               title={tab.path}
@@ -177,6 +194,13 @@ export function EditorPanel({
         <div className="relative flex min-w-0 flex-1 flex-col">
           {activeId && isTableTab(activeId) ? (
             <TableTabView key={activeId} id={activeId} />
+          ) : activeId && isMapTab(activeId) ? (
+            <MapTabView />
+          ) : activeId && isCodeTab(activeId) ? (
+            <RepoCodeView key={activeId} id={activeId} />
+          ) : node && session && repoMount ? (
+            // A GitHub repo's folder (W113d, W114a): the repo, not a folder of Otterflo files.
+            <RepoFolderView key={node.id} node={node} mount={repoMount} />
           ) : node && session && isDesignNode(node) ? (
             // A design opens on its canvas, full width (contracts/design.md, "In Files").
             <DesignView key={node.id} node={node} />

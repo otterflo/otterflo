@@ -54,11 +54,17 @@ class RunUsageDto {
 }
 
 class RunSandboxDto {
-  @ApiProperty({ enum: SANDBOX_KINDS })
-  kind: SandboxKind;
+  @ApiProperty({ enum: [...SANDBOX_KINDS, 'mac'], description: '`mac`: the person\'s own Mac (`where: "mac:<id>"`), with their own Claude Code.' })
+  kind: SandboxKind | 'mac';
 
-  @ApiPropertyOptional({ format: 'uuid', description: 'With `kind: "runner"`: the remote runner the run was sent to (`where: "runner:<id>"`).' })
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'With `kind: "runner"` or `"mac"`: the remote runner or Mac the run was sent to (`where: "runner:<id>"` or `"mac:<id>"`).',
+  })
   runnerId?: string;
+
+  @ApiPropertyOptional({ example: "Alex's MacBook Pro", description: 'With `kind: "mac"`: the Mac\'s name when the run started.' })
+  name?: string;
 }
 
 export class PersonRefDto {
@@ -148,6 +154,14 @@ export class RunDto {
       '(contracts/agent-runs.md, "Posts and the session").',
   })
   posts: boolean;
+
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: 'The session whose sandbox the run works in (contracts/agent-runs.md, "Sessions"), or null: a run sent to a remote runner.',
+  })
+  sessionId: string | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;

@@ -1,6 +1,6 @@
 # Remote runners
 
-**Status: built (2026-11-24), backend and runner; web screens 2026-11-25** (Settings › Runners, the "where" picker, a run's waiting and ended states, Postgres from a runner). Owners and admins manage runners; members don't see them, and only owners and admins send runs to them. The architecture is in `docs/architecture.md`, "Runners".
+**Status: built (2026-11-24), backend and runner; web screens 2026-11-25** (Settings › Runners, the "where" picker, a run's waiting and ended states, Postgres from a runner). Owners and admins manage runners; members don't see them, and only owners and admins send runs to them. The architecture is in `docs/architecture.md`, "Runners". **A person's own Mac** (a runner token for one person, W119 and D19): built 2026-11-27, "A person's Mac" below.
 
 A remote runner is the same Rust program as the deployment's runners (`apps/runner`), started in remote mode (`otterflo-runner remote`) on a customer's own server or Mac. It dials out to the API over HTTPS with a token for one workspace, runs the runs sent to it in sandboxes on that machine, and serves the workspace's data sources whose credentials live only there. It never accepts a connection.
 
@@ -82,6 +82,8 @@ The run's calls are the server runners' internal calls (`contracts/agent-runs.md
 The answers are the same, with these differences:
 
 - **The context has no model key.** `model.apiKey`, `model.baseUrl` and `model.providerId` are null and `model.keyUnreadable` false, whatever the workspace saved: the runner calls models with its own keys ("Models"). `mcp.url` is `<API_PUBLIC_URL>/v1/runner/mcp`, `storageUrl` is `STORAGE_PUBLIC_URL`.
+- **No session, no repos, no secrets.** The context's `session` is null (a remote runner keeps one sandbox per run), and `repos` and `secrets` are `[]`.
+- **Storage tokens are narrower.** A remote runner never mounts the workspace view, so a task run's token covers its folder's share root only, and a chat run gets none (`400`). A server runner's lists and reads every root its person can open (`contracts/access-token.md`, "Run tokens").
 - **Event numbers.** The runner numbers each run's events, 1, 2, 3…, as `seq`, going up within a batch, and sends an event again with the same number when it didn't get an answer. The API stores each number once, in one step with its check (a Redis script over the run's numbers and its stream):
   - the same number with the same event (type and data) is taken and ignored: `duplicates` counts it;
   - the same number with another event, or a new number at or below the run's last, refuses the whole batch: `409` with `reason: "seq"`, `seq` and `lastSeq`, and nothing of it is stored. A runner that restarted counts from 1 again, so it goes on after `lastSeq`;
@@ -199,11 +201,122 @@ A data source can be served by a runner instead of the deployment (`contracts/da
 | Source replies only for requests sent to this runner, and only once | `RunnerChannelService.reply` |
 | Starts to a runner: owners and admins only (`403` for a member, the routine's owner for its saves and firings), then in the workspace, not revoked, connected, has the agent and the model provider | `RunnerTargetsService.runner`, from `RunsService.prepare` and `RoutinesService.agentFor` |
 | Server runners' queue sweep leaves runner runs to the runners' sweep | `RunEventsConsumer.sweepQueued` |
+| A Mac takes only its own person's task and chat runs, never a routine's (`403`), and only Claude Code; a Mac is never a workspace runner (`runner:<id>`, sources) | `RunnerTargetsService.mac`, `RunnersService.inWorkspace`, `RoutinesService.agentFor` |
+| A Mac's token works only while its person is a member of its workspace | `RunnersService.authenticate` |
+| Only its person lists, creates, renames and turns off a Mac; owners and admins don't see it | `RunnersService.listMine`, `createMine`, `managed` |
+| A Mac's run charges nothing: no money, no budgets, `costCents` stored as 0 | `RunsService.prepare`, `remoteEventData` |
+
+## A person's Mac
+
+**Built 2026-11-27** (W119 and D19 on the "Web app · Repos, secrets and your Mac" page, approved 2026-11-27). A person can send a task or a chat run they start to **their own Mac**, where the Otterflo app runs it with **their own Claude Code, signed in on their own Claude plan**, in the workspace on that Mac (a workspace folder or the drive). The desktop side is in `contracts/desktop.md`, "Run my tasks on this Mac".
+
+The rule above everything else here, an approved default and Anthropic's terms both: **only tasks and chats the person starts themselves run on their Mac.** Never a routine's run, never a run someone else starts, never a run started for a teammate. Otterflo never touches the person's Claude login or tokens: the app starts their own, unmodified `claude`, and Claude Code talks to Anthropic directly.
+
+### A personal runner
+
+A Mac is a runner row with a person (`runners.personal_user_id`): the same token (`ofrn_…`), channel, claims, leases and run calls as any remote runner, with these differences.
+
+| | A workspace runner | A person's Mac |
+|---|---|---|
+| Who manages it | Owners and admins | Its person only. Owners and admins don't list it, and get `404` on it |
+| Who sends runs to it | Owners and admins, and routines of owners and admins | Its person, for task and chat runs they start themselves. Never a routine |
+| Where it is named | `where: "runner:<id>"` | `where: "mac:<id>"`. `runner:<id>` naming a Mac answers as for any id that isn't a workspace runner (`400`, "There is no runner …") |
+| Agents | What its images hold | Claude Code only, the person's own |
+| Models and money | Its own keys; budgets and slices apply | The person's Claude plan: no model key, no model proxy, no budgets, no slices. The run charges the workspace nothing |
+| Sandbox | Docker, one per run | None: the person's own machine ("No sandbox", `contracts/desktop.md`) |
+| Sources | The ones it has settings for | None. A source can't name it (`400`, as for an unknown runner) |
+| Offline | Its runs end after 10 minutes | Its runs wait up to a day ("When the Mac is away") |
+| Its token | Until revoked | Until turned off, or until its person leaves the workspace (`401`) |
+
+Managing your Macs, signed in (a browser or desktop session). An API key or a run token answers `403`: "Turn on Run my tasks on this Mac in the Otterflo app on that Mac."
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /v1/workspaces/:id/runners/mine` | | `200` Runner[]: the caller's own Macs in the workspace, by name. Any member |
+| `POST /v1/workspaces/:id/runners/mine` | `{ name }`: the Mac's name, as the app's device name ("Alex's MacBook Pro"), 1 to 60 characters | `201` Runner plus `token`, shown this once. A Mac of the caller's with the same name (regardless of case) is turned off first, as `DELETE` does: the app on a Mac that was set up again replaces its old token. `400` past 10 Macs a person in a workspace |
+| `PATCH /v1/runners/:runnerId` | `{ name?, whenAway? }` | `200` Runner. Its person only (`404` for anyone else). `whenAway` on a workspace runner is `400` |
+| `DELETE /v1/runners/:runnerId` | | `204`. Turns it off: as "Revoking", with the message below. Its person only |
+
+Runner gains three fields (null on a workspace runner):
+
+| Field | Notes |
+|---|---|
+| `person` | `{ userId, name }`: whose Mac it is |
+| `whenAway` | `ask` (the default) or `wait`: D19's "If this Mac sleeps". `ask`: the person's waiting run offers "Finish in Otterflo cloud" (W119); `wait`: it only waits. It changes nothing in the API's own handling |
+| `claudeCode` | `{ version, plan, email }` from the Mac's last heartbeat, each a string or null: Claude Code's version, and the plan and email its own `claude auth status` reports ("Max", "alex@acme.example"). Never a token, never a credential. Shown as "Your own Claude Code · Max plan · alex@acme.example" (W119) |
+
+- The heartbeat takes `claudeCode: { version?, plan?, email? }` beside the usual fields; a workspace runner's is ignored. `version` is a version (`^[\w.+-]{1,40}$`), `plan` at most 40 letters, digits, spaces, dots, dashes and underscores, `email` an address of at most 254 characters; anything else is left out. A Mac sends `agents: ["claude-code"]` while the app finds Claude Code and its ACP adapter there, `models: []`, `sandbox: false` and `sources: []`; the API ignores a Mac's `models`, `sandbox` and `sources`.
+- Workspace runners' limit (50) doesn't count Macs, and `GET /v1/workspaces/:id/runners` leaves them out. Names are unique among a person's Macs in a workspace (regardless of case), not against the workspace's runners or other people's Macs.
+
+### Where a run goes: `mac:<runnerId>`
+
+| Start | Field |
+|---|---|
+| `POST /v1/tasks/:taskId/runs` | `where: "mac:<id>"` |
+| `POST /v1/chats/:chatId/messages` | `agent.where: "mac:<id>"`, for that message's run. The chat keeps the agent, not where |
+| `POST` and `PATCH /v1/workspaces/:id/routines` | Refused: `403` `forbidden`, "Routines never run on someone's Mac. They run in Otterflo cloud or on one of the workspace's runners." A firing checks again (`failed_to_start` with the same message) |
+
+Checked at start, in this order, before anything is saved:
+
+1. A routine's run: `403`, the message above.
+2. Started by the person themselves, signed in (a browser or the app): a start made with an API key, or by an agent's run token acting for them (an MCP tool), is `403`, "Only you can send work to your Mac, from Otterflo itself: not with an API key, and not from an agent."
+3. The Mac is one of the starting person's own, in the run's workspace, and not turned off. Otherwise (someone else's Mac, a workspace runner, an unknown id): `403` `forbidden`, "You can send work only to your own Mac." Nothing about other people's Macs is told.
+4. The agent is Claude Code (harness `claude-code`): otherwise `400`, "Only Claude Code runs on your Mac, with your own Claude plan. Pick Claude Code, or run <agent> in Otterflo cloud." A workspace that turned Claude Code off refuses it as everywhere (`400`).
+5. The Mac connected at least once: otherwise `400`, "<name> hasn't connected yet. Turn on Run my tasks on this Mac in the Otterflo app there."
+6. Its last heartbeat lists `claude-code`: otherwise `400`, "The Otterflo app on <name> didn't find Claude Code and its ACP adapter. Set them up there, then try again."
+7. The workspace's `maxRunMode` caps the mode, as for every run (`403`).
+
+An asleep or offline Mac still takes the run: it waits ("When the Mac is away"). The picker doesn't offer an away Mac (W119), so this happens when the Mac sleeps between the pick and the claim.
+
+The run is an ordinary chat or task run acting for its person, with:
+
+- `sandbox: { kind: "mac", runnerId, name }`, `name` being the Mac's name when the run started (what teammates see: "on Alex's Mac");
+- `model: { provider: "anthropic", id: "default" }`: Claude Code on the Mac uses the model the person's own Claude Code picks. A `model` in the start is ignored;
+- no money: it charges no budget, borrows no slices, and `budget_spent`, `model_unpriced` and the included models' checks don't apply. `budget` is stored as for any run, and the Mac doesn't enforce it;
+- `usage`: the tokens the Mac reports, when Claude Code reports them, with `costCents` stored as `0` whatever the Mac sends: it is the person's plan, not the workspace's money. Clients show "Your Claude plan" instead of a cost.
+
+Its context is a remote runner's: no model key, no session, no repos and no secrets (`repos: []`, `secrets: []`), `spend: null`, `mcp.url` the relay path (`<API_PUBLIC_URL>/v1/runner/mcp`), which the person's Claude Code calls itself with the run's token and lease. Its events are cleaned as a remote runner's (`step.started` loses `input`, cards are the runner's own, changed files only inside a task run's folder), and the API keeps answering its approvals, stops and controls the same way.
+
+### When the Mac is away
+
+A Mac that sleeps or loses its network stops its heartbeats; the app and Claude Code pause with it and carry on when it wakes.
+
+| When | What happens |
+|---|---|
+| No heartbeat or poll for 60 seconds | The Mac shows `offline`: "Alex's Mac is asleep. Open the lid to use it." (W119's picker) |
+| A queued run for it, unclaimed | Waits. After a day (24 hours from when it was made): `run.failed`, "<name> was away for a day, so this run ended. Start it again, or run it in Otterflo cloud." |
+| A run it claimed, while it is away | Waits: "Waiting for Alex's Mac · picks up when it wakes" (W119). After a day away: `run.failed`, the same message |
+| The app quit while a run was going | It ends the run first: "The Otterflo app on <name> quit while Claude Code was working on this run. Start the run again." |
+| The app came back without the run (it crashed, or was reinstalled) | The lost-run check ends it, as for any runner: "The Otterflo app on <name> restarted or lost this run. Start the run again." |
+| The person turned the Mac off (`DELETE`), or turned it on again with the same name | Its open runs end: "Run my tasks on this Mac was turned off on <name>, so this run ended." |
+
+A day matches the run's MCP token, which lives 24 hours plus `maxMinutes` ("Runner protocol", `contracts/agent-runs.md`).
+
+**Finish in Otterflo cloud** (W119), for the run's person while it waits:
+
+`POST /v1/runs/:runId/finish-in-cloud` → `201` the new Run.
+
+- **Who.** Only the person the run acts for, signed in: anyone else who can see the run gets `403`, anyone who can't `404`. An API key gets `403`.
+- **Which runs.** A Mac's run that hasn't ended (`queued`, `running` or `waiting_approval`): otherwise `409`, "This run isn't waiting for a Mac." The Mac may be away or not: the button shows only while it is away, and the person decides.
+- **Only when the cloud can run it.** Claude Code must be able to start in Otterflo cloud now: verified, on in the workspace, with a server runner that has its image, and an Anthropic model, as the agents list's Claude Code entry lists them (`models`: the workspace's Anthropic models, the deployment's included ones, or, for a workspace without a provider of its own, the default model the runner's development key serves). Otherwise `400`, saying what is missing ("Claude Code can't start in Otterflo cloud right now…", "Claude Code needs an Anthropic model in Otterflo cloud…"), and nothing changes. The web app shows the button only then: that entry has `available: true` and a model.
+- **What it does.** It stops the Mac's run, as the person (`run.stopped`; the Mac ends it when it wakes, or the API after 10 minutes), then starts a new run on the same task or chat, acting for the same person, with Claude Code in Otterflo cloud: the workspace's model for Claude Code (its default model when that is Anthropic's, else the first Anthropic model it has), the Mac run's mode, the workspace's default budget, and the same instruction followed by: "Claude Code started this on <name>, which went to sleep before it finished. Carry on from what is in the folder now: changes it made on that Mac after it went to sleep aren't here yet." A task stays In progress; a chat run uses the Mac run's message again (no new message), and the message then names the new run (`runId`), so the chat shows it there.
+- **It costs the workspace:** "The cloud uses Acme's keys, so it costs Acme, not your plan" (W119). Its budgets, caps and included-models checks apply as for any cloud run; their refusals answer as at any start, after the Mac's run was stopped.
+
+"Wait" (W119) changes nothing: the run keeps waiting.
+
+### Guards for Macs
+
+The Guards table above has them; in short:
+
+- a Mac's token is scoped to one person in one workspace, and stops with their membership;
+- only `mac:<id>` reaches a Mac, and only from its own person's task or chat start;
+- no routine ever reaches a Mac, saved or fired;
+- a Mac never gets a workspace runner's run, a source request, a model key, a secret or a repo token;
+- a Mac's usage never costs the workspace money.
 
 ## Later
 
 - A default runner for a workspace or a team (Paper first).
-- Runner tokens for one person (the desktop app on a Mac).
 - Server runners on the same HTTP calls, so no runner needs a token that opens every run.
 - Reattaching to a sandbox after a restart, which needs an agent connection that outlives the runner's process.
 - Both connections in one process (a runner that serves its deployment and a cloud workspace).

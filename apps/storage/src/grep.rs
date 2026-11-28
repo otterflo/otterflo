@@ -2,6 +2,11 @@
 //! (contracts/storage-api.yaml). The `regex` crate runs in time linear in the text, and every
 //! search is capped in files, bytes, matches and time, so no pattern or folder can hold the
 //! service up.
+//!
+//! The product API narrows big searches with its trigram index (contracts/search.md): it sends
+//! the files that may match (`candidates`) and the last change event its index has applied
+//! (`since`). Then only those files, and every file changed after `since`, are read, in the same
+//! order and with the same rules as a full search, so the matches are the same.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,6 +51,10 @@ pub struct Limits {
     pub time: Duration,
     /// A matched line is cut to this many characters around the match.
     pub line_chars: usize,
+    /// Most candidates a request may send.
+    pub max_candidates: usize,
+    /// Most files changed after `since` read beside the candidates; past it, a full search.
+    pub max_fresh: usize,
 }
 
 impl Default for Limits {
@@ -58,8 +67,20 @@ impl Default for Limits {
             max_matches: 1_000,
             time: Duration::from_secs(10),
             line_chars: 400,
+            max_candidates: 10_000,
+            max_fresh: 5_000,
         }
     }
+}
+
+/// How a search found its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Every file under the folder, in order, up to the limits.
+    Scan,
+    /// The candidates the request named, and the files changed after `since`.
+    Candidates,
 }
 
 /// Which limit stopped a search.
@@ -91,6 +112,7 @@ pub struct GrepResult {
     pub bytes_searched: u64,
     pub truncated: bool,
     pub stopped_by: Option<StoppedBy>,
+    pub mode: Mode,
 }
 
 /// Compiles a pattern, refusing one that is empty, too long, invalid, or too large compiled.
@@ -222,6 +244,7 @@ pub fn clip_line(line: &str, start: usize, end: usize, max: usize) -> String {
 }
 
 /// Where a search starts.
+#[derive(Clone, Copy)]
 pub enum Start<'a> {
     /// What is in this folder (or the share root), whose path is given.
     Folder(Uuid, &'a str),
@@ -284,6 +307,97 @@ pub async fn files_under(
         .bind(workspace_id)
         .fetch_all(conn)
         .await
+}
+
+/// The live files among `ids` that are below `start`, with their paths now: shallowest first,
+/// then by name and id, as [`files_under`] lists them. A file in a deleted folder, outside the
+/// folder, or in a root the filter leaves out is left out without a word.
+pub async fn files_by_id(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    ids: &[Uuid],
+    start: Start<'_>,
+) -> sqlx::Result<Vec<FileRow>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    // From each file up to the folder (or its share root), stopping at a deleted node. The top
+    // row holds the names from there down. A walk that comes back to a node stops.
+    let (folder, folder_path, all_roots, roots) = match start {
+        Start::Folder(id, path) => (Some(id), path.to_string(), true, Vec::new()),
+        Start::Roots(filter) => (None, String::new(), filter.is_all(), filter.ids()),
+    };
+    sqlx::query_as(
+        "WITH RECURSIVE up (file_id, id, parent_id, steps, names, live) AS ( \
+             SELECT n.id, n.id, n.parent_id, 0, ARRAY[n.name], true FROM storage.nodes n \
+             WHERE n.id = ANY($1) AND n.workspace_id = $2 AND n.kind = 'file' AND n.deleted_at IS NULL \
+             UNION ALL \
+             SELECT up.file_id, p.id, p.parent_id, up.steps + 1, p.name || up.names, p.deleted_at IS NULL \
+             FROM up JOIN storage.nodes p ON p.id = up.parent_id \
+             WHERE up.live AND up.steps < $3 AND up.id IS DISTINCT FROM $4::uuid AND p.workspace_id = $2 \
+         ) CYCLE id SET looped USING trail \
+         SELECT n.id, n.root_id, n.size, n.media_type, \
+             CASE WHEN $4::uuid IS NULL THEN '/' || array_to_string(t.names, '/') \
+                 ELSE $5 || '/' || array_to_string(t.names[2:], '/') END AS path \
+         FROM up t JOIN storage.nodes n ON n.id = t.file_id \
+         WHERE NOT t.looped AND t.live AND CASE WHEN $4::uuid IS NULL \
+             THEN t.parent_id IS NULL AND ($6 OR t.id = ANY($7)) ELSE t.id = $4::uuid END \
+         ORDER BY t.steps, n.name_key, n.id",
+    )
+    .bind(ids)
+    .bind(workspace_id)
+    .bind(MAX_DEPTH + 1)
+    .bind(folder)
+    .bind(folder_path)
+    .bind(all_roots)
+    .bind(roots)
+    .fetch_all(conn)
+    .await
+}
+
+/// Live files in `roots` whose last change is after `since`: at most `limit`.
+pub async fn changed_files(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    since: i64,
+    roots: &RootFilter,
+    limit: i64,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM storage.nodes \
+         WHERE workspace_id = $1 AND change_seq > $2 AND kind = 'file' AND deleted_at IS NULL \
+             AND ($3 OR root_id = ANY($4)) \
+         LIMIT $5",
+    )
+    .bind(workspace_id)
+    .bind(since)
+    .bind(roots.is_all())
+    .bind(roots.ids())
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+/// Whether a folder in `roots` was renamed or moved after `since`: then the paths an index
+/// took before it are out of date below that folder.
+pub async fn folders_moved(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    since: i64,
+    roots: &RootFilter,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM storage.changes \
+             WHERE workspace_id = $1 AND seq > $2 AND node_kind = 'folder' \
+                 AND kind IN ('rename', 'move', 'restore') \
+                 AND ($3 OR root_id = ANY($4) OR from_root_id = ANY($4)))",
+    )
+    .bind(workspace_id)
+    .bind(since)
+    .bind(roots.is_all())
+    .bind(roots.ids())
+    .fetch_one(conn)
+    .await
 }
 
 #[derive(Debug, FromRow)]
@@ -351,6 +465,7 @@ impl Searcher<'_> {
             bytes_searched: 0,
             truncated: false,
             stopped_by: None,
+            mode: Mode::Scan,
         };
         'batches: for batch in files.chunks(BATCH) {
             let wanted_ids: Vec<Uuid> = batch

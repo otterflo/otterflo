@@ -11,7 +11,8 @@ import {
   type UnavailableText,
 } from "@/lib/agents";
 import type { Runner } from "@/features/runners/types";
-import { canStartSomewhere, runnerIdOf, settleWhere, whereOptions, type WhereOption, type WhereProviders } from "@/features/runners/where";
+import { macIdOf, runsOnMac } from "@/features/runners/macs";
+import { asWhere, canStartSomewhere, runnerIdOf, settleWhere, whereOptions, type WhereOption, type WhereProviders } from "@/features/runners/where";
 import { dollars, modelLabel } from "./format";
 import type { RunMode, StartRunInput } from "./types";
 
@@ -143,6 +144,8 @@ export function pickerAgents(
   defaults: ModelDefaults = {},
   /** The person's remote runners: an agent only one of them has can start too, on it. */
   remoteRunners: readonly Runner[] = [],
+  /** The person's own Macs (W119): Claude Code can start there too. */
+  macs: readonly Runner[] = [],
 ): { runners: PickerAgent[]; assistants: PickerAgent[] } {
   const offered = offeredAgents(list);
   const assistant = (agent: AgentEntry) => agent.kind === "mcp" && !isBuiltInAgent(agent);
@@ -150,7 +153,7 @@ export function pickerAgents(
   const assistants = offered.filter(assistant);
   const toPicker = (agent: AgentEntry, index: number, shown: number): PickerAgent => {
     const mcp = assistant(agent);
-    const startable = mcp || canStartAgent(agent) || canStartSomewhere(agent, remoteRunners);
+    const startable = mcp || canStartAgent(agent) || canStartSomewhere(agent, remoteRunners, macs);
     return {
       id: agent.id,
       name: agentDisplayName(agent, { list: true }),
@@ -208,12 +211,16 @@ export function budgetChoices(defaultBudget: { maxCostCents: number; maxMinutes:
 }
 
 /**
- * Where a run goes (W102): `docker`, Otterflo cloud (this deployment's own sandboxes), or one of
- * the person's remote runners as `runner:<id>`. Members have no runners, so only the cloud.
+ * Where a run goes (W102, W119): `docker`, Otterflo cloud (this deployment's own sandboxes), one
+ * of the person's remote runners as `runner:<id>` (owners and admins), or their own Mac as
+ * `mac:<id>` (Claude Code only).
  */
-export type PickerWhere = "docker" | `runner:${string}`;
+export type PickerWhere = "docker" | `runner:${string}` | `mac:${string}`;
 
-const asPickerWhere = (where: string): PickerWhere => (runnerIdOf(where) ? (where as `runner:${string}`) : "docker");
+const asPickerWhere = (where: string): PickerWhere => {
+  if (runnerIdOf(where)) return where as `runner:${string}`;
+  return macIdOf(where) ? (where as `mac:${string}`) : "docker";
+};
 
 // State ------------------------------------------------------------------------------------
 
@@ -234,7 +241,7 @@ export interface PickerMemory {
   mode?: RunMode;
   budgetKey?: string;
   modelKey?: string;
-  /** `runner:<id>`, or left out for Otterflo cloud. */
+  /** `runner:<id>` or `mac:<id>`, or left out for Otterflo cloud. */
   where?: string;
 }
 
@@ -246,6 +253,8 @@ export interface PickerContext {
   defaultBudgetKey: string | null;
   /** The person's remote runners: none for members, who don't see runners. */
   runners?: readonly Runner[];
+  /** The person's own Macs (W119): every member may have some. */
+  macs?: readonly Runner[];
   /** The workspace's model providers: a runner can't run the deployment's included models. */
   providers?: WhereProviders | null;
 }
@@ -254,16 +263,20 @@ export interface PickerContext {
 export function pickerWhereOptions(state: Pick<PickerState, "agentId" | "modelKey">, context: PickerContext): WhereOption[] {
   const agent = context.agents.find((candidate) => candidate.id === state.agentId);
   const model = agent?.models.find((choice) => choice.key === state.modelKey);
-  return whereOptions(context.runners ?? [], {
-    agent: agent?.entry,
-    model: model ? { provider: model.provider, id: model.id } : null,
-    providers: context.providers,
-  });
+  return whereOptions(
+    context.runners ?? [],
+    {
+      agent: agent?.entry,
+      model: model ? { provider: model.provider, id: model.id } : null,
+      providers: context.providers,
+    },
+    context.macs ?? [],
+  );
 }
 
 /** The place the run goes: the one picked while it can take this agent and model, else the first that can. */
 function settledWhere(state: Pick<PickerState, "agentId" | "modelKey">, context: PickerContext, wanted: string): PickerWhere {
-  const settled = settleWhere(pickerWhereOptions(state, context), runnerIdOf(wanted) ? (wanted as `runner:${string}`) : "cloud");
+  const settled = settleWhere(pickerWhereOptions(state, context), asWhere(wanted));
   return asPickerWhere(settled);
 }
 
@@ -331,7 +344,7 @@ export function pickerReducer(state: PickerState, action: PickerAction, context:
       return { ...state, modelKey: action.key, where: settledWhere(next, context, state.where) };
     }
     case "where": {
-      const wanted = runnerIdOf(action.where) ? `runner:${runnerIdOf(action.where)}` : action.where === "docker" || action.where === "cloud" ? "cloud" : null;
+      const wanted = runnerIdOf(action.where) || macIdOf(action.where) ? asWhere(action.where) : action.where === "docker" || action.where === "cloud" ? "cloud" : null;
       const option = pickerWhereOptions(state, context).find((candidate) => candidate.where === wanted);
       return option && !option.reason ? { ...state, where: asPickerWhere(option.where) } : state;
     }
@@ -364,16 +377,28 @@ export function primaryAction(state: PickerState, agents: readonly PickerAgent[]
 
 /**
  * The settings rows apply to agents Otterflo runs: the model only when it offers models, `where`
- * only when the person has a runner to pick (W102; members have none, so their runs go to the cloud).
+ * (W102's list) only when the person has a runner to pick (members have none, so their runs go to
+ * the cloud), and `runsOn` (W119's Otterflo cloud | Alex's Mac) for Claude Code when the person has
+ * a Mac and no runners. On a Mac the run uses the person's own Claude Code and plan, so the model
+ * and budget rows don't apply there.
  */
 export function pickerRows(
   state: PickerState,
   agents: readonly PickerAgent[],
   runners: readonly unknown[] = [],
-): { settings: boolean; model: boolean; where: boolean } {
+  macs: readonly unknown[] = [],
+): { settings: boolean; model: boolean; where: boolean; runsOn: boolean; budget: boolean } {
   const agent = agents.find((candidate) => candidate.id === state.agentId);
-  if (!agent || agent.kind === "mcp") return { settings: false, model: false, where: false };
-  return { settings: true, model: agent.models.length > 0, where: runners.length > 0 };
+  if (!agent || agent.kind === "mcp") return { settings: false, model: false, where: false, runsOn: false, budget: false };
+  const onMac = Boolean(macIdOf(state.where));
+  const mac = runsOnMac(agent) && macs.length > 0;
+  return {
+    settings: true,
+    model: agent.models.length > 0 && !onMac,
+    where: runners.length > 0,
+    runsOn: runners.length === 0 && mac,
+    budget: !onMac,
+  };
 }
 
 /** The body of `POST /v1/tasks/:taskId/runs`. Null when nothing can start. */
@@ -381,8 +406,10 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
   const agent = context.agents.find((candidate) => candidate.id === state.agentId);
   if (!startable(agent)) return null;
   const model = agent.models.find((choice) => choice.key === state.modelKey);
-  if (agent.models.length > 0 && !model) return null;
+  if (agent.models.length > 0 && !model && !macIdOf(state.where)) return null;
   const budget = context.budgets.find((choice) => choice.key === state.budgetKey);
+  // A person's own Mac runs Claude Code on their plan: no model, no budget (contracts/remote-runners.md).
+  if (macIdOf(state.where)) return { agent: agent.id, where: state.where as `mac:${string}`, mode: clampMode(state.mode, context.maxRunMode) };
   // A runner takes any agent; the cloud's Docker sandboxes are named for coding agents only.
   const where = runnerIdOf(state.where) ? state.where : agent.kind === "coding" ? "docker" : undefined;
   return {

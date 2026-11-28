@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { checkGlob, GlobError } from './glob.js';
 import { checkSchedule, nextSlot, ScheduleError } from './cron.js';
+import { GITHUB_TRIGGER_EVENTS, type GithubTriggerEvent } from '../../github/lib/github-types.js';
 import { EVENT_KINDS, type EventKind, LIMITS, type Trigger, type TriggerKind } from './routine-types.js';
 
 /** A trigger as a request sends it. */
@@ -33,6 +34,7 @@ export function normalizeTriggers(inputs: TriggerInput[], existing: readonly Tri
   if (!inputs.length) throw new TriggerError('A routine needs at least one trigger: a schedule, an event or a webhook.');
   if (inputs.length > LIMITS.triggers) throw new TriggerError(`A routine has at most ${LIMITS.triggers} triggers.`);
   if (inputs.filter((input) => input.kind === 'webhook').length > 1) throw new TriggerError('A routine has at most one webhook.');
+  if (inputs.filter((input) => input.kind === 'github').length > 1) throw new TriggerError('A routine has at most one GitHub trigger.');
   const used = new Set<string>();
   return inputs.map((input, index) => {
     const where = `triggers[${index}]`;
@@ -60,7 +62,9 @@ export function normalizeTriggers(inputs: TriggerInput[], existing: readonly Tri
       case 'event': {
         foreign(['cron', 'timeZone']);
         const on = [...new Set(input.on ?? [])].filter((kind): kind is EventKind => (EVENT_KINDS as readonly string[]).includes(kind));
-        if (!on.length) throw new TriggerError(`${where}: an event trigger needs on: one or more of ${EVENT_KINDS.join(', ')}.`);
+        if (!on.length || on.length !== new Set(input.on ?? []).size) {
+          throw new TriggerError(`${where}: an event trigger needs on: one or more of ${EVENT_KINDS.join(', ')}.`);
+        }
         let path: string | null = null;
         if (input.path !== undefined && input.path !== null) {
           try {
@@ -79,6 +83,14 @@ export function normalizeTriggers(inputs: TriggerInput[], existing: readonly Tri
       case 'webhook':
         foreign(['cron', 'timeZone', 'on', 'path', 'status']);
         return { id, kind: 'webhook' };
+      case 'github': {
+        foreign(['cron', 'timeZone', 'path', 'status']);
+        const on = [...new Set(input.on ?? [])].filter((kind): kind is GithubTriggerEvent => (GITHUB_TRIGGER_EVENTS as readonly string[]).includes(kind));
+        if (!on.length || on.length !== new Set(input.on ?? []).size) {
+          throw new TriggerError(`${where}: a GitHub trigger needs on: ${GITHUB_TRIGGER_EVENTS.join(', ')} or both.`);
+        }
+        return { id, kind: 'github', on };
+      }
     }
   });
 }

@@ -4,6 +4,7 @@ import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { validateUsageSearch } from "@/features/spend/usage";
 import { desktopSettingsRoutes } from "@/features/desktop/routes";
+import { validateSecretsSearch } from "@/features/secrets/search";
 import { SettingsLayout } from "./settings-layout";
 
 /** `/settings/teams?team=<id>`: the team open on the right. */
@@ -48,6 +49,13 @@ export const settingsActivity = defineActivity({
         page("connections", lazyRouteComponent(() => import("./connections-page"), "ConnectionsPage")),
         // Connect Postgres (W37): features/sources.
         page("connections/postgres", lazyRouteComponent(() => import("@/features/sources/connect-page"), "ConnectSourcePage")),
+        // Secrets (W117a–c): features/secrets. `?secret=<id>` opens one on the right.
+        createRoute({
+          getParentRoute: () => settings,
+          path: "secrets",
+          validateSearch: validateSecretsSearch,
+          component: lazyRouteComponent(() => import("@/features/secrets/secrets-page"), "SecretsPage"),
+        }),
         page("models", lazyRouteComponent(() => import("./models-page"), "ModelsPage")),
         // Runners (W99 to W101): features/runners.
         page("runners", lazyRouteComponent(() => import("@/features/runners/runners-page"), "RunnersPage")),

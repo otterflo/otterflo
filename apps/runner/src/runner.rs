@@ -6,8 +6,9 @@
 use crate::acp::AcpHarness;
 use crate::agents;
 use crate::api::{Api, ApiClient, ApiError, ExpiredApproval};
+use crate::backend::Backend;
 use crate::coding::{
-    Coding, Networks, OFFERED, SANDBOXED, parse_images, redeliver, report_changes,
+    Coding, Networks, OFFERED, SANDBOX_WORKDIR, SANDBOXED, parse_images, redeliver, report_changes,
 };
 use crate::config::Config;
 use crate::docker::{BollardEngine, DockerProvider, ProviderOptions, RunNetworks, docker_address};
@@ -19,9 +20,12 @@ use crate::protocol::{
 };
 use crate::proxy::{ModelProxy, ProxyOptions};
 use crate::records::{
-    RedisStore, RunRecord, RunStore, Sandboxes, end_own_runs, end_stale_runs, wait_while_stopping,
+    RUNNER_LABEL, RedisStore, RunRecord, RunStore, Sandboxes, end_own_runs, end_stale_runs,
+    wait_while_stopping,
 };
+use crate::sandbox::SandboxNetwork;
 use crate::segment::{Answer, Approvals, Segment, StopReason};
+use crate::sessions::{RedisSessionStore, Sessions, WarmTarget};
 use async_trait::async_trait;
 use futures::StreamExt;
 use redis::aio::{ConnectionManager, MultiplexedConnection};
@@ -37,6 +41,7 @@ use tokio_util::task::TaskTracker;
 const BLOCK_MS: usize = 2_000;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const SWEEP: Duration = Duration::from_secs(30);
+const SESSION_SWEEP: Duration = crate::sessions::SWEEP_EVERY;
 const REPORT: Duration = Duration::from_secs(30);
 const IMAGES: Duration = Duration::from_secs(60);
 /// A report lasts this long; the runner renews it twice as often.
@@ -99,7 +104,7 @@ pub struct Runner {
     writer: Arc<dyn EventWriter>,
     redis: ConnectionManager,
     client: redis::Client,
-    provider: Option<Arc<DockerProvider>>,
+    provider: Option<Arc<dyn Backend>>,
     images: HashMap<String, String>,
     docker_up: AtomicBool,
     active: Mutex<HashMap<String, Arc<Segment>>>,
@@ -211,19 +216,20 @@ pub fn docker_provider(config: &Config) -> Option<Arc<DockerProvider>> {
     }
 }
 
-/// Checks the sandbox images and turns agents on or off in `coding`. `docker_up` keeps whether
-/// Docker answered last time, so a change is logged once.
+/// Checks the sandbox images (or E2B templates) and turns agents on or off in `coding`.
+/// `docker_up` keeps whether the provider answered last time, so a change is logged once.
 pub async fn refresh_harnesses(
-    provider: &Arc<DockerProvider>,
+    provider: &Arc<dyn Backend>,
     images: &HashMap<String, String>,
     coding: &Coding,
     docker_up: &AtomicBool,
 ) {
-    let up = provider.engine.ping().await;
+    let up = provider.ping().await;
     if up != docker_up.swap(up, Ordering::SeqCst) && !up {
         tracing::warn!(
-            "Coding agents: Docker is not reachable at {}. They stay off until it is.",
-            provider.engine.address()
+            "Coding agents: {} is not reachable at {}. They stay off until it is.",
+            provider.name(),
+            provider.address()
         );
     }
     for id in SANDBOXED {
@@ -276,7 +282,7 @@ impl Runner {
         let writer: Arc<dyn EventWriter> = Arc::new(RedisEventWriter::new(redis.clone()));
         let store: Arc<dyn RunStore> = Arc::new(RedisStore::new(redis.clone()));
 
-        let provider = docker_provider(&config);
+        let provider = crate::backend::sandbox_backend(&config);
 
         let proxy = Arc::new(
             ModelProxy::start(ProxyOptions {
@@ -288,6 +294,26 @@ impl Runner {
             })
             .await?,
         );
+        // E2B sandboxes reach the git proxy at its public address only (contracts/agent-runs.md,
+        // "E2B sandboxes").
+        let reach = match config.e2b.as_ref() {
+            Some(e2b) => crate::git_proxy::Reach::E2b {
+                public_url: e2b
+                    .public
+                    .as_ref()
+                    .and_then(|urls| urls.git_proxy.as_deref()),
+            },
+            None => crate::git_proxy::Reach::Docker {
+                model_proxy_url: &config.proxy_url,
+            },
+        };
+        let git = crate::git_proxy::GitProxy::from_env(&config.proxy_host, reach).await?;
+        // The workspace view's storage proxy: E2B only, behind WORKSPACE_VIEW=fuse
+        // (contracts/workspace-view.md, "Runs").
+        let view =
+            crate::workspace_view::storage_proxy(&config, &|name| std::env::var(name).ok()).await?;
+        // Dependency caches for task runs' repos (contracts/agent-runs.md, "Dependency caches").
+        crate::dep_cache::install_from_config(&config, redis.clone());
         let coding = Arc::new(Coding {
             api: api.clone(),
             writer: writer.clone(),
@@ -298,7 +324,7 @@ impl Runner {
             anthropic_url: config.anthropic_url.clone(),
             mcp_url: config.mcp_url.clone(),
             storage_url: None,
-            networks: if config.per_run {
+            networks: if config.per_run || config.e2b.is_some() {
                 Networks::PerRun {
                     egress: config.egress,
                 }
@@ -308,8 +334,33 @@ impl Runner {
             allow_private: config.allow_private,
             consumer: config.consumer.clone(),
             undelivered: Mutex::default(),
+            // Runs share their session's sandbox (contracts/agent-runs.md, "Sessions").
+            sessions: provider.as_ref().map(|backend| {
+                Arc::new(Sessions::new(
+                    Arc::new(RedisSessionStore::new(redis.clone())),
+                    backend.clone(),
+                    Some(api.clone()),
+                    &config.consumer,
+                    &backend.name().to_lowercase(),
+                    // E2B keeps paused sandboxes on its own machines: the cap is Docker's only.
+                    match backend.name() {
+                        "Docker" => config.sessions,
+                        _ => crate::sessions::SessionSettings {
+                            max_paused: 0,
+                            paused_memory_mb: 0,
+                            ..config.sessions
+                        },
+                    },
+                ))
+            }),
+            // The git proxy for task runs' repos (contracts/agent-runs.md, "Git proxy").
+            git,
+            view,
         });
-        let images = parse_images(config.images.as_deref(), &default_images());
+        let images = parse_images(
+            config.images.as_deref(),
+            &crate::backend::agent_images(&config),
+        );
         let approvals = Arc::new(RunnerApprovals::new(api.clone()));
         Ok(Arc::new(Runner {
             config,
@@ -328,6 +379,11 @@ impl Runner {
             tasks: TaskTracker::new(),
             loops: TaskTracker::new(),
         }))
+    }
+
+    /// The git proxy's mirrors, which also serve the API's mirror reads (`git_reads.rs`).
+    pub fn git_mirrors(&self) -> Option<Arc<crate::git_mirror::Mirrors>> {
+        self.coding.git.as_ref().map(|git| git.mirrors())
     }
 
     fn sandboxes(&self) -> Option<&dyn Sandboxes> {
@@ -352,11 +408,17 @@ impl Runner {
             );
         }
         // A coding agent can't pick up where it left off yet: end what this runner had, clearly.
+        // Its sessions' sandboxes stay, for their next runs; only what no record holds goes.
+        let live = match &self.coding.sessions {
+            Some(sessions) => sessions.live_labels().await?,
+            None => Default::default(),
+        };
         let ended = end_own_runs(
             self.store.as_ref(),
             self.writer.as_ref(),
             self.sandboxes(),
             &self.config.consumer,
+            &live,
         )
         .await?;
         for run in &ended {
@@ -365,6 +427,11 @@ impl Runner {
             );
         }
 
+        let me = self.clone();
+        self.loops.spawn(async move {
+            me.every(SESSION_SWEEP, |me| async move { me.sweep_sessions().await })
+                .await
+        });
         let me = self.clone();
         self.loops.spawn(async move { me.runs_loop().await });
         let me = self.clone();
@@ -786,6 +853,42 @@ impl Runner {
                 }
             }
         }
+    }
+
+    // --- sessions --------------------------------------------------------------------------------
+
+    /// Pauses idle sessions, ends old ones and those the API ended, and keeps the warm pool.
+    async fn sweep_sessions(&self) {
+        let Some(sessions) = &self.coding.sessions else {
+            return;
+        };
+        let heartbeats = self.store.heartbeats().await.unwrap_or_default();
+        let network = match self.coding.networks {
+            Networks::PerRun { .. } => SandboxNetwork::Internal,
+            Networks::EgressOnly => SandboxNetwork::Egress,
+        };
+        let targets: Vec<WarmTarget> = self
+            .coding
+            .harnesses
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, harness)| WarmTarget {
+                harness: id.clone(),
+                image: harness.image().to_string(),
+                workdir: if id == BUILT_IN_HARNESS {
+                    agents::BUILT_IN_HOME.into()
+                } else {
+                    SANDBOX_WORKDIR.into()
+                },
+                network,
+                labels: BTreeMap::from([
+                    (RUNNER_LABEL.to_string(), self.config.consumer.clone()),
+                    ("dev.otterflo.harness".to_string(), id.clone()),
+                ]),
+            })
+            .collect();
+        sessions.sweep(&heartbeats, &targets).await;
     }
 
     // --- what this runner can run --------------------------------------------------------------

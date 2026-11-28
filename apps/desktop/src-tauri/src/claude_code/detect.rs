@@ -1,6 +1,7 @@
 //! Finding the person's own Claude Code (contracts/desktop.md, "Claude Code"): `claude` on the
 //! login shell's `PATH`, then the usual install places, and its version from `claude --version`.
-//! Nothing else ever runs `claude` here except its `mcp` subcommands (./mcp.rs).
+//! Nothing else runs `claude` here except its `mcp` subcommands (./mcp.rs), `claude auth status`
+//! (./account.rs), and, for a run the person sent to this Mac, its ACP adapter (src/mac_runs).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

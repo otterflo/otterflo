@@ -23,7 +23,7 @@ import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { Trim } from '../../common/dto/common.dto.js';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
-import { REMOTE_RUNNER_WHERE } from '../../runs/lib/run-types.js';
+import { NAMED_WHERE } from '../../runs/lib/run-types.js';
 import { BUDGET_LIMITS, RUN_MODES, RUN_STATUSES, type RunMode } from '../../runs/lib/run-types.js';
 import { TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import {
@@ -43,6 +43,10 @@ import {
   TRIGGER_KINDS,
   type TriggerKind,
 } from '../lib/routine-types.js';
+import { GITHUB_TRIGGER_EVENTS } from '../../github/lib/github-types.js';
+
+/** What `on` takes: changes for event triggers, GitHub's events for GitHub triggers. */
+const TRIGGER_ON = [...EVENT_KINDS, ...GITHUB_TRIGGER_EVENTS];
 
 const ONE_LINE = /^[^\r\n]*$/;
 
@@ -80,8 +84,9 @@ export class RoutineAgentInputDto {
   })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
-  @Matches(REMOTE_RUNNER_WHERE, { message: 'agent.where must be runner:<runnerId>' })
-  where?: `runner:${string}` | null;
+  // `mac:<id>` passes here so the service can refuse it in plain words (403): routines never run on someone's Mac.
+  @Matches(NAMED_WHERE, { message: 'agent.where must be runner:<runnerId>' })
+  where?: `runner:${string}` | `mac:${string}` | null;
 }
 
 export class RoutineBudgetInputDto {
@@ -150,12 +155,16 @@ export class RoutineTriggerInputDto {
   @Length(1, 64)
   timeZone?: string;
 
-  @ApiPropertyOptional({ enum: EVENT_KINDS, isArray: true, description: 'For `event`: the changes it listens to.' })
+  @ApiPropertyOptional({
+    enum: TRIGGER_ON,
+    isArray: true,
+    description: 'For `event`: the changes it listens to. For `github`: `pull_request.comment`, `check.failed` or both.',
+  })
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(EVENT_KINDS.length)
-  @IsIn(EVENT_KINDS, { each: true })
+  @ArrayMaxSize(TRIGGER_ON.length)
+  @IsIn(TRIGGER_ON, { each: true })
   on?: string[];
 
   @ApiPropertyOptional({ type: String, nullable: true, example: 'reports/**/*.csv', description: "For `event`: a glob relative to the routine's folder." })
@@ -658,6 +667,13 @@ export class FiringDto {
 
   @ApiProperty({ type: PersonRefDto, nullable: true })
   by: PersonRefDto | null;
+
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    description: 'For `github`: `{ event, repo, pullRequest: { number, url, branch }, taskId, headSha, check, comment: { author, url } }`.',
+  })
+  github: Record<string, unknown> | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;

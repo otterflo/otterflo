@@ -286,8 +286,8 @@ A small internal service, `apps/design-renderer`, draws artboards with headless 
 - The renderer sanitizes again before drawing.
 - **Auth.** Each call carries `Authorization: Bearer <token>`: an HS256 JWT (`iss` `otterflo-api`, `aud` `otterflo-design-renderer`, living at most 2 minutes) signed with the key BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", service token)`, the way download links derive theirs (`contracts/access-token.md`). The API derives it from `STORAGE_SERVICE_TOKEN`; the renderer is given only the key (`RENDERER_KEY`), never the token. Anything else is `401`.
 - `POST /render`:
-  - body: `{ artboards: [{ id, html, width, height, oid? }], assets: { [name]: base64 }, fonts: [{ family, weight, style, base64 }], css, format: "png" | "jpeg" | "pdf", scale, maxSide? }`. `height` null is `height: auto`, measured. `oid` draws that element of the artboard only. `maxSide` lowers the scale so an image's longest side fits;
-  - answers `200 { images: [{ id, width, height, base64 }] }` (sizes in pixels) for `png` and `jpeg`, or `200 application/pdf`: one PDF with a page per artboard at its size;
+  - body: `{ artboards: [{ id, html, width, height, oid? }], assets: { [name]: base64 }, fonts: [{ family, weight, style, base64 }], css, format: "png" | "jpeg" | "pdf", scale, maxSide?, page? }`. `height` null is `height: auto`, measured. `oid` draws that element of the artboard only. `maxSide` lowers the scale so an image's longest side fits. `page` prints one artboard across pages, for documents (`contracts/documents.md`, "The renderer's paged PDFs");
+  - answers `200 { images: [{ id, width, height, base64 }] }` (sizes in pixels) for `png` and `jpeg`, or `200 application/pdf`: one PDF with a page per artboard at its size, its page count in `X-Otterflo-Pages`;
   - takes a body of at most 64 MiB (`413`). A call out of shape, or an `oid` the artboard lacks, is `400`; past 30 s it is `504`.
   - `GET /health` answers `{ ok, active, waiting }`.
 

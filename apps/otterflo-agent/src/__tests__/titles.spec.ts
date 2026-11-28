@@ -8,6 +8,27 @@ describe('steps', () => {
   it('has a title, a kind and a summary for each call', () => {
     expect(stepTitle('write_file', { path: '/General/Q4 plan.md' })).toBe('Save Q4 plan.md');
     expect(stepTitle('search_files', { query: 'launch' })).toBe('Search for "launch"');
+    expect([stepTitle('workspace_map', {}), stepTitle('workspace_map', { path: '/Marketing' }), stepTitle('describe_folder', { path: '/Marketing/Spring launch' })]).toEqual([
+      'Map the workspace',
+      'Map Marketing',
+      'Describe Spring launch',
+    ]);
+    // The document tools (contracts/documents.md).
+    expect([
+      stepTitle('read_document', { path: '/Finance/Q4 budget.xlsx', sheet: 'Summary' }),
+      stepTitle('read_document', { path: '/Finance/deck.pdf', pages: '2-5' }),
+      stepTitle('convert_document', { path: '/Finance/update.md', to: 'docx', outputPath: '/Finance/Investor update.docx' }),
+    ]).toEqual(['Read Q4 budget.xlsx (Summary)', 'Read deck.pdf (pages 2-5)', 'Save Investor update.docx']);
+    expect([toolKind('read_document', true), toolKind('convert_document', false)]).toEqual(['read', 'edit']);
+    expect(stepSummary('convert_document', result({ path: '/Finance/update.docx', version: 2, created: false, from: '/Finance/update.md' }))).toBe('Saved version 2');
+    expect([stepSummary('read_document', result({ pages: 12 })), stepSummary('read_document', result({ sheets: [{}, {}] })), stepSummary('read_document', result({ format: 'docx' }))]).toEqual([
+      '12 pages',
+      '2 sheets',
+      'Read',
+    ]);
+    expect(changedPaths({ path: '/Finance/update.md', to: 'docx', outputPath: '/Finance/update.docx' }, result({ path: '/Finance/update.docx', version: 1, from: '/Finance/update.md' }))).toEqual([
+      '/Finance/update.docx',
+    ]);
     expect(stepTitle('summarize_folder', {}, 'Summarize a folder')).toBe('Summarize a folder');
     expect(stepTitle('summarize_folder', {})).toBe('Summarize folder');
     expect([toolKind('read_file', true), toolKind('search_files', true), toolKind('write_file', false), toolKind('move_file', false), toolKind('delete', false)]).toEqual([

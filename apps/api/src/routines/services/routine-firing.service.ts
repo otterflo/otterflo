@@ -24,11 +24,13 @@ import {
   type FiringKind,
   type FiringPayload,
   type FiringStatus,
+  type GithubFiring,
   LIMITS,
   type PausedReason,
   type SkipReason,
 } from '../lib/routine-types.js';
 import { routineInstruction, type FiringContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
+import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { RoutineFoldersService, type FolderRef } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { actorFor, RoutinesService, lockRoutine } from './routines.service.js';
@@ -51,6 +53,8 @@ export interface NewFiring {
   folderPath?: string;
   /** Record it as already skipped (missed slots). */
   skipped?: SkipReason;
+  /** For a GitHub trigger: the event, its pull request and task (`payload` holds a comment's text). */
+  github?: GithubFiring | null;
 }
 
 /** What became of a firing. */
@@ -85,6 +89,7 @@ function contextOf(firing: RoutineFiring, routine: Routine, byName: string | nul
     total: firing.total,
     by: byName,
     payload: firing.payload,
+    github: firing.github,
   };
 }
 
@@ -131,11 +136,12 @@ export class RoutineFiringService implements OnModuleInit {
       total: input.total ?? null,
       by: input.byName ?? null,
       payload: input.payload ?? null,
+      github: input.github ?? null,
     };
     const rows: Array<{ id: string }> = await manager.query(
       `INSERT INTO "routine_firings" ("routine_id", "workspace_id", "trigger_id", "trigger_kind", "scheduled_for", "received_at",
-         "status", "reason", "summary", "changes", "total", "payload", "by_user_id", "created_at")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, clock_timestamp())
+         "status", "reason", "summary", "changes", "total", "payload", "by_user_id", "github", "created_at")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, clock_timestamp())
        ON CONFLICT ("routine_id", "trigger_id", "scheduled_for") DO NOTHING
        RETURNING "id"`,
       [
@@ -152,6 +158,7 @@ export class RoutineFiringService implements OnModuleInit {
         input.total ?? null,
         input.payload ? JSON.stringify(input.payload) : null,
         input.byUserId ?? null,
+        input.github ? JSON.stringify(input.github) : null,
       ],
     );
     if (rows[0]) await this.prune(input.routine.id, manager);
@@ -261,9 +268,44 @@ export class RoutineFiringService implements OnModuleInit {
     const byName = firing.byUserId ? (firing.byUserId === owner.id ? ownerName : await this.nameOf(firing.byUserId)) : null;
     const ctx = contextOf(firing, routine, byName);
     const origin = { routineId: routine.id, firingId: firing.id };
+    // A GitHub trigger follows up on its pull request's task, whatever the action (contracts/routines.md, "GitHub").
+    if (firing.triggerKind === 'github') return this.startFollowUp(routine, actor, folder, firing, ctx, { mode, budget, origin });
     return routine.action.kind === 'chat'
       ? this.startChat(tx, routine, actor, ctx, { mode, budget, origin })
       : this.startTask(routine, actor, folder, ctx, { mode, budget, origin });
+  }
+
+  /**
+   * A GitHub trigger's run: a follow-up task run on the pull request's task, as the owner, so it
+   * pushes to the task's branch. Skipped while a run is on the task, and when the task left the
+   * routine's folder.
+   */
+  private async startFollowUp(
+    routine: Routine,
+    owner: Actor,
+    folder: FolderRef,
+    firing: RoutineFiring,
+    ctx: FiringContext,
+    options: { mode: Routine['mode']; budget: Partial<RunBudget>; origin: { routineId: string; firingId: string } },
+  ): Promise<string> {
+    const taskId = firing.github?.taskId;
+    if (!taskId) throw new AppError('invalid', 'This GitHub firing names no task.', 400);
+    const where = await this.tasks.folderOf(routine.workspaceId, taskId);
+    if (!where || where.rootId !== folder.rootId || !isAtOrInside(where.path, folder.path)) {
+      throw new Skip('lost_access', `${taskId} is no longer in ${folder.path}.`);
+    }
+    if (await this.runs.activeOnTask(routine.workspaceId, taskId)) throw new Skip('still_running');
+    const run = await this.taskRuns.start(
+      owner,
+      taskId,
+      { agent: routine.agent.id, model: routine.agent.model, budget: options.budget, mode: options.mode, ...(routine.agent.where ? { where: routine.agent.where } : {}) },
+      routine.workspaceId,
+      {
+        routine: options.origin,
+        extraInstruction: `The routine ${JSON.stringify(routine.name)} started this follow-up on the task's pull request, and asks:\n\n${routine.instruction.trim()}\n\n${whatFiredIt(ctx)}`,
+      },
+    );
+    return run.id;
   }
 
   private async nameOf(userId: string): Promise<string | null> {

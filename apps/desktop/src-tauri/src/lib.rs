@@ -13,9 +13,11 @@ pub mod deep_link;
 pub mod drive_host;
 pub mod drives;
 pub mod files;
+pub mod folders;
 /// What the app and the `otterflo-hook` helper agree on (apps/desktop/hook).
 pub use otterflo_hook as hook_protocol;
 pub mod hook_socket;
+pub mod mac_runs;
 pub mod random;
 pub mod state;
 pub mod tray;
@@ -101,10 +103,18 @@ pub fn run() {
     #[cfg(not(target_os = "macos"))]
     let secrets: Arc<dyn SecretStore> = Arc::new(accounts::keychain::MemoryStore::default());
     let state = AppState::new(config.clone(), secrets, drives).expect("the app's data folder");
+    // Run my tasks on this Mac (src/mac_runs): each Mac's runner token, in a Keychain service of its own.
+    #[cfg(target_os = "macos")]
+    let runner_tokens: Arc<dyn SecretStore> = Arc::new(accounts::keychain::Keychain::for_runners(config.app_group.clone()));
+    #[cfg(not(target_os = "macos"))]
+    let runner_tokens: Arc<dyn SecretStore> = Arc::new(accounts::keychain::MemoryStore::default());
+    let mac_runs = mac_runs::MacRuns::new(config.api_url.clone(), &config.user_agent(), &config.device_name, &config.data_dir, runner_tokens)
+        .expect("the app's data folder");
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .manage(state)
+        .manage(mac_runs.clone())
         .invoke_handler(tauri::generate_handler![bridge::bridge])
         .setup(move |app| {
             // Only pages from the configured Otterflo address reach the bridge.
@@ -155,6 +165,13 @@ pub fn run() {
                 }
                 state.write_roots().await;
                 state.refresh_accounts(true).await;
+                // Workspace folders sync in the app itself.
+                state.start_folders().await;
+                tray::keep_status(background.clone());
+                // Run my tasks on this Mac: its own task, so looking for Claude Code doesn't hold up the hook's socket.
+                let macs = background.state::<Arc<mac_runs::MacRuns>>().inner().clone();
+                let host = Arc::new(mac_runs::AppHost(background.clone()));
+                tauri::async_runtime::spawn(async move { macs.start(host).await });
                 if let Err(error) = hook_socket::listen(background.clone()).await {
                     tracing::warn!("hook socket: {error}");
                 }
@@ -176,9 +193,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("the Otterflo app");
 
-    app.run(|app, event| {
-        if let RunEvent::Reopen { .. } = event {
-            windows::focus_main(app);
-        }
+    app.run(move |app, event| match event {
+        RunEvent::Reopen { .. } => windows::focus_main(app),
+        // Runs on this Mac end before the app does, saying so (contracts/desktop.md, "The app quit").
+        RunEvent::Exit => tauri::async_runtime::block_on(mac_runs.shutdown()),
+        _ => {}
     });
 }

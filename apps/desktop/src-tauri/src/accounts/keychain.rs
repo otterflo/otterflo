@@ -8,12 +8,18 @@
 //!   keychain, and the extension can't load anyway.
 //!
 //! Tokens never leave this module except as the `Authorization` header the web UI asks for.
+//!
+//! "Run my tasks on this Mac" keeps each Mac's runner token the same way, under its own service,
+//! `com.otterflo.desktop.runner`, with `<userId>.<workspaceId>` as the account
+//! ([`Keychain::for_runners`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// The Keychain service of every account's session token.
 pub const SESSION_SERVICE: &str = "com.otterflo.desktop.session";
+/// The Keychain service of each Mac's runner token (contracts/desktop.md, "Run my tasks on this Mac").
+pub const RUNNER_SERVICE: &str = "com.otterflo.desktop.runner";
 
 pub trait SecretStore: Send + Sync {
     fn get(&self, user_id: &str) -> anyhow::Result<Option<String>>;
@@ -48,7 +54,7 @@ mod mac {
         PasswordOptions, delete_generic_password_options, generic_password, set_generic_password_options,
     };
 
-    use super::{SESSION_SERVICE, SecretStore};
+    use super::{RUNNER_SERVICE, SESSION_SERVICE, SecretStore};
 
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
@@ -58,16 +64,24 @@ mod mac {
     pub struct Keychain {
         /// The App Group the drive extension shares, or none for the login keychain.
         access_group: Option<String>,
+        service: &'static str,
+        description: &'static str,
     }
 
     impl Keychain {
+        /// Accounts' session tokens.
         pub fn new(access_group: Option<String>) -> Self {
-            Self { access_group }
+            Self { access_group, service: SESSION_SERVICE, description: "Otterflo sign-in" }
+        }
+
+        /// Each Mac's runner token, by `<userId>.<workspaceId>`.
+        pub fn for_runners(access_group: Option<String>) -> Self {
+            Self { access_group, service: RUNNER_SERVICE, description: "Otterflo: Run my tasks on this Mac" }
         }
 
         /// The data protection keychain in the access group, or the login keychain.
         fn options(&self, user_id: &str, shared: bool) -> PasswordOptions {
-            let mut options = PasswordOptions::new_generic_password(SESSION_SERVICE, user_id);
+            let mut options = PasswordOptions::new_generic_password(self.service, user_id);
             if let (true, Some(group)) = (shared, &self.access_group) {
                 options.use_protected_keychain();
                 options.set_access_group(group);
@@ -98,7 +112,7 @@ mod mac {
             for &shared in self.places() {
                 let mut options = self.options(user_id, shared);
                 options.set_label(label);
-                options.set_description("Otterflo sign-in");
+                options.set_description(self.description);
                 match set_generic_password_options(token.as_bytes(), options) {
                     Ok(()) => return Ok(()),
                     // Unsigned: the extension can't load anyway, so the login keychain will do.

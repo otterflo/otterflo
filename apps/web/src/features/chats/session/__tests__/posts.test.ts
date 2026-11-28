@@ -88,6 +88,14 @@ describe("posts and the session", () => {
     expect(stepCounts(runSteps(current)).map((count) => count.label)).toEqual(["2 reads", "1 query", "1 edit", "1 search", "1 command"]);
     expect(stepKind({ tool: { name: "post_message", server: "otterflo" } })).toBe("post");
     expect(stepKind({ tool: { name: "summarize", server: "slack" } })).toBe("other");
+    // The workspace map's tools read (contracts/workspace-map.md).
+    expect(stepKind({ tool: { name: "workspace_map", server: "otterflo" } })).toBe("read");
+    expect(stepKind({ tool: { name: "describe_folder", server: "otterflo" } })).toBe("read");
+    // The document tools (contracts/documents.md): reading reads, converting saves a file.
+    expect(stepKind({ tool: { name: "read_document", server: "otterflo" } })).toBe("read");
+    expect(stepKind({ tool: { name: "convert_document", server: "otterflo" } })).toBe("edit");
+    // A chat's secret card (contracts/secrets.md) counts as nothing in the folded bar.
+    expect(stepKind({ tool: { name: "use_secret", server: "sandbox" } })).toBe("other");
   });
 
   it("says what the run is doing while it works, and nothing once it ended", () => {

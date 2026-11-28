@@ -284,19 +284,19 @@ describe("Start and Assign", () => {
     expect(primaryAction(state, ctx.agents)).toEqual({ kind: "start", label: "Start", disabled: false });
     const assistant = pickerReducer(state, { type: "agent", id: "claude" }, ctx);
     expect(primaryAction(assistant, ctx.agents)).toEqual({ kind: "assign", label: "Assign", disabled: false });
-    expect(pickerRows(assistant, ctx.agents)).toEqual({ settings: false, model: false, where: false });
+    expect(pickerRows(assistant, ctx.agents)).toEqual({ settings: false, model: false, where: false, runsOn: false, budget: false });
     expect(startRunInput(assistant, ctx)).toBeNull();
   });
 
   it("asks where only when the person has a runner to pick, and a model only of agents that offer one", () => {
     const ctx = context();
     const state = initialPickerState(ctx);
-    expect(pickerRows(state, ctx.agents)).toEqual({ settings: true, model: true, where: false });
+    expect(pickerRows(state, ctx.agents)).toEqual({ settings: true, model: true, where: false, runsOn: false, budget: true });
     const coding = pickerReducer(state, { type: "agent", id: "claude-code" }, ctx);
     // Members have no runners: their runs go to Otterflo cloud, so there's nothing to ask.
-    expect(pickerRows(coding, ctx.agents)).toEqual({ settings: true, model: true, where: false });
-    expect(pickerRows(coding, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true });
-    expect(pickerRows(state, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true });
+    expect(pickerRows(coding, ctx.agents)).toEqual({ settings: true, model: true, where: false, runsOn: false, budget: true });
+    expect(pickerRows(coding, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true, runsOn: false, budget: true });
+    expect(pickerRows(state, ctx.agents, [MAC])).toEqual({ settings: true, model: true, where: true, runsOn: false, budget: true });
   });
 
   it("sends the agent, model, budget and mode, and where for coding agents", () => {

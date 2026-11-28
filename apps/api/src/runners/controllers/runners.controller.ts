@@ -14,10 +14,13 @@ import {
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
-import { CreatedRunnerDto, CreateRunnerDto, RenameRunnerDto, RunnerDto } from '../dto/runners.dto.js';
+import { CreatedRunnerDto, CreateRunnerDto, RunnerDto, UpdateRunnerDto } from '../dto/runners.dto.js';
 import { RunnersService } from '../services/runners.service.js';
 
-/** Remote runners, for owners and admins (contracts/remote-runners.md, "Managing runners"). */
+/**
+ * Remote runners, for owners and admins (contracts/remote-runners.md, "Managing runners"), and each
+ * person's own Macs, for that person ("A person's Mac").
+ */
 @ApiTags('Runners')
 @ApiCookieAuth()
 @ApiBearerAuth()
@@ -45,20 +48,44 @@ export class RunnersController {
     return this.runners.create(actor, id, body.name);
   }
 
+  @Get('v1/workspaces/:id/runners/mine')
+  @ApiOperation({
+    summary: 'Your own Macs',
+    description: 'The Macs where you turned on Run my tasks on this Mac in the Otterflo app, in this workspace. Any member, signed in.',
+  })
+  @ApiOkResponse({ type: RunnerDto, isArray: true })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'An API key.' })
+  listMine(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<RunnerDto[]> {
+    return this.runners.listMine(actor, id);
+  }
+
+  @Post('v1/workspaces/:id/runners/mine')
+  @ApiOperation({
+    summary: 'Add one of your Macs',
+    description:
+      'The Otterflo app calls this when you turn on Run my tasks on this Mac. Its token is shown this once. Only your own task and chat runs reach it, never a routine. A Mac of yours with the same name is turned off first.',
+  })
+  @ApiCreatedResponse({ type: CreatedRunnerDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'An API key.' })
+  createMine(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CreateRunnerDto): Promise<CreatedRunnerDto> {
+    return this.runners.createMine(actor, id, body.name);
+  }
+
   @Patch('v1/runners/:runnerId')
-  @ApiOperation({ summary: 'Rename a remote runner' })
+  @ApiOperation({ summary: "Rename a remote runner, or change one of your Macs' name or whenAway" })
   @ApiOkResponse({ type: RunnerDto })
   @ApiNotFoundResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse })
-  rename(@CurrentActor() actor: Actor, @Param('runnerId') runnerId: string, @Body() body: RenameRunnerDto): Promise<RunnerDto> {
-    return this.runners.rename(actor, runnerId, body.name);
+  update(@CurrentActor() actor: Actor, @Param('runnerId') runnerId: string, @Body() body: UpdateRunnerDto): Promise<RunnerDto> {
+    return this.runners.update(actor, runnerId, body);
   }
 
   @Delete('v1/runners/:runnerId')
   @HttpCode(204)
   @ApiOperation({
-    summary: 'Revoke a remote runner',
-    description: 'Its token stops working at once, its open runs end, and the sources it served wait for another runner or a connection.',
+    summary: 'Revoke a remote runner, or turn one of your Macs off',
+    description:
+      'Its token stops working at once, its open runs end, and the sources it served wait for another runner or a connection. A Mac: its person only.',
   })
   @ApiNoContentResponse()
   @ApiNotFoundResponse({ type: ErrorResponse })

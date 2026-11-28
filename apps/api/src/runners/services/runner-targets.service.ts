@@ -8,7 +8,8 @@ import { type ModelProviderKind, PROVIDER_LABELS } from '../../model-providers/l
 import type { RunModel } from '../../runs/lib/run-types.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { Runner } from '../entities/runner.entity.js';
-import { servesOf } from '../lib/runner-types.js';
+import type { Actor } from '../../auth/lib/actor.js';
+import { MAC_HARNESS, MACS_ARE_STARTED_BY_PEOPLE, ONLY_YOUR_OWN_MAC, ROUTINES_NEVER_ON_A_MAC, servesOf } from '../lib/runner-types.js';
 import { RunnersService } from './runners.service.js';
 
 /** What a member hears when a run names a runner: runners are for owners and admins. */
@@ -56,6 +57,37 @@ export class RunnerTargetsService {
     // The registry counts the built-in agent as always there; a runner needs its image too.
     const runnable = !!agent.harness && harnesses.has(agent.harness) && agent.available;
     return { ...agent, available: runnable };
+  }
+
+  /**
+   * The person's own Mac a run names (`mac:<id>`, contracts/remote-runners.md, "A person's Mac"):
+   * never for a routine's run (403), only from the person themselves, signed in (an API key or an
+   * agent's run token acting for them is 403), only one of their own Macs in the workspace (403 for
+   * anything else, saying nothing of other people's Macs), and one that has connected.
+   */
+  async mac(workspaceId: string, runnerId: string, startedBy: Actor, options: { routine: boolean }): Promise<Runner> {
+    if (options.routine) throw forbidden(ROUTINES_NEVER_ON_A_MAC);
+    if (startedBy.apiKey || startedBy.run) throw forbidden(MACS_ARE_STARTED_BY_PEOPLE);
+    const mac = await this.runners.macOf(workspaceId, runnerId, startedBy.userId);
+    if (!mac) throw forbidden(ONLY_YOUR_OWN_MAC);
+    if (!mac.lastSeenAt) throw invalid(`${mac.name} hasn't connected yet. Turn on Run my tasks on this Mac in the Otterflo app there.`);
+    return mac;
+  }
+
+  /**
+   * Claude Code, the person's own, is the only agent a Mac runs: 400 for any other, and while the
+   * app there didn't find Claude Code and its ACP adapter. The server's own runners need not have it.
+   */
+  async requireMacAgent(mac: Runner, agentId: string): Promise<AgentDefinition> {
+    const agent = this.availability.agentsFor({ harnesses: new Set([MAC_HARNESS]) }).find((entry) => entry.id === agentId);
+    if (!agent) throw invalid(`There is no agent "${agentId}".`);
+    if (agent.harness !== MAC_HARNESS) {
+      throw invalid(`Only Claude Code runs on your Mac, with your own Claude plan. Pick Claude Code, or run ${agent.name} in Otterflo cloud.`);
+    }
+    if (!servesOf(mac.serves).agents.includes(MAC_HARNESS)) {
+      throw invalid(`The Otterflo app on ${mac.name} didn't find Claude Code and its ACP adapter. Set them up there, then try again.`);
+    }
+    return { ...agent, available: true };
   }
 
   /** Refuses an agent the runner can't run: 400 with why. */

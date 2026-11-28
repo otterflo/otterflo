@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultRule, NO_ASK_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
+import { ASK_ONLY_TOOLS, defaultRule, NO_ASK_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
 
 describe('tool groups for the agent rules page', () => {
   it('lists every tool once, by group, in the page order, leaving out empty groups', () => {
@@ -7,7 +7,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -15,6 +15,8 @@ describe('tool groups for the agent rules page', () => {
       ['list_versions', 'Read files and tasks'],
       ['search', 'Read files and tasks'],
       ['grep_files', 'Read files and tasks'],
+      ['workspace_map', 'Read files and tasks'],
+      ['describe_folder', 'Read files and tasks'],
       ['list_tasks', 'Read files and tasks'],
       ['get_task', 'Read files and tasks'],
       ['next_task', 'Read files and tasks'],
@@ -28,7 +30,9 @@ describe('tool groups for the agent rules page', () => {
       ['design_get_html', 'Read files and tasks'],
       ['design_check', 'Read files and tasks'],
       ['design_screenshot', 'Read files and tasks'],
+      ['read_document', 'Read files and tasks'],
       ['write_file', 'Write files'],
+      ['convert_document', 'Write files'],
       ['add_comment', 'Edit designs'],
       ['reply_comment', 'Edit designs'],
       ['resolve_comment', 'Edit designs'],
@@ -55,6 +59,8 @@ describe('tool groups for the agent rules page', () => {
       ['update_routine', 'Routines'],
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
+      ['git_push', 'Push to GitHub'],
+      ['use_secret', 'Use secrets'],
       ['webfetch', 'Fetch web pages'],
       ['post_message', 'Post to people'],
     ]);
@@ -72,12 +78,14 @@ describe('tool groups for the agent rules page', () => {
       'Routines',
       'Run shell commands',
       'Edit code',
+      'Push to GitHub',
+      'Use secrets',
       'Fetch web pages',
       'Post to people',
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -99,6 +107,8 @@ describe('tool groups for the agent rules page', () => {
     // Search only reads: Allowed unless a rule says otherwise.
     expect(shown.search).toEqual(['allowed', 'allowed/ask/off']);
     expect(shown.grep_files).toEqual(['allowed', 'allowed/ask/off']);
+    // The workspace map only reads: Allowed unless a rule says otherwise (contracts/workspace-map.md).
+    expect([shown.workspace_map, shown.describe_folder]).toEqual([['allowed', 'allowed/ask/off'], ['allowed', 'allowed/ask/off']]);
     // Routines: listing reads; making and changing one asks (contracts/routines.md).
     expect([shown.list_routines, shown.create_routine, shown.update_routine]).toEqual([
       ['allowed', 'allowed/ask/off'],
@@ -133,5 +143,19 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('webfetch', { '*': 'ask' }, false)).toBe('off');
     expect(ruleForTool('webfetch', { '*': 'allowed' }, false)).toBe('allowed');
     expect(ruleForTool('shell', {}, false)).toBe('ask');
+  });
+
+  it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {
+    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret']);
+    expect(rulesTaken('use_secret')).toEqual(['ask', 'off']);
+    expect(defaultRule('use_secret', false)).toBe('ask');
+    expect(ruleForTool('use_secret', {}, false)).toBe('ask');
+    // Neither a `*` of Allowed (Full access) nor a rule of Allowed opens it; Off holds.
+    expect(ruleForTool('use_secret', { '*': 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('use_secret', { use_secret: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('use_secret', { '*': 'off' }, false)).toBe('off');
+    expect(ruleForTool('use_secret', { '*': 'allowed', use_secret: 'off' }, false)).toBe('off');
+    // Runs' rules don't list it: the API applies it to the context's secrets.
+    expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
   });
 });

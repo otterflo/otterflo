@@ -35,6 +35,8 @@ export interface RunFile {
   model: RunModel;
   mcpToolTimeoutMs: number;
   maxSteps: number;
+  /** The inline workspace map for the run's person (contracts/workspace-map.md), or null. */
+  workspaceMap: string | null;
 }
 
 /** A run file that can't be used; its message says why, plainly. */
@@ -99,5 +101,6 @@ export function parseRunFile(parsed: unknown): RunFile {
     model: { provider: String(model!.provider), id: String(model!.id), api, baseUrl: String(model!.baseUrl), apiKey: String(model!.apiKey) },
     mcpToolTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 360_000,
     maxSteps: Number.isInteger(maxSteps) && maxSteps > 0 ? maxSteps : DEFAULT_MAX_STEPS,
+    workspaceMap: text(file.workspaceMap),
   };
 }

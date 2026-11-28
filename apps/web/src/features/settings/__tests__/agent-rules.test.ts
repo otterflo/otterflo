@@ -273,6 +273,23 @@ describe("tool groups (W23)", () => {
     expect(web([rule("webfetch", "allowed")]).rule).toBe("allowed");
   });
 
+  it("shows a * of Allowed as Ask for a tool that takes only Ask or Off (secrets in chats)", () => {
+    const useSecret: ToolInfo = {
+      tool: "use_secret",
+      title: "Use a secret in a chat",
+      source: "sandbox",
+      readOnly: false,
+      group: { id: "secrets", title: "Use secrets" },
+      default: "ask",
+      takes: ["ask", "off"],
+    };
+    const secrets = (rules: ToolRule[]) => toolGroups([...tools, useSecret], rules).find((group) => group.id === "secrets")!;
+    expect(secrets([]).rule).toBe("ask");
+    expect(secrets([rule("*", "allowed")]).rule).toBe("ask");
+    expect(secrets([rule("*", "off")]).rule).toBe("off");
+    expect(secrets([]).options.map((option) => option.value)).toEqual(["ask", "off"]);
+  });
+
   it("sets a section's tools in one go, and lets a following tool follow again", () => {
     const [group] = toolGroups(tools, [rule("list_files", "off"), rule("grep", "ask")]);
     expect(groupRuleChanges(group!, "off")).toEqual([

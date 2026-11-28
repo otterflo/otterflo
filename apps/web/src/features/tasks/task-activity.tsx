@@ -19,6 +19,8 @@ import { Markdown } from "@/lib/markdown";
 import { firstName, formatDay, timeAgo } from "./format";
 import { useAddComment } from "./queries";
 import { ApprovalCard, RunCard } from "./run-card";
+import { isGitPush } from "@/features/github/push-body";
+import { TaskGitPushCard, TaskRunGithub } from "@/features/github/task-code";
 import { fixNote, wasFixed } from "./task-fixes";
 import type { RunView } from "./run-events";
 import { AgentTile, PersonMark } from "./task-bits";
@@ -232,6 +234,8 @@ export function ActivityPanel({
                   onMoveBack={item.run.id === latestRunId ? onMoveBack : undefined}
                   onStartAgain={item.run.id === latestRunId && onStartAgain ? () => onStartAgain(item.run!) : undefined}
                   starting={starting}
+                  taskId={taskId}
+                  latest={item.run.id === latestRunId}
                 />
               );
             }
@@ -290,6 +294,8 @@ function RunItem({
   onMoveBack,
   onStartAgain,
   starting,
+  taskId,
+  latest,
 }: {
   item: ActivityItem;
   run: Run;
@@ -301,6 +307,9 @@ function RunItem({
   onMoveBack?: () => void;
   onStartAgain?: () => void;
   starting?: boolean;
+  taskId: string;
+  /** The task's newest run: GitHub's news about its branch shows under it (W115b). */
+  latest: boolean;
 }) {
   const forMe = run.startedBy.userId === me;
   const asking = forMe ? (live?.approvals ?? []).filter((approval) => !approval.resolved && approval.requestedFor.userId === me) : [];
@@ -313,9 +322,15 @@ function RunItem({
         at={timeAgo(item.at, now)}
       />
       <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} onStartAgain={onStartAgain} starting={starting} />
-      {asking.map((approval) => (
-        <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
-      ))}
+      {asking.map((approval) =>
+        // A push to GitHub (W115a) has its own card: the branch, its commits, Push and open.
+        isGitPush(approval.tool) ? (
+          <TaskGitPushCard key={approval.id} approval={approval} run={run} workspaceId={workspaceId} taskId={taskId} />
+        ) : (
+          <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
+        ),
+      )}
+      {latest ? <TaskRunGithub workspaceId={workspaceId} taskId={taskId} run={run} live={live} now={now} /> : null}
     </>
   );
 }

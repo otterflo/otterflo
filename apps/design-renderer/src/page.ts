@@ -2,7 +2,7 @@
 // `../assets/<name>` in an artboard resolves to ORIGIN/assets/<name>, which the renderer serves
 // from the call's own bytes. Everything else the page asks for is refused.
 import { sanitizeArtboard } from '@otterflo/design';
-import type { RenderArtboard, RenderFont } from './request.js';
+import { PAGE_SIZES, type PageSetup, type RenderArtboard, type RenderFont } from './request.js';
 
 export const ORIGIN = 'https://design.invalid';
 export const artboardUrl = (id: string) => `${ORIGIN}/artboards/${encodeURIComponent(id)}.html`;
@@ -34,6 +34,15 @@ const RESET = [
  */
 export const styleText = (css: string) => css.replace(/</g, '\\3c ');
 
+/**
+ * A paged PDF's page box (contracts/documents.md, "The renderer's paged PDFs"), after the call's
+ * CSS so it wins: the page's size and margins, and white paper. Made from checked numbers only.
+ */
+export function pagedCss(page: PageSetup): string {
+  const { width, height } = PAGE_SIZES[page.size];
+  return `@page { size: ${width}px ${height}px; margin: ${page.margin}px; }\nhtml, body { background: #ffffff; }`;
+}
+
 /** `@font-face` rules for the call's fonts, each served at fontUrl(index). */
 export function fontFaces(fonts: readonly RenderFont[]): string {
   return fonts
@@ -45,12 +54,12 @@ export function fontFaces(fonts: readonly RenderFont[]): string {
 }
 
 /** The artboard's page: the reset, the fonts, the call's CSS (the brand kit's variables), and the artboard, sanitized again. */
-export function pageHtml(artboard: RenderArtboard, css: string, fonts: readonly RenderFont[]): string {
+export function pageHtml(artboard: RenderArtboard, css: string, fonts: readonly RenderFont[], page?: PageSetup): string {
   const { html } = sanitizeArtboard(artboard.html);
   return [
     '<!doctype html>',
     '<html><head><meta charset="utf-8">',
-    `<style>${styleText(`${RESET}\n${fontFaces(fonts)}\n${css}`)}</style>`,
+    `<style>${styleText(`${RESET}\n${fontFaces(fonts)}\n${css}${page ? `\n${pagedCss(page)}` : ''}`)}</style>`,
     '</head><body>',
     html,
     '</body></html>',

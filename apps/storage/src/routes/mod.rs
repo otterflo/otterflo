@@ -12,7 +12,7 @@ mod tree;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts};
 use axum::http::{HeaderValue, Request, StatusCode};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use otterflo_chunk::MIN_CHUNK_SIZE;
 use serde_json::{Value, json};
@@ -73,6 +73,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/commit", post(sync::commit).layer(chunk_lists))
         .route("/v1/feed", get(feed::feed))
         .route("/v1/grep", post(grep::grep))
+        .route("/v1/grep/plan", post(grep::plan))
         .route("/internal/v1/workspaces", post(internal::create_workspace))
         .route(
             "/internal/v1/workspaces/{workspace_id}/roots",
@@ -83,6 +84,10 @@ pub fn router(state: AppState) -> Router {
             patch(internal::rename_root).delete(internal::archive_root),
         )
         .route("/internal/v1/workspaces/{workspace_id}/usage", get(internal::usage))
+        .route(
+            "/internal/v1/workspaces/{workspace_id}/repo-folders/{node_id}",
+            put(internal::mark_repo_folder).delete(internal::unmark_repo_folder),
+        )
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(

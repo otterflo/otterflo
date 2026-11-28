@@ -53,6 +53,9 @@ rusqlite = { version = "=0.43.0", features = ["bundled"] }
 notify = "=8.2.2"
 # uniffi 0.32.2 (2026-09-23): the Swift bindings.
 uniffi = { version = "=0.32.2", default-features = false }
+# ignore 0.4.34 (2026-10-27): a workspace folder's `.gitignore` files, read as git reads them
+# (src/folder_rules.rs). Its globset is held at 0.4.21 (2026-10-27) in Cargo.lock.
+ignore = "=0.4.34"
 
 [dev-dependencies]
 # SHA-256 for the PKCE challenge of the tests' desktop sign-in.

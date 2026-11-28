@@ -31,6 +31,26 @@ export interface Runner {
   activeRuns: number;
   createdBy: { userId: string; name: string } | null;
   createdAt: string;
+  /**
+   * A person's own Mac (contracts/remote-runners.md, "A person's Mac"): whose it is. Null, or left
+   * out by older servers, for a workspace runner.
+   */
+  person?: { userId: string; name: string } | null;
+  /** A Mac's "If this Mac sleeps" (D19): ask to finish in the cloud, or wait. Null for a workspace runner. */
+  whenAway?: WhenAway | null;
+  /** A Mac's Claude Code, as its last heartbeat said: version, plan and email. Null for a workspace runner. */
+  claudeCode?: RunnerClaudeCode | null;
+}
+
+/** A Mac's "If this Mac sleeps" (D19). */
+export type WhenAway = "ask" | "wait";
+
+/** What a Mac's Claude Code reports about itself (`claude auth status`): never a token. */
+export interface RunnerClaudeCode {
+  version: string | null;
+  /** "max", "pro": the plan Claude Code says it is signed in with. */
+  plan: string | null;
+  email: string | null;
 }
 
 /** A runner just added: its token is shown this once. */
@@ -38,8 +58,8 @@ export interface CreatedRunner extends Runner {
   token: string;
 }
 
-/** Where a run goes: the deployment's own runners, or a named remote runner. */
-export type Where = "cloud" | `runner:${string}`;
+/** Where a run goes: the deployment's own runners, a named remote runner, or the person's own Mac (W119). */
+export type Where = "cloud" | `runner:${string}` | `mac:${string}`;
 
 /** A runner that never connected, one that did and is gone quiet, or one at work. */
 export type RunnerPresence = "online" | "offline" | "never";
@@ -50,3 +70,5 @@ export const MAX_RUNNERS = 50;
 export const RUNNER_GRACE_MINUTES = 10;
 /** A runner with no heartbeat or poll for this long is offline. */
 export const ONLINE_SECONDS = 60;
+/** A run waits for an away Mac this long before the API ends it (contracts/remote-runners.md, "When the Mac is away"). */
+export const MAC_WAIT_HOURS = 24;

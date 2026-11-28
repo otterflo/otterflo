@@ -250,6 +250,24 @@ pub fn step_title(tool: &ToolRef, input: &Value, workdir: &str) -> String {
                 "See versions of {}",
                 workspace_path.unwrap_or_else(|| "a file".into())
             )),
+            // contracts/workspace-map.md.
+            "workspace_map" => Some(match workspace_path {
+                Some(path) if path != "/" => format!("Map {path}"),
+                _ => "Map the workspace".into(),
+            }),
+            "describe_folder" => Some(format!(
+                "Describe {}",
+                workspace_path.unwrap_or_else(|| "a folder".into())
+            )),
+            // contracts/documents.md.
+            "read_document" => Some(format!(
+                "Read {}",
+                workspace_path.unwrap_or_else(|| "a document".into())
+            )),
+            "convert_document" => Some(format!(
+                "Save {}",
+                field_text(input, "outputPath").unwrap_or_else(|| "a document".into())
+            )),
             "restore_version" => Some(
                 format!(
                     "Restore {} to version {}",
@@ -316,6 +334,11 @@ pub fn approval_details(tool: &ToolRef, input: &Value) -> String {
             }
             "read_file" => format!(
                 "It reads {} from the workspace.",
+                path.unwrap_or_else(|| "a file".into())
+            ),
+            "convert_document" => format!(
+                "It saves {} in the workspace, made from {}.",
+                field_text(input, "outputPath").unwrap_or_else(|| "a document".into()),
                 path.unwrap_or_else(|| "a file".into())
             ),
             _ => "It works in the workspace as the person who started the run.".into(),
@@ -595,6 +618,38 @@ mod tests {
         assert_eq!(
             title("otterflo_list_files", json!({})),
             "List the team folders"
+        );
+        assert_eq!(
+            title("otterflo_workspace_map", json!({})),
+            "Map the workspace"
+        );
+        assert_eq!(
+            title(
+                "otterflo_workspace_map",
+                json!({ "path": "/Marketing", "depth": 2 })
+            ),
+            "Map /Marketing"
+        );
+        assert_eq!(
+            title(
+                "otterflo_describe_folder",
+                json!({ "path": "/Marketing/Spring launch" })
+            ),
+            "Describe /Marketing/Spring launch"
+        );
+        assert_eq!(
+            title(
+                "otterflo_read_document",
+                json!({ "path": "/Finance/Q4 budget.xlsx", "sheet": "Summary" })
+            ),
+            "Read /Finance/Q4 budget.xlsx"
+        );
+        assert_eq!(
+            title(
+                "otterflo_convert_document",
+                json!({ "path": "/Finance/update.md", "to": "docx", "outputPath": "/Finance/update.docx" })
+            ),
+            "Save /Finance/update.docx"
         );
         assert_eq!(
             title(

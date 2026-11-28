@@ -7,6 +7,7 @@ import { RedisService } from '../../redis/services/redis.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { ChangeEventRef } from '../lib/files.js';
 import { SearchFilesService } from './search-files.service.js';
+import { SearchIndexService } from './search-index.service.js';
 
 /** Search's own consumer group on `otterflo:changes`, beside the activity log's `api` and the task index's `api-tasks`. */
 export const SEARCH_GROUP = 'api-search';
@@ -39,7 +40,9 @@ function isTransient(error: unknown): boolean {
  * `api-search` and applies each event (SearchFilesService). An event is acknowledged once
  * applied; a failed one is retried later without holding newer ones up, and skipped after
  * MAX_FAILURES failures that aren't storage or Postgres being down. A backfill repairs anything
- * missed. When the stream or the group disappears, the group is made again.
+ * missed. When the stream or the group disappears, the group is made again. Before acknowledging,
+ * it moves each workspace's grep watermark past the events it applied (contracts/search.md,
+ * "grep_files and the index"); a folder's event given up on holds the watermark back.
  */
 @Injectable()
 export class SearchFilesConsumer implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -52,6 +55,7 @@ export class SearchFilesConsumer implements OnApplicationBootstrap, BeforeApplic
   constructor(
     private readonly redisService: RedisService,
     private readonly files: SearchFilesService,
+    private readonly index: SearchIndexService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -148,26 +152,47 @@ export class SearchFilesConsumer implements OnApplicationBootstrap, BeforeApplic
     });
 
     const done: string[] = [];
+    // Each workspace's events applied in this batch (or covered by a later one for the same file).
+    const applied = new Map<string, number[]>();
+    const record = (event: ChangeEventRef) => {
+      if (typeof event.workspaceId !== 'string' || !Number.isSafeInteger(event.seq)) return;
+      applied.set(event.workspaceId, [...(applied.get(event.workspaceId) ?? []), event.seq]);
+    };
     for (const [i, [id]] of live.entries()) {
       const event = events[i];
       if (!event || (event.nodeKind === 'file' && lastForFile.get(event.nodeId) !== i)) {
         done.push(id);
+        if (event) record(event);
         continue;
       }
       try {
         await this.files.applyEvent(event);
         done.push(id);
+        record(event);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         const failures = isTransient(error) ? 0 : await this.countFailure(id);
         if (failures >= MAX_FAILURES) {
           this.logger.error(`Skipping change event ${id} for search after ${failures} failures: ${reason}`);
           done.push(id);
+          // grep reads the file until it is indexed again; a folder's event stays a gap.
+          if (event.nodeKind === 'file') {
+            const marked = await this.files.giveUp(event).then(
+              () => true,
+              (markError: unknown) => {
+                this.logger.warn(`Change event ${id} holds grep's watermark back: ${markError instanceof Error ? markError.message : String(markError)}`);
+                return false;
+              },
+            );
+            if (marked) record(event);
+          }
         } else {
           this.logger.warn(`Change event ${id} not in search yet: ${reason}`);
         }
       }
     }
+    // Before the acknowledgment: if this fails, the batch comes back and is applied again.
+    for (const [workspaceId, seqs] of applied) await this.index.markApplied(workspaceId, seqs);
     if (done.length) {
       await this.redis!.xack(CHANGES_STREAM, SEARCH_GROUP, ...done);
       await this.redis!.del(...done.map(failuresKey));

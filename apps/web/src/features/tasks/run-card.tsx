@@ -16,6 +16,7 @@ import {
   Globe02Icon,
   HistoryIcon,
   HugeiconsIcon,
+  LaptopIcon,
   PencilEdit02Icon,
   ServerStack01Icon,
   Wrench01Icon,
@@ -31,6 +32,9 @@ import { EndedBadge, endingRunnerName, RunnerEndedBody, RunnerWaitNotice, runner
 import { PresenceDot } from "@/features/runners/runner-mark";
 import { ranFor, runnerEnding, runnerWait } from "@/features/runners/run-wait";
 import { presenceOf } from "@/features/runners/status";
+import { PLAN_COST_TEXT } from "@/features/runners/macs";
+import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
+import { useMacRun } from "@/features/runners/use-mac-run";
 import { BudgetStopNotice } from "@/features/spend/ask";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
@@ -48,6 +52,7 @@ const placeLabels: Record<SandboxKind, string> = {
   runner: "Runner",
   desktop: "Desktop app",
   hosted: "Otterflo cloud",
+  mac: "Their Mac",
 };
 
 /** What a run looks like now: its events when followed, else the run as the activity has it. */
@@ -122,6 +127,8 @@ export function RunCard({
   const wait = active ? runnerWait({ status: state.status, createdAt: run.createdAt, runnerId }, runner, now) : null;
   const ending = state.status === "failed" ? runnerEnding(state.error, { onRemoteRunner: Boolean(runnerId) }) : null;
   const runnerName = ending ? endingRunnerName(ending, runner) : null;
+  // A run on its person's own Mac (W119): teammates see "on Alex's Mac", its person sees it wait while the Mac sleeps.
+  const onMac = useMacRun(run, state.status, me, steps.length);
 
   const right =
     state.status === "waiting_approval" ? (
@@ -149,8 +156,9 @@ export function RunCard({
     );
 
   const files = state.changedFiles.length;
-  const spend =
-    state.usage.costCents !== null && state.usage.costCents !== undefined
+  const spend = onMac.mac
+    ? PLAN_COST_TEXT
+    : state.usage.costCents !== null && state.usage.costCents !== undefined
       ? `${dollars(Math.round(state.usage.costCents))} of ${dollars(run.budget.maxCostCents)}`
       : `${run.budget.maxMinutes} min budget`;
 
@@ -161,6 +169,7 @@ export function RunCard({
         <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
           <span className="font-semibold text-foreground">{name}</span> {ending ? `on ${runnerName}` : `for ${who}`}
         </span>
+        {onMac.mac && !ending ? <MacChip name={onMac.mac.name} /> : null}
         {right}
       </div>
 
@@ -204,7 +213,17 @@ export function RunCard({
           </Line>
         ))}
 
-        {wait ? (
+        {onMac.wait ? (
+          <MacWaitCard
+            wait={onMac.wait}
+            choice={onMac.choice}
+            onFinishInCloud={onMac.onFinishInCloud}
+            finishing={onMac.finishing}
+            onWait={onMac.onWait}
+            cloudCost={onMac.cloudCost}
+            className="my-1"
+          />
+        ) : wait ? (
           <RunnerWaitNotice wait={wait} runner={runner} className="my-1" />
         ) : state.status === "queued" ? (
           <Line icon={<RunStatusIcon status="queued" />} className="text-muted-foreground">
@@ -212,7 +231,7 @@ export function RunCard({
           </Line>
         ) : null}
 
-        {state.status === "running" && !current && asking.length === 0 && !wait ? (
+        {state.status === "running" && !current && asking.length === 0 && !wait && !onMac.wait ? (
           <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
             {live?.streaming ? "Writing" : "Working"}
           </Line>
@@ -298,11 +317,18 @@ export function RunCard({
       </div>
 
       <div className="flex h-9 shrink-0 items-center gap-1.5 border-t border-border px-3 text-xs text-muted-foreground">
-        <HugeiconsIcon icon={runnerId ? ServerStack01Icon : CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+        <HugeiconsIcon icon={onMac.mac ? LaptopIcon : runnerId ? ServerStack01Icon : CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           {runner ? <PresenceDot presence={presenceOf(runner)} /> : null}
           <span className="truncate">
-            {runnerId ? (runner?.name ?? "A runner") : run.sandbox ? placeLabels[run.sandbox.kind] : "Otterflo"} · {spend}
+            {onMac.mac
+              ? onMac.mac.name
+              : runnerId
+                ? (runner?.name ?? "A runner")
+                : run.sandbox
+                  ? (placeLabels[run.sandbox.kind] ?? "Otterflo")
+                  : "Otterflo"}{" "}
+            · {spend}
           </span>
         </span>
         {!active && run.finishedAt ? <span className="shrink-0">{timeAgo(run.finishedAt, now)}</span> : null}

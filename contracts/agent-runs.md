@@ -19,7 +19,7 @@ A run is one agent working for one person, on a chat message or a task.
 | `mode` | `ask_before_changes` (the default), `accept_edits` or `full_access`: see "Run modes" |
 | `budget` | `{ maxCostCents, maxMinutes }`. Default `{ 500, 30 }`. `maxCostCents` is capped by the person's role (`runBudgetCaps`), and the run also spends only what fits in the monthly budgets that charge it (`contracts/spend.md`) |
 | `usage` | `{ inputTokens, outputTokens, costCents }`. `costCents` is null when the model has no price in the runner's price table |
-| `sandbox` | `{ kind }`: `docker` (development and self-host), `runner`, `desktop` or `hosted`, from a task run's `where`: where a coding agent runs. `{ kind: "runner", runnerId }` for a run sent to a remote runner (`where: "runner:<id>"`, `contracts/remote-runners.md`), whatever its agent. Null for the built-in agent on the server's own runner |
+| `sandbox` | `{ kind }`: `docker` (development and self-host), `runner`, `desktop` or `hosted`, from a task run's `where`: where a coding agent runs. `{ kind: "runner", runnerId }` for a run sent to a remote runner (`where: "runner:<id>"`, `contracts/remote-runners.md`), whatever its agent. `{ kind: "mac", runnerId, name }` for a run its person sent to their own Mac (`where: "mac:<id>"`: Claude Code on their Claude plan, `contracts/remote-runners.md`, "A person's Mac"). Null for the built-in agent on the server's own runner |
 | `summary` | Set when the run finishes |
 | `error` | Set when the run failed |
 | `changedFiles` | Workspace paths the agent changed, set when the run ends |
@@ -27,16 +27,18 @@ A run is one agent working for one person, on a chat message or a task.
 | `contentHidden` | True for an owner or admin looking at someone else's chat run: `summary`, `error`, `changedFiles` and `conflicts` are left out (null or empty), and its events can't be read. See "Who can see runs" |
 | `posts` | True when the workspace's `agentPosts` was on as the run was created: the agent talks to people with `post_message`, and its events are its session ("Posts and the session"). It never changes after |
 | `routineId`, `firingId` | The routine and its firing that started the run (`contracts/routines.md`), or null. A routine's run is an ordinary chat or task run acting for the routine's owner |
+| `sessionId` | The session whose sandbox the run works in ("Sessions"), or null (a run sent to a remote runner, or from before sessions) |
 | `createdAt`, `startedAt`, `finishedAt` | `finishedAt` is set with the run's last event |
 
 ## Endpoints (product API)
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `POST /v1/chats/:chatId/messages` | `{ content, attachments?, agent?: { id, model?, where? } }`. `agent.where` (`runner:<id>`) sends that message's run to a remote runner (`contracts/remote-runners.md`) | `201` Message. If an agent is named, or the chat has a default agent, it also starts a run, and the response includes `runId`. A named agent becomes the chat's (`Chat.agentId`); without one, the workspace's `defaultAgent` answers. `409` while a run is still going in the chat; `400` for an unknown agent, one this server can't start, or one the workspace turned off ("<agent> is turned off for this workspace…") |
-| `POST /v1/tasks/:taskId/runs` | `{ agent, model?, where?, budget?, mode? }`. `where` is `docker`, `runner`, `desktop`, `hosted`, or `runner:<id>`: a remote runner, checked at start (`contracts/remote-runners.md`, "Where a run goes") | `201` Run, with `kind: "task"`. The task moves to In progress, assigned to the agent, and to In review when the run finishes, assigned back to the person. `409` while a run is on the task; `403` for a mode above the workspace's `maxRunMode`; `403` `run_budget_over_cap` for a `budget.maxCostCents` above the person's role cap, `403` `budget_spent` when a monthly budget that charges the run is spent, `400` `model_unpriced` for a model with no price when one charges it (`contracts/spend.md`, "Starting a run"); `503` `unavailable` when the run could not be queued. Details in `contracts/tasks-api.md`, "Agent runs" |
+| `POST /v1/chats/:chatId/messages` | `{ content, attachments?, agent?: { id, model?, where? } }`. `agent.where` (`runner:<id>`) sends that message's run to a remote runner, `mac:<id>` to the sender's own Mac (`contracts/remote-runners.md`) | `201` Message. If an agent is named, or the chat has a default agent, it also starts a run, and the response includes `runId`. A named agent becomes the chat's (`Chat.agentId`); without one, the workspace's `defaultAgent` answers. `409` while a run is still going in the chat; `400` for an unknown agent, one this server can't start, or one the workspace turned off ("<agent> is turned off for this workspace…") |
+| `POST /v1/tasks/:taskId/runs` | `{ agent, model?, where?, budget?, mode?, fixesCheck? }` (`fixesCheck`: `contracts/github.md`, "Fixing a failed check"). `where` is `docker`, `runner`, `desktop`, `hosted`, `runner:<id>`: a remote runner, checked at start (`contracts/remote-runners.md`, "Where a run goes"), or `mac:<id>`: the person's own Mac (`contracts/remote-runners.md`, "A person's Mac") | `201` Run, with `kind: "task"`. The task moves to In progress, assigned to the agent, and to In review when the run finishes, assigned back to the person. `409` while a run is on the task; `403` for a mode above the workspace's `maxRunMode`; `403` `run_budget_over_cap` for a `budget.maxCostCents` above the person's role cap, `403` `budget_spent` when a monthly budget that charges the run is spent, `400` `model_unpriced` for a model with no price when one charges it (`contracts/spend.md`, "Starting a run"); `503` `unavailable` when the run could not be queued. Details in `contracts/tasks-api.md`, "Agent runs" |
 | `GET /v1/runs/:runId` | | Run, for those who can see it ("Who can see runs"). In a shared chat, a reader gets `summary` and `error` null once the run used a folder they can't open, and `changedFiles` and `conflicts` without the paths in such folders (`contracts/chat-sharing.md`) |
 | `GET /v1/runs/:runId/events?since=<seq>` | | Server-sent events (below), with a shared chat's hidden parts for the reader. `403` for an owner or admin on a chat run whose chat isn't shared with them |
+| `POST /v1/runs/:runId/finish-in-cloud` | | `201` the new Run: a run waiting for its person's Mac stops, and carries on in Otterflo cloud (`contracts/remote-runners.md`, "When the Mac is away"). Its person only |
 | `POST /v1/runs/:runId/stop` | | `202`. `403` for someone who can see the run but may not stop it (a task's team; a member a chat is shared with, unless the run acts for them) |
 | `GET /v1/workspaces/:id/runs?status=&limit=&startedBy=` | owner or admin; anyone with `startedBy=me` | `200` Run[], newest first. `status` is `active` (queued, running or waiting for an approval), `all` (the default), or statuses separated by commas; `limit` 1–200 (default 100). `startedBy=me`: only the runs the caller started, chat and task runs alike; every member may ask for that. Someone else's chat runs come with `contentHidden: true`. Members asking for more than their own get `403` |
 | `GET /v1/workspaces/:id/approvals?status=&since=&limit=` | | The caller's approvals, for the Inbox, newest first by when each was answered or ended (a pending one: when it was asked). `status`: `pending` (the default), `all`, or statuses separated by commas (`allowed,denied,expired` for what they handled); `400` for an unknown one. `since`: only those answered or ended (pending: asked) at or after it, such as the start of today. `limit` 1–200, default 200 |
@@ -60,13 +62,14 @@ Server-sent events. Each has an `event:` name, an `id:` (its `seq`) and JSON `da
 | `run.started` | `{ run }` |
 | `message.delta` | `{ text }`: the assistant's text as it streams |
 | `message.completed` | `{ messageId, text }`. The message is also saved to the chat, as the agent for the person, with `runId`. The runner sends `{ text }`; the API adds `messageId` (null for task runs). The text since the last `message.completed` makes one message, so a run has one before each approval and one at the end. A run with `posts` saves none: its text is its session, and `messageId` is null |
-| `step.started` | `{ stepId, tool: { name, server }, title }`. The title is short and plain, for example "Read Q4 roadmap.md". The runner also sends `input`: the call's arguments that are strings or lists of strings, each cut to 4,096 characters (a list of more than 100 items is left out). The API reads where the call works from it, for a shared chat's hidden parts (`contracts/chat-sharing.md`), and never stores it or sends it to clients. For a coding agent's own tools, paths become workspace paths (ACP `locations` included), and there is no `input` when such a path stands for no workspace path: outside the run's folder, or in a chat run, which copies nothing in. For the built-in agent, `input` comes from its step's `rawInput`, and there is none when that was cut. A step without it counts as using every folder its person can open |
+| `step.started` | `{ stepId, tool: { name, server }, title }`. The title is short and plain, for example "Read Q4 roadmap.md". The runner also sends `input`: the call's arguments that are strings or lists of strings, each cut to 4,096 characters (a list of more than 100 items is left out). The API reads where the call works from it, for a shared chat's hidden parts (`contracts/chat-sharing.md`), and never stores it or sends it to clients. For a coding agent's own tools, paths become workspace paths (ACP `locations` included), and there is no `input` when such a path stands for no workspace path: outside the run's folder, or in a chat run that copies nothing in. With the workspace view, a chat run's paths under `/workspace` are workspace paths (`contracts/workspace-view.md`, "A run with the view"). For the built-in agent, `input` comes from its step's `rawInput`, and there is none when that was cut. A step without it counts as using every folder its person can open |
 | `step.finished` | `{ stepId, status: "ok" \| "error" \| "denied", summary }`, plus `answer` for a chat run's Otterflo `query_source` or `describe_source` step that worked: what the call returned to the agent ("Database answers", below) |
 | `approval.requested` | `{ approval }` (below) |
 | `approval.resolved` | `{ approvalId, status, decision, by, message }`. `status` is `allowed`, `denied` or `expired`. `message` is what the person said with the answer (a denial's reason, as the agent hears it), or null; replaying the events later gives the same. Written by the API when the person answers, and by the MCP server when a call it held expires (`decision`, `by` and `message` are then null) |
 | `run.finished` | `{ status, summary, usage, changedFiles, conflicts }`. `status` is `finished`, or `stopped` when a person stopped the run or a budget ran out (`summary` says which). `conflicts` lists the files someone else saved during the run, which the agent's version did not overwrite; the summary names them too. After `run.stopped` the status stays `stopped`, even when the runner says `finished` (the agent finished as the stop came) |
 | `run.failed` | `{ error }`, plus `usage`, `changedFiles`, `conflicts` and `summary` when the runner sends them: they are kept on the run and in the event. After `run.stopped` the run stays `stopped`, with the error |
 | `post.created` | `{ messageId, text, attachments: [{ nodeId }], source: "post" }`: the agent posted in its chat with `post_message` (chat runs with `posts` only). The MCP server adds it to the run's events; the API saves the message as it stores the event, so it has `messageId`. Readers who can't open a folder the post depends on get `{ messageId, source, hidden: true, sources, dataSources }` |
+| `view.roots` | `{ roots: [rootId] }`, 1 to 500 share root ids: folders the run's workspace view touched that the runner hasn't reported for the run yet ("Storage proxy", `contracts/workspace-view.md`, "Reporting reads"). Runner to API only: the API records them in `run_roots`, for chat and task runs, as a step at the event's `seq` named `workspace-view`, and stores the event for the order of hidden parts, but **never sends it to clients**: their `seq`s skip it. In a chat run, everything after it counts as having used those folders (`contracts/chat-sharing.md`) |
 | `run.stopped` | `{ by }`: who asked to stop. Written by the API at once, so the run shows `stopped`; the runner then ends the run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends right away; once a runner has read its context, the stop goes to that runner. A stopped run the runner never ends gets `run.finished` (status `stopped`) from the API after 10 minutes without an event |
 
 In a shared chat, each reader gets these events with the parts they can't open hidden (and a hidden post as above): a step that used such a folder as `{ stepId, hidden: true, source }` (or, for a data source looked at more openly than the reader may see it now, `{ stepId, hidden: true, dataSource }`), and once the run used one, its `message.delta`, `message.completed`, approval cards and `run.finished` or `run.failed` with `hidden: true`, `sources` and `dataSources` in place of what the agent wrote (`contracts/chat-sharing.md`, "Hidden parts"). The API's own `roots`, `sourceUses`, `answerKey` and `answerUse` on stored events never reach a client.
@@ -190,7 +193,7 @@ A run picks a mode on top of the tool rules. The context's `rules` already have 
 | Mode | Value | What changes |
 |---|---|---|
 | Ask before changes | `ask_before_changes` (default) | Nothing: the person's rules as they are |
-| Accept edits | `accept_edits` | Edit tools run without asking: `write_file`, `create_task`, `update_task`, and the sandbox's `edit`. `restore_version` and the sandbox's `shell` still ask |
+| Accept edits | `accept_edits` | Edit tools run without asking: `write_file`, `convert_document` (`contracts/documents.md`), `create_task`, `update_task`, and the sandbox's `edit`. `restore_version`, the sandbox's `shell` and `git_push` still ask |
 | Full access | `full_access` | Every tool runs without asking (`*` is Allowed), except tools that are Off |
 
 - A mode only lets more run. Off always holds.
@@ -205,9 +208,9 @@ One set of rules, in the same settings, covers every tool a run can use:
 
 | Key | Tool | Enforced by | With no rule |
 |---|---|---|---|
-| `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `list_tasks`, `get_task`, `next_task`, `list_sources`, `describe_source`, `list_routines` | Otterflo MCP tools that only read (`readOnlyHint`) | The MCP server | Allowed |
+| `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `workspace_map`, `describe_folder`, `read_document`, `list_tasks`, `get_task`, `next_task`, `list_sources`, `describe_source`, `list_routines` | Otterflo MCP tools that only read (`readOnlyHint`) | The MCP server | Allowed |
 | `query_source` | A read-only query on a data source (`contracts/data-sources.md`). It only reads, but its rows go to the agent's model provider | The MCP server | Ask |
-| `write_file`, `restore_version`, `create_task`, `update_task` | Otterflo MCP tools that change something | The MCP server | Ask |
+| `write_file`, `convert_document`, `restore_version`, `create_task`, `update_task` | Otterflo MCP tools that change something (`convert_document`: `contracts/documents.md`) | The MCP server | Ask |
 | `create_routine`, `update_routine` | Make or change a routine, which acts for the run's person (`contracts/routines.md`, "MCP tools"). A run a routine started gets a tool error instead | The MCP server | Ask |
 | `post_message` | Posting to people: the run's own chat, or a comment on a task run's own task ("Posts and the session"). Offered to runs with `posts` only | The MCP server | Allowed: it writes only where the run already works |
 | `shell` | A coding agent's commands in its sandbox | The runner | Ask |
@@ -215,6 +218,8 @@ One set of rules, in the same settings, covers every tool a run can use:
 | `read` | Reading files in the sandbox | The runner | Allowed |
 | `glob`, `grep`, `skill` | Finding and searching files, loading skills | The runner | Follow `read` |
 | `webfetch` | Fetching web pages. Allowed also gives the run's sandbox the internet, when the server allows it (`SANDBOX_EGRESS`); Off gives it none. A rule set for it is Allowed or Off: a sandbox can't ask before each connection, so `ask` answers `400`, and a `*` of Ask makes it Off. Full access, or a `*` of Allowed, opens it like any tool that isn't Off | The runner | Off |
+| `git_push` | A push to GitHub from a task run's checkout, through the runner's git proxy ("Git proxy"). It leaves Otterflo: GitHub's history, CI and people's notifications can't be rewound from here | The runner | Ask |
+| `use_secret` | A chat run getting one of the workspace's secrets as an environment variable (`contracts/secrets.md`, "Chats"). Ask or Off only: never Allowed, and no mode or `*` of Allowed opens it | The API (the context's `secrets`) and the runner (the card) | Ask |
 | `*` | Every tool without a rule of its own | Both | |
 | any other name | MCP tools of connections, as they appear | The MCP server that offers them | Ask, unless read-only |
 
@@ -224,8 +229,8 @@ One set of rules, in the same settings, covers every tool a run can use:
 
 | `group.id` | `group.title` | Tools |
 |---|---|---|
-| `read` | Read files and tasks | `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `list_tasks`, `get_task`, `next_task`, `read`, `glob`, `grep`, `skill` |
-| `write` | Write files | `write_file` |
+| `read` | Read files and tasks | `list_files`, `read_file`, `search_files`, `list_versions`, `search`, `grep_files`, `workspace_map`, `describe_folder`, `list_tasks`, `get_task`, `next_task`, `read`, `glob`, `grep`, `skill`, `read_document` |
+| `write` | Write files | `write_file`, `convert_document` |
 | `move` | Move, rename and delete | none yet, so it is left out |
 | `restore` | Restore old versions | `restore_version` |
 | `tasks` | Create and update tasks | `create_task`, `update_task` |
@@ -233,6 +238,8 @@ One set of rules, in the same settings, covers every tool a run can use:
 | `routines` | Routines | `list_routines`, `create_routine`, `update_routine` |
 | `shell` | Run shell commands | `shell` |
 | `code` | Edit code | `edit` |
+| `git` | Push to GitHub | `git_push` |
+| `secrets` | Use secrets | `use_secret`: Ask or Off only |
 | `web` | Fetch web pages | `webfetch`: Allowed or Off only |
 | `post` | Post to people | `post_message` |
 - The runner also reads `bash` for `shell`, and `write` and `patch` for `edit`, and `<server>:<tool>` or `<server>:*` for MCP tools. The API's rules use the plain names above.
@@ -287,7 +294,7 @@ The MCP server applies the run's rules, with the run's mode and the workspace's 
 - It takes runs from the product API, which enqueues them on the Redis stream `otterflo:runs`, and reports progress by appending events to `otterflo:run-events` ("Runner protocol"). The API serves those to clients and writes messages and steps to its own tables.
 - **Remote mode** (`otterflo-runner remote`, `contracts/remote-runners.md`): the same program on a customer's machine, for the runs sent to it (`where: "runner:<id>"`). It dials out over HTTPS with a runner token, claims each run, and makes the same calls with the run's lease at public paths (`/v1/runner/runs/:runId/…`) instead of the service token and Redis. A run sent to a remote runner never goes on `otterflo:runs`, and its context has no model key: the runner uses its own.
 - Every run gets a sandbox. The built-in agent is its own image speaking ACP (`contracts/builtin-agent.md`); coding agents run in theirs ("Agent kinds").
-- It acts with tokens the API mints for the run: MCP access as "<agent> for <person>", and storage tokens narrowed to a task run's folder.
+- It acts with tokens the API mints for the run: MCP access as "<agent> for <person>", and storage tokens that read what the person can open and write only where the run may change files (`contracts/access-token.md`, "Run tokens").
 - Model providers come from the workspace's settings, and every model call goes through the runner's model proxy, so no real key enters a sandbox ("Model proxy"). A development fallback reads `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from the runner's environment (in development, `apps/runner/.env`, which is never committed). Tests use scripted models.
   - The fallback serves only a model the workspace has no provider for (the context's `model.providerId` is null), at the provider's own address. It never serves a workspace that added its own provider, and never goes to a `baseUrl` a workspace chose.
   - A workspace key the API can't decrypt (`model.keyUnreadable`) fails the run: "The <provider> key saved for this workspace can't be read, so the run can't call the model. An owner or admin can add the key again under model providers."
@@ -313,8 +320,8 @@ The API and the runners talk through three Redis streams and three internal endp
 - **Context.** The runner reads what a run needs with `GET /internal/runs/:runId/context`, using the agents service token (`AGENTS_SERVICE_TOKEN`). The decrypted key stays in the runner's memory. It is never logged, never written to Redis, and never enters a sandbox.
   - `model.providerId` is the workspace's model provider that serves the run's model, or null when it has none: only then may the runner's development key serve it ("Runner"). `model.keyUnreadable` is true when that provider has a key the API can't decrypt; `apiKey` is null then, and the run fails with a message saying so.
   - The runner tries the context again while the API is unreachable or answers `5xx` (an API restart), for about a minute. A run whose context can't be read ends with `run.failed`.
-- **Context, in full.** `{ run, instruction, history, model: { provider, id, apiKey, baseUrl, providerId, keyUnreadable, prices }, mcp: { url, token, expiresAt }, rules, budget, spend, person: { userId, name }, workspace: { id, name }, folder, storageUrl, fastModel, approvalTimeoutSeconds }`. `model.prices` is the workspace's prices for the provider's models, `[{ model, input, output, cachedInput }]` in US dollars per million tokens, for models the runner's table doesn't price. `spend` is `{ borrow: true, sliceCents }` when the run spends money from the workspace's budgets, else null (`contracts/spend.md`, "Slices"). `fastModel` is `{ provider, id }`: where an agent's small, quick calls go ("Fast model"). `approvalTimeoutSeconds` is `MCP_APPROVAL_TIMEOUT_SECONDS`: how long a card waits. `history` is the chat's earlier messages, oldest first: `[{ role: "user" | "assistant", content, name }]`, as the run's person reads the chat: agents' messages hidden from them in a shared chat are left out (`contracts/chat-sharing.md`), and earlier runs with `posts` add their summaries ("Posts and the session"). `instruction` adds the paths of attached files, and for a coding agent's run with `posts`, the line about `post_message` ("Posts and the session"). `rules` have the run's mode applied, capped at the workspace's `maxRunMode`. `folder` is the workspace folder a task run works in (its project folder, or its team folder), as the task is now, such as `/Marketing/Spring launch`; it is null for chat runs. A coding agent's run copies it in. `storageUrl` is the storage service as the API reaches it (`STORAGE_INTERNAL_URL`). `404`: the run is gone; `403`: its person left the workspace.
-- **Storage tokens.** `POST /internal/runs/:runId/storage-token` (agents service token) returns `{ token, expiresAt }`: a storage token for a task run's agent, as "<agent> for <person>", for the share root of the run's folder only. Tokens live 10 minutes; the runner asks again as it needs, and tries again for about a minute while the API is down, as for the context. `404`: the run is gone; `409`: the run's last event is stored; `400`: a chat run; `403`: the person left the workspace or can no longer reach the folder.
+- **Context, in full.** `{ run, instruction, history, model: { provider, id, apiKey, baseUrl, providerId, keyUnreadable, prices }, mcp: { url, token, expiresAt }, rules, budget, spend, person: { userId, name }, workspace: { id, name }, folder, storageUrl, fastModel, approvalTimeoutSeconds, session, repos, secrets, workspaceMap }`. `workspaceMap` is the inline workspace map, as Markdown, or null: a task run's team folder; a chat run's folders its person can open, narrowed in an already shared chat to what every reader can open, which count as used from the run's start (`contracts/workspace-map.md`, "The run context"). The runner reads the context before it sends `run.started`. `session` is `{ id, key }`: the run's session ("Sessions"), or null. `repos` is the GitHub repos mounted in a task run's folder, each with its branch and a token for the git proxy (`contracts/github.md`, "Runs"), or `[]`. `secrets` is `[{ name, valueRef, ask, scope }]`: the workspace's secrets the run may get, by reference, never their values; the runner fetches the values right before the agent starts (`contracts/secrets.md`, "API to runner"), or `[]`. `model.prices` is the workspace's prices for the provider's models, `[{ model, input, output, cachedInput }]` in US dollars per million tokens, for models the runner's table doesn't price. `spend` is `{ borrow: true, sliceCents }` when the run spends money from the workspace's budgets, else null (`contracts/spend.md`, "Slices"). `fastModel` is `{ provider, id }`: where an agent's small, quick calls go ("Fast model"). `approvalTimeoutSeconds` is `MCP_APPROVAL_TIMEOUT_SECONDS`: how long a card waits. `history` is the chat's earlier messages, oldest first: `[{ role: "user" | "assistant", content, name }]`, as the run's person reads the chat: agents' messages hidden from them in a shared chat are left out (`contracts/chat-sharing.md`), and earlier runs with `posts` add their summaries ("Posts and the session"). `instruction` adds the paths of attached files, and for a coding agent's run with `posts`, the line about `post_message` ("Posts and the session"). `rules` have the run's mode applied, capped at the workspace's `maxRunMode`. `folder` is the workspace folder a task run works in (its project folder, or its team folder), as the task is now, such as `/Marketing/Spring launch`; it is null for chat runs. A coding agent's run copies it in. `storageUrl` is the storage service as the API reaches it (`STORAGE_INTERNAL_URL`). `404`: the run is gone; `403`: its person left the workspace.
+- **Storage tokens.** `POST /internal/runs/:runId/storage-token` (agents service token) returns `{ token, expiresAt }`: a storage token for the run's agent, as "<agent> for <person>", with `list` and `read` on what the person can open, narrowed for a chat already shared when the run started, and `write` only on a task run's folder's share root (`contracts/access-token.md`, "Run tokens"). Tokens live 10 minutes; the runner asks again as it needs, and tries again for about a minute while the API is down, as for the context. `404`: the run is gone; `409`: the run's last event is stored; `403`: the person left the workspace, or can no longer reach a task run's folder. Chat runs get tokens too since 2026-11-27 (before, `400`), for their workspace view; one whose narrowing leaves no root gets a token with none. A remote runner's route (`POST /v1/runner/runs/:runId/storage-token`) is unchanged: a task run's folder's root only, and `400` for a chat run, as a remote runner never mounts the view.
 - **Approvals that time out.** `POST /internal/runs/:runId/approvals/:approvalId/expire` (agents service token): a card of the runner's that nobody answered within `approvalTimeoutSeconds`. The card expires and the API adds `approval.resolved` with `status: "expired"`. It returns `{ status: "expired", decision: null, message: null, expired }`, or, when the person decided first, `{ status: "allowed" | "denied", decision, message, expired }`, and the runner uses that decision. `expired` counts the run's expired approvals, this one included. A card not stored yet expires when it is. `404` for ids that aren't UUIDs.
 - **`/internal` is never public.** The runner calls the API inside the network (`API_INTERNAL_URL`, `http://api:4302` in Docker). The public proxy answers `404` for `/internal` on the API's host, in any letter case, in development as in production.
 - **Numbering.** The API numbers events (`seq`) as it stores them. The runner sends them in order and does not number them.
@@ -327,7 +334,7 @@ The API and the runners talk through three Redis streams and three internal endp
 - **Several API instances.** One instance at a time reads `otterflo:run-events`: the one holding a Postgres advisory lock, which it also writes with. Every instance serves server-sent events, told of new events over Redis pub/sub (`otterflo:run-events:live`). Its connection uses TCP keepalives on both ends and a statement timeout, so a network partition frees the lock within about a minute.
 - **What is stored.** Text in events loses NUL and any half character (a lone UTF-16 surrogate becomes U+FFFD), and is cut by characters, never in the middle of one. The runner keeps and streams at most 204,800 UTF-16 units of one message; the rest is dropped. An entry Postgres still can't store is kept aside in `run_event_failures`, acknowledged, and the stream moves on; a run's last event that can't be stored is replaced by one that ends the run, without what was lost.
 - **Run ended.** Inside the API, `RunsService.onRunEnded(listener)` gets `{ runId, workspaceId, kind, chatId?, taskId?, status, summary, changedFiles, startedBy }` once a run's last event is stored. The instance that reads the stream calls the listeners beside its event loop, a few runs at a time, so a slow listener holds up no events. They are called at least once: when one throws, or the instance stops first, all of the run's listeners are called again later (after 30 seconds, then twice as long each time, up to an hour), until every one succeeds. Listeners must be safe to repeat, and should throw only for what another try can fix.
-- **The runner's records.** Each runner keeps a record of its runs and a heartbeat in Redis (`otterflo:runner:*`, its own keys). A claim makes a run start once, whichever runner reads it. A runner that starts again ends the runs it still has on record (`run.failed`, "The runner stopped while <agent> was working on this run. It can't pick up where it left off yet, so start the run again.") and removes the sandboxes and networks it left behind.
+- **The runner's records.** Each runner keeps a record of its runs and a heartbeat in Redis (`otterflo:runner:*`, its own keys). A claim makes a run start once, whichever runner reads it. A runner that starts again ends the runs it still has on record (`run.failed`, "The runner stopped while <agent> was working on this run. It can't pick up where it left off yet, so start the run again.") and removes the sandboxes and networks it left behind, except its sessions' ("Sessions", "Runner restarts").
 - **Runners that stop answering.** Each runner renews its heartbeat every 15 seconds. Another runner takes a runner whose heartbeat is 90 seconds old as gone, and ends its runs the same way.
 - **What the runners can run.** Each runner keeps the Redis hash `otterflo:agents:available` up to date: field `<harness id>|<runner>`, value until when (ms since the epoch) it can run that harness, and `sandbox:docker|<runner>` while it can start sandboxes (Docker answers). It renews them every 30 seconds. The API turns a verified coding agent on while one of its fields is current, and says `no_sandbox` while no runner reports `sandbox:docker` ("Agents list"). The built-in agent is always on.
 - **Budgets.** `maxMinutes` counts working time only, not time waiting for an approval: not the runner's own cards, and not calls the MCP server holds (`hold` to `release`). Cost comes from token usage, counted by the model proxy and priced with the runner's table (`apps/runner/src/prices.rs`); a model without a price has `costCents: null`, and only its time budget applies (a run with a monthly budget can't start on one: `contracts/spend.md`). Each call reserves its worst case before it goes out, so calls going at once can't pass `maxCostCents` ("Model proxy").
@@ -337,7 +344,7 @@ The API and the runners talk through three Redis streams and three internal endp
 - **Stopped, never ended.** A run that is `stopped` with no `finishedAt` and no event for 10 minutes (a lost stop) gets `run.finished` with status `stopped` from the API, so its listeners run.
 - **Cards left behind.** An MCP card still pending a minute past `expiresAt` (the API instance holding its call stopped) gets `approval.resolved` with status `expired` from the API, so the run moves on and the Inbox clears.
 - **Answers that got lost.** When a run did nothing since a person answered one of the runner's cards (its last event is still that `approval.resolved`, a minute on), the API sends the `resume` again, at most every 5 minutes. A `resume` that arrives twice does nothing the second time.
-- **Concurrency.** `RUNNER_CONCURRENCY` counts runs at work. A run waiting for a person (a card, or a call the MCP server holds) keeps its sandbox but takes no place.
+- **Concurrency.** `RUNNER_CONCURRENCY` counts runs at work. A run waiting for a person (a card, or a call the MCP server holds) keeps its sandbox but takes no place, nor does a session between runs ("Sessions").
 
 ## Model proxy
 
@@ -362,7 +369,34 @@ Every agent calls its model through a proxy in the runner, so the real key never
   - Every model call is counted, whatever the size of its answer. A successful call of a priced model whose final counts the proxy couldn't read (an answer without usage, a stream cut short, an agent that hung up) counts at its worst case. Reading a stored response (`GET /responses/:id`), counting tokens and listing models cost nothing and aren't counted.
 - Streaming answers pass through as they come. On the way, the proxy reads the token counts (Anthropic's `message_start` and `message_delta`, Chat Completions' last chunk, which it asks for with `stream_options.include_usage`, and the Responses API's `response.completed`) and adds them to the run's usage, priced with the runner's table (`apps/runner/src/prices.rs`) at the model that made the call. Anthropic's prompt-cache reads cost the model's cached-input price, and its writes 1.25 times the input price for five minutes and twice for an hour (every write counts as an hour's when the answer doesn't split them); its web searches $0.01 each. A model the table doesn't have is priced with the context's `model.prices`. What the agent reports about its own cost is not counted.
 - Its errors have the shape `{ "type": "error", "error": { "type", "code", "message" } }`, which both SDKs read.
-- It listens on `MODEL_PROXY_HOST:MODEL_PROXY_PORT`; sandboxes reach it at `MODEL_PROXY_URL`.
+- It listens on `MODEL_PROXY_HOST:MODEL_PROXY_PORT`; sandboxes reach it at `MODEL_PROXY_URL`, or at `MODEL_PROXY_PUBLIC_URL` on E2B ("E2B sandboxes").
+
+## Git proxy
+
+A task run whose folder holds a GitHub repo works on a git checkout of it (`contracts/github.md`, "Checkouts"). The sandbox reaches GitHub only through the runner's **git proxy**, a git smart-HTTP server like the model proxy, so no GitHub token enters it.
+
+- **Where.** It listens on `GIT_PROXY_HOST:GIT_PROXY_PORT` (default `0.0.0.0:4311` in Docker, `127.0.0.1:4311` elsewhere), on the runner's container, which sandboxes reach as the model proxy's host. A repo's address there is `<GIT_PROXY_URL>/<owner>/<name>.git`. **On E2B** ("E2B sandboxes") sandboxes reach allowed hosts on port 443 only, so they reach it at `GIT_PROXY_PUBLIC_URL` instead, whose host joins the hosts an internal sandbox may reach; without it the proxy stays off there. Off with `GIT_PROXY_PORT=0`: then a run with repos fails, saying the runner can't check repos out.
+- **Who.** Every request carries the run's token for that repo (`gitToken`, `Authorization: Bearer ofg_…`, from the checkout's settings file). It works only while the run is active in that runner, and only for its own repo: anything else is `401`. Paths other than `info/refs`, `git-upload-pack` and `git-receive-pack` of the repo are `404`.
+- **Fetches** (`git-upload-pack`, protocol v0, v1 and v2, partial clone filters) are served from the runner's **mirror** of the repo: a bare repo per workspace and repo on the runner's disk (`GIT_MIRROR_DIR`). Before it answers, the proxy fetches what is new from GitHub into the mirror, at most every 10 seconds per mirror, with the upstream and header the API's GitHub provider gives for that repo alone (`POST /internal/runs/:runId/github/upstream`; `contracts/github.md`, "Providers"). Mirrors are never shared between workspaces.
+- **Pushes** (`git-receive-pack`):
+  1. **The run's branch only.** One update, of `refs/heads/<branch>` (`otterflo/<TASK-ID>-<slug>`). A delete, a tag, another branch or several updates at once are refused before anything is received, as `ng <ref> <reason>`, which git shows as "! [remote rejected] … (pushes go to otterflo/DEV-12-fix-the-login-page only)". The branch may be rewritten (a forced push): it is the run's own.
+  2. The pack goes into a scratch repo of the run's, beside the mirror (its objects borrowed from the mirror), never into the mirror. Packs are checked (`receive.fsckObjects`), and a push holds at most 1 GiB.
+  3. **The rule `git_push`** ("Rule keys"): Off refuses; Allowed goes on; **Ask** makes an approval card, "Push 3 commits to otterflo/DEV-12-fix-the-login-page", with the repo, the branch and the branch it goes to (`baseBranch`), the commits (sha and subject, at most 50), the files they change (at most 50, with each one's added and deleted lines in `fileChanges`), the lines added and deleted over the whole push (`additions`, `deletions`: git's `--numstat` from what the branch was, or from where it left the base branch; binary files count none) and whether it rewrites the branch, and waits like any of the runner's cards ("Approvals"): the run's clock stops meanwhile, and nobody answering in time refuses it. While it waits, git shows "Otterflo: waiting for Alex Morgan to approve this push…" every 20 seconds. An `always_allow` lets the run's later pushes go without asking, and saves the person's rule.
+  4. Then the runner pushes the commits upstream with the provider's header (GitHub itself for the direct provider), with a lease on what the branch was there, so it never overwrites someone else's push. GitHub's refusal (a protected branch, a push someone made meanwhile) is passed back as `ng` with GitHub's reason. The mirror takes the new commit, and the API hears of the push (`POST /internal/runs/:runId/github/pushes`).
+- **Accept edits doesn't cover `git_push`** (decided 2026-11-27): a push leaves Otterflo, can't be rewound from it, starts the repo's CI with its secrets, and notifies people, like the shell commands Accept edits still asks for. Full access covers it, as every tool that isn't Off.
+- **When the run ends** the runner pushes what the agent committed and didn't push, and commits first what it left uncommitted, through the same proxy and the same rule (`contracts/github.md`, "Checkouts"). The pull request opens through the API.
+- Nothing of the run's GitHub access outlives it: the proxy forgets its tokens and removes its scratch repos when the run ends. With sessions, the next run gets new tokens in the checkout's settings file.
+
+## Storage proxy
+
+**Built 2026-11-27, used only with `WORKSPACE_VIEW=fuse`** (`contracts/workspace-view.md`, "Runs"). The workspace view in a run's sandbox reads and saves files through the runner's storage proxy, as the agent calls its model through the model proxy, so no storage token enters the sandbox.
+
+- **Where.** It listens on `STORAGE_PROXY_HOST:STORAGE_PROXY_PORT` (default port 4312; the host defaults to the model proxy's), and runs only with `WORKSPACE_VIEW=fuse`; `STORAGE_PROXY_PORT=0` turns it off, and the view with it. Docker sandboxes would reach it at `STORAGE_PROXY_URL` (default: the model proxy's URL with port 4312), but they always copy. **On E2B** sandboxes reach it at `STORAGE_PROXY_PUBLIC_URL` (`https`, port 443, at the root of its host), whose host joins the hosts an internal sandbox may reach. `fuse` on E2B without it leaves the view off, with a warning: runs copy.
+- **View tokens.** For each run, the proxy holds the run's storage token from the API, and gives the sandbox view tokens in its place: JWTs signed with HMAC-SHA256 by a key the runner makes when it starts and keeps in memory only, with the storage token's `sub`, `ws`, `roots`, `run` and `exp`, plus `iss: "otterflo-runner"`, `aud: "otterflo-storage-proxy"`, `iat` and `jti`. The view reads `ws`, `exp` and `roots` from them, as from a storage token; storage refuses one (it isn't signed by the API).
+- **Fresh every 20 seconds.** While a run is open on the proxy, the runner asks the API for a new storage token for it every 20 seconds, with no cache, keeps it for the proxy, and writes a view token made from it into the sandbox's token file (`/run/otterflo-view/token.json`, `0600`, the daemon's user's). So a root the person lost leaves the view within the view's access TTL, and leaves storage at the same time. When the API refuses (`403`, `404`, `409`), the proxy drops the run's storage token (requests get `401`) and the runner empties the file. While the API is out of reach, the last storage token is used until it expires.
+- **Requests.** Each carries `Authorization: Bearer <view token>`. The proxy checks the signature, `aud`, `exp` (with 5 seconds of leeway) and that its run is open in this runner, else `401` (`{ "error": { "code": "unauthorized", … } }`). It forwards only the routes the view uses, with the run's storage token in place of the view token, to the storage service as the runner reaches it (the context's `storageUrl`): `GET /v1/tree`, `GET /v1/nodes/:id`, `GET /v1/resolve`, `GET /v1/nodes/:id/manifest`, `GET /v1/chunks/:hash`, and for save-back `POST /v1/uploads`, `PUT /v1/chunks/:hash`, `POST /v1/commit`, `POST /v1/nodes`, `PATCH /v1/nodes/:id`. Anything else is `404` (`not_found`), before the token is looked at. Request bodies hold at most 64 MiB.
+- **Headers.** Only `content-type`, `accept` and `content-length` go on, and the query string as it is; storage's answer comes back as it is, with its status, `content-type`, `content-length`, `retry-after` and `etag`. Cookies and other headers are dropped both ways. Tokens are never logged.
+- **When the run ends** it closes on the proxy: its view tokens stop working at once, and the runner empties the token file. A session's next run gets new ones.
 
 ## Agent kinds
 
@@ -383,23 +417,463 @@ The runner runs every agent in a sandbox, over ACP: the built-in agent (`otterfl
 ### A coding agent's run
 
 1. The runner finds where the run's model calls go ("Model proxy"), with the workspace's key or the development key ("Runner"). A run with no key, a key that can't be read, or a provider coding agents can't use, fails before any sandbox is made.
-2. It opens a proxy token for the run and starts the sandbox:
+2. It opens a proxy token for the run and starts the sandbox, or wakes the one its session already has ("Sessions"):
    - the model as the proxy's token and base URL, with the context's `fastModel` for the agent's small, quick calls when it differs from the run's model;
    - the network: `egress` when the run's `webfetch` rule is Allowed (its own rule, the workspace's, or the mode's) and the server allows it (`SANDBOX_EGRESS`), else `internal`: a network of its own, where the sandbox reaches the MCP gateway and the model proxy by name, and nothing else;
    - the Otterflo MCP server at `SANDBOX_MCP_URL`, with the run's token;
-   - the context's `folder`, copied in from `storageUrl` with storage tokens from `POST /internal/runs/:runId/storage-token`, into `/workspace`.
+   - the context's `folder`, copied in from `storageUrl` with storage tokens from `POST /internal/runs/:runId/storage-token`, into `/workspace`. A session's later runs refresh it instead ("Sessions", "Files"). With `WORKSPACE_VIEW=fuse` on E2B, the person's whole tree is mounted at `/workspace` instead, read on demand, for task and chat runs; a task run's agent starts in its folder there (`contracts/workspace-view.md`, "Runs"). Its storage requests go through the storage proxy ("Storage proxy").
+   - the context's `workspaceMap`, written into `/workspace` after the copy: as `AGENTS.md` and `CLAUDE.md`, or in `.otterflo/MAP.md` with a line added to the folder's own `AGENTS.md` or `CLAUDE.md`. Generated files say so in their first line and are never saved back, nor is the added line (`contracts/workspace-map.md`, "Coding agents").
 3. The image's files are read only. The sandbox writes only to tmpfs volumes of its own, which count toward its memory limit and go with it: the workdir (1 GiB), the agent's home (512 MiB), `/tmp` (512 MiB), `/var/tmp` (256 MiB), `/run/lock`, and the folders where the runner puts the agents' settings. So a run can't fill the Docker host's disk.
    - Claude Code's sandbox gets no `.claude/` folder or `.mcp.json` from the workspace's files, and saves none back: they would set its MCP servers, settings and hooks. Claude Code runs with tool search and experimental betas off (`ENABLE_TOOL_SEARCH=false`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`): the model proxy would refuse what they send.
 4. The agent's events become the run's events; its permission requests become approval cards and wait in the runner until `resume` answers them or they expire ("Approvals").
-5. A stop, or a spent budget, cancels the agent. The runner saves the changed files back and removes the sandbox and its network. The run ends with `run.finished`, with `changedFiles` and `conflicts`, or `run.failed`. The proxy token closes.
+5. A stop, or a spent budget, cancels the agent. The runner saves the changed files back and keeps the sandbox for the session's next run (a run without a session: removes it and its network). The run ends with `run.finished`, with `changedFiles` and `conflicts`, or `run.failed`. The proxy token closes.
    - Save-back first stops the agent's processes, so nothing changes files while they are read.
    - A file that can't be read or saved is skipped, with the reason, and the rest are still saved, up to 10,000 files and 500 MiB, changed files first. A file renamed only in case is renamed in the workspace, not saved as a new file.
-   - When the storage service stays out of reach, the run fails, and its sandbox is kept for an hour so the files can be recovered; a runner that starts again leaves it alone until then.
+   - When the storage service stays out of reach, the run fails. A session's sandbox keeps the files, and its next run saves them ("The changed files could not be saved: … They stay in the session's sandbox, and its next run saves them."). A run without a session keeps its sandbox for an hour so the files can be recovered; a runner that starts again leaves it alone until then.
    - The run's summary is the agent's own words, then its notes (an agent that stopped at its limit for one turn: "The agent stopped at its limit for one turn, so the work may be unfinished."), then what was not saved: "Not saved: <path> (<reason>)", "Deleted in the sandbox but kept in the workspace: <paths>", and "The changed files could not be saved: <why>", after the notes on conflicts. A list names three files at most, and how many more. This holds however the run ends.
 
 The built-in agent's run differs: nothing is copied in or saved back (it works only through the MCP server's tools), the runner writes its run file, and its approvals all wait at the MCP server ("Rules on the MCP server"). `contracts/builtin-agent.md` has the rest.
 
-**Not built yet: reattach.** An ACP agent's connection ends with the process that held it, so nothing picks a run up after its runner stops. A runner that stops on purpose (`make down`) ends its runs first, saving the files they changed; one that crashes or is rebuilt has its runs failed when it starts again, or by another runner once its heartbeat is stale ("The runner's records"). Their cards are canceled, and their MCP and proxy tokens stop working.
+**Not built yet: reattach.** An ACP agent's connection ends with the process that held it, so nothing picks a run up after its runner stops. A runner that stops on purpose (`make down`) ends its runs first, saving the files they changed; one that crashes or is rebuilt has its runs failed when it starts again, or by another runner once its heartbeat is stale ("The runner's records"). Their cards are canceled, and their MCP and proxy tokens stop working. Their sessions stay ("Sessions", "Runner restarts").
+
+## Sessions
+
+**Status: built 2026-11-27** for server runners with Docker sandboxes; the E2B provider implements the same sandbox interface (`apps/runner/src/e2b.rs`). Remote runners keep one sandbox per run: their runs' contexts have no `session`.
+
+A sandbox belongs to a **session**, not to one run: one session per chat and person, and one per task and person. The session's runs share its sandbox, which is paused between them instead of made again for every message.
+
+### Session
+
+| Field | Notes |
+|---|---|
+| `id` | UUID. A session that starts over (Start fresh, a new folder) gets a new one |
+| `workspaceId` | |
+| `kind` | `chat` or `task` |
+| `chatId` or `taskId` | Whichever it belongs to |
+| `person` | `{ userId, name }`: whom its runs act for. Only they see it |
+| `state` | `ready`, `paused`, `resuming` or `gone` (below) |
+| `agent` | `{ id, name }` of its last run |
+| `folder` | The workspace folder its sandbox holds a copy of (a task run's folder), or null |
+| `lastRunId` | |
+| `lastUsedAt` | When a run last started or ended in it |
+| `stateSince` | When its `state` began, such as when it paused ("Paused since 4:12 PM"). A runner report that changes nothing is not saved, so it stays put |
+| `expiresAt` | `lastUsedAt` plus `SESSION_TTL_HOURS`, or null once it is `gone` |
+| `createdAt`, `endedAt`, `endReason` | `endReason`: `start_fresh`, `expired`, `deleted` (its chat or task), `access_lost`, `folder_changed`, `sandbox_lost`, or null while it lasts |
+
+### States
+
+| State | What it means |
+|---|---|
+| `resuming` | A run is starting it: making its sandbox, or waking a paused one |
+| `ready` | Its sandbox is running: a run works in it, or it waits for the next one |
+| `paused` | Its sandbox is paused: no CPU, its disk kept (and its memory where the provider can: Docker can) |
+| `gone` | It ended. The next run in its chat or task, for its person, starts a new session |
+
+### Lifetime
+
+- **Pause.** A session's sandbox is paused once it has had no run for `SESSION_IDLE_SECONDS` (default 120). The next run wakes it (`resuming`, then `ready`).
+- **Evict.** A runner keeps a limited number of paused sandboxes ("Paused cap"). Past it, the least recently used ones are saved and removed; their sessions last, and their next runs start in new sandboxes.
+- **End.** A session ends (`gone`), and its sandbox is removed, when:
+  - it was not used for `SESSION_TTL_HOURS` (default 24): `expired`;
+  - its person asks to start fresh: `start_fresh`;
+  - its chat or task is deleted: `deleted`;
+  - its person loses access to the chat, the task's folder or the workspace: `access_lost`;
+  - its sandbox is gone (Docker restarted, the provider removed it): `sandbox_lost`.
+- **What carries over between runs.** The sandbox's disk (the workdir with the folder's copy, the agent's home, its temporary folders) and, where the provider can, its memory: processes the agent left running keep running once it wakes. The agent's conversation goes on through ACP `session/load` when the agent offers it (`agentCapabilities.loadSession`): the runner loads the session the last run used, with the new run's MCP server and token, and nothing the agent replays while loading becomes an event. Otherwise each run starts a new ACP session, with the context's `history`, as before. The run's MCP token, proxy token and settings files are new for every run: nothing of an earlier run's access carries over.
+- **Concurrency.** A session between runs, paused or not, takes no place in `RUNNER_CONCURRENCY`. One run works in a session at a time.
+
+### Which session a run gets
+
+The API finds or makes the session as it creates the run, by its **key**: `chat:<chatId>:<userId>` or `task:<workspaceId>:<taskId>:<userId>`. The run's context carries it ("Runner protocol").
+
+- **A changed person or folder never reuses a session.** The person is part of the key. A task run whose folder (its path or its share root) differs from its session's starts a new session; the old one ends with `folder_changed`.
+- A run for another agent, or with another network (its `webfetch` rule changed, or the server's `SANDBOX_EGRESS`), or on a runner with another `WORKSPACE_VIEW`, keeps the session but gets a new sandbox: the runner removes the old one first. Its agent's conversation starts again, with `history`.
+- A run sent to a remote runner has no session.
+
+### Files
+
+- **The first run** copies the folder in, as a run always did ("A coding agent's run").
+- **A later run** refreshes the copy from storage before the agent starts, against the versions the session last synced (the copy-in, then each save-back):
+  - a file whose version changed in the workspace is written into the sandbox, when the sandbox's copy is still the one last synced;
+  - a file the sandbox changed and never saved (its own unsaved edit) is never overwritten: it counts as a conflict when save-back saves it, as today;
+  - a file deleted or moved in the workspace is removed from the sandbox, unless the sandbox changed it (then save-back reports it as a conflict: "It was moved or deleted during the run.");
+  - files whose version didn't change are left alone, and nothing else is read.
+- **Save-back** at the end of each run works as today, and records the versions it saved for the next refresh.
+- A file the sandbox deleted stays deleted there: each run's summary says "Deleted in the sandbox but kept in the workspace" again, until someone starts fresh.
+
+### Start fresh
+
+The web app shows a person's own session in the chat or task header (W118): Ready, Paused (with "Paused since …") or Resuming, and nothing once it is gone. Start fresh sits in the chat's and the task's menu, behind a confirmation of what stays (the chat, saved files, branch and commits) and what is cleared (installed tools, unsaved scratch work, open programs). The screens never say "sandbox".
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /v1/chats/:chatId/session` | | `200` `{ session }`: the caller's own session in the chat, or `null`. `404` for a chat the caller can't open |
+| `DELETE /v1/chats/:chatId/session` | | `204`: "Start fresh". The caller's session in the chat ends (`start_fresh`) and its sandbox is removed; the next message starts a new one. `204` also when there is none. `409` while a run is going in it |
+| `GET /v1/tasks/:taskId/session?workspaceId=` | | `200` `{ session }`, as for a chat. `404` for a task the caller can't see |
+| `DELETE /v1/tasks/:taskId/session?workspaceId=` | | `204`, as for a chat. `409` while a run is going on the task for the caller |
+
+### Runner protocol for sessions
+
+- **Context.** `session`: `{ id, key }`, or null (a remote runner's run, or a run from before sessions).
+- **State.** `POST /internal/sessions/:sessionId/state` (agents service token) `{ state, sandboxId, reason }`: the runner says what became of a session's sandbox. `state` is `resuming`, `ready`, `paused` or `gone`; `reason` goes with `gone` (`expired`, `sandbox_lost`). `204`; `404` for an unknown session. An ended session stays ended: later reports are ignored.
+- **Ended.** The API adds each session it ends to the Redis sorted set `otterflo:sessions:ended` (member: the session id, score: when, in ms since the epoch). The runner holding it removes its sandbox and takes the entry out; entries no runner holds go after `SESSION_TTL_HOURS`.
+- **The runner's records.** Each session's record is in the Redis hash `otterflo:runner:sessions` (field: the key; value: JSON with the session id, the runner that holds it, the provider, the sandbox id, its image, network and workdir, its state, when it was last used, the folder and the versions last synced, and the agent's ACP session id). The warm pool is in `otterflo:runner:warm` (field: the sandbox id). Only runners read them.
+- **Sweeps.** Each runner sweeps its sessions every 10 seconds: it pauses those idle for `SESSION_IDLE_SECONDS`, removes those unused for `SESSION_TTL_HOURS` or ended by the API, and takes over the sessions of a runner whose heartbeat is stale. A session's sandbox carries the label `dev.otterflo.session` (the session id, or the warm sandbox's own id) instead of `dev.otterflo.run`.
+- **Storage for an evicted session.** `POST /internal/sessions/:sessionId/storage-token` (agents service token) returns `{ token, expiresAt }`: a storage token for the session's person, as "<agent> for <person>" (the session's last agent), for the share root of its folder only: unlike a run's (`contracts/access-token.md`, "Run tokens"), it reaches no other root. The runner saves an evicted session's unsaved edits with it ("Paused cap"). `404`: no such session, or it ended; `400`: a chat's session, which holds no folder; `403`: its person left the workspace or can no longer reach the folder.
+- **Runner restarts.** A runner that starts again keeps its sessions and reconnects to their sandboxes when their next run comes. It removes only the sandboxes no record holds: those of runs without a session, and orphaned session sandboxes. A run cut short by a crash leaves its unsaved edits in the session's sandbox, and the session's next run saves them.
+
+### Warm pool
+
+`SESSION_WARM_POOL` (default 0, also in development) keeps that many paused, empty sandboxes for each agent image the runner can run, on the internal network. A new session takes one when its run's image and network match, instead of making a sandbox; the runner makes another to fill the pool. Warm sandboxes are removed after `SESSION_TTL_HOURS`, and when their image is no longer the agent's.
+
+### Paused cap
+
+Paused Docker sandboxes keep their memory (and their tmpfs files, which count as memory), so a runner keeps only so many of them. **Docker only:** E2B pauses sandboxes on its own machines, with their memory there, so a runner on E2B has no cap; E2B's plan sets how many sandboxes may be paused, and its paused retention how long.
+
+- **Limits.** `SESSION_MAX_PAUSED` (default 20; 0: no limit) paused sandboxes per runner, and `SESSION_PAUSED_MEMORY_MB` (default 0: no limit) for the memory they hold together, as Docker measures each one as it pauses (its memory use, less the file cache it can drop).
+- **Who goes.** After each sweep, while a runner is over either limit, it evicts its paused sessions that were used longest ago first. A session a run works in, or that is waking, is never evicted.
+- **Eviction.** The runner wakes the sandbox and saves what it holds that was never saved, as save-back does at the end of a run, with a storage token for the session ("Storage for an evicted session"): edits a save-back couldn't save (the storage service was down) are saved, and a file someone else changed since is left as it is, a conflict, and goes with the sandbox. Then it removes the sandbox. When the save can't be done (the storage service is out of reach), the sandbox stays, paused, until a later sweep saves it, and the next least recently used goes instead.
+- **After.** The session lasts, with its key, id and record, and the API still reads it as `paused`. Its next run starts in a new sandbox, with the folder copied in again and a new ACP session (with `history`), so it takes a little longer. Its sandbox's agent conversation, installed tools and running programs are gone, as after Start fresh.
+
+### Settings
+
+| Variable | Default | Where |
+|---|---|---|
+| `SESSION_IDLE_SECONDS` | `120` | Runner |
+| `SESSION_TTL_HOURS` | `24` | Runner and API: set it the same in both |
+| `SESSION_WARM_POOL` | `0` | Runner |
+| `SESSION_MAX_PAUSED` | `20` (0: no limit) | Runner, Docker only ("Paused cap") |
+| `SESSION_PAUSED_MEMORY_MB` | `0` (no limit) | Runner, Docker only |
+
+## E2B sandboxes
+
+**Status: built 2026-11-27; the spike ran against E2B on 2026-11-28** (`apps/runner/README.md`, "E2B": FUSE, pause and resume, the allowlist and a coding agent's run through tunnels all work). Docker stays the default, for development and self-hosting. `SANDBOX_PROVIDER=e2b` runs a server runner's sandboxes on E2B instead. Remote runners always use Docker.
+
+In the hosted cloud, many customers' code shares machines, so each sandbox is a Firecracker microVM at E2B, not a container. The runner stays in charge of everything else: the model proxy, approvals, budgets, sessions and save-back. Nothing about a run changes for the API or for the agents.
+
+### How the runner drives E2B
+
+E2B has no Rust SDK, so the runner speaks E2B's two HTTP APIs itself (`apps/runner/src/e2b.rs`):
+
+| API | Address | Auth | What the runner uses |
+|---|---|---|---|
+| Platform | `E2B_API_URL` (`https://api.e2b.app`) | `X-API-Key` | `POST` and `GET /v2/sandboxes`, `GET` and `DELETE /sandboxes/:id`, `POST /sandboxes/:id/pause`, `POST /v2/sandboxes/:id/connect`, `POST /sandboxes/:id/timeout`, `PUT /sandboxes/:id/paused-retention`, `GET /templates/aliases/:name`, `GET /templates/:id/tags/exists`, `GET /health`; for dependency caches, `POST /sandboxes/:id/snapshots` and `DELETE /templates/:id` ("Dependency caches") |
+| envd, inside each sandbox | `https://49983-<sandbox id>.<domain>` | `X-Access-Token` from the create or connect answer. `Authorization: Basic` names the user (root, or by default the template's user) | `process.Process/Start` (Connect protocol, JSON, server streaming over HTTP/1.1), `SendInput`, `CloseStdin`, `SendSignal`; `GET` and `POST /files` |
+
+### The sandbox interface on E2B
+
+| `Sandbox` or `SandboxProvider` | On E2B |
+|---|---|
+| `create` | `POST /v2/sandboxes` from the agent's template, then the lockdown ("Root", below), with: the network ("What an E2B sandbox reaches"); the env vars; the labels as metadata, plus `dev.otterflo.sandbox=1`, the workdir and the network; a time to live of `E2B_SANDBOX_TIMEOUT_SECONDS`; auto-pause on timeout; and a paused retention of `E2B_PAUSED_RETENTION_SECONDS`. `429` waits for `Retry-After`. A template E2B doesn't have fails like a missing image |
+| `exec` | `Start` with the command as given (no shell), wrapped in `timeout` when it has one, as on Docker |
+| `spawn` | `Start` with stdin open. What the runner writes goes through `SendInput`, in order; closing stdin sends `CloseStdin` |
+| `write_files` | One tar archive per 64 MiB, uploaded and unpacked as root, so each file gets its owner and mode as on Docker: the sandbox user's, or root's for read-only files (`0640`, the user's group) |
+| `read_file` | `GET /files` as root, read only up to the limit |
+| `keep_until` | Sets the time to live to the time kept (at most `E2B_MAX_TIMEOUT_SECONDS`), and the paused retention to an hour, so E2B removes the sandbox after that |
+| `stop` | `DELETE /sandboxes/:id`. A sandbox that is gone already is fine |
+| `pause` | `POST /sandboxes/:id/pause`, with memory. A busy node (`503`) is tried again for about 15 seconds |
+| `connect` | `GET /sandboxes/:id`, which must carry `dev.otterflo.sandbox=1`, then `POST /v2/sandboxes/:id/connect`, which resumes a paused one. A snapshot E2B can't restore with its memory is resumed from its disk, without its processes. `NotFound` when it is gone |
+| `capabilities` | `pause` and `memory_snapshot` |
+
+- **Time to live.** While the runner holds a sandbox, it renews its time to live every third of `E2B_SANDBOX_TIMEOUT_SECONDS`. A runner that stops leaves its sandboxes to time out: E2B pauses them, and deletes a paused sandbox nobody resumes after its retention.
+- **Runtime.** E2B caps how long a sandbox runs without a pause: 1 hour on its Hobby plan, 24 hours on Pro. A run can't go longer.
+- **Root.** E2B's template build ends by adding its own user, `user`, with passwordless sudo and no password, and by making /usr/local world-writable; no template step can undo either, and through either the agent's user could become root. So the runner, as root, locks `user`, removes its sudo and makes /usr/local root's again when it makes a sandbox, before any agent runs (about 0.2 s). The spike checks it: `su user` fails, and nothing under /usr/local is writable.
+- **Disk.** The VM's disk is its own (10 GiB on Hobby, 20 GiB on Pro), so a run can't fill anyone else's; there are no tmpfs volumes. The image's files belong to root, and the sandbox user writes only where it may: the workdir, its home and the temporary folders.
+- **Limits.** A sandbox gets its template's 2 vCPUs and 2 GiB unless the run asks for others. E2B has no process limit: the VM bounds them.
+- **Sweeps.** The runner's sweeps list sandboxes by metadata and remove them, except a kept one (its time to live is far off) and, after a restart, its sessions' ("Runner restarts"): their `dev.otterflo.session` is in the metadata too. Kept sandboxes need no sweep after a restart: E2B removes them.
+
+### What an E2B sandbox reaches
+
+A sandbox runs in E2B's cloud, so it can't reach a model proxy or an MCP gateway on a private network, and E2B drops every sandbox's traffic to private and link-local addresses. So both get a public address, with TLS on port 443, that takes a run's token and nothing else:
+
+| Variable | What it is | Without a run's token |
+|---|---|---|
+| `MODEL_PROXY_PUBLIC_URL` | The model proxy, such as `https://models.otterflo.example`: TLS in front of `MODEL_PROXY_HOST:MODEL_PROXY_PORT`. It stands in for `MODEL_PROXY_URL`: agents get it as their model's base URL | `401` |
+| `SANDBOX_MCP_PUBLIC_URL` | The MCP gateway, such as `https://mcp.otterflo.example/mcp`: TLS in front of the gateway (`.docker/mcp-gateway`), which forwards `/mcp` with a run token to the API's `/internal/mcp`. It stands in for `SANDBOX_MCP_URL` | `401`, and `404` for any other path |
+| `GIT_PROXY_PUBLIC_URL` | Optional: the git proxy ("Git proxy"), when E2B sandboxes check repos out. It joins the hosts an `internal` sandbox reaches | `401` |
+| `STORAGE_PROXY_PUBLIC_URL` | Required with `WORKSPACE_VIEW=fuse`: the storage proxy ("Storage proxy"), for the workspace view. It joins the hosts an `internal` sandbox reaches | `401`, and `404` for any route the view doesn't use |
+
+| Network | E2B settings | The sandbox reaches |
+|---|---|---|
+| `internal` | `allowOut`: those hosts; `denyOut`: `0.0.0.0/0`; no DNS servers. The runner pins the hosts in the sandbox's `/etc/hosts` and empties `/etc/resolv.conf` | The model proxy and the MCP gateway, by name over TLS: E2B matches the name the TLS handshake asks for (SNI) on port 443. No DNS, no other host, no bare IP address |
+| `egress` | No limits | The internet, those hosts included. Never a private network |
+| `none` | `allow_internet_access: false`, no DNS servers | Nothing |
+
+- Every sandbox is made with `allowPublicTraffic: false`: its ports answer only with its traffic token, and its envd only with its access token. The runner keeps both in memory and never logs them.
+- The run's `webfetch` rule and `SANDBOX_EGRESS` choose `internal` or `egress`, as on Docker ("A coding agent's run"). The built-in agent's sandbox is `internal`.
+- The run's tokens (the proxy token `ofp_…`, the MCP token `ofr_…`) cross the internet, over TLS, and work only while the run is going, as on Docker. No model key, GitHub token or storage credential enters a sandbox.
+
+### Templates
+
+Each agent's sandbox image is an E2B template, named for the agent and tagged with its version from `sandbox/versions.ts`. The runner offers an agent while its template's tag has a ready build, checked every minute, as it checks images on Docker.
+
+| Template | Mirrors | Built with |
+|---|---|---|
+| `otterflo-opencode:<OPENCODE_VERSION>` | `sandbox/Dockerfile`, target `opencode` | `otterflo-runner e2b-templates --build opencode` |
+| `otterflo-claude-code:<CLAUDE_CODE_VERSION>` | `sandbox/Dockerfile`, target `claude-code` | `otterflo-runner e2b-templates --build claude-code` |
+| `otterflo-agent:<OTTERFLO_AGENT_VERSION>` | `sandbox/otterflo-agent.Dockerfile` | `otterflo-runner e2b-templates --build otterflo` |
+
+- E2B builds a template from steps (`RUN`, `COPY`, `ENV`, `USER`, `WORKDIR`), with no build stages, so each template lists the same steps as its Dockerfile's stages (`apps/runner/src/e2b_templates.rs`). Change both together.
+- `otterflo-runner e2b-templates` with no flag prints the steps and builds nothing. `--build` needs `E2B_API_KEY`, and builds only the templates it names.
+- Templates stay private to the E2B team: nothing is published. The Claude Code template installs Claude Code, under its own license, on E2B's builders: build it only once that is cleared.
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SANDBOX_PROVIDER` | `docker` | `docker` or `e2b` |
+| `E2B_API_KEY` | | Required with `e2b`. Read from the runner's environment (in development, `apps/runner/.env`); never logged, never sent to a sandbox |
+| `MODEL_PROXY_PUBLIC_URL`, `SANDBOX_MCP_PUBLIC_URL` | | Required with `e2b`: `https`, port 443 |
+| `GIT_PROXY_PUBLIC_URL` | | Optional, as above |
+| `WORKSPACE_VIEW` | `copy` | `copy` or `fuse`: how a coding agent's sandbox gets the workspace's files (`contracts/workspace-view.md`, "Runs"). `fuse` takes effect on E2B only; it stays `copy` until FUSE is in the product's E2B templates (decided, not built yet) |
+| `STORAGE_PROXY_PUBLIC_URL` | | Required with `WORKSPACE_VIEW=fuse`, as above |
+| `STORAGE_PROXY_HOST`, `STORAGE_PROXY_PORT`, `STORAGE_PROXY_URL` | the model proxy's host, `4312`, the model proxy's URL with that port | Where the storage proxy listens, and where Docker sandboxes would reach it ("Storage proxy") |
+| `E2B_API_URL` | `https://api.e2b.app` | |
+| `E2B_DOMAIN` | `e2b.app` | Where sandboxes' envd answers, when E2B's answer names no domain |
+| `E2B_SANDBOX_TIMEOUT_SECONDS` | `900` | A running sandbox's time to live, renewed while the runner holds it |
+| `E2B_MAX_TIMEOUT_SECONDS` | `3600` | The longest time to live E2B takes: the plan's limit (3600 on Hobby, 86400 on Pro) |
+| `E2B_PAUSED_RETENTION_SECONDS` | `604800` (7 days) | How long E2B keeps a paused sandbox nobody resumes; at least 3600 |
+| `SANDBOX_IMAGES` | | With `e2b`, templates by agent over the defaults: `opencode=otterflo-opencode:2.3.2,…` |
+
+- An E2B runner reports `sandbox:docker|<runner>` while E2B answers, as a Docker runner does while Docker answers ("Runner protocol"): the field means the runner can start sandboxes.
+
+## Dependency caches
+
+**Status: built 2026-11-27 (stream DC)** for server runners, on Docker and on E2B (`apps/runner/src/dep_cache.rs`). Runs on remote runners and on a person's Mac get no checkouts (`repos: []`), so they have none. Nothing changes for the API.
+
+A task run's repo checkout starts with its dependencies installed (`node_modules`, Rust's `target/`, Python's `.venv` and so on), instead of installing them in every run. The runner keeps a **cache** per repo and lockfiles: the same lockfiles mean the same ready dependencies, and only a changed lockfile means an install. A session keeps its task's sandbox between runs ("Sessions"), so caches matter most for a task's first run and for new tasks on the same repo.
+
+### Key
+
+A cache is found by its key: the SHA-256 of the parts below. Its first 24 hex digits name it, `otterflo-deps-<id>` (a Docker volume, or an E2B snapshot template).
+
+| Part | What |
+|---|---|
+| Workspace | Caches are never shared between workspaces, as mirrors aren't |
+| Repo | `owner/name` |
+| Base branch | The mount's `defaultBranch`, which the task's branch starts from |
+| Checkout path | Where the repo is in the sandbox, such as `/workspace/projects/acme/app`. Some dependency folders hold absolute paths (a virtual environment's scripts, Cargo's fingerprints), so the same repo checked out at another path is another cache |
+| Agent image | The agent's image or E2B template, with its version: `otterflo-sandbox:opencode-2.3.2` |
+| Network | `egress` or `none`: what the install could reach ("Builds") |
+| Lockfiles | The path and SHA-256 of each lockfile at the tip of the base branch, plus the files the setup file names with `key:` |
+| Setup | The install commands and dependency paths, detected or from the setup file, and the setup file's warnings |
+
+The base branch's commit is not part of it: a newer commit with the same lockfiles uses the same cache.
+
+**Lockfiles** are found anywhere in the repo's tree, at most 32 of them and 5 folders deep, outside folders named `node_modules`, `vendor`, `target`, `.venv` and `.git`: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock` (and the older `bun.lockb`), `Cargo.lock`, `poetry.lock`, `uv.lock`, `requirements*.txt`, `go.sum` and `Gemfile.lock`. A repo with neither lockfiles nor a setup file has no cache and no install.
+
+### Installs
+
+Detected from the lockfiles, one install per folder and ecosystem, run in the lockfile's folder:
+
+| Lockfile | Install | Dependency paths (in its folder) |
+|---|---|---|
+| `pnpm-lock.yaml` | `pnpm install --frozen-lockfile`. Without pnpm in the image: `npx --yes pnpm@<version> …`, with the version `packageManager` in `package.json` names | Every `node_modules` below the folder |
+| `yarn.lock` | `yarn install --frozen-lockfile` (Yarn 1), or `yarn install --immutable` when the folder has `.yarnrc.yml`. Without yarn: `npx --yes yarn@<version> …`, as for pnpm | Every `node_modules`; `.yarn/cache`, `.yarn/unplugged`, `.pnp.cjs`, `.pnp.loader.mjs` |
+| `bun.lock`, `bun.lockb` | `bun install --frozen-lockfile` | Every `node_modules` |
+| `package-lock.json` | `npm ci --no-audit --no-fund` | Every `node_modules` |
+| `Cargo.lock` | `cargo fetch --locked && cargo build --locked` | `target`; `~/.cargo/registry` and `~/.cargo/git` |
+| `uv.lock` | `uv sync --frozen` | `.venv` |
+| `poetry.lock` | `poetry install --no-root --no-interaction`, with `POETRY_VIRTUALENVS_IN_PROJECT=true` | `.venv` |
+| `requirements*.txt` | `python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check -r <each file>` | `.venv` |
+| `go.sum` | `go mod download` | `~/go/pkg/mod` |
+| `Gemfile.lock` | `bundle config set --local path vendor/bundle && bundle install` | `vendor/bundle`, `.bundle` |
+
+- One Node install per folder: `pnpm-lock.yaml` first, then `yarn.lock`, `bun.lock`, `package-lock.json`. One Python install per folder: `uv.lock`, then `poetry.lock`, then the `requirements*.txt` files together.
+- `~/` is the sandbox user's home. Every other path is relative to the lockfile's folder.
+- The agent images carry Node with npm, Python 3 and git. Other package managers and toolchains (Cargo, Go, Bundler, uv, Poetry) aren't in them yet: their installs fail, saying so, unless the setup file installs the tool.
+
+### The setup file
+
+A repo states its own install in **`.otterflo/setup`**, at its root on the base branch. Without it, a fenced block with the info string `otterflo-setup` in the root `AGENTS.md` counts the same (the first such block). Each line is `<word>: <value>`; blank lines and lines starting with `#` are skipped.
+
+```
+# .otterflo/setup: how Otterflo installs this repo's dependencies.
+run: corepack pnpm install --frozen-lockfile
+run: pnpm --filter @acme/db generate
+cache: node_modules
+cache: packages/*/node_modules
+cache: ~/.cache/ms-playwright
+key: .nvmrc
+```
+
+| Word | What |
+|---|---|
+| `run:` | A shell command, run with `sh -c` from the repo's root. Several run in order. Any `run:` replaces the detected installs |
+| `cache:` | A dependency path to keep, beside the detected ones: relative to the repo's root, or `~/` for the home. `*` matches one name; a path starting with `**/` means every folder of that name below the root, not inside another |
+| `key:` | A file whose content joins the key, such as `.nvmrc` or `rust-toolchain.toml`, beside the lockfiles |
+| `off` | On a line of its own: no cache and no install for this repo |
+
+- At most 16 `run:`, 32 `cache:` and 16 `key:` lines; a file of at most 64 KiB. Paths are relative, without `..`, spaces or a leading `/`.
+- A line the runner doesn't understand is left out, and the install's step says so ("Run events").
+- The setup file is read from the base branch, never from the task's branch: a change to it takes effect once it is merged, so a run can't change the install that later runs and other tasks get.
+
+### Which cache a run gets
+
+As a task run with repos starts (after its mirrors are refreshed, "Git proxy"), the runner works out each checkout's key from its mirror, without a sandbox, and looks up the cache:
+
+| The cache is | The run |
+|---|---|
+| Ready | Starts from it ("Docker", "E2B") |
+| Building, started less than `DEP_CACHE_BUILD_TIMEOUT_SECONDS` ago | Installs in its own sandbox |
+| Failed less than `DEP_CACHE_RETRY_SECONDS` ago | Installs in its own sandbox; its step says why the cache failed |
+| Not there, failed earlier, or building for too long | Installs in its own sandbox, then queues a build of the cache |
+
+- **A repo too big to check out whole** (a sparse checkout, `contracts/github.md`, "Checkouts") gets neither a cache nor an install.
+- **On E2B** a sandbox starts from one template, so a run with several repos starts from the first one's cache (by path) and installs the others. On Docker every repo's cache is restored.
+- A run that starts from a cache takes no warm sandbox ("Warm pool"): a warm sandbox holds no cache.
+- A session's later run reuses its sandbox, which has the dependencies already: nothing is restored, and nothing is installed unless the lockfiles changed.
+
+### In the run's sandbox
+
+After the checkout ("Checkouts" in `contracts/github.md`), before the agent starts, for each repo:
+
+1. **Restored.** On Docker, the cache's dependency paths are copied into the checkout (and the home) from its volume. On E2B the sandbox was made from the cache, so they are in place.
+2. **Fresh?** The runner hashes the checkout's lockfiles (the task's branch may have changed them) and compares them with the cache's. The same: done, nothing is installed.
+3. **Installed** when there was no cache or the lockfiles differ: the installs above, in the sandbox, on top of what was restored, with the run's network, for at most `DEP_INSTALL_TIMEOUT_SECONDS`. A stop ends it. Without the internet, package managers are told not to retry (`npm_config_fetch_retries=0`, `PIP_RETRIES=0`, `CARGO_NET_RETRY=0` and short timeouts), so an install that needs a download fails in seconds, not minutes.
+4. The dependency paths go into the checkout's `.git/info/exclude`, so the commit Otterflo makes at the end never holds them, and `.git/otterflo-deps` records the lockfiles' hash, so a session's next run knows what is installed.
+
+- **It never blocks the run.** An install that fails, a cache that is missing, a restore that can't be done: the step says so and the agent starts anyway, and can install them itself.
+- **It is the runner's step, not the agent's.** It runs as the sandbox user, before the agent's own settings files (the MCP and model proxy tokens) are written, without the run's secrets, and with the run's network. It needs no `shell` approval; a run whose `shell` rule is Off gets the cache restored, but nothing installed and no build queued.
+- Save-back never reads dependency paths: they are inside the repo's folder, which is git's (`contracts/github.md`, "Checkouts"), and `node_modules` and `.venv` are left out everywhere.
+
+### Builds
+
+A build makes the cache for one key, in the background, on the runner that queued it. At most `DEP_CACHE_BUILDS` at once per runner; across runners, a lock in Redis makes one runner build a key.
+
+1. A sandbox from the agent's image or template, on the network the run had: `egress` when the run's sandbox has the internet, else `none` (no network at all: an install then reaches no package registry, so most builds fail, unless the dependencies are vendored or there are none). Labeled with the runner, so a runner that restarts removes it with its other leftovers.
+2. The repo's files at the base branch's tip, from the runner's mirror (`git archive`): never the workspace's own files. Repos too big to check out whole aren't built.
+3. The installs, as the sandbox user, for at most `DEP_CACHE_BUILD_TIMEOUT_SECONDS`.
+4. Everything but the dependency paths is removed: the repo's own files, `.env` and `.env.*` files inside dependency paths, the install's other leftovers in the home (`~/.npm`, `~/.cache`, anything new at the home's top that isn't a dependency path) and the sandbox user's files in `/tmp` and `/var/tmp`.
+5. A cache larger than `DEP_CACHE_MAX_MB` fails ("too large to restore into a sandbox"). Otherwise it is kept ("Docker", "E2B"), recorded as ready, and older caches of the repo are cleaned up ("Cleanup").
+
+**Builds never get secrets.** No workspace secret, model key, MCP token, storage token or git token enters a build sandbox: it has the repo's committed files and the network rule, nothing else.
+
+A build that fails is recorded with its reason (the install's last lines, at most 300 characters, or why it was refused) and tried again after `DEP_CACHE_RETRY_SECONDS`. Runs meanwhile install in their own sandboxes, and their step says why there is no cache. A build that ends after the run that queued it has no event in that run: the next run's step says how it went.
+
+### Docker
+
+The cache is a named Docker volume, `otterflo-deps-<id>`, labeled `dev.otterflo.deps=<id>` (never `dev.otterflo.sandbox`, so no sweep of sandboxes removes it).
+
+- **The build** mounts it as its workdir, `/workspace`, in place of the workdir's tmpfs, so the installs write straight into it at the checkout's own path. Docker gives a new volume the image's ownership of `/workspace`, so the sandbox user can write it. Dependency paths in the home are moved into the volume's `.otterflo-deps/home`, and `.otterflo-deps/manifest` lists every kept path. While the build runs, the runner checks the volume's size every 5 seconds and stops the build past twice `DEP_CACHE_MAX_MB`: the volume is on the Docker host's disk, not a tmpfs.
+- **A run** mounts each cache it starts from read-only at `/opt/otterflo/deps/<n>` and copies its paths into the checkout and the home (`cp -a`). The copies count toward the workdir's and the home's tmpfs sizes like any file, which is why `DEP_CACHE_MAX_MB` defaults to 768 on Docker.
+- A cache whose volume is gone (someone removed it) restores nothing: the run installs, and the record goes.
+
+### E2B
+
+The cache is an E2B snapshot template of the build's sandbox, named `otterflo-deps-<id>`: `POST /sandboxes/:id/snapshots` with that name and `memory: false`, private to the E2B team like every template.
+
+- A run whose cache is ready makes its sandbox from the snapshot (`templateID` is the snapshot's id) instead of the agent's template; the lockdown ("Root"), the network and everything else are as for any sandbox. The dependency paths are already at their places, so nothing is copied.
+- **Disk only.** A sandbox made from the snapshot boots from its disk, without the build's processes, in about 4 seconds. Snapshots that kept the build's memory resumed in 2 to 3 seconds, but their sandboxes then stalled for seconds as their memory came in (with 400 MB of dependencies: 8 to 10 seconds), so disk-only snapshots were ready sooner (live test, 2026-11-27).
+- A build's sandbox is `egress` or `none`, which leave `/etc/hosts` and DNS as the template has them, so a run from the snapshot sets up its own network as usual.
+- Snapshots count toward the E2B team's storage, not its running sandboxes. Builds do count while they run (10 at once on Hobby), which is why `DEP_CACHE_BUILDS` defaults to 1.
+- Removing a cache deletes its template (`DELETE /templates/:templateID`).
+
+### Cleanup
+
+- After each build, a runner keeps the newest `DEP_CACHE_KEEP` ready caches of the repo (per workspace and repo, by when a run last used them, then when they were made) and removes the rest: their volume or template, then their record.
+- Failed records older than `DEP_CACHE_RETRY_SECONDS` go at the same time; their key is built again by the next run that needs it.
+
+### Run events
+
+Each repo's dependencies are one step in the run's events, made by the runner itself: `step.started` with `tool: { name: "install_dependencies", server: "runner" }` and the title "Install dependencies for acme/app", then `step.finished`:
+
+| `status` | `summary`, for example |
+|---|---|
+| `ok` | "Restored from the dependency cache in 1.4 s." |
+| `ok` | "Restored from the dependency cache, then installed again because the lockfiles differ from the cache's (npm ci, 6.2 s)." |
+| `ok` | "Installed in 8.3 s (npm ci). No cache yet: one is being built for the next runs." |
+| `ok` | "Already installed in this task's session." |
+| `error` | "npm ci failed (exit 1): npm ERR! code ETARGET. The agent can install them itself." |
+| `error` | "npm ci failed (exit 1): npm error code ENOTFOUND. The sandbox has no internet for this run, so nothing could be downloaded." |
+| `ok` | "Not installed: the shell rule is Off for this run." |
+
+A failed earlier build adds "The dependency cache couldn't be built: <reason>. It is tried again after <time>." Lines the setup file had that the runner left out add "Left out of .otterflo/setup: <line>".
+
+### What is stored
+
+| Where | What |
+|---|---|
+| Redis hash `otterflo:runner:dep-caches` | Field: the cache's id. Value: JSON with the key's parts (workspace, repo, base branch, checkout path, image, network), the lockfiles' hash, the provider, `state` (`building`, `ready` or `failed`), the volume or template, its size, how long the build took, who built it, when it was made and last used, and a failed build's reason. Only runners read it |
+| Redis key `otterflo:runner:dep-cache-build:<id>` | The build lock, for `DEP_CACHE_BUILD_TIMEOUT_SECONDS` plus a minute |
+| Docker | The volumes `otterflo-deps-<id>` |
+| E2B | The snapshot templates `otterflo-deps-<id>` |
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DEP_CACHE` | `on` | `off`: no caches, no builds and no installs at run start |
+| `DEP_CACHE_KEEP` | `3` | Ready caches kept per workspace and repo, 1 to 50 |
+| `DEP_CACHE_BUILDS` | `1` | Builds at once per runner, 1 to 8 |
+| `DEP_CACHE_BUILD_TIMEOUT_SECONDS` | `900` | The longest a build's installs take, 60 to 7200 |
+| `DEP_CACHE_MAX_MB` | `768` on Docker, `4096` on E2B | The largest cache kept |
+| `DEP_CACHE_RETRY_SECONDS` | `3600` | How long a failed build waits before its key is built again, 60 to 604800 |
+| `DEP_INSTALL_TIMEOUT_SECONDS` | `600` | The longest a run's own install takes, 30 to 3600 |
+
+### Not in v1
+
+- A package registry proxy, so that installs reach npm, PyPI or crates.io without giving the sandbox the internet. Until then a workspace whose runs have no internet gets caches only for repos that need no download.
+- Caches for repos too big to check out whole, and for remote runners.
+- Caches for runs with the workspace view (`WORKSPACE_VIEW=fuse`): their checkouts sit in the view's repo holes, which a cache doesn't fill yet.
+- Sharing one cache between repos (a monorepo's packages mounted one by one).
+
+## What changed for dependency caches (2026-11-27)
+
+- A task run's repo checkouts start with their dependencies installed, from a cache per repo and lockfiles that the runner builds in the background: a Docker volume, or an E2B snapshot template ("Dependency caches").
+- A repo can state its install in `.otterflo/setup`, or in an `otterflo-setup` block in its `AGENTS.md`.
+- Runs get a runner step, `install_dependencies` (server `runner`), per repo.
+- Sandbox providers' create options gain named volumes (`apps/runner/src/sandbox.rs`), which Docker mounts and E2B ignores; E2B gains snapshots and template deletion.
+- New runner settings: `DEP_CACHE`, `DEP_CACHE_KEEP`, `DEP_CACHE_BUILDS`, `DEP_CACHE_BUILD_TIMEOUT_SECONDS`, `DEP_CACHE_MAX_MB`, `DEP_CACHE_RETRY_SECONDS`, `DEP_INSTALL_TIMEOUT_SECONDS`.
+- Nothing changes for the API.
+
+## What changed for Run on my Mac (2026-11-27)
+
+- `where: "mac:<runnerId>"` (task runs) and `agent.where: "mac:<runnerId>"` (chat messages) send a run to the starting person's own Mac, where the Otterflo app runs it with their own Claude Code on their Claude plan (`contracts/remote-runners.md`, "A person's Mac"; `contracts/desktop.md`, "Run my tasks on this Mac"). Routines never can (`403`), nor anyone but the Mac's person (`403`).
+- Such a run has `sandbox: { kind: "mac", runnerId, name }`, `model: { provider: "anthropic", id: "default" }`, charges no money, and its `usage.costCents` is always 0. Clients show "Your Claude plan" for it instead of a cost.
+- `POST /v1/runs/:runId/finish-in-cloud` stops a Mac's run and carries it on in Otterflo cloud.
+
+## What changed for the workspace view (2026-11-27)
+
+- `WORKSPACE_VIEW=fuse|copy` (default `copy`): with `fuse`, an E2B sandbox mounts the person's tree at `/workspace` as a lazy workspace view instead of copying a task run's folder in, for task and chat runs (`contracts/workspace-view.md`, "Runs"). It stays `copy` until FUSE is in the product's E2B templates (decided, not built yet); Docker always copies.
+- The runner's storage proxy ("Storage proxy"), with `STORAGE_PROXY_PUBLIC_URL` among E2B's allowed hosts.
+- `POST /internal/runs/:runId/storage-token` gives every run a token, chat runs included, with `list` and `read` on what its person can open and `write` only on a task run's folder's root (`contracts/access-token.md`, "Run tokens"). A migration adds `run_storage_scopes`.
+- The event `view.roots`: the folders a run's view touched, recorded in `run_roots` and never sent to clients.
+
+## What changed for secrets (2026-11-27)
+
+- The context gains `secrets`, by reference (`contracts/secrets.md`). The runner fetches their values with `POST /internal/runs/:runId/secrets`, sets them as environment variables of the agent's process, and masks them in every event it sends.
+- The rule key `use_secret` (Ask or Off, group `secrets`, "Use secrets"): a chat run's card "Use NAME in this chat?" before the agent starts. `always_allow` on it saves no rule.
+- Nothing changes for remote runners or the built-in agent: their contexts' `secrets` are `[]`.
+
+## What changed for the workspace map (2026-11-27)
+
+- The context gains `workspaceMap` (`contracts/workspace-map.md`, "The run context"). A chat run's map counts as used from its start: a `run_roots` row at seq 0, copied onto its stored `run.started` (`contracts/chat-sharing.md`, "The workspace map").
+- The runner writes it into a coding agent's `/workspace` and skips it in save-back ("A coding agent's run"); the built-in agent's run file carries it (`contracts/builtin-agent.md`).
+- New MCP tools `workspace_map` and `describe_folder`, Allowed by default (rule keys of their own, in the "Read files and tasks" group).
+
+## What changed for E2B sandboxes (2026-11-27)
+
+- `SANDBOX_PROVIDER=e2b` runs a server runner's sandboxes on E2B ("E2B sandboxes"). Docker stays the default.
+- New runner settings: `SANDBOX_PROVIDER`, `E2B_*`, `MODEL_PROXY_PUBLIC_URL`, `SANDBOX_MCP_PUBLIC_URL` and `GIT_PROXY_PUBLIC_URL`.
+- `otterflo-runner e2b-templates` prints the agents' E2B templates, and builds them with `--build`.
+- Nothing changes for the API.
+
+## What changed for GitHub (2026-11-27)
+
+- Repo mounts, branches and pull requests linked to tasks, and GitHub's webhooks: `contracts/github.md`.
+- The context gains `repos` for task runs whose folder holds a repo mount.
+- The runner's git proxy ("Git proxy"), and the rule key `git_push` (Ask by default, not covered by Accept edits), in the group `git`, "Push to GitHub".
+- New internal routes: `POST /internal/runs/:runId/github/upstream` and `POST /internal/runs/:runId/github/pushes`.
+
+## What changed for sessions (2026-11-27)
+
+- A sandbox belongs to a session (a chat or a task, plus its person) and is paused between runs instead of removed ("Sessions"). Later runs refresh the folder's copy instead of copying it in again.
+- The context gains `session`. The runner reports sessions' states with `POST /internal/sessions/:sessionId/state`; the API ends sessions through `otterflo:sessions:ended`.
+- `GET` and `DELETE /v1/chats/:chatId/session` and `/v1/tasks/:taskId/session`: a person's session, and Start fresh.
+- Sandbox providers gain `pause`, `connect` and `capabilities` (`apps/runner/src/sandbox.rs`); sandboxes gain `memory_bytes`, with a default of "not known".
+- A Docker runner caps its paused sandboxes (`SESSION_MAX_PAUSED`, `SESSION_PAUSED_MEMORY_MB`) and evicts the least recently used, saving them first with `POST /internal/sessions/:sessionId/storage-token` ("Paused cap").
+- A migration adds the table `agent_sessions` (the name `sessions` is Better Auth's sign-in sessions) and `runs.session_id`.
 
 ## What changed for database answers (2026-11-24)
 

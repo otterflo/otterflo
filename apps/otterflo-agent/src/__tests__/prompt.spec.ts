@@ -48,6 +48,15 @@ describe('the prompt', () => {
     expect(off).toContain('People see only your final answer: the text you write after your last step.');
   });
 
+  it('ends with the workspace map when the run file has one', () => {
+    const now = new Date('2026-11-23T12:00:00Z');
+    const map = '# Workspace map\n\nAcme: the folders everyone in the workspace can open.\n\n- /General/ · team General (GEN) · empty\n';
+    const withMap = instructionsFor({ ...file('chat'), workspaceMap: map }, { now });
+    expect(withMap).toContain('Today is 2026-11-23.\n\nWorkspace map: the layout of the workspace when this run started.');
+    expect(withMap.endsWith('- /General/ · team General (GEN) · empty')).toBe(true);
+    expect(instructionsFor(file('chat'), { now })).not.toContain('Workspace map');
+  });
+
   it("puts the chat so far before the person's message, naming other people", () => {
     expect(messagesFor(file('chat'), 'Now save it.')).toEqual([
       { role: 'user', content: 'Look at the plan.' },

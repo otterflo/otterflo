@@ -48,6 +48,12 @@ const KINDS: Record<string, StepKind> = {
   skill: "read",
   list_sources: "read",
   describe_source: "read",
+  // contracts/workspace-map.md: the layout of the folders, and one folder in full.
+  workspace_map: "read",
+  describe_folder: "read",
+  // contracts/documents.md: reading an office file or a PDF, and saving one.
+  read_document: "read",
+  convert_document: "edit",
   query_source: "query",
   write_file: "edit",
   restore_version: "edit",
@@ -68,6 +74,9 @@ const KINDS: Record<string, StepKind> = {
   bash: "command",
   webfetch: "web",
   websearch: "web",
+  // contracts/secrets.md: a chat run's card "Use STRIPE_SECRET_KEY in this chat?", before the agent
+  // starts. Its title is already plain; it counts as nothing in the folded bar.
+  use_secret: "other",
 };
 
 export function stepKind(step: Pick<StepView, "tool">): StepKind {

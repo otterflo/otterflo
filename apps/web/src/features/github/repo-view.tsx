@@ -1,0 +1,553 @@
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Button, buttonVariants } from "@otterflo/ui/components/button";
+import { FileTab } from "@otterflo/ui/components/file-tabs";
+import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
+import { Spinner } from "@otterflo/ui/components/spinner";
+import { TreeRow } from "@otterflo/ui/components/tree";
+import {
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  CheckmarkCircle02Icon,
+  GitBranchIcon,
+  GithubIcon,
+  GitPullRequestIcon,
+  HugeiconsIcon,
+  MoreHorizontalIcon,
+  Search01Icon,
+  Tick02Icon,
+} from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
+import { useTreeState } from "@/lib/storage/workspace-storage";
+import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
+import { Breadcrumb } from "@/features/files/editor/file-bar";
+import { FileIcon, FolderIcon, TeamFolderSquare } from "@/features/files/file-icon";
+import { filesStore, useFilesState } from "@/features/files/files-store";
+import { useTeamsByRoot } from "@/features/files/use-teams";
+import { branchesQuery, fileQuery, isNotBuilt, isUnavailable, mountsQuery, pullsQuery, treeQuery } from "./api";
+import { baseName, codeTabId, commitDate, madeByText, parseCodeTab, pathParts, plural, taskIdFromBranch } from "./format";
+import { ChecksState, ExternalMark, MadeByLabel, RepoChip, RepoFolderIcon, TaskIdChip } from "./github-bits";
+import { highlight } from "./highlight";
+import type { RepoBranch, RepoEntry, RepoMount } from "./types";
+
+const repoUrl = (mount: RepoMount, ref?: string | null) =>
+  ref && ref !== mount.defaultBranch ? `https://github.com/${mount.repo}/tree/${encodeURIComponent(ref)}` : `https://github.com/${mount.repo}`;
+
+/** A read that failed for a reason worth showing: not "GitHub is off" or "the API doesn't have it yet". */
+function shownError(error: unknown): boolean {
+  return Boolean(error) && !isUnavailable(error) && !isNotBuilt(error);
+}
+
+/** A mount made in the last ten minutes: its tab says the files are on their way (W113d). */
+export function isNewMount(mount: RepoMount, now: Date = new Date()): boolean {
+  return Boolean(mount.createdAt) && now.getTime() - new Date(mount.createdAt!).getTime() < 10 * 60_000;
+}
+
+// --- the bar under the tabs (W113d, W114a, W114b) -------------------------------------------------
+
+/** "acme/web · git keeps this folder", then the branch menu and ⋯: the right of the path bar. */
+export function RepoBarTrailing({ mount, branch, onBranch }: { mount: RepoMount; branch: string; onBranch: (branch: string) => void }) {
+  return (
+    <>
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="flex size-4 items-center justify-center rounded-[4px] bg-[#0d1117] text-white">
+          <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} aria-hidden className="size-3" />
+        </span>
+        {mount.repo} · git keeps this folder
+      </span>
+      <BranchMenu mount={mount} current={branch} onPick={onBranch} />
+      <a href={repoUrl(mount, branch)} target="_blank" rel="noreferrer" aria-label="Open this repo on GitHub" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+        <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+      </a>
+    </>
+  );
+}
+
+/** W114b's branch menu: the repo's branches, which task made each, and its pull request. */
+export function BranchMenu({ mount, current, onPick }: { mount: RepoMount; current: string; onPick: (ref: string) => void }) {
+  const { workspace } = useActiveWorkspace();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const branches = useQuery({ ...branchesQuery(workspace.id, mount.id), enabled: open });
+  const rows = branchRows(branches.data, mount, current).filter((branch) => branch.name.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button variant="outline" size="sm" className="max-w-72 font-mono" aria-label={`Branch: ${current}`} />}>
+        <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
+        <span className="truncate">{current}</span>
+        <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" aria-hidden className="text-muted-foreground" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[358px] gap-0 p-0">
+        <div className="flex h-10 items-center gap-2 border-b border-border px-3">
+          <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-muted-foreground" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a branch"
+            aria-label="Find a branch"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+        <div className="flex flex-col p-1.5">
+          <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">Branches in {mount.repo}</div>
+          {branches.isPending && open ? (
+            <div className="flex h-10 items-center px-2">
+              <Spinner className="size-3.5 text-muted-foreground" />
+            </div>
+          ) : null}
+          {rows.map((branch) => (
+            <button
+              key={branch.name}
+              type="button"
+              onClick={() => {
+                onPick(branch.name);
+                setOpen(false);
+              }}
+              className={cn(
+                "flex min-h-8 items-start gap-2.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent",
+                branch.name === current && "bg-accent",
+              )}
+            >
+              <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate font-mono text-xs text-foreground">{branch.name}</span>
+                <BranchNote branch={branch} />
+              </span>
+              {branch.default ? <span className="shrink-0 text-xs text-muted-foreground">Default</span> : null}
+              {branch.name === current && !branch.default ? (
+                <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="mt-1 size-3.5 shrink-0 text-tint-foreground" />
+              ) : null}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-start gap-2 border-t border-border px-3.5 py-2.5 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={1.5} aria-hidden className="mt-px size-3.5 shrink-0" />
+          New branches come from tasks. Start a task to change code.
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The menu's rows: what the API lists, else the default branch and the one in view. */
+export function branchRows(branches: readonly RepoBranch[] | undefined, mount: RepoMount, current: string): RepoBranch[] {
+  if (branches && branches.length > 0) return [...branches];
+  const base = mount.defaultBranch ?? "main";
+  const rows: RepoBranch[] = [{ name: base, default: true, task: null, pullRequest: null }];
+  if (current !== base) rows.push({ name: current, default: false, task: null, pullRequest: null });
+  return rows;
+}
+
+/** "ENG-12 · pull request #482", "ENG-15 · waiting for your OK to push", "Sam Taylor · pull request #479". */
+export function branchNote(branch: RepoBranch): { text: string; waiting: boolean } | null {
+  if (branch.default) return null;
+  const who = branch.task?.id ?? taskIdFromBranch(branch.name) ?? (branch.by ? madeByText(branch.by) : null);
+  const what = branch.waitingPush ? "waiting for your OK to push" : branch.pullRequest ? `pull request #${branch.pullRequest.number}` : null;
+  const parts = [who, what].filter(Boolean);
+  return parts.length ? { text: parts.join(" · "), waiting: Boolean(branch.waitingPush) } : null;
+}
+
+function BranchNote({ branch }: { branch: RepoBranch }) {
+  const note = branchNote(branch);
+  if (!note) return null;
+  return <span className={cn("truncate text-xs", note.waiting ? "text-warning" : "text-muted-foreground")}>{note.text}</span>;
+}
+
+// --- the repo folder's tab (W113d, W114a) ----------------------------------------------------------
+
+/** What a repo folder opens to: the repo, its pull requests, its files, the branches tasks made. */
+export function RepoFolderView({ node, mount }: { node: TreeNode; mount: RepoMount }) {
+  const { workspace } = useActiveWorkspace();
+  const base = mount.defaultBranch ?? "main";
+  const [ref, setRefState] = useState(base);
+  // The folder of the repo the file list shows: "" is the top.
+  const [dir, setDir] = useState("");
+  const setRef = (next: string) => {
+    setRefState(next);
+    setDir("");
+  };
+  const store = filesStore(workspace.id);
+  const tree = useQuery(treeQuery(workspace.id, mount.id, ref, dir));
+  const pulls = useQuery(pullsQuery(workspace.id, mount.id));
+  const branches = useQuery(branchesQuery(workspace.id, mount.id));
+  const fresh = isNewMount(mount) && tree.isPending;
+  const taskBranches = (branches.data ?? []).filter((branch) => !branch.default && (branch.task || taskIdFromBranch(branch.name)));
+  const by = mount.createdBy ? `${mount.createdBy.name} added it to Files ${isNewMount(mount) ? "just now" : "on " + commitDate(mount.createdAt)}.` : null;
+  const openEntry = (entry: RepoEntry) => {
+    if (entry.kind === "file") store.openFile(codeTabId(mount.id, ref, entry.path));
+    else setDir(entry.path);
+  };
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Breadcrumb node={node} className="border-b border-border pr-2 pl-4" trailing={<RepoBarTrailing mount={mount} branch={ref} onBranch={setRef} />} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-6 px-8 pt-7 pb-10 xl:px-14">
+          <header className="flex items-start gap-4">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-tint text-tint-foreground">
+              <RepoFolderIcon className="size-6" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <h1 className="min-w-0 text-2xl font-bold tracking-[-0.02em] break-all text-foreground">{node.name}</h1>
+                <RepoChip repo={mount.repo} />
+              </div>
+              <p className="text-sm text-muted-foreground">{fresh && by ? by : "Changes here go out as branches and pull requests."}</p>
+            </div>
+            <a href={repoUrl(mount, ref)} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline" })}>
+              Open on GitHub
+              <ExternalMark />
+            </a>
+          </header>
+
+          {mount.status === "disconnected" ? (
+            <p className="rounded-lg border border-border bg-muted px-3.5 py-2.5 text-sm text-muted-foreground">
+              GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Settings › Connections.
+            </p>
+          ) : null}
+
+          {fresh ? <GettingFiles mount={mount} branch={ref} /> : null}
+
+          {pulls.data && pulls.data.length > 0 ? (
+            <Section title="Open pull requests" count={pulls.data.length}>
+              <div className="flex flex-col rounded-xl border border-border">
+                {pulls.data.map((pull) => (
+                  <a
+                    key={pull.number}
+                    href={pull.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex h-[57px] items-center gap-3 border-b border-border px-3.5 outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent"
+                  >
+                    <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-success" />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex items-baseline gap-1.5 text-sm">
+                        <span className="truncate font-medium text-foreground">{pull.title}</span>
+                        <span className="shrink-0 text-muted-foreground">#{pull.number}</span>
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                        <span className="truncate font-mono text-[11px]">{pull.branch}</span>
+                        {pull.by ? (
+                          <>
+                            <span aria-hidden>·</span>
+                            <MadeByLabel by={pull.by} className="text-foreground" />
+                          </>
+                        ) : null}
+                      </span>
+                    </span>
+                    {pull.task ? <TaskIdChip id={pull.task.id} className="mr-6" /> : null}
+                    <ChecksState checks={pull.checks} className="w-36 justify-end" />
+                  </a>
+                ))}
+              </div>
+            </Section>
+          ) : null}
+
+          {tree.data ? (
+            <Section
+              title={dir ? `${dir} on ${ref}` : `Files on ${ref}`}
+              aside={tree.data.lastCommit ? `Last change ${commitDate(tree.data.lastCommit.date).toLowerCase()} by ${tree.data.lastCommit.author}` : undefined}
+            >
+              <div className="flex flex-col rounded-xl border border-border">
+                {dir ? (
+                  <button
+                    type="button"
+                    onClick={() => setDir(dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "")}
+                    className="flex h-[34px] items-center gap-2.5 border-b border-border px-3.5 text-left text-sm text-muted-foreground outline-none hover:bg-accent focus-visible:bg-accent"
+                  >
+                    <FolderIcon className="size-4 shrink-0" />
+                    ..
+                  </button>
+                ) : null}
+                {tree.data.entries.map((entry) => (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    onClick={() => openEntry(entry)}
+                    className="flex h-[34px] items-center gap-2.5 border-b border-border px-3.5 text-left outline-none last:border-b-0 hover:bg-accent focus-visible:bg-accent"
+                  >
+                    {entry.kind === "folder" ? <FolderIcon className="size-4 shrink-0 text-muted-foreground" /> : <FileIcon name={entry.name} className="size-4 shrink-0 text-muted-foreground" />}
+                    <span className="w-[176px] shrink-0 truncate text-sm text-foreground">{entry.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{entry.lastCommit?.message ?? ""}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{commitDate(entry.lastCommit?.date)}</span>
+                  </button>
+                ))}
+              </div>
+            </Section>
+          ) : tree.isPending && !fresh ? (
+            <div aria-hidden className="flex flex-col gap-2">
+              <Skeleton className="h-3 w-40" />
+              <Skeleton className="h-32 w-full rounded-xl" />
+            </div>
+          ) : shownError(tree.error) ? (
+            <p className="text-sm text-destructive">{tree.error?.message}</p>
+          ) : null}
+
+          {taskBranches.length > 0 ? (
+            <Section title="Branches from tasks" aside="Each task that changes code gets its own">
+              <div className="grid grid-cols-2 gap-3">
+                {taskBranches.map((branch) => (
+                  <button
+                    key={branch.name}
+                    type="button"
+                    onClick={() => setRef(branch.name)}
+                    className="flex flex-col gap-2 rounded-xl border border-border px-3.5 py-3 text-left outline-none hover:bg-accent focus-visible:bg-accent"
+                  >
+                    <span className="flex items-center gap-1.5 font-mono text-xs text-foreground">
+                      <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{branch.name}</span>
+                    </span>
+                    <span className="flex items-center gap-2 text-xs">
+                      <TaskIdChip id={branch.task?.id ?? taskIdFromBranch(branch.name) ?? ""} />
+                      {branch.waitingPush ? (
+                        <span className="flex items-center gap-1.5 text-warning">
+                          <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                          {branch.waitingCommits ? `${plural(branch.waitingCommits, "commit")} wait for your OK to push` : "Waits for your OK to push"}
+                        </span>
+                      ) : branch.pullRequest ? (
+                        <span className="text-muted-foreground">Pushed · pull request #{branch.pullRequest.number}</span>
+                      ) : (
+                        <span className="text-muted-foreground">Not pushed yet</span>
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Section>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, count, aside, children }: { title: string; count?: number; aside?: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-2">
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+        {count !== undefined ? <span className="text-xs text-muted-foreground tabular-nums">{count}</span> : null}
+        {aside ? <span className="truncate text-xs text-muted-foreground">{aside}</span> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** W113d: the repo's files on their way, with what is done already. */
+function GettingFiles({ mount, branch }: { mount: RepoMount; branch: string }) {
+  const { byRoot } = useTeamsByRoot();
+  const team = [...byRoot.values()].find((each) => each.id === mount.teamId);
+  const steps: Array<{ label: string; state: "done" | "now" | "next" }> = [
+    { label: "Folder made", state: "done" },
+    { label: `Access set from ${team?.name ?? pathParts(mount.path)[0] ?? "the team"}`, state: "done" },
+    { label: `Files on ${branch}`, state: "now" },
+    { label: "Added to the workspace map", state: "next" },
+  ];
+  return (
+    <section aria-label="Getting the files from GitHub" className="flex flex-col gap-3 rounded-xl border border-border px-5 py-4">
+      <div className="flex items-center gap-2.5">
+        <Spinner className="size-4 text-tint-foreground" />
+        <h2 className="flex-1 text-sm font-semibold text-foreground">Getting the files from GitHub</h2>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="h-full w-2/3 animate-pulse rounded-full bg-primary" />
+      </div>
+      <ol className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+        {steps.map((step, index) => (
+          <Fragment key={step.label}>
+            {index > 0 ? <span aria-hidden className="h-px w-6 bg-border" /> : null}
+            <li className={cn("flex items-center gap-1.5 whitespace-nowrap", step.state === "now" ? "text-tint-foreground" : step.state === "done" ? "text-foreground" : "text-muted-foreground")}>
+              {step.state === "done" ? (
+                <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />
+              ) : step.state === "now" ? (
+                <span aria-hidden className="flex size-3.5 items-center justify-center rounded-full border border-current">
+                  <span className="size-1.5 rounded-full bg-current" />
+                </span>
+              ) : (
+                <span aria-hidden className="size-3.5 rounded-full border border-dashed border-current" />
+              )}
+              {step.label}
+            </li>
+          </Fragment>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+// --- the repo's files in the tree (W114a, W114b) ---------------------------------------------------
+
+/** An open repo folder's files, at the branch in view, under its row in the tree. */
+export function RepoTreeRows({ mount, depth, refName }: { mount: RepoMount; depth: number; refName: string | null }) {
+  return <RepoTreeLevel mount={mount} depth={depth} refName={refName} path="" />;
+}
+
+function RepoTreeLevel({ mount, depth, refName, path }: { mount: RepoMount; depth: number; refName: string | null; path: string }) {
+  const { workspace } = useActiveWorkspace();
+  const files = useFilesState(workspace.id);
+  const store = filesStore(workspace.id);
+  const tree = useQuery(treeQuery(workspace.id, mount.id, refName, path));
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  if (tree.isPending) return <TreeRow depth={depth} icon={<Spinner className="size-3 text-muted-foreground" />} tabIndex={-1} aria-hidden><span className="text-xs text-muted-foreground">Loading</span></TreeRow>;
+  if (!tree.data) return null;
+  const ref = refName ?? mount.defaultBranch ?? "main";
+  return (
+    <>
+      {tree.data.entries.map((entry) => {
+        const tabId = codeTabId(mount.id, ref, entry.path);
+        const expanded = entry.kind === "folder" ? open.has(entry.path) : undefined;
+        return (
+          <Fragment key={entry.path}>
+            <TreeRow
+              depth={depth}
+              expanded={expanded}
+              selected={files.tabs.active === tabId}
+              icon={entry.kind === "folder" ? <FolderIcon /> : <FileIcon name={entry.name} />}
+              trailing={null}
+              tabIndex={-1}
+              title={entry.path}
+              onToggle={() => setOpen((paths) => toggle(paths, entry.path))}
+              onClick={() => (entry.kind === "folder" ? setOpen((paths) => toggle(paths, entry.path)) : store.openFile(tabId))}
+            >
+              <span className="truncate">{entry.name}</span>
+              {entry.change ? (
+                <span className={cn("ml-auto shrink-0 pl-2 text-2xs", entry.change === "added" ? "text-muted-foreground" : "text-warning")}>
+                  {entry.change === "added" ? "new" : "edited"}
+                </span>
+              ) : null}
+            </TreeRow>
+            {expanded ? <RepoTreeLevel mount={mount} depth={depth + 1} refName={refName} path={entry.path} /> : null}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+function toggle(set: ReadonlySet<string>, value: string): ReadonlySet<string> {
+  const next = new Set(set);
+  if (next.has(value)) next.delete(value);
+  else next.add(value);
+  return next;
+}
+
+// --- a file of the repo at a branch (W114b) ----------------------------------------------------------
+
+/** The tab of a repo's file: its name and the file's mark. */
+export function CodeFileTab({ id, active, onSelect, onClose }: { id: string; active: boolean; onSelect: () => void; onClose: () => void }) {
+  const tab = parseCodeTab(id);
+  const name = tab ? baseName(tab.path) : "File";
+  return (
+    <FileTab
+      active={active}
+      icon={<FileIcon name={name} />}
+      label={name}
+      title={tab ? `${tab.path} on ${tab.ref}` : undefined}
+      onSelect={onSelect}
+      onClose={onClose}
+      closeLabel={`Close ${name}`}
+    />
+  );
+}
+
+/** Read-only code at a branch, with the branch in a band when it isn't the default. */
+export function RepoCodeView({ id }: { id: string }) {
+  const { workspace } = useActiveWorkspace();
+  const tab = parseCodeTab(id);
+  const mounts = useQuery(mountsQuery(workspace.id));
+  const mount = mounts.data?.find((each) => each.id === tab?.mountId) ?? null;
+  if (!tab || (!mount && !mounts.isPending)) {
+    return <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">This repo isn't in Files any more.</div>;
+  }
+  if (!mount) return <div className="flex flex-1 items-center justify-center"><Spinner className="text-muted-foreground" /></div>;
+  return <CodeAtBranch key={id} mount={mount} refName={tab.ref} path={tab.path} />;
+}
+
+function CodeAtBranch({ mount, refName, path }: { mount: RepoMount; refName: string; path: string }) {
+  const { workspace } = useActiveWorkspace();
+  const state = useTreeState();
+  const store = filesStore(workspace.id);
+  const file = useQuery(fileQuery(workspace.id, mount.id, refName, path));
+  const branches = useQuery(branchesQuery(workspace.id, mount.id));
+  const branch = branches.data?.find((each) => each.name === refName) ?? null;
+  const base = mount.defaultBranch ?? "main";
+  const lines = useMemo(() => (file.data?.text ?? "").replace(/\n$/, "").split("\n"), [file.data?.text]);
+  const added = useMemo(() => new Set(file.data?.addedLines ?? []), [file.data?.addedLines]);
+  const parts = pathParts(mount.path).concat(pathParts(path));
+  const name = parts.pop() ?? path;
+  const switchTo = (ref: string) => {
+    store.closeFile(codeTabId(mount.id, refName, path));
+    store.openFile(codeTabId(mount.id, ref, path));
+  };
+  const folder = state.loaded ? (nodeAtPath(state, mount.path) ?? null) : null;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-2 pl-4">
+        <nav aria-label="File location" className="flex min-w-0 flex-1 items-center gap-1.5">
+          <TeamSquareOf mount={mount} />
+          {folder ? (
+            <Link {...at.file({ id: folder.id, name: folder.name })} className="truncate text-xs text-muted-foreground hover:text-foreground">
+              {parts.join(" / ")}
+            </Link>
+          ) : (
+            <span className="truncate text-xs text-muted-foreground">{parts.join(" / ")}</span>
+          )}
+          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate text-xs font-medium text-foreground">{name}</span>
+        </nav>
+        <div className="flex shrink-0 items-center gap-2">
+          <RepoBarTrailing mount={mount} branch={refName} onBranch={switchTo} />
+        </div>
+      </div>
+      {refName !== base ? (
+        <div className="flex shrink-0 items-center gap-3 border-b border-border bg-tint px-5 py-2.5">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-tint-foreground/20 bg-background text-tint-foreground">
+            <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="size-4" />
+          </span>
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium text-foreground">
+              {branch?.task ? `You're looking at the branch for ${branch.task.id} · ${branch.task.title}` : `You're looking at ${refName}`}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {branch?.ahead ? `${plural(branch.ahead, "commit")} ahead of ${base} · ` : ""}read-only here, changes come from the task's agent or a pull request
+            </span>
+          </div>
+        </div>
+      ) : null}
+      <div className="min-h-0 flex-1 overflow-auto py-3">
+        {file.isPending ? (
+          <div aria-hidden className="flex flex-col gap-2 px-6">
+            {[60, 48, 0, 72, 64, 40].map((width, index) => <Skeleton key={index} className="h-3" style={{ width: `${width}%` }} />)}
+          </div>
+        ) : file.data && file.data.text === null ? (
+          <p className="px-6 text-sm text-muted-foreground">This file isn't text, so it shows on GitHub only.</p>
+        ) : file.data ? (
+          <pre className="font-mono text-[12.5px] leading-5" aria-label={`${path} on ${refName}`}>
+            {lines.map((line, index) => (
+              <div key={index} className={cn("flex border-l-[3px]", added.has(index + 1) ? "border-success/70" : "border-transparent")}>
+                <span className="w-12 shrink-0 pr-4 text-right text-muted-foreground select-none">{index + 1}</span>
+                <code className="min-w-0 flex-1 whitespace-pre text-foreground">{highlight(line)}</code>
+              </div>
+            ))}
+            {file.data.truncated ? <p className="px-16 pt-2 text-xs text-muted-foreground">The rest of this file is on GitHub.</p> : null}
+          </pre>
+        ) : (
+          <p className="px-6 text-sm text-muted-foreground">
+            {shownError(file.error) ? file.error?.message : "This file can't be read here yet. Open it on GitHub."}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TeamSquareOf({ mount }: { mount: RepoMount }) {
+  const { byRoot } = useTeamsByRoot();
+  const team = [...byRoot.values()].find((each) => each.id === mount.teamId);
+  return <TeamFolderSquare team={team ?? { color: "indigo" }} size={14} />;
+}

@@ -11,7 +11,8 @@ info:
     - Errors look like `{ "error": { "code": "not_found", "message": "…" } }`.
       Codes: `unauthorized`, `forbidden`, `not_found`, `invalid`, `name_taken`, `conflict`,
       `missing_chunks`, `hash_mismatch`, `too_large`, `cross_root_move`, `invalid_move_ticket`,
-      `invalid_download_link`, `unavailable`, `internal`.
+      `invalid_download_link`, `repo_folder`, `holds_repo_folder`, `not_empty`, `unavailable`,
+      `internal`.
     - `503 unavailable` means: try again shortly. The workspace was busy (its changes run one
       at a time, and this one waited more than 5 seconds for the others), too many commits were
       reading their chunks back (then `Retry-After` says how many seconds to wait), a change ran
@@ -40,6 +41,19 @@ info:
       bytes again (`PUT /v1/chunks/{hash}`, or content the server chunks) starts the 24 hours
       again. Commit before then, or upload them again.
     - Deleting a node is a soft delete: it disappears from the tree and gets a `delete` event.
+    - **Repo folders** (`contracts/github.md`, "Repo mounts"): git owns what is inside a folder a
+      GitHub repo is mounted on, so every write there is refused, whoever sends it (any access
+      token, and the service token too): making a file or folder in one (`/v1/nodes`,
+      `/v1/files`, `/v1/commit`), saving or restoring a file in one, moving something into or out
+      of one, and renaming, moving or deleting something in one, or the folder itself, answer
+      `409 repo_folder`: "This folder is the GitHub repo acme/web. Changes go through a task's
+      branch." Renaming, moving or deleting a folder that holds one answers `409
+      holds_repo_folder`: "This folder holds the GitHub repo acme/web, at /Engineering/web.
+      Unmount the repo in Otterflo first." (a team folder may be renamed or archived through the
+      internal routes as before). Both errors carry `repo` (`owner/name`) and `path` (the repo
+      folder's path) beside `code` and `message`, so a client can offer to put the change beside
+      the repo, or into it through a task's branch. Reading is left alone. The product API marks
+      and unmarks the folders (`/internal/v1/workspaces/{workspaceId}/repo-folders/{nodeId}`).
     - Every change records who made it (`Author`) and produces one change event
       (`contracts/change-events.md`).
 servers:
@@ -572,6 +586,20 @@ paths:
           characters around the match (`…` marks a cut).
         - Limits: `maxMatches` (1 to 1,000, default 100); 5,000 files looked at; 64 MiB read; 10
           seconds. Past one, the search stops and says which in `stoppedBy`, with `truncated: true`.
+        - **Candidates** (the product API's trigram index, `contracts/search.md`, "grep_files and
+          the index"): with `candidates`, only those files are read, plus, with `since`, every
+          live file in the search's roots whose last change is after change event `since` (the
+          index may not have it yet). Each is read where it is now: one that is deleted, isn't a
+          file, isn't below `under`, or is in a root the token can't `read` is left out without a
+          word, never read and never counted. The rest are read in the same tree order, with the
+          same text rules and the same matches as without candidates, so a candidate list that
+          holds every file that may match gives exactly the full search's matches.
+          - The 5,000-files limit doesn't apply; `maxMatches`, 64 MiB and 10 seconds do. At most
+            10,000 candidates (`400` past it). `since` needs `candidates`.
+          - More than 5,000 files changed after `since`: the index is too far behind to help, and
+            the search reads every file as without candidates (`mode: "scan"`).
+          - `under` naming one file reads that file, candidates or not.
+          - `filesSearched` and `filesSkipped` count the files looked at, so they are smaller.
       requestBody:
         required: true
         content:
@@ -584,6 +612,15 @@ paths:
                 pattern: { type: string, minLength: 1, maxLength: 1000 }
                 ignoreCase: { type: boolean, default: false }
                 maxMatches: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+                candidates:
+                  type: array
+                  maxItems: 10000
+                  items: { type: string, format: uuid }
+                  description: The only files to read, besides `since`'s
+                since:
+                  type: integer
+                  minimum: 0
+                  description: With `candidates`, also read every file changed after this change event
       responses:
         "200":
           description: The matches
@@ -593,6 +630,53 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+
+  /v1/grep/plan:
+    post:
+      summary: The literals every match of a pattern contains
+      description: |
+        For the product API's trigram index (`contracts/search.md`, "grep_files and the index").
+        The pattern is parsed by regex-syntax, the parser `POST /v1/grep` runs, with the same
+        checks (`400 invalid` for a pattern grep refuses), and summed up the way Russ Cox's
+        "Regular Expression Matching with a Trigram Index" does. `query` is a condition every text
+        holding a match meets; it only errs toward true:
+        - `{ "lit": ["f", "o", "o"] }`: the text holds these characters in a row. Each place is a
+          string of the characters it may hold: with `ignoreCase` (or `(?i)`), `kit` is
+          `["Kk\u212A", "Ii", "Tt"]`, Unicode's case folding. A class of up to 4 characters is a
+          place; a wider one (`.`, `\w`, `[a-z]`) breaks the literal. At most 256 places: a longer
+          literal is cut, as part of it is required too.
+        - `{ "and": [ … ] }`, `{ "or": [ … ] }`.
+        - `{ "all": true }`: nothing is known (`.*`, `\d+`, `^$`).
+        - `{ "none": true }`: no text the index holds can match: an empty class, or NUL, which
+          the index's texts never contain.
+
+        `since` (a change event number): `foldersMoved` says whether a folder in a root the token
+        can `read` was renamed, moved or restored after it, so paths an index took before then may
+        be out of date. Without `since`, `false`. Needs `read` in some root (`403`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pattern]
+              properties:
+                pattern: { type: string, minLength: 1, maxLength: 1000 }
+                ignoreCase: { type: boolean, default: false }
+                since: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: The plan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query, foldersMoved]
+                properties:
+                  query: { type: object, examples: [{ or: [{ lit: ["b", "u", "d", "g", "e", "t"] }, { lit: ["f", "o", "r", "e", "c", "a", "s", "t"] }] }] }
+                  foldersMoved: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
 
   /internal/v1/workspaces:
     post:
@@ -686,6 +770,55 @@ paths:
         - serviceToken: []
       responses:
         "204": { description: Archived }
+
+  /internal/v1/workspaces/{workspaceId}/repo-folders/{nodeId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - name: nodeId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      summary: Mark a folder as a repo's
+      description: |
+        From now on every write inside the folder is refused ("Repo folders" above). The folder
+        must be live, below a team folder (not one), empty (`409 not_empty`), and neither inside
+        another repo folder (`409 repo_folder`) nor holding one (`409 holds_repo_folder`). It
+        takes the workspace's write lock, so nothing is made inside it meanwhile. Marking it again
+        changes the repo.
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repo]
+              properties:
+                repo: { type: string, description: "`owner/name`, for the refusal's message" }
+      responses:
+        "200":
+          description: Marked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nodeId, repo, path]
+                properties:
+                  nodeId: { type: string, format: uuid }
+                  repo: { type: string }
+                  path: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Unmark a folder
+      description: Writes inside it are allowed again. `204` also when it wasn't marked.
+      security:
+        - serviceToken: []
+      responses:
+        "204": { description: Unmarked }
 
   /internal/v1/workspaces/{workspaceId}/usage:
     parameters:
@@ -919,7 +1052,7 @@ components:
 
     GrepResult:
       type: object
-      required: [matches, filesSearched, filesSkipped, bytesSearched, truncated, stoppedBy]
+      required: [matches, filesSearched, filesSkipped, bytesSearched, truncated, stoppedBy, mode]
       properties:
         matches:
           type: array
@@ -942,3 +1075,7 @@ components:
           type: [string, "null"]
           enum: [matches, files, bytes, time, null]
           description: The limit that stopped it; null when every file was searched
+        mode:
+          type: string
+          enum: [scan, candidates]
+          description: "`candidates` when only the request's candidates (and `since`'s files) were read; `scan` when every file was"

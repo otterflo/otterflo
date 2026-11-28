@@ -13,6 +13,7 @@ import {
   ServerStack01Icon,
   UserCircleIcon,
   UserMultipleIcon,
+  VaultIcon,
   Wallet01Icon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
@@ -55,6 +56,8 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
     items: [
       { page: "api-keys", label: "API keys and agents", icon: Key01Icon },
       { page: "connections", label: "Connections", icon: ConnectIcon },
+      // W117a–c (features/secrets).
+      { page: "secrets", label: "Secrets", icon: VaultIcon },
       { page: "models", label: "Models", icon: CpuIcon },
       { page: "runners", label: "Runners", icon: ServerStack01Icon, admins: true },
       { page: "agent-rules", label: "Agent rules", icon: SecurityCheckIcon },

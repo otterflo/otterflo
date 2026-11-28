@@ -64,6 +64,38 @@ describe('a run as a reader sees it', () => {
 });
 
 describe('a chat run’s events as a reader sees them', () => {
+  it("counts the folders its workspace view touched as used from there on, as a step's", () => {
+    // contracts/chat-sharing.md, "The workspace view": `view.roots`, stored and never sent.
+    const before = event('message.completed', { messageId: 'm1', text: 'Looking around.' });
+    const touched = event('view.roots', { roots: [FINANCE] });
+    const after = event('message.completed', { messageId: 'm2', text: 'Finance has the Q4 forecast.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(before).data).toEqual({ messageId: 'm1', text: 'Looking around.' });
+    expect(forMember.view(touched).data).toEqual({});
+    expect(forMember.view(after).data).toEqual({ messageId: 'm2', hidden: true, sources: ['Finance'], dataSources: [] });
+    const forOwner = new RunEventsView(owner, []);
+    forOwner.view(touched);
+    expect(forOwner.view(after).data).toEqual({ messageId: 'm2', text: 'Finance has the Q4 forecast.' });
+  });
+
+  it('counts the folders its workspace map showed as used from its start, and never sends them on', () => {
+    // contracts/chat-sharing.md, "The workspace map": `run.started` carries the map's roots.
+    const run = { id: 'r1', summary: null, error: null, changedFiles: [], conflicts: [] } as unknown as RunDto;
+    const started = event('run.started', { run, roots: [GENERAL, FINANCE] });
+    const answer = event('message.completed', { messageId: 'm1', text: 'Finance has the Q4 forecast.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(started).data).toEqual({ run });
+    expect(forMember.view(answer).data).toEqual({ messageId: 'm1', hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(forMember.usedRoots()).toEqual([GENERAL, FINANCE]);
+    const forOwner = new RunEventsView(owner, []);
+    forOwner.view(started);
+    expect(forOwner.view(answer).data).toEqual(answer.data);
+    // A run started before maps were recorded used nothing at its start.
+    const before = new RunEventsView(member, [GENERAL, FINANCE]);
+    expect(before.view(event('run.started', { run })).data).toEqual({ run });
+    expect(before.usedRoots()).toEqual([]);
+  });
+
   it('hides steps that used a folder the reader can not open, and what the agent said after one', () => {
     const view = new RunEventsView(member, [GENERAL, FINANCE, DESIGN]);
     const shown = (e: StoredRunEvent) => view.view(e).data;

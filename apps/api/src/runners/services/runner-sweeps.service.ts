@@ -2,7 +2,7 @@ import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationB
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { notPickedUpMessage, offlineMessage, ONLINE_SECONDS, RUNNER_GRACE_MINUTES, SWEEP_LOCK_KEY } from '../lib/runner-types.js';
+import { MAC_GRACE_HOURS, macAwayMessage, notPickedUpMessage, offlineMessage, ONLINE_SECONDS, RUNNER_GRACE_MINUTES, SWEEP_LOCK_KEY } from '../lib/runner-types.js';
 import { RunnersService } from './runners.service.js';
 
 const SWEEP_EVERY_MS = 15_000;
@@ -10,7 +10,8 @@ const SWEEP_EVERY_MS = 15_000;
 /**
  * Ends remote runners' runs that would otherwise wait forever (contracts/remote-runners.md,
  * "Offline"): a queued run its runner didn't claim within 10 minutes, and a claimed run whose
- * runner has been offline for 10 minutes. One API instance at a time sweeps (a Redis lock).
+ * runner has been offline for 10 minutes. A person's Mac sleeps for hours, so its runs wait a
+ * day instead ("When the Mac is away"). One API instance at a time sweeps (a Redis lock).
  * The run-events consumer leaves runner runs' queue timeout to this.
  */
 @Injectable()
@@ -44,29 +45,31 @@ export class RunnerSweepsService implements OnApplicationBootstrap, BeforeApplic
   /** Ends the runs that waited too long for their runner. Returns the runs it ended. */
   async sweep(): Promise<string[]> {
     const ended: string[] = [];
-    const queued: Array<{ id: string; name: string; online: boolean }> = await this.dataSource.query(
-      `SELECT r."id", n."name", COALESCE(n."last_seen_at" > now() - make_interval(secs => $2), false) AS "online"
+    // How long a run waits for its runner: 10 minutes for a workspace runner, a day for a Mac.
+    const grace = `CASE WHEN n."personal_user_id" IS NULL THEN make_interval(mins => $1) ELSE make_interval(hours => $3) END`;
+    const queued: Array<{ id: string; name: string; online: boolean; mac: boolean }> = await this.dataSource.query(
+      `SELECT r."id", n."name", COALESCE(n."last_seen_at" > now() - make_interval(secs => $2), false) AS "online", n."personal_user_id" IS NOT NULL AS "mac"
        FROM "runs" r JOIN "runners" n ON n."id" = r."runner_id"
        WHERE r."runner_id" IS NOT NULL AND r."status" = 'queued' AND r."claimed_at" IS NULL AND r."finished_at" IS NULL
-         AND r."created_at" < now() - make_interval(mins => $1)
+         AND r."created_at" < now() - ${grace}
        LIMIT 100`,
-      [RUNNER_GRACE_MINUTES, ONLINE_SECONDS],
+      [RUNNER_GRACE_MINUTES, ONLINE_SECONDS, MAC_GRACE_HOURS],
     );
     for (const run of queued) {
-      await this.runners.failRun(run.id, run.online ? notPickedUpMessage(run.name) : offlineMessage(run.name));
+      await this.runners.failRun(run.id, run.mac ? macAwayMessage(run.name) : run.online ? notPickedUpMessage(run.name) : offlineMessage(run.name));
       ended.push(run.id);
     }
-    const stranded: Array<{ id: string; name: string }> = await this.dataSource.query(
-      `SELECT r."id", n."name"
+    const stranded: Array<{ id: string; name: string; mac: boolean }> = await this.dataSource.query(
+      `SELECT r."id", n."name", n."personal_user_id" IS NOT NULL AS "mac"
        FROM "runs" r JOIN "runners" n ON n."id" = r."runner_id"
        WHERE r."runner_id" IS NOT NULL AND r."claimed_at" IS NOT NULL AND r."finished_at" IS NULL
          AND r."status" IN ('queued', 'running', 'waiting_approval', 'stopped')
-         AND COALESCE(n."last_seen_at", r."claimed_at") < now() - make_interval(secs => $2) - make_interval(mins => $1)
+         AND COALESCE(n."last_seen_at", r."claimed_at") < now() - make_interval(secs => $2) - ${grace}
        LIMIT 100`,
-      [RUNNER_GRACE_MINUTES, ONLINE_SECONDS],
+      [RUNNER_GRACE_MINUTES, ONLINE_SECONDS, MAC_GRACE_HOURS],
     );
     for (const run of stranded) {
-      await this.runners.failRun(run.id, offlineMessage(run.name));
+      await this.runners.failRun(run.id, run.mac ? macAwayMessage(run.name) : offlineMessage(run.name));
       ended.push(run.id);
     }
     return ended;

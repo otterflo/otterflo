@@ -3,14 +3,14 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { normalizePath, ToolError } from '../../mcp/lib/paths.js';
 import { folderKey } from '../../sharing/lib/hidden-parts.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
-import { StorageError, storageJson } from '../../storage/lib/storage-http.js';
+import { StorageError } from '../../storage/lib/storage-http.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import type { GrepToolInput, SearchToolInput, SearchToolset } from '../lib/mcp-tools.js';
 import { parseQuery } from '../lib/query.js';
 import { readerScope, type RunReach, ScopeError } from '../lib/scope.js';
 import { snippetText } from '../lib/snippet.js';
+import { SearchGrepService } from './search-grep.service.js';
 import { cursorFrom, type SearchHit, SearchQueryService } from './search-query.service.js';
-import { SearchStorageService } from './search-storage.service.js';
 
 /** What the MCP server knows about the caller of one request. */
 export interface SearchToolContext {
@@ -20,15 +20,6 @@ export interface SearchToolContext {
   reach: () => Promise<RunReach | null>;
   /** A storage token as the person and agent: a task run's reaches its team's folder only. */
   storageToken: () => Promise<string>;
-}
-
-interface StorageGrep {
-  matches: Array<{ nodeId: string; path: string; line: number; column: number; text: string }>;
-  filesSearched: number;
-  filesSkipped: number;
-  bytesSearched: number;
-  truncated: boolean;
-  stoppedBy: string | null;
 }
 
 /** A result for agents: plain-text snippet, the team by name, and no empty fields. */
@@ -72,7 +63,7 @@ export class SearchToolsFactory {
     private readonly shareRoots: ShareRootsService,
     private readonly queries: SearchQueryService,
     private readonly storage: StoragePublicClient,
-    private readonly searchStorage: SearchStorageService,
+    private readonly grepService: SearchGrepService,
   ) {}
 
   for(context: SearchToolContext): SearchToolset {
@@ -117,24 +108,29 @@ export class SearchToolsFactory {
     const path = normalizePath(input.path);
     const token = await context.storageToken();
     const session = this.storage.withToken(token);
-    let under: string | undefined;
+    let under = null;
     if (path !== '/') {
-      const node = await session.resolve(path).catch((error: unknown) => explain(error, path));
-      if (!node) throw new ToolError(`Nothing at ${path}. Use list_files with path "/" to see the team folders.`);
-      under = node.id;
+      under = await session.resolve(path).catch((error: unknown) => explain(error, path));
+      if (!under) throw new ToolError(`Nothing at ${path}. Use list_files with path "/" to see the team folders.`);
     }
-    const result = await storageJson<StorageGrep>(this.searchStorage.baseUrl, '/v1/grep', {
-      method: 'POST',
-      token,
-      json: { ...(under ? { under } : {}), pattern: input.pattern, ignoreCase: input.ignoreCase ?? false, maxMatches: input.maxMatches ?? 50 },
-      timeoutMs: 30_000,
-    }).catch((error: unknown) => explain(error, path));
+    // Narrowed by the search index where it can be, with the same matches (contracts/search.md).
+    const { result, index } = await this.grepService
+      .grep({
+        workspaceId: context.workspaceId,
+        token,
+        under,
+        pattern: input.pattern,
+        ignoreCase: input.ignoreCase ?? false,
+        maxMatches: input.maxMatches ?? 50,
+      })
+      .catch((error: unknown) => explain(error, path));
     return {
       matches: result.matches.map(({ path: file, line, column, text }) => ({ path: file, line, column, text })),
       filesSearched: result.filesSearched,
       filesSkipped: result.filesSkipped,
       truncated: result.truncated,
       stoppedBy: result.stoppedBy,
+      index,
     };
   }
 }

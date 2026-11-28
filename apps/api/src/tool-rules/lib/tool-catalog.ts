@@ -20,6 +20,8 @@ export const TOOL_GROUPS = [
   { id: 'routines', title: 'Routines' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
+  { id: 'git', title: 'Push to GitHub' },
+  { id: 'secrets', title: 'Use secrets' },
   { id: 'web', title: 'Fetch web pages' },
   { id: 'post', title: 'Post to people' },
 ] as const;
@@ -58,6 +60,9 @@ export const OTTERFLO_TOOLS: readonly ToolInfo[] = [
   // contracts/search.md. `grep_files`, not `grep`: that key is the sandbox's own grep, which follows `read`.
   { tool: 'search', title: 'Search', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'grep_files', title: 'Grep files', source: 'otterflo', readOnly: true, group: 'read' },
+  // contracts/workspace-map.md.
+  { tool: 'workspace_map', title: 'Workspace map', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'describe_folder', title: 'Describe a folder', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'list_tasks', title: 'List tasks', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'get_task', title: 'Get a task', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'create_task', title: 'Create a task', source: 'otterflo', readOnly: false, group: 'tasks' },
@@ -77,6 +82,8 @@ export const SANDBOX_TOOLS: readonly ToolInfo[] = [
   { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
   { tool: 'skill', title: 'Use skills', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
   { tool: 'webfetch', title: 'Fetch web pages', source: 'sandbox', readOnly: false, group: 'web' },
+  // A push from a task run's checkout through the runner's git proxy (contracts/agent-runs.md, "Git proxy"): Ask by default.
+  { tool: 'git_push', title: 'Push to GitHub', source: 'sandbox', readOnly: false, group: 'git' },
 ];
 
 /**
@@ -144,6 +151,22 @@ export const DESIGN_TOOLS: readonly ToolInfo[] = [
   { tool: 'design_unbind', title: 'Unbind live data', source: 'otterflo', readOnly: false, group: 'design' },
 ];
 
+/**
+ * The document tools (src/documents/lib/document-tools.ts, contracts/documents.md), served by the
+ * same MCP server. read_document only reads; convert_document saves a file, so it is in the write
+ * group and asks by default, like write_file.
+ */
+export const DOCUMENT_TOOLS: readonly ToolInfo[] = [
+  { tool: 'read_document', title: 'Read a document', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'convert_document', title: 'Convert a document', source: 'otterflo', readOnly: false, group: 'write' },
+];
+
+/**
+ * use_secret (contracts/secrets.md, "Chats"): a chat run getting one of the workspace's secrets.
+ * The runner asks with a card before the run starts; Ask or Off only (ASK_ONLY_TOOLS).
+ */
+export const SECRET_TOOLS: readonly ToolInfo[] = [{ tool: 'use_secret', title: 'Use a secret in a chat', source: 'sandbox', readOnly: false, group: 'secrets' }];
+
 export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...OTTERFLO_TOOLS,
   ...SOURCE_TOOLS,
@@ -152,6 +175,8 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...POST_TOOLS,
   ...COMMENT_TOOLS,
   ...DESIGN_TOOLS,
+  ...DOCUMENT_TOOLS,
+  ...SECRET_TOOLS,
 ];
 
 /**
@@ -177,16 +202,26 @@ export const ASK_BY_DEFAULT: ReadonlySet<string> = new Set(['query_source']);
  */
 export const NO_ASK_TOOLS: ReadonlySet<string> = new Set(['webfetch']);
 
+/**
+ * Tools whose rule can only be Ask or Off: secrets in chats ask each time (contracts/secrets.md,
+ * "Chats"). With no rule they ask; neither a `*` of Allowed nor a run mode opens them, and Off
+ * holds (ruleForTool). Runs' rules don't list them: the API applies the rule as it builds the
+ * context's `secrets`, and the runner asks for those.
+ */
+export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret']);
+
 const ALL_RULES: readonly ToolRuleValue[] = ['allowed', 'ask', 'off'];
 
 /** The rules a tool can be set to. */
 export function rulesTaken(tool: string): ToolRuleValue[] {
+  if (ASK_ONLY_TOOLS.has(tool)) return ['ask', 'off'];
   return NO_ASK_TOOLS.has(tool) ? ['allowed', 'off'] : [...ALL_RULES];
 }
 
 /** The rule a tool follows with no rule of its own and no `*` rule. */
 export function defaultRule(tool: string, readOnly: boolean): ToolRuleValue {
   if (NO_ASK_TOOLS.has(tool)) return 'off';
+  if (ASK_ONLY_TOOLS.has(tool)) return 'ask';
   if (ASK_BY_DEFAULT.has(tool)) return 'ask';
   if (ALLOW_BY_DEFAULT.has(tool)) return 'allowed';
   return readOnly ? 'allowed' : 'ask';
@@ -235,6 +270,7 @@ export function settleNoAskTools(rules: Record<string, ToolRuleValue>): Record<s
  */
 export function ruleForTool(tool: string, rules: Record<string, ToolRuleValue>, readOnly: boolean): ToolRuleValue {
   const rule = rules[tool] ?? rules['*'] ?? defaultRule(tool, readOnly);
-  // webfetch never asks: Ask means Off for it.
+  // webfetch never asks: Ask means Off for it. use_secret is never Allowed: Allowed means Ask for it.
+  if (ASK_ONLY_TOOLS.has(tool) && rule === 'allowed') return 'ask';
   return NO_ASK_TOOLS.has(tool) && rule === 'ask' ? 'off' : rule;
 }

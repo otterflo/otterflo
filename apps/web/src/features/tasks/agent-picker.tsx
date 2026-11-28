@@ -14,6 +14,8 @@ import { AgentLogo, type AgentEntry } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
 import { useRunners } from "@/features/runners/api";
+import { useMyMacs } from "@/features/runners/macs-api";
+import { RunsOnRow } from "@/features/runners/runs-on";
 import type { Runner } from "@/features/runners/types";
 import { WhereList } from "@/features/runners/where-picker";
 import { conflictingRunId, errorMessage } from "./api";
@@ -72,17 +74,19 @@ export function AgentPicker({
   const providers = useQuery({ ...queries.providers, enabled: open });
   // Owners' and admins' runners (W102); members have none, so their runs go to Otterflo cloud.
   const remote = useRunners(workspace.id, workspace.role, { enabled: open });
+  // The person's own Macs (W119): Claude Code can start there, on their own plan.
+  const mine = useMyMacs(workspace.id, { enabled: open });
   const failed = agents.error ?? settings.error;
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger render={trigger} />
       <PopoverContent align="end" className="w-[520px] max-w-[calc(100vw-24px)] p-1.5">
         <PopoverTitle className="sr-only">Start with an agent</PopoverTitle>
-        {agents.data && settings.data && remote.loaded ? (
+        {agents.data && settings.data && remote.loaded && mine.loaded ? (
           <PickerBody
             task={task}
             place={place}
-            context={pickerContext(agents.data, settings.data, providers.data, remote.runners)}
+            context={pickerContext(agents.data, settings.data, providers.data, remote.runners, mine.macs)}
             onClose={() => onOpenChange(false)}
           />
         ) : failed || agents.data === null ? (
@@ -106,8 +110,9 @@ function pickerContext(
   settings: AgentSettings,
   providers: ModelProvider[] | undefined,
   remoteRunners: readonly Runner[],
+  macs: readonly Runner[],
 ): PickerContext {
-  const { runners, assistants } = pickerAgents(agents, { defaultModel: settings.defaultModel, providers }, remoteRunners);
+  const { runners, assistants } = pickerAgents(agents, { defaultModel: settings.defaultModel, providers }, remoteRunners, macs);
   return {
     agents: [...runners, ...assistants],
     budgets: budgetChoices(settings.defaultBudget),
@@ -115,6 +120,7 @@ function pickerContext(
     defaultAgent: settings.defaultAgent,
     defaultBudgetKey: budgetKey(settings.defaultBudget),
     runners: remoteRunners,
+    macs,
     providers,
   };
 }
@@ -142,7 +148,7 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
   const moreAssistants = assistants.filter((agent) => agent.more);
   const action = primaryAction(state, context.agents);
   const asking = refused !== null && action.kind === "start";
-  const rows = pickerRows(state, context.agents, context.runners);
+  const rows = pickerRows(state, context.agents, context.runners, context.macs);
   const places = pickerWhereOptions(state, context);
   const selected = context.agents.find((agent) => agent.id === state.agentId);
   const busy = start.isPending || assign.isPending;
@@ -337,23 +343,36 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingRow label="Budget">
-            <Select value={state.budgetKey} onValueChange={(value) => value && dispatch({ type: "budget", key: String(value) })}>
-              <SelectTrigger className="w-full" aria-label="Budget">
-                <SelectValue>
-                  {(value: string | null) => context.budgets.find((budget) => budget.key === value)?.label ?? "Pick a budget"}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {context.budgets.map((budget) => (
-                  <SelectItem key={budget.key} value={budget.key}>
-                    {budget.label}
-                    {budget.key === context.defaultBudgetKey ? <span className="text-muted-foreground">· default</span> : null}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </SettingRow>
+          {rows.budget ? (
+            <SettingRow label="Budget">
+              <Select value={state.budgetKey} onValueChange={(value) => value && dispatch({ type: "budget", key: String(value) })}>
+                <SelectTrigger className="w-full" aria-label="Budget">
+                  <SelectValue>
+                    {(value: string | null) => context.budgets.find((budget) => budget.key === value)?.label ?? "Pick a budget"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {context.budgets.map((budget) => (
+                    <SelectItem key={budget.key} value={budget.key}>
+                      {budget.label}
+                      {budget.key === context.defaultBudgetKey ? <span className="text-muted-foreground">· default</span> : null}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingRow>
+          ) : null}
+          {rows.runsOn ? (
+            <>
+              <Divider className="mt-1" />
+              <RunsOnRow
+                options={places}
+                value={state.where === "docker" ? "cloud" : state.where}
+                onChange={(where) => dispatch({ type: "where", where })}
+                labelClassName="w-[84px]"
+              />
+            </>
+          ) : null}
           {rows.where ? (
             <>
               <Divider className="mt-1" />

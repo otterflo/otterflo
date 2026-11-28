@@ -48,6 +48,10 @@ import { TaskProblemBanner } from "./task-problem";
 import { latestRun } from "./task-display";
 import { TaskProperties } from "./task-properties";
 import { DesignReview, DesignReviewFooter } from "@/features/design/review/design-review";
+import { TaskCodeCard } from "@/features/github/task-code";
+import type { AgentSession, SessionTarget } from "@/features/sessions/api";
+import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
+import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import type { Run, StartRunInput, Task, UpdateTaskInput } from "./types";
 
 /**
@@ -156,6 +160,10 @@ function TaskView({ task }: { task: Task }) {
     void navigate(at.home());
   };
 
+  // The person's own session on the task (W118): its marker beside the menu, and Start fresh in it.
+  const sessionTarget: SessionTarget = { kind: "task", workspaceId: workspace.id, taskId: task.id! };
+  const session = useSession(sessionTarget, `${followId ?? ""}:${runningId ? "on" : "off"}`);
+
   const crumbs = [
     { label: team?.name ?? "Team", ...(task.teamId ? at.team(team ?? { id: task.teamId }) : {}) },
     ...(project ? [{ label: project.name, ...at.project(project) }] : []),
@@ -167,8 +175,11 @@ function TaskView({ task }: { task: Task }) {
       <PageHeader
         actions={
           <>
+            <SessionMarkerView session={session} />
             <TaskMenu
               task={task}
+              session={session}
+              sessionTarget={sessionTarget}
               onOpenFile={() => openFile(task.nodeId)}
               onMoveBack={stuckWithAgent ? () => change({ status: "todo", assignee: task.startedBy ? `user:${task.startedBy.id}` : "me" }) : undefined}
             />
@@ -227,6 +238,9 @@ function TaskView({ task }: { task: Task }) {
                 <TaskDescription text={task.description} version={task.version} onSave={saveDescription} />
               </div>
             )}
+
+            {/* Code the task changed (W115a, W115b): its branch, pull request and checks. */}
+            <TaskCodeCard workspaceId={workspace.id} taskId={task.id!} live={live} />
 
             {/* A design request (W109): its design and "Before you approve". */}
             <DesignReview task={task} />
@@ -365,40 +379,62 @@ function WritesTo({ path, onOpen }: { path: string; onOpen: () => void }) {
   );
 }
 
-function TaskMenu({ task, onOpenFile, onMoveBack }: { task: Task; onOpenFile: () => void; onMoveBack?: () => void }) {
+function TaskMenu({
+  task,
+  session,
+  sessionTarget,
+  onOpenFile,
+  onMoveBack,
+}: {
+  task: Task;
+  session: AgentSession | null;
+  sessionTarget: SessionTarget;
+  onOpenFile: () => void;
+  onMoveBack?: () => void;
+}) {
   const { workspace } = useActiveWorkspace();
+  const [startingFresh, setStartingFresh] = useState(false);
   return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More" />} />}>
-          <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-        </TooltipTrigger>
-        <TooltipContent>More</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(urlIn(workspace.slug, at.task({ id: task.id!, title: task.title })))
-              .then(() => toast.success("Link copied"))
-              .catch(() => toast.error("Couldn't copy the link"));
-          }}
-        >
-          <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
-          Copy link
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onOpenFile}>
-          <FileIcon name="task.md" />
-          Open the task file
-        </DropdownMenuItem>
-        {onMoveBack ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onMoveBack}>Move back to Todo</DropdownMenuItem>
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More" />} />}>
+            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent>More</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent align="end" className={session ? "w-auto min-w-66" : "w-52"}>
+          <DropdownMenuItem
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(urlIn(workspace.slug, at.task({ id: task.id!, title: task.title })))
+                .then(() => toast.success("Link copied"))
+                .catch(() => toast.error("Couldn't copy the link"));
+            }}
+          >
+            <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
+            Copy link
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onOpenFile}>
+            <FileIcon name="task.md" />
+            Open the task file
+          </DropdownMenuItem>
+          {onMoveBack ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={onMoveBack}>Move back to Todo</DropdownMenuItem>
+            </>
+          ) : null}
+          {session ? (
+            <>
+              <DropdownMenuSeparator />
+              <StartFreshMenuItem kind="task" onSelect={() => setStartingFresh(true)} />
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <StartFreshDialog target={sessionTarget} open={startingFresh} onOpenChange={setStartingFresh} />
+    </>
   );
 }
 

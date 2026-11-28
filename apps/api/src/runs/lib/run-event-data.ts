@@ -27,6 +27,19 @@ export function cleanChangedFiles(value: unknown): string[] {
   return [...new Set(paths)].slice(0, 500);
 }
 
+/** At most this many share roots in one `view.roots`. */
+export const MAX_VIEW_ROOTS = 500;
+
+/**
+ * `view.roots`' share root ids (contracts/agent-runs.md, "Events"): distinct UUIDs, at most
+ * MAX_VIEW_ROOTS; null when there are none, or the list isn't one. They only ever hide more.
+ */
+export function cleanViewRoots(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const roots = [...new Set(value.filter((root): root is string => isUuid(root)).map((root) => root.toLowerCase()))];
+  return roots.length ? roots.slice(0, MAX_VIEW_ROOTS) : null;
+}
+
 export function cleanSummary(value: unknown): string | null {
   return text(value, 2000)?.trim() || null;
 }

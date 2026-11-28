@@ -17,6 +17,7 @@ import { ShareRootsService, type StepUse } from '../../sharing/services/share-ro
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import type { Run } from '../entities/run.entity.js';
 import type { RunRootKind } from '../entities/run-root.entity.js';
+import { MAP_ROOTS_REF, MAP_ROOTS_SEQ } from '../../workspace-map/lib/chat-scope.js';
 import {
   cleanApproval,
   cleanChangedFiles,
@@ -28,6 +29,7 @@ import {
   cleanStepStarted,
   cleanSummary,
   cleanUsage,
+  cleanViewRoots,
 } from '../lib/run-event-data.js';
 import {
   entryFields,
@@ -89,6 +91,9 @@ interface Applied {
   /** Runs in the event's transaction once it is stored, with its `seq`. */
   after?: (seq: number) => Promise<void>;
 }
+
+/** The `run_roots` ref of what a run's workspace view touched (`view.roots`). */
+export const VIEW_ROOTS_REF = 'workspace-view';
 
 /** A chat run: its steps record the share roots they use, for its chat's hidden parts. */
 const isChatRun = (run: Run) => run.kind === 'chat' && !!run.chatId;
@@ -433,7 +438,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const changes: Record<string, ColumnValue> = {};
         if (run.status === 'queued') changes.status = 'running';
         if (!run.startedAt) changes.started_at = NOW;
-        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name) }) };
+        // The folders a chat run's workspace map showed count as used from its start (contracts/chat-sharing.md, "The workspace map").
+        const mapped = isChatRun(run)
+          ? await client.query<{ roots: string[] }>(`SELECT "roots" FROM "run_roots" WHERE "run_id" = $1 AND "seq" = $2 AND "ref" = $3`, [run.id, MAP_ROOTS_SEQ, MAP_ROOTS_REF])
+          : null;
+        const roots = mapped?.rows[0]?.roots;
+        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...(roots?.length ? { roots } : {}) }) };
       }
       case 'message.delta': {
         const text = cleanDelta(data.text);
@@ -484,6 +494,17 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return {
           data: { ...step, ...storedUse(used), ...(key ? { answerKey: key } : {}) },
           after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, used),
+        };
+      }
+      case 'view.roots': {
+        // The folders a run's workspace view touched (contracts/workspace-view.md, "Reporting
+        // reads"): recorded for chat and task runs as a step named `workspace-view`, kept with the
+        // event for the order of hidden parts, and never sent to clients.
+        const roots = cleanViewRoots(data.roots);
+        if (!roots) return null;
+        return {
+          data: { roots },
+          after: (seq) => this.recordRoots(client, run.id, seq, 'step', VIEW_ROOTS_REF, { roots, sources: null }),
         };
       }
       case 'step.finished': {

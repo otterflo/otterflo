@@ -41,6 +41,16 @@ export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
   return !inputWasCut(approval) && (approval as { hidden?: unknown }).hidden !== true;
 }
 
+/**
+ * Cards that ask every time: a secret in a chat (`use_secret`, contracts/secrets.md, "Chats").
+ * They offer Allow once and Deny, never Always allow.
+ */
+const ASK_EVERY_TIME = new Set(["use_secret"]);
+
+export function offersAlwaysAllow(approval: Pick<Approval, "tool">): boolean {
+  return !ASK_EVERY_TIME.has(toolName(approval.tool));
+}
+
 /** The tool's rule key without a server prefix: `otterflo:write_file` → `write_file`. */
 export function toolName(tool: string): string {
   const colon = tool.lastIndexOf(":");
@@ -59,6 +69,9 @@ export function approvalInputText(approval: Pick<Approval, "tool" | "input">): s
   // The cut mark is the card's to say (`canAllow`), not part of the request.
   const { inputTruncated: _cut, ...input } = approval.input ?? {};
   const name = toolName(approval.tool);
+  // A secret a chat run asks for: its name, and where it is set (contracts/secrets.md, "Chats").
+  const secret = name === "use_secret" ? str(input.name) : null;
+  if (secret) return `${secret}\n${str(input.scope) ? `Set for ${str(input.scope)}` : "Set for the whole workspace"}`;
   const command = str(input.command) ?? str(input.cmd);
   if (command) return command.trimEnd();
   const path = str(input.path) ?? str(input.file_path) ?? str(input.filePath);

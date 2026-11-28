@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { deriveKey, mintCallToken } from '../auth.js';
-import { DrawError, type Drawer, type RenderResult } from '../drawer.js';
+import { DrawError, type Drawer, type RenderResult, TooManyPages } from '../drawer.js';
 import type { RenderRequest } from '../request.js';
 import { createRenderServer, type ServerOptions } from '../server.js';
 
@@ -52,10 +52,19 @@ describe('the render server', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({ images: [{ id: 'k3f9x2ab', width: 10, height: 10, base64: Buffer.from('png').toString('base64') }] });
 
-    const pdfUrl = await start(new FakeDrawer(async () => ({ kind: 'pdf', bytes: Buffer.from('%PDF-1.7') })));
+    const pdfUrl = await start(new FakeDrawer(async () => ({ kind: 'pdf', bytes: Buffer.from('%PDF-1.7'), pages: 3 })));
     const pdf = await post(pdfUrl, { ...body, format: 'pdf' });
     expect(pdf.headers.get('content-type')).toBe('application/pdf');
+    // The page count, for documents (contracts/documents.md).
+    expect(pdf.headers.get('x-otterflo-pages')).toBe('3');
     expect(Buffer.from(await pdf.arrayBuffer()).toString()).toBe('%PDF-1.7');
+  });
+
+  it('answers 413 for a paged PDF past its pages', async () => {
+    const url = await start(new FakeDrawer(async () => Promise.reject(new TooManyPages('The document is 301 pages long: at most 300.'))));
+    const res = await post(url, { ...body, format: 'pdf' });
+    expect(res.status).toBe(413);
+    expect((await res.json()).error).toEqual({ code: 'too_large', message: 'The document is 301 pages long: at most 300.' });
   });
 
   it('refuses calls without a good token, never drawing them', async () => {

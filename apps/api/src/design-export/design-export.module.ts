@@ -16,7 +16,7 @@ import { DesignScreenshotToolsService } from './services/design-screenshot-tools
   imports: [DesignModule, DesignDataModule, TokensModule],
   controllers: [DesignExportController],
   providers: [DesignExportService, DesignRendererClient, DesignScreenshotToolsService],
-  // DesignScreenshotToolsService: the MCP server.
-  exports: [DesignScreenshotToolsService],
+  // DesignScreenshotToolsService: the MCP server. DesignRendererClient: documents' PDFs (contracts/documents.md).
+  exports: [DesignScreenshotToolsService, DesignRendererClient],
 })
 export class DesignExportModule {}

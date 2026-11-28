@@ -1,0 +1,1031 @@
+//! The agents' E2B templates (contracts/agent-runs.md, "E2B sandboxes", "Templates"), and
+//! `otterflo-runner e2b-templates`, which prints them and builds them.
+//!
+//! E2B builds a template from steps (`RUN`, `COPY`, `ENV`, `USER`, `WORKDIR`) and has no build
+//! stages, so each template here lists the same steps as its Dockerfile's stages:
+//! `sandbox/Dockerfile` (targets `opencode` and `claude-code`) and
+//! `sandbox/otterflo-agent.Dockerfile`. Change both together. The versions come from
+//! sandbox/versions.ts (build.rs), as the runner's own do.
+
+use crate::agents::{CLAUDE_CODE_VERSION, OPENCODE_VERSION, OTTERFLO_AGENT_VERSION};
+use crate::e2b::{Api, Call, E2bSettings};
+use crate::protocol::BUILT_IN_HARNESS;
+use reqwest::Method;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The sandbox images' base, as `NODE_IMAGE` in both Dockerfiles.
+pub const NODE_IMAGE: &str = "node:26.13.1-trixie-slim";
+/// Where the built-in agent's sources are built, inside its template, then removed.
+const BUILD_DIR: &str = "/opt/otterflo-agent-build";
+/// How long a build may take: E2B stops builds after an hour.
+const BUILD_WAIT: Duration = Duration::from_secs(70 * 60);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// A shell command, as `user` (None: the template's user so far, E2B's `user` at first).
+    Run {
+        command: String,
+        user: Option<&'static str>,
+    },
+    Env(Vec<(&'static str, String)>),
+    Workdir(&'static str),
+    User(&'static str),
+    /// A file or folder of the repository (relative to its root) to a path in the template,
+    /// owned by root.
+    Copy {
+        source: &'static str,
+        dest: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Definition {
+    /// The harness id the runner starts it for.
+    pub harness: &'static str,
+    pub name: &'static str,
+    /// Its tag: the agent's version.
+    pub version: &'static str,
+    /// The Dockerfile stages it mirrors.
+    pub mirrors: &'static str,
+    pub from_image: &'static str,
+    pub steps: Vec<Step>,
+    /// A sandbox's vCPUs and memory, as `DEFAULT_LIMITS`.
+    pub cpu_count: u32,
+    pub memory_mb: u32,
+    /// Paths COPY leaves out, as the image's .dockerignore does: a name anywhere, or a path.
+    pub ignore: Vec<&'static str>,
+    /// It installs software under its own license.
+    pub third_party: bool,
+}
+
+impl Definition {
+    /// `name:version`, as sandboxes are made from it.
+    pub fn reference(&self) -> String {
+        format!("{}:{}", self.name, self.version)
+    }
+}
+
+fn run(command: impl Into<String>) -> Step {
+    Step::Run {
+        command: command.into(),
+        user: Some("root"),
+    }
+}
+
+/// The `base` stage of sandbox/Dockerfile.
+fn coding_base() -> Vec<Step> {
+    vec![
+        // git: agents use it, and OpenCode needs it for snapshots. ripgrep: agents' search tools.
+        run(
+            "apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git procps ripgrep tini && rm -rf /var/lib/apt/lists/*",
+        ),
+        // Python 3 with document libraries (contracts/documents.md, "Sandbox images"), from wheels
+        // pinned with their hashes, in a virtual environment first on PATH.
+        Step::Copy {
+            source: "sandbox/python-requirements.txt",
+            dest: "/opt/otterflo-python-requirements.txt".into(),
+        },
+        run(
+            "apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/otterflo-python && /opt/otterflo-python/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps -r /opt/otterflo-python-requirements.txt && /opt/otterflo-python/bin/pip check --disable-pip-version-check && /opt/otterflo-python/bin/python -c \"import docx, openpyxl, pptx, pypdf\"",
+        ),
+        Step::Env(vec![
+            (
+                "PATH",
+                "/opt/otterflo-python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
+            ),
+            ("PYTHONDONTWRITEBYTECODE", "1".into()),
+        ]),
+        // The base image's `node` user (uid 1000) becomes `agent`. On Docker the runner's folders
+        // (/etc/otterflo/run, /etc/claude-code) are volumes; here they are folders of root's.
+        run(
+            "groupmod --new-name agent node && usermod --login agent --home /home/agent --move-home node && mkdir -p /workspace /etc/otterflo/opencode /etc/otterflo/run && chown agent:agent /workspace",
+        ),
+    ]
+}
+
+/// Every agent the runner starts from a sandbox image, as an E2B template.
+pub fn definitions() -> Vec<Definition> {
+    let mut opencode = coding_base();
+    opencode.extend([
+        run(format!(
+            "npm install --global --allow-scripts=@opencode/cli --no-fund --no-audit --no-update-notifier \"@opencode/cli@{OPENCODE_VERSION}\" && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules && npm cache clean --force && opencode --version"
+        )),
+        Step::Env(vec![
+            ("OPENCODE_DISABLE_AUTOUPDATE", "1".into()),
+            ("OPENCODE_DISABLE_FREE_MODELS", "1".into()),
+            ("OPENCODE_DISABLE_PROJECT_CONFIG", "1".into()),
+            ("OPENCODE_CONFIG_DIR", "/etc/otterflo/opencode".into()),
+        ]),
+        Step::User("agent"),
+        Step::Workdir("/workspace"),
+    ]);
+    let mut claude_code = coding_base();
+    claude_code.extend([
+        run(format!(
+            "npm install --global --no-fund --no-audit --no-update-notifier \"@agentclientprotocol/claude-agent-acp@{CLAUDE_CODE_VERSION}\" && npm cache clean --force && mkdir -p /etc/claude-code"
+        )),
+        Step::Env(vec![
+            ("DISABLE_AUTOUPDATER", "1".into()),
+            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+        ]),
+        Step::User("agent"),
+        Step::Workdir("/workspace"),
+    ]);
+    let into = |path: &str| format!("{BUILD_DIR}/{path}");
+    let built_in = vec![
+        run(
+            "apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*",
+        ),
+        run(
+            "groupmod --new-name agent node && usermod --login agent --home /home/agent --move-home node && mkdir -p /etc/otterflo/run",
+        ),
+        // The `build` stage, in a folder of its own that goes once the agent is deployed.
+        Step::Copy {
+            source: "package.json",
+            dest: into("package.json"),
+        },
+        Step::Copy {
+            source: "pnpm-lock.yaml",
+            dest: into("pnpm-lock.yaml"),
+        },
+        Step::Copy {
+            source: "pnpm-workspace.yaml",
+            dest: into("pnpm-workspace.yaml"),
+        },
+        Step::Workdir(BUILD_DIR),
+        run(
+            "npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier \"pnpm@$(node -p \"require('./package.json').packageManager.split('@')[1].split('+')[0]\")\" && npm cache clean --force",
+        ),
+        Step::Copy {
+            source: "packages/typescript-config",
+            dest: into("packages/typescript-config"),
+        },
+        Step::Copy {
+            source: "apps/otterflo-agent/package.json",
+            dest: into("apps/otterflo-agent/package.json"),
+        },
+        run("pnpm install --frozen-lockfile --filter @otterflo/otterflo-agent..."),
+        Step::Copy {
+            source: "apps/otterflo-agent",
+            dest: into("apps/otterflo-agent"),
+        },
+        run(
+            "pnpm --filter @otterflo/otterflo-agent build && pnpm --filter @otterflo/otterflo-agent deploy --legacy --prod /opt/otterflo-agent && rm -rf /opt/otterflo-agent/src /opt/otterflo-agent/test /opt/otterflo-agent/tsconfig*.json /opt/otterflo-agent/vitest.config*.ts",
+        ),
+        // The image has no build tree and no pnpm, as the Dockerfile's last stage. Steps run in
+        // the WORKDIR, so it leaves the build tree first.
+        Step::Workdir("/"),
+        run(format!(
+            "rm -rf {BUILD_DIR} /root/.local/share/pnpm /root/.cache && npm uninstall --global pnpm && npm cache clean --force"
+        )),
+        run(
+            "printf '#!/bin/sh\\nexec node /opt/otterflo-agent/dist/main.js \"$@\"\\n' > /usr/local/bin/otterflo-agent && chmod 0755 /usr/local/bin/otterflo-agent",
+        ),
+        Step::Env(vec![
+            ("NODE_ENV", "production".into()),
+            ("MASTRA_TELEMETRY_DISABLED", "1".into()),
+            ("OTTERFLO_RUN_FILE", "/etc/otterflo/run/run.json".into()),
+            ("OTTERFLO_AGENT_VERSION", OTTERFLO_AGENT_VERSION.into()),
+        ]),
+        Step::User("agent"),
+        Step::Workdir("/home/agent"),
+    ];
+    vec![
+        Definition {
+            harness: "opencode",
+            name: "otterflo-opencode",
+            version: OPENCODE_VERSION,
+            mirrors: "sandbox/Dockerfile, targets base and opencode",
+            from_image: NODE_IMAGE,
+            steps: opencode,
+            cpu_count: 2,
+            memory_mb: 2048,
+            ignore: Vec::new(),
+            third_party: false,
+        },
+        Definition {
+            harness: "claude-code",
+            name: "otterflo-claude-code",
+            version: CLAUDE_CODE_VERSION,
+            mirrors: "sandbox/Dockerfile, targets base and claude-code",
+            from_image: NODE_IMAGE,
+            steps: claude_code,
+            cpu_count: 2,
+            memory_mb: 2048,
+            ignore: Vec::new(),
+            third_party: true,
+        },
+        Definition {
+            harness: BUILT_IN_HARNESS,
+            name: "otterflo-agent",
+            version: OTTERFLO_AGENT_VERSION,
+            mirrors: "sandbox/otterflo-agent.Dockerfile, stages build and otterflo-agent",
+            from_image: NODE_IMAGE,
+            steps: built_in,
+            cpu_count: 2,
+            memory_mb: 2048,
+            // As otterflo-agent.Dockerfile.dockerignore.
+            ignore: vec![
+                "node_modules",
+                "dist",
+                "apps/otterflo-agent/test",
+                "apps/otterflo-agent/src/__tests__",
+            ],
+            third_party: false,
+        },
+    ]
+}
+
+/// A definition's steps, for people.
+pub fn describe(definition: &Definition) -> String {
+    let mut out = format!(
+        "{}  (harness {}; mirrors {}; {} vCPUs, {} MiB{})\n  FROM {}\n",
+        definition.reference(),
+        definition.harness,
+        definition.mirrors,
+        definition.cpu_count,
+        definition.memory_mb,
+        if definition.third_party {
+            "; installs third-party software under its own license"
+        } else {
+            ""
+        },
+        definition.from_image
+    );
+    for step in &definition.steps {
+        let line = match step {
+            Step::Run { command, user } => match user {
+                Some(user) => format!("RUN ({user}) {command}"),
+                None => format!("RUN {command}"),
+            },
+            Step::Env(pairs) => format!(
+                "ENV {}",
+                pairs
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+            Step::Workdir(path) => format!("WORKDIR {path}"),
+            Step::User(user) => format!("USER {user}"),
+            Step::Copy { source, dest } => format!("COPY {source} {dest}"),
+        };
+        out.push_str(&format!("  {line}\n"));
+    }
+    out
+}
+
+// --- COPY archives -----------------------------------------------------------------------------
+
+fn ignored(relative: &str, ignore: &[&str]) -> bool {
+    ignore.iter().any(|pattern| {
+        if pattern.contains('/') {
+            relative == *pattern || relative.starts_with(&format!("{pattern}/"))
+        } else {
+            relative.split('/').any(|part| part == *pattern)
+        }
+    })
+}
+
+/// Every file and folder at `source` (relative to `root`), sorted, without the ignored ones.
+fn walk(root: &Path, source: &str, ignore: &[&str]) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut found = Vec::new();
+    let mut pending = vec![source.trim_end_matches('/').to_string()];
+    while let Some(relative) = pending.pop() {
+        if ignored(&relative, ignore) {
+            continue;
+        }
+        let full = root.join(&relative);
+        let meta = std::fs::symlink_metadata(&full)
+            .map_err(|error| format!("{}: {error}", full.display()))?;
+        if meta.is_dir() {
+            let mut children: Vec<String> = std::fs::read_dir(&full)
+                .map_err(|error| format!("{}: {error}", full.display()))?
+                .filter_map(|entry| entry.ok())
+                .map(|entry| format!("{relative}/{}", entry.file_name().to_string_lossy()))
+                .collect();
+            children.sort();
+            pending.extend(children.into_iter().rev());
+        }
+        found.push((relative, full));
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(found)
+}
+
+/// The archive E2B unpacks for a COPY step, and the step's files hash.
+///
+/// - E2B's builder unpacks it with `tar -xzvf` into a folder of its own, then moves the step's
+///   source (a file, or a folder whose contents are merged) to its destination. So it is a
+///   gzip-compressed tar, its paths relative to the repository's root, as E2B's SDKs send them.
+/// - The hash is E2B's cache key for the archive: SHA-256 of the format, the step, then each path,
+///   its mode, its size and its content.
+pub fn copy_archive(
+    root: &Path,
+    source: &str,
+    dest: &str,
+    ignore: &[&str],
+) -> Result<(Vec<u8>, String), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let entries = walk(root, source, ignore)?;
+    if entries.is_empty() {
+        return Err(format!("No files at {source}"));
+    }
+    let mut hash = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    // Plain tar archives, sent before 2026-11-28, are cached under hashes without this.
+    hash.update(b"tar.gz\n");
+    hash.update(format!("COPY {source} {dest}").as_bytes());
+    let mut builder = tar::Builder::new(Vec::new());
+    builder.mode(tar::HeaderMode::Deterministic);
+    for (relative, full) in entries {
+        let meta = std::fs::symlink_metadata(&full)
+            .map_err(|error| format!("{}: {error}", full.display()))?;
+        let mode = meta.permissions().mode();
+        hash.update(relative.as_bytes());
+        hash.update(mode.to_string().as_bytes());
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(mode & 0o7777);
+        header.set_mtime(0);
+        if meta.is_dir() {
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_size(0);
+            builder
+                .append_data(&mut header, format!("{relative}/"), std::io::empty())
+                .map_err(|error| format!("{relative}: {error}"))?;
+        } else if meta.is_file() {
+            let content =
+                std::fs::read(&full).map_err(|error| format!("{}: {error}", full.display()))?;
+            hash.update(content.len().to_string().as_bytes());
+            hash.update(&content);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_size(content.len() as u64);
+            builder
+                .append_data(&mut header, &relative, content.as_slice())
+                .map_err(|error| format!("{relative}: {error}"))?;
+        } else {
+            // Symbolic links: the agent's sources have none, and E2B follows none by default.
+            let target = std::fs::read_link(&full)
+                .map_err(|error| format!("{}: {error}", full.display()))?;
+            hash.update(target.to_string_lossy().as_bytes());
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            builder
+                .append_link(&mut header, &relative, &target)
+                .map_err(|error| format!("{relative}: {error}"))?;
+        }
+    }
+    let archive = builder
+        .into_inner()
+        .map_err(|error| format!("Could not pack {source}: {error}"))?;
+    let archive = gzip(&archive);
+    let digest = hash.finish();
+    let hex = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((archive, hex))
+}
+
+/// CRC-32 (IEEE 802.3), as gzip's trailer holds it.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// A gzip stream (RFC 1952) of `data` in stored deflate blocks (RFC 1951), which any gzip reader
+/// takes. COPY archives are small source files, so they go uncompressed, and the runner needs no
+/// compression library.
+fn gzip(data: &[u8]) -> Vec<u8> {
+    const BLOCK: usize = 65_535;
+    let blocks = data.len().div_ceil(BLOCK).max(1);
+    let mut out = Vec::with_capacity(data.len() + blocks * 5 + 18);
+    // Magic, deflate, no flags, no time, no extra flags, Unix.
+    out.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]);
+    for index in 0..blocks {
+        let chunk = &data[(index * BLOCK).min(data.len())..((index + 1) * BLOCK).min(data.len())];
+        // BFINAL on the last block; BTYPE 00 (stored); the rest of the byte is padding.
+        out.push(u8::from(index + 1 == blocks));
+        let length = chunk.len() as u16;
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(&(!length).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    out.extend_from_slice(&crc32(data).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out
+}
+
+// --- Building ----------------------------------------------------------------------------------
+
+/// A step as E2B's build API takes it.
+fn step_json(step: &Step, files_hash: Option<&str>) -> Value {
+    match step {
+        Step::Run { command, user } => {
+            let mut args = vec![command.clone()];
+            if let Some(user) = user {
+                args.push(user.to_string());
+            }
+            json!({ "type": "RUN", "args": args, "force": false })
+        }
+        Step::Env(pairs) => json!({
+            "type": "ENV",
+            "args": pairs.iter().flat_map(|(k, v)| [k.to_string(), v.clone()]).collect::<Vec<_>>(),
+            "force": false,
+        }),
+        Step::Workdir(path) => json!({ "type": "WORKDIR", "args": [path], "force": false }),
+        Step::User(user) => json!({ "type": "USER", "args": [user], "force": false }),
+        Step::Copy { source, dest } => json!({
+            "type": "COPY",
+            "args": [source, dest, "root", ""],
+            "filesHash": files_hash,
+            "force": false,
+        }),
+    }
+}
+
+/// What a build made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Built {
+    pub template_id: String,
+    pub build_id: String,
+}
+
+/// Builds one template on E2B and waits for it, saying what happens through `log`. The
+/// template stays private to the E2B team.
+pub async fn build(
+    settings: &E2bSettings,
+    definition: &Definition,
+    repo: &Path,
+    max_memory_mb: Option<u32>,
+    poll: Duration,
+    log: &mut (dyn FnMut(&str) + Send),
+) -> Result<Built, String> {
+    let api = Api::new(&settings.api_url, &settings.api_key).map_err(|e| e.to_string())?;
+    let mut request = json!({
+        "name": definition.reference(),
+        "cpuCount": definition.cpu_count,
+        "memoryMB": definition.memory_mb,
+    });
+    if let Some(max) = max_memory_mb {
+        request["maxMemoryMB"] = json!(max);
+    }
+    let what = "a template build";
+    let answer = api
+        .send(Call::new(Method::POST, "/v3/templates", what).body(request))
+        .await
+        .map_err(|e| e.message)?;
+    if !answer.ok() {
+        return Err(answer.error(what).message);
+    }
+    let made: Value = answer.json(what).map_err(|e| e.message)?;
+    let template_id = made["templateID"].as_str().unwrap_or_default().to_string();
+    let build_id = made["buildID"].as_str().unwrap_or_default().to_string();
+    if template_id.is_empty() || build_id.is_empty() {
+        return Err("E2B answered a template build without its ids.".into());
+    }
+    log(&format!(
+        "{}: template {template_id}, build {build_id}",
+        definition.reference()
+    ));
+    let mut steps = Vec::new();
+    for step in &definition.steps {
+        let Step::Copy { source, dest } = step else {
+            steps.push(step_json(step, None));
+            continue;
+        };
+        let (archive, hash) = copy_archive(repo, source, dest, &definition.ignore)?;
+        let what = "a template file upload link";
+        let answer = api
+            .send(Call::new(
+                Method::GET,
+                format!("/templates/{template_id}/files/{hash}"),
+                what,
+            ))
+            .await
+            .map_err(|e| e.message)?;
+        if !answer.ok() {
+            return Err(answer.error(what).message);
+        }
+        let link: Value = answer.json(what).map_err(|e| e.message)?;
+        if link["present"].as_bool() == Some(true) {
+            log(&format!("  {source}: already uploaded"));
+        } else {
+            let url = link["url"].as_str().unwrap_or_default();
+            let url = if url.starts_with('/') {
+                format!("{}{url}", settings.api_url.trim_end_matches('/'))
+            } else {
+                url.to_string()
+            };
+            let size = archive.len();
+            let mut put = reqwest::Client::new()
+                .put(&url)
+                .timeout(Duration::from_secs(600))
+                .header(reqwest::header::CONTENT_LENGTH, size.to_string());
+            for (name, value) in link["headers"].as_object().into_iter().flatten() {
+                if !name.eq_ignore_ascii_case("content-length")
+                    && let Some(value) = value.as_str()
+                {
+                    put = put.header(name.as_str(), value);
+                }
+            }
+            let uploaded = put
+                .body(archive)
+                .send()
+                .await
+                .map_err(|e| format!("Uploading {source}: {}", e.without_url()))?;
+            if !uploaded.status().is_success() {
+                return Err(format!(
+                    "Uploading {source}: the upload answered {}",
+                    uploaded.status().as_u16()
+                ));
+            }
+            log(&format!("  {source}: uploaded {size} bytes"));
+        }
+        steps.push(step_json(step, Some(&hash)));
+    }
+    let what = "starting a template build";
+    let answer = api
+        .send(
+            Call::new(
+                Method::POST,
+                format!("/v2/templates/{template_id}/builds/{build_id}"),
+                what,
+            )
+            .body(json!({ "fromImage": definition.from_image, "steps": steps, "force": false })),
+        )
+        .await
+        .map_err(|e| e.message)?;
+    if !answer.ok() {
+        return Err(answer.error(what).message);
+    }
+    let started = tokio::time::Instant::now();
+    let mut offset = 0usize;
+    loop {
+        let what = "a template build's status";
+        let answer = api
+            .send(
+                Call::new(
+                    Method::GET,
+                    format!("/templates/{template_id}/builds/{build_id}/status"),
+                    what,
+                )
+                .query("logsOffset", offset.to_string()),
+            )
+            .await
+            .map_err(|e| e.message)?;
+        if !answer.ok() {
+            return Err(answer.error(what).message);
+        }
+        let status: Value = answer.json(what).map_err(|e| e.message)?;
+        for entry in status["logEntries"].as_array().into_iter().flatten() {
+            offset += 1;
+            log(&format!(
+                "  [{}] {}",
+                entry["level"].as_str().unwrap_or("info"),
+                entry["message"].as_str().unwrap_or_default()
+            ));
+        }
+        match status["status"].as_str().unwrap_or_default() {
+            "ready" => {
+                return Ok(Built {
+                    template_id,
+                    build_id,
+                });
+            }
+            "error" => {
+                return Err(format!(
+                    "The build of {} failed: {}",
+                    definition.reference(),
+                    status["reason"]["message"]
+                        .as_str()
+                        .unwrap_or("E2B gave no reason")
+                ));
+            }
+            _ if started.elapsed() > BUILD_WAIT => {
+                return Err(format!(
+                    "The build of {} did not finish within 70 minutes.",
+                    definition.reference()
+                ));
+            }
+            _ => tokio::time::sleep(poll).await,
+        }
+    }
+}
+
+/// The repository this runner was built from: where COPY steps read files.
+pub fn default_repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+const USAGE: &str = "Usage: otterflo-runner e2b-templates [--build <agent>...] [--repo <path>] [--max-memory-mb <n>]
+
+Prints the agents' E2B templates. --build builds the ones named (opencode, claude-code, otterflo)
+on E2B, with E2B_API_KEY and E2B_API_URL from the environment. Nothing is published: templates
+are private to the E2B team.";
+
+/// `otterflo-runner e2b-templates …`.
+pub async fn main(args: &[String]) -> anyhow::Result<()> {
+    let mut build_ids: Option<Vec<String>> = None;
+    let mut repo = default_repo();
+    let mut max_memory_mb = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--build" => {
+                build_ids.get_or_insert_with(Vec::new);
+            }
+            "--repo" => {
+                repo = PathBuf::from(rest.next().ok_or_else(|| anyhow::anyhow!(USAGE))?);
+            }
+            "--max-memory-mb" => {
+                max_memory_mb = Some(
+                    rest.next()
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .ok_or_else(|| anyhow::anyhow!(USAGE))?,
+                );
+            }
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            id if !id.starts_with('-') && build_ids.is_some() => {
+                build_ids.as_mut().unwrap().push(id.to_string());
+            }
+            _ => anyhow::bail!(USAGE),
+        }
+    }
+    let definitions = definitions();
+    let Some(ids) = build_ids else {
+        for definition in &definitions {
+            println!("{}", describe(definition));
+        }
+        println!("Build them with --build <agent>... (E2B_API_KEY set). Nothing is published.");
+        return Ok(());
+    };
+    if ids.is_empty() {
+        anyhow::bail!("Name the templates to build: opencode, claude-code or otterflo.\n\n{USAGE}");
+    }
+    let api_key = std::env::var("E2B_API_KEY")
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "E2B_API_KEY is not set, so nothing was built (apps/runner/README.md, \"E2B\")."
+            )
+        })?;
+    let mut settings = E2bSettings::new(api_key);
+    if let Some(url) = std::env::var("E2B_API_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+    {
+        settings.api_url = url.trim_end_matches('/').to_string();
+    }
+    for id in &ids {
+        let definition = definitions
+            .iter()
+            .find(|d| d.harness == id.as_str() || d.name == id.as_str())
+            .ok_or_else(|| {
+                anyhow::anyhow!("No template for {id}: opencode, claude-code or otterflo.")
+            })?;
+        if definition.third_party {
+            println!(
+                "{}: installs third-party software under its own license, on E2B's builders, into a template private to this E2B team.",
+                definition.reference()
+            );
+        }
+        let mut log = |line: &str| println!("{line}");
+        let built = build(
+            &settings,
+            definition,
+            &repo,
+            max_memory_mb,
+            Duration::from_secs(3),
+            &mut log,
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        println!(
+            "{}: ready (template {}, build {})",
+            definition.reference(),
+            built.template_id,
+            built.build_id
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::e2b::testing::FakeE2b;
+
+    #[test]
+    fn mirrors_each_image_pinned_to_sandbox_versions() {
+        let all = definitions();
+        let names: Vec<String> = all.iter().map(Definition::reference).collect();
+        assert_eq!(
+            names,
+            vec![
+                format!("otterflo-opencode:{OPENCODE_VERSION}"),
+                format!("otterflo-claude-code:{CLAUDE_CODE_VERSION}"),
+                format!("otterflo-agent:{OTTERFLO_AGENT_VERSION}"),
+            ]
+        );
+        let text = |d: &Definition| describe(d);
+        assert!(text(&all[0]).contains(&format!("@opencode/cli@{OPENCODE_VERSION}")));
+        assert!(text(&all[1]).contains(&format!(
+            "@agentclientprotocol/claude-agent-acp@{CLAUDE_CODE_VERSION}"
+        )));
+        assert!(
+            text(&all[2]).contains(&format!("OTTERFLO_AGENT_VERSION={OTTERFLO_AGENT_VERSION}"))
+        );
+        for definition in &all {
+            assert_eq!(definition.from_image, NODE_IMAGE);
+            // Every template ends as the agent user, in its working directory.
+            let n = definition.steps.len();
+            assert_eq!(definition.steps[n - 2], Step::User("agent"));
+            assert!(matches!(definition.steps[n - 1], Step::Workdir(_)));
+            assert!(text(definition).contains("/etc/otterflo/run"));
+        }
+        assert_eq!(all[0].steps[n_last(&all[0])], Step::Workdir("/workspace"));
+        assert_eq!(all[2].steps[n_last(&all[2])], Step::Workdir("/home/agent"));
+        assert!(all[1].third_party && !all[0].third_party && !all[2].third_party);
+        // The Dockerfiles pin the same base image.
+        for dockerfile in ["Dockerfile", "otterflo-agent.Dockerfile"] {
+            let path = default_repo().join("sandbox").join(dockerfile);
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                text.contains(&format!("ARG NODE_IMAGE={NODE_IMAGE}")),
+                "{dockerfile}"
+            );
+        }
+    }
+
+    #[test]
+    fn never_removes_the_folder_its_steps_run_in() {
+        for definition in definitions() {
+            let mut workdir = "/";
+            for step in &definition.steps {
+                match step {
+                    Step::Workdir(path) => workdir = path,
+                    Step::Run { command, .. } if workdir != "/" => assert!(
+                        !command.contains(&format!("rm -rf {workdir}")),
+                        "{}: {command}",
+                        definition.reference()
+                    ),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn n_last(definition: &Definition) -> usize {
+        definition.steps.len() - 1
+    }
+
+    #[test]
+    fn the_runner_starts_each_agent_from_its_template() {
+        let templates = crate::e2b::default_templates();
+        assert_eq!(
+            templates.get("opencode").map(String::as_str),
+            Some(format!("otterflo-opencode:{OPENCODE_VERSION}").as_str())
+        );
+        assert_eq!(
+            templates.get(BUILT_IN_HARNESS).map(String::as_str),
+            Some(format!("otterflo-agent:{OTTERFLO_AGENT_VERSION}").as_str())
+        );
+        for id in crate::coding::SANDBOXED {
+            assert!(templates.contains_key(id), "{id}");
+        }
+    }
+
+    fn scratch() -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("otterflo-e2b-templates-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("app/src")).unwrap();
+        std::fs::create_dir_all(dir.join("app/node_modules/left-pad")).unwrap();
+        std::fs::create_dir_all(dir.join("app/test")).unwrap();
+        std::fs::write(dir.join("app/package.json"), "{}").unwrap();
+        std::fs::write(dir.join("app/src/main.ts"), "export {};\n").unwrap();
+        std::fs::write(dir.join("app/node_modules/left-pad/index.js"), "x").unwrap();
+        std::fs::write(dir.join("app/test/a.spec.ts"), "x").unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            "{\"packageManager\":\"pnpm@12.22.0\"}",
+        )
+        .unwrap();
+        dir
+    }
+
+    /// The data in a gzip stream of stored blocks, checked against its trailer.
+    fn gunzip_stored(stream: &[u8]) -> Vec<u8> {
+        assert_eq!(&stream[..4], &[0x1f, 0x8b, 8, 0]);
+        let mut at = 10;
+        let mut data = Vec::new();
+        loop {
+            let last = stream[at] & 1 == 1;
+            assert_eq!(stream[at] & 0b110, 0, "a stored block");
+            let length = u16::from_le_bytes([stream[at + 1], stream[at + 2]]);
+            let check = u16::from_le_bytes([stream[at + 3], stream[at + 4]]);
+            assert_eq!(length, !check);
+            data.extend_from_slice(&stream[at + 5..at + 5 + length as usize]);
+            at += 5 + length as usize;
+            if last {
+                break;
+            }
+        }
+        let crc = u32::from_le_bytes(stream[at..at + 4].try_into().unwrap());
+        let size = u32::from_le_bytes(stream[at + 4..at + 8].try_into().unwrap());
+        assert_eq!(
+            (crc, size as usize, at + 8),
+            (crc32(&data), data.len(), stream.len())
+        );
+        data
+    }
+
+    #[test]
+    fn gzips_in_stored_blocks_that_any_gzip_reader_takes() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+        for size in [0usize, 1, 65_535, 65_536, 200_000] {
+            let data: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
+            assert_eq!(gunzip_stored(&gzip(&data)), data, "{size} bytes");
+        }
+        // The system's gzip, where there is one, reads it as E2B's builder's `tar -xz` does.
+        let data = b"hello from a COPY step\n".repeat(5000);
+        let child = std::process::Command::new("gzip")
+            .arg("-dc")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn();
+        if let Ok(mut child) = child {
+            use std::io::Write;
+            child.stdin.take().unwrap().write_all(&gzip(&data)).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            assert_eq!(out.stdout, data);
+        }
+    }
+
+    #[test]
+    fn packs_copy_steps_without_ignored_files_and_hashes_them_stably() {
+        let dir = scratch();
+        let ignore = ["node_modules", "app/test"];
+        let (packed, hash) = copy_archive(&dir, "app", "/opt/app", &ignore).unwrap();
+        // As E2B's builder unpacks it: `tar -xzvf <archive> -C <folder>`, where there is a tar.
+        let unpack = dir.join("unpack");
+        std::fs::create_dir_all(&unpack).unwrap();
+        std::fs::write(dir.join("packed.tar.gz"), &packed).unwrap();
+        if let Ok(status) = std::process::Command::new("tar")
+            .arg("-xzf")
+            .arg(dir.join("packed.tar.gz"))
+            .arg("-C")
+            .arg(&unpack)
+            .status()
+        {
+            assert!(status.success());
+            assert_eq!(
+                std::fs::read_to_string(unpack.join("app/src/main.ts")).unwrap(),
+                "export {};\n"
+            );
+            assert!(!unpack.join("app/node_modules").exists());
+        }
+        let archive = gunzip_stored(&packed);
+        let mut names: Vec<String> = tar::Archive::new(archive.as_slice())
+            .entries()
+            .unwrap()
+            .map(|e| {
+                e.unwrap()
+                    .path()
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .trim_end_matches('/')
+                    .to_string()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["app", "app/package.json", "app/src", "app/src/main.ts"]
+        );
+        assert_eq!(hash.len(), 64);
+        let (_, again) = copy_archive(&dir, "app", "/opt/app", &ignore).unwrap();
+        assert_eq!(hash, again);
+        let (_, elsewhere) = copy_archive(&dir, "app", "/opt/other", &ignore).unwrap();
+        assert_ne!(hash, elsewhere);
+        std::fs::write(dir.join("app/src/main.ts"), "export const changed = 1;\n").unwrap();
+        let (_, changed) = copy_archive(&dir, "app", "/opt/app", &ignore).unwrap();
+        assert_ne!(hash, changed);
+        let (one, _) = copy_archive(&dir, "package.json", "/opt/package.json", &ignore).unwrap();
+        let one = gunzip_stored(&one);
+        assert_eq!(
+            tar::Archive::new(one.as_slice()).entries().unwrap().count(),
+            1
+        );
+        assert!(copy_archive(&dir, "missing", "/opt/missing", &ignore).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn builds_a_template_uploading_its_files_once_and_waits_for_it() {
+        let e2b = FakeE2b::start().await;
+        let dir = scratch();
+        let definition = Definition {
+            harness: "test",
+            name: "otterflo-test",
+            version: "1.0.0",
+            mirrors: "a test",
+            from_image: NODE_IMAGE,
+            steps: vec![
+                run("apt-get update"),
+                Step::Copy {
+                    source: "app",
+                    dest: "/opt/app".into(),
+                },
+                Step::Env(vec![("A", "1".into())]),
+                Step::User("agent"),
+                Step::Workdir("/opt/app"),
+            ],
+            cpu_count: 2,
+            memory_mb: 2048,
+            ignore: vec!["node_modules"],
+            third_party: false,
+        };
+        let mut lines = Vec::new();
+        let built = build(
+            &e2b.settings(),
+            &definition,
+            &dir,
+            Some(8192),
+            Duration::from_millis(10),
+            &mut |line: &str| lines.push(line.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(built.template_id, "tpl-otterflo-test");
+        let request = e2b.with(|s| s.template_requests[0].clone());
+        assert_eq!(
+            request,
+            json!({ "name": "otterflo-test:1.0.0", "cpuCount": 2, "memoryMB": 2048, "maxMemoryMB": 8192 })
+        );
+        let (id, body) = e2b.with(|s| s.builds[0].clone());
+        assert_eq!(id, "tpl-otterflo-test");
+        assert_eq!(body["fromImage"], NODE_IMAGE);
+        let steps = body["steps"].as_array().unwrap();
+        assert_eq!(
+            steps[0],
+            json!({ "type": "RUN", "args": ["apt-get update", "root"], "force": false })
+        );
+        assert_eq!(steps[1]["type"], "COPY");
+        assert_eq!(steps[1]["args"], json!(["app", "/opt/app", "root", ""]));
+        let hash = steps[1]["filesHash"].as_str().unwrap().to_string();
+        assert!(e2b.with(|s| s.uploads.contains_key(&hash)));
+        assert_eq!(
+            steps[2],
+            json!({ "type": "ENV", "args": ["A", "1"], "force": false })
+        );
+        assert_eq!(
+            steps[3],
+            json!({ "type": "USER", "args": ["agent"], "force": false })
+        );
+        assert!(lines.iter().any(|l| l.contains("uploaded")));
+        assert!(lines.iter().any(|l| l.contains("Build finished")));
+        // The same files again: already there, not sent twice.
+        build(
+            &e2b.settings(),
+            &definition,
+            &dir,
+            None,
+            Duration::from_millis(10),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(e2b.with(|s| s.uploads.len()), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_built_in_agents_copies_are_in_the_repository() {
+        let repo = default_repo();
+        let built_in = definitions()
+            .into_iter()
+            .find(|d| d.harness == BUILT_IN_HARNESS)
+            .unwrap();
+        for step in &built_in.steps {
+            if let Step::Copy { source, .. } = step {
+                assert!(repo.join(source).exists(), "{source}");
+            }
+        }
+    }
+}

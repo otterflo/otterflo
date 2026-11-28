@@ -1,0 +1,39 @@
+[package]
+name = "otterflo-fuse"
+description = "A lazy, per-person view of an Otterflo workspace as a folder: listed on demand, read by chunk, written to a draft that saves back as versions (Linux FUSE)"
+version.workspace = true
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "otterflo-fuse"
+path = "src/bin/otterflo-fuse.rs"
+
+[dependencies]
+otterflo-chunk.workspace = true
+otterflo-sync.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+# Already in the lockfile (tokio's): errno values and mode bits.
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# fuser 0.19.0 (2026-11-20): the FUSE protocol in Rust, mounting with mount(2) (or fusermount3
+# when not privileged). No libfuse: default features off.
+fuser = { version = "=0.19.0", default-features = false }
+
+[dev-dependencies]
+axum.workspace = true

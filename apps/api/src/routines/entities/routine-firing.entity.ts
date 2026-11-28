@@ -5,6 +5,7 @@ import {
   FIRING_STATUSES,
   type FiringChange,
   type FiringKind,
+  type GithubFiring,
   type FiringPayload,
   type FiringStatus,
   SKIP_REASONS,
@@ -86,6 +87,10 @@ export class RoutineFiring {
   /** For a webhook: its first 64 KB, as text. */
   @Column({ type: 'jsonb', nullable: true })
   payload: FiringPayload | null;
+
+  /** For a GitHub trigger: the event, its pull request and task (contracts/routines.md, "GitHub"). */
+  @Column({ type: 'jsonb', nullable: true })
+  github: GithubFiring | null;
 
   /** Who asked, for run now. */
   @Column({ type: 'uuid', nullable: true })

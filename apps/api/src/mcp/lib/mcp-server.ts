@@ -10,11 +10,13 @@ import type { DesignToolContext } from '../../design/lib/design-toolset.js';
 import { type DesignDataToolset, registerDesignDataTools } from '../../design-data/lib/design-data-tools.js';
 import { type DesignScreenshotToolset, registerScreenshotTool } from '../../design-export/lib/screenshot-tool.js';
 import { AppError } from '../../common/lib/errors.js';
+import { type DocumentToolset, registerDocumentTools } from '../../documents/lib/document-tools.js';
 import { registerSearchTools, type SearchToolset } from '../../search/lib/mcp-tools.js';
 import { registerSourceTools, type SourceToolset } from '../../sources/lib/source-tools.js';
 import { readDesignPath } from '../../tasks/lib/design-path.js';
 import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
+import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -31,10 +33,12 @@ export const MCP_INSTRUCTIONS = [
   'Tasks are Markdown files in tasks/ folders, with IDs such as MKT-12: use list_tasks, get_task, create_task,',
   'update_task and next_task to work with them.',
   'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
+  'workspace_map shows the layout of the folders you can open; describe_folder tells one folder in full.',
   'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
   'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
   'Designs are .design folders of HTML artboards: design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
+  'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
 ].join(' ');
 
 const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });
@@ -72,6 +76,8 @@ export function createMcpServer(
   designTools?: () => Promise<DesignToolContext>,
   designData?: () => DesignDataToolset,
   designScreenshot?: () => DesignScreenshotToolset,
+  workspaceMap?: () => WorkspaceMapToolset,
+  documents?: () => DocumentToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -170,6 +176,8 @@ export function createMcpServer(
 
   // search and grep_files (contracts/search.md): listed always, like the file tools.
   registerSearchTools(server, tools, search);
+  // workspace_map and describe_folder (contracts/workspace-map.md): listed always, like search.
+  registerWorkspaceMapTools(server, tools, workspaceMap);
   if (tasks) registerTaskTools(server, tasks, tools);
   // list_sources, describe_source and query_source (contracts/data-sources.md).
   if (sources) registerSourceTools(server, sources, tools);
@@ -184,6 +192,8 @@ export function createMcpServer(
   // design_screenshot, design_bind_data and design_unbind (contracts/design.md, "Screenshots and export", "Live data").
   if (designScreenshot) registerScreenshotTool(server, designScreenshot, tools);
   if (designData) registerDesignDataTools(server, designData, tools);
+  // read_document and convert_document (contracts/documents.md).
+  if (documents) registerDocumentTools(server, documents, tools);
   if (gate) applyGate(tools, gate);
   return server;
 }

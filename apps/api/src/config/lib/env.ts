@@ -78,6 +78,16 @@ export const envSchema = z
      */
     MCP_APPROVAL_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(540).default(300),
     /**
+     * How long a session (contracts/agent-runs.md, "Sessions") lasts without a run: then the next
+     * run starts a new one. Set it the same as the runner's SESSION_TTL_HOURS. Default a day.
+     */
+    SESSION_TTL_HOURS: z.coerce.number().min(0.01).max(24 * 30).default(24),
+    /**
+     * Scheduled routine firings start up to this many seconds after their slot, a fixed delay per
+     * routine (contracts/routines.md, "Schedule"), so firings at :00 don't all start at once. 0: none.
+     */
+    ROUTINE_JITTER_SECONDS: z.coerce.number().int().min(0).max(3600).default(120),
+    /**
      * Development only: coding agent ids to treat as verified, comma-separated (`codex`), to try
      * an agent end to end before the registry marks it verified. Ignored when NODE_ENV is production.
      */
@@ -105,6 +115,49 @@ export const envSchema = z
     MAIL_FROM: z.string().min(3).default('Otterflo <hello@otterflo.localhost>'),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    /**
+     * What talks to GitHub for Otterflo (contracts/github.md, "Providers"): `direct`, our own GitHub
+     * App; `fake`, in memory, for tests and development (never in production); `primaryapi`, a
+     * placeholder for PrimaryAPI's GitHub connection (not built: GitHub stays off).
+     */
+    GITHUB_PROVIDER: z.enum(['direct', 'fake', 'primaryapi']).default('direct'),
+    /** Development: a JSON file the `fake` provider starts with (contracts/github.md, "Providers"). */
+    GITHUB_FAKE_SEED: z.string().optional(),
+    /**
+     * The GitHub App (contracts/github.md, "The direct provider"): on when its id, the file with its
+     * private key and its webhook secret are set. The key is read from the file at start, never logged.
+     */
+    GITHUB_APP_ID: z.string().regex(/^[0-9]{1,20}$/, 'the App id is a number').optional(),
+    GITHUB_APP_PRIVATE_KEY_PATH: z.string().optional(),
+    GITHUB_WEBHOOK_SECRET: z.string().min(16, 'must be at least 16 characters').optional(),
+    /** The App's name in its URL, for the install link. */
+    GITHUB_APP_SLUG: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/, 'lowercase letters, digits and dashes').optional(),
+    /** The App's OAuth client: proves who installed it. Required in production when GitHub is on. */
+    GITHUB_CLIENT_ID: z.string().optional(),
+    GITHUB_CLIENT_SECRET: z.string().optional(),
+    GITHUB_API_URL: httpUrl.default('https://api.github.com'),
+    /** Install pages, and git remotes `<GITHUB_URL>/<owner>/<name>.git`. */
+    GITHUB_URL: httpUrl.default('https://github.com'),
+    /** The runner's git proxy as sandboxes reach it. A runner's own GIT_PROXY_URL wins. */
+    GIT_PROXY_URL: httpUrl.default('http://models.otterflo.internal:4311'),
+    /** The email address on agents' commits. */
+    GIT_COMMIT_EMAIL: z.email().default('agents@otterflo.invalid'),
+  })
+  .refine((env) => !!env.GITHUB_CLIENT_ID === !!env.GITHUB_CLIENT_SECRET, {
+    message: 'Set both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or neither',
+    path: ['GITHUB_CLIENT_SECRET'],
+  })
+  .refine((env) => env.GITHUB_PROVIDER !== 'direct' || new Set([!!env.GITHUB_APP_ID, !!env.GITHUB_APP_PRIVATE_KEY_PATH, !!env.GITHUB_WEBHOOK_SECRET]).size === 1, {
+    message: 'Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH and GITHUB_WEBHOOK_SECRET together, or none of them',
+    path: ['GITHUB_APP_ID'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || env.GITHUB_PROVIDER !== 'fake', {
+    message: 'the fake GitHub provider is for tests and development only',
+    path: ['GITHUB_PROVIDER'],
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || !env.GITHUB_APP_ID || !!env.GITHUB_CLIENT_ID, {
+    message: "in production, the GitHub App needs its OAuth client (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET), to prove who installs it",
+    path: ['GITHUB_CLIENT_ID'],
   })
   .refine((env) => !!env.GOOGLE_CLIENT_ID === !!env.GOOGLE_CLIENT_SECRET, {
     message: 'Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither',

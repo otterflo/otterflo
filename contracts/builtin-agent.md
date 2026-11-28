@@ -48,15 +48,17 @@ The runner writes it before the agent starts: JSON, owned by root, mode `0640`, 
     "fastId": null
   },
   "mcpToolTimeoutMs": 360000,
-  "maxSteps": 50                                      // optional
+  "maxSteps": 50,                                     // optional
+  "workspaceMap": "# Workspace map\n\n…"              // or null
 }
 ```
 
-- `run`, `instruction`, `history`, `person`, `workspace`, `folder`, `rules` and `approvalTimeoutSeconds` are the API context's own values (`contracts/agent-runs.md`, "Context, in full").
-- The agent uses `run.kind`, `run.taskId`, `run.posts`, `run.agent.name`, `person.name`, `workspace.name` and `history` for its prompt. It ignores `folder`, `rules` (the MCP server applies them), `approvalTimeoutSeconds` (see `mcpToolTimeoutMs`) and `fastId`.
+- `run`, `instruction`, `history`, `person`, `workspace`, `folder`, `rules`, `approvalTimeoutSeconds` and `workspaceMap` are the API context's own values (`contracts/agent-runs.md`, "Context, in full").
+- The agent uses `run.kind`, `run.taskId`, `run.posts`, `run.agent.name`, `person.name`, `workspace.name`, `history` and `workspaceMap` for its prompt. It ignores `folder`, `rules` (the MCP server applies them), `approvalTimeoutSeconds` (see `mcpToolTimeoutMs`) and `fastId`.
 - `model.api` is the wire format. `anthropic`: Anthropic Messages, `POST {baseUrl}/messages`, the token as `x-api-key`. `openai`: Chat Completions, `POST {baseUrl}/chat/completions`, the token as a bearer token. Google, Mistral and OpenAI-compatible models all use `openai`, and so does OpenAI itself: the agent never calls `/responses`. Calls stream. The proxy counts usage and holds the budget, so the agent reports no usage.
 - `mcpToolTimeoutMs`: (`approvalTimeoutSeconds` + 60) × 1000. The agent keeps each MCP call open at least this long, because a call under Ask waits at the API's MCP server until it is answered.
 - `maxSteps`: the most model calls one prompt makes. Default 50.
+- `workspaceMap`: the inline workspace map (`contracts/workspace-map.md`, "The run context"), or null. The agent puts it at the end of its system prompt, after a line saying it is the layout when the run started and that `workspace_map`, `describe_folder` and `list_files` show more. A run file without it, or with one that isn't text, has no map in the prompt.
 
 A run file that is missing, isn't JSON, or has another `version` fails `session/new` (see "Errors").
 
@@ -98,7 +100,7 @@ The agent reads the run file, connects to every HTTP server in `mcpServers` with
 
 `{ sessionId, prompt: [{ type: "text", text }] }`, once per run, with the run's instruction. The agent joins the prompt's text blocks into the person's message, after the run file's `history`, and runs its tool loop: model call, tool calls, model call, until the model answers without a tool call or the loop hits `maxSteps`. It answers `{ "stopReason": … }` when the loop ends ("Stop reasons").
 
-The prompt logic belongs to the agent: its system prompt (who it works for, the workspace, chat or task) and how `history` becomes messages (another person's message starts with their name).
+The prompt logic belongs to the agent: its system prompt (who it works for, the workspace, chat or task, and the workspace map last) and how `history` becomes messages (another person's message starts with their name).
 
 **Runs with `posts`** (`run.posts: true`, `contracts/agent-runs.md`, "Posts and the session"). The MCP server lists `post_message` for them, and the system prompt says: people see only what you post with `post_message`; post a result, a question or a decision for them, in plain words; your own text is your working notes, which people see only when they open your steps; a run that posts nothing has its final answer posted for it. Nothing else changes: the agent's text still goes out as `agent_message_chunk`, which the API keeps in the session.
 
@@ -138,7 +140,7 @@ When the model calls a tool, before the MCP call goes out:
 
 - `toolCallId`: the model's id for the call.
 - `title`: the step's title (`stepTitle`: "Read Q4 roadmap.md", "Save plan.md", "Search for \"launch\"", or the tool's own title). For people only.
-- `kind`: `read` (read_file, list_files, list_versions, list_tasks, get_task, next_task), `search` (search_files), `edit` (write_file, restore_version, create_task, update_task), `move` (move_file, move), `delete` (delete_file, delete), else `read` for a tool the server marks read-only (`readOnlyHint`) and `other` for the rest. For display only.
+- `kind`: `read` (read_file, list_files, list_versions, list_tasks, get_task, next_task, read_document), `search` (search_files), `edit` (write_file, restore_version, create_task, update_task, convert_document), `move` (move_file, move), `delete` (delete_file, delete), else `read` for a tool the server marks read-only (`readOnlyHint`) and `other` for the rest. For display only.
 - `rawInput`: the tool's arguments, redacted as approval cards are: keys that name secrets become `"[removed]"`, NUL and half characters go, and JSON past 64 KiB is cut and carries `"inputTruncated": true`.
 - `_meta.otterflo.tool`: the MCP tool's name as its server lists it; `_meta.otterflo.server`: the server's `name` from `session/new`. The runner classifies the step by these, never by `title` or `kind`, and takes `step.started`'s `input` (the arguments chat sharing reads) from `rawInput`. When `rawInput` has `inputTruncated`, a location may be missing from it: the runner then sends no `input`, so the step counts as using every folder the person can open.
 

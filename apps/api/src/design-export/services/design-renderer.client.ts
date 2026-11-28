@@ -15,6 +15,8 @@ export interface RenderCall {
   scale: number;
   /** The longest side of each image, in pixels. */
   maxSide?: number;
+  /** A paged PDF of one artboard, for documents (contracts/documents.md, "The renderer's paged PDFs"). */
+  page?: { size: 'letter' | 'a4'; margin: number };
 }
 
 export interface RenderedImage {
@@ -60,6 +62,24 @@ export class DesignRendererClient {
     return Buffer.from(await response.arrayBuffer());
   }
 
+  /**
+   * A document's HTML printed across pages of a size (contracts/documents.md, "The renderer's
+   * paged PDFs"), with the page count when the renderer gives it.
+   */
+  async printPdf(input: { html: string; css: string; page: { size: 'letter' | 'a4'; margin: number } }): Promise<{ bytes: Buffer; pages: number | null }> {
+    const response = await this.post({
+      artboards: [{ id: 'document', html: input.html, width: 816 - 2 * input.page.margin, height: null }],
+      assets: {},
+      fonts: [],
+      css: input.css,
+      format: 'pdf',
+      scale: 1,
+      page: input.page,
+    });
+    const pages = Number(response.headers.get('x-otterflo-pages'));
+    return { bytes: Buffer.from(await response.arrayBuffer()), pages: Number.isInteger(pages) && pages > 0 ? pages : null };
+  }
+
   private async post(call: RenderCall): Promise<Response> {
     if (!this.url) throw unavailable('Design rendering isn’t set up on this server (DESIGN_RENDERER_URL). SVG exports still work.');
     const body = JSON.stringify(call);
@@ -79,7 +99,7 @@ export class DesignRendererClient {
     if (response.ok) return response;
     const answer = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
     const message = answer?.error?.message ?? `The design renderer answered ${response.status}.`;
-    if (response.status === 400) throw invalid(message);
+    if (response.status === 400 || response.status === 413) throw invalid(message);
     if (response.status === 401) {
       this.logger.error('The design renderer refused the API: its RENDERER_KEY must be derived from this STORAGE_SERVICE_TOKEN.');
       throw unavailable('The design renderer isn’t set up to take calls from this server.');

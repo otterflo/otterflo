@@ -194,10 +194,14 @@ export function ruleTakes(tool: ToolInfo): readonly ToolRuleValue[] {
   return tool.takes?.length ? tool.takes : RULE_OPTIONS.map((option) => option.value);
 }
 
-/** A rule as a tool that doesn't take it runs it: Off (a `*` of Ask, or an Ask stored before it was refused). */
+/**
+ * A rule as a tool that doesn't take it runs it: Off (a `*` of Ask, or an Ask stored before it was
+ * refused); Ask for a tool that takes only Ask or Off, as secrets in chats do (a `*` of Allowed).
+ */
 function settle(tool: ToolInfo, rule: ToolRuleValue): ToolRuleValue {
   const takes = ruleTakes(tool);
   if (takes.includes(rule)) return rule;
+  if (rule === "allowed" && takes.includes("ask")) return "ask";
   return takes.includes("off") ? "off" : (tool.default ?? takes[0] ?? rule);
 }
 

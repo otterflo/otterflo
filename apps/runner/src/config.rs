@@ -60,9 +60,18 @@ pub struct Config {
     pub proxy_url: String,
     /// Where the proxy sends Anthropic calls. Tests point it at a scripted model.
     pub anthropic_url: String,
+    /// Set with `SANDBOX_PROVIDER=e2b`: sandboxes run on E2B (contracts/agent-runs.md, "E2B
+    /// sandboxes"), and `proxy_url` and `mcp_url` are the public addresses they reach.
+    pub e2b: Option<crate::e2b::E2bSettings>,
+    /// How long sessions' sandboxes wait before they pause and end, and the warm pool
+    /// (`SESSION_IDLE_SECONDS`, `SESSION_TTL_HOURS`, `SESSION_WARM_POOL`).
+    pub sessions: crate::sessions::SessionSettings,
     /// Set in remote mode: the runner dials out to the API with its runner token. Then
     /// `service_token` and `redis_url` are empty and never read.
     pub remote: Option<RemoteSettings>,
+    /// `WORKSPACE_VIEW`: `copy` (the default) or `fuse`, the workspace view, which only E2B
+    /// sandboxes get (contracts/workspace-view.md, "Runs").
+    pub workspace_view: crate::workspace_view::Mode,
 }
 
 impl std::fmt::Debug for DevKeys {
@@ -200,8 +209,25 @@ impl Config {
         if !container_name(&egress_network) {
             problems.push("SANDBOX_EGRESS_NETWORK: must be a Docker network name".into());
         }
+        let wants_e2b = match var("SANDBOX_PROVIDER").map(|v| v.to_lowercase()).as_deref() {
+            None | Some("docker") => false,
+            Some("e2b") if remote => {
+                problems.push("SANDBOX_PROVIDER: a remote runner runs its sandboxes in Docker; e2b is for server runners".into());
+                false
+            }
+            Some("e2b") => true,
+            Some(_) => {
+                problems.push("SANDBOX_PROVIDER: must be docker or e2b".into());
+                false
+            }
+        };
+        let e2b = if wants_e2b {
+            crate::e2b::E2bSettings::from_vars(&var, &mut problems)
+        } else {
+            None
+        };
         let proxy_url = url("MODEL_PROXY_URL", None, &mut problems);
-        if proxy_url.is_none() && var("MODEL_PROXY_URL").is_none() {
+        if proxy_url.is_none() && var("MODEL_PROXY_URL").is_none() && !wants_e2b {
             problems.push("MODEL_PROXY_URL: set it to the model proxy as sandboxes reach it, such as http://models.otterflo.internal:4310".into());
         }
         // A remote runner's sandboxes reach the MCP server through its own model proxy, which
@@ -211,7 +237,7 @@ impl Config {
         } else {
             url("SANDBOX_MCP_URL", None, &mut problems)
         };
-        if per_run && !remote {
+        if per_run && !remote && !wants_e2b {
             if mcp_gateway.is_none() {
                 problems.push("SANDBOX_MCP_GATEWAY: name the MCP gateway's container, with SANDBOX_NETWORK=per-run".into());
             }
@@ -281,7 +307,42 @@ impl Config {
         } else {
             None
         };
-        let config = Config {
+        let whole =
+            |name: &str,
+             fallback: u64,
+             range: std::ops::RangeInclusive<u64>,
+             problems: &mut Vec<String>| match var(name).map(|v| v.parse::<u64>()) {
+                None => fallback,
+                Some(Ok(n)) if range.contains(&n) => n,
+                Some(_) => {
+                    problems.push(format!(
+                        "{name}: must be a whole number from {} to {}",
+                        range.start(),
+                        range.end()
+                    ));
+                    fallback
+                }
+            };
+        let sessions = crate::sessions::SessionSettings {
+            idle: std::time::Duration::from_secs(whole(
+                "SESSION_IDLE_SECONDS",
+                120,
+                0..=86_400,
+                &mut problems,
+            )),
+            ttl: std::time::Duration::from_secs(
+                3600 * whole("SESSION_TTL_HOURS", 24, 1..=720, &mut problems),
+            ),
+            warm_pool: whole("SESSION_WARM_POOL", 0, 0..=20, &mut problems) as usize,
+            max_paused: whole("SESSION_MAX_PAUSED", 20, 0..=10_000, &mut problems) as usize,
+            paused_memory_mb: whole("SESSION_PAUSED_MEMORY_MB", 0, 0..=16_777_216, &mut problems),
+        };
+        let workspace_view = crate::workspace_view::Mode::parse(var("WORKSPACE_VIEW").as_deref())
+            .unwrap_or_else(|problem| {
+                problems.push(problem);
+                crate::workspace_view::Mode::Copy
+            });
+        let mut config = Config {
             api_url,
             service_token,
             redis_url,
@@ -321,7 +382,15 @@ impl Config {
             proxy_url: proxy_url.unwrap_or_default(),
             anthropic_url,
             remote,
+            e2b,
+            sessions,
+            workspace_view,
         };
+        // E2B sandboxes reach the model proxy and the MCP gateway at their public addresses.
+        if let Some(public) = config.e2b.as_ref().and_then(|e2b| e2b.public.clone()) {
+            config.proxy_url = public.model_proxy;
+            config.mcp_url = Some(public.mcp);
+        }
         if config.per_run && crate::docker::SubnetPool::parse(&config.subnets).is_err() {
             problems.push(format!(
                 "SANDBOX_SUBNETS: {} is not an IPv4 range of /8 to /28",
@@ -359,6 +428,37 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn reads_the_sessions_settings_with_their_defaults() {
+        let config = Config::from_vars(&vars(&BASE)).unwrap();
+        assert_eq!(config.sessions, crate::sessions::DEFAULT_SETTINGS);
+        let mut with = vars(&BASE);
+        with.insert("SESSION_IDLE_SECONDS".into(), "0".into());
+        with.insert("SESSION_TTL_HOURS".into(), "48".into());
+        with.insert("SESSION_WARM_POOL".into(), "2".into());
+        with.insert("SESSION_MAX_PAUSED".into(), "0".into());
+        with.insert("SESSION_PAUSED_MEMORY_MB".into(), "8192".into());
+        let sessions = Config::from_vars(&with).unwrap().sessions;
+        assert_eq!(sessions.idle, std::time::Duration::ZERO);
+        assert_eq!(sessions.ttl, std::time::Duration::from_secs(48 * 3600));
+        assert_eq!(
+            (
+                sessions.warm_pool,
+                sessions.max_paused,
+                sessions.paused_memory_mb
+            ),
+            (2, 0, 8192)
+        );
+        with.insert("SESSION_TTL_HOURS".into(), "0".into());
+        with.insert("SESSION_MAX_PAUSED".into(), "many".into());
+        let error = Config::from_vars(&with).err().unwrap();
+        assert!(
+            error.contains("SESSION_TTL_HOURS: must be a whole number from 1 to 720")
+                && error.contains("SESSION_MAX_PAUSED"),
+            "{error}"
+        );
     }
 
     const BASE: [(&str, &str); 3] = [
@@ -449,6 +549,55 @@ mod tests {
         with.insert("RUNNER_CONCURRENCY".into(), "0".into());
         let error = Config::from_vars(&with).err().unwrap();
         assert!(error.contains("RUNNER_CONCURRENCY"));
+    }
+
+    #[test]
+    fn picks_e2b_by_its_setting_with_the_public_addresses_sandboxes_reach() {
+        let mut with = vars(&BASE[..2]);
+        with.insert("SANDBOX_PROVIDER".into(), "e2b".into());
+        let error = Config::from_vars(&with).err().unwrap();
+        assert!(
+            error.contains("E2B_API_KEY")
+                && error.contains("MODEL_PROXY_PUBLIC_URL")
+                && error.contains("SANDBOX_MCP_PUBLIC_URL")
+                && !error.contains("MODEL_PROXY_URL:"),
+            "{error}"
+        );
+        with.insert("E2B_API_KEY".into(), "e2b_local_only_key".into());
+        with.insert(
+            "MODEL_PROXY_PUBLIC_URL".into(),
+            "https://models.otterflo.example".into(),
+        );
+        with.insert(
+            "SANDBOX_MCP_PUBLIC_URL".into(),
+            "https://mcp.otterflo.example/mcp".into(),
+        );
+        // A network per sandbox needs no gateway container with E2B.
+        with.insert("SANDBOX_NETWORK".into(), "per-run".into());
+        let config = Config::from_vars(&with).unwrap();
+        assert!(config.e2b.is_some());
+        assert_eq!(config.proxy_url, "https://models.otterflo.example");
+        assert_eq!(
+            config.mcp_url.as_deref(),
+            Some("https://mcp.otterflo.example/mcp")
+        );
+        with.insert("SANDBOX_PROVIDER".into(), "firecracker".into());
+        assert!(
+            Config::from_vars(&with)
+                .err()
+                .unwrap()
+                .contains("SANDBOX_PROVIDER: must be docker or e2b")
+        );
+        // Docker stays the default.
+        assert!(Config::from_vars(&vars(&BASE)).unwrap().e2b.is_none());
+        let mut remote = vars(&REMOTE);
+        remote.insert("SANDBOX_PROVIDER".into(), "e2b".into());
+        assert!(
+            Config::remote_from_vars(&remote)
+                .err()
+                .unwrap()
+                .contains("SANDBOX_PROVIDER")
+        );
     }
 
     const REMOTE: [(&str, &str); 4] = [

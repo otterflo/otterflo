@@ -100,6 +100,76 @@ pub trait Api: Send + Sync {
             message: "This API does not lend runs money.".into(),
         }))
     }
+    /// Says what became of a session's sandbox (`POST /internal/sessions/:sessionId/state`,
+    /// contracts/agent-runs.md, "Sessions"): `resuming`, `ready`, `paused` or `gone`, with the
+    /// reason for `gone`. Tried once: the next report says it again.
+    async fn session_state(
+        &self,
+        session_id: &str,
+        state: &str,
+        sandbox_id: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let _ = (session_id, state, sandbox_id, reason);
+        Ok(())
+    }
+    /// A storage token for a session's folder (`POST /internal/sessions/:sessionId/storage-token`),
+    /// to save an evicted sandbox's unsaved edits (contracts/agent-runs.md, "Paused cap").
+    async fn session_storage_token(&self, session_id: &str) -> Result<StorageToken, ApiError> {
+        let _ = session_id;
+        Err(ApiError {
+            status: 501,
+            message: "This API gives sessions no storage tokens.".into(),
+        })
+    }
+    /// Where the git proxy fetches from and pushes to for one of a run's repos, with the header it
+    /// adds (`POST /internal/runs/:runId/github/upstream`, contracts/github.md).
+    async fn git_upstream(&self, run_id: &str, mount_id: &str) -> Result<GitUpstream, ApiError> {
+        let _ = (run_id, mount_id);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't serve repos.".into(),
+        })
+    }
+    /// The git proxy pushed a run's branch (`POST /internal/runs/:runId/github/pushes`).
+    async fn git_pushed(&self, run_id: &str, push: &serde_json::Value) -> Result<(), ApiError> {
+        let _ = (run_id, push);
+        Ok(())
+    }
+    /// The values of the run's secrets it may have now (`POST /internal/runs/:runId/secrets`,
+    /// contracts/secrets.md). They stay in memory: never log them.
+    async fn secret_values(
+        &self,
+        run_id: &str,
+        refs: &[String],
+    ) -> Result<crate::secrets::SecretValues, ApiError> {
+        let _ = (run_id, refs);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't serve secrets.".into(),
+        })
+    }
+}
+
+/// `POST /internal/runs/:runId/github/upstream`. The header stays in memory: never log it.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitUpstream {
+    pub repo: String,
+    pub upstream_url: String,
+    pub authorization: String,
+    pub expires_at: String,
+}
+
+impl std::fmt::Debug for GitUpstream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitUpstream")
+            .field("repo", &self.repo)
+            .field("upstream_url", &self.upstream_url)
+            .field("authorization", &"[hidden]")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 pub struct ApiClient {
@@ -346,6 +416,91 @@ impl Api for ApiClient {
                 }
             }
         }
+    }
+
+    async fn session_storage_token(&self, session_id: &str) -> Result<StorageToken, ApiError> {
+        let body = self
+            .retrying(
+                reqwest::Method::POST,
+                &format!("/internal/sessions/{}/storage-token", urlencode(session_id)),
+            )
+            .await?;
+        serde_json::from_slice(&body).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent a storage token the runner can't read.".into(),
+        })
+    }
+
+    async fn session_state(
+        &self,
+        session_id: &str,
+        state: &str,
+        sandbox_id: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let url = format!(
+            "{}/internal/sessions/{}/state",
+            self.base_url,
+            urlencode(session_id)
+        );
+        let body = serde_json::json!({ "state": state, "sandboxId": sandbox_id, "reason": reason });
+        let sent = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.token)
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| ApiError {
+                status: 0,
+                message: format!("The API at {} is not reachable ({error}).", self.base_url),
+            })?;
+        let status = sent.status().as_u16();
+        if status >= 400 {
+            return Err(ApiError {
+                status,
+                message: format!("The API answered {status}."),
+            });
+        }
+        Ok(())
+    }
+
+    /// The upstream for one of the run's repos, tried again while the API is down.
+    async fn git_upstream(&self, run_id: &str, mount_id: &str) -> Result<GitUpstream, ApiError> {
+        let body = serde_json::json!({ "mountId": mount_id });
+        let bytes = self
+            .post_json(&self.path(run_id, "/github/upstream"), &body)
+            .await
+            .map_err(|(error, _)| error)?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent a GitHub upstream the runner can't read.".into(),
+        })
+    }
+
+    async fn git_pushed(&self, run_id: &str, push: &serde_json::Value) -> Result<(), ApiError> {
+        self.post_json(&self.path(run_id, "/github/pushes"), push)
+            .await
+            .map(|_| ())
+            .map_err(|(error, _)| error)
+    }
+
+    /// The run's secret values, tried again while the API is down. Never log the answer.
+    async fn secret_values(
+        &self,
+        run_id: &str,
+        refs: &[String],
+    ) -> Result<crate::secrets::SecretValues, ApiError> {
+        let body = serde_json::json!({ "refs": refs });
+        let bytes = self
+            .post_json(&self.path(run_id, "/secrets"), &body)
+            .await
+            .map_err(|(error, _)| error)?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent secrets the runner can't read.".into(),
+        })
     }
 }
 

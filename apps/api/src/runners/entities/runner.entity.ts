@@ -1,7 +1,7 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation, UpdateDateColumn } from 'typeorm';
+import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation, UpdateDateColumn } from 'typeorm';
 import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
-import type { RunnerServes } from '../lib/runner-types.js';
+import type { RunnerServes, RunnerWhenAway } from '../lib/runner-types.js';
 
 /**
  * A remote runner (contracts/remote-runners.md): the runner on a customer's own machine, which
@@ -9,8 +9,10 @@ import type { RunnerServes } from '../lib/runner-types.js';
  * stays, so its runs keep naming it.
  */
 @Entity({ name: 'runners' })
-// Names are unique among a workspace's runners that aren't revoked, regardless of case (created in the migration).
+// Names are unique among a workspace's runners that aren't revoked, and among a person's Macs, regardless of case (created in the migrations).
 @Index('uq_runners_workspace_id_lower_name', { synchronize: false })
+@Index('uq_runners_workspace_id_personal_user_id_lower_name', { synchronize: false })
+@Check('chk_runners_when_away_in_ask_wait', `"when_away" IS NULL OR "when_away" IN ('ask', 'wait')`)
 export class Runner {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -50,6 +52,20 @@ export class Runner {
 
   @Column({ type: 'uuid', nullable: true })
   revokedBy: string | null;
+
+  /**
+   * A person's own Mac (contracts/remote-runners.md, "A person's Mac"): it takes only that
+   * person's own task and chat runs (`where: "mac:<id>"`). Null for a workspace runner.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  personalUserId: string | null;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'personal_user_id' })
+  person?: Relation<User>;
+
+  /** A Mac's "If this Mac sleeps": `ask` or `wait`. Null for a workspace runner. */
+  @Column({ type: 'text', nullable: true })
+  whenAway: RunnerWhenAway | null;
 
   @Column({ type: 'uuid', nullable: true })
   createdBy: string | null;

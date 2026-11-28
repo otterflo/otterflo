@@ -4,8 +4,8 @@
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright-core';
 import { PDFDocument } from 'pdf-lib';
 import { ASSET_PREFIX, artboardUrl, fontUrl, ORIGIN, PAGE_CSP, pageHtml } from './page.js';
-import { DrawError, type Drawer, type RenderedImage, type RenderResult } from './drawer.js';
-import { LIMITS, type RenderArtboard, type RenderRequest, sniff } from './request.js';
+import { DrawError, type Drawer, type RenderedImage, type RenderResult, TooManyPages } from './drawer.js';
+import { LIMITS, PAGE_SIZES, type RenderArtboard, type RenderRequest, sniff } from './request.js';
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml']);
 const FONT_TYPES = new Set(['font/woff2', 'font/woff', 'font/ttf', 'font/otf']);
@@ -100,6 +100,19 @@ export class ChromiumDrawer implements Drawer {
     };
     try {
       const main = await open(request.scale);
+      if (request.format === 'pdf' && request.page) {
+        // A document: the artboard flows across pages, broken where Chromium breaks them.
+        const artboard = request.artboards[0]!;
+        const size = PAGE_SIZES[request.page.size];
+        const page = await this.page(main, { ...artboard, width: size.width - 2 * request.page.margin, height: null });
+        await this.box(page, { ...artboard, height: 1 });
+        await page.emulateMedia({ media: 'print' });
+        const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+        await page.close();
+        const pages = (await PDFDocument.load(pdf)).getPageCount();
+        if (pages > LIMITS.pages) throw new TooManyPages(`The document is ${pages} pages long: at most ${LIMITS.pages}.`);
+        return { kind: 'pdf', bytes: Buffer.from(pdf), pages };
+      }
       if (request.format === 'pdf') {
         const merged = await PDFDocument.create();
         for (const artboard of request.artboards) {
@@ -113,7 +126,7 @@ export class ChromiumDrawer implements Drawer {
           const [copied] = await merged.copyPages(doc, [0]);
           merged.addPage(copied!);
         }
-        return { kind: 'pdf', bytes: Buffer.from(await merged.save()) };
+        return { kind: 'pdf', bytes: Buffer.from(await merged.save()), pages: request.artboards.length };
       }
       const images: RenderedImage[] = [];
       for (const artboard of request.artboards) {
@@ -169,7 +182,7 @@ export class ChromiumDrawer implements Drawer {
           status: 200,
           contentType: 'text/html; charset=utf-8',
           headers: { 'content-security-policy': PAGE_CSP, 'x-content-type-options': 'nosniff' },
-          body: pageHtml(artboard, request.css, request.fonts),
+          body: pageHtml(artboard, request.css, request.fonts, request.page),
         });
         return;
       }

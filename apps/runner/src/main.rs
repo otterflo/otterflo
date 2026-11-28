@@ -2,9 +2,11 @@
 //! them. `otterflo-runner sources` serves data sources alone (`--until-stdin-closes`: until its
 //! standard input closes, for a parent process). `otterflo-runner remote` is a remote runner: on
 //! a customer's machine, dialing out to the API with a runner token (contracts/remote-runners.md).
-//! README.md has the setup.
+//! `otterflo-runner e2b-templates` prints the agents' E2B templates, and builds them with
+//! `--build`. README.md has the setup.
 
 use otterflo_runner::config::Config;
+use otterflo_runner::git_reads::GitReadWorker;
 use otterflo_runner::remote::RemoteRunner;
 use otterflo_runner::runner::Runner;
 use otterflo_runner::sources::{SourceWorker, SourcesConfig, serve_alone};
@@ -31,19 +33,40 @@ fn main() -> anyhow::Result<()> {
         let until_stdin_closes = args.iter().any(|arg| arg == "--until-stdin-closes");
         return runtime.block_on(serve_alone(config, until_stdin_closes));
     }
+    if args.first().map(String::as_str) == Some("e2b-templates") {
+        return runtime.block_on(otterflo_runner::e2b_templates::main(&args[1..]));
+    }
     if args.first().map(String::as_str) == Some("remote") {
         let config = Config::remote_from_env().map_err(anyhow::Error::msg)?;
         return runtime.block_on(remote(config));
     }
     let config = Config::from_env().map_err(anyhow::Error::msg)?;
     let sources = SourcesConfig::from_runner(&config);
+    let (redis_url, service_token, consumer) = (
+        config.redis_url.clone(),
+        config.service_token.clone(),
+        config.consumer.clone(),
+    );
     runtime.block_on(async move {
         let runner = Runner::connect(config).await?;
         runner.start().await?;
         let sources = SourceWorker::connect(sources).await?;
         sources.start().await?;
+        // Mirror reads for the API (contracts/github.md, "Mirror reads"), from the git proxy's mirrors.
+        let git_reads = match runner.git_mirrors() {
+            Some(mirrors) => {
+                let worker =
+                    GitReadWorker::connect(&redis_url, &service_token, &consumer, mirrors).await?;
+                worker.start().await?;
+                Some(worker)
+            }
+            None => None,
+        };
         shutdown_signal().await;
         tracing::info!("Stopping the runner");
+        if let Some(worker) = &git_reads {
+            worker.stop().await;
+        }
         sources.stop().await;
         runner.stop().await;
         Ok(())

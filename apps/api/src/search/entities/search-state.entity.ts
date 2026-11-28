@@ -20,6 +20,17 @@ export class SearchState {
   @Column({ type: 'timestamptz', nullable: true })
   backfilledAt: Date | null;
 
+  /**
+   * The change event up to which the index has applied every event of the workspace (or a
+   * backfill read the tree): grep reads files changed after it directly. Null before a backfill.
+   */
+  @Column({ type: 'bigint', nullable: true })
+  grepSeq: string | null;
+
+  /** Ranges of events applied after a gap, `[[first, last], …]`: grepSeq moves up once the gap fills. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  grepDone: Array<[number, number]>;
+
   /** Until when a backfill holds the workspace. */
   @Column({ type: 'timestamptz', nullable: true })
   leaseUntil: Date | null;

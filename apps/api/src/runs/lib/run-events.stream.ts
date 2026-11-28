@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { FINAL_EVENT_TYPES, sseFrame, type StoredRunEvent } from './run-events.js';
+import { FINAL_EVENT_TYPES, INTERNAL_EVENT_TYPES, sseFrame, type StoredRunEvent } from './run-events.js';
 import type { RunEventsHub } from '../services/run-events.hub.js';
 
 /** Events read from the table per query. */
@@ -57,6 +57,12 @@ export async function streamRunEvents(options: RunEventStreamOptions): Promise<v
 
   const send = async (event: StoredRunEvent) => {
     if (closed || event.seq <= lastSeq) return;
+    // The API's own events (`view.roots`) never reach a client: their numbers are skipped.
+    if (INTERNAL_EVENT_TYPES.includes(event.type)) {
+      if (options.transform) await options.transform(event);
+      if (!closed && event.seq > lastSeq) lastSeq = event.seq;
+      return;
+    }
     const shown = options.transform ? await options.transform(event) : event;
     // The stream may have closed, or caught up past this event, while it was worked out.
     if (closed || event.seq <= lastSeq) return;

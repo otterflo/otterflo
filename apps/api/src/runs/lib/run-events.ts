@@ -30,11 +30,16 @@ export const RUN_EVENT_TYPES = [
   'approval.resolved',
   // The MCP server's: an agent's post (contracts/agent-runs.md, "Posts and the session").
   'post.created',
+  // The runner's: the share roots a run's workspace view touched. Recorded, never sent to clients.
+  'view.roots',
   'run.finished',
   'run.failed',
   'run.stopped',
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
+
+/** Events the API keeps for itself: stored, in order, but never sent to clients. */
+export const INTERNAL_EVENT_TYPES: readonly string[] = ['view.roots'];
 
 /** The events after which a run sends nothing more. */
 export const FINAL_EVENT_TYPES: readonly RunEventType[] = ['run.finished', 'run.failed'];

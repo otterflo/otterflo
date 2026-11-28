@@ -20,6 +20,7 @@ import { AgentLogo, agentDisplayName, canStartAgent, isBuiltInAgent, unavailable
 import { at } from "@/lib/links";
 import { PresenceDot } from "@/features/runners/runner-mark";
 import type { Where } from "@/features/runners/types";
+import { RunsOnMenuGroup, showsRunsOn } from "@/features/runners/runs-on";
 import { showsWhere, WhereMenuGroup } from "@/features/runners/where-picker";
 import type { WhereOption } from "@/features/runners/where";
 import type { ModelChoice } from "./picker";
@@ -66,16 +67,20 @@ export function AgentMenu({
 }) {
   const navigate = useNavigate();
   const name = agent ? agentDisplayName(agent) : "Pick an agent";
-  const place = where && showsWhere(where.options) ? (where.options.find((option) => option.where === where.value) ?? null) : null;
+  // W102's "Where" list with workspace runners; W119's "Runs on" control with the person's Macs alone.
+  const runsOn = Boolean(where && showsRunsOn(where.options));
+  const place = where && (showsWhere(where.options) || runsOn) ? (where.options.find((option) => option.where === where.value) ?? null) : null;
   const runner = place?.runner ? place : null;
+  // On a Mac, Claude Code uses the person's own plan and model: no model to pick.
+  const onMac = place?.kind === "mac";
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
       <DropdownMenuTrigger
         disabled={disabled}
-        aria-label={`Agent: ${name}${model ? `, ${model.label}` : ""}${runner ? `, on ${runner.name}` : ""}`}
+        aria-label={`Agent: ${name}${model && !onMac ? `, ${model.label}` : ""}${runner ? `, on ${runner.name}` : ""}`}
         className={cn(
           "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-sm font-medium text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50 aria-expanded:bg-accent",
-          runner ? "max-w-80 bg-muted" : "max-w-56",
+          runner ? (onMac ? "max-w-80 bg-accent" : "max-w-80 bg-muted") : "max-w-56",
         )}
       >
         <AgentTile size="xs" />
@@ -124,13 +129,18 @@ export function AgentMenu({
             })}
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
-        {where && showsWhere(where.options) ? (
+        {where && runsOn ? (
+          <>
+            <DropdownMenuSeparator />
+            <RunsOnMenuGroup options={where.options} value={where.value} onChange={where.onChange} />
+          </>
+        ) : where && showsWhere(where.options) ? (
           <>
             <DropdownMenuSeparator />
             <WhereMenuGroup options={where.options} value={where.value} onChange={where.onChange} />
           </>
         ) : null}
-        {models.length > 0 ? (
+        {models.length > 0 && !onMac ? (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuSub>

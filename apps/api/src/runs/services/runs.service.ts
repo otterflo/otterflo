@@ -41,6 +41,7 @@ import { REPLAY_PAGE } from '../lib/run-events.stream.js';
 import { type RunEndedListener, RunHooks } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
+import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
 import {
@@ -56,11 +57,16 @@ import {
   type RunModel,
   type RunStatus,
   type RunWhere,
+  MAC_MODEL,
+  macIdOf,
   runnerIdOf,
 } from '../lib/run-types.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
+import { type SessionRef, SessionsService } from '../../sessions/services/sessions.service.js';
 import type { RunDto } from '../dto/runs.dto.js';
+import { WorkspaceMapService } from '../../workspace-map/services/workspace-map.service.js';
+import type { RunFixesCheck } from '../lib/check-fix.js';
 
 /** Plain names for run modes, for messages. */
 const MODE_NAMES: Record<RunMode, string> = {
@@ -123,6 +129,8 @@ export interface StartRunInput {
   where?: RunWhere | null;
   /** The routine and firing that start the run (contracts/routines.md), if any. */
   routine?: { routineId: string; firingId: string } | null;
+  /** "Fix the failing check", checked (contracts/github.md, "Fixing a failed check"). */
+  fixesCheck?: RunFixesCheck | null;
   /**
    * The one folder the run may change (onboarding's company knowledge run): its storage token
    * writes that share root only, and the MCP server keeps its writes in the folder.
@@ -153,6 +161,7 @@ export type PreparedRun = Pick<
   | 'status'
   | 'routineId'
   | 'firingId'
+  | 'fixesCheck'
   | 'posts'
   | 'runnerId'
   | 'writeScope'
@@ -192,6 +201,14 @@ export interface RunContext {
   fastModel: RunModel;
   /** How long a coding agent's approval card waits for the person before it expires (MCP_APPROVAL_TIMEOUT_SECONDS). */
   approvalTimeoutSeconds: number;
+  /** The inline workspace map for the run's person (contracts/workspace-map.md, "The run context"), or null. */
+  workspaceMap: string | null;
+  /** The run's session, whose sandbox it works in (contracts/agent-runs.md, "Sessions"). Null for a remote runner's run. */
+  session: SessionRef | null;
+  /** The GitHub repos mounted in a task run's folder (contracts/github.md, "Runs"), from RunContextParts; else []. */
+  repos: RunContextExtras['repos'];
+  /** The secrets the run may get, `[{ name, valueRef, ask, scope }]` (contracts/secrets.md), from RunContextParts; else []. */
+  secrets: RunContextExtras['secrets'];
 }
 
 /** What became of a coding agent's approval that timed out: it expired, or the person answered just in time. */
@@ -247,7 +264,12 @@ export class RunsService {
     private readonly sourceUses: SourceUsesService,
     private readonly runnerTargets: RunnerTargetsService,
     private readonly runners: RunnersService,
+    private readonly workspaceMaps: WorkspaceMapService,
+    private readonly sessions: SessionsService,
+    private readonly contextParts: RunContextParts,
   ) {
+    // A session counts as used when its run ends, too (its TTL runs from then).
+    this.hooks.add((event) => this.sessions.touchRun(event.runId));
     this.sandboxMcpUrl = `${env.API_INTERNAL_URL ?? env.API_PUBLIC_URL}/internal/mcp`;
     this.storageUrl = env.STORAGE_INTERNAL_URL;
     this.remoteMcpUrl = `${env.API_PUBLIC_URL}/v1/runner/mcp`;
@@ -290,7 +312,15 @@ export class RunsService {
     const runner = runnerId
       ? await this.runnerTargets.runner(input.workspaceId, runnerId, (await this.access.membership(input.startedBy, input.workspaceId)).role)
       : null;
-    const agent = runner ? await this.runnerTargets.requireAgent(runner, agentId) : await this.availability.find(agentId);
+    // A run sent to the starting person's own Mac (contracts/remote-runners.md, "A person's Mac"):
+    // only their own task and chat runs, never a routine's, and only Claude Code, on their own plan.
+    const macId = macIdOf(input.where);
+    const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine }) : null;
+    const agent = mac
+      ? await this.runnerTargets.requireMacAgent(mac, agentId)
+      : runner
+        ? await this.runnerTargets.requireAgent(runner, agentId)
+        : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
@@ -317,15 +347,17 @@ export class RunsService {
       maxCostCents: clamp(cap.maxCostCents, 1, BUDGET_LIMITS.maxCostCents),
       maxMinutes: clamp(input.budget?.maxMinutes ?? settings.defaultBudget.maxMinutes, 1, BUDGET_LIMITS.maxMinutes),
     };
-    const model = input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    // A Mac's Claude Code uses the model the person's own Claude Code picks.
+    const model = mac ? MAC_MODEL : input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
     // A remote runner calls models with its own keys only: never the workspace's, never the deployment's.
     if (runner) await this.runnerTargets.requireModel(runner, input.workspaceId, model, !!agent.personalSignIn);
     // The deployment's included models (contracts/agent-runs.md): for verified people only, and capped (contracts/spend.md).
-    const included = !agent.personalSignIn && (await this.providers.servesIncluded(input.workspaceId, model));
+    const included = !mac && !agent.personalSignIn && (await this.providers.servesIncluded(input.workspaceId, model));
     if (included && !(await this.users.exists({ where: { id: input.startedBy.userId, emailVerified: true } }))) {
       throw emailUnverified("Verify your email address to use this deployment's included AI, or add your own model key in Settings.");
     }
-    const charge = await this.chargeFor(input, !agent.personalSignIn, included);
+    // A Mac's run is the person's own Claude plan: it charges the workspace no money.
+    const charge = await this.chargeFor(input, !agent.personalSignIn && !mac, included);
     // A price for every model the run may call, and money left in each budget that charges it.
     const fast = included ? includedFastModel(this.providers.included!, model) : fastModelFor(model, settings.fastModel);
     const models = fast.id === model.id ? [model] : [model, fast];
@@ -340,13 +372,14 @@ export class RunsService {
       model,
       budget,
       mode,
-      sandbox: sandboxFor(agent, input.where),
-      runnerId: runner?.id ?? null,
+      sandbox: mac ? { kind: 'mac', runnerId: mac.id, name: mac.name } : sandboxFor(agent, input.where),
+      runnerId: runner?.id ?? mac?.id ?? null,
       instruction,
       startedBy: input.startedBy.userId,
       status: 'queued',
       routineId: input.routine?.routineId ?? null,
       firingId: input.routine?.firingId ?? null,
+      fixesCheck: input.fixesCheck ?? null,
       // Posts and the session (contracts/agent-runs.md): runs created while the workspace has it on.
       posts: settings.agentPosts,
       writeScope: input.writeScope ?? null,
@@ -374,6 +407,8 @@ export class RunsService {
     const { charge, ...row } = prepared;
     const run = await manager.save(manager.create(Run, row));
     await this.ledger.record(run.id, run.workspaceId, charge, run.budget.maxCostCents, manager);
+    // The sandbox it works in: its chat's or task's session for its person (contracts/agent-runs.md, "Sessions").
+    await this.sessions.attach(run, manager);
     return run;
   }
 
@@ -429,7 +464,9 @@ export class RunsService {
       this.sourceContext(run, userId),
       uptoSeq > 0
         ? this.events.find({
-            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['step.started', 'approval.requested']) },
+            // `run.started`: the folders a chat run's workspace map showed (contracts/chat-sharing.md, "The workspace map").
+            // `view.roots`: what its workspace view touched (contracts/chat-sharing.md, "The workspace view").
+            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots']) },
             order: { seq: 'ASC' },
           })
         : Promise.resolve([]),
@@ -559,12 +596,13 @@ export class RunsService {
   }
 
   /**
-   * Stops every active run a person started in a workspace, recorded as stopped by `by`: for
-   * someone who leaves or is removed. Returns how many runs were asked to stop.
+   * Stops every active run a person started in a workspace, recorded as stopped by `by`, and ends
+   * their sessions there: for someone who leaves or is removed. Returns how many runs were asked to stop.
    */
   async stopStartedBy(workspaceId: string, userId: string, by: PersonRef): Promise<number> {
     const active = await this.runs.find({ where: { workspaceId, startedBy: userId, status: In([...ACTIVE_RUN_STATUSES]) } });
     for (const run of active) await this.requestStop(run, by);
+    await this.sessions.endPerson(workspaceId, userId);
     return active.length;
   }
 
@@ -628,7 +666,7 @@ export class RunsService {
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
     const personName = displayName(actor);
-    const [instruction, history, model, rules, folder, fastModel, prices, spend] = await Promise.all([
+    const [instruction, history, model, rules, folder, fastModel, prices, spend, session] = await Promise.all([
       this.instructionFor(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
       // A remote runner gets no key: the saved one isn't even opened for it.
@@ -638,7 +676,22 @@ export class RunsService {
       this.settings.fastModel(run.workspaceId, run.model),
       this.pricesFor(run.workspaceId, run.model),
       this.ledger.ofRun(run.id),
+      // A remote runner keeps one sandbox per run: no session.
+      remote ? Promise.resolve(null) : this.sessions.refOf(run.sessionId),
     ]);
+    // The inline workspace map (contracts/workspace-map.md): null when it can't be built, never a failed run.
+    const workspaceMap = await this.workspaceMaps.forRun({
+      runId: run.id,
+      workspaceId: run.workspaceId,
+      workspaceName: workspace.name,
+      userId: run.startedBy,
+      personName,
+      kind: run.kind,
+      chatId: run.chatId ?? null,
+      folder: folder ? { path: folder.path, rootId: folder.rootId } : null,
+      // Every harness but the built-in agent's (`otterflo`) works on files in a sandbox.
+      coding: run.agent.harness !== 'otterflo',
+    });
     // Every run works in a sandbox, the built-in agent's too, and its agent gets one token for the
     // whole run, so approval waits fit in it. It stops working as soon as the run ends.
     const ttlSeconds = (SANDBOX_TOKEN_HOURS * 60 + run.budget.maxMinutes) * 60;
@@ -667,6 +720,10 @@ export class RunsService {
       storageUrl: remote ? this.remoteStorageUrl : this.storageUrl,
       fastModel,
       approvalTimeoutSeconds: this.approvalTimeoutSeconds,
+      workspaceMap,
+      session,
+      // What other modules add: the GitHub module's repos.
+      ...(await this.contextParts.for(run, { remote })),
     };
   }
 
@@ -689,28 +746,6 @@ export class RunsService {
     const included = this.providers.included;
     if (!included || !(await this.providers.servesIncluded(workspaceId, model))) return custom;
     return [...custom, ...included.prices.filter((price) => !custom.some((own) => own.model === price.model))];
-  }
-
-  /**
-   * A storage token for a task run's agent: the person, recorded as "<agent> for <person>", for
-   * the share root of the run's folder only. The runner copies the folder in with it and saves
-   * the changed files back. It works until the run's last event is stored. Tokens live 10 minutes.
-   */
-  async storageToken(runId: string): Promise<{ token: string; expiresAt: Date }> {
-    const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
-    if (!run) throw notFound('Run not found.');
-    if (run.finishedAt) throw conflict('This run has ended, so it gets no more storage tokens.');
-    if (run.kind !== 'task' || !run.taskId) throw invalid('Only task runs work on a workspace folder.');
-    const user = await this.users.findOneBy({ id: run.startedBy });
-    if (!user || !(await this.access.isMember(run.workspaceId, run.startedBy))) {
-      throw forbidden("The person this run works for is no longer a member of the workspace, so the run can't act for them.");
-    }
-    const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
-    if (!folder) throw notFound(`${run.taskId}'s file was not found, so the run has no folder to work in.`);
-    const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
-    const access = await this.storageAccess.issue(actor, run.workspaceId, { id: run.agent.id, name: run.agent.name }, { onlyRoots: [folder.rootId], runId: run.id });
-    if (!Object.keys(access.roots).length) throw forbidden(`${displayName(actor)} can no longer reach ${folder.path}.`);
-    return { token: access.token, expiresAt: access.expiresAt };
   }
 
   /**

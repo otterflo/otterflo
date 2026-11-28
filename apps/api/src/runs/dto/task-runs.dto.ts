@@ -1,8 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
 import { AGENT_ID_PATTERN } from '../lib/agents-catalog.js';
+import { CHECK_NAME_MAX } from '../lib/check-fix.js';
 import { BUDGET_LIMITS, RUN_MODES, RUN_WHERE_PATTERN, SANDBOX_KINDS, type RunMode, type RunWhere } from '../lib/run-types.js';
 
 export class RunBudgetInputDto {
@@ -26,6 +27,19 @@ export class RunBudgetInputDto {
   maxMinutes?: number;
 }
 
+/** "Fix the failing check" (contracts/github.md, "Fixing a failed check"): checked before the run starts. */
+export class FixesCheckInputDto {
+  @ApiProperty({ example: 482, description: "A pull request linked to the task (GET /v1/tasks/{taskId}/pull-requests)." })
+  @IsInt()
+  @Min(1)
+  pullRequest: number;
+
+  @ApiProperty({ example: 'tests', description: "A check that failed on the pull request's head commit, by its name on GitHub." })
+  @IsString()
+  @Length(1, CHECK_NAME_MAX)
+  check: string;
+}
+
 /** `POST /v1/tasks/:taskId/runs`. */
 export class StartTaskRunDto {
   @ApiProperty({
@@ -46,11 +60,11 @@ export class StartTaskRunDto {
     type: String,
     example: 'runner:3f8e1c2a-0000-4000-8000-000000000001',
     description:
-      `Where the agent runs: ${SANDBOX_KINDS.join(', ')}, or a remote runner as \`runner:<runnerId>\` (contracts/remote-runners.md). ` +
+      `Where the agent runs: ${SANDBOX_KINDS.join(', ')}, a remote runner as \`runner:<runnerId>\`, or your own Mac as \`mac:<runnerId>\` (Claude Code only; contracts/remote-runners.md). ` +
       "Default docker. The built-in agent takes only a named runner: otherwise it runs on the server's own runner.",
   })
   @IsOptional()
-  @Matches(RUN_WHERE_PATTERN, { message: 'where must be docker, runner, desktop, hosted or runner:<runnerId>' })
+  @Matches(RUN_WHERE_PATTERN, { message: 'where must be docker, runner, desktop, hosted, runner:<runnerId> or mac:<runnerId>' })
   where?: RunWhere;
 
   @ApiPropertyOptional({ type: RunBudgetInputDto, description: "Merged over the workspace's default budget." })
@@ -69,4 +83,15 @@ export class StartTaskRunDto {
   @IsOptional()
   @IsIn(RUN_MODES)
   mode?: RunMode;
+
+  @ApiPropertyOptional({
+    type: FixesCheckInputDto,
+    description:
+      'The run fixes a failed check on the task\'s pull request ("Fix the failing check"). The API checks the pull request is linked to ' +
+      'the task and the check failed on GitHub (400 otherwise), tells the agent, and marks the run: secrets for fixing failed checks reach it.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => FixesCheckInputDto)
+  fixesCheck?: FixesCheckInputDto;
 }

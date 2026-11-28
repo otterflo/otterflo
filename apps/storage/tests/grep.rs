@@ -373,3 +373,341 @@ async fn stops_at_its_limits_and_says_which() {
     );
     assert_eq!(long["matches"][0]["column"], 501);
 }
+
+/// Every file below the token's roots, by path: `(path, id)`.
+async fn file_ids(app: &TestApp, token: &str) -> Vec<(String, Uuid)> {
+    let tree = app.get("/v1/tree", token).await.json();
+    tree["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "file")
+        .map(|n| (n["path"].as_str().unwrap().to_string(), id(&n["id"])))
+        .collect()
+}
+
+fn last_seq(journal: &[(i64, String)]) -> i64 {
+    journal.last().map(|(seq, _)| *seq).unwrap_or(0)
+}
+
+#[tokio::test]
+async fn candidates_give_the_matches_a_full_search_gives_them() {
+    let app = TestApp::new().await;
+    let (marketing, finance, _) = workspace(&app).await;
+    let token = app.token();
+    let files = file_ids(&app, &token).await;
+    let all: Vec<Uuid> = files.iter().rev().map(|(_, id)| *id).collect();
+
+    for (pattern, under) in [
+        ("launch", Some(marketing)),
+        ("12k|launch", None),
+        ("Revenue", Some(finance)),
+        ("nothing-here", None),
+    ] {
+        for ignore_case in [false, true] {
+            let mut body = json!({ "pattern": pattern, "ignoreCase": ignore_case });
+            if let Some(under) = under {
+                body["under"] = json!(under);
+            }
+            let full = grep(&app, &token, body.clone()).await.json();
+            body["candidates"] = json!(all);
+            let narrowed = grep(&app, &token, body).await.json();
+            // The same matches in the same order, whatever order the candidates came in.
+            assert_eq!(
+                narrowed["matches"], full["matches"],
+                "{pattern} {ignore_case}"
+            );
+            assert_eq!(narrowed["mode"], "candidates");
+            assert_eq!(full["mode"], "scan");
+        }
+    }
+
+    // Only the candidates are read: a match in another file isn't found.
+    let plan = files
+        .iter()
+        .find(|(p, _)| p == "/Marketing/plan.md")
+        .unwrap()
+        .1;
+    let only = grep(
+        &app,
+        &token,
+        json!({ "pattern": "launch", "ignoreCase": true, "candidates": [plan] }),
+    )
+    .await
+    .json();
+    assert_eq!(
+        matches(&only),
+        vec![("/Marketing/plan.md".into(), 2, "Launch in May".into())]
+    );
+    assert_eq!(
+        (only["filesSearched"].clone(), only["filesSkipped"].clone()),
+        (json!(1), json!(0))
+    );
+
+    // No candidates: nothing read at all.
+    let none = grep(
+        &app,
+        &token,
+        json!({ "pattern": "launch", "candidates": [] }),
+    )
+    .await
+    .json();
+    assert_eq!(none["matches"], json!([]));
+    assert_eq!(none["filesSearched"], 0);
+}
+
+#[tokio::test]
+async fn candidates_outside_the_search_are_left_out_without_a_trace() {
+    let app = TestApp::new().await;
+    let (marketing, finance, drafts) = workspace(&app).await;
+    let token = app.token();
+    let files = file_ids(&app, &token).await;
+    let all: Vec<Uuid> = files.iter().map(|(_, id)| *id).collect();
+    let marketing_only = app.token_for(marketing, &["list", "read"]);
+
+    // Finance's file is a candidate, but this token can't read Finance: never read, never counted.
+    let body = grep(
+        &app,
+        &marketing_only,
+        json!({ "pattern": "Revenue|12k", "candidates": all }),
+    )
+    .await
+    .json();
+    assert_eq!(
+        matches(&body),
+        vec![("/Marketing/plan.md".into(), 3, "Budget: 12k".into())]
+    );
+    let marketing_files = files
+        .iter()
+        .filter(|(p, _)| p.starts_with("/Marketing/"))
+        .count();
+    assert_eq!(
+        body["filesSearched"].as_u64().unwrap() + body["filesSkipped"].as_u64().unwrap(),
+        marketing_files as u64
+    );
+
+    // Below a folder: candidates elsewhere are left out too.
+    let below = grep(
+        &app,
+        &token,
+        json!({ "under": drafts, "pattern": "launch", "ignoreCase": true, "candidates": all }),
+    )
+    .await
+    .json();
+    assert_eq!(
+        matches(&below).into_iter().map(|m| m.0).collect::<Vec<_>>(),
+        vec!["/Marketing/Drafts/email.txt".to_string(); 2]
+    );
+    assert_eq!(below["filesSearched"], 1);
+
+    // Ids that aren't files of this workspace, deleted files and folders are left out.
+    let q4 = files.iter().find(|(p, _)| p == "/Finance/q4.md").unwrap().1;
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("/v1/nodes/{q4}"),
+            Some(&token),
+            None,
+            axum::body::Body::empty(),
+        )
+        .await;
+    assert!(deleted.status.is_success(), "{}", deleted.text());
+    let odd = grep(
+        &app,
+        &token,
+        json!({ "pattern": "Revenue", "candidates": [q4, Uuid::new_v4(), finance, marketing] }),
+    )
+    .await
+    .json();
+    assert_eq!(
+        (
+            odd["matches"].clone(),
+            odd["filesSearched"].clone(),
+            odd["filesSkipped"].clone()
+        ),
+        (json!([]), json!(0), json!(0))
+    );
+}
+
+#[tokio::test]
+async fn files_changed_after_since_are_read_with_their_paths_now() {
+    let app = TestApp::new().await;
+    let (marketing, _, drafts) = workspace(&app).await;
+    let token = app.token();
+    let before = last_seq(&app.journal().await);
+
+    // A file saved after the index's last event: found though no candidate names it.
+    app.upload(&token, drafts, "new.md", None, b"fresh launch notes\n")
+        .await;
+    let fresh = grep(
+        &app,
+        &token,
+        json!({ "pattern": "fresh launch", "candidates": [], "since": before }),
+    )
+    .await
+    .json();
+    assert_eq!(
+        matches(&fresh),
+        vec![(
+            "/Marketing/Drafts/new.md".into(),
+            1,
+            "fresh launch notes".into()
+        )]
+    );
+    // Not when the index is past it.
+    let now = last_seq(&app.journal().await);
+    let caught_up = grep(
+        &app,
+        &token,
+        json!({ "pattern": "fresh launch", "candidates": [], "since": now }),
+    )
+    .await
+    .json();
+    assert_eq!(caught_up["matches"], json!([]));
+
+    // A candidate whose folder was renamed is read at its path now, and below its folder now.
+    let email = file_ids(&app, &token)
+        .await
+        .into_iter()
+        .find(|(p, _)| p.ends_with("/email.txt"))
+        .unwrap()
+        .1;
+    let renamed = app
+        .json(
+            Method::PATCH,
+            &format!("/v1/nodes/{drafts}"),
+            &token,
+            json!({ "name": "Old drafts" }),
+        )
+        .await;
+    assert!(renamed.status.is_success(), "{}", renamed.text());
+    let moved = grep(
+        &app,
+        &token,
+        json!({ "under": marketing, "pattern": "LAUNCH", "candidates": [email] }),
+    )
+    .await
+    .json();
+    assert_eq!(
+        matches(&moved),
+        vec![(
+            "/Marketing/Old drafts/email.txt".into(),
+            2,
+            "the LAUNCH is near".into()
+        )]
+    );
+
+    // The plan says a folder moved after `since`, and not after now.
+    let plan = |since: i64| json!({ "pattern": "launch", "since": since });
+    let after_rename = app
+        .json(Method::POST, "/v1/grep/plan", &token, plan(now))
+        .await
+        .json();
+    assert_eq!(after_rename["foldersMoved"], true);
+    let latest = last_seq(&app.journal().await);
+    let quiet = app
+        .json(Method::POST, "/v1/grep/plan", &token, plan(latest))
+        .await
+        .json();
+    assert_eq!(quiet["foldersMoved"], false);
+}
+
+#[tokio::test]
+async fn plans_say_what_a_match_must_contain() {
+    let app = TestApp::new().await;
+    let (marketing, _, _) = workspace(&app).await;
+    let token = app.token();
+    let plan = |body: Value| app.json(Method::POST, "/v1/grep/plan", &token, body);
+
+    let two = plan(json!({ "pattern": "budget|forecast" })).await;
+    assert_eq!(two.status, StatusCode::OK, "{}", two.text());
+    assert_eq!(
+        two.json(),
+        json!({
+            "query": { "or": [
+                { "lit": ["b", "u", "d", "g", "e", "t"] },
+                { "lit": ["f", "o", "r", "e", "c", "a", "s", "t"] }
+            ] },
+            "foldersMoved": false
+        })
+    );
+    let folded = plan(json!({ "pattern": "kit", "ignoreCase": true }))
+        .await
+        .json();
+    assert_eq!(
+        folded["query"],
+        json!({ "lit": ["Kk\u{212A}", "Ii", "Tt"] })
+    );
+    assert_eq!(
+        plan(json!({ "pattern": ".*" })).await.json()["query"],
+        json!({ "all": true })
+    );
+
+    // The same patterns are refused as by grep.
+    for body in [
+        json!({ "pattern": "" }),
+        json!({ "pattern": "(unclosed" }),
+        json!({ "pattern": r"(\w{100}){100}" }),
+        json!({ "pattern": "a", "since": -1 }),
+        json!({ "pattern": "a", "under": marketing }),
+    ] {
+        let refused = plan(body.clone()).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {}",
+            refused.text()
+        );
+    }
+    let list_only = app.token_for(marketing, &["list"]);
+    let forbidden = app
+        .json(
+            Method::POST,
+            "/v1/grep/plan",
+            &list_only,
+            json!({ "pattern": "a" }),
+        )
+        .await;
+    assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn candidate_limits() {
+    let mut app = TestApp::new().await;
+    let (marketing, _, _) = workspace(&app).await;
+    let token = app.token();
+    for body in [
+        json!({ "pattern": "a", "since": 3 }),
+        json!({ "pattern": "a", "candidates": [], "since": -1 }),
+        json!({ "pattern": "a", "candidates": ["not-a-uuid"] }),
+    ] {
+        let refused = grep(&app, &token, body.clone()).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {}",
+            refused.text()
+        );
+    }
+    let limits = otterflo_storage::grep::Limits {
+        max_candidates: 2,
+        max_fresh: 1,
+        ..Default::default()
+    };
+    app.state.grep_limits = limits;
+    app.router = router(app.state.clone());
+    let many: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+    let refused = grep(&app, &token, json!({ "pattern": "a", "candidates": many })).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+    // More files changed after `since` than it reads beside candidates: a full search instead.
+    let behind = grep(
+        &app,
+        &token,
+        json!({ "under": marketing, "pattern": "launch", "ignoreCase": true, "candidates": [], "since": 0 }),
+    )
+    .await
+    .json();
+    assert_eq!(behind["mode"], "scan");
+    assert_eq!(matches(&behind).len(), 3);
+}

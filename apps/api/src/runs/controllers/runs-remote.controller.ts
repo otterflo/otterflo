@@ -12,6 +12,7 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { parseRemoteEvents, remoteEventData } from '../lib/remote-events.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
 import { type AppendedEvents, RemoteRunEventsService } from '../services/remote-run-events.service.js';
+import { RunStorageService } from '../services/run-storage.service.js';
 
 /**
  * The runner protocol for a remote runner (contracts/remote-runners.md, "A run on a remote
@@ -28,6 +29,7 @@ export class RunsRemoteController {
     private readonly remoteEvents: RemoteRunEventsService,
     private readonly ledger: LedgerService,
     private readonly tasks: TasksService,
+    private readonly runStorage: RunStorageService,
   ) {}
 
   /** The run's context, without any model key. */
@@ -49,14 +51,15 @@ export class RunsRemoteController {
     const final = events.some((event) => event.type === 'run.finished' || event.type === 'run.failed');
     // A task run's changed files must be inside its folder, as the task is now.
     const folder = final && lease.kind === 'task' && lease.taskId ? ((await this.tasks.folderOf(lease.workspaceId, lease.taskId))?.path ?? null) : null;
-    return this.remoteEvents.append(lease.runId, events, (event) => remoteEventData(event.type, event.data, { kind: lease.kind, folder }));
+    return this.remoteEvents.append(lease.runId, events, (event) => remoteEventData(event.type, event.data, { kind: lease.kind, folder, mac: lease.mac }));
   }
 
   @Post(':runId/storage-token')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   storageToken(@CurrentLease() lease: LeaseContext): Promise<{ token: string; expiresAt: Date }> {
-    return this.runs.storageToken(lease.runId);
+    // A remote runner never mounts the workspace view: its task run's folder's root only.
+    return this.runStorage.storageToken(lease.runId, { remote: true });
   }
 
   @Post(':runId/approvals/:approvalId/expire')

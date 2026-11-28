@@ -33,10 +33,22 @@ describe('parseRenderRequest', () => {
     [{ artboards: [artboard], format: 'png', assets: { 'a/b.png': 'AAAA' } }, 'not an asset name'],
     [{ artboards: [artboard], format: 'png', fonts: [{ family: 'X"; } body { color: red', base64: 'AAAA' }] }, 'font family'],
     [{ artboards: [{ ...artboard, id: '../x' }], format: 'png' }, 'artboard id'],
+    // Paged PDFs, for documents (contracts/documents.md).
+    [{ artboards: [{ ...artboard, height: null }], format: 'png', page: { size: 'letter', margin: 72 } }, 'page is for PDFs only'],
+    [{ artboards: [{ ...artboard, height: null }], format: 'pdf', page: { size: 'legal', margin: 72 } }, 'page.size'],
+    [{ artboards: [{ ...artboard, height: null }], format: 'pdf', page: { size: 'a4', margin: 500 } }, 'page.margin'],
+    [{ artboards: [artboard], format: 'pdf', page: { size: 'a4', margin: 72 } }, 'one artboard, with height null'],
+    [{ artboards: [{ ...artboard, height: null }, { ...artboard, height: null }], format: 'pdf', page: { size: 'a4', margin: 72 } }, 'one artboard'],
   ])('refuses %j', (body, message) => {
     expect(() => parseRenderRequest(body)).toThrow(BadRequest);
     expect(() => parseRenderRequest(body)).toThrow(message);
   });
+});
+
+it('reads a paged PDF call', () => {
+  const parsed = parseRenderRequest({ artboards: [{ ...artboard, height: null }], format: 'pdf', page: { size: 'a4', margin: 72.4 } });
+  expect(parsed.page).toEqual({ size: 'a4', margin: 72 });
+  expect(parseRenderRequest({ artboards: [artboard], format: 'pdf' }).page).toBeUndefined();
 });
 
 describe('sniff', () => {

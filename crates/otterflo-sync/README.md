@@ -19,7 +19,8 @@ License: MIT (`LICENSE`), like `crates/otterflo-chunk`.
 | `src/feed.rs` | The live feed (`/v1/feed`) as a "changes available" signal |
 | `src/never_synced.rs` | The "Never synced" list, the only place it lives |
 | `src/names.rs` | Name rules, conflict copy names, media types |
-| `src/mirror.rs` | `Mirror`: a two-way mirror into a plain folder (the demo, the CLI's start) |
+| `src/mirror.rs` | `Mirror`: a two-way mirror into a plain folder (the demo, the CLI's start, the desktop app's workspace folders) |
+| `src/folder_rules.rs` | What else never syncs in a workspace folder: repos, git checkouts, generated folders, `.gitignore` |
 | `src/bin/otterflo-sync-demo.rs` | The demo |
 | `scripts/swift-bindings.sh` | Builds for the Mac and writes the Swift bindings |
 | `tests/` | Integration tests against the dev stack |
@@ -66,6 +67,20 @@ Free functions: `rootItemId()`, `isNeverSynced(path:)`, `neverSyncedList()`, `co
 `EngineConfig`: `workspaceId`; `stateDir`; `tempDir` (use `NSFileProviderManager.temporaryDirectoryURL()`; `<stateDir>/tmp` when nil); `deviceName` ("Alex's Mac", at most 64 characters used); `cacheMaxBytes` (2 GB when nil); `displayName` (the workspace's name).
 
 In Rust, `Engine` has the same methods (`Engine::open(config, credentials)`), plus `refresh()` (bring the state up to date from the stored cursor) and `held(id)`. `start_feed(engine, listener)` returns a `FeedHandle`.
+
+### For a lazy view (`crates/otterflo-fuse`)
+
+`src/engine/view.rs` adds what a mounted view of the workspace needs (`contracts/workspace-view.md`), on the same client, tokens and chunk cache. None of it touches the drive's SQLite items:
+
+| Rust | What |
+|---|---|
+| `list_folder(folder)` | What is directly in a folder (`None`: the share roots), from the server, as `Node`s |
+| `node(id)`, `node_at(path)` | One node, from the server |
+| `manifest(id, version)` | A version's manifest, checked |
+| `chunk(hash)`, `cached_chunk(hash)`, `keep_chunk(hash, bytes)` | Chunks through the chunk cache, checked against their hash both ways; a damaged cached chunk is dropped |
+| `fresh_access()`, `access()` | The roots of a token minted now (revocation), or of the current one. A token without roots allows nothing |
+| `save_file(target, name, content)` | A commit the runs' way: against a base version, answering `Conflict`, `NameTaken` or `Gone` instead of keeping both. `SaveContent::Node` commits a stored version's chunks without downloading them |
+| `ensure_folder(parent, name)`, `rename_node(id, name)` | A folder made or found; a rename in place |
 
 ### Callbacks Swift implements
 
@@ -142,6 +157,15 @@ Options: `--api <url>` (default `http://api.otterflo.localhost:4300`), `--device
 
 The folder holds the team folders, as a drive does. A new folder at the top stays local (team folders are made in Otterflo). A rename here is a delete and a create, so the file starts a new history; renames in Otterflo move the local file. Both sides changing one file keeps both, as in the drive.
 
+## A workspace folder
+
+The desktop app keeps a workspace in a real folder with a mirror and `FolderRules` (`contracts/desktop.md`, "Workspace folder"): `Mirror::with_rules(engine, root, FolderRules { repos, left_out })`, and `set_rules` when the repo mounts or the team folders left out change. Without rules a mirror works as before.
+
+- **What never syncs** (`src/folder_rules.rs`, on top of the "Never synced" list): repo folders and any folder holding `.git`; generated folders by exact name (`node_modules`, `.next`, `__pycache__`, `.venv`, …); build output beside its project file (`target` beside `Cargo.toml`, `dist` beside `package.json`, …); any folder holding `pyvenv.cfg`; what a `.gitignore` covers, read as git reads it (the `ignore` crate, case-insensitive); and team folders left out. Both ways: none of it uploads, and none of it comes down.
+- **Each pass**, before the rest: `.gitignore` files new in Otterflo come down first, then everything the rules cover leaves the pass. A held item now covered stops syncing and stays on both sides; one moved in Otterflo into a covered place leaves the folder, unless it changed here. Files at the folder's top stay quietly (the app's generated `CLAUDE.md` and `AGENTS.md`).
+- **A folder that went away** (no `.otterflo-sync` in it: moved, deleted, unmounted) fails each pass instead of reading as every file deleted here.
+- **`Mirror::run_with(stop, listener)`** runs it like `run`, telling a `MirrorListener` the paths the watcher saw change (`changed_here`), the feed's status, and when each pass starts and ends, with its report.
+
 ## Tests
 
 ```sh
@@ -149,7 +173,7 @@ cargo test -p otterflo-sync
 ```
 
 - Unit tests in each module: the "Never synced" list, conflict names, the token cache, the state, the chunk cache's eviction, anchors, error mapping.
-- `tests/engine.rs` and `tests/mirror.rs` run against the dev stack (`make up`), through nginx: each test signs up a new person with a workspace and two team folders. They cover downloads (and the cache), uploads of new and changed files, renames, moves (across team folders too) and deletes, two writers (keep both), the "Never synced" list, the cursor across a restart, the feed, Claude Code's labels (end to end once the API has desktop sign-in), the UniFFI object from a non-Tokio executor, and the mirror both ways, after a restart and unattended. Without the stack they say so and pass. `OTTERFLO_API_URL` and `OTTERFLO_WEB_URL` point them elsewhere.
+- `tests/engine.rs` and `tests/mirror.rs` run against the dev stack (`make up`), through nginx: each test signs up a new person with a workspace and two team folders. They cover downloads (and the cache), uploads of new and changed files, renames, moves (across team folders too) and deletes, two writers (keep both), the "Never synced" list, the cursor across a restart, the feed, Claude Code's labels (end to end once the API has desktop sign-in), the UniFFI object from a non-Tokio executor, and the mirror both ways, after a restart and unattended. `tests/folder.rs` runs a workspace folder: documents both ways, a real `git clone` at a repo folder's path that never uploads, generated folders, build output, `.gitignore` (one from Otterflo first), a team folder left out and added, a folder that went away (nothing deleted), and the listener. Without the stack they say so and pass. `OTTERFLO_API_URL` and `OTTERFLO_WEB_URL` point them elsewhere.
 
 ## Not yet
 

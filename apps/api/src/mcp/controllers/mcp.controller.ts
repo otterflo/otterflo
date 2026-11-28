@@ -13,6 +13,7 @@ import { CommentToolsService } from '../../comments/services/comment-tools.servi
 import { DesignToolsService } from '../../design/services/design-tools.service.js';
 import { DesignDataToolsService } from '../../design-data/services/design-data-tools.service.js';
 import { DesignScreenshotToolsService } from '../../design-export/services/design-screenshot-tools.service.js';
+import { DocumentToolsService } from '../../documents/services/document-tools.service.js';
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
 import { AppError, forbidden, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
@@ -24,10 +25,12 @@ import { TaskToolsFactory } from '../../tasks/services/task-tools.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import type { WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
+import { WorkspaceMapToolsFactory } from '../../workspace-map/services/workspace-map-tools.js';
 import { agentFromClientInfo, type McpClientInfo } from '../lib/agent.js';
 import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
-import { ToolError } from '../lib/paths.js';
+import { normalizePath, ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
 import { offResult, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
 import { ScopedWorkspaceFiles, WorkspaceFiles } from '../lib/workspace-files.js';
@@ -37,6 +40,8 @@ import { RunCallCache } from '../services/run-call-cache.service.js';
 import { RunScopeService } from '../services/run-scope.service.js';
 import { bearerToken, RUN_LEASE_HEADER, RUN_LEASE_PREFIX } from '../../runners/lib/runner-tokens.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
+import { guardRepoFolders } from '../../github/lib/repo-folder-guard.js';
+import { RepoMountsService } from '../../github/services/repo-mounts.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 
@@ -133,6 +138,9 @@ export class McpController {
     private readonly designTools: DesignToolsService,
     private readonly designDataTools: DesignDataToolsService,
     private readonly designScreenshots: DesignScreenshotToolsService,
+    private readonly mapTools: WorkspaceMapToolsFactory,
+    private readonly repoMounts: RepoMountsService,
+    private readonly documentTools: DocumentToolsService,
   ) {}
 
   @Post()
@@ -231,6 +239,11 @@ export class McpController {
           workspaceId: actor.apiKey!.workspaceId,
           storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
         }),
+      // workspace_map and describe_folder: a task run reaches its task's team folder only (contracts/workspace-map.md).
+      () => this.workspaceMap(actor, team, run),
+      // read_document and convert_document: the file tools' files, so a task run reaches its team only, and
+      // convert_document saves as write_file does (write scope, repo folders) (contracts/documents.md).
+      () => this.documentTools.for({ files: () => this.files(actor, agent, team, run) }),
     );
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
@@ -358,7 +371,9 @@ export class McpController {
     const session = this.storage.withToken(await this.storageToken(actor, agent, team, run));
     // A run kept to one folder (onboarding's company knowledge run) changes files there only.
     const scope = run ? (await run()).writeScope : null;
-    return scope ? new ScopedWorkspaceFiles(session, scope.path) : new WorkspaceFiles(session);
+    const files = scope ? new ScopedWorkspaceFiles(session, scope.path) : new WorkspaceFiles(session);
+    // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts").
+    return guardRepoFolders(files, async (path) => this.repoMounts.refusalFor(actor.apiKey!.workspaceId, normalizePath(path), run ? await run() : null));
   }
 
   /** A storage token as the key's owner and this agent (a run's is kept for a few seconds); a task run's reaches its team's folder only. */
@@ -395,6 +410,22 @@ export class McpController {
         return { kind: 'chat', chatId: record.chatId };
       },
       storageToken: () => this.storageToken(actor, agent, team, run),
+    });
+  }
+
+  /** workspace_map and describe_folder as the key's owner, or the run's person with what the run reaches. */
+  private workspaceMap(actor: Actor, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): WorkspaceMapToolset {
+    return this.mapTools.for({
+      actor,
+      workspaceId: actor.apiKey!.workspaceId,
+      reach: async () => {
+        if (!run) return null;
+        const record = await run();
+        if (record.kind !== 'task') return { kind: 'chat', chatId: record.chatId };
+        const scope = await team();
+        if (!scope) throw new ToolError(`${record.taskId ?? 'This task'}'s file was not found, so this run has no folder to map.`);
+        return { kind: 'task', rootId: scope.rootId, teamName: scope.name };
+      },
     });
   }
 

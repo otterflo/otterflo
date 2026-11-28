@@ -65,4 +65,46 @@ describe('run event streams', () => {
     table.push({ runId: 'r1', seq: 3, type: 'run.finished', data: { status: 'finished' } });
     push(table[2]!);
   });
+
+  it("never sends the API's own events, and goes on past their numbers without a gap", async () => {
+    const table: StoredRunEvent[] = [
+      { runId: 'r1', seq: 1, type: 'message.delta', data: { text: 'Hi' } },
+      { runId: 'r1', seq: 2, type: 'view.roots', data: { roots: ['7a1c2d3e-0000-4000-8000-00000000000a'] } },
+    ];
+    const seen: string[] = [];
+    const { res, written } = fakeResponse();
+    const { hub, push } = fakeHub();
+    let loads = 0;
+    await streamRunEvents({
+      req: {} as never,
+      res: res as never,
+      runId: 'r1',
+      since: 0,
+      load: async (after) => {
+        loads++;
+        return table.filter((event) => event.seq > after);
+      },
+      isEnded: async () => false,
+      hub: hub as never,
+      // A shared chat's reader still sees it go by, for what it hides after.
+      transform: async (event) => {
+        seen.push(event.type);
+        return event;
+      },
+      pingMs: 60_000,
+    });
+    const loaded = loads;
+    table.push({ runId: 'r1', seq: 3, type: 'message.delta', data: { text: ' there' } });
+    push(table[2]!);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(frames(written)).toEqual([
+      { seq: 1, text: 'Hi' },
+      { seq: 3, text: ' there' },
+    ]);
+    expect(written.join('')).not.toContain('view.roots');
+    expect(seen).toEqual(['message.delta', 'view.roots', 'message.delta']);
+    expect(loads).toBe(loaded);
+    table.push({ runId: 'r1', seq: 4, type: 'run.finished', data: { status: 'finished' } });
+    push(table[3]!);
+  });
 });

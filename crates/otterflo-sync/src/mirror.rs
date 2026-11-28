@@ -21,6 +21,11 @@
 //! so a new folder at the top of the mirror stays local, with a note in the report.
 //! [`Mirror::run`] keeps the mirror going: a pass when files change here (`notify`), when the
 //! change feed says something changed in Otterflo, and every 30 seconds.
+//!
+//! A workspace folder in the desktop app (`contracts/desktop.md`, "Workspace folder") is a
+//! mirror with [`FolderRules`] ([`Mirror::with_rules`]): repo folders, git checkouts, generated
+//! folders and what `.gitignore` files cover never sync, either way. Without rules, a mirror
+//! works as it always has. [`Mirror::run_with`] tells a [`MirrorListener`] what it is doing.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -33,6 +38,7 @@ use tokio::sync::{mpsc, watch};
 use crate::engine::Engine;
 use crate::error::{Result, SyncError};
 use crate::feed::{ChangeListener, FeedStatus, start_feed};
+use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
 use crate::never_synced::{is_never_synced, is_never_synced_name};
 use crate::state::{Held, paths_of};
@@ -89,11 +95,32 @@ struct Local {
     mtime_ns: i64,
 }
 
+/// What a running mirror ([`Mirror::run_with`]) tells the app. Every method has a default that
+/// does nothing; they are called on the mirror's own task, so keep them quick.
+pub trait MirrorListener: Send + Sync {
+    /// Files or folders changed here (storage paths, `/Marketing/plan.md`), as the folder's
+    /// watcher saw them, before the pass that syncs them.
+    fn changed_here(&self, _paths: &[String]) {}
+    /// The change feed's status.
+    fn feed_status(&self, _status: FeedStatus) {}
+    /// A pass starts.
+    fn pass_started(&self) {}
+    /// A pass ended: what it did, or why it failed.
+    fn pass_ended(&self, _result: &Result<MirrorReport>) {}
+}
+
+/// A listener that does nothing: [`Mirror::run`].
+struct Quiet;
+
+impl MirrorListener for Quiet {}
+
 pub struct Mirror {
     engine: Arc<Engine>,
     root: PathBuf,
     /// Serializes passes.
     pass: tokio::sync::Mutex<()>,
+    /// A workspace folder's rules, or none for a plain mirror.
+    rules: std::sync::Mutex<Option<FolderRules>>,
 }
 
 impl Mirror {
@@ -104,7 +131,37 @@ impl Mirror {
             engine,
             root: root.to_path_buf(),
             pass: tokio::sync::Mutex::new(()),
+            rules: std::sync::Mutex::new(None),
         })
+    }
+
+    /// A workspace folder: a mirror with [`FolderRules`] (`contracts/desktop.md`, "What never
+    /// syncs in a workspace folder").
+    pub fn with_rules(engine: Arc<Engine>, root: &Path, rules: FolderRules) -> Result<Self> {
+        let mirror = Self::new(engine, root)?;
+        mirror.set_rules(Some(rules));
+        Ok(mirror)
+    }
+
+    /// Changes the rules (the repo mounts or the team folders left out changed). They apply
+    /// from the next pass.
+    pub fn set_rules(&self, rules: Option<FolderRules>) {
+        *self
+            .rules
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = rules;
+    }
+
+    pub fn rules(&self) -> Option<FolderRules> {
+        self.rules
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// The mirrored folder.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// The state folder to give the engine for a mirror of `root`.
@@ -127,6 +184,14 @@ impl Mirror {
     /// One pass: Otterflo's changes, then this folder's.
     pub async fn sync_once(&self) -> Result<MirrorReport> {
         let _pass = self.pass.lock().await;
+        // A workspace folder that was moved, deleted or unmounted must not read as every file
+        // deleted here: without its own folder, no pass runs.
+        if self.rules().is_some() && !self.root.join(WORK_DIR).is_dir() {
+            return Err(SyncError::local(format!(
+                "{} isn't there any more, so nothing syncs",
+                self.root.display()
+            )));
+        }
         self.engine.refresh().await?;
         let mut report = MirrorReport::default();
         let state = self.engine.state();
@@ -157,13 +222,99 @@ impl Mirror {
             .map(|row| (row.item_id.clone(), row))
             .collect();
 
+        let rules = self.rules();
+        let checker = match &rules {
+            Some(rules) => Some(
+                self.apply_folder_rules(rules, &mut remote, &mut held, &mut report)
+                    .await?,
+            ),
+            None => None,
+        };
+
         self.apply_moves_and_edits(&remote, &mut held, &mut report)
             .await?;
         self.apply_deletes(&mut remote, &mut held, &mut report)
             .await?;
         self.bring_down_new(&remote, &mut held, &mut report).await?;
-        self.send_up_new(&remote, &mut held, &mut report).await?;
+        self.send_up_new(&remote, &mut held, &mut report, checker.as_ref())
+            .await?;
         Ok(report)
+    }
+
+    /// A workspace folder's rules, before the rest of the pass: `.gitignore` files new in
+    /// Otterflo come down first, so they apply to what comes with them; then what never syncs
+    /// leaves the pass. A held item that is covered now stops syncing and stays as it is on both
+    /// sides; one moved in Otterflo into a place that never syncs leaves this folder, as if
+    /// deleted there, unless it changed here. Returns the rules for scanning this folder.
+    async fn apply_folder_rules<'r>(
+        &self,
+        rules: &'r FolderRules,
+        remote: &mut HashMap<String, Remote>,
+        held: &mut HashMap<String, Held>,
+        report: &mut MirrorReport,
+    ) -> Result<Checker<'r, FolderLook>> {
+        let known: HashSet<String> = remote.values().map(|r| r.path.to_lowercase()).collect();
+        let mut gitignores: Vec<Remote> = {
+            let checker = Checker::new(rules, FolderLook::new(&self.root, known.clone()));
+            remote
+                .values()
+                .filter(|r| {
+                    r.kind == ItemKind::File
+                        && split(&r.path).1 == GITIGNORE
+                        && !held.contains_key(&r.id)
+                        && self.stat(&r.path).is_none()
+                        && checker.skip(&r.path, false).is_none()
+                })
+                .cloned()
+                .collect()
+        };
+        gitignores.sort_by(|a, b| (depth(&a.path), &a.path).cmp(&(depth(&b.path), &b.path)));
+        for item in gitignores {
+            match self.download(&item, &item.path, held).await {
+                Ok(()) => report.downloaded.push(item.path.clone()),
+                Err(err) => report.errors.push(format!("{}: {err}", item.path)),
+            }
+        }
+
+        let checker = Checker::new(rules, FolderLook::new(&self.root, known));
+        remote.retain(|_, r| checker.skip(&r.path, r.kind == ItemKind::Folder).is_none());
+
+        let mut rows: Vec<Held> = held.values().cloned().collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(depth(row.local_path.as_deref().unwrap_or(""))));
+        for row in rows {
+            let path = row.local_path.clone().unwrap_or_default();
+            if checker.skip(&path, row.kind == ItemKind::Folder).is_some() {
+                self.forget(held, &row.item_id)?;
+                continue;
+            }
+            if remote.contains_key(&row.item_id) {
+                continue;
+            }
+            let Some(now) = self.remote_from_state(&row.item_id) else {
+                continue;
+            };
+            if now.path == path
+                || checker
+                    .skip(&now.path, now.kind == ItemKind::Folder)
+                    .is_none()
+            {
+                continue;
+            }
+            match (row.kind, self.stat(&path)) {
+                (ItemKind::File, Some(local))
+                    if local.kind == ItemKind::File && !changed(&row, &local) =>
+                {
+                    std::fs::remove_file(self.local(&path))?;
+                    report.deleted_local.push(path.clone());
+                }
+                (ItemKind::Folder, Some(_)) if std::fs::remove_dir(self.local(&path)).is_ok() => {
+                    report.deleted_local.push(path.clone());
+                }
+                _ => {}
+            }
+            self.forget(held, &row.item_id)?;
+        }
+        Ok(checker)
     }
 
     /// Items both sides know: Otterflo's moves and renames, then content changes either way.
@@ -395,18 +546,29 @@ impl Mirror {
         Ok(())
     }
 
-    /// Files and folders here that Otterflo doesn't have yet, shallowest first.
+    /// Files and folders here that Otterflo doesn't have yet, shallowest first. With a workspace
+    /// folder's rules, what they cover is left out, and so are files at the top.
     async fn send_up_new(
         &self,
         remote: &HashMap<String, Remote>,
         held: &mut HashMap<String, Held>,
         report: &mut MirrorReport,
+        checker: Option<&Checker<'_, FolderLook>>,
     ) -> Result<()> {
         let mut by_path: HashMap<String, Held> = held
             .values()
             .filter_map(|row| Some((row.local_path.as_deref()?.to_lowercase(), row.clone())))
             .collect();
-        let mut local: Vec<(String, Local)> = scan(&self.root, &mut report.skipped)?
+        let skip = |path: &str, is_folder: bool| match checker {
+            Some(checker) => {
+                (!is_folder && split(path).0 == "/")
+                    || path.eq_ignore_ascii_case("/.otterflo")
+                    || checker.skip(path, is_folder).is_some()
+            }
+            None => false,
+        };
+        let found = scan_with(&self.root, &mut report.skipped, &skip)?;
+        let mut local: Vec<(String, Local)> = found
             .into_iter()
             .filter(|(path, _)| !by_path.contains_key(&path.to_lowercase()))
             .collect();
@@ -666,26 +828,62 @@ impl Mirror {
 
     /// Keeps the mirror going until `stop` turns true: a pass at the start, when files change
     /// here, when Otterflo says something changed, and every 30 seconds.
-    pub async fn run(self: Arc<Self>, mut stop: watch::Receiver<bool>) -> Result<()> {
+    pub async fn run(self: Arc<Self>, stop: watch::Receiver<bool>) -> Result<()> {
+        self.run_with(stop, Arc::new(Quiet)).await
+    }
+
+    /// [`Mirror::run`], telling `listener` what changed here and when passes start and end.
+    pub async fn run_with(
+        self: Arc<Self>,
+        mut stop: watch::Receiver<bool>,
+        listener: Arc<dyn MirrorListener>,
+    ) -> Result<()> {
         let (tx, mut rx) = mpsc::unbounded_channel::<()>();
         let work = self.root.join(WORK_DIR);
+        let root = self.root.clone();
         let watch_tx = tx.clone();
+        let watch_listener = listener.clone();
+        let mirror = self.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 if let Ok(event) = event
                     && event.paths.iter().any(|path| !path.starts_with(&work))
                 {
-                    let _ = watch_tx.send(());
+                    let outside: Vec<&PathBuf> = event
+                        .paths
+                        .iter()
+                        .filter(|path| !path.starts_with(&work))
+                        .collect();
+                    // A workspace folder skips changes no pass would sync (a build in a repo).
+                    let rules = mirror.rules();
+                    let unnamed = outside
+                        .iter()
+                        .any(|path| storage_path(&root, path).is_none());
+                    let paths: Vec<String> = outside
+                        .iter()
+                        .filter_map(|path| storage_path(&root, path))
+                        .filter(|path| {
+                            rules
+                                .as_ref()
+                                .is_none_or(|rules| !skipped_by_name(rules, path))
+                        })
+                        .collect();
+                    if !paths.is_empty() {
+                        watch_listener.changed_here(&paths);
+                    }
+                    if rules.is_none() || unnamed || !paths.is_empty() {
+                        let _ = watch_tx.send(());
+                    }
                 }
             })
             .map_err(|err| SyncError::local(format!("watching the folder: {err}")))?;
         watcher
             .watch(&self.root, RecursiveMode::Recursive)
             .map_err(|err| SyncError::local(format!("watching the folder: {err}")))?;
-        let feed = start_feed(self.engine.clone(), Arc::new(Signal(tx)));
+        let feed = start_feed(self.engine.clone(), Arc::new(Signal(tx, listener.clone())));
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         tick.tick().await;
-        self.logged_pass().await;
+        self.logged_pass(listener.as_ref()).await;
         loop {
             tokio::select! {
                 _ = stop.changed() => break,
@@ -697,23 +895,26 @@ impl Mirror {
                     {}
                 }
             }
-            self.logged_pass().await;
+            self.logged_pass(listener.as_ref()).await;
         }
         feed.stopped().await;
         drop(watcher);
         Ok(())
     }
 
-    async fn logged_pass(&self) {
-        match self.sync_once().await {
+    async fn logged_pass(&self, listener: &dyn MirrorListener) {
+        listener.pass_started();
+        let result = self.sync_once().await;
+        match &result {
             Ok(report) if report.is_quiet() => tracing::debug!("in sync"),
             Ok(report) => tracing::info!(?report, "synced"),
             Err(err) => tracing::warn!(%err, "a sync pass failed; trying again later"),
         }
+        listener.pass_ended(&result);
     }
 }
 
-struct Signal(mpsc::UnboundedSender<()>);
+struct Signal(mpsc::UnboundedSender<()>, Arc<dyn MirrorListener>);
 
 impl ChangeListener for Signal {
     fn changes_available(&self) {
@@ -722,7 +923,60 @@ impl ChangeListener for Signal {
 
     fn feed_status(&self, status: FeedStatus) {
         tracing::debug!(?status, "change feed");
+        self.1.feed_status(status);
     }
+}
+
+/// `.gitignore`, the one name the folder rules read.
+const GITIGNORE: &str = ".gitignore";
+
+/// What the folder rules see: this folder, plus the paths Otterflo has that aren't here yet.
+pub(crate) struct FolderLook {
+    root: PathBuf,
+    /// Otterflo's paths, in lower case.
+    known: HashSet<String>,
+}
+
+impl FolderLook {
+    fn new(root: &Path, known: HashSet<String>) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            known,
+        }
+    }
+}
+
+impl Look for FolderLook {
+    fn exists(&self, path: &str) -> bool {
+        self.known.contains(&path.to_lowercase())
+            || self
+                .root
+                .join(path.trim_start_matches('/'))
+                .symlink_metadata()
+                .is_ok()
+    }
+
+    fn gitignore(&self, folder: &str) -> Option<String> {
+        let file = self
+            .root
+            .join(folder.trim_start_matches('/'))
+            .join(GITIGNORE);
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return None;
+        }
+        std::fs::read_to_string(file).ok()
+    }
+}
+
+/// `/Marketing/plan.md` for `<root>/Marketing/plan.md`; none outside the root or not UTF-8.
+fn storage_path(root: &Path, path: &Path) -> Option<String> {
+    let inside = path.strip_prefix(root).ok()?;
+    let parts: Vec<&str> = inside
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| format!("/{}", parts.join("/")))
 }
 
 fn folder_row(id: &str, path: &str) -> Held {
@@ -794,7 +1048,17 @@ fn stat(path: &Path) -> Option<Local> {
 
 /// Every file and folder under `root` as storage paths, leaving out the mirror's own folder,
 /// symbolic links and anything on the "Never synced" list.
+#[cfg(test)]
 fn scan(root: &Path, skipped: &mut Vec<String>) -> Result<HashMap<String, Local>> {
+    scan_with(root, skipped, &|_, _| false)
+}
+
+/// [`scan`], also leaving out what `skip` says (a folder's whole contents with it).
+fn scan_with(
+    root: &Path,
+    skipped: &mut Vec<String>,
+    skip: &dyn Fn(&str, bool) -> bool,
+) -> Result<HashMap<String, Local>> {
     let mut found = HashMap::new();
     let mut pending = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = pending.pop() {
@@ -820,6 +1084,9 @@ fn scan(root: &Path, skipped: &mut Vec<String>) -> Result<HashMap<String, Local>
                 skipped.push(format!("{path}: not a file or folder (a link?)"));
                 continue;
             };
+            if skip(&path, local.kind == ItemKind::Folder) {
+                continue;
+            }
             if local.kind == ItemKind::Folder {
                 pending.push((entry.path(), path.clone()));
             }

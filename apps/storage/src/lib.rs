@@ -14,12 +14,14 @@ pub mod error;
 pub mod feed;
 pub mod gates;
 pub mod grep;
+pub mod grep_literals;
 pub mod ingest;
 pub mod model;
 pub mod names;
 pub mod objects;
 pub mod ops;
 pub mod relay;
+pub mod repo_folders;
 pub mod routes;
 pub mod server;
 

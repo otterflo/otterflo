@@ -1,5 +1,10 @@
-//! Everything the bridge, the menu bar extra and the deep link act on: accounts, drives, Claude
-//! Code and sync. Locks are never held across an `.await`.
+//! Everything the bridge, the menu bar extra and the deep link act on: accounts, drives,
+//! workspace folders, Claude Code and sync. Locks are never held across an `.await`.
+
+mod folder_actions;
+mod mac_runs_host;
+
+pub use folder_actions::{FolderPlanView, FolderStatusView};
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,6 +23,7 @@ use crate::claude_code::open::OpenApp;
 use crate::claude_code::{self, Connection, hooks, mcp};
 use crate::config::Config;
 use crate::drive_host::{self, DomainSpec, DomainState, DriveHost, SyncState};
+use crate::folders::Folders;
 use crate::hook_protocol;
 
 /// What changed, for the pages to read again (`otterflo-desktop` events, src/bridge.js).
@@ -28,6 +34,9 @@ pub enum Change {
     Drives,
     ClaudeCode,
     Sync,
+    /// D19's card: Run my tasks on this Mac turned on or off, went online or offline, a run
+    /// started or ended (`mac-runs`).
+    MacRuns,
     /// Show a page in the workbench window: `this-mac`, `drives`, `claude-code`, `conflict`.
     Navigate { page: String },
 }
@@ -101,8 +110,11 @@ pub struct DriveView {
     pub workspace: Workspace,
     /// The name in Finder.
     pub name: String,
+    /// On this Mac, as a drive or a workspace folder.
     pub on: bool,
-    /// `/Users/alex/Otterflo/Acme Software`, when on.
+    /// `drive` or `folder`, when on (contracts/desktop.md, "Two modes, one per workspace").
+    pub mode: Option<&'static str>,
+    /// `/Users/alex/Otterflo/Acme Software` (or the workspace folder), when on.
     pub path: Option<String>,
     /// `~/Otterflo/Acme Software`, when on.
     pub display_path: Option<String>,
@@ -152,13 +164,15 @@ pub struct DriveSyncView {
 
 // The state ----------------------------------------------------------------------------------
 
-type Notifier = Box<dyn Fn(&Change) + Send + Sync>;
+type Notifier = Arc<dyn Fn(&Change) + Send + Sync>;
 
 pub struct AppState {
     pub config: Config,
     api: Api,
     secrets: Arc<dyn SecretStore>,
     drives: Arc<dyn DriveHost>,
+    /// Workspace folders (src/folders).
+    folders: Arc<Folders>,
     accounts_file: PathBuf,
     accounts: Mutex<AccountList>,
     refreshed: Mutex<Option<Instant>>,
@@ -206,7 +220,9 @@ impl AppState {
             None => config.data_dir.clone(),
         }
         .join("agent-edits.json");
+        let folders = Arc::new(Folders::new(&config.data_dir, &config.home, api.clone(), config.api_url.as_str(), &config.device_name, secrets.clone()));
         Ok(Self {
+            folders,
             accounts: Mutex::new(store::load(&accounts_file)),
             claude: Mutex::new(claude_code::Store::load(&claude_file)),
             edits: Mutex::new(Log::load(&edits_file)),
@@ -228,13 +244,21 @@ impl AppState {
     }
 
     pub fn set_notifier(&self, notifier: impl Fn(&Change) + Send + Sync + 'static) {
-        *self.notifier.lock().unwrap() = Some(Box::new(notifier));
+        let notifier: Notifier = Arc::new(notifier);
+        let folders = notifier.clone();
+        self.folders.set_notifier(move || folders(&Change::Sync));
+        *self.notifier.lock().unwrap() = Some(notifier);
     }
 
     pub fn notify(&self, change: Change) {
-        if let Some(notifier) = self.notifier.lock().unwrap().as_ref() {
+        let notifier = self.notifier.lock().unwrap().clone();
+        if let Some(notifier) = notifier {
             notifier(&change);
         }
+    }
+
+    pub fn folders(&self) -> &Arc<Folders> {
+        &self.folders
     }
 
     fn save_accounts(&self, list: &AccountList) -> anyhow::Result<()> {
@@ -432,6 +456,8 @@ impl AppState {
         for id in ids {
             self.drives.remove_domain(&id).await?;
         }
+        // Its workspace folders stop; their files stay on this Mac.
+        self.folders.remove_user(user_id);
         if let Ok(Some(token)) = self.secrets.get(user_id) {
             // The session ends on the server too; offline, it simply expires.
             let _ = self.api.sign_out(&token).await;
@@ -485,6 +511,7 @@ impl AppState {
 
     pub async fn drives(&self) -> BridgeResult<Vec<DriveView>> {
         let domains = self.drives.domains().await?;
+        let folders = self.folders.records();
         let connections = self.claude.lock().unwrap().connections.clone();
         let list = self.accounts.lock().unwrap().clone();
         let names = drive_host::display_names(&list.accounts);
@@ -493,17 +520,24 @@ impl AppState {
             for workspace in &account.workspaces {
                 let id = drive_host::domain_id(&account.user_id, &workspace.id);
                 let domain = domains.iter().find(|domain| domain.id == id);
+                let folder = folders.iter().find(|folder| folder.id == id).filter(|_| domain.is_none());
+                let path = domain.map(|d| d.path.clone()).or_else(|| folder.map(|f| f.path.clone()));
+                let folder_bytes = match (folder, self.folders.running(&id)) {
+                    (Some(_), Some(running)) => running.space_used().await,
+                    _ => None,
+                };
                 views.push(DriveView {
                     name: names.get(&id).cloned().unwrap_or_else(|| workspace.name.clone()),
                     user_id: account.user_id.clone(),
                     email: account.email.clone(),
                     workspace: workspace.clone(),
-                    on: domain.is_some(),
-                    path: domain.map(|d| d.path.display().to_string()),
-                    display_path: domain.map(|d| self.config.tilde(&d.path)),
+                    on: path.is_some(),
+                    mode: if domain.is_some() { Some("drive") } else { folder.map(|_| "folder") },
+                    display_path: path.as_ref().map(|p| self.config.tilde(p)),
+                    path: path.map(|p| p.display().to_string()),
                     keep_on_this_mac: domain.is_some_and(|d| d.keep_on_this_mac),
                     kept: domain.map(|d| d.kept.iter().map(|p| p.display().to_string()).collect()).unwrap_or_default(),
-                    on_this_mac: domain.and_then(|d| d.on_this_mac),
+                    on_this_mac: domain.and_then(|d| d.on_this_mac).or(folder_bytes),
                     total: domain.and_then(|d| d.total),
                     claude_code: connections
                         .get(&id)
@@ -534,6 +568,12 @@ impl AppState {
     pub async fn set_drive(&self, workspace_id: &str, on: bool, user_id: Option<&str>) -> BridgeResult<()> {
         let spec = self.spec_for(workspace_id, user_id)?;
         if on {
+            if let Some(folder) = self.folder_root(&spec.id) {
+                return Err(BridgeError::new(
+                    "mode_taken",
+                    format!("{} is a workspace folder on this Mac ({}). Stop the folder to use a drive.", spec.display_name, self.config.tilde(&folder)),
+                ));
+            }
             self.drives.add_domain(&spec).await?;
         } else {
             if self.claude.lock().unwrap().connections.contains_key(&spec.id) {
@@ -566,9 +606,31 @@ impl AppState {
         Ok(())
     }
 
+    /// The drive or workspace folder a path is in: its id and root.
+    async fn place_of(&self, path: &Path) -> BridgeResult<(String, PathBuf)> {
+        let path = hook_protocol::normalize(path);
+        if let Ok(domain) = self.drive_of(&path).await {
+            return Ok((domain.id, domain.path));
+        }
+        self.folders
+            .records()
+            .into_iter()
+            .find(|record| path.starts_with(&record.path))
+            .map(|record| (record.id, record.path))
+            .ok_or_else(|| BridgeError::new("not_a_drive", "That isn't in an Otterflo drive or workspace folder."))
+    }
+
+    /// Where a workspace is on this Mac: its drive's folder, else its workspace folder.
+    async fn place(&self, id: &str) -> BridgeResult<Option<PathBuf>> {
+        if let Some(domain) = self.domain(id).await? {
+            return Ok(Some(domain.path));
+        }
+        Ok(self.folder_root(id))
+    }
+
     pub async fn reveal_in_finder(&self, path: &str) -> BridgeResult<()> {
         let path = hook_protocol::normalize(Path::new(path));
-        self.drive_of(&path).await?;
+        self.place_of(&path).await?;
         self.drives.reveal_in_finder(&path).await?;
         Ok(())
     }
@@ -578,6 +640,23 @@ impl AppState {
         let statuses = self.drives.sync_status().await?;
         let since = now_secs() - now_secs() % 86_400;
         let edits = self.edits.lock().unwrap().clone();
+        let mut folders = Vec::new();
+        for record in self.folders.records().into_iter().filter(|record| !domains.iter().any(|domain| domain.id == record.id)) {
+            let (state, pending) = self.folders.sync_state(&record.id);
+            let running = self.folders.running(&record.id);
+            let space_used = match &running {
+                Some(folder) => folder.space_used().await,
+                None => None,
+            };
+            folders.push(DriveSyncView {
+                claude_code_edits: edits.files(&record.id, since),
+                space_used,
+                conflicts: running.map(|folder| folder_actions::conflict_views(&folder.conflicts())).unwrap_or_default(),
+                drive_id: record.id,
+                state,
+                pending,
+            });
+        }
         Ok(statuses
             .into_iter()
             .map(|status| {
@@ -599,11 +678,21 @@ impl AppState {
                     pending: status.pending,
                 }
             })
+            .chain(folders)
             .collect())
     }
 
     pub async fn pause_sync(&self, on: bool) -> BridgeResult<()> {
         self.drives.pause_sync(on).await?;
+        let names = |record: &crate::folders::FolderRecord| {
+            self.accounts
+                .lock()
+                .unwrap()
+                .get(&record.user_id)
+                .and_then(|account| account.workspaces.iter().find(|ws| ws.id == record.workspace_id).map(|ws| ws.name.clone()))
+                .unwrap_or_default()
+        };
+        self.folders.pause(on, &names)?;
         self.notify(Change::Sync);
         Ok(())
     }
@@ -611,13 +700,17 @@ impl AppState {
     /// The drives' folders for the hook helper: each `~/Otterflo` path and where it points.
     pub async fn write_roots(&self) {
         let domains = self.drives.domains().await.unwrap_or_default();
+        let places = domains
+            .into_iter()
+            .map(|domain| (domain.id, domain.path))
+            .chain(self.folders.records().into_iter().map(|record| (record.id, record.path)));
         let mut roots = Vec::new();
-        for domain in domains {
-            roots.push((domain.id.clone(), domain.path.clone()));
-            if let Ok(real) = std::fs::canonicalize(&domain.path)
-                && real != domain.path
+        for (id, path) in places {
+            roots.push((id.clone(), path.clone()));
+            if let Ok(real) = std::fs::canonicalize(&path)
+                && real != path
             {
-                roots.push((domain.id.clone(), real));
+                roots.push((id, real));
             }
         }
         let text: String = roots.iter().map(|(_, path)| format!("{}\n", path.display())).collect();
@@ -676,10 +769,10 @@ impl AppState {
     /// `claude mcp add --scope local …` in the drive's folder. With `label_edits`, also the hook.
     pub async fn connect(&self, workspace_id: &str, user_id: Option<&str>, label_edits: Option<bool>) -> BridgeResult<()> {
         let spec = self.spec_for(workspace_id, user_id)?;
-        let domain = self
-            .domain(&spec.id)
+        let folder = self
+            .place(&spec.id)
             .await?
-            .ok_or_else(|| BridgeError::new("not_a_drive", "Turn this workspace on as a drive first."))?;
+            .ok_or_else(|| BridgeError::new("not_a_drive", "Turn this workspace on as a drive or a folder first."))?;
         let installed = self.claude_code(false).await;
         let claude = installed
             .path
@@ -703,8 +796,8 @@ impl AppState {
         let path_var = detect::shell_path_or_default().await;
         let args = mcp::add_args(&server, &mcp::mcp_url(&self.config.api_url), &key.key);
         // A server of that name left in this folder from before: replaced.
-        let _ = mcp::run(Path::new(&claude), &domain.path, &path_var, &mcp::remove_args(&server)).await;
-        let run = mcp::run(Path::new(&claude), &domain.path, &path_var, &args).await;
+        let _ = mcp::run(Path::new(&claude), &folder, &path_var, &mcp::remove_args(&server)).await;
+        let run = mcp::run(Path::new(&claude), &folder, &path_var, &args).await;
         let failed = match &run {
             Ok(run) if run.ok => None,
             Ok(run) => Some(mcp::redact(&run.output, Some(&key.key))),
@@ -723,7 +816,7 @@ impl AppState {
                     workspace_id: workspace_id.to_string(),
                     key_id: key.id,
                     server,
-                    folder: domain.path.clone(),
+                    folder: folder.clone(),
                     connected_at: claude_code::now_rfc3339(),
                 },
             );
@@ -777,11 +870,11 @@ impl AppState {
 
     pub async fn open_in(&self, workspace_id: &str, app: OpenApp, user_id: Option<&str>) -> BridgeResult<()> {
         let spec = self.spec_for(workspace_id, user_id)?;
-        let domain = self
-            .domain(&spec.id)
+        let folder = self
+            .place(&spec.id)
             .await?
-            .ok_or_else(|| BridgeError::new("not_a_drive", "Turn this workspace on as a drive first."))?;
-        claude_code::open::open(app, &domain.path).await?;
+            .ok_or_else(|| BridgeError::new("not_a_drive", "Turn this workspace on as a drive or a folder first."))?;
+        claude_code::open::open(app, &folder).await?;
         let changed = {
             let mut store = self.claude.lock().unwrap();
             let changed = store.open_with != app;
@@ -810,8 +903,9 @@ impl AppState {
             return false;
         }
         let id = drive_host::domain_id(user_id, workspace_id);
-        let Ok(Some(domain)) = self.domain(&id).await else { return false };
-        let Ok(root) = std::fs::canonicalize(&domain.path) else { return false };
+        // A workspace folder opens at its root.
+        let Ok(Some(place)) = self.place(&id).await else { return false };
+        let Ok(root) = std::fs::canonicalize(&place) else { return false };
         let mut folder = root.clone();
         if let Some(node) = node
             && let Ok(Some(item)) = self.drives.item_path(&id, node).await
@@ -852,6 +946,14 @@ impl AppState {
     pub fn record_edit(&self, edit: hook_protocol::Edit) {
         let roots = self.roots.lock().unwrap().clone();
         let Some((drive_id, path)) = edits::locate(Path::new(&edit.path), &roots) else { return };
+        if let Some(folder) = self.folder_root(&drive_id) {
+            // In a repo folder, or anywhere that never syncs, it isn't Otterflo's change.
+            if !self.folder_syncs_path(&drive_id, &path) {
+                return;
+            }
+            // The folder's engine reads its own labels file (contracts/desktop.md, "Syncing both ways").
+            let _ = otterflo_sync::record_agent_edit(&otterflo_sync::Mirror::state_dir_for(&folder), &path, "claude-code");
+        }
         let now = now_secs();
         let labels = {
             let mut log = self.edits.lock().unwrap();

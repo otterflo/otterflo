@@ -45,6 +45,7 @@ The **storage service** (Rust) owns bytes, the file tree and its history. The **
 | Routines: runs that start on a schedule, a change or a webhook ([contracts/routines.md](../contracts/routines.md)) | Emits the changes they hear | Owns them |
 | Connections, runners, mounted tools | No | Owns them |
 | Search index, audit log | Emits events | Builds them from events |
+| Workspace map: the layout every agent gets ([contracts/workspace-map.md](../contracts/workspace-map.md)) | Emits events, serves the tree | Builds it from the tree, keeps it current from events, filters it per person |
 
 **Rule of thumb:** if it streams bytes or must agree byte for byte with the desktop sync engine, it goes in the storage service. Everything else goes in the API.
 
@@ -82,7 +83,7 @@ Otterflo is agent-neutral, down to its built-in agent. No model vendor is wired 
 | Agents over MCP | ChatGPT, Claude, Gemini, Grok, Muse, Manus, Perplexity and any other MCP client connect to the MCP server with a workspace key or OAuth, and work with their owner's access. Otterflo can't start them: a task assigned to one waits until it next checks in (`next_task`), so the picker says "Assign" instead of "Start". The ones Otterflo knows are in the registry too, so pickers can list them |
 | Sign-in | On the person's own Mac (desktop app) or on a runner, a coding agent can use the person's own subscription: they sign in once with the agent's CLI, as in T3 Code, and the run uses their plan instead of credits. In the cloud, agents use the workspace's API keys |
 | Models | Workspace admins add providers with their own keys, or use the hosted cloud's included models. Each agent has a default model, and a run can pick another. An agent's small, quick calls (Claude Code's small fast model) go to the workspace's fast model |
-| Sandboxes | Pluggable: Docker on a self-hosted install, on a customer's runner or on a person's Mac, and a hosted microVM provider in the cloud, where many customers' code shares machines. Each sandbox sits on an internal network of its own, where it reaches two things only: the API's MCP endpoint and the runner's model proxy. Sandboxes can't reach each other. Internet access ("egress") follows the run's `webfetch` rule, up to the server's own setting |
+| Sandboxes | Pluggable: Docker on a self-hosted install or on a customer's runner, and a hosted microVM provider (E2B) in the cloud, where many customers' code shares machines. A run on a person's own Mac has none: it is their own Claude Code, in their workspace on that Mac. Each sandbox sits on an internal network of its own, where it reaches two things only: the API's MCP endpoint and the runner's model proxy. Sandboxes can't reach each other. Internet access ("egress") follows the run's `webfetch` rule, up to the server's own setting |
 | Approvals and budgets | Part of the loop. The workspace's Allowed / Ask / Off rules decide whether a tool call runs, pauses for an approval card, or is never offered. A run picks one of three modes on top: Ask before changes (the default), Accept edits, or Full access, up to the highest mode the workspace allows. A coding agent's card that nobody answers expires after a few minutes, and the agent carries on without the tool. Every run has a time budget, plus a spend budget when it uses the workspace's keys, and can be stopped |
 | Keys and rules for coding agents | Nothing in a sandbox is trusted: the agent's shell can read whatever is there. So the real model key never enters it: the agent calls its model through the runner's model proxy with a token for the run, and the proxy adds the key and counts the tokens against the budget. And the MCP server applies the run's rules to every call made with the run's token, so a call can't skip its approval by going around the agent's own checks |
 
@@ -95,7 +96,7 @@ One Rust program, the runner (`apps/runner`), carries out every agent run. It re
 A runner holds **connections**, of one kind or both:
 
 - **Server:** the runner sits inside an Otterflo deployment (our cloud, or a self-hosted install) and takes runs for every workspace from the deployment's job queue. It is trusted.
-- **Remote:** the runner dials out to the API with a token for one workspace. It runs on a customer's own machine or network, or as the desktop app on a person's Mac (a token for one person). It is not trusted: it only ever sees runs sent to it, and gets tokens scoped to each run. Built for one workspace (2026-11-24): `contracts/remote-runners.md`; the desktop app's token for one person comes later.
+- **Remote:** the runner dials out to the API with a token for one workspace. It runs on a customer's own machine or network, or as the desktop app on a person's Mac (a token for one person). It is not trusted: it only ever sees runs sent to it, and gets tokens scoped to each run. Built for one workspace (2026-11-24): `contracts/remote-runners.md`. The desktop app's token for one person (2026-11-27) runs that person's own task and chat runs with their own Claude Code, without a sandbox: `contracts/remote-runners.md`, "A person's Mac".
 
 One runner can hold both at once, for example a machine that runs a self-hosted install's jobs and is also the runner for a cloud workspace.
 
@@ -109,7 +110,8 @@ One runner can hold both at once, for example a machine that runs a self-hosted 
    │ Runner in the deployment │   │ Runner on a customer's network │
    │ every workspace          │   │ or the desktop app on a Mac    │
    └──┬───────────────────────┘   └──┬─────────────────────────────┘
-      │ a sandbox per run            │ a sandbox per run, plus the
+      │ a sandbox per conversation,  │ a sandbox per run (a Mac runs
+      │ paused between runs          │ without one), plus the
       ▼ (microVMs in the cloud)      ▼ workspace's private connections
 ```
 
@@ -118,7 +120,7 @@ One runner can hold both at once, for example a machine that runs a self-hosted 
 **What a runner does for a run:**
 
 1. Claims the run and fetches its context from the API.
-2. Starts a sandbox on a network of its own, then starts the agent inside it. Every agent, the built-in one included, is started through the best interface it offers, ACP first. The built-in agent ships as its own image, so the runner treats every agent the same way.
+2. Starts a sandbox on a network of its own, or resumes the one its conversation (a chat or a task, plus its person) keeps between runs, then starts the agent inside it (`contracts/agent-runs.md`, "Sessions"). A person's Mac starts no sandbox: it runs their own Claude Code. Every agent, the built-in one included, is started through the best interface it offers, ACP first. The built-in agent ships as its own image, so the runner treats every agent the same way.
 3. Serves the model proxy: the agent's model calls go through the runner with a token for the run, and the runner adds the key and counts the tokens against the budget. On a remote runner the person can also use their own agent sign-in or a local model.
 4. Sends the agent's MCP calls to the API with the run's token, so the API's rules apply to every call.
 5. Streams the run's events to the API, relays approval cards and answers, and stops the run when asked.
@@ -137,6 +139,15 @@ A remote runner also holds the workspace's private connections (a production dat
 ## Mounted tools
 
 Connected tools such as a production database, GitHub or Google Drive will appear in the tree as mounts. A mount entry holds names and sizes only. Opening one goes through the API's source gateway (a connection, or a runner inside the customer's network), never through the storage service. The storage service never holds database rows.
+
+### Code repositories
+
+**Built (backend, 2026-11-27): `contracts/github.md`.** A GitHub repo is mounted at a real path in a team folder (`/Engineering/projects/acme/app`): one tree, where git owns the files inside a repo folder and Otterflo owns the rest. A task run whose folder holds a repo gets a git checkout at the same path inside its sandbox, on the task's own branch, and its work leaves as commits, a push and a pull request.
+
+- **Keys stay out of sandboxes.** The sandbox fetches and pushes through the runner's git proxy with a token for its run; the runner serves fetches from its own mirror of the repo and adds the upstream's header on the way out (`contracts/agent-runs.md`, "Git proxy"). Pushes go to the run's branch only, and each is an approval (`git_push`).
+- **One seam to GitHub.** A provider does what needs GitHub: the git upstream, the REST calls and webhook intake. `direct` is Otterflo's own GitHub App, for self-hosting; PrimaryAPI's GitHub connection can take its place later, acting as the person who connected. The git proxy, mirrors and approvals stay in the runner either way.
+- Pull requests open through the API when a run ends, are linked to their task, and a merge moves the task to Done; a comment or a failed check can start a routine's follow-up run on the same task (`contracts/routines.md`, "GitHub").
+- **Reads for people** (a repo's branches, folders, files and pull requests in the web app) come from a runner's mirror when one has the repo, asked over Redis as data sources are, else from the provider's REST calls, cached with their ETags (`contracts/github.md`, "Reads").
 
 ### Databases and warehouses
 

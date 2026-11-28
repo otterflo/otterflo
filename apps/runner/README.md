@@ -20,6 +20,7 @@ Status: server mode runs every run: the built-in agent (its own image, `apps/ott
 ## What a run gets
 
 - **One claim.** Runners read `otterflo:runs` with one consumer group, `runner`, so each run goes to one of them, and a claim makes sure it starts once. A run whose context can't be read (its person left the workspace, or the API stayed out of reach) ends with `run.failed`. The runner writes `otterflo:run-events` and follows `otterflo:run-control` (stops, approval answers, holds) as [contracts/agent-runs.md](../../contracts/agent-runs.md) has them.
+- **Its session's sandbox** ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Sessions"). A sandbox belongs to a chat or a task plus its person: the session's next run wakes it instead of making a new one, refreshes the folder's copy (only files whose version changed, never the sandbox's own unsaved edits) and goes on with the agent's ACP session (`session/load`) when the agent offers it. Between runs it is paused after `SESSION_IDLE_SECONDS`, and removed once unused for `SESSION_TTL_HOURS`, or when the API ends the session (Start fresh, a deleted chat or task, lost access). Records are in Redis (`otterflo:runner:sessions`); a restart keeps them and reconnects. Remote runners keep one sandbox per run.
 - **A sandbox with a network of its own** (`SANDBOX_NETWORK=per-run`): an internal network with a /28 from `SANDBOX_SUBNETS`, where the sandbox reaches only `mcp.otterflo.internal` (the MCP gateway) and `models.otterflo.internal` (this runner's model proxy). Runs whose `webfetch` rule is Allowed also get the egress network when `SANDBOX_EGRESS=true`. Both go with the run.
 - **A disk of a fixed size.** The image's files are read only. The sandbox writes only to tmpfs volumes of its own, which count toward its memory and go with it: the workdir (1 GiB), the agent's home (512 MiB), `/tmp` (512 MiB), `/var/tmp` (256 MiB), `/run/lock`, and the folders where the runner puts the agents' settings (`/etc/otterflo/run`, `/etc/claude-code`).
 - **A model proxy** with a token per run. It forwards only the model API routes, and only known request fields, client tools and a few `anthropic-beta` values (prompt caching, context windows, context management). It refuses MCP connectors, code execution and other provider-side tools, and lets web search and fetch through only when the run's `webfetch` rule is Allowed (searches are counted). It counts tokens in streams and plain answers, prices them with the table in `src/prices.rs`, and holds back calls that could go past the spending limit: at most 4 calls at once per run, each with its worst case reserved. Claude Code runs with its tool search and experimental betas off, so its calls fit. The server's development keys serve only runs that no provider of the workspace serves and that have no address of their own; a saved key the server can't read fails the run.
@@ -27,7 +28,7 @@ Status: server mode runs every run: the built-in agent (its own image, `apps/ott
 - **Approvals** with their ids, events and expiry as the contract has them (the context's `approvalTimeoutSeconds`, default 300), and its limits: a message to carry on with, and a stop after two expired ones.
 - **Its steps**, each classed by its tool and sent with its input: every string or string-list argument, each cut to 4,096 characters, and the paths the agent reports. A path of the agent's own tools under the sandbox's workdir becomes the run folder's path, so chat sharing can place the step. A step with any other path (outside the workdir, or any path in a chat run, which copies nothing in) is sent without input, so it counts as every folder. MCP tools' arguments are workspace paths already and pass as they are.
 - **Spend borrowed from the workspace's budgets.** Besides the run's own budget, the proxy borrows spend in slices from the workspace's monthly budgets (workspace, team and person) through the API, and settles what it didn't use when the run ends. When a slice is refused, calls already running finish, no new call starts, and the run stops with a summary that names the budget ([contracts/spend.md](../../contracts/spend.md)).
-- **Its files saved back** as new versions, with conflicts reported instead of overwritten. First the agent's processes are stopped, so nothing changes files while they are read. A file that can't be read or saved is reported with the reason and the rest are saved, up to 10,000 files and 500 MiB, changed files first. A file renamed only in case is renamed in the workspace too. The summary says what was not saved, after the agent's own words. When storage stays out of reach, the sandbox is kept for an hour so the files can be recovered; restarts leave it alone until then.
+- **Its files saved back** as new versions, with conflicts reported instead of overwritten. First the agent's processes are stopped, so nothing changes files while they are read. A file that can't be read or saved is reported with the reason and the rest are saved, up to 10,000 files and 500 MiB, changed files first. A file renamed only in case is renamed in the workspace too. The summary says what was not saved, after the agent's own words. When storage stays out of reach, a session's sandbox keeps the files for its next run; a run without a session keeps its sandbox for an hour so the files can be recovered, and restarts leave it alone until then.
 
 ## The built-in agent
 
@@ -83,6 +84,48 @@ cargo run -p otterflo-runner -- remote
 | `OPENAI_COMPATIBLE_URL`, `OPENAI_COMPATIBLE_API_KEY` | no | A local model server, such as Ollama at `http://localhost:11434/v1` |
 | `MODEL_PROXY_URL` and the sandbox variables below | as for server mode | `SANDBOX_MCP_GATEWAY` and `SANDBOX_MCP_URL` aren't used: MCP goes through the proxy |
 
+## E2B
+
+In the hosted cloud a server runner makes its sandboxes on E2B (Firecracker microVMs, paused with their memory between a session's runs) instead of Docker: `SANDBOX_PROVIDER=e2b`. Docker stays the default, for development and self-hosting, and remote runners always use it. [contracts/agent-runs.md](../../contracts/agent-runs.md), "E2B sandboxes", has how each sandbox operation maps to E2B. Status: built (`src/e2b.rs`), tested against a fake E2B, and the live spike ran on 2026-11-28: OpenCode ran a task end to end in an E2B sandbox through temporary tunnels.
+
+- **No SDK.** E2B has none for Rust, so `src/e2b.rs` speaks E2B's platform API (`https://api.e2b.app`, `X-API-Key`) and each sandbox's envd (`https://49983-<id>.e2b.app`: processes over the Connect protocol, files over HTTP) with reqwest.
+- **The key.** `E2B_API_KEY`, in development in this folder's `.env` (debug builds read it). It is never logged and never sent to a sandbox.
+- **Public addresses.** An E2B sandbox runs in E2B's cloud, so it can't reach the model proxy or the MCP gateway on the runner's network. Both need a public HTTPS address on port 443 that takes a run's token and nothing else: `MODEL_PROXY_PUBLIC_URL` (TLS in front of `MODEL_PROXY_PORT`) and `SANDBOX_MCP_PUBLIC_URL` (TLS in front of the MCP gateway's `/mcp`), and `GIT_PROXY_PUBLIC_URL` for the git proxy when sandboxes check repos out. They stand in for `MODEL_PROXY_URL` and `SANDBOX_MCP_URL`.
+- **Networks.** An `internal` sandbox reaches only those hosts: E2B's `allowOut` names them, `denyOut` is everything else, and there is no DNS server (the runner pins the hosts in `/etc/hosts`). An `egress` sandbox reaches the internet. E2B never lets a sandbox reach a private address. Every sandbox is made with `allowPublicTraffic: false`.
+- **Templates.** Each agent's image is an E2B template, `otterflo-opencode:<version>`, `otterflo-claude-code:<version>` and `otterflo-agent:<version>`, its steps mirroring the Dockerfile (`src/e2b_templates.rs`; change both together). `cargo run -p otterflo-runner -- e2b-templates` prints them; `-- e2b-templates --build opencode otterflo` builds those on E2B. Nothing is published. The Claude Code template installs Claude Code on E2B's builders, under its own license: build it only once that is cleared.
+- **Limits.** E2B's plan caps how long a sandbox runs without a pause (1 hour on Hobby, 24 on Pro), how many run at once (10 on Hobby, 100 on Pro) and how fast they are made (1 a second on Hobby, 5 on Pro; the runner waits out a `429`).
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `SANDBOX_PROVIDER` | no (`docker`) | `docker` or `e2b` |
+| `E2B_API_KEY` | with `e2b` | The E2B team's API key |
+| `MODEL_PROXY_PUBLIC_URL`, `SANDBOX_MCP_PUBLIC_URL` | with `e2b` | The model proxy and the MCP gateway as E2B sandboxes reach them: `https`, port 443 |
+| `GIT_PROXY_PUBLIC_URL` | no | The git proxy, likewise |
+| `E2B_API_URL` | no (`https://api.e2b.app`) | |
+| `E2B_DOMAIN` | no (`e2b.app`) | Where sandboxes' envd answers, when E2B names no domain |
+| `E2B_SANDBOX_TIMEOUT_SECONDS` | no (900) | A running sandbox's time to live, renewed while the runner holds it |
+| `E2B_MAX_TIMEOUT_SECONDS` | no (3600) | The plan's longest time to live: 3600 on Hobby, 86400 on Pro |
+| `E2B_PAUSED_RETENTION_SECONDS` | no (604800) | How long E2B keeps a paused sandbox nobody resumes, at least 3600 |
+| `E2B_SANDBOX_URL` | tests only | Sends every envd call there, with E2B's sandbox headers |
+
+With `e2b`, `SANDBOX_IMAGES` names templates instead of images (`opencode=otterflo-opencode:2.3.2`), and `SANDBOX_NETWORK`, `SANDBOX_MCP_GATEWAY`, `SANDBOX_RUNNER_CONTAINER` and `SANDBOX_SUBNETS` aren't used. `SANDBOX_EGRESS` is still the ceiling for `egress`.
+
+**In development**, `.docker/docker-compose.dev.yml` passes `SANDBOX_PROVIDER`, `MODEL_PROXY_PUBLIC_URL` and `SANDBOX_MCP_PUBLIC_URL` through to the runner. A dev stack has no public addresses, so only the spike uses E2B there, through temporary tunnels (below).
+
+### The workspace view (`WORKSPACE_VIEW=fuse`)
+
+**Built, off by default (2026-11-27).** With `WORKSPACE_VIEW=fuse` and `SANDBOX_PROVIDER=e2b`, a coding agent's sandbox mounts the person's whole tree at `/workspace` with `otterflo-fuse` (`crates/otterflo-fuse`), read on demand, instead of copying a task run's folder in: [contracts/workspace-view.md](../../contracts/workspace-view.md), "Runs". It stays `copy` until FUSE is in the product's E2B templates (decided, not built yet): they have no FUSE yet (`fusermount3`, `user_allow_other`, the binary), and a `fuse` run in a template without them fails before the agent starts, saying so. Docker sandboxes always copy: `fuse` with Docker is ignored with a warning.
+
+- `src/workspace_view.rs` starts the daemon as the system user `otterflo-view` (as root, like the E2B lockdown), writes its token file and map files, adds repo holes, asks for the roots it touched every 2 seconds (sent as `view.roots`) and fails the run when it stops answering, and saves back through its control socket.
+- `src/storage_proxy.rs` is the storage proxy the daemon reaches: view tokens signed by the runner, the run's storage token from the API swapped in every 20 seconds, the view's routes only ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Storage proxy").
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `WORKSPACE_VIEW` | no (`copy`) | `copy` or `fuse` |
+| `STORAGE_PROXY_PUBLIC_URL` | with `fuse` | The storage proxy as E2B sandboxes reach it: `https`, port 443, at the root of its host. It joins an internal sandbox's hosts. Without it the view stays off, with a warning |
+| `STORAGE_PROXY_PORT` | no (4312) | Where the storage proxy listens; 0 turns it off, and the view with it |
+| `STORAGE_PROXY_HOST` | no (`MODEL_PROXY_HOST`) | |
+
 ## Environment
 
 | Variable | Required | Meaning |
@@ -109,6 +152,22 @@ cargo run -p otterflo-runner -- remote
 | `MODEL_PROXY_PORT` | no (4310) | Its port. 0 picks a free one |
 | `MODEL_PROXY_URL` | yes | The proxy as sandboxes reach it, such as `http://models.otterflo.internal:4310` |
 | `MODEL_PROXY_ANTHROPIC_URL` | no (`https://api.anthropic.com`) | Where Anthropic calls go. The smoke test points it at a scripted model |
+| `GIT_PROXY_PORT` | no (4311) | The git proxy's port, for task runs' repos (`contracts/agent-runs.md`, "Git proxy"). 0 turns it off: runs with repos then fail, saying so |
+| `GIT_PROXY_HOST` | no (`MODEL_PROXY_HOST`) | Where the git proxy listens |
+| `GIT_PROXY_URL` | no (`MODEL_PROXY_URL`'s host on `GIT_PROXY_PORT`) | The git proxy as sandboxes reach it, such as `http://models.otterflo.internal:4311`: the runner's container, which sandboxes reach as the model proxy's host. Not on E2B, whose sandboxes reach it at `GIT_PROXY_PUBLIC_URL` (443 only); without that the proxy is off there |
+| `GIT_MIRROR_DIR` | no (a folder in the temp dir) | Where the runner keeps its mirrors of repos, one per workspace and repo. A cache: removing it costs a fetch |
+| `SESSION_IDLE_SECONDS` | no (120) | A session's sandbox with no run for this long is paused, 0 to 86400. 0 pauses it as soon as its run ends |
+| `SESSION_TTL_HOURS` | no (24) | A session unused for this long ends and its sandbox is removed, 1 to 720. Keep it the same as the API's |
+| `SESSION_WARM_POOL` | no (0) | Paused, empty sandboxes kept ready per agent image, 0 to 20, so a new session needn't make one |
+| `SESSION_MAX_PAUSED` | no (20) | Docker only: most paused session sandboxes this runner keeps, 0 (no limit) to 10000. Past it, the least recently used are saved and removed; their sessions start in new sandboxes next time |
+| `SESSION_PAUSED_MEMORY_MB` | no (0: no limit) | Docker only: most memory its paused sandboxes hold together, in MiB, as Docker measures each as it pauses. E2B keeps paused sandboxes on its own machines, so neither limit applies there |
+| `DEP_CACHE` | no (`on`) | `off`: no dependency caches, builds or installs at run start ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Dependency caches") |
+| `DEP_CACHE_KEEP` | no (3) | Ready caches kept per workspace and repo, 1 to 50 |
+| `DEP_CACHE_BUILDS` | no (1) | Cache builds at once on this runner, 1 to 8. On E2B each is a running sandbox |
+| `DEP_CACHE_BUILD_TIMEOUT_SECONDS` | no (900) | The longest a build's installs take, 60 to 7200 |
+| `DEP_CACHE_MAX_MB` | no (768 on Docker, 4096 on E2B) | The largest cache kept. On Docker a run copies its cache into the workdir's 1 GiB tmpfs |
+| `DEP_CACHE_RETRY_SECONDS` | no (3600) | How long a failed build waits before its key is built again |
+| `DEP_INSTALL_TIMEOUT_SECONDS` | no (600) | The longest a run's own install takes, before its agent starts |
 | `RUST_LOG` | no (`info,otterflo_runner=debug`) | Log filter |
 
 The sandbox images: `make sandbox-image` (OpenCode), `make sandbox-image-claude-code` and `make sandbox-image-otterflo-agent` (the built-in agent). The runner offers a coding agent once its image is on the machine; a built-in run without its image fails, saying the image is not on this machine. It reads their versions from `sandbox/versions.ts` when it is built (`build.rs`), so a version bump there is picked up on the next build.
@@ -131,6 +190,25 @@ and, against the development `demo-db`:
 OTTERFLO_SOURCES_PG=1 cargo test -p otterflo-runner --test sources_postgres
 ```
 
+The E2B spike is opt-in too, and costs a little E2B time (it needs `E2B_API_KEY` in `.env` and the templates):
+
+```sh
+OTTERFLO_RUNNER_E2B=1 cargo test -p otterflo-runner --test e2b_spike -- --nocapture --test-threads=1
+```
+
+It prints `SPIKE` lines: how long a sandbox takes to make from each template; whether FUSE mounts in a sandbox, as root and as a system user, for the agent's user to read (`scripts/e2b-fuse-hello`, fuser's hello example, built in the sandbox); pause and resume times at 2, 4 and 8 GB with this repository's packages installed and a process holding memory; whether a sandbox can be limited to two hosts; and a burst of 10 creates, then how many run at once (up to `E2B_SPIKE_MAX_CONCURRENT`, 30). `scripts/e2b-spike.sh` runs it all from the host: it builds the templates, runs the tests, then opens two temporary cloudflared quick tunnels (development only) to the model proxy and the MCP gateway, runs OpenCode on a task in an E2B sandbox through them (`SMOKE_SANDBOX=e2b` with the smoke test), puts the runner back on Docker, and closes the tunnels, saying what was exposed and for how long.
+
+The workspace view's live test is opt-in the same way (`E2B_API_KEY` in `.env`, the OpenCode template built): `scripts/e2b-view.sh` opens a temporary cloudflared quick tunnel (development only) to the storage proxy the test starts on port 4312 in the runner's container, and runs `tests/e2b_view.rs` there against the dev stack. As root, the test gives its own sandbox what a FUSE template would have (`fuse3`, `user_allow_other`, `otterflo-fuse` built in the sandbox from this repository), mounts the view the way a `WORKSPACE_VIEW=fuse` run does, reads a file outside the task's folder as the agent's user, writes one inside it, saves back, and checks the read reaches `run_roots`. It prints `VIEW` lines, removes its sandbox, and the script closes the tunnel, saying what was exposed and for how long. Nothing in the product turns on.
+
+Dependency caches, with real sandboxes (they reach npm's registry; no model is called):
+
+```sh
+OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1
+OTTERFLO_RUNNER_E2B=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1
+```
+
+On Docker, a small Node repo in the OpenCode image and a small Rust repo in `otterflo-rust-dev:local` each get a first run that installs and queues a cache build, then a second run that starts from the cache and installs nothing. On E2B it builds one cache template from the Node repo, starts sandboxes from it, then deletes the template and its sandboxes. `DEP_CACHE_MEDIUM=1` and `DEP_CACHE_LARGE=1` use heavier Node repos (the large one's lockfile is resolved when it runs, from versions at least 30 days old). Each prints `DEPCACHE` lines: the time to ready with and without the cache.
+
 The first checks real sandboxes: a run's network reaches the gateway by name and nothing else, leftovers are removed with their networks, files and listings come through byte for byte, every writable folder stops at its size while the image stays read only, the agent's processes stop before save-back, and OpenCode, Claude Code and the built-in agent start that way (busybox:1.37.0, plus the sandbox images, each test skipped without its image).
 
 End to end, against scripted models:
@@ -148,9 +226,12 @@ make up
 - `runner.rs`: the streams, claims, control messages, reports and the restart sweep. `records.rs`: run records and heartbeats in Redis.
 - `coding.rs`: one run, coding or built-in, from context to the last event. `segment.rs`: its budget, approvals, holds and stop reasons.
 - `acp.rs`, `agents.rs`, `harness.rs`: the agents over ACP, their config files, and the run in a sandbox.
+- `sessions.rs`: sessions' sandboxes (reuse, pause, sweeps, the warm pool) and refreshing a session's copy of its folder.
+- `dep_cache.rs`: dependency caches for task runs' repos: lockfiles and setup files read from the mirrors, cache builds (Docker volumes, E2B snapshots), and restoring or installing before the agent starts.
 - `docker.rs`, `sandbox.rs`: sandboxes and their networks through the Docker Engine API.
+- `e2b.rs`, `e2b_templates.rs`, `backend.rs`: sandboxes on E2B, the agents' E2B templates, and which provider a server runner uses.
 - `proxy.rs`, `calls.rs`, `usage.rs`, `prices.rs`, `endpoints.rs`: the model proxy, its request allowlist, token counting and prices.
-- `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions.
+- `workspace.rs`, `storage.rs`: files in and out of the sandbox, as versions. `workspace_view.rs`, `storage_proxy.rs`: the workspace view instead (`WORKSPACE_VIEW=fuse`), and its storage proxy.
 - `sources/`: data sources. `postgres.rs` the connector, `checker.rs` the read-only and masking check, `mask.rs` the masks, `errors.rs` value-free errors, `protocol.rs` the sealed requests over Redis.
 - `api.rs`, `protocol.rs`, `events.rs`, `text.rs`, `rules.rs`, `titles.rs`, `config.rs`: the API client, the wire formats, event text and the run's tool rules.
 - `remote/`: remote mode. `mod.rs` the work poll, claims, heartbeats and restarts; `client.rs` the channel and each run's lease; `store.rs` the record file; `relay.rs` the MCP relay; `sources.rs` the sources file.

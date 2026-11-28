@@ -181,3 +181,35 @@ pub async fn usage(
         json!({ "bytes": file_bytes + uploading, "files": files, "uploadingBytes": uploading }),
     ))
 }
+
+#[derive(Deserialize)]
+pub struct MarkRepoFolder {
+    repo: String,
+}
+
+/// Marks a folder as a repo's (contracts/github.md, "Repo mounts"): from now on the service
+/// refuses writes inside it, from every client. `200` with the folder.
+pub async fn mark_repo_folder(
+    _: Service,
+    State(state): State<AppState>,
+    ApiPath((workspace_id, node_id)): ApiPath<(Uuid, Uuid)>,
+    ApiJson(body): ApiJson<MarkRepoFolder>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let mut tx = state.db.begin().await?;
+    let node = crate::repo_folders::mark(&mut tx, workspace_id, node_id, &body.repo).await?;
+    let path = db::path_of(&mut tx, node.id).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({ "nodeId": node.id, "repo": body.repo.trim(), "path": path }),
+    ))
+}
+
+/// Unmarks a folder: writes inside it are allowed again. `204`, also when it wasn't marked.
+pub async fn unmark_repo_folder(
+    _: Service,
+    State(state): State<AppState>,
+    ApiPath((workspace_id, node_id)): ApiPath<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    crate::repo_folders::unmark(&mut *state.db.acquire().await?, workspace_id, node_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

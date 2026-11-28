@@ -4,6 +4,9 @@ import type { DataSource, EntityManager } from 'typeorm';
 import { Routine } from '../entities/routine.entity.js';
 import { CATCH_UP_MS, type FiringChange, type ScheduleTrigger, type Trigger } from '../lib/routine-types.js';
 import { dueSlots, nextSlot } from '../lib/cron.js';
+import { jitterSeconds, jitterSql } from '../lib/jitter.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
 import { nextRunOf } from '../lib/triggers.js';
 import { RoutineFiringService } from './routine-firing.service.js';
 import { lockRoutine } from './routines.service.js';
@@ -26,9 +29,10 @@ export interface TickResult {
 /**
  * The routines' scheduler (contracts/routines.md, "Schedule"), on every API instance,
  * every TICK_MS. Each tick:
- * - claims routines whose next slot has come (`FOR UPDATE SKIP LOCKED`, so instances never
- *   claim the same one) and records their slots: the latest one fires if it is less than an hour
- *   old, older ones are recorded as missed;
+ * - claims routines whose next slot has come, plus the routine's own delay (ROUTINE_JITTER_SECONDS,
+ *   lib/jitter.ts), with `FOR UPDATE SKIP LOCKED`, so instances never claim the same one, and
+ *   records their slots: the latest one fires if it is less than an hour old, older ones are
+ *   recorded as missed;
  * - closes debounce windows that are due, in one firing each;
  * - finishes firings an instance left `starting`, and pauses routines whose owner left.
  * `tick(now)` is public, so tests drive the clock.
@@ -39,11 +43,16 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
   private timer: NodeJS.Timeout | null = null;
   private ticking: Promise<unknown> | null = null;
   private warnedMissing = false;
+  /** Firings start up to this many seconds after their slot, a fixed delay per routine. */
+  private readonly jitterWindow: number;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly firing: RoutineFiringService,
-  ) {}
+    @InjectEnv() env: Env,
+  ) {
+    this.jitterWindow = env.ROUTINE_JITTER_SECONDS;
+  }
 
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => {
@@ -82,8 +91,11 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
   /** Records the slots that are due, in one transaction per batch of claimed routines. */
   private async claimSchedules(now: Date): Promise<string[]> {
     return this.dataSource.transaction(async (tx) => {
+      // A slot is due once its routine's delay has passed too; routines still waiting for theirs
+      // aren't claimed, so they never fill a batch.
       const claimed: Array<{ id: string }> = await tx.query(
         `SELECT "id" FROM "routines" WHERE "state" = 'active' AND "next_run_at" <= $1
+           AND "next_run_at" + make_interval(secs => ${jitterSql('"id"', this.jitterWindow)}) <= $1
          ORDER BY "next_run_at" LIMIT $2 FOR UPDATE SKIP LOCKED`,
         [now, CLAIM_BATCH],
       );
@@ -91,14 +103,16 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
       for (const { id } of claimed) {
         const routine = await tx.findOneBy(Routine, { id });
         if (!routine) continue;
+        // Slots count as come once the routine's delay has passed: each starts that much after it.
+        const due = new Date(now.getTime() - jitterSeconds(routine.id, this.jitterWindow) * 1000);
         const triggers: Trigger[] = [];
         for (const trigger of routine.triggers) {
-          if (trigger.kind !== 'schedule' || !trigger.nextAt || new Date(trigger.nextAt).getTime() > now.getTime()) {
+          if (trigger.kind !== 'schedule' || !trigger.nextAt || new Date(trigger.nextAt).getTime() > due.getTime()) {
             triggers.push(trigger);
             continue;
           }
-          firings.push(...(await this.recordSlots(tx, routine, trigger, now)));
-          triggers.push({ ...trigger, nextAt: nextSlot(trigger.cron, trigger.timeZone, now)?.toISOString() ?? null });
+          firings.push(...(await this.recordSlots(tx, routine, trigger, now, due)));
+          triggers.push({ ...trigger, nextAt: nextSlot(trigger.cron, trigger.timeZone, due)?.toISOString() ?? null });
         }
         await tx.update(Routine, { id }, { triggers, nextRunAt: nextRunOf(triggers) });
       }
@@ -106,10 +120,13 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     });
   }
 
-  /** A schedule's slots from its `nextAt` to now: the latest fires when it is recent; the others are missed. */
-  private async recordSlots(tx: EntityManager, routine: Routine, trigger: ScheduleTrigger, now: Date): Promise<string[]> {
-    const { latest, older } = dueSlots(trigger.cron, trigger.timeZone, new Date(trigger.nextAt!), now);
-    const fire = latest && now.getTime() - latest.getTime() <= CATCH_UP_MS ? latest : null;
+  /**
+   * A schedule's slots from its `nextAt` to `due` (now, less the routine's delay): the latest fires
+   * when it is recent; the others are missed.
+   */
+  private async recordSlots(tx: EntityManager, routine: Routine, trigger: ScheduleTrigger, now: Date, due: Date): Promise<string[]> {
+    const { latest, older } = dueSlots(trigger.cron, trigger.timeZone, new Date(trigger.nextAt!), due);
+    const fire = latest && due.getTime() - latest.getTime() <= CATCH_UP_MS ? latest : null;
     const missed = fire ? older : [...(latest ? [latest] : []), ...older];
     const base = { routine, kind: 'schedule' as const, triggerId: trigger.id, receivedAt: now, cron: trigger.cron, timeZone: trigger.timeZone };
     for (const slot of missed.reverse()) await this.firing.record({ ...base, scheduledFor: slot, skipped: 'missed' }, tx);

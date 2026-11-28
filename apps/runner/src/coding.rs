@@ -484,6 +484,15 @@ pub struct Coding {
     pub consumer: String,
     /// Runs' last events that could not be written yet, by run: (type, data).
     pub undelivered: Mutex<HashMap<String, (String, Value)>>,
+    /// The sessions whose sandboxes runs share (contracts/agent-runs.md, "Sessions"). None: every
+    /// run gets a sandbox of its own (remote runners).
+    pub sessions: Option<Arc<crate::sessions::Sessions>>,
+    /// The git proxy, for task runs with repos (contracts/agent-runs.md, "Git proxy"). None: this
+    /// runner checks no repos out (a remote runner, or `GIT_PROXY_PORT=0`).
+    pub git: Option<Arc<crate::git_proxy::GitProxy>>,
+    /// The storage proxy, with `WORKSPACE_VIEW=fuse` on E2B: coding agents' runs get the
+    /// workspace view instead of a copy (contracts/workspace-view.md, "Runs"). None: they copy.
+    pub view: Option<Arc<crate::storage_proxy::StorageProxy>>,
 }
 
 /// Writes the last events that could not be written before, and forgets each run whose event
@@ -577,6 +586,7 @@ impl Coding {
         };
         let ended = self.finish(&ctx, &segment, &events, result).await;
         segment.dispose();
+        crate::secrets::forget(&ctx.run.id);
         ended
     }
 
@@ -629,10 +639,56 @@ impl Coding {
         if !built_in && ctx.folder.is_some() && storage_url.is_none() {
             return Ended::Failed("The runner does not know where the storage service is, so it cannot copy the files in.".into());
         }
+        // The run's secrets (contracts/secrets.md): a chat's asked for, then fetched, before
+        // anything starts. They stay in this runner's memory until the run ends.
+        let secrets = if built_in {
+            crate::secrets::Opened::default()
+        } else {
+            match crate::secrets::open(&ctx, segment.as_ref(), self.api.as_ref()).await {
+                Ok(opened) => opened,
+                Err(message) => return Ended::Failed(message),
+            }
+        };
         let egress = matches!(
             self.networks,
             Networks::PerRun { egress: true } | Networks::EgressOnly
         );
+        // A task run's repos: mirrors refreshed and its tokens let in, before anything starts
+        // (contracts/github.md, "Checkouts").
+        let checkouts = match (&self.git, built_in || ctx.repos.is_empty()) {
+            (_, true) => Vec::new(),
+            (None, false) => {
+                return Ended::Failed(format!(
+                    "This task works on {}, and this runner can't check repos out (its git proxy is off).",
+                    ctx.repos
+                        .iter()
+                        .map(|repo| repo.repo.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            (Some(git), false) => match git.open(&ctx, segment.clone(), self.api.clone()).await {
+                Ok(checkouts) => checkouts,
+                Err(message) => return Ended::Failed(message),
+            },
+        };
+        crate::git_worktree::register(&ctx.run.id, checkouts.clone());
+        // Their dependencies: a cache to start from, or an install in the sandbox
+        // (contracts/agent-runs.md, "Dependency caches").
+        if !built_in {
+            crate::dep_cache::open(
+                &ctx,
+                &checkouts,
+                self.git.as_ref().map(|git| git.mirrors()),
+                crate::dep_cache::RunSandbox {
+                    image: harness.image(),
+                    workdir: SANDBOX_WORKDIR,
+                    network: sandbox_network(&ctx.rules, self.networks),
+                },
+                segment.clone(),
+            )
+            .await;
+        }
         let fast_id = route.fast_model.clone();
         let api = route.api;
         let opened = self.proxy.open(ProxyRun {
@@ -655,11 +711,36 @@ impl Coding {
                 fast_id.as_deref(),
             )
         });
+        // The workspace view, for task and chat runs alike: the person's tree, read on demand.
+        let view = match (&self.view, &storage_url) {
+            (Some(proxy), Some(storage_url)) if !built_in => {
+                crate::workspace_view::register(crate::workspace_view::ViewRun {
+                    proxy: proxy.clone(),
+                    api: self.api.clone(),
+                    run_id: ctx.run.id.clone(),
+                    workspace_id: ctx.workspace.id.clone(),
+                    storage_url: storage_url.clone(),
+                    write_under: ctx.folder.clone(),
+                    callbacks: segment.clone(),
+                });
+                true
+            }
+            _ => false,
+        };
         let run = HarnessRun {
             run_id: ctx.run.id.clone(),
-            instruction: ctx.instruction.clone(),
+            instruction: crate::secrets::instruction_notes(
+                &crate::git_worktree::instruction_notes(
+                    &ctx.instruction,
+                    &checkouts,
+                    &ctx.person.name,
+                ),
+                &secrets,
+            ),
             workdir: if built_in {
                 crate::agents::BUILT_IN_HOME.into()
+            } else if view {
+                crate::workspace_view::workdir_for(ctx.folder.as_deref())
             } else {
                 SANDBOX_WORKDIR.into()
             },
@@ -684,6 +765,13 @@ impl Coding {
                     tokens: Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
                     retry: crate::workspace::DEFAULT_RETRY,
                 }),
+                // A chat run's view is the whole tree: paths under the mount are workspace paths.
+                (None, Some(storage_url)) if view => Some(HarnessFiles {
+                    storage_url,
+                    folder: "/".into(),
+                    tokens: Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
+                    retry: crate::workspace::DEFAULT_RETRY,
+                }),
                 _ => None,
             },
             // The built-in agent reaches the MCP gateway and the model proxy only.
@@ -694,11 +782,33 @@ impl Coding {
             },
             labels: BTreeMap::from([(RUNNER_LABEL.to_string(), self.consumer.clone())]),
             run_file,
+            // The built-in agent has the map in its run file (SHARED_KEYS).
+            workspace_map: if built_in {
+                None
+            } else {
+                ctx.workspace_map.clone()
+            },
+            session: match (&self.sessions, &ctx.session) {
+                (Some(sessions), Some(reference)) => Some(crate::sessions::RunSession::new(
+                    reference.clone(),
+                    sessions.clone(),
+                )),
+                _ => None,
+            },
         };
         let result = harness
             .run(run, segment.clone(), segment.stop.clone())
             .await;
+        crate::workspace_view::forget(&ctx.run.id);
+        if let Some(view) = &self.view {
+            view.close(&ctx.run.id);
+        }
         self.proxy.close(&opened.token);
+        if let Some(git) = &self.git {
+            git.close(&ctx.run.id);
+        }
+        crate::git_worktree::forget(&ctx.run.id);
+        crate::dep_cache::forget(&ctx.run.id);
         // Tokens and cost come from the proxy, which saw every call.
         segment.changed(&result.changed_files);
         segment.conflicted(&result.conflicts);
@@ -746,9 +856,9 @@ impl Coding {
         let notes = segment.notes();
         // The harness's notes, then what save-back didn't do, after whatever the summary is.
         let explained = |text: &str| with_save_notes(&with_notes(text, &notes), &report);
-        let (kind, data) = match &result {
+        let (kind, mut data) = match &result {
             Ended::Failed(error) => {
-                let error = explained(error);
+                let error = crate::secrets::mask_text(&ctx.run.id, &explained(error)).into_owned();
                 tracing::info!("Run {}: failed ({error})", ctx.run.id);
                 (
                     "run.failed",
@@ -777,6 +887,8 @@ impl Coding {
                 )
             }
         };
+        // Masked before it is kept to be sent again (contracts/secrets.md, "Masking").
+        crate::secrets::mask_value(&ctx.run.id, &mut data);
         // The last event must reach the API, or the run would never end. One that still can't
         // be written is kept, and the runner tries it again before it forgets the run.
         if let Err(error) = events.send_final(kind, data.clone()).await {
@@ -1349,6 +1461,18 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 expired: 1,
             })
         }
+        /// Every secret asked for, with a value made from its reference.
+        async fn secret_values(
+            &self,
+            _run_id: &str,
+            refs: &[String],
+        ) -> Result<crate::secrets::SecretValues, ApiError> {
+            let secrets: Vec<Value> = refs
+                .iter()
+                .map(|r| json!({ "name": "IGNORED", "valueRef": r, "value": format!("{r}-value-0123456789") }))
+                .collect();
+            Ok(serde_json::from_value(json!({ "secrets": secrets, "refused": [] })).unwrap())
+        }
     }
 
     /// Approvals answered from a channel the test controls.
@@ -1486,6 +1610,9 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             allow_private: true,
             consumer: "runner-test".into(),
             undelivered: Mutex::default(),
+            sessions: None,
+            git: None,
+            view: None,
         };
         Setup {
             coding,
@@ -1507,6 +1634,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "workspace": { "id": "w", "name": "Northwind" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "fastModel": { "provider": "openai", "id": "gpt-6-luna" }, "approvalTimeoutSeconds": timeout,
+            "workspaceMap": "# Workspace map\n",
         });
         Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap())
     }
@@ -1657,6 +1785,8 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             run.files.as_ref().unwrap().folder,
             "/Marketing/Spring launch"
         );
+        // Written into the workdir after the copy (contracts/workspace-map.md).
+        assert_eq!(run.workspace_map.as_deref(), Some("# Workspace map\n"));
         assert_eq!(run.network, SandboxNetwork::Internal);
         assert_eq!(run.model.fast_id.as_deref(), Some("gpt-6-luna"));
         assert_eq!(
@@ -1735,6 +1865,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "workspace": { "id": "w", "name": "Northwind" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "approvalTimeoutSeconds": 300,
+            "workspaceMap": "# Workspace map\n\n- /Marketing/ · team Marketing (MKT)\n",
         });
         let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
         let approvals = Arc::new(TestApprovals {
@@ -1769,6 +1900,14 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         );
         assert_eq!(file["rules"], json!({ "*": "ask" }));
         assert_eq!(file["mcpToolTimeoutMs"], 360_000);
+        // The workspace map is in the run file (contracts/workspace-map.md), not in the sandbox's files.
+        assert!(
+            file["workspaceMap"]
+                .as_str()
+                .unwrap()
+                .contains("/Marketing/")
+        );
+        assert!(run.workspace_map.is_none());
         // Google through the proxy, as Chat Completions, with the run's token.
         let model = &file["model"];
         assert_eq!(
@@ -2130,5 +2269,158 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             .await;
         assert_eq!(ended, Ended::Failed("The OpenAI key saved for this workspace can't be read on this server. An owner or admin can add it again under model providers.".into()));
         assert!(setup.harness.seen.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn fails_a_run_with_repos_on_a_runner_without_the_git_proxy_before_it_starts_a_sandbox() {
+        let setup = setup(Box::new(|_run, _callbacks, _stop| {
+            Box::pin(async { unreachable!("no harness run") })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let mut ctx: RunContext = (*context("x", (500.0, 30.0), 300.0)).clone();
+        ctx.repos = serde_json::from_value(json!([{
+            "mountId": "m1", "path": "/Marketing/Spring launch/app", "repo": "acme/app",
+            "baseBranch": "main", "branch": "otterflo/MKT-1-x", "gitProxyUrl": "http://git/acme/app.git",
+            "gitToken": "ofg_x", "author": { "name": "OpenCode for Alex Morgan", "email": "agents@otterflo.invalid" },
+        }]))
+        .unwrap();
+        let ended = setup.coding.run(Arc::new(ctx), approvals, |_| {}).await;
+        assert_eq!(
+            ended,
+            Ended::Failed("This task works on acme/app, and this runner can't check repos out (its git proxy is off).".into())
+        );
+        assert!(setup.harness.seen.lock().unwrap().is_none());
+    }
+
+    // --- Secrets (contracts/secrets.md) ----------------------------------------------------------
+
+    const SECRET_RUN: &str = "6a1d0f2e-5ec2-4000-8000-0000000000c1";
+    const SECRET_VALUE: &str = "ref-stripe-value-0123456789";
+
+    fn secret_context() -> Arc<RunContext> {
+        let body = json!({
+            "run": { "id": SECRET_RUN, "workspaceId": "w", "kind": "task", "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+            "instruction": "Work on the task DEV-12: Charge the test card",
+            "model": { "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-workspace-real-key", "baseUrl": "http://127.0.0.1:9/v1" },
+            "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{SECRET_RUN}") },
+            "rules": { "*": "ask" },
+            "budget": { "maxCostCents": 100, "maxMinutes": 30 },
+            "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
+            "workspace": { "id": "w", "name": "Acme" },
+            "secrets": [{ "name": "STRIPE_SECRET_KEY", "valueRef": "ref-stripe", "ask": false, "scope": "/Development/web" }],
+        });
+        Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn gives_the_agent_its_secrets_and_masks_them_in_every_event() {
+        let setup = setup(Box::new(|run, callbacks, _stop| {
+            Box::pin(async move {
+                // What the agent's process gets where acp.rs starts it: its own variables win.
+                let mut env = BTreeMap::from([(
+                    "OPENCODE_CONFIG".to_string(),
+                    "/etc/otterflo/opencode.json".to_string(),
+                )]);
+                crate::secrets::add_env(&run.run_id, &mut env);
+                assert_eq!(env["STRIPE_SECRET_KEY"], SECRET_VALUE);
+                assert_eq!(env["OPENCODE_CONFIG"], "/etc/otterflo/opencode.json");
+                assert!(run.instruction.contains(
+                    "Set as environment variables in your sandbox for this run: STRIPE_SECRET_KEY."
+                ));
+                assert!(!run.instruction.contains(SECRET_VALUE));
+                callbacks.event(HarnessEvent::Delta("The key is ref-stri".into()));
+                callbacks.event(HarnessEvent::Delta(format!(
+                    "pe-value-0123456789, and {SECRET_VALUE}."
+                )));
+                callbacks.event(HarnessEvent::StepStarted {
+                    step_id: "s1".into(),
+                    name: "shell".into(),
+                    server: "sandbox".into(),
+                    title: format!("echo {SECRET_VALUE}"),
+                    input: Some(json!({ "command": format!("curl -u {SECRET_VALUE}: https://api.stripe.example") })),
+                });
+                callbacks.event(HarnessEvent::StepFinished {
+                    step_id: "s1".into(),
+                    status: StepStatus::Ok,
+                    summary: format!("Printed {SECRET_VALUE}"),
+                });
+                HarnessResult::new(
+                    Status::Finished,
+                    format!("Charged the test card with {SECRET_VALUE}."),
+                )
+            })
+        }))
+        .await;
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = setup.coding.run(secret_context(), approvals, |_| {}).await;
+        assert!(matches!(ended, Ended::Finished(_)));
+        let events = setup.memory.of(SECRET_RUN);
+        for (kind, data) in &events {
+            assert!(
+                !data.to_string().contains("value-0123456789"),
+                "{kind}: {data}"
+            );
+        }
+        let text: String = events
+            .iter()
+            .filter(|(kind, _)| kind == "message.delta")
+            .map(|(_, data)| data["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            text,
+            "The key is [secret: STRIPE_SECRET_KEY], and [secret: STRIPE_SECRET_KEY]."
+        );
+        let started = &events.iter().find(|(k, _)| k == "step.started").unwrap().1;
+        assert_eq!(started["title"], "echo [secret: STRIPE_SECRET_KEY]");
+        assert_eq!(
+            started["input"]["command"],
+            "curl -u [secret: STRIPE_SECRET_KEY]: https://api.stripe.example"
+        );
+        let (kind, finished) = events.last().unwrap();
+        assert_eq!(kind, "run.finished");
+        assert_eq!(
+            finished["summary"],
+            "Charged the test card with [secret: STRIPE_SECRET_KEY]."
+        );
+        // The values leave memory with the run.
+        assert!(crate::secrets::env_for(SECRET_RUN).is_empty());
+
+        // A failed run's error is masked too.
+        let failing = setup_failing().await;
+        let approvals = Arc::new(TestApprovals {
+            api: failing.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let ended = failing
+            .coding
+            .run(secret_context(), approvals, |_| {})
+            .await;
+        assert!(matches!(ended, Ended::Failed(_)));
+        let events = failing.memory.of(SECRET_RUN);
+        let (kind, failed) = events.last().unwrap();
+        assert_eq!(kind, "run.failed");
+        assert_eq!(
+            failed["error"],
+            "The agent said: export STRIPE_SECRET_KEY=[secret: STRIPE_SECRET_KEY]"
+        );
+    }
+
+    async fn setup_failing() -> Setup {
+        setup(Box::new(|_run, _callbacks, _stop| {
+            Box::pin(async move {
+                HarnessResult::new(
+                    Status::Failed,
+                    format!("The agent said: export STRIPE_SECRET_KEY={SECRET_VALUE}"),
+                )
+            })
+        }))
+        .await
     }
 }

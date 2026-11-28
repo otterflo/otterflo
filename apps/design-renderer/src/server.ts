@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { bearer, checkCallToken } from './auth.js';
 import { Busy, Limiter } from './limiter.js';
-import { DrawError, type Drawer } from './drawer.js';
+import { DrawError, type Drawer, TooManyPages } from './drawer.js';
 import { BadRequest, parseRenderRequest } from './request.js';
 
 export const DEFAULTS = {
@@ -94,7 +94,12 @@ export function createRenderServer(options: ServerOptions): Server {
       const result = await limiter.run(() => options.drawer.render(parsed, deadline.signal), deadline.signal);
       log(`render ${parsed.format} ${parsed.artboards.length} artboard(s), ${body.length} bytes in, ${Date.now() - started} ms`);
       if (result.kind === 'pdf') {
-        res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': String(result.bytes.length), 'cache-control': 'no-store' });
+        res.writeHead(200, {
+          'content-type': 'application/pdf',
+          'content-length': String(result.bytes.length),
+          'cache-control': 'no-store',
+          'x-otterflo-pages': String(result.pages),
+        });
         res.end(result.bytes);
         return;
       }
@@ -104,6 +109,7 @@ export function createRenderServer(options: ServerOptions): Server {
     } catch (error) {
       if (error instanceof Busy) return fail(res, 503, 'unavailable', error.message, { 'retry-after': '5' });
       if (error instanceof DrawError) return fail(res, 400, 'invalid', error.message);
+      if (error instanceof TooManyPages) return fail(res, 413, 'too_large', error.message);
       if (deadline.signal.aborted) {
         log(`render stopped after ${Date.now() - started} ms: ${(deadline.signal.reason as Error | undefined)?.message ?? 'aborted'}`);
         return fail(res, 504, 'timeout', `The render took longer than ${Math.round(timeoutMs / 1000)} s.`);

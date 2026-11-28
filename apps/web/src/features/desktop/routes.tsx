@@ -11,7 +11,10 @@ function requireDesktop(to: string) {
   };
 }
 
-/** Settings › This Mac: Overview (D16), Drives (D17) and Claude Code (D13), under `/w/{ws}/settings`. */
+/**
+ * Settings › This Mac: Overview (D16), Drives (D17), a workspace on this Mac as a drive or a
+ * workspace folder (D18a, D18b) and Claude Code (D13), under `/w/{ws}/settings`.
+ */
 export function desktopSettingsRoutes(settings: AnyRoute): AnyRoute[] {
   const page = (path: string, component: ReturnType<typeof lazyRouteComponent>) =>
     createRoute({
@@ -27,6 +30,7 @@ export function desktopSettingsRoutes(settings: AnyRoute): AnyRoute[] {
   return [
     page("this-mac", lazyRouteComponent(() => import("./this-mac-page"), "ThisMacPage")),
     page("this-mac/drives", lazyRouteComponent(() => import("./drives-page"), "DrivesPage")),
+    page("this-mac/drives/$drive", lazyRouteComponent(() => import("./folder-page"), "FolderPage")),
     page("this-mac/claude-code", lazyRouteComponent(() => import("./claude-code-page"), "ClaudeCodePage")),
   ];
 }

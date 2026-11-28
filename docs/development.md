@@ -15,6 +15,8 @@ Otterflo uses the local port block 4300.
 | 4371 | Object storage (S3-compatible, versitygw) | |
 | 4379 | Redis | |
 | 4310 | The runner's model proxy, inside Docker only | |
+| 4311 | The runner's git proxy, for repo checkouts and pushes, inside Docker only: `contracts/agent-runs.md`, "Git proxy" | |
+| 4312 | The runner's storage proxy, for the workspace view, with `WORKSPACE_VIEW=fuse` only (E2B; off by default): `contracts/agent-runs.md`, "Storage proxy" | |
 | none | `demo-db`, the demo data source (Postgres), inside Docker only: see "Demo database" | |
 | 4304 | `design-renderer`, design screenshots and exports (headless Chromium), on an internal network only: see "Design renderer" | |
 
@@ -78,11 +80,20 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `SMTP_URL` | `smtp://mailpit:1025` | `smtp://localhost:4325` |
 | `MAIL_FROM` | `Otterflo <hello@otterflo.localhost>` | same |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional | optional |
+| `GITHUB_PROVIDER` | unset (`direct`) | unset (`direct`). What talks to GitHub (`contracts/github.md`, "Providers"): `direct` (our GitHub App), `fake` (in memory; the e2e suite uses it; never in production) or `primaryapi` (a placeholder: GitHub stays off) |
+| `GITHUB_FAKE_SEED` | unset | unset. With `GITHUB_PROVIDER=fake`, a JSON file of installations, repos, branches, pull requests and checks the fake starts with (`contracts/github.md`, "Providers"). A repo's `gitUrl` can be a local bare repo the runner can read (`file:///…`), so mirrors and reads work against it in development |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET` | unset | unset. The direct provider's GitHub App, all three or none: GitHub is off without them. The key is a file; never commit it |
+| `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | unset | unset. The App's name in its URL (the install link), and its OAuth client (proves who installed it; required in production) |
+| `GITHUB_API_URL`, `GITHUB_URL` | unset (`https://api.github.com`, `https://github.com`) | the same |
+| `GIT_PROXY_URL` | unset (`http://models.otterflo.internal:4311`) | unset. The runner's git proxy as sandboxes reach it; the runner's own `GIT_PROXY_URL` wins |
+| `GIT_COMMIT_EMAIL` | unset (`agents@otterflo.invalid`) | the same. The address on agents' commits |
 | `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` | `local-only-agents-service-token` |
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
 | `DESIGN_RENDERER_URL` | `http://design-renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Design renderer" |
 | `ALLOW_PRIVATE_MODEL_ENDPOINTS` | unset (`true`) | unset (`true`). See "Private model endpoints" below |
 | `MCP_APPROVAL_TIMEOUT_SECONDS` | unset (`300`) | unset (`300`). How long the MCP server holds an agent's tool call under Ask for the person's answer; at most 540 |
+| `SESSION_TTL_HOURS` | unset (`24`) | unset (`24`). How long a session lasts without a run (`contracts/agent-runs.md`, "Sessions"); then the next run starts a new one. Set it the same as the runner's |
+| `ROUTINE_JITTER_SECONDS` | unset (`120`) | unset (`120`). Scheduled routine firings start up to this many seconds after their slot, a fixed delay per routine (`contracts/routines.md`, "Jitter"). `0` turns it off |
 | `DEV_VERIFIED_AGENTS` | unset | unset. Development only: coding agents to treat as verified, comma-separated (`codex`), so a run can start them before the registry marks them verified. Ignored when `NODE_ENV=production` |
 | `INCLUDED_MODELS_PROVIDER` | `openai-compatible` (the scripted model, below) | unset. Included models (`contracts/agent-runs.md`, "Model resolution and included models"): the provider (`anthropic`, `openai`, `google`, `mistral` or `openai-compatible`) of the models the deployment includes for workspaces without a provider of their own. Unset: none, as on a self-hosted install |
 | `INCLUDED_MODELS_API_KEY` | unset | unset. Their key. Required except for `openai-compatible`. Read from the environment only: never stored, returned, logged or sent to a remote runner |
@@ -127,6 +138,8 @@ The runner carries out every agent run (`contracts/agent-runs.md`), the built-in
 | `MODEL_PROXY_HOST`, `MODEL_PROXY_PORT` | `0.0.0.0`, `4310` |
 | `MODEL_PROXY_URL` | `http://models.otterflo.internal:4310` |
 | `MODEL_PROXY_ANTHROPIC_URL` | `${MODEL_PROXY_ANTHROPIC_URL:-https://api.anthropic.com}`. The Claude Code smoke points it at a scripted model |
+| `SANDBOX_PROVIDER` | `${SANDBOX_PROVIDER:-docker}`: `docker`, or `e2b` for sandboxes on E2B (`apps/runner/README.md`, "E2B"), with `E2B_API_KEY` in `apps/runner/.env` |
+| `MODEL_PROXY_PUBLIC_URL`, `SANDBOX_MCP_PUBLIC_URL` | `${…:-}`, unset: the model proxy and the MCP gateway at public addresses, for E2B sandboxes. `apps/runner/scripts/e2b-spike.sh` sets them to temporary tunnels |
 | `ALLOW_PRIVATE_SOURCES` | `true`: data sources may be on private networks, as `demo-db` is. Set it to `false` on a server many workspaces share, so a source can't point at the deployment's own databases (`contracts/data-sources.md`) |
 
 - `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are a development fallback, used only when a workspace has no model provider for a run's model. They cost money; leave them unset unless you want real model calls. The runner's debug builds, the one in Docker included, read them from `apps/runner/.env`, which is never committed.
@@ -136,7 +149,7 @@ The runner carries out every agent run (`contracts/agent-runs.md`), the built-in
 
 ## Sandboxes
 
-Every run works in a Docker container of its own, made from a sandbox image (`sandbox/`): the built-in agent's, or a coding agent's (OpenCode, Claude Code, Codex). The runner tells the API which coding agents it can run: those whose image is on the machine. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image. To try it end to end in development, set `DEV_VERIFIED_AGENTS=codex` for the API (in `apps/api/.env`); production ignores it.
+Every run works in a Docker container, made from a sandbox image (`sandbox/`) and shared by the runs of its session: a chat or a task plus its person, paused between runs (`contracts/agent-runs.md`, "Sessions"). The image is the built-in agent's, or a coding agent's (OpenCode, Claude Code, Codex). The runner tells the API which coding agents it can run: those whose image is on the machine. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image. To try it end to end in development, set `DEV_VERIFIED_AGENTS=codex` for the API (in `apps/api/.env`); production ignores it.
 
 Build the OpenCode image with:
 
@@ -164,7 +177,7 @@ Sandboxes never share a network, so they can't reach each other. The API, storag
 - **Subnets.** Each network is a /28 from `SANDBOX_SUBNETS` (default `10.213.0.0/16`, 4096 networks), not from Docker's address pools, which hold only a few dozen networks. Pick another range if that one is in use on your network.
 - **Internet access follows the run's `webfetch` rule.** With `SANDBOX_EGRESS=true` (for example `SANDBOX_EGRESS=true make up`), a run whose `webfetch` rule is Allowed (or whose mode allows every tool) also joins `otterflo-sandbox-egress`, a bridge network with the internet and with traffic between its containers off. Ask and Off mean no internet: a sandbox can't ask before each connection. `SANDBOX_EGRESS` stays the ceiling: without it, no sandbox gets the internet. Egress reaches the open internet, the host's network and cloud metadata addresses too, so keep it off unless runs need it (package installs, web fetches). The model provider's web search and fetch follow the same rule: the model proxy refuses them otherwise (`contracts/agent-runs.md`, "Model proxy").
 - **Disk.** The image's files are read only. Every folder the sandbox can write is a tmpfs volume of its own, removed with the sandbox: the workdir (1 GiB), the agent's home (512 MiB), `/tmp` (512 MiB), `/var/tmp` (256 MiB), `/run/lock`, and the folders where the runner puts the agents' settings (`/etc/otterflo/run`, `/etc/claude-code`). So a run can't fill the host's disk. What they hold counts toward the sandbox's memory limit.
-- **Leftovers.** A runner that starts again removes the sandboxes and networks it left behind, by its label. A sandbox kept because its files could not be saved stays for its hour, so they can be recovered.
+- **Leftovers.** A runner that starts again removes the sandboxes and networks it left behind, by its label, except its sessions': the next run in each session reconnects to its sandbox. A sandbox kept because its files could not be saved stays for its hour, so they can be recovered.
 
 No model key and no MCP token for another run ever enters a sandbox. The run's MCP token does: the agent's shell can read it, and the MCP server applies the run's rules to every call made with it.
 
@@ -185,11 +198,14 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 | Command | What it runs |
 |---|---|
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
+| `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` | Dependency caches (`contracts/agent-runs.md`, "Dependency caches"): a Node and a Rust repo whose second run starts from the cache. It reaches npm's registry. With `OTTERFLO_RUNNER_E2B=1` too, a cache template on E2B (it costs a little E2B time) |
 | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke` | OpenCode on a task and the built-in agent in a chat, against the running stack: the runner, the internal network and the MCP gateway. The scripted model runs in the `app` container |
 | `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
+| `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in `apps/runner/.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
+| `apps/runner/scripts/e2b-view.sh` | Opt-in, the same way: the workspace view in a live E2B sandbox, through a temporary tunnel to the storage proxy (`contracts/workspace-view.md`, "Runs") |
 | `pnpm --filter @otterflo/otterflo-agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
 
-Each needs the images it runs, and skips without them. Their containers and networks are removed when the run ends.
+Each needs the images it runs, and skips without them. Their containers and networks are removed when they end: the smoke test's runs keep their sessions' sandboxes until its Start fresh removes them.
 
 ### Included models in development
 
@@ -238,7 +254,7 @@ The values above are for local development only. Production secrets never go in 
 
 ## Design renderer
 
-`design-renderer` (`apps/design-renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"). It runs `playwright-core` 1.65.1 in Playwright's image `mcr.microsoft.com/playwright:v1.65.1-noble`, whose browser matches it: change both together (`apps/design-renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
+`design-renderer` (`apps/design-renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"), and prints the PDFs `convert_document` makes (`contracts/documents.md`, "The renderer's paged PDFs"). It runs `playwright-core` 1.65.1 in Playwright's image `mcr.microsoft.com/playwright:v1.65.1-noble`, whose browser matches it: change both together (`apps/design-renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
 
 - **Reach.** It is on the compose network `renderer` (`internal: true`), with the `app` container and nothing else, so it has no way out. It publishes no port and nginx has no route to it. The API reaches it at `DESIGN_RENDERER_URL`.
 - **Its key.** The API signs each call with a short-lived token, keyed by BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", STORAGE_SERVICE_TOKEN)`, the way download links derive theirs. The renderer gets that key as `RENDERER_KEY` (64 hex characters) and never the service token. For another token: `printf %s "$STORAGE_SERVICE_TOKEN" | docker run --rm -i otterflo-design-renderer:local node dist/derive-key.js`.
@@ -277,6 +293,8 @@ The compose profile `remote-runner` runs the runner in remote mode (`contracts/r
 
 `apps/api/test/remote-runners.e2e-spec.ts` plays the runner over HTTP, and its last block starts `otterflo-runner remote` in the `runner` container against demo-db (skipped, saying why, without them).
 
+A person's own Mac (`contracts/remote-runners.md`, "A person's Mac") is a runner token for one person, made by the desktop app when they turn on Run my tasks on this Mac; it needs no compose profile. `apps/api/test/mac-runs.e2e-spec.ts` plays the app on a Mac over HTTP, and the desktop app's `tests/mac_runs_live.rs` runs a task on it against `make up` with a scripted Claude Code ("The desktop app").
+
 ## The desktop app
 
 The Otterflo app for macOS (`apps/desktop`, `contracts/desktop.md`) is the one part that builds and runs on the host Mac, not in Docker: it is a Mac app, signed with the Mac's keys, with a File Provider extension. It needs Xcode, the Rust toolchain in `rust-toolchain.toml` and the Node and pnpm above. Its Rust code is a cargo workspace of its own (`apps/desktop/src-tauri`, with `apps/desktop/hook`), outside the repository's, so `make test` in Docker never builds it.
@@ -285,8 +303,10 @@ The Otterflo app for macOS (`apps/desktop`, `contracts/desktop.md`) is the one p
 |---|---|
 | A debug app, `src-tauri/target/debug/bundle/macos/Otterflo.app` | `pnpm tauri:build:debug` |
 | A release build | `pnpm tauri:build` |
-| Unit tests (the app and the hook helper) | `cargo test --workspace --manifest-path src-tauri/Cargo.toml` |
+| Unit tests (the app and the hook helper), a workspace folder against the dev stack (`src-tauri/tests/folder_live.rs`), and a task run on this Mac with a scripted Claude Code (`src-tauri/tests/mac_runs_live.rs`, which needs `node`). The live ones say so and pass without `make up` | `cargo test --workspace --manifest-path src-tauri/Cargo.toml` |
 | Lints | `cargo clippy --workspace --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings` |
+| The drive extension's Swift logic | `cd macos/OtterfloDriveKit && swift test` |
+| The drive extension compiles, unsigned (no signing identity needed) | `bash ../../crates/otterflo-sync/scripts/swift-bindings.sh`, then in `macos`: `xcodebuild -project OtterfloDrive.xcodeproj -target OtterfloDrive -configuration Debug CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build` (its output goes to `macos/build`, which git ignores) |
 
 - **Which Otterflo.** The windows load the web app from its address, and the app calls the API at `api.` beside it: `OTTERFLO_WEB_URL` and `OTTERFLO_API_URL`, read when the app starts or, failing that, when it is built. Debug builds default to the dev stack (`http://app.otterflo.localhost:4300`), release builds to `https://app.otterflo.com`. The web app isn't bundled; whatever serves it must be built for the same API (`VITE_API_URL`, `VITE_STORAGE_URL`). App Transport Security allows plain HTTP to `*.otterflo.localhost` only (`src-tauri/Info.plist`).
 - **Signing.** Builds sign with the one identity `macos/scripts/signing-identity.sh` allows: the SHA-1 in `macos/Signing.local.xcconfig` (`OTTERFLO_SIGNING_IDENTITY`), whose certificate must belong to `DEVELOPMENT_TEAM`. Never a name such as "Apple Development": a Mac can hold several teams' identities. Without a team, the app is signed to run locally, accounts go in the login keychain, and the drive extension can't load (`contracts/desktop.md`, "Signing the app").
@@ -299,9 +319,11 @@ The Otterflo app for macOS (`apps/desktop`, `contracts/desktop.md`) is the one p
 | `OTTERFLO_OPEN_WITH=<program>` | Opens links (the sign-in page) with that program instead of the default browser, which may hold your own session. Tests capture the sign-in address this way and open it in a browser of their own |
 | `OTTERFLO_DRIVES=folders` | Drives as plain folders under `~/Otterflo`, without the File Provider extension |
 | `OTTERFLO_OPEN_MENU_BAR=1` | Opens the menu bar extra's panel once, a few seconds after start, the way a click does |
+| `OTTERFLO_CLAUDE_ACP=<program>` | Starts that program, which must speak ACP, instead of Claude Code's adapter for a run sent to this Mac ("Run my tasks on this Mac"). The live check uses a scripted one, so no run calls a model or uses your Claude login |
 
-- **Claude Code.** The app only ever runs `claude --version` and `claude mcp add|remove`. To try Connect without touching your own Claude Code, start the app with `CLAUDE_CONFIG_DIR` set to an empty folder: `claude mcp …` and the hook's `settings.json` then go there, and `CLAUDE_CONFIG_DIR=<that folder> claude mcp list`, run in the drive's folder, shows the connection.
+- **Claude Code.** The app runs `claude --version`, `claude auth status` (it keeps only the email and the plan) and `claude mcp add|remove`. For a task or chat run the person sends to this Mac, it also starts `claude-agent-acp` (Claude Code's ACP adapter, installed by the person: `npm install -g @agentclientprotocol/claude-agent-acp`) with `CLAUDE_CODE_EXECUTABLE` naming their own `claude`, so it runs on their own Claude plan. To try Run my tasks on this Mac without your Claude login, use a debug build with `OTTERFLO_CLAUDE_ACP` (above). To try Connect without touching your own Claude Code, start the app with `CLAUDE_CONFIG_DIR` set to an empty folder: `claude mcp …` and the hook's `settings.json` then go there, and `CLAUDE_CONFIG_DIR=<that folder> claude mcp list`, run in the drive's folder, shows the connection.
 - **The web pages** for the app (`apps/web/src/features/desktop`) run in the dev server like the rest of the web app, and show only when `window.otterfloDesktop` is there.
+- **Workspace folders** (`contracts/desktop.md`, "Workspace folder") sync in the app itself, not in the drive extension: the app links the sync engine (`crates/otterflo-sync`, a path dependency, so its Rust dependencies are in the app's `Cargo.lock` too, at the versions the repository's lock has). Their repo folders are cloned with your own `git`: to try them without touching your own setup, give the app a `GIT_CONFIG_GLOBAL` of its own. Try a workspace folder in a temporary folder, never in a project you work in.
 
 ## Webhooks
 
@@ -309,6 +331,7 @@ Routines can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (
 
 - **The API.** The route is `@Public()`: no session or API key, only its HMAC signature (`Otterflo-Signature`). `configureApp` (`apps/api/src/app.setup.ts`) reads its body raw, whatever its content type, before any other parser, so the signature covers exactly the bytes sent; more than 256 KB answers `413`.
 - **nginx.** `.docker/nginx/default.conf` sends `location /v1/hooks/` on `api.otterflo.localhost` to the API with `client_max_body_size 256k`, so a big body is cut off before it reaches the API. A production proxy must do the same: route `/v1/hooks/` with no auth in front of it, keep the body and its `Content-Type` as they are (no rewriting, no decompressing), pass `Otterflo-Signature` on, and cap the body at 256 KB. Try it locally with `curl -X POST http://api.otterflo.localhost:4300/v1/hooks/<hookId> -H 'content-type: application/json' -H "otterflo-signature: t=$(date +%s),v1=<hex>" -d '{}'`.
+- **GitHub's webhooks** come to `POST /v1/github/webhooks` the same way: `@Public()`, signed (`X-Hub-Signature-256`), read raw by `configureApp`, at most 25 MB (`contracts/github.md`, "Webhooks"). In development they need a tunnel from GitHub; the e2e suite signs its own with the fake provider (`GITHUB_PROVIDER=fake`).
 - **The scheduler.** Every API instance runs the routines' scheduler every 15 seconds and reads `otterflo:changes` with the group `api-routines`; they share the work through Postgres (`FOR UPDATE SKIP LOCKED`) and Redis, so add instances freely.
 
 ## Data retention

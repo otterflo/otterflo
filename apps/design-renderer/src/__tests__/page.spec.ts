@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fontFaces, pageHtml, styleText } from '../page.js';
+import { fontFaces, pageHtml, pagedCss, styleText } from '../page.js';
 import type { RenderFont } from '../request.js';
 
 const font: RenderFont = { family: 'DM Sans', weight: '400', style: 'normal', bytes: Buffer.from('wOF2') };
@@ -40,5 +40,13 @@ describe('pageHtml', () => {
       '@font-face { font-family: "DM Sans"; font-weight: 400; font-style: normal; font-display: block; src: url("https://design.invalid/fonts/0"); }\n' +
         '@font-face { font-family: "DM Sans"; font-weight: 700; font-style: italic; font-display: block; src: url("https://design.invalid/fonts/1"); }',
     );
+  });
+});
+
+describe('paged PDFs', () => {
+  it("sets the page box after the call's CSS, so the call can't change it", () => {
+    expect(pagedCss({ size: 'letter', margin: 72 })).toBe('@page { size: 816px 1056px; margin: 72px; }\nhtml, body { background: #ffffff; }');
+    const html = pageHtml({ id: 'document', width: 672, height: null, html: '<div data-artboard data-oid="document"><p>Hi</p></div>' }, '@page { size: 10px 10px; }', [], { size: 'a4', margin: 48 });
+    expect(html.indexOf('@page { size: 794px 1123px; margin: 48px; }')).toBeGreaterThan(html.indexOf('@page { size: 10px 10px; }'));
   });
 });

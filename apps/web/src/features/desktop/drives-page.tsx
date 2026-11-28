@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   AlertDialog,
@@ -10,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
-import { Button } from "@otterflo/ui/components/button";
+import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +31,7 @@ import {
   ArrowReloadHorizontalIcon,
   CloudIcon,
   Delete02Icon,
+  FolderCodeIcon,
   FolderOpenIcon,
   HugeiconsIcon,
   InformationCircleIcon,
@@ -41,7 +43,8 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { SettingsPage } from "@/features/settings/settings-page";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { accountInitials, afterSignOut, staysSignedIn } from "./accounts";
-import { bridgeErrorMessage, type DesktopAccount, type DesktopDrive, type DriveSyncStatus } from "./bridge";
+import { bridgeErrorMessage, desktopFolders, type DesktopAccount, type DesktopDrive, type DriveSyncStatus } from "./bridge";
+import { folderTarget } from "./folder";
 import { useClaudeCodeActions } from "./claude-code-actions";
 import { drivesByAccount, formatBytes, spaceShares } from "./format";
 import { useBridge, useDesktopAccounts, useDesktopDrives, useSyncStatus } from "./queries";
@@ -64,7 +67,10 @@ export function DrivesPage() {
   const claude = useClaudeCodeActions();
   const [working, setWorking] = useState<string | null>(null);
   const [removing, setRemoving] = useState<DesktopDrive | null>(null);
+  const [stopping, setStopping] = useState<DesktopDrive | null>(null);
   const [signingOut, setSigningOut] = useState<DesktopAccount | null>(null);
+  const navigate = useNavigate();
+  const folders = desktopFolders(bridge);
 
   async function act(id: string, action: () => Promise<void>) {
     setWorking(id);
@@ -78,6 +84,11 @@ export function DrivesPage() {
   }
 
   const setDrive = (drive: DesktopDrive, on: boolean) => {
+    // A workspace folder (D18b) stops syncing; its files stay.
+    if (!on && drive.mode === "folder") {
+      setStopping(drive);
+      return;
+    }
     const pending = sync.data?.find((status) => status.driveId === drive.id)?.pending ?? 0;
     // Turning a drive off removes its files from this Mac: ask when something hasn't uploaded.
     if (!on && (pending > 0 || drive.claudeCode)) {
@@ -127,6 +138,7 @@ export function DrivesPage() {
                 onReveal={(drive) => drive.path && void act(drive.id, () => bridge.revealInFinder(drive.path!))}
                 onConnect={(drive) => claude.actions.connect(drive)}
                 onDisconnect={(drive) => void claude.actions.disconnect(drive)}
+                onFolder={folders ? (drive) => void navigate(folderTarget(drive.id)) : null}
                 connectDisabled={!claude.status.data?.installed}
               />
             );
@@ -163,6 +175,31 @@ export function DrivesPage() {
               }}
             >
               Remove drive
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={stopping !== null} onOpenChange={(open) => (open ? undefined : setStopping(null))}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop syncing {stopping?.displayPath}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The folder and everything in it stay on this Mac, repos included. Changes there stop syncing with Otterflo.
+              {stopping?.claudeCode ? " Claude Code loses its connection to it, and its key is deleted." : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              shortcut="mod+enter"
+              onClick={() => {
+                const drive = stopping;
+                setStopping(null);
+                if (drive && folders) void act(drive.id, () => folders.setFolder(drive.workspace.id, null, { userId: drive.userId }));
+              }}
+            >
+              Stop syncing
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -251,6 +288,7 @@ function AccountCard({
   onReveal,
   onConnect,
   onDisconnect,
+  onFolder,
 }: {
   account: DesktopAccount | undefined;
   email: string;
@@ -266,6 +304,8 @@ function AccountCard({
   onReveal: (drive: DesktopDrive) => void;
   onConnect: (drive: DesktopDrive) => void;
   onDisconnect: (drive: DesktopDrive) => void;
+  /** Opens the workspace's page on this Mac (D18a, D18b); null when this app has no workspace folders. */
+  onFolder: ((drive: DesktopDrive) => void) | null;
 }) {
   const facts = [account?.name, `${drives.length} ${drives.length === 1 ? "workspace" : "workspaces"}`, current ? "this window’s account" : null].filter(Boolean);
   return (
@@ -316,6 +356,7 @@ function AccountCard({
             onReveal={() => onReveal(drive)}
             onConnect={() => onConnect(drive)}
             onDisconnect={() => onDisconnect(drive)}
+            onFolder={onFolder ? () => onFolder(drive) : null}
           />
         ))}
       </div>
@@ -333,6 +374,7 @@ function DriveRow({
   onReveal,
   onConnect,
   onDisconnect,
+  onFolder,
 }: {
   drive: DesktopDrive;
   sync: DriveSyncStatus | undefined;
@@ -343,8 +385,10 @@ function DriveRow({
   onReveal: () => void;
   onConnect: () => void;
   onDisconnect: () => void;
+  onFolder: (() => void) | null;
 }) {
-  const renamed = drive.on && drive.name !== drive.workspace.name;
+  const folder = drive.mode === "folder";
+  const renamed = drive.on && !folder && drive.name !== drive.workspace.name;
   const busy = sync && (sync.state === "syncing" || sync.pending > 0);
   return (
     <div role="row" className="flex h-12 shrink-0 items-center border-b border-border pr-3 pl-4 last:border-b-0">
@@ -369,11 +413,20 @@ function DriveRow({
         {working ? (
           <Spinner className="size-3.5 text-muted-foreground" aria-label="Working" />
         ) : (
-          <Switch checked={drive.on} onCheckedChange={(on) => onSetDrive(on)} aria-label={`${drive.workspace.name} as a drive in Finder`} />
+          <Switch
+            checked={drive.on}
+            onCheckedChange={(on) => onSetDrive(on)}
+            aria-label={folder ? `${drive.workspace.name} as a workspace folder` : `${drive.workspace.name} as a drive in Finder`}
+          />
         )}
       </span>
       <span role="cell" className="flex w-[196px] shrink-0">
-        {drive.on ? (
+        {folder && onFolder ? (
+          <Link {...folderTarget(drive.id)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "max-w-full font-normal")}>
+            <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.75} className="size-[13px] text-muted-foreground" />
+            <span className="truncate font-mono text-[11.5px]">{drive.displayPath}</span>
+          </Link>
+        ) : drive.on ? (
           <FilesMenu drive={drive} onKeep={onKeep} />
         ) : (
           <span className="text-xs text-muted-foreground">Not in Finder</span>
@@ -395,27 +448,39 @@ function DriveRow({
             Connect
           </Button>
         )}
-        {drive.on ? (
+        {drive.on || onFolder ? (
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${drive.workspace.name}`} />}>
               <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuItem onClick={onReveal}>
-                <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
-                Show in Finder
-              </DropdownMenuItem>
+            <DropdownMenuContent align="end" className="w-56">
+              {onFolder ? (
+                <DropdownMenuItem onClick={onFolder}>
+                  <HugeiconsIcon icon={FolderCodeIcon} strokeWidth={1.5} />
+                  {folder ? "Workspace folder" : "Use a workspace folder…"}
+                </DropdownMenuItem>
+              ) : null}
+              {drive.on ? (
+                <DropdownMenuItem onClick={onReveal}>
+                  <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
+                  Show in Finder
+                </DropdownMenuItem>
+              ) : null}
               {drive.claudeCode ? (
                 <DropdownMenuItem variant="destructive" onClick={onDisconnect}>
                   <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
                   Remove Claude Code connection
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={() => onSetDrive(false)}>
-                <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
-                Remove from Finder
-              </DropdownMenuItem>
+              {drive.on ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={() => onSetDrive(false)}>
+                    <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+                    {folder ? "Stop syncing this folder" : "Remove from Finder"}
+                  </DropdownMenuItem>
+                </>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}

@@ -183,6 +183,21 @@ pub struct RunContext {
     /// How long a coding agent's approval card waits (MCP_APPROVAL_TIMEOUT_SECONDS).
     #[serde(default)]
     pub approval_timeout_seconds: Option<f64>,
+    /// The inline workspace map for the run's person (contracts/workspace-map.md), or null.
+    #[serde(default)]
+    pub workspace_map: Option<String>,
+    /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
+    /// paused between runs. None: a sandbox of its own, as a run without a session.
+    #[serde(default)]
+    pub session: Option<crate::sessions::SessionRef>,
+    /// The GitHub repos mounted in a task run's folder (contracts/github.md, "Runs"): checked out
+    /// in the sandbox, fetched and pushed through the git proxy.
+    #[serde(default)]
+    pub repos: Vec<crate::git_proxy::RepoContext>,
+    /// The secrets the run may get, without their values (contracts/secrets.md, "API to
+    /// runner"): fetched right before its agent starts.
+    #[serde(default)]
+    pub secrets: Vec<crate::secrets::SecretRef>,
     /// The context's own values the built-in agent's run file passes on, as the API sent them
     /// (`SHARED_KEYS`). Never the model's key or the MCP token.
     #[serde(skip)]
@@ -190,7 +205,7 @@ pub struct RunContext {
 }
 
 /// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
-pub const SHARED_KEYS: [&str; 7] = [
+pub const SHARED_KEYS: [&str; 8] = [
     "instruction",
     "history",
     "person",
@@ -198,6 +213,7 @@ pub const SHARED_KEYS: [&str; 7] = [
     "folder",
     "rules",
     "approvalTimeoutSeconds",
+    "workspaceMap",
 ];
 
 impl RunContext {

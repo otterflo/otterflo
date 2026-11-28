@@ -166,7 +166,7 @@ impl EventSink {
         let mut pending = self.pending.lock().unwrap();
         pending.text.push_str(text);
         if pending.text.chars().count() >= DELTA_MAX_CHARS {
-            let text = std::mem::take(&mut pending.text);
+            let text = self.sendable(&mut pending.text);
             drop(pending);
             self.enqueue_text(&text);
         } else if !pending.timer {
@@ -176,7 +176,7 @@ impl EventSink {
                 tokio::time::sleep(DELTA_FLUSH).await;
                 if let Some(sink) = me.upgrade() {
                     sink.pending.lock().unwrap().timer = false;
-                    sink.flush_text();
+                    sink.flush_sendable();
                 }
             });
         }
@@ -205,6 +205,7 @@ impl EventSink {
     pub async fn send_final(&self, kind: &str, mut data: Value) -> Result<(), String> {
         // The events before it go first; their own failures were logged as they happened.
         let _ = self.flush().await;
+        crate::secrets::mask_value(&self.run_id, &mut data);
         prepare(kind, &mut data);
         let mut tries = FINAL_RETRY_DELAYS.iter();
         loop {
@@ -226,13 +227,34 @@ impl EventSink {
         self.enqueue_text(&text);
     }
 
+    /// Sends the streamed text that can't be the start of a secret's value, and keeps the rest
+    /// for the next piece (contracts/secrets.md, "Masking"). All of it without secrets.
+    fn flush_sendable(&self) {
+        let text = self.sendable(&mut self.pending.lock().unwrap().text);
+        self.enqueue_text(&text);
+    }
+
+    /// Takes the part of `pending` that can go now, leaving the end that must wait.
+    fn sendable(&self, pending: &mut String) -> String {
+        let rest = pending.split_off(crate::secrets::hold_back(&self.run_id, pending));
+        std::mem::replace(pending, rest)
+    }
+
     fn enqueue_text(&self, text: &str) {
-        for piece in pieces(text, DELTA_PIECE_UNITS) {
-            self.enqueue("message.delta", json!({ "text": piece }));
+        // Masked whole, before it is cut in pieces.
+        let text = crate::secrets::mask_text(&self.run_id, text);
+        for piece in pieces(&text, DELTA_PIECE_UNITS) {
+            self.queue_event("message.delta", json!({ "text": piece }));
         }
     }
 
-    fn enqueue(&self, kind: &str, data: Value) {
+    /// Every event's strings are masked with the run's secrets before it is queued.
+    fn enqueue(&self, kind: &str, mut data: Value) {
+        crate::secrets::mask_value(&self.run_id, &mut data);
+        self.queue_event(kind, data);
+    }
+
+    fn queue_event(&self, kind: &str, data: Value) {
         let _ = self.queue.send(Item::Event(kind.to_string(), data));
     }
 }

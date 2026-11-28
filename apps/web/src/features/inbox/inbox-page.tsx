@@ -23,7 +23,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
-import { approvalLabel, approvalOutcome, approvalPlace, canAllow } from "@/features/chats/approval-text";
+import { approvalLabel, approvalOutcome, approvalPlace, canAllow, offersAlwaysAllow } from "@/features/chats/approval-text";
 import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/format";
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
@@ -513,15 +513,17 @@ function ExpandedApproval({
                 <Button variant="ghost" shortcut={APPROVAL_SHORTCUTS.deny} disabled={busy} onClick={() => onDenyingChange(true)}>
                   Deny
                 </Button>
-                <Button
-                  variant="outline"
-                  shortcut={APPROVAL_SHORTCUTS.always_allow}
-                  loading={deciding === "always_allow"}
-                  disabled={!allowable || (busy && deciding !== "always_allow")}
-                  onClick={() => onDecide("always_allow")}
-                >
-                  Always allow
-                </Button>
+                {offersAlwaysAllow(approval) ? (
+                  <Button
+                    variant="outline"
+                    shortcut={APPROVAL_SHORTCUTS.always_allow}
+                    loading={deciding === "always_allow"}
+                    disabled={!allowable || (busy && deciding !== "always_allow")}
+                    onClick={() => onDecide("always_allow")}
+                  >
+                    Always allow
+                  </Button>
+                ) : null}
                 <Button
                   shortcut={APPROVAL_SHORTCUTS.allow_once}
                   loading={deciding === "allow_once"}

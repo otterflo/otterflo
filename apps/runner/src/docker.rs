@@ -6,8 +6,9 @@
 //! aside for it (docs/development.md, "The Docker socket").
 
 use crate::sandbox::{
-    CreateOptions, DEFAULT_LIMITS, ErrorCode, ExecOptions, ExecResult, Limits, Sandbox,
-    SandboxError, SandboxFile, SandboxNetwork, SandboxProcess, SandboxProvider,
+    CreateOptions, DEFAULT_LIMITS, ErrorCode, ExecOptions, ExecResult, Limits,
+    ProviderCapabilities, Sandbox, SandboxError, SandboxFile, SandboxNetwork, SandboxProcess,
+    SandboxProvider,
 };
 use crate::text::from_sandbox;
 use async_trait::async_trait;
@@ -25,6 +26,8 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 pub const SANDBOX_LABEL: &str = "dev.otterflo.sandbox";
 /// Label on a sandbox's own network, next to the sandbox's labels.
 pub const RUN_NETWORK_LABEL: &str = "dev.otterflo.sandbox.network";
+/// Label with the folder a sandbox's commands run in, so `connect` finds it again.
+pub const WORKDIR_LABEL: &str = "dev.otterflo.sandbox.workdir";
 pub const DEFAULT_EGRESS_NETWORK: &str = "otterflo-sandbox-egress";
 pub const DEFAULT_RUN_SUBNETS: &str = "10.213.0.0/16";
 /// Each run network is a /28: the bridge, the sandbox and the containers that join it.
@@ -82,6 +85,8 @@ pub struct ContainerSpec {
     /// The image's files can't be changed: the sandbox writes only to `mounts`.
     pub read_only_root: bool,
     pub mounts: Vec<DiskMount>,
+    /// Named volumes, which outlive the container: dependency caches (`dep_cache.rs`).
+    pub volumes: Vec<crate::sandbox::VolumeMount>,
 }
 
 /// A folder the sandbox may write to: a tmpfs volume of its own, removed with the sandbox, so
@@ -194,6 +199,9 @@ pub struct ContainerInfo {
     pub workdir: String,
     /// IP address by network name.
     pub networks: HashMap<String, String>,
+    pub labels: BTreeMap<String, String>,
+    /// Docker's state: `running`, `paused`, `exited`, `created`, …
+    pub state: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,6 +280,17 @@ pub trait Engine: Send + Sync {
         max_bytes: u64,
     ) -> Result<Option<Vec<u8>>, SandboxError>;
     async fn rename_container(&self, id: &str, name: &str) -> Result<(), SandboxError>;
+    /// Freezes a container's processes (`docker pause`).
+    async fn pause_container(&self, id: &str) -> Result<(), SandboxError>;
+    /// Thaws a paused container (`docker unpause`).
+    async fn unpause_container(&self, id: &str) -> Result<(), SandboxError>;
+    /// A container's memory use in bytes, less the file cache the kernel can drop, as
+    /// `docker stats` counts it. None when Docker doesn't say.
+    async fn memory_usage(&self, id: &str) -> Result<Option<u64>, SandboxError>;
+    /// Removes a named volume (a dependency cache). False: it wasn't there.
+    async fn remove_volume(&self, _name: &str) -> Result<bool, SandboxError> {
+        Ok(false)
+    }
 }
 
 // --- The provider ------------------------------------------------------------------------------
@@ -379,6 +398,28 @@ impl DockerProvider {
             ));
         }
         self.remove(labels, |_| true).await
+    }
+
+    /// Removes the sandboxes with all of `labels` but sessions' (their `dev.otterflo.session`
+    /// label is in `live`), and their networks: what a runner left behind when it stopped.
+    pub async fn remove_left_behind(
+        &self,
+        labels: &BTreeMap<String, String>,
+        live: &std::collections::HashSet<String>,
+    ) -> Result<usize, SandboxError> {
+        if labels.is_empty() {
+            return Err(SandboxError::new(
+                ErrorCode::Invalid,
+                "Name at least one label, so this never removes every sandbox.",
+            ));
+        }
+        self.remove(labels, |found| {
+            found
+                .labels
+                .get(crate::sessions::SESSION_LABEL)
+                .is_none_or(|label| !live.contains(label))
+        })
+        .await
     }
 
     /// Removes sandboxes made longer ago than `older_than`, and their networks.
@@ -624,6 +665,9 @@ impl SandboxProvider for DockerProvider {
             "dev.otterflo.sandbox.created".into(),
             chrono::Utc::now().to_rfc3339(),
         );
+        if let Some(workdir) = options.workdir.as_deref().filter(|w| !w.is_empty()) {
+            container_labels.insert(WORKDIR_LABEL.into(), workdir.into());
+        }
         let spec = ContainerSpec {
             image: image.clone(),
             cmd: self.options.command.clone(),
@@ -644,14 +688,29 @@ impl SandboxProvider for DockerProvider {
             pids_limit: limits.pids,
             init: self.options.init,
             read_only_root: self.options.disk.is_some(),
+            // A named volume at a writable folder's path takes the place of its tmpfs.
             mounts: self
                 .options
                 .disk
                 .as_ref()
                 .map(|disk| disk.mounts(options.workdir.as_deref().unwrap_or("/workspace")))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|mount| !options.volumes.iter().any(|v| v.target == mount.target))
+                .collect(),
+            volumes: options.volumes.clone(),
         };
-        let writable: Vec<String> = spec.mounts.iter().map(|m| m.target.clone()).collect();
+        let writable: Vec<String> = spec
+            .mounts
+            .iter()
+            .map(|m| m.target.clone())
+            .chain(
+                spec.volumes
+                    .iter()
+                    .filter(|v| !v.read_only)
+                    .map(|v| v.target.clone()),
+            )
+            .collect();
         let remove_run_network = || async {
             if let Some(run_network) = &run_network {
                 let _ = remove_network(self.engine.as_ref(), run_network).await;
@@ -706,6 +765,79 @@ impl SandboxProvider for DockerProvider {
                 remove_run_network().await;
                 Err(error)
             }
+        }
+    }
+
+    /// Finds a sandbox container by id or name, unpauses it, and checks it answers. Only
+    /// containers with the sandbox label count: never another container on the host. A sandbox
+    /// that stopped (its tmpfs volumes went with it) is removed and answers `NotFound`.
+    async fn connect(&self, id: &str) -> Result<Arc<dyn Sandbox>, SandboxError> {
+        let gone = || SandboxError::new(ErrorCode::NotFound, format!("The sandbox {id} is gone."));
+        let info = match self.engine.inspect_container(id).await {
+            Ok(info) => info,
+            Err(error) if error.code == ErrorCode::NotFound => return Err(gone()),
+            Err(error) => return Err(error),
+        };
+        if info.labels.get(SANDBOX_LABEL).map(String::as_str) != Some("1") {
+            return Err(gone());
+        }
+        // A sandbox's own network is named as it was made, which a kept sandbox's name no longer is.
+        let name = kept_until(&info.name)
+            .map(|(original, _)| original)
+            .unwrap_or_else(|| info.name.clone());
+        let run_network = match &self.options.run_networks {
+            Some(_) if self.engine.network_exists(&name).await? => Some(name.clone()),
+            _ => None,
+        };
+        match info.state.as_str() {
+            "running" => {}
+            "paused" => self.engine.unpause_container(&info.id).await?,
+            // Stopped, its files went with its tmpfs volumes: nothing to go back to.
+            _ => {
+                let _ = self.engine.remove_container(&info.id).await;
+                if let Some(network) = &run_network {
+                    let _ = remove_network(self.engine.as_ref(), network).await;
+                }
+                return Err(gone());
+            }
+        }
+        let workdir = info
+            .labels
+            .get(WORKDIR_LABEL)
+            .cloned()
+            .filter(|w| !w.is_empty())
+            .or_else(|| Some(info.workdir.clone()).filter(|w| !w.is_empty()))
+            .unwrap_or_else(|| "/".into());
+        let writable = self
+            .options
+            .disk
+            .as_ref()
+            .map(|disk| disk.mounts(&workdir))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mount| mount.target)
+            .collect();
+        let sandbox = DockerSandbox {
+            engine: self.engine.clone(),
+            id: info.id.clone(),
+            name: info.name.clone(),
+            workdir,
+            run_network,
+            max_output_bytes: self.options.max_output_bytes,
+            owner: std::sync::Mutex::new((0, 0)),
+            stopped: AtomicBool::new(false),
+            writable,
+        };
+        sandbox.prepare().await?;
+        Ok(Arc::new(sandbox))
+    }
+
+    /// `docker pause` freezes the container's processes and keeps them in memory, with its
+    /// tmpfs volumes.
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            pause: true,
+            memory_snapshot: true,
         }
     }
 }
@@ -1221,6 +1353,24 @@ impl Sandbox for DockerSandbox {
         }
         Ok(())
     }
+
+    async fn memory_bytes(&self) -> Option<u64> {
+        self.engine.memory_usage(&self.id).await.ok().flatten()
+    }
+
+    async fn pause(&self) -> Result<(), SandboxError> {
+        self.assert_running()?;
+        match self.engine.pause_container(&self.id).await {
+            Ok(()) => Ok(()),
+            // Paused already.
+            Err(error) if error.status == Some(409) => Ok(()),
+            Err(error) if error.code == ErrorCode::NotFound => Err(SandboxError::new(
+                ErrorCode::NotFound,
+                format!("The sandbox {} is gone.", self.name),
+            )),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 // --- Subnets -----------------------------------------------------------------------------------
@@ -1546,6 +1696,19 @@ impl Engine for BollardEngine {
                 }),
                 ..Default::default()
             })
+            .chain(spec.volumes.iter().map(|volume| Mount {
+                target: Some(volume.target.clone()),
+                source: Some(volume.name.clone()),
+                typ: Some(MountType::VOLUME),
+                read_only: volume.read_only.then_some(true),
+                volume_options: Some(MountVolumeOptions {
+                    // Docker makes a missing volume with these labels, and gives a new one the
+                    // image's ownership of the folder it is mounted at.
+                    labels: Some(volume.labels.clone().into_iter().collect()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }))
             .collect();
         let body = ContainerCreateBody {
             image: Some(spec.image.clone()),
@@ -1611,9 +1774,26 @@ impl Engine for BollardEngine {
                 .to_string(),
             workdir: info
                 .config
-                .and_then(|config| config.working_dir)
+                .as_ref()
+                .and_then(|config| config.working_dir.clone())
                 .unwrap_or_default(),
             networks,
+            labels: info
+                .config
+                .and_then(|config| config.labels)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            state: info
+                .state
+                .and_then(|state| {
+                    if state.paused == Some(true) {
+                        Some("paused".to_string())
+                    } else {
+                        state.status.map(|status| status.to_string())
+                    }
+                })
+                .unwrap_or_default(),
         })
     }
 
@@ -1780,6 +1960,60 @@ impl Engine for BollardEngine {
             .await
             .map_err(|error| self.error(error))
     }
+
+    async fn pause_container(&self, id: &str) -> Result<(), SandboxError> {
+        self.docker
+            .pause_container(id)
+            .await
+            .map_err(|error| self.error(error))
+    }
+
+    async fn unpause_container(&self, id: &str) -> Result<(), SandboxError> {
+        match self.docker.unpause_container(id).await {
+            Ok(()) => Ok(()),
+            // Not paused: running already.
+            Err(error) if status_of(&error) == Some(409) => Ok(()),
+            Err(error) => Err(self.error(error)),
+        }
+    }
+
+    async fn memory_usage(&self, id: &str) -> Result<Option<u64>, SandboxError> {
+        let options = bollard::query_parameters::StatsOptionsBuilder::default()
+            .stream(false)
+            .one_shot(true)
+            .build();
+        let mut stats = self.docker.stats(id, Some(options));
+        let Some(answer) = stats.next().await else {
+            return Ok(None);
+        };
+        let memory = answer.map_err(|error| self.error(error))?.memory_stats;
+        Ok(memory.and_then(|memory| {
+            let usage = memory.usage?;
+            // cgroup v2 says `inactive_file`, v1 `total_inactive_file`.
+            let cache = memory
+                .stats
+                .as_ref()
+                .and_then(|stats| {
+                    stats
+                        .get("inactive_file")
+                        .or_else(|| stats.get("total_inactive_file"))
+                })
+                .copied()
+                .unwrap_or(0);
+            Some(usage.saturating_sub(cache))
+        }))
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<bool, SandboxError> {
+        let options = bollard::query_parameters::RemoveVolumeOptionsBuilder::default()
+            .force(true)
+            .build();
+        match self.docker.remove_volume(name, Some(options)).await {
+            Ok(()) => Ok(true),
+            Err(error) if status_of(&error) == Some(404) => Ok(false),
+            Err(error) => Err(self.error(error)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1794,6 +2028,7 @@ pub mod testing {
         pub name: String,
         pub spec: ContainerSpec,
         pub running: bool,
+        pub paused: bool,
         /// Path → (content, mode, uid, gid).
         pub files: HashMap<String, (Vec<u8>, u32, u64, u64)>,
         /// Networks it joined after it was made.
@@ -1820,6 +2055,8 @@ pub mod testing {
         pub images: Vec<String>,
         pub pullable: Vec<String>,
         pub execs: HashMap<String, (ExecSpec, i64)>,
+        /// Containers' memory use, by id, for `memory_usage`.
+        pub memory: HashMap<String, u64>,
         next: usize,
     }
 
@@ -2021,6 +2258,7 @@ pub mod testing {
                     name: name.into(),
                     spec: spec.clone(),
                     running: false,
+                    paused: false,
                     files: HashMap::new(),
                     connected: Vec::new(),
                 });
@@ -2043,7 +2281,7 @@ pub mod testing {
                 let index = s
                     .containers
                     .iter()
-                    .position(|c| c.id == id)
+                    .position(|c| c.id == id || c.name == id)
                     .ok_or_else(|| SandboxError::new(ErrorCode::NotFound, "No such container"))?;
                 let c = &s.containers[index];
                 let joined = std::iter::once(c.spec.network_mode.clone())
@@ -2058,6 +2296,12 @@ pub mod testing {
                     name: c.name.clone(),
                     workdir: "/workspace".into(),
                     networks,
+                    labels: c.spec.labels.clone(),
+                    state: match (c.running, c.paused) {
+                        (true, true) => "paused".into(),
+                        (true, false) => "running".into(),
+                        (false, _) => "exited".into(),
+                    },
                 })
             })
         }
@@ -2095,6 +2339,20 @@ pub mod testing {
         }
 
         async fn exec(&self, container: &str, spec: &ExecSpec) -> Result<ExecStream, SandboxError> {
+            let paused = self.with(|s| {
+                s.containers
+                    .iter()
+                    .any(|c| (c.id == container || c.name == container) && c.paused)
+            });
+            if paused {
+                return Err(SandboxError::new(
+                    ErrorCode::DockerError,
+                    format!(
+                        "Docker: Container {container} is paused, unpause the container before exec"
+                    ),
+                )
+                .status(409));
+            }
             let id = self.with(|s| {
                 s.next += 1;
                 let id = format!("e{}", s.next);
@@ -2216,6 +2474,41 @@ pub mod testing {
                 }
             });
             Ok(())
+        }
+
+        async fn pause_container(&self, id: &str) -> Result<(), SandboxError> {
+            self.log(format!("pause {id}"));
+            self.with(|s| match s.containers.iter_mut().find(|c| c.id == id) {
+                None => {
+                    Err(SandboxError::new(ErrorCode::NotFound, "No such container").status(404))
+                }
+                Some(c) if c.paused => Err(SandboxError::new(
+                    ErrorCode::DockerError,
+                    "Container is already paused",
+                )
+                .status(409)),
+                Some(c) => {
+                    c.paused = true;
+                    Ok(())
+                }
+            })
+        }
+
+        async fn memory_usage(&self, id: &str) -> Result<Option<u64>, SandboxError> {
+            Ok(self.with(|s| s.memory.get(id).copied()))
+        }
+
+        async fn unpause_container(&self, id: &str) -> Result<(), SandboxError> {
+            self.log(format!("unpause {id}"));
+            self.with(|s| match s.containers.iter_mut().find(|c| c.id == id) {
+                None => {
+                    Err(SandboxError::new(ErrorCode::NotFound, "No such container").status(404))
+                }
+                Some(c) => {
+                    c.paused = false;
+                    Ok(())
+                }
+            })
         }
     }
 }
@@ -3016,6 +3309,112 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.message.contains("stopped"));
+    }
+
+    #[tokio::test]
+    async fn pauses_a_sandbox_and_connects_to_it_again_by_id_or_name() {
+        let engine = FakeEngine::new();
+        with_externals(&engine);
+        let docker = provider(&engine, Some(per_run()));
+        assert_eq!(
+            docker.capabilities(),
+            ProviderCapabilities {
+                pause: true,
+                memory_snapshot: true
+            }
+        );
+        let sandbox = docker
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::Internal),
+                workdir: Some("/workspace/project".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        sandbox.pause().await.unwrap();
+        // Twice is fine; a paused sandbox runs nothing.
+        sandbox.pause().await.unwrap();
+        assert!(engine.with(|s| s.containers[0].paused));
+        // What it holds, for the paused cap, as Docker says.
+        assert_eq!(sandbox.memory_bytes().await, None);
+        engine.with(|s| s.memory.insert(s.containers[0].id.clone(), 300 << 20));
+        assert_eq!(sandbox.memory_bytes().await, Some(300 << 20));
+        assert!(
+            sandbox
+                .exec(&crate::sandbox::command(&["true"]), ExecOptions::default())
+                .await
+                .is_err()
+        );
+        let name = engine.with(|s| s.containers[0].name.clone());
+        let again = docker.connect(sandbox.id()).await.unwrap();
+        assert!(!engine.with(|s| s.containers[0].paused));
+        assert_eq!(again.id(), sandbox.id());
+        // The workdir it was made with, from its label, not the image's.
+        assert_eq!(again.workdir(), "/workspace/project");
+        assert_eq!(
+            again
+                .exec(&crate::sandbox::command(&["true"]), ExecOptions::default())
+                .await
+                .unwrap()
+                .exit_code,
+            0
+        );
+        // By name too; connecting to a running sandbox leaves it running.
+        let by_name = docker.connect(&name).await.unwrap();
+        assert_eq!(by_name.id(), sandbox.id());
+        // Stopping one handle removes the sandbox and its own network.
+        by_name.stop().await.unwrap();
+        engine.with(|s| {
+            assert!(s.containers.is_empty());
+            assert!(!s.networks.iter().any(|n| n.spec.name == name));
+        });
+        let gone = docker.connect(&name).await.err().expect("gone");
+        assert_eq!(gone.code, ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn connects_only_to_sandboxes_and_removes_one_that_stopped() {
+        let engine = FakeEngine::new();
+        let docker = provider(&engine, None);
+        // Another container on the host, without the sandbox label: never a sandbox.
+        let other = engine
+            .create_container(
+                "otterflo-api-1",
+                &ContainerSpec {
+                    image: "otterflo-sandbox:test".into(),
+                    cmd: None,
+                    env: vec![],
+                    labels: BTreeMap::new(),
+                    network_mode: "none".into(),
+                    extra_hosts: vec![],
+                    memory: 0,
+                    nano_cpus: 0,
+                    pids_limit: 0,
+                    init: false,
+                    read_only_root: false,
+                    mounts: vec![],
+                    volumes: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        engine.start_container(&other).await.unwrap();
+        let error = docker.connect("otterflo-api-1").await.err().expect("gone");
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(engine.with(|s| s.containers.len()), 1);
+        // A sandbox whose container stopped lost its tmpfs files: it is removed, and gone.
+        let sandbox = docker.create(CreateOptions::default()).await.unwrap();
+        let id = sandbox.id().to_string();
+        engine.with(|s| {
+            s.containers
+                .iter_mut()
+                .find(|c| c.id == id)
+                .unwrap()
+                .running = false
+        });
+        let gone = docker.connect(&id).await.err().expect("gone");
+        assert_eq!(gone.code, ErrorCode::NotFound);
+        assert!(!engine.with(|s| s.containers.iter().any(|c| c.id == id)));
     }
 
     #[tokio::test]

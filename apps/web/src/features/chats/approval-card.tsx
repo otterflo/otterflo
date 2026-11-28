@@ -24,7 +24,7 @@ import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { FileIcon } from "@/features/files/file-icon";
 import { ApprovalInput } from "./approval-input";
-import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, toolName } from "./approval-text";
+import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, offersAlwaysAllow, toolName } from "./approval-text";
 import { baseName, clockTime, firstName, timeLeft } from "./format";
 import { PlaceList, PlaceMark } from "./hidden-line";
 import { hiddenPlaces } from "./hidden-text";
@@ -146,15 +146,17 @@ export function ApprovalCard({
             Deny
           </Button>
           <span className="flex-1" />
-          <Button
-            variant="outline"
-            shortcut={APPROVAL_SHORTCUTS.always_allow}
-            loading={deciding === "always_allow"}
-            disabled={!allowable || (busy && deciding !== "always_allow")}
-            onClick={() => onDecide("always_allow")}
-          >
-            Always allow
-          </Button>
+          {offersAlwaysAllow(approval) ? (
+            <Button
+              variant="outline"
+              shortcut={APPROVAL_SHORTCUTS.always_allow}
+              loading={deciding === "always_allow"}
+              disabled={!allowable || (busy && deciding !== "always_allow")}
+              onClick={() => onDecide("always_allow")}
+            >
+              Always allow
+            </Button>
+          ) : null}
           <Button
             shortcut={APPROVAL_SHORTCUTS.allow_once}
             loading={deciding === "allow_once"}

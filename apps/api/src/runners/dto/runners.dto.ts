@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
+import { RUNNER_WHEN_AWAY, type RunnerWhenAway } from '../lib/runner-types.js';
 
 /** `POST /v1/workspaces/:id/runners`. */
 export class CreateRunnerDto {
@@ -11,13 +12,19 @@ export class CreateRunnerDto {
   name: string;
 }
 
-/** `PATCH /v1/runners/:runnerId`. */
-export class RenameRunnerDto {
-  @ApiProperty({ example: 'Warehouse Mac mini', maxLength: 60 })
+/** `PATCH /v1/runners/:runnerId`: a new name, and for a person's Mac its "If this Mac sleeps". */
+export class UpdateRunnerDto {
+  @ApiPropertyOptional({ example: 'Warehouse Mac mini', maxLength: 60 })
+  @IsOptional()
   @Trim()
   @IsString()
   @Length(1, 60)
-  name: string;
+  name?: string;
+
+  @ApiPropertyOptional({ enum: RUNNER_WHEN_AWAY, description: "A Mac's: offer Finish in Otterflo cloud while it's away (ask), or only wait." })
+  @IsOptional()
+  @IsIn(RUNNER_WHEN_AWAY)
+  whenAway?: RunnerWhenAway;
 }
 
 export class RunnerSourceRefDto {
@@ -75,6 +82,19 @@ export class RunnerDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
+
+  @ApiProperty({ type: Object, nullable: true, description: "A person's Mac: { userId, name }, whose it is. Null for a workspace runner." })
+  person: { userId: string; name: string } | null;
+
+  @ApiProperty({ enum: RUNNER_WHEN_AWAY, nullable: true, description: "A Mac's \"If this Mac sleeps\". Null for a workspace runner." })
+  whenAway: RunnerWhenAway | null;
+
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    description: "A Mac's Claude Code from its last heartbeat: { version, plan, email }, as Claude Code reports them. Never a credential.",
+  })
+  claudeCode: { version: string | null; plan: string | null; email: string | null } | null;
 }
 
 export class CreatedRunnerDto extends RunnerDto {
@@ -115,6 +135,11 @@ export class HeartbeatDto {
   @IsOptional()
   @IsArray()
   runs?: unknown[];
+
+  @ApiPropertyOptional({ type: Object, description: "A person's Mac: { version, plan, email } of its Claude Code, as Claude Code reports them. Cleaned, not refused." })
+  @IsOptional()
+  @IsObject()
+  claudeCode?: Record<string, unknown>;
 }
 
 export interface HeartbeatAnswer {

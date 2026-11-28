@@ -114,6 +114,8 @@ export type SettingsPage =
   | "api-keys"
   | "connections"
   | "connections/postgres"
+  // Settings › Secrets (W117a–c, contracts/secrets.md).
+  | "secrets"
   | "models"
   | "runners"
   | "runners/new"
@@ -133,6 +135,8 @@ export const at = {
   file: (file: FileRef) => page("/files/$file", { file: fileParam(file) }),
   /** A data source's table, open in Files (`tableId`: `public.contacts`). */
   table: (source: NamedRef, tableId: string) => page("/tables/$source/$table", { source: namedParam(source), table: tableId }),
+  /** The workspace map, open in Files (W116, contracts/workspace-map.md). */
+  map: () => page("/map"),
   chats: () => page("/chats"),
   chat: (chat: ChatRef) => page("/chats/$chat", { chat: chatParam(chat) }),
   tasks: () => page("/tasks"),
@@ -210,10 +214,10 @@ export function onRoutinesPage(pathname: string): boolean {
   return pathname.startsWith("/w/") && (rest === "/routines" || rest.startsWith("/routines/"));
 }
 
-/** Whether a path shows the Files workbench: the workspace's home, a file or a table. */
+/** Whether a path shows the Files workbench: the workspace's home, a file, a table or the map. */
 export function onFilesPage(pathname: string): boolean {
   const rest = workspaceRelativePath(pathname);
-  return pathname.startsWith("/w/") && (rest === "/" || rest.startsWith("/files/") || rest.startsWith("/tables/"));
+  return pathname.startsWith("/w/") && (rest === "/" || rest === "/map" || rest.startsWith("/files/") || rest.startsWith("/tables/"));
 }
 
 // Old links -----------------------------------------------------------------------------------

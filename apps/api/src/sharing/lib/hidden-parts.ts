@@ -351,9 +351,19 @@ export class RunEventsView {
         const attachments = (Array.isArray(data.attachments) ? data.attachments : []) as MessageAttachment[];
         return { ...event, data: { ...withoutRoots(data), attachments: attachments.map((attachment) => attachmentFor(attachment, this.reader, false)) } };
       }
+      case 'view.roots': {
+        // What the run's workspace view touched counts as used from here on, as a step that
+        // touched those folders (contracts/chat-sharing.md, "The workspace view"). Never sent.
+        this.use(recordedRoots(data, []));
+        return { ...event, data: {} };
+      }
       case 'run.started': {
+        // A chat run's workspace map: the folders it showed count as used from the start
+        // (contracts/chat-sharing.md, "The workspace map"). Events from before it carry none.
+        if (Array.isArray(data.roots)) this.use(recordedRoots(data, []));
         const run = data.run && typeof data.run === 'object' ? (data.run as RunDto) : null;
-        return run ? { ...event, data: { ...data, run: runFor(run, this.used, this.reader, this.sourcesHidden()) } } : event;
+        const shown = withoutRoots(data);
+        return run ? { ...event, data: { ...shown, run: runFor(run, this.used, this.reader, this.sourcesHidden()) } } : { ...event, data: shown };
       }
       case 'run.finished':
       case 'run.failed': {

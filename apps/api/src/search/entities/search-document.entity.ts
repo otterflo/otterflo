@@ -9,6 +9,14 @@ export const DOCUMENT_KINDS = ['file', 'task', 'comment', 'chat', 'message'] as 
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
 /**
+ * How a file row's text stands for grep (contracts/search.md, "grep_files and the index"):
+ * `exact`, the text grep reads, so the trigram index can rule the file out; `skip`, a file grep
+ * never reads (binary, too large); `check`, grep must read it to know.
+ */
+export const GREP_STATES = ['exact', 'skip', 'check'] as const;
+export type GrepState = (typeof GREP_STATES)[number];
+
+/**
  * One part of something search finds: a file, a task file, a task comment, a chat's title or a
  * chat message. Long text is cut into parts; each part carries its thing's title and path, so
  * every word of a query must match within one part. Permissions are worked out when a person
@@ -23,8 +31,12 @@ export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 @Index(['chatId'])
 @Index(['messageId'])
 @Index(['commentId'])
+@Check(`"grep_state" IN (${GREP_STATES.map((state) => `'${state}'`).join(', ')})`)
 // GIN, created by the migration.
 @Index('idx_search_documents_tsv', { synchronize: false })
+// GIN trigrams over the exact rows' text, and the rows grep must read: created by the migration.
+@Index('idx_search_documents_grep', { synchronize: false })
+@Index('idx_search_documents_grep_check', { synchronize: false })
 export class SearchDocument {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -89,6 +101,18 @@ export class SearchDocument {
 
   @Column({ type: 'tsvector' })
   tsv: string;
+
+  /** Files and tasks: how the text stands for grep. Null for other kinds, and until a file is read again. */
+  @Column({ type: 'text', nullable: true })
+  grepState: GrepState | null;
+
+  /** Text grep reads just before this part that the part doesn't hold (the end of the part before). */
+  @Column({ type: 'text', default: '' })
+  grepBefore: string;
+
+  /** Text grep reads after the last part that it doesn't hold (a task file's trailing space). */
+  @Column({ type: 'text', default: '' })
+  grepAfter: string;
 
   /** The file version indexed (files, tasks). */
   @Column({ type: 'integer', nullable: true })

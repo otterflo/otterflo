@@ -29,6 +29,9 @@ import { BudgetStopNotice } from "@/features/spend/ask";
 import { useRunners } from "@/features/runners/api";
 import { EndedBadge, endingRunnerName, RunnerEndedBody, RunnerWaitNotice, runnerOf } from "@/features/runners/run-notice";
 import { ranFor, runnerEnding, runnerWait, type RunnerEnding } from "@/features/runners/run-wait";
+import { isMacRun, PLAN_COST_TEXT } from "@/features/runners/macs";
+import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
+import { useMacRun } from "@/features/runners/use-mac-run";
 import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
 import { ChatLine, ForChip, LineHeader } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
@@ -110,6 +113,9 @@ export function RunView({
   const wait = onRunner ? runnerWait({ status, createdAt: run.run?.createdAt, runnerId }, runner, new Date(now)) : null;
   const ending = status === "failed" && !run.endHidden ? runnerEnding(run.error ?? run.run?.error, { onRemoteRunner: Boolean(runnerId) }) : null;
   const runnerName = ending ? endingRunnerName(ending, runner) : null;
+  // A run on its person's own Mac (W119): "on Alex's Mac", and while the Mac sleeps, its person's choice.
+  const stepCount = run.blocks.reduce((count, block) => count + (block.kind === "steps" ? block.steps.length : 0), 0);
+  const onMac = useMacRun(run.run, active ? status : null, viewerId, stepCount);
   // In a shared chat the first step says whose access the agent works with (W28).
   const accessNote = shared && personName ? `with ${forViewer ? "your" : `${firstName(personName)}'s`} access` : null;
   const firstSteps = run.blocks.find((block) => block.kind === "steps")?.key;
@@ -172,7 +178,16 @@ export function RunView({
             ),
           )}
 
-      {wait ? (
+      {onMac.wait ? (
+        <MacWaitCard
+          wait={onMac.wait}
+          choice={onMac.choice}
+          onFinishInCloud={onMac.onFinishInCloud}
+          finishing={onMac.finishing}
+          onWait={onMac.onWait}
+          cloudCost={onMac.cloudCost}
+        />
+      ) : wait ? (
         <RunnerWaitNotice
           wait={wait}
           runner={runner}
@@ -220,6 +235,7 @@ export function RunView({
         <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="wand" />} className="[&>div]:gap-2">
           <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
             {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
+            {onMac.mac && !ending ? <MacChip name={onMac.mac.name} /> : null}
             {ending ? <EndedBadge /> : null}
           </LineHeader>
           {body}
@@ -251,6 +267,7 @@ export function RunView({
         <AgentTile size="sm" variant={run.status === "stopped" || run.status === "failed" ? "muted" : "default"} />
         <span className="text-sm font-semibold text-foreground">{agentName}</span>
         {personName ? <span className="text-xs text-muted-foreground">for {firstName(personName)}</span> : null}
+        {onMac.mac ? <MacChip name={onMac.mac.name} /> : null}
       </header>
       {body}
     </article>
@@ -506,6 +523,8 @@ function HiddenRun({ run, agentName, personName }: { run: RunState; agentName: s
             >
               Stop
             </Button>
+          ) : isMacRun(run.run) ? (
+            PLAN_COST_TEXT
           ) : typeof cost === "number" && cost > 0 ? (
             `$${(cost / 100).toFixed(2)}`
           ) : undefined

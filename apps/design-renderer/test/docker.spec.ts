@@ -133,6 +133,27 @@ describe.skipIf(!!skip)('the design renderer image', () => {
     ]);
   });
 
+  it('prints a document across pages of the size asked (contracts/documents.md)', async () => {
+    const paragraphs = Array.from({ length: 120 }, (_, i) => `<p>Paragraph ${i + 1} of the investor update, long enough to wrap onto a second line of the page.</p>`).join('');
+    const res = await render({
+      artboards: [{ id: 'document', width: 672, height: null, html: `<div data-artboard data-name="Document"><h1>Q4 investor update</h1>${paragraphs}</div>` }],
+      format: 'pdf',
+      css: 'body > [data-artboard] { font-size: 11pt; line-height: 1.5; }',
+      page: { size: 'letter', margin: 72 },
+    });
+    expect(res.status).toBe(200);
+    const pages = Number(res.headers.get('x-otterflo-pages'));
+    const pdf = await PDFDocument.load(Buffer.from(await res.arrayBuffer()));
+    expect(pages).toBeGreaterThan(1);
+    expect(pdf.getPageCount()).toBe(pages);
+    // Letter is 612 by 792 points.
+    expect(pdf.getPages().every((page) => page.getWidth() === 612 && page.getHeight() === 792)).toBe(true);
+    const a4 = await render({ artboards: [{ id: 'document', width: 650, height: null, html: '<div data-artboard><p>One page</p></div>' }], format: 'pdf', page: { size: 'a4', margin: 48 } });
+    const a4pdf = await PDFDocument.load(Buffer.from(await a4.arrayBuffer()));
+    expect(a4pdf.getPageCount()).toBe(1);
+    expect(Math.round(a4pdf.getPage(0).getWidth())).toBe(596);
+  });
+
   it('never lets the page reach anything outside the call', async () => {
     const outside = `http://host.docker.internal:${leakPort}`;
     const res = await render({

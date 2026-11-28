@@ -30,6 +30,7 @@ import {
   type RunStatus,
   type RunUsage,
 } from '../lib/run-types.js';
+import type { RunFixesCheck } from '../lib/check-fix.js';
 
 const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
 
@@ -194,6 +195,14 @@ export class Run {
   firingId: string | null;
 
   /**
+   * A task run a person started with "Fix the failing check": the pull request and the check the
+   * API checked on GitHub (contracts/github.md, "Fixing a failed check"). Secrets meant for fixing
+   * failed checks reach it, as they reach a routine's `check.failed` run.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  fixesCheck: RunFixesCheck | null;
+
+  /**
    * Created while the workspace's `agentPosts` was on: the agent talks to people with
    * post_message, and its events are its session (contracts/agent-runs.md, "Posts and the session").
    */
@@ -203,6 +212,14 @@ export class Run {
   /** How many times the run posted with post_message: at most 20. */
   @Column({ type: 'integer', default: 0 })
   postCount: number;
+
+  /**
+   * The session whose sandbox the run works in (contracts/agent-runs.md, "Sessions"), or null: a
+   * run sent to a remote runner, or from before sessions. No foreign key: sessions are kept ended.
+   */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  sessionId: string | null;
 
   @Column({ type: 'uuid' })
   workspaceId: string;

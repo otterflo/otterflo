@@ -4,11 +4,12 @@ import { RUN_MODES, type RunMode } from './run-types.js';
 
 /**
  * Tools Accept edits lets run without asking: the Otterflo MCP tools that only add versions to
- * files and tasks (which can be kept or rewound), and the sandbox's `edit` tool (it changes the
+ * files and tasks (which can be kept or rewound; convert_document saves a file as write_file does),
+ * and the sandbox's `edit` tool (it changes the
  * sandbox's copy; changed files are saved as versions when the run ends). `restore_version`
  * still asks, because it rewinds someone's work, and so does the sandbox's `shell`.
  */
-export const EDIT_TOOLS: readonly string[] = ['write_file', 'create_task', 'update_task', 'edit'];
+export const EDIT_TOOLS: readonly string[] = ['write_file', 'convert_document', 'create_task', 'update_task', 'edit'];
 
 /** The modes from least to most a run may do without asking. */
 export function modeRank(mode: RunMode): number {

@@ -120,13 +120,15 @@ const ALIASES: [(&str, &str); 3] = [("bash", "shell"), ("write", "edit"), ("patc
 const TOOL_ACTIONS: [(&str, &str); 2] = [("write", "edit"), ("patch", "edit")];
 
 /// Otterflo MCP tools that only read (`readOnlyHint`).
-pub const OTTERFLO_READ_ONLY: [&str; 9] = [
+pub const OTTERFLO_READ_ONLY: [&str; 11] = [
     "list_files",
     "read_file",
     "search_files",
     "list_versions",
     "search",
     "grep_files",
+    "workspace_map",
+    "describe_folder",
     "list_sources",
     "describe_source",
     "list_routines",

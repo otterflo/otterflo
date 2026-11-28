@@ -1,7 +1,7 @@
 //! Connecting a drive to the person's Claude Code (contracts/desktop.md, "Connecting a drive"):
 //! `claude mcp add --scope local …` in the drive's folder, so the connection lives in Claude
 //! Code's own per-machine settings for that folder, never in a synced file. `claude mcp remove`
-//! undoes it. These and `claude --version` are the only ways the app ever runs `claude`.
+//! undoes it. The other ways the app runs `claude` are listed in ./detect.rs.
 
 use std::path::Path;
 use std::time::Duration;

@@ -23,6 +23,18 @@ export interface RenderFont {
   bytes: Buffer;
 }
 
+/**
+ * A paged PDF of a document (contracts/documents.md, "The renderer's paged PDFs"): the one
+ * artboard flows across pages of this size, with these margins in CSS pixels.
+ */
+export interface PageSetup {
+  size: 'letter' | 'a4';
+  margin: number;
+}
+
+/** Page sizes in CSS pixels (96 per inch). */
+export const PAGE_SIZES = { letter: { width: 816, height: 1056 }, a4: { width: 794, height: 1123 } } as const;
+
 export interface RenderRequest {
   artboards: RenderArtboard[];
   /** By asset name, as `../assets/<name>` names them. */
@@ -33,6 +45,7 @@ export interface RenderRequest {
   scale: number;
   /** The longest side of each image, in pixels: the scale is lowered to fit. */
   maxSide?: number;
+  page?: PageSetup;
 }
 
 export const LIMITS = {
@@ -47,6 +60,9 @@ export const LIMITS = {
   fontBytes: 10 * 1024 * 1024,
   minScale: 0.05,
   maxScale: 4,
+  /** A paged PDF's pages. */
+  pages: 300,
+  maxMargin: 192,
 } as const;
 
 export class BadRequest extends Error {}
@@ -102,6 +118,19 @@ export function parseRenderRequest(body: unknown): RenderRequest {
   });
   if (format === 'pdf' && artboards.some((artboard) => artboard.oid)) throw new BadRequest('A PDF draws whole artboards: leave out oid.');
 
+  let page: PageSetup | undefined;
+  if (body.page !== undefined) {
+    if (!isObject(body.page)) throw new BadRequest('page must be { size, margin }.');
+    const { size, margin } = body.page;
+    if (size !== 'letter' && size !== 'a4') throw new BadRequest('page.size must be letter or a4.');
+    if (typeof margin !== 'number' || !Number.isFinite(margin) || margin < 0 || margin > LIMITS.maxMargin) {
+      throw new BadRequest(`page.margin must be a number of pixels from 0 to ${LIMITS.maxMargin}.`);
+    }
+    if (format !== 'pdf') throw new BadRequest('page is for PDFs only.');
+    if (artboards.length !== 1 || artboards[0]!.height !== null) throw new BadRequest('A paged PDF prints one artboard, with height null.');
+    page = { size, margin: Math.round(margin) };
+  }
+
   const assets = new Map<string, Buffer>();
   if (body.assets !== undefined) {
     if (!isObject(body.assets)) throw new BadRequest('assets must map asset names to base64.');
@@ -131,7 +160,7 @@ export function parseRenderRequest(body: unknown): RenderRequest {
   const css = body.css ?? '';
   if (typeof css !== 'string' || Buffer.byteLength(css) > LIMITS.cssBytes) throw new BadRequest('css must be text of at most 1 MiB.');
 
-  return { artboards, assets, fonts, css, format: format as RenderFormat, scale, ...(maxSide ? { maxSide } : {}) };
+  return { artboards, assets, fonts, css, format: format as RenderFormat, scale, ...(maxSide ? { maxSide } : {}), ...(page ? { page } : {}) };
 }
 
 /** A media type from the first bytes, for the files the page fetches. Unknown: null, and the request is refused. */

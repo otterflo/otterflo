@@ -10,7 +10,14 @@ import { SearchIndexService } from './search-index.service.js';
  * The index format. A workspace backfilled with an older one is backfilled again when the API
  * starts: bump it when what is indexed, or how, changes.
  */
-export const INDEX_VERSION = 1;
+export const INDEX_VERSION = 3;
+/** The first format with the text of PDFs and Office files (contracts/documents.md, "Search"). */
+const DOCUMENTS_FROM = 2;
+/**
+ * The first format with grep's columns and watermark (contracts/search.md, "grep_files and the
+ * index"): grep_files narrows its search with the index once a workspace is backfilled with it.
+ */
+export const GREP_FROM = 3;
 /** A backfill holds its workspace this long, and renews the lease while it works. */
 const LEASE = "interval '10 minutes'";
 const RENEW_EVERY_MS = 60_000;
@@ -161,7 +168,9 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
     try {
       // The database's clock, like the rows' `indexed_at`.
       const [{ now: startedAt }] = (await this.dataSource.query(`SELECT now() AS now`)) as [{ now: Date }];
-      const files = await this.files.backfill(workspaceId, { force, startedAt });
+      const [state] = (await this.dataSource.query(`SELECT index_version FROM search_state WHERE workspace_id = $1`, [workspaceId])) as Array<{ index_version: number }>;
+      const rereadDocuments = (state?.index_version ?? 0) < DOCUMENTS_FROM;
+      const files = await this.files.backfill(workspaceId, { force, startedAt, rereadDocuments });
 
       const chats: Array<{ id: string }> = await this.dataSource.query(`SELECT id FROM chats WHERE workspace_id = $1 ORDER BY id`, [workspaceId]);
       for (const chat of chats) await this.index.indexChat(chat.id);
@@ -186,6 +195,8 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
         `UPDATE search_state SET index_version = $2, backfilled_at = now(), lease_until = NULL, updated_at = now() WHERE workspace_id = $1`,
         [workspaceId, INDEX_VERSION],
       );
+      // Every file is indexed as it was at the tree's cursor or later.
+      await this.index.grepFloor(workspaceId, files.cursor, 'finish');
       const result = { ...files, chats: chats.length, messages, comments };
       this.logger.log(
         `Search backfill of workspace ${workspaceId}: ${result.files} files (${result.failed} failed, ${result.removed} removed), ` +

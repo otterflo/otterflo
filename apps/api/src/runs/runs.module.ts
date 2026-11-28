@@ -13,22 +13,28 @@ import { ToolRulesModule } from '../tool-rules/tool-rules.module.js';
 import { Workspace } from '../workspaces/entities/workspace.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { RunEvent } from './entities/run-event.entity.js';
+import { RunStorageScope } from './entities/run-storage-scope.entity.js';
 import { Run } from './entities/run.entity.js';
 import { RunChangesService } from './services/run-changes.service.js';
 import { RunEventsConsumer } from './services/run-events.consumer.js';
 import { RunEventsHub } from './services/run-events.hub.js';
 import { RunHooks } from './services/run-hooks.js';
 import { RunStreamsService } from './services/run-streams.service.js';
+import { RunContextParts } from './services/run-context-parts.js';
+import { CheckFixes } from './services/check-fixes.js';
 import { RunsInternalController } from './controllers/runs-internal.controller.js';
 import { RunsRemoteController } from './controllers/runs-remote.controller.js';
 import { RunnersModule } from '../runners/runners.module.js';
+import { SessionsModule } from '../sessions/sessions.module.js';
 import { RunsController } from './controllers/runs.controller.js';
 import { RemoteRunEventsService } from './services/remote-run-events.service.js';
 import { RunSpendService } from './services/run-spend.service.js';
+import { RunStorageService } from './services/run-storage.service.js';
 import { RunsService } from './services/runs.service.js';
 import { TaskRunsController } from './controllers/task-runs.controller.js';
 import { TaskRunsService } from './services/task-runs.service.js';
 import { WorkspaceRunsController } from './controllers/workspace-runs.controller.js';
+import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 
 /**
  * Agent runs (contracts/agent-runs.md): the Run and its events, the runner protocol's streams,
@@ -38,7 +44,7 @@ import { WorkspaceRunsController } from './controllers/workspace-runs.controller
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Run, RunEvent, Chat, ChatMessage, User, Workspace]),
+    TypeOrmModule.forFeature([Run, RunEvent, RunStorageScope, Chat, ChatMessage, User, Workspace]),
     WorkspacesModule,
     TokensModule,
     ToolRulesModule,
@@ -52,10 +58,29 @@ import { WorkspaceRunsController } from './controllers/workspace-runs.controller
     SpendModule,
     // Remote runners: runs sent to one, its guards, and the checks at start (contracts/remote-runners.md).
     RunnersModule,
+    // The inline workspace map in a run's context (contracts/workspace-map.md).
+    WorkspaceMapModule,
+    // The session whose sandbox each run works in (contracts/agent-runs.md, "Sessions").
+    SessionsModule,
   ],
   controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceRunsController],
-  providers: [RunsService, RunStreamsService, RunHooks, RunEventsHub, RunEventsConsumer, TaskRunsService, RunChangesService, RunSpendService, RemoteRunEventsService],
-  // TaskRunsService: routines start task runs (contracts/routines.md).
-  exports: [RunsService, RunStreamsService, TaskRunsService],
+  providers: [
+    RunsService,
+    RunStreamsService,
+    RunHooks,
+    RunEventsHub,
+    RunEventsConsumer,
+    TaskRunsService,
+    RunChangesService,
+    RunSpendService,
+    // Runs' storage tokens (contracts/access-token.md, "Run tokens").
+    RunStorageService,
+    RemoteRunEventsService,
+    RunContextParts,
+    CheckFixes,
+  ],
+  // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
+  // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).
+  exports: [RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes],
 })
 export class RunsModule {}

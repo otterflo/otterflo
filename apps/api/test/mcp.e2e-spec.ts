@@ -53,6 +53,9 @@ describe('MCP server (e2e)', () => {
       // contracts/search.md.
       'search',
       'grep_files',
+      // contracts/workspace-map.md, test/workspace-map.e2e-spec.ts.
+      'workspace_map',
+      'describe_folder',
       // test/tasks-mcp.e2e-spec.ts covers these.
       'list_tasks',
       'get_task',
@@ -91,6 +94,9 @@ describe('MCP server (e2e)', () => {
       'design_screenshot',
       'design_bind_data',
       'design_unbind',
+      // contracts/documents.md: test/documents.e2e-spec.ts covers these.
+      'read_document',
+      'convert_document',
     ]);
   });
 

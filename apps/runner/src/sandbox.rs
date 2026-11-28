@@ -1,5 +1,6 @@
-//! Sandboxes for runs, as contracts/agent-runs.md has them under "Agent kinds": one per run,
-//! where the agent works on a copy of the run's folder. `docker.rs` provides them.
+//! Sandboxes for runs, as contracts/agent-runs.md has them under "Agent kinds" and "Sessions":
+//! one per session, paused between its runs, where the agent works on a copy of the run's
+//! folder. `docker.rs` provides them.
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -83,6 +84,19 @@ pub struct CreateOptions {
     pub workdir: Option<String>,
     pub limits: Option<Limits>,
     /// Labels to find the sandbox by, such as the run id.
+    pub labels: BTreeMap<String, String>,
+    /// Named volumes to mount: dependency caches (`dep_cache.rs`). Docker mounts them, one at a
+    /// writable folder's path in place of its tmpfs; E2B has no volumes and leaves them out.
+    pub volumes: Vec<VolumeMount>,
+}
+
+/// A named volume a sandbox mounts, which outlives it (contracts/agent-runs.md, "Dependency
+/// caches"). Made when missing, with `labels`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VolumeMount {
+    pub name: String,
+    pub target: String,
+    pub read_only: bool,
     pub labels: BTreeMap<String, String>,
 }
 
@@ -170,6 +184,19 @@ pub trait Sandbox: Send + Sync {
         cwd: Option<&str>,
         env: &BTreeMap<String, String>,
     ) -> Result<SandboxProcess, SandboxError>;
+    /// Runs a command as root, for the runner's own work in the sandbox, never the agent's: the
+    /// workspace view's daemon (contracts/workspace-view.md, "Runs"). Docker sandboxes don't.
+    async fn exec_root(
+        &self,
+        command: &[String],
+        options: ExecOptions,
+    ) -> Result<ExecResult, SandboxError> {
+        let _ = (command, options);
+        Err(SandboxError::new(
+            ErrorCode::Invalid,
+            "This sandbox doesn't run the runner's own commands as root.",
+        ))
+    }
     /// Writes files, creating missing folders.
     async fn write_files(&self, files: Vec<SandboxFile>) -> Result<(), SandboxError>;
     /// Reads one file of at most `max_bytes`. `NotFound` when it is missing, `TooLarge` when it
@@ -180,11 +207,35 @@ pub trait Sandbox: Send + Sync {
     async fn keep_until(&self, until_ms: i64) -> Result<(), SandboxError>;
     /// Removes the sandbox and its network.
     async fn stop(&self) -> Result<(), SandboxError>;
+    /// Pauses the sandbox between runs of its session (contracts/agent-runs.md, "Sessions"): its
+    /// processes stop and it uses no CPU; its disk stays, and its memory too where the provider
+    /// can (`ProviderCapabilities::memory_snapshot`). `SandboxProvider::connect` resumes it.
+    /// Pausing a paused sandbox does nothing.
+    async fn pause(&self) -> Result<(), SandboxError>;
+    /// The memory the sandbox holds now, in bytes, for the paused cap (contracts/agent-runs.md,
+    /// "Paused cap"). None: the provider can't tell, or holds it elsewhere (E2B).
+    async fn memory_bytes(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// What a provider's sandboxes can do between runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProviderCapabilities {
+    /// `Sandbox::pause` freezes the sandbox. Without it, a paused session's sandbox keeps running
+    /// idle until its session ends.
+    pub pause: bool,
+    /// A paused sandbox keeps its memory (running processes) as well as its disk.
+    pub memory_snapshot: bool,
 }
 
 #[async_trait]
 pub trait SandboxProvider: Send + Sync {
     async fn create(&self, options: CreateOptions) -> Result<Arc<dyn Sandbox>, SandboxError>;
+    /// Reattaches to a running or paused sandbox by its `Sandbox::id`, resuming it if paused.
+    /// `NotFound` when it is gone (removed, stopped, or never one of this provider's sandboxes).
+    async fn connect(&self, id: &str) -> Result<Arc<dyn Sandbox>, SandboxError>;
+    fn capabilities(&self) -> ProviderCapabilities;
 }
 
 pub fn command(parts: &[&str]) -> Vec<String> {
@@ -200,6 +251,8 @@ pub mod testing {
     use std::sync::Mutex;
 
     type ExecHandler = Box<dyn Fn(&[String], &ExecOptions) -> Option<ExecResult> + Send + Sync>;
+    /// The first word of a command a fake sandbox ran as root (`exec_root`).
+    pub const ROOT: &str = "[root]";
     type SpawnHandler =
         Box<dyn Fn(&[String], &BTreeMap<String, String>) -> SandboxProcess + Send + Sync>;
     /// A process started in a fake sandbox: its command, working directory and environment.
@@ -207,12 +260,20 @@ pub mod testing {
     type Configure = Box<dyn Fn(&FakeSandbox) + Send + Sync>;
 
     pub struct FakeSandbox {
+        pub id: String,
         pub workdir: String,
         pub files: Mutex<HashMap<String, Vec<u8>>>,
         pub read_only: Mutex<HashSet<String>>,
         pub folders: Mutex<HashSet<String>>,
         pub spawns: Mutex<Vec<Spawned>>,
         pub stopped: Mutex<bool>,
+        /// Paused between runs of its session.
+        pub paused: Mutex<bool>,
+        /// How often it was paused, and resumed by `connect`.
+        pub pauses: Mutex<usize>,
+        /// What `memory_bytes` says.
+        pub memory: Mutex<Option<u64>>,
+        pub resumes: Mutex<usize>,
         /// Until when it was kept, if it was.
         pub kept_until: Mutex<Option<i64>>,
         /// Every command it ran, in order.
@@ -223,13 +284,22 @@ pub mod testing {
 
     impl FakeSandbox {
         pub fn new(workdir: &str) -> Arc<FakeSandbox> {
+            Self::with_id("fake-sandbox", workdir)
+        }
+
+        pub fn with_id(id: &str, workdir: &str) -> Arc<FakeSandbox> {
             let sandbox = Arc::new(FakeSandbox {
+                id: id.to_string(),
                 workdir: workdir.to_string(),
                 files: Mutex::default(),
                 read_only: Mutex::default(),
                 folders: Mutex::default(),
                 spawns: Mutex::default(),
                 stopped: Mutex::new(false),
+                paused: Mutex::new(false),
+                pauses: Mutex::new(0),
+                memory: Mutex::new(None),
+                resumes: Mutex::new(0),
                 kept_until: Mutex::new(None),
                 execs: Mutex::default(),
                 on_exec: Mutex::new(None),
@@ -282,6 +352,26 @@ pub mod testing {
 
         pub fn is_stopped(&self) -> bool {
             *self.stopped.lock().unwrap()
+        }
+
+        pub fn is_paused(&self) -> bool {
+            *self.paused.lock().unwrap()
+        }
+
+        fn refuse(&self) -> Result<(), SandboxError> {
+            if self.is_stopped() {
+                return Err(SandboxError::new(
+                    ErrorCode::Invalid,
+                    "The sandbox has stopped.",
+                ));
+            }
+            if self.is_paused() {
+                return Err(SandboxError::new(
+                    ErrorCode::Invalid,
+                    "The sandbox is paused.",
+                ));
+            }
+            Ok(())
         }
 
         fn find(&self, cwd: &str, args: &[String]) -> String {
@@ -342,7 +432,18 @@ pub mod testing {
     #[async_trait]
     impl Sandbox for FakeSandbox {
         fn id(&self) -> &str {
-            "fake-sandbox"
+            &self.id
+        }
+
+        /// As `exec`, recorded and handed to `on_exec` with `ROOT` in front of the command.
+        async fn exec_root(
+            &self,
+            command: &[String],
+            options: ExecOptions,
+        ) -> Result<ExecResult, SandboxError> {
+            let mut marked = vec![ROOT.to_string()];
+            marked.extend(command.iter().cloned());
+            self.exec(&marked, options).await
         }
 
         fn workdir(&self) -> &str {
@@ -354,12 +455,7 @@ pub mod testing {
             command: &[String],
             options: ExecOptions,
         ) -> Result<ExecResult, SandboxError> {
-            if self.is_stopped() {
-                return Err(SandboxError::new(
-                    ErrorCode::Invalid,
-                    "The sandbox has stopped.",
-                ));
-            }
+            self.refuse()?;
             self.execs.lock().unwrap().push(command.to_vec());
             if let Some(handler) = self.on_exec.lock().unwrap().as_ref()
                 && let Some(result) = handler(command, &options)
@@ -395,14 +491,19 @@ pub mod testing {
                             .into_owned();
                     let files = self.files.lock().unwrap();
                     let mut out = String::new();
+                    let mut missing = false;
                     for path in stdin.split('\0').filter(|p| !p.is_empty()) {
-                        let content = files
-                            .get(&normalize(&format!("{cwd}/{path}")))
-                            .cloned()
-                            .unwrap_or_default();
-                        out.push_str(&format!("{}  {path}\0", crate::workspace::sha256(&content)));
+                        // As sha256sum does, a file that isn't there is left out, and xargs exits 123.
+                        let Some(content) = files.get(&normalize(&format!("{cwd}/{path}"))) else {
+                            missing = true;
+                            continue;
+                        };
+                        out.push_str(&format!("{}  {path}\0", crate::workspace::sha256(content)));
                     }
-                    Ok(ok(out))
+                    Ok(ExecResult {
+                        exit_code: if missing { 123 } else { 0 },
+                        ..ok(out)
+                    })
                 }
                 _ => Ok(ExecResult {
                     exit_code: 127,
@@ -419,12 +520,7 @@ pub mod testing {
             cwd: Option<&str>,
             env: &BTreeMap<String, String>,
         ) -> Result<SandboxProcess, SandboxError> {
-            if self.is_stopped() {
-                return Err(SandboxError::new(
-                    ErrorCode::Invalid,
-                    "The sandbox has stopped.",
-                ));
-            }
+            self.refuse()?;
             self.spawns.lock().unwrap().push((
                 command.to_vec(),
                 cwd.map(str::to_string),
@@ -482,12 +578,34 @@ pub mod testing {
             *self.stopped.lock().unwrap() = true;
             Ok(())
         }
+
+        async fn pause(&self) -> Result<(), SandboxError> {
+            if self.is_stopped() {
+                return Err(SandboxError::new(
+                    ErrorCode::NotFound,
+                    "The sandbox is gone.",
+                ));
+            }
+            let mut paused = self.paused.lock().unwrap();
+            if !*paused {
+                *paused = true;
+                *self.pauses.lock().unwrap() += 1;
+            }
+            Ok(())
+        }
+
+        async fn memory_bytes(&self) -> Option<u64> {
+            *self.memory.lock().unwrap()
+        }
     }
 
-    /// Hands out one FakeSandbox per run and remembers the options it got.
+    /// Hands out one FakeSandbox per session (or per run) and remembers the options it got.
     pub struct FakeProvider {
         pub created: Mutex<Vec<(CreateOptions, Arc<FakeSandbox>)>>,
         pub configure: Mutex<Configure>,
+        pub capabilities: Mutex<ProviderCapabilities>,
+        /// Ids `connect` was called with, in order.
+        pub connects: Mutex<Vec<String>>,
     }
 
     impl Default for FakeProvider {
@@ -495,6 +613,11 @@ pub mod testing {
             FakeProvider {
                 created: Mutex::default(),
                 configure: Mutex::new(Box::new(|_| {})),
+                capabilities: Mutex::new(ProviderCapabilities {
+                    pause: true,
+                    memory_snapshot: false,
+                }),
+                connects: Mutex::default(),
             }
         }
     }
@@ -514,13 +637,45 @@ pub mod testing {
     #[async_trait]
     impl SandboxProvider for FakeProvider {
         async fn create(&self, options: CreateOptions) -> Result<Arc<dyn Sandbox>, SandboxError> {
-            let sandbox = FakeSandbox::new(options.workdir.as_deref().unwrap_or("/workspace"));
+            let mut created = self.created.lock().unwrap();
+            // The first is "fake-sandbox", as tests of one run expect; later ones are numbered.
+            let id = match created.len() {
+                0 => "fake-sandbox".to_string(),
+                n => format!("fake-sandbox-{}", n + 1),
+            };
+            let sandbox =
+                FakeSandbox::with_id(&id, options.workdir.as_deref().unwrap_or("/workspace"));
             (self.configure.lock().unwrap())(&sandbox);
-            self.created
+            created.push((options, sandbox.clone()));
+            Ok(sandbox)
+        }
+
+        async fn connect(&self, id: &str) -> Result<Arc<dyn Sandbox>, SandboxError> {
+            self.connects.lock().unwrap().push(id.to_string());
+            let found = self
+                .created
                 .lock()
                 .unwrap()
-                .push((options, sandbox.clone()));
+                .iter()
+                .map(|(_, sandbox)| sandbox.clone())
+                .find(|sandbox| sandbox.id == id && !sandbox.is_stopped());
+            let Some(sandbox) = found else {
+                return Err(SandboxError::new(
+                    ErrorCode::NotFound,
+                    format!("No sandbox {id}."),
+                ));
+            };
+            let mut paused = sandbox.paused.lock().unwrap();
+            if *paused {
+                *paused = false;
+                *sandbox.resumes.lock().unwrap() += 1;
+            }
+            drop(paused);
             Ok(sandbox)
+        }
+
+        fn capabilities(&self) -> ProviderCapabilities {
+            *self.capabilities.lock().unwrap()
         }
     }
 }

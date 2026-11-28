@@ -5,8 +5,9 @@
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, Manager};
+use tauri::{App, AppHandle, Manager};
 
+use crate::drive_host::SyncState;
 use crate::windows;
 
 pub fn create(app: &App) -> tauri::Result<()> {
@@ -61,4 +62,64 @@ pub fn open_at_start(app: &tauri::AppHandle) {
             }
         });
     });
+}
+
+/// The otter's tooltip: the panel's first line (D12), for every drive and workspace folder.
+pub fn tooltip(states: &[(SyncState, u32)]) -> String {
+    let line = if states.is_empty() {
+        return "Otterflo".into();
+    } else if states.iter().all(|(state, _)| *state == SyncState::Paused) {
+        "Syncing paused".to_string()
+    } else {
+        let pending: u32 = states.iter().map(|(_, pending)| pending).sum();
+        if pending > 0 {
+            format!("Syncing {pending} {}", if pending == 1 { "file" } else { "files" })
+        } else if states.iter().any(|(state, _)| *state == SyncState::Syncing) {
+            "Syncing".into()
+        } else if states.iter().any(|(state, _)| *state == SyncState::Offline) {
+            "Offline, waiting to sync".into()
+        } else if states.iter().any(|(state, _)| *state == SyncState::Error) {
+            "Some files can\u{2019}t sync".into()
+        } else {
+            "All files synced".into()
+        }
+    };
+    format!("Otterflo: {line}")
+}
+
+/// Keeps the tooltip current, every 10 seconds.
+pub fn keep_status(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut shown = String::new();
+        loop {
+            if let Some(state) = app.try_state::<crate::state::AppState>()
+                && let Ok(statuses) = state.sync_status().await
+            {
+                let text = tooltip(&statuses.iter().map(|status| (status.state, status.pending)).collect::<Vec<_>>());
+                if text != shown
+                    && let Some(tray) = app.tray_by_id("otterflo")
+                    && tray.set_tooltip(Some(&text)).is_ok()
+                {
+                    shown = text;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tooltip_says_what_sync_is_doing() {
+        assert_eq!(tooltip(&[]), "Otterflo");
+        assert_eq!(tooltip(&[(SyncState::Synced, 0), (SyncState::Synced, 0)]), "Otterflo: All files synced");
+        assert_eq!(tooltip(&[(SyncState::Synced, 0), (SyncState::Syncing, 3)]), "Otterflo: Syncing 3 files");
+        assert_eq!(tooltip(&[(SyncState::Syncing, 1)]), "Otterflo: Syncing 1 file");
+        assert_eq!(tooltip(&[(SyncState::Paused, 0)]), "Otterflo: Syncing paused");
+        assert_eq!(tooltip(&[(SyncState::Offline, 0), (SyncState::Synced, 0)]), "Otterflo: Offline, waiting to sync");
+        assert_eq!(tooltip(&[(SyncState::Error, 0)]), "Otterflo: Some files can\u{2019}t sync");
+    }
 }

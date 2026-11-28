@@ -11,7 +11,8 @@ import type { Env } from '../../config/lib/env.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { BUILT_IN_AGENT_ID, turnedOffMessage } from '../../runs/lib/agents-catalog.js';
-import { runnerIdOf } from '../../runs/lib/run-types.js';
+import { macIdOf, runnerIdOf } from '../../runs/lib/run-types.js';
+import { ROUTINES_NEVER_ON_A_MAC } from '../../runners/lib/runner-types.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
 import { DEFAULT_RUN_MODE, type RunMode } from '../../runs/lib/run-types.js';
@@ -203,6 +204,7 @@ export class RoutinesService {
       total: row.total,
       payload: isOwner ? row.payload : null,
       by: row.byUserId ? { userId: row.byUserId, name: names.get(row.byUserId) ?? 'Former member' } : null,
+      github: (row.github as unknown as Record<string, unknown> | null) ?? null,
       createdAt: row.createdAt,
     }));
   }
@@ -439,6 +441,8 @@ export class RoutinesService {
     const id = input?.id ?? current?.id ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
     // Runs on a remote runner need the agent there, not on this server (contracts/remote-runners.md).
     const where = input?.where !== undefined ? input.where : (current?.where ?? null);
+    // Only tasks and chats a person starts themselves run on their Mac (contracts/remote-runners.md, "A person's Mac").
+    if (macIdOf(where)) throw forbidden(ROUTINES_NEVER_ON_A_MAC);
     const runnerId = runnerIdOf(where);
     const runner = runnerId ? await this.runnerTargets.runner(workspaceId, runnerId, role ?? 'member') : null;
     const agent = runner ? await this.runnerTargets.requireAgent(runner, id) : await this.availability.find(id);
@@ -582,6 +586,8 @@ export class RoutinesService {
               return { id: trigger.id, kind: trigger.kind, on: trigger.on, path: trigger.path, status: trigger.status };
             case 'webhook':
               return { id: trigger.id, kind: trigger.kind, hookId: row.hookId ?? '', url: row.hookId ? this.hookUrl(row.hookId) : '' };
+            case 'github':
+              return { id: trigger.id, kind: trigger.kind, on: trigger.on };
           }
         }),
         limits: { maxRunsPerDay: row.maxRunsPerDay },

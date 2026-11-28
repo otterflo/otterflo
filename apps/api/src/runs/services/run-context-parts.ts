@@ -1,0 +1,34 @@
+import { Injectable } from '@nestjs/common';
+import type { Run } from '../entities/run.entity.js';
+
+/** Parts of a run's context that other modules add (contracts/agent-runs.md, "Runner protocol"). */
+export interface RunContextExtras {
+  /** The GitHub repos mounted in a task run's folder (contracts/github.md, "Runs"). */
+  repos: unknown[];
+  /** The secrets the run may get, by reference, never their values (contracts/secrets.md, "API to runner"). */
+  secrets: unknown[];
+}
+
+export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [] };
+
+type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K]>;
+
+/**
+ * Lets modules that depend on RunsModule add to the runner's context without RunsModule
+ * depending on them: the GitHub module adds `repos`. Each part has a default (NO_EXTRAS) for
+ * when its module isn't there.
+ */
+@Injectable()
+export class RunContextParts {
+  private readonly parts = new Map<keyof RunContextExtras, Part<keyof RunContextExtras>>();
+
+  set<K extends keyof RunContextExtras>(key: K, part: Part<K>): void {
+    this.parts.set(key, part as Part<keyof RunContextExtras>);
+  }
+
+  async for(run: Run, options: { remote: boolean }): Promise<RunContextExtras> {
+    const extras: RunContextExtras = { ...NO_EXTRAS };
+    for (const [key, part] of this.parts) extras[key] = await part(run, options);
+    return extras;
+  }
+}

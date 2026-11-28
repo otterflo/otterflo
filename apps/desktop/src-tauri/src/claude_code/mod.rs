@@ -1,7 +1,9 @@
 //! The person's own Claude Code (contracts/desktop.md, "Claude Code"). The app finds it, connects
-//! drives to it over MCP, opens it, and labels its edits. It never installs, changes, wraps or
-//! signs in to it, never reads its login, and never starts work in it.
+//! drives to it over MCP, opens it, and labels its edits. It never installs, changes or signs in
+//! to it, and never reads its login. It starts work in it only for tasks and chats the person
+//! starts themselves and sends to this Mac (src/mac_runs), through its ACP adapter (./account.rs).
 
+pub mod account;
 pub mod detect;
 pub mod edits;
 pub mod hooks;

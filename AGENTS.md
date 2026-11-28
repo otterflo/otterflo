@@ -39,7 +39,16 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e` |
 | The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/otterflo-agent test:image` |
 | The runner with real sandboxes (needs Docker) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
+| Dependency caches with real sandboxes (needs Docker; reaches npm's registry) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` |
+| The runner on E2B (opt-in: E2B time, temporary tunnels) | `apps/runner/scripts/e2b-spike.sh` (`apps/runner/README.md`, "Tests") |
+| The lazy workspace view with real FUSE mounts (a throwaway container with `/dev/fuse`) | `crates/otterflo-fuse/README.md`, "Mount tests" |
+| The runner's workspace view path in a live E2B sandbox (opt-in: E2B time and a temporary tunnel) | `apps/runner/scripts/e2b-view.sh` |
 | The running stack, through nginx (needs `make up`) | `make smoke` |
+| Real runs in sandboxes against scripted models (needs the sandbox images and `make up`) | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke`, and Claude Code's: `docs/development.md`, "Tests with real sandboxes" |
+| The desktop app's Rust tests, on the Mac (its live checks use `make up`, and pass without it) | `cargo test --workspace --manifest-path apps/desktop/src-tauri/Cargo.toml` |
+| The drive extension's Swift logic, on the Mac | `cd apps/desktop/macos/OtterfloDriveKit && swift test` |
+| The drive extension compiles, unsigned, on the Mac | `docs/development.md`, "The desktop app" |
+| `grep_files` at scale against the dev stack (a benchmark) | `scripts/grep-benchmark.mjs` (its header says how) |
 
 ## Rules
 

@@ -648,6 +648,9 @@ struct Session {
     queue: tokio::sync::Mutex<()>,
     canceled: CancellationToken,
     prompting: AtomicBool,
+    /// While the agent loads the session's last ACP session (`session/load`), it replays that
+    /// conversation: none of it becomes this run's events.
+    loading: AtomicBool,
 }
 
 fn strip_nulls(update: &Value) -> Map<String, Value> {
@@ -1135,7 +1138,7 @@ impl Handler for Session {
     }
 
     fn notification(&self, method: &str, params: Value) {
-        if method != "session/update" {
+        if method != "session/update" || self.loading.load(Ordering::SeqCst) {
             return;
         }
         let session = params.get("sessionId").and_then(Value::as_str);
@@ -1229,15 +1232,56 @@ async fn execute(
             json!({ "type": "http", "name": server.name, "url": server.url, "headers": headers })
         })
         .collect();
-    let created = connection
-        .request(
-            "session/new",
-            json!({ "cwd": session.run.workdir, "mcpServers": servers }),
-        )
-        .await?;
-    let session_id = text_of(&created, "sessionId")
-        .ok_or_else(|| AcpError::internal(format!("{} started no session.", agent.name)))?;
+    // A session's later run goes on with the agent's own conversation when the agent can load it
+    // (contracts/agent-runs.md, "Sessions"), with this run's MCP servers and token.
+    let can_load = init
+        .pointer("/agentCapabilities/loadSession")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let previous = session
+        .run
+        .session
+        .as_ref()
+        .and_then(|run_session| run_session.agent_session())
+        .filter(|_| can_load);
+    let mut loaded = None;
+    if let Some(previous) = previous {
+        session.loading.store(true, Ordering::SeqCst);
+        let answer = connection
+            .request(
+                "session/load",
+                json!({ "sessionId": previous, "cwd": session.run.workdir, "mcpServers": servers }),
+            )
+            .await;
+        session.loading.store(false, Ordering::SeqCst);
+        match answer {
+            Ok(answer) => loaded = Some((previous, answer)),
+            Err(error) if connection.is_closed() => return Err(error),
+            Err(error) => tracing::info!(
+                "ACP: {} could not load its last session ({}); it starts a new one",
+                agent.name,
+                error.message
+            ),
+        }
+    }
+    let (session_id, created) = match loaded {
+        Some(loaded) => loaded,
+        None => {
+            let created = connection
+                .request(
+                    "session/new",
+                    json!({ "cwd": session.run.workdir, "mcpServers": servers }),
+                )
+                .await?;
+            let session_id = text_of(&created, "sessionId")
+                .ok_or_else(|| AcpError::internal(format!("{} started no session.", agent.name)))?;
+            (session_id, created)
+        }
+    };
     session.state.lock().unwrap().session_id = Some(session_id.clone());
+    if let Some(run_session) = &session.run.session {
+        run_session.set_agent_session(&session_id);
+    }
     configure(connection, agent, &session.run, &session_id, &created).await?;
 
     // Stops cancel the turn: pending permission requests answer `cancelled`, as ACP requires.
@@ -1494,7 +1538,9 @@ impl Harness for AcpHarness {
                         .map_err(|e| e.message)?;
                 }
                 // Secrets go to the agent's process only, never into the container's configuration.
-                let env = (agent.env)(&session_run);
+                let mut env = (agent.env)(&session_run);
+                // So do the run's own secrets (contracts/secrets.md); the agent's variables win.
+                crate::secrets::add_env(&session_run.run_id, &mut env);
                 let process = sandbox
                     .spawn(&agent.command, Some(&session_run.workdir), &env)
                     .await
@@ -1508,6 +1554,7 @@ impl Harness for AcpHarness {
                     queue: tokio::sync::Mutex::new(()),
                     canceled: CancellationToken::new(),
                     prompting: AtomicBool::new(false),
+                    loading: AtomicBool::new(false),
                 });
                 let (connection, stderr, reading) = Connection::start(process, session.clone());
                 let outcome = execute(
@@ -2163,6 +2210,17 @@ mod tests {
                                     let _ = out.send(reply(json!({ "sessionId": "sess_1", "configOptions": config.lock().unwrap().clone() })));
                                 }
                             }
+                            "session/load" => {
+                                if params["sessionId"] == "sess_1" {
+                                    // The conversation so far comes back first, as ACP has it.
+                                    let _ = out.send(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "sess_1", "update": { "sessionUpdate": "agent_message_chunk", "messageId": "msg_old", "content": { "type": "text", "text": "Earlier answer." } } } }));
+                                    let _ = out.send(reply(
+                                        json!({ "configOptions": config.lock().unwrap().clone() }),
+                                    ));
+                                } else {
+                                    let _ = out.send(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32002, "message": "Session not found" } }));
+                                }
+                            }
                             "session/set_config_option" => {
                                 let mut options = config.lock().unwrap();
                                 for option in options.as_array_mut().unwrap() {
@@ -2328,6 +2386,92 @@ mod tests {
             status,
             summary: summary.into(),
         }
+    }
+
+    #[tokio::test]
+    async fn loads_the_sessions_last_acp_session_and_replays_none_of_it_as_events() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.say("Picked up where we left off.", "msg_1");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, provider) = make(opencode(), fake.clone());
+        let store = Arc::new(crate::sessions::MemorySessionStore::default());
+        let sessions =
+            crate::sessions::tests::sessions(&provider, &store, crate::sessions::DEFAULT_SETTINGS);
+        let session = crate::sessions::RunSession::new(
+            crate::sessions::SessionRef {
+                id: "s-1".into(),
+                key: "chat:c-1:u-1".into(),
+            },
+            sessions.clone(),
+        );
+        let run_with = |session: &crate::sessions::RunSession| crate::harness::HarnessRun {
+            session: Some(session.clone()),
+            ..run(
+                model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                base_rules(),
+            )
+        };
+        let methods = |fake: &FakeAgent| -> Vec<String> {
+            fake.received
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(m, _)| m.clone())
+                .filter(|m| m.starts_with("session/") && m != "session/set_config_option")
+                .collect()
+        };
+        // The session's first run starts the agent's session, and the session keeps its id.
+        let result = harness
+            .run(
+                run_with(&session),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(methods(&fake), ["session/new", "session/prompt"]);
+        let record = store.records.lock().unwrap()["chat:c-1:u-1"].clone();
+        assert_eq!(record.agent_session.as_deref(), Some("sess_1"));
+        // The next run loads it in the same sandbox, with its own MCP servers; what the agent
+        // replays while loading is not this run's.
+        fake.received.lock().unwrap().clear();
+        let next = crate::sessions::RunSession::new(session.reference.clone(), sessions.clone());
+        let recorder = Recorder::new(|_| allow());
+        let result = harness
+            .run(run_with(&next), recorder.clone(), CancellationToken::new())
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(methods(&fake), ["session/load", "session/prompt"]);
+        assert_eq!(
+            recorder.events(),
+            vec![HarnessEvent::Delta("Picked up where we left off.".into())]
+        );
+        assert_eq!(provider.created.lock().unwrap().len(), 1);
+        // A session the agent no longer has: a new one, as before sessions.
+        store
+            .records
+            .lock()
+            .unwrap()
+            .get_mut("chat:c-1:u-1")
+            .unwrap()
+            .agent_session = Some("sess_gone".into());
+        fake.received.lock().unwrap().clear();
+        let third = crate::sessions::RunSession::new(session.reference.clone(), sessions.clone());
+        let result = harness
+            .run(
+                run_with(&third),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(
+            methods(&fake),
+            ["session/load", "session/new", "session/prompt"]
+        );
     }
 
     #[tokio::test]
@@ -2974,5 +3118,57 @@ mod tests {
             (result.status, result.summary.as_str()),
             (Status::Finished, "Done.")
         );
+    }
+
+    #[tokio::test]
+    async fn gives_the_agents_process_the_runs_secrets_without_replacing_its_own_variables() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.say("Done.", "m");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, provider) = make(opencode(), fake);
+        let run = crate::harness::HarnessRun {
+            run_id: "run-with-secrets".into(),
+            ..run(
+                model(
+                    "anthropic",
+                    "claude-opus-5-5",
+                    Some("ofp_x"),
+                    Some("http://models"),
+                ),
+                base_rules(),
+            )
+        };
+        // contracts/secrets.md: the agent's own variables win over a secret's.
+        crate::secrets::register(
+            &run.run_id,
+            vec![
+                ("STRIPE_SECRET_KEY".into(), "sk_test_acme_0123456789".into()),
+                ("OPENCODE_CONFIG".into(), "/tmp/not-this.json".into()),
+            ],
+        );
+        let result = harness
+            .run(
+                run.clone(),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        crate::secrets::forget(&run.run_id);
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        let env = provider.sandbox().spawns.lock().unwrap()[0].2.clone();
+        assert_eq!(
+            env.get("STRIPE_SECRET_KEY").map(String::as_str),
+            Some("sk_test_acme_0123456789")
+        );
+        assert_eq!(
+            env.get("OPENCODE_CONFIG").map(String::as_str),
+            Some("/etc/otterflo/run/opencode.json")
+        );
+        // The agent's process only: never the sandbox's own configuration.
+        let created = provider.created.lock().unwrap();
+        assert!(!created[0].0.env.contains_key("STRIPE_SECRET_KEY"));
     }
 }

@@ -14,6 +14,7 @@ Where each page of the web app lives, so links built by the web app, the API (em
 | Files (the workspace's home) | `/w/{ws}` |
 | A file | `/w/{ws}/files/{name}-{id}` |
 | A table of a data source, open in Files | `/w/{ws}/tables/{source name}-{source id}/{table}` |
+| The workspace map, open in Files (W116, `contracts/workspace-map.md`) | `/w/{ws}/map` |
 | Chats | `/w/{ws}/chats` |
 | A chat | `/w/{ws}/chats/{title}-{id}`, or `/w/{ws}/chats/{id}` while it has no title |
 | My tasks | `/w/{ws}/tasks` |

@@ -1,4 +1,5 @@
 import { agentDisplayName, canStartAgent, unavailableText, type AgentEntry } from "@/lib/agents";
+import { macIdOf, macReason, macWhere, runsOnMac } from "./macs";
 import { presenceOf, providerLabel } from "./status";
 import type { Runner, RunnerPresence, Where } from "./types";
 
@@ -19,16 +20,18 @@ export function runnerIdOf(where: string | null | undefined): string | null {
   return where?.startsWith("runner:") ? where.slice("runner:".length) || null : null;
 }
 
-/** A stored or typed value as a Where: `runner:<id>` stays, anything else is the cloud. */
+/** A stored or typed value as a Where: `runner:<id>` and `mac:<id>` stay, anything else is the cloud. */
 export function asWhere(value: string | null | undefined): Where {
   const id = runnerIdOf(value);
-  return id ? runnerWhere(id) : CLOUD;
+  if (id) return runnerWhere(id);
+  const mac = macIdOf(value);
+  return mac ? macWhere(mac) : CLOUD;
 }
 
 /** Why a place can't take this run: a few words beside it, and the whole reason. */
 export interface WhereReason {
-  /** What to change: connect it, put the agent there, or pick another model. */
-  kind: "never" | "agent" | "model" | "cloud";
+  /** What to change: connect it, put the agent there, pick another model, or wake the Mac. */
+  kind: "never" | "agent" | "model" | "cloud" | "away";
   short: string;
   full: string;
 }
@@ -115,8 +118,9 @@ export function cloudReason(agent: WhereAgent | null | undefined): WhereReason |
 
 export interface WhereOption {
   where: Where;
-  kind: "cloud" | "runner";
-  /** "Otterflo cloud", or the runner's name. */
+  /** `mac`: the person's own Mac (W119), for Claude Code on their own plan. */
+  kind: "cloud" | "runner" | "mac";
+  /** "Otterflo cloud", or the runner's or Mac's name. */
   name: string;
   runner: Runner | null;
   /** The runner's presence; null for the cloud. */
@@ -125,12 +129,27 @@ export interface WhereOption {
   reason: WhereReason | null;
 }
 
-/** The places a run can go: Otterflo cloud first, then each runner the person may use, by name. */
-export function whereOptions(runners: readonly Runner[], context: WhereContext): WhereOption[] {
+/**
+ * The places a run can go: Otterflo cloud first, then the person's own Macs when the agent is
+ * Claude Code (W119: only Claude Code runs there), then each runner the person may use, by name.
+ */
+export function whereOptions(runners: readonly Runner[], context: WhereContext, macs: readonly Runner[] = []): WhereOption[] {
   const cloud: WhereOption = { where: CLOUD, kind: "cloud", name: "Otterflo cloud", runner: null, presence: null, reason: cloudReason(context.agent) };
-  const sorted = [...runners].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  const byName = (a: Runner, b: Runner) => a.name.localeCompare(b.name, "en", { sensitivity: "base" });
+  const sorted = [...runners].sort(byName);
+  const mine = runsOnMac(context.agent) ? [...macs].sort(byName) : [];
   return [
     cloud,
+    ...mine.map(
+      (mac): WhereOption => ({
+        where: macWhere(mac.id),
+        kind: "mac",
+        name: mac.name,
+        runner: mac,
+        presence: presenceOf(mac),
+        reason: macReason(mac),
+      }),
+    ),
     ...sorted.map(
       (runner): WhereOption => ({
         where: runnerWhere(runner.id),
@@ -152,14 +171,15 @@ export function whereOptions(runners: readonly Runner[], context: WhereContext):
 export function settleWhere(options: readonly WhereOption[], wanted: Where | null | undefined, { loaded = true }: { loaded?: boolean } = {}): Where {
   const picked = options.find((option) => option.where === wanted);
   if (picked && !picked.reason) return picked.where;
-  // Before the runners load, a runner picked earlier stays picked, so a slow list doesn't move the run.
-  if (wanted && !picked && runnerIdOf(wanted) && !loaded) return wanted;
+  // Before the runners load, a runner or Mac picked earlier stays picked, so a slow list doesn't move the run.
+  if (wanted && !picked && (runnerIdOf(wanted) || macIdOf(wanted)) && !loaded) return wanted;
   return options.find((option) => !option.reason)?.where ?? (picked ? picked.where : CLOUD);
 }
 
-/** Whether an agent can start somewhere the person may send it: Otterflo cloud or one of their runners. */
-export function canStartSomewhere(agent: WhereAgent, runners: readonly Runner[]): boolean {
-  return canStartAgent(agent) || runners.some((runner) => runnerRunsAgent(runner, agent));
+/** Whether an agent can start somewhere the person may send it: Otterflo cloud, one of their runners, or their Mac. */
+export function canStartSomewhere(agent: WhereAgent, runners: readonly Runner[], macs: readonly Runner[] = []): boolean {
+  if (canStartAgent(agent) || runners.some((runner) => runnerRunsAgent(runner, agent))) return true;
+  return runsOnMac(agent) && agent.enabled && macs.some((mac) => macReason(mac) === null);
 }
 
 /**
@@ -175,14 +195,29 @@ export function modelHint(options: readonly WhereOption[]): string | null {
 
 const hintProvider = (provider: string) => (provider === "openai-compatible" ? "local" : providerLabel(provider));
 
-/** The `where` of a start: the runner's, or nothing for the cloud (the API's default). */
-export function whereInput(where: Where): `runner:${string}` | undefined {
-  return runnerIdOf(where) ? (where as `runner:${string}`) : undefined;
+/** The `where` of a start: the runner's or the Mac's, or nothing for the cloud (the API's default). */
+export function whereInput(where: Where): `runner:${string}` | `mac:${string}` | undefined {
+  if (runnerIdOf(where)) return where as `runner:${string}`;
+  return macIdOf(where) ? (where as `mac:${string}`) : undefined;
 }
 
 /** The place's name for a trigger or a card: "Otterflo cloud", "Alex's Mac", or "a runner" when it isn't listed. */
-export function whereName(where: Where | string | null | undefined, runners: readonly Pick<Runner, "id" | "name">[]): string {
+export function whereName(
+  where: Where | string | null | undefined,
+  runners: readonly Pick<Runner, "id" | "name">[],
+  macs: readonly Pick<Runner, "id" | "name">[] = [],
+): string {
+  const mac = macIdOf(where);
+  if (mac) return macs.find((candidate) => candidate.id === mac)?.name ?? "your Mac";
   const id = runnerIdOf(where);
   if (!id) return "Otterflo cloud";
   return runners.find((runner) => runner.id === id)?.name ?? "a runner";
+}
+
+/** The `where` that runs a run again in the same place: its runner or Mac, else its sandbox kind. */
+export function whereOfSandbox(sandbox: { kind: string; runnerId?: string; name?: string } | null | undefined): string | undefined {
+  if (!sandbox) return undefined;
+  if (sandbox.kind === "runner") return sandbox.runnerId ? runnerWhere(sandbox.runnerId) : undefined;
+  if (sandbox.kind === "mac") return sandbox.runnerId ? macWhere(sandbox.runnerId) : undefined;
+  return sandbox.kind;
 }

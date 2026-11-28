@@ -1,5 +1,6 @@
 // Shapes from contracts/routines.md, shared by the entities, DTOs and services.
 // Framework-free with relative imports only, so entity files can use it.
+import type { GithubFiring, GithubTrigger } from '../../github/lib/github-types.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 
 export const ROUTINE_STATES = ['active', 'paused'] as const;
@@ -8,11 +9,11 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over'] as const;
 export type PausedReason = (typeof PAUSED_REASONS)[number];
 
-export const TRIGGER_KINDS = ['schedule', 'event', 'webhook'] as const;
+export const TRIGGER_KINDS = ['schedule', 'event', 'webhook', 'github'] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
 /** What a firing came from: a trigger, or the owner's "Run now". */
-export const FIRING_KINDS = ['schedule', 'event', 'webhook', 'manual'] as const;
+export const FIRING_KINDS = ['schedule', 'event', 'webhook', 'manual', 'github'] as const;
 export type FiringKind = (typeof FIRING_KINDS)[number];
 
 export const FIRING_STATUSES = ['starting', 'started', 'skipped', 'failed_to_start'] as const;
@@ -83,7 +84,10 @@ export interface WebhookTrigger {
   kind: 'webhook';
 }
 
-export type Trigger = ScheduleTrigger | EventTrigger | WebhookTrigger;
+export type { GithubFiring, GithubTrigger };
+
+/** A comment on a task's pull request, or a failed check (contracts/routines.md, "GitHub"). */
+export type Trigger = ScheduleTrigger | EventTrigger | WebhookTrigger | GithubTrigger;
 
 export interface ChatAction {
   kind: 'chat';

@@ -9,9 +9,11 @@ import { type TaskFolder, TasksService } from '../../tasks/services/tasks.servic
 import { Run } from '../entities/run.entity.js';
 import type { RunEndedEvent } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
-import { runnerIdOf } from '../lib/run-types.js';
+import { macIdOf, runnerIdOf } from '../lib/run-types.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from './runs.service.js';
+import { CheckFixes } from './check-fixes.js';
+import { checkFixInstruction } from '../lib/check-fix.js';
 import type { StartTaskRunDto } from '../dto/task-runs.dto.js';
 
 /**
@@ -52,6 +54,7 @@ export class TaskRunsService implements OnModuleInit {
     private readonly runs: RunsService,
     private readonly tasks: TasksService,
     private readonly availability: AgentAvailabilityService,
+    private readonly checkFixes: CheckFixes,
   ) {}
 
   onModuleInit(): void {
@@ -83,19 +86,20 @@ export class TaskRunsService implements OnModuleInit {
     if (agent.kind === 'mcp') {
       throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Assign the task to ${agent.name} instead: it picks the task up with next_task.`);
     }
-    // A run sent to a remote runner needs the agent there, not on this server's runners: prepare checks it.
-    if (!agent.available && !runnerIdOf(input.where)) {
+    // A run sent to a remote runner or the person's Mac needs the agent there, not on this server's runners: prepare checks it.
+    if (!agent.available && !runnerIdOf(input.where) && !macIdOf(input.where)) {
       throw invalid(
         `${agent.name} can't run tasks on this server yet. Pick another agent, or assign the task to ${agent.name} so it picks the task up over MCP.`,
       );
     }
+    // "Fix the failing check": the pull request must be the task's, and the check must have failed.
+    const fix = input.fixesCheck ? await this.checkFixes.verify({ workspaceId: target.workspaceId, taskId: task.id }, input.fixesCheck) : null;
     const prepared = await this.runs.prepare({
       workspaceId: target.workspaceId,
       kind: 'task',
       startedBy: actor,
-      instruction: options.extraInstruction
-        ? `${taskInstruction(task, target.folder)}\n\n${options.extraInstruction}`
-        : taskInstruction(task, target.folder),
+      instruction: [taskInstruction(task, target.folder), options.extraInstruction, fix ? checkFixInstruction(fix) : null].filter(Boolean).join('\n\n'),
+      fixesCheck: fix,
       agent: agent.id,
       model: input.model ?? null,
       budget: input.budget ?? null,

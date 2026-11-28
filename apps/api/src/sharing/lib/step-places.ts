@@ -101,6 +101,9 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
   // contracts/search.md. `search` finds chats and tasks too, so a team never narrows it.
   search: { rule: { kind: 'everywhere' }, within: [], other: ['query', 'kind', 'team', 'limit', 'cursor'] },
   grep_files: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['pattern', 'ignoreCase', 'maxMatches'] },
+  // contracts/workspace-map.md. Without a path (or at "/"), the map covers every folder.
+  workspace_map: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['depth'] },
+  describe_folder: { rule: { kind: 'path', arg: 'path' }, within: [], other: [] },
   list_tasks: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: ['status', 'assignee', 'query', 'limit'] },
   get_task: { rule: { kind: 'task', arg: 'id' }, within: [], other: [] },
   create_task: {
@@ -166,6 +169,17 @@ export const PATH_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = 
 };
 
 /**
+ * The document tools (src/documents/lib/document-tools.ts, contracts/documents.md), which the MCP
+ * server lists beside the file tools: `read_document` works in the file its `path` names, and
+ * `convert_document` reads `path` and writes `outputPath`. Kept apart from PATH_TOOL_LOCATIONS so
+ * each table's test lists the tools of its own server. A unit test keeps their arguments in step.
+ */
+export const DOCUMENT_TOOL_LOCATIONS: Readonly<Record<string, PathToolLocations>> = {
+  read_document: { path: 'path', alsoPaths: [], other: ['pages', 'sheet', 'rows', 'offset'] },
+  convert_document: { path: 'path', alsoPaths: ['outputPath'], other: ['to', 'pageSize'] },
+};
+
+/**
  * Where a step works: every folder its person can open, or the places its input names. Every
  * folder is either where the step works (a search, a listing of "/", a call that names no place
  * and so works from the top), or `unplaced`: where it works couldn't be told, so it counts as
@@ -206,6 +220,7 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (tool.server !== OTTERFLO_SERVER) return UNPLACED;
   if (tool.name === POST_TOOL_LOCATIONS.tool) return postPlaces(input);
   if (Object.hasOwn(PATH_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(PATH_TOOL_LOCATIONS[tool.name]!, input);
+  if (Object.hasOwn(DOCUMENT_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(DOCUMENT_TOOL_LOCATIONS[tool.name]!, input);
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
   if (!locations) return UNPLACED;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;

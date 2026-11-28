@@ -34,9 +34,11 @@ export interface DesktopDrive {
   workspace: DesktopWorkspace;
   /** The name in Finder, with the email when two signed-in accounts share a workspace name. */
   name: string;
-  /** A drive on this Mac. */
+  /** On this Mac, as a drive or a workspace folder. */
   on: boolean;
-  /** `/Users/alex/Otterflo/Acme Software`. */
+  /** How it is on this Mac: a drive in Finder or a workspace folder (D18a). Older apps leave it out. */
+  mode?: FolderMode | null;
+  /** `/Users/alex/Otterflo/Acme Software`, or the workspace folder. */
   path: string | null;
   /** `~/Otterflo/Acme Software`. */
   displayPath: string | null;
@@ -98,6 +100,91 @@ export interface AccountOption {
   userId?: string;
 }
 
+/** How a workspace lives on this Mac (contracts/desktop.md, "Two modes, one per workspace"). */
+export type FolderMode = "drive" | "folder";
+
+/** Whether a folder can be the workspace's, and if not, why in one sentence. */
+export interface FolderCheck {
+  ok: boolean;
+  /** `folder_not_empty`, `folder_taken`, `folder_nested`, `folder_refused`, `folder_synced`, `folder_in_repo`. */
+  code: string | null;
+  message: string | null;
+}
+
+/** A row of D18a's preview: team folders, and the way to each repo folder. */
+export interface FolderPlanRow {
+  name: string;
+  path: string;
+  /** 0 for a team folder. */
+  depth: number;
+  kind: "folder" | "repo";
+  repo: { repo: string; defaultBranch: string } | null;
+}
+
+/** D18a: the folder to use, whether it can be, and what will be in it. */
+export interface FolderPlan {
+  path: string;
+  displayPath: string;
+  check: FolderCheck;
+  /** The documents the person can open, in bytes. */
+  size: number | null;
+  tree: FolderPlanRow[];
+  /** The drive is on: "Use this folder" replaces it. */
+  drive: boolean;
+}
+
+export type RepoState = "waiting" | "cloning" | "changes" | "behind" | "ahead" | "upToDate" | "blocked" | "failed";
+
+/** A row of D18b: a team folder, a folder on the way to a repo, or a repo folder. */
+export interface FolderRow {
+  name: string;
+  path: string;
+  depth: number;
+  kind: "team" | "folder" | "repo";
+  /** Who keeps it: the sync, or git. Null when it is left out. */
+  keptBy: "otterflo" | "git" | null;
+  /** `upToDate`, `syncing` or `leftOut` for folders; a `RepoState` for repos. */
+  state: string;
+  pending: number;
+  branch: string | null;
+  changed: number;
+  ahead: number;
+  behind: number;
+  /** 0 to 1 while cloning. */
+  progress: number | null;
+  message: string | null;
+}
+
+/** D18b: a workspace folder on this Mac. */
+export interface FolderStatus {
+  driveId: string;
+  path: string;
+  displayPath: string;
+  state: SyncState;
+  pending: number;
+  spaceUsed: number | null;
+  conflicts: SyncConflict[];
+  repos: { total: number; copying: number };
+  rows: FolderRow[];
+}
+
+/** Workspace folders on the bridge. Apps from before them don't have these. */
+export interface DesktopFolders {
+  folderPlan(workspaceId: string, path?: string | null, options?: AccountOption): Promise<FolderPlan>;
+  /** The macOS folder picker; the folder picked, or null. */
+  chooseFolder(path?: string | null): Promise<string | null>;
+  /** Starts the folder at `path` (`replaceDrive` turns the drive off first), or stops it (`null`; the files stay). */
+  setFolder(workspaceId: string, path: string | null, options?: AccountOption & { replaceDrive?: boolean }): Promise<void>;
+  /** `refresh`: read the repos and check each one now. */
+  folderStatus(workspaceId: string, options?: AccountOption & { refresh?: boolean }): Promise<FolderStatus>;
+  pullRepo(workspaceId: string, path: string, options?: AccountOption): Promise<void>;
+  /** Try again: clone a repo that was blocked or failed. */
+  cloneRepo(workspaceId: string, path: string, options?: AccountOption): Promise<void>;
+  setLeftOut(workspaceId: string, path: string, leftOut: boolean, options?: AccountOption): Promise<void>;
+  /** A Terminal window at a drive's or a folder's path. */
+  openTerminal(path: string): Promise<void>;
+}
+
 export interface OtterfloDesktop {
   accounts(): Promise<DesktopAccount[]>;
   activeAccount(): Promise<DesktopAccount | null>;
@@ -121,6 +208,47 @@ export interface OtterfloDesktop {
   pauseSync(on: boolean): Promise<void>;
 }
 
+/** D19's "If this Mac sleeps": ask to finish in the cloud, or wait for this Mac. */
+export type WhenAway = "ask" | "wait";
+
+/** D19's card: off, waiting for the API's first answer, connected, out of reach, or refused. */
+export type MacRunsState = "off" | "connecting" | "online" | "offline" | "error";
+
+/**
+ * "Run my tasks on this Mac" for one account's workspace (D19; contracts/desktop.md, "Run my
+ * tasks on this Mac"): tasks and chats the person starts run here with their own Claude Code.
+ */
+export interface MacRuns {
+  on: boolean;
+  /** This Mac's runner id in the workspace, while it is on. */
+  runnerId: string | null;
+  /** "Alex's MacBook Pro": the name the web's pickers show. */
+  name: string | null;
+  whenAway: WhenAway;
+  state: MacRunsState;
+  /** Why, for `error`: such as a token the API refused. */
+  message: string | null;
+  claudeCode: {
+    installed: boolean;
+    version: string | null;
+    /** Claude Code's ACP adapter (`claude-agent-acp`) was found. */
+    adapter: boolean;
+    /** "max", as `claude auth status` says. */
+    plan: string | null;
+    email: string | null;
+  };
+  /** Runs going on here for this workspace. */
+  runs: number;
+}
+
+/** Run my tasks on this Mac on the bridge (D19). Apps from before it don't have these. */
+export interface DesktopMacRuns {
+  macRuns(workspaceId: string, options?: AccountOption): Promise<MacRuns>;
+  /** Turns it on or off. Refusals: `not_a_drive`, `claude_not_found`, `adapter_not_found`, `signed_out`, `network`, `failed`. */
+  setMacRuns(workspaceId: string, on: boolean, options?: AccountOption): Promise<MacRuns>;
+  setWhenAway(workspaceId: string, whenAway: WhenAway, options?: AccountOption): Promise<MacRuns>;
+}
+
 /** The menu bar extra's own actions (not part of the bridge). */
 export interface OtterfloDesktopShell {
   openWindow(page?: DesktopPage | null): Promise<void>;
@@ -139,6 +267,8 @@ export type DesktopChange =
   | { what: "drives" }
   | { what: "claude-code" }
   | { what: "sync" }
+  /** D19's card changed: on, off, online, a run started or ended. */
+  | { what: "mac-runs" }
   | { what: "navigate"; page: DesktopPage };
 
 export const DESKTOP_EVENT = "otterflo-desktop";
@@ -175,6 +305,33 @@ export function isDesktopBridge(value: unknown): value is OtterfloDesktop {
   return METHODS.every((method) => typeof (value as Record<string, unknown>)[method] === "function");
 }
 
+const FOLDER_METHODS: readonly (keyof DesktopFolders)[] = [
+  "folderPlan",
+  "chooseFolder",
+  "setFolder",
+  "folderStatus",
+  "pullRepo",
+  "cloneRepo",
+  "setLeftOut",
+  "openTerminal",
+];
+
+/** The bridge's workspace folder methods, or null when this app has none (or in a browser). */
+export function desktopFolders(bridge: OtterfloDesktop | null = desktopBridge()): (OtterfloDesktop & DesktopFolders) | null {
+  if (!bridge) return null;
+  const has = FOLDER_METHODS.every((method) => typeof (bridge as unknown as Record<string, unknown>)[method] === "function");
+  return has ? (bridge as OtterfloDesktop & DesktopFolders) : null;
+}
+
+const MAC_RUNS_METHODS: readonly (keyof DesktopMacRuns)[] = ["macRuns", "setMacRuns", "setWhenAway"];
+
+/** The bridge's Run my tasks on this Mac methods, or null when this app has none (or in a browser). */
+export function desktopMacRuns(bridge: OtterfloDesktop | null = desktopBridge()): (OtterfloDesktop & DesktopMacRuns) | null {
+  if (!bridge) return null;
+  const has = MAC_RUNS_METHODS.every((method) => typeof (bridge as unknown as Record<string, unknown>)[method] === "function");
+  return has ? (bridge as OtterfloDesktop & DesktopMacRuns) : null;
+}
+
 /** The bridge, or null in a browser. */
 export function desktopBridge(win: { otterfloDesktop?: unknown } | undefined = globalThis.window): OtterfloDesktop | null {
   const value = win?.otterfloDesktop;
@@ -203,6 +360,7 @@ export function readChange(detail: unknown): DesktopChange | null {
     case "drives":
     case "claude-code":
     case "sync":
+    case "mac-runs":
       return { what };
     case "navigate": {
       const page = (detail as { page?: unknown }).page;

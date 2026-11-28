@@ -4,7 +4,7 @@
 //
 // When something changes (an account signs in, a drive turns on, Claude Code edits a file), the
 // app dispatches `otterflo-desktop` on window with `detail.what`: "accounts", "drives",
-// "claude-code", "sync" or "navigate" (with `detail.page`).
+// "claude-code", "sync", "mac-runs" or "navigate" (with `detail.page`).
 (() => {
   const origin = __OTTERFLO_WEB_ORIGIN__;
   if (window.location.origin !== origin || "otterfloDesktop" in window) return;
@@ -33,6 +33,15 @@
     setDrive: (workspaceId, on, options) => call("setDrive", workspaceId, on, options ?? null),
     keepOnThisMac: (path, on) => call("keepOnThisMac", path, on),
     revealInFinder: (path) => call("revealInFinder", path),
+    openTerminal: (path) => call("openTerminal", path),
+    // Workspace folders (D18a, D18b)
+    folderPlan: (workspaceId, path, options) => call("folderPlan", workspaceId, path ?? null, options ?? null),
+    chooseFolder: (path) => call("chooseFolder", path ?? null),
+    setFolder: (workspaceId, path, options) => call("setFolder", workspaceId, path ?? null, options ?? null),
+    folderStatus: (workspaceId, options) => call("folderStatus", workspaceId, options ?? null),
+    pullRepo: (workspaceId, path, options) => call("pullRepo", workspaceId, path, options ?? null),
+    cloneRepo: (workspaceId, path, options) => call("cloneRepo", workspaceId, path, options ?? null),
+    setLeftOut: (workspaceId, path, leftOut, options) => call("setLeftOut", workspaceId, path, leftOut, options ?? null),
     // Claude Code
     claudeCode: (options) => call("claudeCode", options ?? null),
     connect: (workspaceId, options) => call("connect", workspaceId, options ?? null),
@@ -41,6 +50,10 @@
     // This Mac
     syncStatus: () => call("syncStatus"),
     pauseSync: (on) => call("pauseSync", on),
+    // Run my tasks on this Mac (D19)
+    macRuns: (workspaceId, options) => call("macRuns", workspaceId, options ?? null),
+    setMacRuns: (workspaceId, on, options) => call("setMacRuns", workspaceId, on, options ?? null),
+    setWhenAway: (workspaceId, whenAway, options) => call("setWhenAway", workspaceId, whenAway, options ?? null),
   });
 
   // The menu bar extra's own actions: not part of the bridge.

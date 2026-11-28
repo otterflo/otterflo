@@ -13,7 +13,8 @@ export type ProjectStatus = "backlog" | "planned" | "in_progress" | "paused" | "
 export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
 
 /** Where a coding agent runs. The built-in agent always runs on the server's own runner and takes none. */
-export type SandboxKind = "docker" | "runner" | "desktop" | "hosted";
+/** `mac`: the person's own Mac, with their own Claude Code (contracts/remote-runners.md, "A person's Mac"). */
+export type SandboxKind = "docker" | "runner" | "desktop" | "hosted" | "mac";
 
 /** A person or an agent: an assignee, a project's lead, who started a task's latest run. */
 export type Ref = TaskAssignee;
@@ -151,7 +152,8 @@ export interface Run {
   budget: { maxCostCents: number; maxMinutes: number };
   usage: { inputTokens: number; outputTokens: number; costCents: number | null };
   /** `runnerId` with `kind: "runner"`: the remote runner the run was sent to (contracts/remote-runners.md). */
-  sandbox: { kind: SandboxKind; runnerId?: string } | null;
+  /** `name` with `kind: "mac"`: the Mac's name when the run started (W119's "on Alex's Mac"). */
+  sandbox: { kind: SandboxKind; runnerId?: string; name?: string } | null;
   summary: string | null;
   error: string | null;
   changedFiles: string[];
@@ -269,7 +271,7 @@ export interface StartRunInput {
   agent: string;
   model?: { provider: string; id: string };
   /** A sandbox kind, or a remote runner as `runner:<id>` (contracts/remote-runners.md, "Where a run goes"). */
-  where?: SandboxKind | `runner:${string}`;
+  where?: SandboxKind | `runner:${string}` | `mac:${string}`;
   budget?: { maxCostCents?: number; maxMinutes?: number };
   mode?: RunMode;
 }

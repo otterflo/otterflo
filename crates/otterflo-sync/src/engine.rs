@@ -27,6 +27,9 @@ use crate::never_synced::{is_never_synced, is_never_synced_name, join};
 use crate::state::{Held, State, StoredItem};
 use crate::token::{Credentials, Tokens, now_ms};
 
+/// For a lazy view of the workspace (`crates/otterflo-fuse`).
+pub(crate) mod view;
+
 /// How a drive's engine is set up.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EngineConfig {

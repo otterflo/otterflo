@@ -24,8 +24,12 @@ describe('the run file', () => {
       model: { provider: 'mistral', id: 'mistral-large', api: 'openai', baseUrl: 'http://models.otterflo.internal:4310/v1', apiKey: 'ofp_x' },
       mcpToolTimeoutMs: 360_000,
       maxSteps: DEFAULT_MAX_STEPS,
+      // No workspace map in the run file: none in the prompt.
+      workspaceMap: null,
     });
     expect(parseRunFile({ ...base, maxSteps: 7 }).maxSteps).toBe(7);
+    expect(parseRunFile({ ...base, workspaceMap: '# Workspace map\n' }).workspaceMap).toBe('# Workspace map\n');
+    expect(parseRunFile({ ...base, workspaceMap: 42 }).workspaceMap).toBeNull();
     expect(parseRunFile({ ...base, mcpToolTimeoutMs: undefined }).mcpToolTimeoutMs).toBe(360_000);
   });
 

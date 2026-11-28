@@ -68,6 +68,30 @@ export class StorageInternalClient {
     );
   }
 
+  /**
+   * Marks a folder as a repo's (contracts/github.md, "Repo mounts"): storage then refuses writes
+   * inside it from every client. `409` when it isn't empty, or is in or around another repo.
+   */
+  async markRepoFolder(workspaceId: string, nodeId: string, repo: string): Promise<void> {
+    await this.run('mark the repo folder', () =>
+      storageFetch(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/repo-folders/${nodeId}`, {
+        method: 'PUT',
+        token: this.token,
+        json: { repo },
+      }),
+    );
+  }
+
+  /** Lets writes into a folder again, when its repo is unmounted. */
+  async unmarkRepoFolder(workspaceId: string, nodeId: string): Promise<void> {
+    await this.run('unmark the repo folder', () =>
+      storageFetch(this.baseUrl, `/internal/v1/workspaces/${workspaceId}/repo-folders/${nodeId}`, {
+        method: 'DELETE',
+        token: this.token,
+      }),
+    );
+  }
+
   private async run<T>(action: string, call: () => Promise<T>, conflictMessage?: string): Promise<T> {
     try {
       return await call();

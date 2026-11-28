@@ -4,7 +4,8 @@
 //!
 //! On startup a runner ends the runs it still has on record with a clear `run.failed` and
 //! removes their sandboxes: picking a run back up (reattaching to its sandbox) isn't possible
-//! yet, because an ACP agent's stdio ends with the runner that held it.
+//! yet, because an ACP agent's stdio ends with the runner that held it. Sessions' sandboxes
+//! stay (`sessions.rs`): the next run in each session reconnects to them.
 
 use crate::events::EventWriter;
 use async_trait::async_trait;
@@ -66,12 +67,31 @@ pub trait RunStore: Send + Sync {
 #[async_trait]
 pub trait Sandboxes: Send + Sync {
     async fn remove_where(&self, labels: &BTreeMap<String, String>) -> anyhow::Result<usize>;
+    /// Removes the sandboxes with all of `labels` except sessions' (contracts/agent-runs.md,
+    /// "Sessions"): those whose `dev.otterflo.session` label is in `live`. A provider that can't
+    /// tell them apart removes them all, so their sessions start over with new sandboxes.
+    async fn remove_left_behind(
+        &self,
+        labels: &BTreeMap<String, String>,
+        live: &std::collections::HashSet<String>,
+    ) -> anyhow::Result<usize> {
+        let _ = live;
+        self.remove_where(labels).await
+    }
 }
 
 #[async_trait]
 impl Sandboxes for crate::docker::DockerProvider {
     async fn remove_where(&self, labels: &BTreeMap<String, String>) -> anyhow::Result<usize> {
         Ok(crate::docker::DockerProvider::remove_where(self, labels).await?)
+    }
+
+    async fn remove_left_behind(
+        &self,
+        labels: &BTreeMap<String, String>,
+        live: &std::collections::HashSet<String>,
+    ) -> anyhow::Result<usize> {
+        Ok(crate::docker::DockerProvider::remove_left_behind(self, labels, live).await?)
     }
 }
 
@@ -293,12 +313,14 @@ async fn end(writer: &dyn EventWriter, record: &RunRecord) {
 }
 
 /// On startup: ends the runs this runner still has on record, and removes every sandbox it
-/// started. Returns the runs it ended.
+/// started except its sessions' (`live`: their `dev.otterflo.session` labels). Returns the runs
+/// it ended.
 pub async fn end_own_runs(
     store: &dyn RunStore,
     writer: &dyn EventWriter,
     sandboxes: Option<&dyn Sandboxes>,
     me: &str,
+    live: &std::collections::HashSet<String>,
 ) -> anyhow::Result<Vec<String>> {
     let mut ended = Vec::new();
     for record in store.list().await? {
@@ -309,7 +331,7 @@ pub async fn end_own_runs(
     }
     if let Some(sandboxes) = sandboxes {
         let labels = BTreeMap::from([(RUNNER_LABEL.to_string(), me.to_string())]);
-        match sandboxes.remove_where(&labels).await {
+        match sandboxes.remove_left_behind(&labels, live).await {
             Ok(0) => {}
             Ok(removed) => tracing::info!("Removed {removed} sandbox(es) this runner left behind"),
             Err(error) => {
@@ -402,9 +424,15 @@ mod tests {
         store.open(&record("run-2", "runner-b", 0)).await.unwrap();
         let events = MemoryEvents::default();
         let sandboxes = FakeSandboxes::default();
-        let ended = end_own_runs(&store, &events, Some(&sandboxes), "runner-a")
-            .await
-            .unwrap();
+        let ended = end_own_runs(
+            &store,
+            &events,
+            Some(&sandboxes),
+            "runner-a",
+            &Default::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(ended, ["run-1"]);
         assert_eq!(
             events.of("run-1"),

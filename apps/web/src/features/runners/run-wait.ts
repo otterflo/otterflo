@@ -1,4 +1,5 @@
 import { minutesText, presenceOf } from "./status";
+import { whereOfSandbox } from "./where";
 import { ONLINE_SECONDS, RUNNER_GRACE_MINUTES, type Runner } from "./types";
 
 /*
@@ -99,6 +100,11 @@ const ENDINGS: ReadonlyArray<{ kind: RunnerEndingKind; pattern: RegExp }> = [
   { kind: "not-picked-up", pattern: /^The runner (.+) didn't pick up this run within \d+ minutes\.$/ },
   { kind: "removed", pattern: /^The runner (.+) was removed, so this run ended\.$/ },
   { kind: "offline", pattern: /^The runner (.+) is offline\.$/ },
+  // A person's own Mac (contracts/remote-runners.md, "When the Mac is away").
+  { kind: "offline", pattern: /^(.+) was away for a day, so this run ended\. Start it again, or run it in Otterflo cloud\.$/ },
+  { kind: "stopped", pattern: /^The Otterflo app on (.+) quit while .+ was working on this run\. Start the run again\.$/ },
+  { kind: "lost", pattern: /^The Otterflo app on (.+) restarted or lost this run\. Start the run again\.$/ },
+  { kind: "removed", pattern: /^Run my tasks on this Mac was turned off on (.+), so this run ended\.$/ },
 ];
 
 /**
@@ -135,20 +141,20 @@ export function ranFor(startedAt: string | null | undefined, finishedAt: string 
 export interface RunStartSettings {
   agent: { id: string };
   model: { provider: string; id: string };
-  sandbox: { kind: string; runnerId?: string } | null;
+  sandbox: { kind: string; runnerId?: string; name?: string } | null;
   budget: { maxCostCents: number; maxMinutes: number };
   mode: string;
 }
 
 /**
  * The start that runs it again the same way (W103's Start again): the same agent, model, budget
- * and mode, on the same runner (`runner:<id>`), or the same kind of sandbox. The built-in agent
- * on the deployment's own runners has no sandbox and takes no `where`.
+ * and mode, on the same runner (`runner:<id>`) or Mac (`mac:<id>`), or the same kind of sandbox.
+ * The built-in agent on the deployment's own runners has no sandbox and takes no `where`.
  */
 export function startAgainInput<Mode extends string>(
   run: RunStartSettings & { mode: Mode },
 ): { agent: string; model: { provider: string; id: string }; where?: string; budget: { maxCostCents: number; maxMinutes: number }; mode: Mode } {
-  const where = run.sandbox?.kind === "runner" ? (run.sandbox.runnerId ? `runner:${run.sandbox.runnerId}` : undefined) : run.sandbox?.kind;
+  const where = whereOfSandbox(run.sandbox);
   return {
     agent: run.agent.id,
     model: { provider: run.model.provider, id: run.model.id },

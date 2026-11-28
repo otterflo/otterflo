@@ -15,6 +15,7 @@ import { DesignDataModule } from './design-data/design-data.module.js';
 import { DesignExportModule } from './design-export/design-export.module.js';
 import { DesktopModule } from './desktop/desktop.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
+import { GithubModule } from './github/github.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
@@ -24,9 +25,11 @@ import { RetentionModule } from './retention/retention.module.js';
 import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
+import { MacRunsModule } from './mac-runs/mac-runs.module.js';
 import { RunnersModule } from './runners/runners.module.js';
 import { RunsModule } from './runs/runs.module.js';
 import { SearchModule } from './search/search.module.js';
+import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
 import { SourcesModule } from './sources/sources.module.js';
 import { SpendRequestsModule } from './spend/spend-requests.module.js';
@@ -39,6 +42,7 @@ import { ToolRulesModule } from './tool-rules/tool-rules.module.js';
 import { UsersModule } from './users/users.module.js';
 import { WorkspaceAddressesModule } from './workspace-addresses/workspace-addresses.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
+import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
 
 /**
  * The product API: Better Auth at /api/auth, REST at /v1, the MCP server at /mcp, the JWK Set
@@ -82,6 +86,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     McpModule,
     // Search across files, tasks and chats, and its index (contracts/search.md).
     SearchModule,
+    // The workspace map (contracts/workspace-map.md).
+    WorkspaceMapModule,
     ActivityModule,
     TasksModule,
     // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
@@ -100,8 +106,14 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     SourcesModule,
     // Remote runners on customers' own machines, dialing out with a token (contracts/remote-runners.md).
     RunnersModule,
+    // A person's own Mac: Finish in Otterflo cloud for its waiting runs (contracts/remote-runners.md, "A person's Mac").
+    MacRunsModule,
     // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
     RoutinesModule,
+    // GitHub: repos mounted in the tree, task runs' branches and pull requests, webhooks (contracts/github.md).
+    GithubModule,
+    // Secrets: environment variables runs get in their sandboxes, values write-only (contracts/secrets.md).
+    SecretsModule,
     // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
     OnboardingModule,
     // The daily retention sweep: ended sessions after 90 days, lookups' email and IP after 30 (contracts/product-api.md).

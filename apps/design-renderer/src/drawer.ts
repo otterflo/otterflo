@@ -9,7 +9,8 @@ export interface RenderedImage {
   bytes: Buffer;
 }
 
-export type RenderResult = { kind: 'images'; images: RenderedImage[] } | { kind: 'pdf'; bytes: Buffer };
+/** A PDF's `pages` is its page count. */
+export type RenderResult = { kind: 'images'; images: RenderedImage[] } | { kind: 'pdf'; bytes: Buffer; pages: number };
 
 export interface Drawer {
   render(request: RenderRequest, signal: AbortSignal): Promise<RenderResult>;
@@ -18,3 +19,6 @@ export interface Drawer {
 
 /** A request the call itself got wrong, found while drawing (an element that isn't there): a 400. */
 export class DrawError extends Error {}
+
+/** A paged PDF with more pages than the limit: a 413. */
+export class TooManyPages extends Error {}

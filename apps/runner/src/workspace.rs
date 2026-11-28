@@ -1,6 +1,8 @@
 //! A run's workspace folder in its sandbox: copied in at the start, and what changed saved back
 //! at the end, each changed file with the version it was copied in at, so a file someone else
-//! saved meanwhile comes back as a conflict instead of being overwritten.
+//! saved meanwhile comes back as a conflict instead of being overwritten. Save-back keeps the
+//! snapshot up to date with what it saved, so a session's next run (`sessions.rs`) refreshes
+//! from there.
 
 use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::storage::{StorageClient, StorageError};
@@ -34,17 +36,19 @@ pub const DEFAULT_LIMITS: Limits = Limits {
     max_save_bytes: 500 * 1024 * 1024,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SnapshotFile {
+    /// Empty when save-back created it and storage didn't say its id: the next refresh learns it.
     pub node_id: String,
-    /// The version that was copied in: the base version for saving it back.
+    /// The version that was copied in: the base version for saving it back. 0: not known, so the
+    /// next refresh reads it again.
     pub version: u64,
     pub sha256: String,
     pub media_type: Option<String>,
 }
 
 /// What was copied into a sandbox, to tell what changed at the end.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
     /// The workspace folder, as storage spells it.
     pub folder: String,
@@ -53,6 +57,21 @@ pub struct Snapshot {
     pub files: HashMap<String, SnapshotFile>,
     /// Folder node ids by path relative to the folder ("" is the folder itself).
     pub folders: HashMap<String, String>,
+    /// Files the runner wrote for the run (the workspace map), by path relative to the workdir:
+    /// never saved back as they are (`write_workspace_map`).
+    #[serde(default)]
+    pub generated: HashMap<String, Generated>,
+    /// Repo checkouts in the workdir, by path relative to it ("" is the workdir itself): git owns
+    /// their files, so save-back never lists or saves them (contracts/github.md, "Checkouts").
+    #[serde(default)]
+    pub git_paths: Vec<String>,
+}
+
+/// Whether `relative` is a repo checkout's folder or inside one.
+pub fn in_git_path(relative: &str, git_paths: &[String]) -> bool {
+    git_paths
+        .iter()
+        .any(|git| git.is_empty() || relative == git || relative.starts_with(&format!("{git}/")))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,12 +103,12 @@ pub fn normalize_workspace_path(input: &str) -> Result<String, String> {
     Ok(format!("/{}", segments.join("/")))
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
 /// Whether `path` is inside `folder` ("/" contains everything).
-fn is_inside(path: &str, folder: &str) -> bool {
+pub(crate) fn is_inside(path: &str, folder: &str) -> bool {
     if folder == "/" {
         return path != "/";
     }
@@ -97,7 +116,7 @@ fn is_inside(path: &str, folder: &str) -> bool {
         .starts_with(&format!("{}/", folder.to_lowercase()))
 }
 
-fn join(folder: &str, relative: &str) -> String {
+pub(crate) fn join(folder: &str, relative: &str) -> String {
     if relative.is_empty() {
         folder.to_string()
     } else if folder == "/" {
@@ -107,7 +126,7 @@ fn join(folder: &str, relative: &str) -> String {
     }
 }
 
-fn relative_to(path: &str, folder: &str) -> String {
+pub(crate) fn relative_to(path: &str, folder: &str) -> String {
     if folder == "/" {
         path[1..].to_string()
     } else {
@@ -139,7 +158,7 @@ fn basename(relative: &str) -> &str {
         .unwrap_or(relative)
 }
 
-fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
         format!("{:.1} GiB", bytes as f64 / 1024.0 / 1024.0 / 1024.0)
     } else if bytes >= 1024 * 1024 {
@@ -337,8 +356,19 @@ pub async fn list_sandbox_files(
     workdir: &str,
     exclude: &[&str],
 ) -> Result<Listing, String> {
+    list_sandbox_files_pruning(sandbox, workdir, exclude, &[]).await
+}
+
+/// `list_sandbox_files`, also leaving out the folders at `prune` (relative to the workdir, such
+/// as repo checkouts) without reading them.
+pub async fn list_sandbox_files_pruning(
+    sandbox: &dyn Sandbox,
+    workdir: &str,
+    exclude: &[&str],
+    prune: &[String],
+) -> Result<Listing, String> {
     let mut find = command(&["find", ".", "("]);
-    if exclude.is_empty() {
+    if exclude.is_empty() && prune.is_empty() {
         find.push("-false".into());
     }
     for (i, name) in exclude.iter().enumerate() {
@@ -347,6 +377,21 @@ pub async fn list_sandbox_files(
         }
         find.push("-name".into());
         find.push(name.to_string());
+    }
+    for (i, path) in prune.iter().filter(|path| !path.is_empty()).enumerate() {
+        if i > 0 || !exclude.is_empty() {
+            find.push("-o".into());
+        }
+        // find matches -path as a pattern: its special characters are escaped.
+        let escaped: String = path
+            .chars()
+            .flat_map(|c| match c {
+                '*' | '?' | '[' | ']' | '\\' => vec!['\\', c],
+                _ => vec![c],
+            })
+            .collect();
+        find.push("-path".into());
+        find.push(format!("./{escaped}"));
     }
     find.extend(command(&[
         ")", "-prune", "-o", "-type", "f", "-printf", "%s %P\\0",
@@ -603,19 +648,29 @@ pub async fn save_back(
     let mut result = SaveResult::default();
     let folder = snapshot.folder.clone();
     let path_of = |relative: &str| join(&folder, relative);
+    let git_paths = snapshot.git_paths.clone();
     let excluded = |relative: &str| {
         relative
             .split('/')
             .any(|segment| exclude.contains(&segment))
+            || in_git_path(relative, &git_paths)
     };
 
     freeze_sandbox(sandbox).await;
-    let listing = list_sandbox_files(sandbox, &snapshot.workdir, &exclude)
-        .await
-        .map_err(|message| SaveBackError {
-            message,
-            partial: SaveResult::default(),
-        })?;
+    let mut listing =
+        list_sandbox_files_pruning(sandbox, &snapshot.workdir, &exclude, &snapshot.git_paths)
+            .await
+            .map_err(|message| SaveBackError {
+                message,
+                partial: SaveResult::default(),
+            })?;
+    // Git owns what is in a repo checkout: it leaves as commits, never as versions.
+    listing
+        .files
+        .retain(|relative, _| !in_git_path(relative, &git_paths));
+    listing
+        .unreadable
+        .retain(|relative| !in_git_path(relative, &git_paths));
     for name in &listing.unreadable {
         result
             .skipped
@@ -641,10 +696,51 @@ pub async fn save_back(
     let mut changed: Vec<Change> = Vec::new();
     let mut added: Vec<(String, u64)> = Vec::new();
     let mut added_lower: HashSet<String> = HashSet::new();
+    // The folder's own AGENTS.md or CLAUDE.md that the agent changed, without the map's pointer line.
+    let mut unpointed: HashMap<String, Vec<u8>> = HashMap::new();
     let mut paths: Vec<&String> = current.keys().collect();
     paths.sort();
     for relative in paths {
         let (size, sha) = &current[relative];
+        // The workspace map's files (contracts/workspace-map.md): what the runner made is never
+        // saved; the folder's own file is saved without the line the runner added.
+        let own = snapshot.files.get(relative);
+        match (snapshot.generated.get(relative), own) {
+            (Some(Generated::Pointed { sha256: pointed }), Some(own)) => {
+                if sha.as_deref() == Some(pointed.as_str()) {
+                    matched.insert(relative.clone());
+                    continue;
+                }
+                let path = format!("{}/{relative}", snapshot.workdir.trim_end_matches('/'));
+                let Ok(data) = sandbox.read_file(&path, limits.max_file_bytes).await else {
+                    // Never saved with the line in it: kept as the workspace has it.
+                    matched.insert(relative.clone());
+                    result.skipped.push((
+                        path_of(relative),
+                        "It could not be read in the sandbox.".into(),
+                    ));
+                    continue;
+                };
+                let data = without_pointer(&data, &own.sha256);
+                if sha256(&data) == own.sha256 {
+                    matched.insert(relative.clone());
+                    continue;
+                }
+                unpointed.insert(relative.clone(), data);
+            }
+            (Some(Generated::Made { sha256: made } | Generated::Pointed { sha256: made }), _) => {
+                if own.is_some() {
+                    matched.insert(relative.clone());
+                }
+                if sha.as_deref().is_some_and(|sha| sha != made) {
+                    result
+                        .skipped
+                        .push((path_of(relative), MADE_NOT_SAVED.into()));
+                }
+                continue;
+            }
+            (None, _) => {}
+        }
         let mut key = snapshot
             .files
             .contains_key(relative)
@@ -764,7 +860,10 @@ pub async fn save_back(
         };
         if change.content {
             let saved = async {
-                let data = read(&change.relative).await.map_err(sandbox_failure)?;
+                let data = match unpointed.remove(&change.relative) {
+                    Some(data) => data,
+                    None => read(&change.relative).await.map_err(sandbox_failure)?,
+                };
                 match with_retries(retry, || {
                     storage.save(
                         &before.node_id,
@@ -775,7 +874,18 @@ pub async fn save_back(
                 })
                 .await
                 {
-                    Ok(()) => Ok(()),
+                    Ok(committed) => {
+                        // The snapshot now holds what was saved, for a session's next run.
+                        snapshot.files.insert(
+                            change.key.clone(),
+                            SnapshotFile {
+                                version: committed.version.unwrap_or(0),
+                                sha256: sha256(&data),
+                                ..before.clone()
+                            },
+                        );
+                        Ok(())
+                    }
                     Err(error) if error.status == 409 => {
                         Err(Failure::Conflict(match error.current {
                             Some(version) => {
@@ -820,7 +930,11 @@ pub async fn save_back(
             )
             .await;
             match outcome {
-                Ok(()) => {}
+                Ok(()) => {
+                    if let Some(file) = snapshot.files.remove(&change.key) {
+                        snapshot.files.insert(change.relative.clone(), file);
+                    }
+                }
                 Err(Failure::Fatal(reason)) => fatal = Some(reason),
                 Err(Failure::Skipped(reason) | Failure::Conflict(reason)) => {
                     result.skipped.push((
@@ -860,7 +974,18 @@ pub async fn save_back(
             })
             .await
             {
-                Ok(()) => Ok(()),
+                Ok(committed) => {
+                    snapshot.files.insert(
+                        relative.clone(),
+                        SnapshotFile {
+                            node_id: committed.node_id.unwrap_or_default(),
+                            version: committed.version.unwrap_or(0),
+                            sha256: sha256(&data),
+                            media_type: Some(media),
+                        },
+                    );
+                    Ok(())
+                }
                 Err(error) if error.status == 409 => Err(Failure::Conflict(
                     "Someone created a file with this name during the run.".into(),
                 )),
@@ -941,6 +1066,185 @@ fn thousands(n: usize) -> String {
         out.push(digit);
     }
     out
+}
+
+// --- The workspace map (contracts/workspace-map.md, "Coding agents") ------------------------
+
+/// The first line of every file the runner makes for a run.
+pub const GENERATED_MARKER: &str =
+    "<!-- Generated by Otterflo for this run. It is never saved to the workspace. -->";
+/// Where the map goes when the run's folder has its own AGENTS.md or CLAUDE.md.
+pub const MAP_FILE: &str = ".otterflo/MAP.md";
+/// The line added at the end of the folder's own AGENTS.md or CLAUDE.md, in the sandbox only.
+pub const MAP_POINTER: &str =
+    "> Otterflo: the workspace map for this run is in .otterflo/MAP.md. This line is never saved.";
+/// Why a file the runner made, and the agent changed, is not saved.
+pub const MADE_NOT_SAVED: &str = "Otterflo made it for this run, so it isn't saved.";
+
+/// A file the runner wrote in the sandbox for the run, never saved back as it is.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Generated {
+    /// Made by the runner: never saved back. `sha256` is what it wrote.
+    Made { sha256: String },
+    /// The folder's own file with `MAP_POINTER` added at its end: saved back without it.
+    Pointed { sha256: String },
+}
+
+/// The pointer line as added after `content`: after a blank line.
+fn pointer_suffix(content: &[u8]) -> String {
+    if content.ends_with(b"\n") {
+        format!("\n{MAP_POINTER}\n")
+    } else {
+        format!("\n\n{MAP_POINTER}\n")
+    }
+}
+
+/// The folder's own file without the pointer line: cut from the end where it was added (with
+/// the newline added before it when `original_sha` says the file had none), else every line
+/// that is the pointer, wherever the agent moved it.
+pub fn without_pointer(data: &[u8], original_sha: &str) -> Vec<u8> {
+    let tail = format!("\n{MAP_POINTER}\n");
+    if let Some(head) = data.strip_suffix(tail.as_bytes()) {
+        if let Some(shorter) = head.strip_suffix(b"\n")
+            && sha256(shorter) == original_sha
+        {
+            return shorter.to_vec();
+        }
+        return head.to_vec();
+    }
+    data.split_inclusive(|byte| *byte == b'\n')
+        .filter(|line| line.trim_ascii_end() != MAP_POINTER.as_bytes())
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// The file names at the root of the run's folder, in lower case: what the folder has of its own.
+fn own_names(snapshot: Option<&Snapshot>) -> HashMap<String, String> {
+    snapshot
+        .map(|snapshot| {
+            snapshot
+                .files
+                .keys()
+                .filter(|relative| !relative.contains('/'))
+                .map(|name| (name.to_lowercase(), name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Writes the run's workspace map into the sandbox's working folder (contracts/workspace-map.md,
+/// "Coding agents"), after the folder is copied in, and returns what it wrote for save-back to
+/// skip. A folder with neither AGENTS.md nor CLAUDE.md at its root gets a generated AGENTS.md
+/// (the map) and CLAUDE.md (pointing to it). Otherwise the map goes in `.otterflo/MAP.md`: the
+/// folder's own files keep their content with `MAP_POINTER` added at the end, in the sandbox
+/// only, and the one of the two it lacks is generated, pointing to the other and to the map.
+/// Files a session's earlier run made that this one doesn't are removed. Safe to run again in
+/// the same sandbox: a pointer already there is not added twice.
+pub async fn write_workspace_map(
+    sandbox: &dyn Sandbox,
+    workdir: &str,
+    snapshot: Option<&Snapshot>,
+    map: &str,
+) -> Result<HashMap<String, Generated>, String> {
+    let workdir = workdir.trim_end_matches('/');
+    let own = own_names(snapshot);
+    let made = |text: String| format!("{GENERATED_MARKER}\n{text}");
+    let mut files: Vec<(String, Vec<u8>, bool)> = Vec::new();
+    match (own.get("agents.md"), own.get("claude.md")) {
+        (None, None) => {
+            files.push((
+                "AGENTS.md".into(),
+                made(map.to_string()).into_bytes(),
+                false,
+            ));
+            files.push((
+                "CLAUDE.md".into(),
+                made("Read AGENTS.md: it has the map of the workspace this run works in.\n\n@AGENTS.md\n".into()).into_bytes(),
+                false,
+            ));
+        }
+        (agents, claude) => {
+            files.push((MAP_FILE.into(), made(map.to_string()).into_bytes(), false));
+            for (name, other, theirs) in [
+                ("AGENTS.md", "CLAUDE.md", agents),
+                ("CLAUDE.md", "AGENTS.md", claude),
+            ] {
+                match theirs {
+                    Some(theirs) => {
+                        let path = format!("{workdir}/{theirs}");
+                        let mut content = sandbox
+                            .read_file(&path, DEFAULT_LIMITS.max_file_bytes)
+                            .await
+                            .map_err(|e| e.message)?;
+                        let tail = format!("\n{MAP_POINTER}\n");
+                        if !content.ends_with(tail.as_bytes()) {
+                            content.extend_from_slice(pointer_suffix(&content).as_bytes());
+                        }
+                        files.push((theirs.clone(), content, true));
+                    }
+                    None => files.push((
+                        name.into(),
+                        made(format!("Read {other}, this folder's notes. The workspace map for this run is in {MAP_FILE}.\n")).into_bytes(),
+                        false,
+                    )),
+                }
+            }
+        }
+    }
+    let generated: HashMap<String, Generated> = files
+        .iter()
+        .map(|(relative, content, pointed)| {
+            let sha256 = sha256(content);
+            let entry = if *pointed {
+                Generated::Pointed { sha256 }
+            } else {
+                Generated::Made { sha256 }
+            };
+            (relative.clone(), entry)
+        })
+        .collect();
+    // What an earlier run of the session made and this one doesn't, such as AGENTS.md before
+    // the folder had its own.
+    let stale: Vec<String> = snapshot
+        .map(|snapshot| {
+            snapshot
+                .generated
+                .iter()
+                .filter(|(relative, entry)| {
+                    matches!(entry, Generated::Made { .. }) && !generated.contains_key(*relative)
+                })
+                .map(|(relative, _)| format!("{workdir}/{relative}"))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !stale.is_empty() {
+        let mut rm = command(&["rm", "-f", "--"]);
+        rm.extend(stale);
+        sandbox
+            .exec(
+                &rm,
+                ExecOptions {
+                    cwd: Some("/".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| e.message)?;
+    }
+    sandbox
+        .write_files(
+            files
+                .into_iter()
+                .map(|(relative, content, _)| {
+                    SandboxFile::new(format!("{workdir}/{relative}"), content)
+                })
+                .collect(),
+        )
+        .await
+        .map_err(|e| e.message)?;
+    Ok(generated)
 }
 
 #[cfg(test)]
@@ -1084,6 +1388,44 @@ mod tests {
                     .any(|r| r.0 == "PUT" && r.1.ends_with("/content?baseVersion=1"))
             );
         });
+    }
+
+    #[tokio::test]
+    async fn leaves_repo_checkouts_to_git_and_saves_the_rest() {
+        let (storage, client, sandbox) = setup().await;
+        let mut snapshot = copy_in(
+            &client,
+            sandbox.as_ref(),
+            "/Marketing/Spring launch",
+            "/workspace",
+            DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        // contracts/github.md, "Checkouts": git owns what is in a repo's folder.
+        snapshot.git_paths = vec!["code/app".into()];
+        sandbox.put("code/app/README.md", "# App, changed in git");
+        sandbox.put("code/app/src/main.rs", "fn main() {}");
+        sandbox.put("code/apps.md", "Not in the repo: saved");
+        let result = save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result.created,
+            vec!["/Marketing/Spring launch/code/apps.md".to_string()]
+        );
+        assert!(result.saved.is_empty() && result.skipped.is_empty() && result.deleted.is_empty());
+        storage.with(|s| assert!(!s.exists("/Marketing/Spring launch/code/app/README.md")));
+        assert!(in_git_path("code/app", &snapshot.git_paths));
+        assert!(in_git_path("code/app/src/x", &snapshot.git_paths));
+        assert!(!in_git_path("code/apps.md", &snapshot.git_paths));
+        assert!(in_git_path("anything", &["".to_string()]));
     }
 
     #[tokio::test]
@@ -1608,5 +1950,234 @@ mod tests {
         );
         assert_eq!(normalize_workspace_path(" /a//b/ ").unwrap(), "/a/b");
         assert!(normalize_workspace_path("/a/../b").is_err());
+    }
+
+    // --- the workspace map (contracts/workspace-map.md, "Coding agents") ---
+
+    const MAP: &str =
+        "# Workspace map\n\nAcme: the Marketing folder.\n\n- /Marketing/ · team Marketing (MKT)\n";
+    const LAUNCH: &str = "/Marketing/Spring launch";
+
+    /// Copies the folder in and writes the map, as a coding agent's run does.
+    async fn with_map(client: &StorageClient, sandbox: &std::sync::Arc<FakeSandbox>) -> Snapshot {
+        let mut snapshot = copied(client, sandbox).await;
+        snapshot.generated =
+            write_workspace_map(sandbox.as_ref(), "/workspace", Some(&snapshot), MAP)
+                .await
+                .unwrap();
+        snapshot
+    }
+
+    async fn saved(
+        client: &StorageClient,
+        sandbox: &std::sync::Arc<FakeSandbox>,
+        snapshot: &mut Snapshot,
+    ) -> SaveResult {
+        save_back(client, sandbox.as_ref(), snapshot, DEFAULT_LIMITS, FAST)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn writes_the_map_as_agents_md_and_points_claude_md_to_it_and_never_saves_them() {
+        let (storage, client, sandbox) = setup().await;
+        let mut snapshot = with_map(&client, &sandbox).await;
+        let agents = sandbox.text("AGENTS.md").unwrap();
+        assert_eq!(agents, format!("{GENERATED_MARKER}\n{MAP}"));
+        let claude = sandbox.text("CLAUDE.md").unwrap();
+        assert!(
+            claude.starts_with(&format!("{GENERATED_MARKER}\n")),
+            "{claude}"
+        );
+        assert!(
+            claude.contains("Read AGENTS.md") && claude.contains("@AGENTS.md"),
+            "{claude}"
+        );
+        assert!(sandbox.text(MAP_FILE).is_none());
+        assert_eq!(
+            snapshot.generated.keys().collect::<HashSet<_>>(),
+            HashSet::from([&"AGENTS.md".to_string(), &"CLAUDE.md".to_string()])
+        );
+
+        // Untouched: nothing to save, nothing to report.
+        assert_eq!(
+            saved(&client, &sandbox, &mut snapshot).await,
+            SaveResult::default()
+        );
+        // Changed by the agent: still not saved, and said so.
+        sandbox.put("AGENTS.md", "# My own notes");
+        sandbox.put("notes.md", "A real file");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert_eq!(result.created, vec![format!("{LAUNCH}/notes.md")]);
+        assert_eq!(
+            result.skipped,
+            vec![(format!("{LAUNCH}/AGENTS.md"), MADE_NOT_SAVED.to_string())]
+        );
+        storage.with(|s| {
+            assert!(!s.exists(&format!("{LAUNCH}/AGENTS.md")));
+            assert!(!s.exists(&format!("{LAUNCH}/CLAUDE.md")));
+        });
+        // Deleted by the agent: not reported as a deletion either.
+        sandbox.remove("CLAUDE.md");
+        assert!(
+            saved(&client, &sandbox, &mut snapshot)
+                .await
+                .deleted
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_the_folders_own_agents_md_and_puts_the_map_beside_it() {
+        let (storage, client, sandbox) = setup().await;
+        storage.with(|s| {
+            s.add_file(
+                &format!("{LAUNCH}/AGENTS.md"),
+                "# Launch\n\nUse the brand voice.\n",
+            )
+        });
+        let mut snapshot = with_map(&client, &sandbox).await;
+        assert_eq!(
+            sandbox.text(MAP_FILE).unwrap(),
+            format!("{GENERATED_MARKER}\n{MAP}")
+        );
+        assert_eq!(
+            sandbox.text("AGENTS.md").unwrap(),
+            format!("# Launch\n\nUse the brand voice.\n\n{MAP_POINTER}\n")
+        );
+        let claude = sandbox.text("CLAUDE.md").unwrap();
+        assert!(
+            claude.starts_with(GENERATED_MARKER)
+                && claude.contains("Read AGENTS.md")
+                && claude.contains(MAP_FILE),
+            "{claude}"
+        );
+        assert!(matches!(
+            snapshot.generated["AGENTS.md"],
+            Generated::Pointed { .. }
+        ));
+        assert!(matches!(
+            snapshot.generated[MAP_FILE],
+            Generated::Made { .. }
+        ));
+
+        // The line the runner added is not a change.
+        assert_eq!(
+            saved(&client, &sandbox, &mut snapshot).await,
+            SaveResult::default()
+        );
+        assert_eq!(
+            storage.with(|s| s.version(&format!("{LAUNCH}/AGENTS.md"))),
+            Some(1)
+        );
+        // Taking only that line out isn't one either.
+        sandbox.put("AGENTS.md", "# Launch\n\nUse the brand voice.\n");
+        assert_eq!(
+            saved(&client, &sandbox, &mut snapshot).await,
+            SaveResult::default()
+        );
+
+        // The agent's own edit is saved, without the line.
+        sandbox.put(
+            "AGENTS.md",
+            &format!("# Launch\n\nUse the brand voice.\nShip on Friday.\n\n{MAP_POINTER}\n"),
+        );
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert_eq!(result.saved, vec![format!("{LAUNCH}/AGENTS.md")]);
+        assert_eq!(
+            storage
+                .with(|s| s.text(&format!("{LAUNCH}/AGENTS.md")))
+                .as_deref(),
+            Some("# Launch\n\nUse the brand voice.\nShip on Friday.\n")
+        );
+        storage.with(|s| {
+            assert!(!s.exists(&format!("{LAUNCH}/.otterflo/MAP.md")));
+            assert!(!s.exists(&format!("{LAUNCH}/CLAUDE.md")));
+        });
+    }
+
+    #[tokio::test]
+    async fn adds_the_pointer_to_each_own_file_once_and_cleans_up_what_a_session_no_longer_needs() {
+        let (storage, client, sandbox) = setup().await;
+        // A session's first run: the folder has no notes, so AGENTS.md and CLAUDE.md are made.
+        let first = with_map(&client, &sandbox).await;
+        // Its next run: someone added CLAUDE.md (without a final newline) meanwhile.
+        storage.with(|s| s.add_file(&format!("{LAUNCH}/claude.md"), "Be brief."));
+        let mut snapshot = copied(&client, &sandbox).await;
+        snapshot.generated = first.generated.clone();
+        let generated = write_workspace_map(sandbox.as_ref(), "/workspace", Some(&snapshot), MAP)
+            .await
+            .unwrap();
+        snapshot.generated = generated.clone();
+        assert_eq!(
+            sandbox.text("claude.md").unwrap(),
+            format!("Be brief.\n\n{MAP_POINTER}\n")
+        );
+        // The generated CLAUDE.md of the first run is gone; AGENTS.md now points to claude.md.
+        assert!(sandbox.text("CLAUDE.md").is_none());
+        assert!(
+            sandbox
+                .text("AGENTS.md")
+                .unwrap()
+                .contains("Read CLAUDE.md")
+        );
+        assert!(sandbox.text(MAP_FILE).is_some());
+        // Written again in the same sandbox, the pointer isn't added twice.
+        write_workspace_map(sandbox.as_ref(), "/workspace", Some(&snapshot), MAP)
+            .await
+            .unwrap();
+        assert_eq!(
+            sandbox.text("claude.md").unwrap(),
+            format!("Be brief.\n\n{MAP_POINTER}\n")
+        );
+        // Saved back exactly as it was: no final newline was added.
+        assert_eq!(
+            saved(&client, &sandbox, &mut snapshot).await,
+            SaveResult::default()
+        );
+        assert_eq!(
+            storage
+                .with(|s| s.text(&format!("{LAUNCH}/claude.md")))
+                .as_deref(),
+            Some("Be brief.")
+        );
+    }
+
+    #[tokio::test]
+    async fn writes_the_map_in_a_run_without_a_folder() {
+        let sandbox = FakeSandbox::new("/workspace");
+        let generated = write_workspace_map(sandbox.as_ref(), "/workspace/", None, MAP)
+            .await
+            .unwrap();
+        assert_eq!(generated.len(), 2);
+        assert!(sandbox.text("AGENTS.md").unwrap().ends_with(MAP));
+    }
+
+    #[test]
+    fn takes_the_pointer_out_wherever_the_agent_left_it() {
+        let original = "# Notes\n";
+        let sha = sha256(original.as_bytes());
+        assert_eq!(
+            without_pointer(format!("# Notes\n\n{MAP_POINTER}\n").as_bytes(), &sha),
+            b"# Notes\n"
+        );
+        let no_newline = sha256(b"# Notes");
+        assert_eq!(
+            without_pointer(
+                format!("# Notes\n\n{MAP_POINTER}\n").as_bytes(),
+                &no_newline
+            ),
+            b"# Notes"
+        );
+        // Moved to the top, or left without its newline.
+        assert_eq!(
+            without_pointer(format!("{MAP_POINTER}\n# Notes\nMore\n").as_bytes(), &sha),
+            b"# Notes\nMore\n"
+        );
+        assert_eq!(
+            without_pointer(format!("# Notes\n{MAP_POINTER}").as_bytes(), &sha),
+            b"# Notes\n"
+        );
+        assert_eq!(without_pointer(b"# Other\n", &sha), b"# Other\n");
     }
 }

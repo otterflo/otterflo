@@ -4,6 +4,8 @@ import { Alert02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { RoutineProposalCard } from "@/features/routines/proposal-card";
 import { PROPOSAL_TOOLS, readProposal } from "@/features/routines/proposal";
+import { readGitPush } from "@/features/github/format";
+import { GitPushBody, isGitPush } from "@/features/github/push-body";
 import { approvalInputText, inputWasCut, previewLines, toolName } from "./approval-text";
 import type { Approval } from "./run-types";
 
@@ -33,6 +35,9 @@ export function ApprovalInput({
   // A routine an agent asks to create (W53): what it would make, not its raw input.
   const proposal = PROPOSAL_TOOLS.has(toolName(approval.tool)) && !inputWasCut(approval) ? readProposal(approval.input) : null;
   if (proposal && approval.requestedFor) return <RoutineProposalCard proposal={proposal} input={approval.input} requestedFor={approval.requestedFor} />;
+  // A push to GitHub (W115a): the branch, its commits and the files they change, not raw JSON.
+  const push = isGitPush(toolName(approval.tool)) ? readGitPush(approval.input) : null;
+  if (push) return <GitPushBody push={push} />;
   return (
     <>
       {text && preview ? (

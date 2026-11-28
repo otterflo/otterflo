@@ -22,6 +22,7 @@ import { RoutineEventsConsumer } from './services/routine-events.consumer.js';
 import { RoutineEventsService } from './services/routine-events.service.js';
 import { RoutineFiringService } from './services/routine-firing.service.js';
 import { RoutineFoldersService } from './services/routine-folders.service.js';
+import { RoutineGithubService } from './services/routine-github.service.js';
 import { RoutineHooksService } from './services/routine-hooks.service.js';
 import { RoutineNoticesService } from './services/routine-notices.service.js';
 import { RoutineSchedulerService } from './services/routine-scheduler.service.js';
@@ -57,7 +58,9 @@ import { RoutinesService } from './services/routines.service.js';
     RoutineSchedulerService,
     RoutineHooksService,
     RoutineToolsService,
+    RoutineGithubService,
   ],
-  exports: [RoutineToolsService],
+  // RoutineGithubService: the GitHub module's comments and failed checks fire GitHub triggers.
+  exports: [RoutineToolsService, RoutineGithubService],
 })
 export class RoutinesModule {}

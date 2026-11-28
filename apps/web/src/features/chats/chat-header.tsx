@@ -28,6 +28,8 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Chat } from "@/lib/api/types";
+import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
+import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { chatMembersQuery, chatsListQuery, renameChange } from "./api";
@@ -52,6 +54,7 @@ export function ChatHeader({
   rename,
   onNewChat,
   onOpenChat,
+  runActivity,
 }: {
   workspaceId: string;
   chatId: string | null;
@@ -70,11 +73,16 @@ export function ChatHeader({
   rename?: ChatRename | null;
   onNewChat: () => void;
   onOpenChat: (chatId: string) => void;
+  /** Changes when a run starts or ends in the chat, so the session's marker asks again (W118). */
+  runActivity?: string | null;
 }) {
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
   const workspaceSlug = workspace.slug;
   const [editing, setEditing] = useState(false);
+  // The reader's own session in the chat (W118): its marker, and Start fresh in the menu.
+  const session = useSession(chatId ? { kind: "chat", chatId } : null, runActivity);
+  const [startingFresh, setStartingFresh] = useState(false);
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
       <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5">
@@ -102,7 +110,8 @@ export function ChatHeader({
             <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-56">
+          {/* As wide as Start fresh's second line needs (W118). */}
+          <DropdownMenuContent className={session ? "w-auto min-w-66" : "w-56"}>
             {where === "files" ? (
               <DropdownMenuItem onClick={() => void navigate(at.chat({ id: chatId, title: storedTitle }))}>
                 <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
@@ -124,6 +133,12 @@ export function ChatHeader({
               <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
               Copy link
             </DropdownMenuItem>
+            {session ? (
+              <>
+                <DropdownMenuSeparator />
+                <StartFreshMenuItem kind="chat" onSelect={() => setStartingFresh(true)} />
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
@@ -145,6 +160,7 @@ export function ChatHeader({
           Share
         </Button>
       ) : null}
+      <SessionMarkerView session={session} />
       <ChatHistoryMenu workspaceId={workspaceId} chatId={chatId} onOpenChat={onOpenChat} />
       <Tooltip>
         <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={onNewChat} />}>
@@ -152,6 +168,7 @@ export function ChatHeader({
         </TooltipTrigger>
         <TooltipContent>New chat</TooltipContent>
       </Tooltip>
+      {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
     </header>
   );
 }

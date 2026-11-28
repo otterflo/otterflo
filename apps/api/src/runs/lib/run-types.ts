@@ -18,14 +18,18 @@ export const SANDBOX_KINDS = ['docker', 'runner', 'desktop', 'hosted'] as const;
 export type SandboxKind = (typeof SANDBOX_KINDS)[number];
 
 /**
- * Where a run goes: a sandbox kind as before, or a named remote runner, `runner:<runnerId>`
- * (contracts/remote-runners.md, "Where a run goes").
+ * Where a run goes: a sandbox kind as before, a named remote runner, `runner:<runnerId>`
+ * (contracts/remote-runners.md, "Where a run goes"), or the starting person's own Mac,
+ * `mac:<runnerId>` ("A person's Mac").
  */
-export type RunWhere = SandboxKind | `runner:${string}`;
-export const RUN_WHERE_PATTERN = /^(docker|runner|desktop|hosted|runner:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export type RunWhere = SandboxKind | `runner:${string}` | `mac:${string}`;
+export const RUN_WHERE_PATTERN = /^(docker|runner|desktop|hosted|runner:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mac:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const NAMED_RUNNER = /^runner:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-/** A `where` that names a remote runner, and nothing else (chat messages and routines take only these). */
+const NAMED_MAC = /^mac:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+/** A `where` that names a remote runner, and nothing else. */
 export const REMOTE_RUNNER_WHERE = NAMED_RUNNER;
+/** A `where` that names a remote runner or a person's Mac: what chat messages and routines take (routines refuse a Mac with 403). */
+export const NAMED_WHERE = /^(runner|mac):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The remote runner a `where` names, or null. */
 export function runnerIdOf(where: string | null | undefined): string | null {
@@ -33,11 +37,24 @@ export function runnerIdOf(where: string | null | undefined): string | null {
   return match ? match[1]!.toLowerCase() : null;
 }
 
+/** The person's Mac a `where` names (`mac:<runnerId>`), or null. */
+export function macIdOf(where: string | null | undefined): string | null {
+  const match = where ? NAMED_MAC.exec(where) : null;
+  return match ? match[1]!.toLowerCase() : null;
+}
+
 /** A run's `where` again, from its sandbox: what a carried-on run starts with. */
 export function whereOf(sandbox: RunSandbox | null | undefined): RunWhere | null {
   if (!sandbox) return null;
+  if (sandbox.kind === 'mac') return sandbox.runnerId ? `mac:${sandbox.runnerId}` : null;
   return sandbox.kind === 'runner' && sandbox.runnerId ? `runner:${sandbox.runnerId}` : sandbox.kind;
 }
+
+/**
+ * A Mac's run uses the model the person's own Claude Code picks: recorded as this
+ * (contracts/remote-runners.md, "A person's Mac").
+ */
+export const MAC_MODEL: RunModel = { provider: 'anthropic', id: 'default' };
 
 /**
  * How much a run may do without asking, on top of the workspace's tool rules: Ask before
@@ -78,9 +95,12 @@ export interface RunUsage {
 }
 
 export interface RunSandbox {
-  kind: SandboxKind;
-  /** With `kind: "runner"`: the remote runner the run was sent to (contracts/remote-runners.md). */
+  /** `mac`: the person's own Mac (`where: "mac:<id>"`), with their own Claude Code and no sandbox. */
+  kind: SandboxKind | 'mac';
+  /** With `kind: "runner"` or `"mac"`: the remote runner or Mac the run was sent to (contracts/remote-runners.md). */
   runnerId?: string;
+  /** With `kind: "mac"`: the Mac's name when the run started ("on Alex's Mac"). */
+  name?: string;
 }
 
 /** One file a run changed, as counted once the run ended (`Run.fileChanges`). */

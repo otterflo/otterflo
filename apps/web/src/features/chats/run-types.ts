@@ -55,7 +55,8 @@ export interface Run {
   budget: { maxCostCents: number; maxMinutes: number };
   usage: RunUsage;
   /** Where it runs; `runnerId` with `kind: "runner"`, for a run sent to a remote runner (`where: "runner:<id>"`). */
-  sandbox: { kind: string; runnerId?: string } | null;
+  /** `runnerId` for a remote runner or a Mac; `name` for a Mac: the name it had when the run started (W119). */
+  sandbox: { kind: string; runnerId?: string; name?: string } | null;
   summary: string | null;
   error: string | null;
   changedFiles: string[];

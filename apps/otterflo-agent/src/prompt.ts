@@ -21,6 +21,18 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     file.run.posts ? postsLine(file, options.canPost === true) : answerLine(file),
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
     `Today is ${now.toISOString().slice(0, 10)}.`,
+    ...(file.workspaceMap ? [mapSection(file.workspaceMap)] : []),
+  ].join('\n\n');
+}
+
+/**
+ * The workspace map, last (contracts/workspace-map.md, "The built-in agent"): the layout at the
+ * run's start, so the agent knows where things are without listing folders first.
+ */
+function mapSection(map: string): string {
+  return [
+    'Workspace map: the layout of the workspace when this run started. Use workspace_map and describe_folder for more or for the latest, and list_files to see every file.',
+    map.trim(),
   ].join('\n\n');
 }
 

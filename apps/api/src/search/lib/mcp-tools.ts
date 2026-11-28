@@ -76,7 +76,9 @@ export function registerSearchTools(server: McpServer, tools: Record<string, Reg
       description:
         'Searches the text of files under a folder with a regular expression, one line at a time, and returns the ' +
         'matching lines with their paths and line numbers. Rust regex syntax: no backreferences or look-around. ' +
-        'Text files up to 1 MiB; it stops at the limits and says so.',
+        'Text files up to 1 MiB. A pattern with a literal of 3 or more letters or digits in a row is looked up in an ' +
+        'index first, so only the files that may match are read, in any size of workspace; one without (such as .*) ' +
+        'reads files one by one and stops at the limits, saying so. `index` says which happened.',
       inputSchema: {
         pattern: z.string().min(1).max(1000).describe('A regular expression, such as budget|forecast or ^## '),
         path: z.string().min(1).max(4096).optional().describe('Folder or file to search. Defaults to "/", every team folder you can read.'),

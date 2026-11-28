@@ -28,8 +28,9 @@ import type { ChatPanelProps } from "@/shell/slots";
 import { agentDisplayName, type AgentEntry } from "@/lib/agents";
 import { at } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
+import { useMyMacs } from "@/features/runners/macs-api";
 import type { Where } from "@/features/runners/types";
-import { asWhere, canStartSomewhere, runnerWhere, settleWhere, whereInput, whereOptions } from "@/features/runners/where";
+import { asWhere, canStartSomewhere, settleWhere, whereInput, whereOfSandbox, whereOptions } from "@/features/runners/where";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
@@ -115,8 +116,10 @@ export function ChatPanel({
 
   // Owners' and admins' runners (W102); members don't see runners, so their runs go to Otterflo cloud.
   const { runners, loaded: runnersLoaded } = useRunners(workspaceId, workspace.role);
+  // The person's own Macs (W119): Claude Code can answer there, on their own plan.
+  const { macs, loaded: macsLoaded } = useMyMacs(workspaceId);
   // An agent only a runner has (Claude Code on someone's Mac) can answer too, on that runner.
-  const canStart = useCallback((candidate: AgentEntry) => canStartSomewhere(candidate, runners), [runners]);
+  const canStart = useCallback((candidate: AgentEntry) => canStartSomewhere(candidate, runners, macs), [runners, macs]);
 
   // The agent and model: picked here, else the chat's, else the last one used, else the default.
   const agents = useMemo(() => chatAgents(agentList.data), [agentList.data]);
@@ -135,10 +138,10 @@ export function ChatPanel({
   // Where the message's run goes (W102): the place picked last, while it can take this agent and model.
   const [wantedWhere, setWantedWhere] = useStoredState<string>(`otterflo.chats.where.${workspaceId}`, "cloud", isString);
   const whereChoices = useMemo(
-    () => whereOptions(runners, { agent, model: model?.model, providers: providers.data }),
-    [runners, agent, model, providers.data],
+    () => whereOptions(runners, { agent, model: model?.model, providers: providers.data }, macs),
+    [runners, agent, model, providers.data, macs],
   );
-  const runPlace: Where = settleWhere(whereChoices, asWhere(wantedWhere), { loaded: runnersLoaded });
+  const runPlace: Where = settleWhere(whereChoices, asWhere(wantedWhere), { loaded: runnersLoaded && macsLoaded });
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
 
   // The newest run: Stop, the approval keys and the queue follow it.
@@ -190,10 +193,12 @@ export function ChatPanel({
       throw new Error("No agent");
     }
     const runner = whereInput(runPlace);
+    // On a Mac, Claude Code uses the person's own plan and model (contracts/remote-runners.md).
+    const onMac = runner?.startsWith("mac:") ?? false;
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
-      agent: { id: agent.id, ...(model ? { model: model.model } : {}), ...(runner ? { where: runner } : {}) },
+      agent: { id: agent.id, ...(model && !onMac ? { model: model.model } : {}), ...(runner ? { where: runner } : {}) },
     };
     await sendInput(input);
   };
@@ -241,11 +246,12 @@ export function ChatPanel({
       toast.error("Couldn't start it again", { description: "The message that started it isn't loaded. Send it again from the composer." });
       return;
     }
-    const runnerId = ran.sandbox?.runnerId;
+    const place = whereOfSandbox(ran.sandbox);
+    const where = place?.startsWith("runner:") || place?.startsWith("mac:") ? (place as `runner:${string}` | `mac:${string}`) : undefined;
     void sendInput({
       content: message.content,
       attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
-      agent: { id: ran.agent.id, model: ran.model, ...(runnerId ? { where: runnerWhere(runnerId) as `runner:${string}` } : {}) },
+      agent: { id: ran.agent.id, ...(where?.startsWith("mac:") ? {} : { model: ran.model }), ...(where ? { where } : {}) },
     }).catch(() => undefined);
   };
   const startElsewhere = (runId: string) => {
@@ -317,6 +323,7 @@ export function ChatPanel({
           rename={chatSharing.rename}
           onNewChat={() => setChatId(null)}
           onOpenChat={(id) => setChatId(id)}
+          runActivity={`${latest ?? ""}:${running ? "on" : "off"}`}
         />
       )}
 

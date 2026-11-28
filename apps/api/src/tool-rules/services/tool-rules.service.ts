@@ -5,7 +5,7 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { invalid, notFound } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { ToolRule, type ToolRuleValue } from '../entities/tool-rule.entity.js';
-import { NO_ASK_TOOLS, toolsByGroup } from '../lib/tool-catalog.js';
+import { ASK_ONLY_TOOLS, NO_ASK_TOOLS, toolsByGroup } from '../lib/tool-catalog.js';
 import { RuleChangesService } from './rule-changes.service.js';
 import type { ToolRuleDto, ToolRuleOverrideDto, ToolRulesDto } from '../dto/tool-rules.dto.js';
 
@@ -60,6 +60,8 @@ export class ToolRulesService {
 
   /** What "Always allow" writes: the person's own Allowed rule for one tool. */
   async allowForPerson(workspaceId: string, userId: string, tool: string): Promise<void> {
+    // A tool that asks each time (use_secret) saves no rule: Always allow counts as Allow once.
+    if (ASK_ONLY_TOOLS.has(tool)) return;
     await this.upsert(workspaceId, userId, tool, 'allowed');
   }
 
@@ -103,6 +105,10 @@ export class ToolRulesService {
     // webfetch decides whether the sandbox gets the internet at all (contracts/agent-runs.md, "Rule keys").
     if (NO_ASK_TOOLS.has(input.tool) && input.rule === 'ask') {
       throw invalid(`${input.tool} can only be Allowed or Off: a sandbox can't ask before each connection.`);
+    }
+    // Secrets in chats ask each time (contracts/secrets.md, "Chats").
+    if (ASK_ONLY_TOOLS.has(input.tool) && input.rule === 'allowed') {
+      throw invalid(`${input.tool} can only be Ask or Off: a chat asks each time before a run gets a secret.`);
     }
     if (input.personal) {
       await this.access.membership(actor, workspaceId);

@@ -264,6 +264,130 @@ async fn the_sweep_removes_what_a_runner_left_behind_networks_too() {
 }
 
 #[tokio::test]
+async fn pauses_a_sessions_sandbox_and_wakes_it_with_its_files_and_processes() {
+    if !enabled() {
+        return;
+    }
+    let engine = engine();
+    let docker = docker();
+    let gateway = format!("otterflo-runner-test-pause-gateway-{}", std::process::id());
+    start_gateway(&docker, &gateway).await;
+    let provider = provider(
+        &engine,
+        Some(RunNetworks {
+            attach: vec![(gateway.clone(), "mcp.otterflo.internal".into())],
+            subnets: "10.213.0.0/16".into(),
+        }),
+    );
+    assert!(provider.capabilities().pause && provider.capabilities().memory_snapshot);
+    let session = format!("test-session-{}", std::process::id());
+    let runner = format!("runner-test-pause-{}", std::process::id());
+    let sandbox = provider
+        .create(CreateOptions {
+            network: Some(SandboxNetwork::Internal),
+            workdir: Some("/workspace".into()),
+            labels: BTreeMap::from([
+                ("dev.otterflo.runner".to_string(), runner.clone()),
+                (
+                    otterflo_runner::sessions::SESSION_LABEL.to_string(),
+                    session.clone(),
+                ),
+            ]),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let id = sandbox.id().to_string();
+    let result = async {
+        sandbox
+            .write_files(vec![SandboxFile::new("notes.md", "kept between runs")])
+            .await
+            .unwrap();
+        // A process the agent left running, to see that it carries over too.
+        let started = sandbox
+            .exec(
+                &command(&["sh", "-c", "sleep 600 >/dev/null 2>&1 & echo $! > /tmp/pid"]),
+                ExecOptions::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(started.exit_code, 0, "{}", started.stderr);
+        sandbox.pause().await.unwrap();
+        sandbox.pause().await.unwrap();
+        assert_eq!(engine.inspect_container(&id).await.unwrap().state, "paused");
+        // Docker measures a paused sandbox's memory, its tmpfs files included, for the cap.
+        let held = sandbox
+            .memory_bytes()
+            .await
+            .expect("Docker measures its memory");
+        assert!(held > 0 && held < 256 << 20, "{held}");
+        assert!(
+            sandbox
+                .exec(&command(&["true"]), ExecOptions::default())
+                .await
+                .is_err()
+        );
+        // The runner restarted: what it left behind goes, but not a session's sandbox.
+        let live = std::collections::HashSet::from([session.clone()]);
+        let labels = BTreeMap::from([("dev.otterflo.runner".to_string(), runner.clone())]);
+        assert_eq!(
+            provider.remove_left_behind(&labels, &live).await.unwrap(),
+            0
+        );
+        let woken = provider.connect(&id).await.unwrap();
+        assert_eq!(
+            engine.inspect_container(&id).await.unwrap().state,
+            "running"
+        );
+        assert_eq!(woken.workdir(), "/workspace");
+        let notes = woken.read_file("notes.md", 1 << 20).await.unwrap();
+        assert_eq!(notes, b"kept between runs");
+        let alive = woken
+            .exec(
+                &command(&["sh", "-c", "kill -0 \"$(cat /tmp/pid)\""]),
+                ExecOptions::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(alive.exit_code, 0, "the process did not survive the pause");
+        // It still reaches the gateway on its own network.
+        assert_eq!(
+            fetch_in(woken.as_ref(), "http://mcp.otterflo.internal/").await,
+            "gateway"
+        );
+        // Connecting to a running sandbox leaves it running.
+        provider.connect(&id).await.unwrap();
+        woken.stop().await.unwrap();
+        let gone = provider.connect(&id).await.err().expect("gone");
+        assert_eq!(gone.code, otterflo_runner::sandbox::ErrorCode::NotFound);
+        // A session whose record is gone counts as left behind.
+        let orphan = provider
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::None),
+                labels: BTreeMap::from([
+                    ("dev.otterflo.runner".to_string(), runner.clone()),
+                    (
+                        otterflo_runner::sessions::SESSION_LABEL.to_string(),
+                        "ended".to_string(),
+                    ),
+                ]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        orphan.pause().await.unwrap();
+        assert_eq!(
+            provider.remove_left_behind(&labels, &live).await.unwrap(),
+            1
+        );
+    }
+    .await;
+    let _ = sandbox.stop().await;
+    stop_gateway(&docker, &gateway).await;
+    result
+}
+
+#[tokio::test]
 async fn runs_commands_moves_files_and_streams_a_process() {
     if !enabled() {
         return;
@@ -704,6 +828,8 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
                 "mcpToolTimeoutMs": 360_000,
             })
         }),
+        workspace_map: None,
+        session: None,
     };
     sandbox
         .write_files((agent.files)(&run).unwrap())

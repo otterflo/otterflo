@@ -148,7 +148,32 @@ pub fn opencode_config(run: &HarnessRun) -> Result<Value, String> {
 /// Ambient instructions for the agent, next to any AGENTS.md in the project.
 pub fn instructions(run: &HarnessRun) -> String {
     let mut lines = vec!["# Working in Otterflo".to_string(), String::new()];
+    let view = crate::workspace_view::of_run(&run.run_id);
     match &run.files {
+        // The workspace view (contracts/workspace-view.md, "Runs").
+        Some(_) if view.is_some() => {
+            let task = view.as_ref().and_then(|view| view.write_under.as_ref());
+            lines.push(format!(
+                "- {} is the workspace: every folder you can open is there, read as you go.",
+                crate::workspace_view::MOUNTPOINT
+            ));
+            match task {
+                Some(folder) => {
+                    lines.push(format!(
+                        "- Your working folder, {}, is the workspace folder {folder}. You can change files only there; other folders are read-only.",
+                        run.workdir
+                    ));
+                    lines.push(
+                        "- When you finish, the files you changed or created there are saved back to the workspace. Each becomes a version the person can keep or rewind."
+                            .into(),
+                    );
+                }
+                None => lines.push(
+                    "- It is read-only here: change workspace files with the otterflo tools."
+                        .into(),
+                ),
+            }
+        }
         Some(files) => {
             lines.push(format!(
                 "- Your working folder, {}, holds a copy of the workspace folder {}.",
@@ -472,6 +497,8 @@ pub(crate) mod tests {
             network: SandboxNetwork::Internal,
             labels: BTreeMap::new(),
             run_file: None,
+            workspace_map: None,
+            session: None,
         }
     }
 

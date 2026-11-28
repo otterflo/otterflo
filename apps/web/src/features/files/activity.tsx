@@ -7,7 +7,8 @@ import { FilesWorkbench, validateFilesSearch } from "./workbench";
 
 /**
  * Files (W03, W04, W05): the explorer and the workbench, the workspace's home (`/w/{ws}`). A file
- * is `/w/{ws}/files/{name}-{id}` and a database table `/w/{ws}/tables/{source}-{id}/{table}`
+ * is `/w/{ws}/files/{name}-{id}`, a database table `/w/{ws}/tables/{source}-{id}/{table}` and the
+ * workspace map `/w/{ws}/map`
  * (contracts/web-addresses.md). The workbench is their parent, so moving between them keeps it
  * (and the chat beside the file) mounted; the addresses have no view of their own.
  */
@@ -31,6 +32,8 @@ export const filesActivity = defineActivity({
         }),
         createRoute({ getParentRoute: () => workbench, path: "/files/$file" }),
         createRoute({ getParentRoute: () => workbench, path: "/tables/$source/$table" }),
+        // The workspace map (W116, features/workspace-map).
+        createRoute({ getParentRoute: () => workbench, path: "/map" }),
       ]),
     ];
   },

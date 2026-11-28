@@ -99,7 +99,19 @@ struct Claims {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Roots(HashMap<String, Vec<String>>);
 
+#[cfg(test)]
+impl From<HashMap<String, Vec<String>>> for Roots {
+    fn from(roots: HashMap<String, Vec<String>>) -> Self {
+        Self(roots)
+    }
+}
+
 impl Roots {
+    /// Whether the token named no roots (or there is no token yet).
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether `action` is allowed on the team folder `root_id`. Without a token yet, assume yes:
     /// the storage service has the last word.
     pub fn allows(&self, root_id: &str, action: &str) -> bool {

@@ -1,15 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { isUuid } from '../../common/lib/ids.js';
+import { indexedDocumentFormat, LIMITS as DOCUMENT_LIMITS } from '../../documents/lib/formats.js';
+import { DocumentWorkers } from '../../documents/services/document-workers.service.js';
 import { decodeText } from '../../mcp/lib/paths.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import { type ChangeEventRef, indexedFile, isTaskPath, MAX_CONTENT_BYTES, readsContent } from '../lib/files.js';
+import { grepColumns, type GrepRead, grepReadOf } from '../lib/grep-text.js';
 import { isGoneRow, SearchIndexService } from './search-index.service.js';
 import { SearchStorageService } from './search-storage.service.js';
 
 /** Files read at once. */
 const READ_CONCURRENCY = 8;
+
+/** What grep reads of a file whose bytes were read: nothing when it is too large or binary by its type. */
+const grepReadFor = (node: StorageNode, bytes: Uint8Array): GrepRead | null => (readsContent(node) ? grepReadOf(bytes) : null);
 
 /** The node is gone, or out of the index token's reach (a root that went). */
 export const isGone = (error: unknown) => error instanceof StorageError && (error.status === 404 || error.status === 403);
@@ -30,6 +36,7 @@ export class SearchFilesService {
   constructor(
     private readonly index: SearchIndexService,
     private readonly storage: SearchStorageService,
+    private readonly documents: DocumentWorkers,
   ) {}
 
   /** Applies one storage change event. */
@@ -68,7 +75,9 @@ export class SearchFilesService {
   async indexNode(session: StorageSession, workspaceId: string, node: StorageNode, options: { force?: boolean; seq?: number | null } = {}): Promise<void> {
     const kind = isTaskPath(node.path) ? 'task' : 'file';
     const known = await this.index.known(node.id);
-    const current = known && known.kind === kind && known.version !== null && node.version != null && known.version >= node.version;
+    // Rows from before grep's columns (contracts/search.md, "grep_files and the index") are read again.
+    const current =
+      known && known.kind === kind && known.version !== null && known.grepState !== null && node.version != null && known.version >= node.version;
     if (current && !options.force) {
       const moved = known.path !== node.path || known.rootId !== node.rootId;
       if (!moved) return;
@@ -77,7 +86,7 @@ export class SearchFilesService {
         return;
       }
     }
-    const { text, version } = await this.readText(session, node);
+    const { text, version, grep } = await this.readText(session, node);
     const file = indexedFile(node.path, text);
     await this.index.write({
       workspaceId,
@@ -92,19 +101,49 @@ export class SearchFilesService {
       version,
       eventSeq: options.seq ?? null,
       updatedAt: node.updatedAt,
+      grep: grepColumns(grep, file.body),
     });
   }
 
-  /** A file's text and the version it is: null text for a binary, large or unreadable file. */
-  private async readText(session: StorageSession, node: StorageNode): Promise<{ text: string | null; version: number | null }> {
+  /**
+   * A file's text and the version it is: null text for a binary, large or unreadable file. And
+   * what grep reads of it (null: nothing).
+   */
+  private async readText(session: StorageSession, node: StorageNode): Promise<{ text: string | null; version: number | null; grep: GrepRead | null }> {
     const version = node.version ?? null;
-    if (!readsContent(node)) return { text: null, version };
+    if (indexedDocumentFormat(node)) return this.documentText(session, node);
+    if (!readsContent(node)) return { text: null, version, grep: null };
     try {
       const content = await session.readContent(node.id, undefined, { maxBytes: MAX_CONTENT_BYTES });
-      return { text: decodeText(content.bytes), version: content.version ?? version };
+      return { text: decodeText(content.bytes), version: content.version ?? version, grep: grepReadOf(content.bytes) };
     } catch (error) {
-      if (error instanceof FileTooLargeError) return { text: null, version };
+      if (error instanceof FileTooLargeError) return { text: null, version, grep: null };
       throw error;
+    }
+  }
+
+  /**
+   * A PDF's or an Office file's text (contracts/documents.md, "Search"), read by a document worker
+   * after the tools' calls. One that can't be read is found by its name and path only: the
+   * failure is logged, not retried.
+   */
+  private async documentText(session: StorageSession, node: StorageNode): Promise<{ text: string | null; version: number | null; grep: GrepRead | null }> {
+    const format = indexedDocumentFormat(node)!;
+    let content;
+    try {
+      content = await session.readContent(node.id, undefined, { maxBytes: DOCUMENT_LIMITS.fileBytes });
+    } catch (error) {
+      if (error instanceof FileTooLargeError) return { text: null, version: node.version ?? null, grep: null };
+      throw error;
+    }
+    const version = content.version ?? node.version ?? null;
+    const grep = grepReadFor(node, content.bytes);
+    try {
+      const { text } = await this.documents.read({ format, bytes: content.bytes, name: node.name, mode: 'index' }, 'index');
+      return { text, version, grep };
+    } catch (error) {
+      this.logger.log(`Search: ${node.path} is indexed by its name only: ${error instanceof Error ? error.message : String(error)}`);
+      return { text: null, version, grep };
     }
   }
 
@@ -145,20 +184,28 @@ export class SearchFilesService {
   /**
    * Indexes every live file of a workspace (skipping versions already indexed, unless `force`),
    * then forgets files no longer in the tree that nothing wrote since `startedAt`. A file that
-   * can't be read is logged and keeps its rows.
+   * can't be read is logged and keeps its rows, which grep then reads (`check`). `cursor` is the
+   * tree's: the index holds every change up to it once the backfill is done.
    */
-  async backfill(workspaceId: string, options: { force: boolean; startedAt: Date }): Promise<{ files: number; failed: number; removed: number }> {
+  async backfill(
+    workspaceId: string,
+    options: { force: boolean; startedAt: Date; rereadDocuments?: boolean },
+  ): Promise<{ files: number; failed: number; removed: number; cursor: number }> {
     const session = await this.storage.forIndex(workspaceId);
-    const { nodes } = await session.tree();
+    const { nodes, cursor } = await session.tree();
+    await this.index.grepFloor(workspaceId, Number(cursor), 'start');
     const files = nodes.filter((node) => node.kind === 'file');
     let failed = 0;
     await inBatches(files, READ_CONCURRENCY, async (node) => {
       try {
-        await this.indexNode(session, workspaceId, node, { force: options.force });
+        // An index older than documents' text (format 2) has their versions by name only: read them again.
+        const force = options.force || (options.rereadDocuments === true && indexedDocumentFormat(node) !== null);
+        await this.indexNode(session, workspaceId, node, { force });
       } catch (error) {
         if (isGone(error)) return;
         failed++;
         this.logger.warn(`Search backfill of ${workspaceId}: ${node.path} was not indexed: ${error instanceof Error ? error.message : String(error)}`);
+        await this.index.markCheck({ workspaceId, nodeId: node.id, rootId: node.rootId, path: node.path, updatedAt: node.updatedAt });
       }
     });
     const removed = await this.index.removeFilesNotIn(
@@ -166,6 +213,12 @@ export class SearchFilesService {
       files.map((node) => node.id),
       options.startedAt,
     );
-    return { files: files.length, failed, removed };
+    return { files: files.length, failed, removed, cursor: Number(cursor) };
+  }
+
+  /** A file event given up on after its failures: grep reads that file until it is indexed again. */
+  async giveUp(event: ChangeEventRef): Promise<void> {
+    if (event.nodeKind !== 'file' || event.kind === 'delete' || !isUuid(event.workspaceId) || typeof event.path !== 'string') return;
+    await this.index.markCheck({ workspaceId: event.workspaceId, nodeId: event.nodeId, rootId: event.rootId, path: event.path });
   }
 }

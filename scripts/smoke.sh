@@ -327,14 +327,41 @@ api DELETE "/v1/workspaces/$WS/model-providers/$PROVIDER"
 # --- Coding agents: OpenCode on a task, in a real sandbox, against a scripted model ------------
 # Opt in with SMOKE_OPENCODE=1. It needs the OpenCode image (make sandbox-image). No model key and
 # no paid calls: the model is a script in the app container, which the runner's model proxy
-# reaches over the Docker network.
+# reaches over the Docker network. SMOKE_SANDBOX=e2b: the runner makes its sandboxes on E2B
+# (apps/runner/scripts/e2b-spike.sh), so the checks of local images and networks are left out.
 version_of() { sed -n "s/^export const $1 = '\(.*\)';/\1/p" "$(dirname "$0")/../sandbox/versions.ts"; }
+# Whether the runner's log has the line $1. The log goes to a file and is searched there: piped
+# straight into `grep -q`, which stops reading at the first match, `compose logs` could die of the
+# closed pipe, and under `pipefail` that would fail the check even though the line is there.
+runner_logged() {
+  $compose logs --no-color runner > "$work/runner.log" 2>/dev/null || fail "read the runner's log"
+  grep -qF -- "$1" "$work/runner.log"
+}
+# A run works in its session's sandbox, which outlives the run (contracts/agent-runs.md,
+# "Sessions"): the sandbox and its network carry the session's id as `dev.otterflo.session` (with
+# SESSION_WARM_POOL=0, as in development; a warm sandbox keeps its own id there).
+session_sandboxes() { docker ps -aq --filter "label=dev.otterflo.session=$1"; }
+session_networks() { docker network ls -q --filter "label=dev.otterflo.session=$1"; }
+# Start fresh ($2: the session's path) ends session $1; the runner's sweep then removes its
+# sandbox and network.
+start_fresh() {
+  api DELETE "$2"
+  [ "$STATUS" = 204 ] || fail "start fresh ($2 answered $STATUS)"
+  api GET "$2"
+  [ "$(get 'd["session"] is None')" = True ] || fail "no session after Start fresh ($2)"
+  [ "${SMOKE_SANDBOX:-docker}" = docker ] || return 0
+  for _ in $(seq 1 60); do
+    [ -z "$(session_sandboxes "$1")$(session_networks "$1")" ] && return 0
+    sleep 1
+  done
+  fail "Start fresh removes session $1's sandbox and network"
+}
 OPENCODE_IMAGE=otterflo-sandbox:opencode-$(version_of OPENCODE_VERSION)
 MODEL_URL=http://app:9999/v1
 RUNNER_CONTAINER=otterflo-runner-1
 if [ "${SMOKE_OPENCODE:-0}" != 1 ]; then
   echo "  skip  OpenCode in a sandbox (opt in with SMOKE_OPENCODE=1)"
-elif ! docker image inspect "$OPENCODE_IMAGE" >/dev/null 2>&1; then
+elif [ "${SMOKE_SANDBOX:-docker}" = docker ] && ! docker image inspect "$OPENCODE_IMAGE" >/dev/null 2>&1; then
   echo "  skip  OpenCode in a sandbox: build its image first (make sandbox-image)"
 else
   NOTES="/Marketing/Spring launch/notes-from-opencode.md"
@@ -355,6 +382,7 @@ else
   [ "$STATUS" = 201 ] || fail "create a task for OpenCode"; CODE_TASK=$(get 'd["id"]')
   api POST "/v1/tasks/$CODE_TASK/runs?workspaceId=$WS" '{"agent":"opencode","model":{"provider":"openai-compatible","id":"scripted-model"}}'
   [ "$STATUS" = 201 ] && [ "$(get 'd["sandbox"]["kind"]')" = docker ] || fail "start OpenCode on $CODE_TASK"; CODE_RUN=$(get 'd["id"]')
+  CODE_SESSION=$(get 'd["sessionId"] or ""'); [ -n "$CODE_SESSION" ] || fail "the run has a session"
   api GET "/v1/tasks/$CODE_TASK?workspaceId=$WS"
   [ "$(get 'd["status"]')" = in_progress ] && [ "$(get 'd["assignee"]["type"] + ":" + d["assignee"]["id"]')" = agent:opencode ] || fail "$CODE_TASK is In progress, assigned to OpenCode"
   ok "start OpenCode on $CODE_TASK: In progress, assigned to OpenCode"
@@ -367,8 +395,8 @@ else
     api GET "/v1/workspaces/$WS/approvals?status=pending"
     for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$CODE_RUN"'")'); do
       # While the run waits, its sandbox has a network of its own, with the MCP gateway and the runner on it.
-      if [ -z "$network" ]; then
-        network=$(docker network ls -q --filter "label=dev.otterflo.run=$CODE_RUN")
+      if [ -z "$network" ] && [ "${SMOKE_SANDBOX:-docker}" = docker ]; then
+        network=$(session_networks "$CODE_SESSION")
         [ -n "$network" ] || fail "the run's sandbox has a network of its own"
         on=$(docker network inspect "$network" --format '{{range .Containers}}{{.Name}} {{end}}')
         case "$on" in *otterflo-mcp-gateway-1*$RUNNER_CONTAINER*|*$RUNNER_CONTAINER*otterflo-mcp-gateway-1*) ;; *) fail "the gateway and $RUNNER_CONTAINER are on the run's network (it has: $on)" ;; esac
@@ -400,10 +428,14 @@ else
   api GET "/v1/tasks/$CODE_TASK?workspaceId=$WS"
   [ "$(get 'd["status"]')" = in_review ] && [ "$(get 'd["assignee"]["type"]')" = user ] || fail "$CODE_TASK is In review, back with Alex"
   ok "$CODE_TASK is In review, assigned back to $(get 'd["assignee"]["name"]')"
-  [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's sandbox is gone"
-  [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$CODE_RUN")" ] || fail "the run's network is gone"
-  ok "the run's sandbox and its network were removed"
-  $compose logs runner 2>/dev/null | grep -q "Run $CODE_RUN: finished" || fail "the runner ran $CODE_RUN"
+  api GET "/v1/tasks/$CODE_TASK/session?workspaceId=$WS"
+  [ "$(get 'd["session"]["id"]')" = "$CODE_SESSION" ] && [ "$(get 'd["session"]["state"] in ("ready", "paused")')" = True ] || fail "the task keeps its session after the run"
+  if [ "${SMOKE_SANDBOX:-docker}" = docker ]; then
+    [ -n "$(session_sandboxes "$CODE_SESSION")" ] || fail "the session keeps its sandbox for the next run"
+  fi
+  start_fresh "$CODE_SESSION" "/v1/tasks/$CODE_TASK/session?workspaceId=$WS"
+  ok "the session kept its sandbox after the run; Start fresh removed it and its network"
+  runner_logged "Run $CODE_RUN: finished" || fail "the runner ran $CODE_RUN"
   ok "the runner ran it"
 
   api DELETE "/v1/workspaces/$WS/model-providers/$SCRIPTED"
@@ -442,6 +474,7 @@ else
   [ "$STATUS" = 201 ] || fail "create a task for Claude Code"; CC_TASK=$(get 'd["id"]')
   api POST "/v1/tasks/$CC_TASK/runs?workspaceId=$WS" '{"agent":"claude-code","model":{"provider":"anthropic","id":"claude-opus-5-5"}}'
   [ "$STATUS" = 201 ] && [ "$(get 'd["sandbox"]["kind"]')" = docker ] || fail "start Claude Code on $CC_TASK"; CC_RUN=$(get 'd["id"]')
+  CC_SESSION=$(get 'd["sessionId"] or ""'); [ -n "$CC_SESSION" ] || fail "the run has a session"
 
   asked=""
   for _ in $(seq 1 180); do
@@ -462,9 +495,10 @@ else
   ok "Claude Code finished: $(get 'd["summary"]') (cards:$asked; $(get 'd["usage"]["inputTokens"]') tokens in, $(get 'd["usage"]["costCents"]')¢)"
   st GET "/v1/resolve?path=$(urlpath "$CC_NOTES")"
   [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = "Claude Code" ] || fail "the MCP write was saved as Claude Code"
-  [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$CC_RUN")" ] && [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$CC_RUN")" ] || fail "the run's sandbox and network are gone"
-  $compose logs runner 2>/dev/null | grep -q "Run $CC_RUN: finished" || fail "the runner ran $CC_RUN"
-  ok "the runner ran it; the notes were saved as Claude Code; its sandbox and network are gone"
+  [ -n "$(session_sandboxes "$CC_SESSION")" ] || fail "the session keeps its sandbox for the next run"
+  runner_logged "Run $CC_RUN: finished" || fail "the runner ran $CC_RUN"
+  start_fresh "$CC_SESSION" "/v1/tasks/$CC_TASK/session?workspaceId=$WS"
+  ok "the runner ran it; the notes were saved as Claude Code; Start fresh removed its session's sandbox and network"
 
   api DELETE "/v1/workspaces/$WS/model-providers/$CC_PROVIDER"
   stop_anthropic
@@ -508,8 +542,10 @@ else
     done
     [ "$(get 'd["status"]')" = finished ] || fail "the built-in agent finishes (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
     [ "$asked" = " write_file" ] || fail "the built-in agent's cards were: $asked"
-    [ -z "$(docker ps -aq --filter "label=dev.otterflo.run=$BUILTIN_RUN")" ] && [ -z "$(docker network ls -q --filter "label=dev.otterflo.run=$BUILTIN_RUN")" ] || fail "the built-in agent's sandbox and network are gone"
-    $compose logs runner 2>/dev/null | grep -q "Run $BUILTIN_RUN: starting otterflo" || fail "the runner ran $BUILTIN_RUN in a sandbox"
+    BUILTIN_SESSION=$(get 'd["sessionId"] or ""'); [ -n "$BUILTIN_SESSION" ] || fail "the built-in agent's run has a session"
+    BUILTIN_SANDBOX=$(session_sandboxes "$BUILTIN_SESSION")
+    [ -n "$BUILTIN_SANDBOX" ] || fail "the chat's session keeps its sandbox for the next message"
+    runner_logged "Run $BUILTIN_RUN: starting otterflo" || fail "the runner ran $BUILTIN_RUN in a sandbox"
   }
 
   builtin_run '{"decision":"allow_once"}'
@@ -522,13 +558,18 @@ else
   ok "its summary: $(get 'd["summary"]')"
 
   st GET "/v1/resolve?path=$(urlpath "$BUILTIN_NOTES")"; NOTES_VERSION=$(get 'd["version"]')
+  FIRST_SESSION=$BUILTIN_SESSION; FIRST_SANDBOX=$BUILTIN_SANDBOX
   builtin_run '{"decision":"deny","message":"Not this time."}'
+  [ "$BUILTIN_SESSION" = "$FIRST_SESSION" ] && [ "$BUILTIN_SANDBOX" = "$FIRST_SANDBOX" ] || fail "the second message reuses the chat's session and sandbox"
+  ok "the second message worked in the chat's session, in the same sandbox"
   [ "$(get '"'"$BUILTIN_NOTES"'" in d["changedFiles"]')" = False ] || fail "a denied write changes nothing"
   st GET "/v1/resolve?path=$(urlpath "$BUILTIN_NOTES")"
   [ "$(get 'd["version"]')" = "$NOTES_VERSION" ] || fail "the denied write left the note as it was"
   api GET "/v1/workspaces/$WS/approvals?status=denied"
   [ "$(get 'len([a for a in d if a["runId"] == "'"$BUILTIN_RUN"'"])')" = 1 ] || fail "the second card was denied"
   ok "the second run's card was denied: the note stayed at version $NOTES_VERSION, and the agent carried on to its summary"
+  start_fresh "$BUILTIN_SESSION" "/v1/chats/$BUILTIN_CHAT/session"
+  ok "Start fresh ended the chat's session and removed its sandbox and network"
 
   api DELETE "/v1/workspaces/$WS/model-providers/$BUILTIN_PROVIDER"
   stop_model

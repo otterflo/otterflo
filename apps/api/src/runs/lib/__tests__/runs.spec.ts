@@ -71,11 +71,12 @@ describe('tool rules', () => {
   it('puts the run mode on top: it only lets more run, and Off holds', () => {
     const rules = { write_file: 'ask', restore_version: 'off', read_file: 'allowed' } as const;
     expect(rulesForMode('ask_before_changes', rules)).toEqual(rules);
-    // Accept edits: file and task edits, and the sandbox's edit tool; not the sandbox's shell.
+    // Accept edits: file and task edits (convert_document saves a file), and the sandbox's edit tool; not the sandbox's shell.
     expect(rulesForMode('accept_edits', rules)).toEqual({
       write_file: 'allowed',
       restore_version: 'off',
       read_file: 'allowed',
+      convert_document: 'allowed',
       create_task: 'allowed',
       update_task: 'allowed',
       edit: 'allowed',
@@ -83,6 +84,7 @@ describe('tool rules', () => {
     expect(rulesForMode('accept_edits', { write_file: 'off', shell: 'ask' })).toEqual({
       write_file: 'off',
       shell: 'ask',
+      convert_document: 'allowed',
       create_task: 'allowed',
       update_task: 'allowed',
       edit: 'allowed',

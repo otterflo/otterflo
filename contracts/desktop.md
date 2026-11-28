@@ -6,15 +6,15 @@ Decided on 2026-11-25:
 
 - Several Otterflo accounts can be signed in at once. Each workspace can be a drive in Finder (macOS File Provider), named after the workspace, with the account's email added when two signed-in accounts have workspaces with the same name.
 - Files are online-only until opened. "Keep on this Mac" keeps a drive or a folder downloaded. Every team folder syncs. There is no terminal inside the app.
-- Claude Code is the person's own: the official, unmodified binary, signed in through Anthropic's own flow on the person's own plan. Otterflo never offers a Claude sign-in, never reads, stores or passes on a Claude login or token, and never starts work in the person's Claude Code. Runs that Otterflo starts use the workspace's model provider keys (`contracts/agent-runs.md`).
+- Claude Code is the person's own: the official, unmodified binary, signed in through Anthropic's own flow on the person's own plan. Otterflo never offers a Claude sign-in, and never reads, stores or passes on a Claude login or token. It starts work in the person's Claude Code only for tasks and chats the person starts themselves and sends to this Mac ("Run my tasks on this Mac", decided 2026-11-27): never a routine, never a teammate's request, never a run started for someone else. Runs that Otterflo starts use the workspace's model provider keys (`contracts/agent-runs.md`).
 
 ## The pieces
 
 | Piece | Where | What |
 |---|---|---|
-| The app | `apps/desktop` (Tauri 2, Rust) | Windows, accounts, the menu bar extra, the bridge to the web UI, Claude Code, File Provider domains |
+| The app | `apps/desktop` (Tauri 2, Rust) | Windows, accounts, the menu bar extra, the bridge to the web UI, Claude Code, File Provider domains, workspace folders (`src-tauri/src/folders`) |
 | The drive extension | `apps/desktop/macos` (Swift) | The File Provider extension (`NSFileProviderReplicatedExtension`), one domain per drive, calling the sync engine |
-| The sync engine | `crates/otterflo-sync` (Rust) | Items, enumeration, downloads, uploads, conflicts and the change feed, over the storage API. Exposed to Swift through UniFFI. The CLI will use it too |
+| The sync engine | `crates/otterflo-sync` (Rust) | Items, enumeration, downloads, uploads, conflicts and the change feed, over the storage API. Exposed to Swift through UniFFI. The app links it for workspace folders, and the CLI will use it too |
 | The web UI | `apps/web` | The workbench, unchanged, plus the desktop-only pages (Settings › This Mac: Overview, Drives, Claude Code) and the account menu with several accounts, shown when the bridge is there |
 | The API and storage | `apps/api`, `apps/storage` | Desktop sign-in, agent and device labels on storage tokens, and recording the device on versions |
 
@@ -78,6 +78,131 @@ In the App Group container, `~/Library/Group Containers/<team>.com.otterflo.desk
 
 The extension reads each account's session token from the Keychain item in "Signing in" (service `com.otterflo.desktop.session`, account = user id, group `<team>.com.otterflo.desktop`).
 
+## Workspace folder
+
+**Status: built 2026-11-27 (stream S9), boards D18a and D18b on the "Web app · Repos, secrets and your Mac" page, approved 2026-11-27.** A workspace can live on this Mac as a **real folder** instead of a drive: the same tree as in Otterflo, every file downloaded, documents syncing both ways, and each GitHub repo folder (`contracts/github.md`, "Repo mounts") a real git clone made by the person's own git. It is for developers, whose editor, terminal and agents need real files; the drive stays the choice for everyone else ("A drive in Finder … Best for most people").
+
+### Two modes, one per workspace
+
+| | A drive in Finder | A workspace folder |
+|---|---|---|
+| Where | `~/Otterflo/<Workspace>`, File Provider | A folder the person picks, such as `~/Code/acme` |
+| Files | Online-only until opened | All on this Mac |
+| Repo folders | Not checked out (open them in the browser) | Cloned by the person's git |
+| Who syncs | The drive extension | The app itself, with the engine's mirror |
+
+- **One mode per workspace and account.** A person can have the drive for one workspace and a folder for another, but never both for the same workspace: two copies of one tree on one Mac would each upload what the other downloads, and every edit made in one would come back to the other as a conflict copy. The app refuses a second mode (`mode_taken`), and D18a switches instead: with the drive on, "Use this folder" turns the drive off first (its changes not uploaded yet upload, or macOS keeps them, as "Turning drives on and off" says), then starts the folder; "Keep the drive" leaves things as they are.
+- **Turning the folder off** stops syncing and leaves the folder and everything in it on the Mac, repos and their unpushed work included. Only the generated files ("The workspace map") go. Using the same folder again picks up where it stopped.
+- **Signing out** stops the account's folders the same way: their files stay.
+
+### Choosing the folder (D18a)
+
+The app suggests `~/Code/<workspace slug>` (`~/Code/acme`, then `acme 2` when taken). "Choose…" opens the macOS folder picker. The app checks the folder when it is picked and again when it is used, and says what is wrong in one sentence:
+
+| The folder | Answer |
+|---|---|
+| Missing, with a parent the person can write | Allowed: made when used |
+| Empty (never-synced names such as `.DS_Store` don't count) | Allowed |
+| This workspace's folder from before: its `.otterflo-sync/folder.json` names this workspace | Allowed: picks up where it stopped |
+| Holding only folders named like the workspace's team folders the person can open (and never-synced names, `CLAUDE.md`, `AGENTS.md`) | Allowed: what is there merges as the mirror does (the same content is one file; different content is kept both ways) |
+| Holding anything else | `folder_not_empty`: "~/Code has other files in it. Pick an empty folder, or this workspace's folder from before." |
+| Another workspace's folder, or another sync's (a `.otterflo-sync` naming another workspace, or none) | `folder_taken`: "~/Code/acme is the folder of another workspace or sync on this Mac." |
+| Inside or holding another workspace's folder, or a drive's | `folder_nested`: "~/Code/acme overlaps the folder of Kestrel Studio on this Mac." |
+| The home folder itself, a folder holding it, or anything outside the home folder and external volumes (`/Volumes/<name>/…`) | `folder_refused`: "Pick a folder in your home folder or on an external drive." A file: "~/notes is a file. Pick a folder." |
+| In iCloud Drive (`~/Library/Mobile Documents`) | `folder_synced`: "That folder is in iCloud Drive, which would sync it a second time and can break git repos." |
+| In Desktop or Documents while iCloud's "Desktop & Documents Folders" is on (Finder's `FXICloudDriveDesktop`, `FXICloudDriveDocuments`) | `folder_synced`: "Your Documents folder syncs to iCloud Drive, which would sync it a second time and can break git repos. Pick a folder outside Desktop and Documents, such as ~/Code." |
+| Under `~/Library/CloudStorage` (Dropbox, Google Drive, OneDrive, Box), or in a folder another sync app marks (`.dropbox`, `.dropbox.cache`) | `folder_synced`: "That folder is in Dropbox, which would sync it a second time and can break git repos." (named after the provider's folder) |
+| An Otterflo drive (`~/Otterflo/<Workspace>` or its folder in `~/Library/CloudStorage`) | `folder_synced`: "That folder is an Otterflo drive. Pick a folder outside ~/Otterflo and the drives." |
+| Inside a git checkout (an ancestor has `.git`), or one itself | `folder_in_repo`: "~/Code/site is a git repo: git there would see the whole workspace. Pick a folder outside it." |
+
+- Two problems with these folders: the other sync uploads every file a second time, repos' `.git` folders and `node_modules` included, and iCloud's "Optimize Mac Storage" can evict files git needs, which corrupts repos. Folders merely beside such places (`~/Code`) are fine.
+- D18a's preview is the workspace map (`GET /v1/workspaces/:id/map?depth=10`, the person's own view): the team folders, and the folders on the way to each repo folder with their siblings, repo folders marked "git clone · <default branch>". "About 2.4 GB" is the map's `size` at `/`: the documents the person can open. Repos add their own size when cloned.
+
+### Syncing both ways
+
+The app runs the sync engine's mirror (`otterflo_sync::Mirror`, the crate's README) for each folder, in the app itself: no File Provider extension takes part.
+
+- **The engine's state** and chunk cache are in `<folder>/.otterflo-sync` (never synced), with `folder.json` (`{ "version": 1, "userId", "workspaceId" }`) naming whose folder it is.
+- **Passes.** A pass when files change here (FSEvents through `notify`), when the change feed says something changed in Otterflo, and every 30 seconds, exactly as the mirror runs for the demo.
+- **Storage tokens** come from the account's desktop session, as for a drive: `POST /v1/workspaces/:id/storage-token` with `{ device }` (and `{ agent: "claude-code", device }` for Claude Code's edits), through `ApiCredentials`.
+- **The mirror's rules apply** (`crates/otterflo-sync/README.md`, "The demo"; `src/mirror.rs`):
+  - changed only in Otterflo: downloaded, moved, renamed or deleted here;
+  - changed only here: uploaded, or soft-deleted in Otterflo (restorable from version history);
+  - changed on both sides: "Keep both", the drive's rule: Otterflo's version stays at the path and this Mac's goes beside it as `<name> (<device>).<ext>`, in both places. The app lists these like the drive's conflicts (D15);
+  - a rename here is a delete and a create, so the file starts a new history;
+  - team folders are made in Otterflo: a new folder at the top of the workspace folder stays here.
+- **Claude Code's edits** are labeled as on a drive: the hook's `drive-roots` lists each folder, and the app records an edit with `record_agent_edit(<folder>/.otterflo-sync, <path>, "claude-code")`. Edits inside a repo folder, or anywhere that never syncs, are neither recorded nor shown in "Changes from this Mac".
+- **Pause syncing** pauses folders too: no passes until it is resumed.
+- **A folder that goes away** (moved, deleted, or on a drive that isn't connected) never reads as every file deleted: without its `.otterflo-sync`, no pass runs, and the app doesn't make the folder again when it starts. D18b says "Some documents can't sync"; choosing the folder again (D18a) picks up where it stopped.
+
+### What never syncs in a workspace folder
+
+Everything on the drive's "Never synced" list, plus these. The engine keeps them in one place, `crates/otterflo-sync/src/folder_rules.rs`, with tests; the drive is unchanged.
+
+| What | Rule |
+|---|---|
+| Repo folders | The folder at each repo mount's path, and everything in it. The storage service refuses writes there anyway (`409 repo_folder`, `contracts/github.md`, "Repo mounts"): the backstop, so a change that reaches it is a bug, shown as not synced, never retried |
+| Git checkouts | Any folder holding `.git` (a folder or a file), and everything in it, mounted or not: a repo unmounted in Otterflo keeps its clone here, and nothing in it uploads. `.git`, `.hg` and `.svn` themselves |
+| Generated folders, anywhere | `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.cache`, `__pycache__`, `.venv`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.gradle`, `.terraform`, `.dart_tool`, `.build`, `DerivedData`, `.expo`, `.angular` (exact names) |
+| Build output, beside its project file | `target` beside `Cargo.toml` or `pom.xml`; `dist` and `build` beside `package.json`, `pyproject.toml` or `setup.py`; `build` beside `build.gradle`, `build.gradle.kts` or `CMakeLists.txt`; `out` and `coverage` beside `package.json`. A `dist` folder of documents with no project file beside it syncs |
+| Virtual environments | Any folder holding `pyvenv.cfg`, whatever its name |
+| What a `.gitignore` covers | Every `.gitignore` in a synced folder applies to that folder and below, as git reads it: patterns, `!` to re-include, a leading or middle `/` to anchor, a trailing `/` for folders only, case-insensitive as on a Mac. A deeper file wins over a shallower one; nothing comes back from inside an ignored folder. A `.gitignore` at the folder's root is this Mac's own (root files never sync) |
+| Team folders left out on this Mac | D18b's "Left out on this Mac", with **Add** to bring one back. Leaving one out has no control yet (it needs a board); the bridge's `setLeftOut` does both |
+| The folder's root | Everything but the team folders, as in the mirror: the generated `CLAUDE.md`, `AGENTS.md` and `.otterflo/` among them |
+
+- **Both ways.** What never syncs is never uploaded from here and never downloaded here: a `node_modules` someone uploaded from the web stays in Otterflo.
+- **Something synced that becomes covered** (a new `.gitignore` line) stops syncing and stays as it is on both sides. Something moved in Otterflo into a place that never syncs leaves this folder, as if deleted there, unless it changed here.
+- **`.gitignore` files are read from this Mac's copy.** One that arrives from Otterflo is downloaded first in its pass, so it applies to what comes with it.
+
+### Repo folders
+
+The app lists the workspace's repo mounts with `GET /v1/workspaces/:id/repos` (the person's session; only mounts whose folder they can read) when the folder starts, every 5 minutes, and when D18b opens. A server without GitHub (`503`) has none.
+
+- **Cloning.** The app runs the person's own `git`, found on the login shell's `PATH` as `claude` is:
+  1. It picks the address their git can reach: `git ls-remote git@github.com:<owner>/<name>.git HEAD`, else `https://github.com/<owner>/<name>.git`.
+  2. It runs `git clone --progress <address> <folder>/.otterflo-sync/clones/<mount id>`, then moves the finished clone to the repo's path, so a half-made clone never sits there. The branch is the repo's default.
+  3. One clone at a time per folder, in the order of the mounts' paths.
+- **Credentials are the person's.** Git runs with `GIT_TERMINAL_PROMPT=0`, no terminal and no input, so it never asks: it uses their SSH keys, ssh-agent or credential helper as their terminal would. The app never reads, stores, passes or configures git credentials, and runs nothing but `git ls-remote`, `clone`, `status`, `fetch` and `pull` (fast-forward only).
+- **The path must be free.** Missing, or an empty folder (never-synced names don't count): cloned. Already a checkout whose `origin` is that repo on GitHub: used as it is. Anything else: `blocked`, "~/Code/acme/Development/web isn't empty. Move what's there, then try again."
+- **State** (D18b's "On this Mac"), from `git status --porcelain=v2 --branch` every 2 minutes and when D18b asks, and `git fetch --quiet` every 10 minutes and when D18b opens (at most once a minute):
+
+| `state` | Shown | When |
+|---|---|---|
+| `waiting` | "Waiting to clone" | Another repo is cloning first |
+| `cloning` | "Cloning" and a bar (`progress`, 0 to 1, from git's "Receiving objects") | |
+| `changes` | "4 changed files, yours" | Files changed here and not committed (staged, unstaged, new or unmerged): `changed` |
+| `behind` | "2 new commits on GitHub" and **Pull** | Commits on GitHub not here, with nothing changed here |
+| `ahead` | "3 commits not on GitHub" | Commits here not pushed, nothing else |
+| `upToDate` | "Up to date" | |
+| `blocked`, `failed` | The reason, and **Try again** | The path isn't free; git failed (its last line, without any address that holds a password) |
+
+  `branch` is the checkout's branch ("git · alex/rate-limits"), or its short commit when detached.
+- **Pull** runs `git pull --ff-only`. When it can't fast-forward, it fails with git's message, and the person pulls in Terminal.
+- **The sync never enters a repo folder**, either way, so Otterflo never writes inside one. A repo unmounted in Otterflo leaves its clone in place ("What never syncs in a workspace folder").
+
+### The workspace map (`CLAUDE.md`, `AGENTS.md`)
+
+The folder's root gets the workspace map (`contracts/workspace-map.md`), so Claude Code and other agents started there know the layout, the way a run's sandbox does ("Coding agents"):
+
+- **What.** A short note on how the folder works (documents sync, repos are git's, what never syncs), then `GET /v1/workspaces/:id/map?format=markdown` with the person's session: the map as they can open it.
+- **When.** When the folder starts, after a pass that made, moved or removed folders, when the repo mounts change, and every 30 minutes; at most once a minute. A file is rewritten only when its text changes.
+- **Never synced back.** The files are at the folder's root, where nothing syncs, and each starts with `<!-- Generated by Otterflo for this folder. It is never saved to the workspace. -->`.
+- **The person's own files win.** A root `AGENTS.md` or `CLAUDE.md` without that first line is the person's: the app never changes or removes it. Unlike a run's sandbox, nothing is added to it:
+
+| At the folder's root (names compare without case) | `AGENTS.md` | `CLAUDE.md` | `.otterflo/MAP.md` |
+|---|---|---|---|
+| Neither of the person's own | Generated: the note and the map | Generated: `@AGENTS.md` | Not written |
+| The person's own `AGENTS.md` or `CLAUDE.md`, or both | Theirs; or, when they have none, generated: read `CLAUDE.md` and `.otterflo/MAP.md` | Theirs; or, when they have none, generated: `@AGENTS.md` and `@.otterflo/MAP.md` | Generated: the note and the map |
+
+- Turning the folder off removes the generated files (only those still starting with the marker).
+
+### The folder's page (D18b)
+
+Settings › This Mac › Drives › the workspace (`/w/<slug>/settings/this-mac/drives/<userId>.<workspaceId>`), which shows D18a until the workspace is a folder: the folder (Show in Finder, Open in Terminal), then the tree on this Mac: each team folder, and under a team folder with repos, its folders on the way to them, with who keeps each one ("Otterflo sync" or "git · <branch>") and its state. Team folders show "Up to date", "Syncing N files" (files changed here that no pass has finished), or "Left out on this Mac" with **Add** (a team folder that is itself a git checkout shows "A git repo here: git keeps it").
+
+- **Getting there.** D17's row menu has "Use a workspace folder…" (D18a), or "Workspace folder" for a folder (D18b); a folder's row shows its path in the Files column, and its switch, turned off, asks "Stop syncing ~/Code/acme?" first. D16 shows a folder's sync line with Open. These small additions to D17 and D16 aren't on a board yet.
+- **The status bar and the menu bar extra** show a folder like a drive: "All files synced · ~/Code/acme", with Open folder and Open in Claude Code.
+
 ## The sync engine
 
 The engine works through the storage API (`contracts/storage-api.yaml`) with a storage token for the domain's workspace (`POST /v1/workspaces/:id/storage-token`, refreshed a minute before it expires). The extension mints tokens itself with the account's session token from the shared Keychain.
@@ -96,19 +221,20 @@ These stay on the Mac and never upload: `.DS_Store`, `._*` (AppleDouble files), 
 
 ## Claude Code
 
-The app works with the Claude Code installed on the Mac. It never installs, changes, wraps or signs in to it.
+The app works with the Claude Code installed on the Mac. It never installs, changes or signs in to it. For a run the person sends to this Mac, it starts it through Claude Code's ACP adapter ("Run my tasks on this Mac").
 
 - **Finding it.** The app looks for `claude` on the login shell's `PATH` and in the usual install places, and shows the version from `claude --version`. Not found shows "Get Claude Code", which links to Anthropic's install page.
-- **Connecting a drive.** Connect does three things:
+- **Its sign-in, as Claude Code reports it.** For "Runs with: Your Claude Code · Max plan" (D19, W119), the app runs `claude auth status` and keeps only what it prints about the account: `authMethod`, the email and the plan (`subscriptionType`). Never a token, a key or a credential file. A Claude Code without the command, or signed out, shows no plan.
+- **Connecting a drive** (or a workspace folder: everything here works the same in the folder's root). Connect does three things:
   1. It creates a workspace API key named "Claude Code on <device>", using the account's session token and the API keys endpoint (`contracts/product-api.md`, "API keys").
   2. In the drive's folder, it runs `claude mcp add --scope local --transport http otterflo-<workspace slug> <API_URL>/mcp --header "Authorization: Bearer <key>"`. That puts the connection in Claude Code's own per-machine settings for that folder, never in a synced file.
   3. It keeps the key's id, so Remove can delete the key and run `claude mcp remove`.
-- **Opening.** "Open in Claude Code" opens the person's chosen app in the drive's folder:
+- **Opening.** "Open in Claude Code" opens the person's chosen app in the drive's folder, or at a workspace folder's root, where the generated `CLAUDE.md` gives Claude Code the workspace map:
   - **Terminal or iTerm:** a new window that runs `claude` there.
   - **VS Code or Cursor:** opens the folder (`code` or `cursor`), where the person starts Claude Code themselves.
 - **Labeling Claude Code's edits.** With the person's OK when they connect (on by default), the app adds a `PostToolUse` hook for Claude Code's file tools (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) to the person's own `~/.claude/settings.json`. The hook runs a small helper inside the app bundle, `otterflo-hook`. The helper reads the tool's input and tells the app, over a local socket, which file Claude Code changed. It ignores paths outside Otterflo drives, and it never blocks Claude Code: it exits 0 at once, even if the app isn't running. The engine commits the next change to that file within 2 minutes with a storage token labeled for Claude Code ("Agent and device labels"), so Otterflo shows it as "Claude Code on Alex's Mac", with Keep and Rewind.
   - **The helper** is `Contents/Helpers/otterflo-hook` (its own crate, `apps/desktop/hook`), and the hook's command is that path, quoted, then `|| true`. When the app moves, it updates the entry on its next start. Adding or removing the entry parses the file, changes only the app's own entry (a command naming `otterflo-hook`), keeps everything else as it was, and copies the file to `settings.json.otterflo-backup-<time>` first. A file that isn't JSON the app understands is left alone. The entry goes when the last drive is disconnected. `CLAUDE_CONFIG_DIR` moves the file, as it does for Claude Code.
-  - **The socket** is `~/Library/Application Support/Otterflo/hook.sock` (0600, in a 0700 folder), not the App Group container, so the helper, which has no entitlements, reaches it without a prompt. Beside it, `drive-roots` lists the drives' folders, one a line, each `~/Otterflo` link and the folder it points to. The helper sends one JSON line, `{ "path", "tool", "session" }`, for a file inside one of them, and nothing else.
+  - **The socket** is `~/Library/Application Support/Otterflo/hook.sock` (0600, in a 0700 folder), not the App Group container, so the helper, which has no entitlements, reaches it without a prompt. Beside it, `drive-roots` lists the drives' folders, one a line, each `~/Otterflo` link and the folder it points to, and each workspace folder. The helper sends one JSON line, `{ "path", "tool", "session" }`, for a file inside one of them, and nothing else.
   - **The labels** the engine reads are `agent-edits.json` in the App Group container: `[{ "domainId", "path", "agent": "claude-code", "at" }]`, the edits of the last 2 minutes, `path` inside the drive, `at` in Unix seconds.
 
 ## Agent and device labels
@@ -119,38 +245,106 @@ The app works with the Claude Code installed on the Mac. It never installs, chan
 - The storage service records `dev` on versions and change events (`by.device`, and `device` in `Author`; `null` without one). The web app shows "Claude Code on <device>" for a version with both, and "<person> on <device>" for one with only the device.
 - A label is only a label: it never grants anything. The token's roots are the person's, as without one. Versions labeled with an agent count as an agent's changes for Keep and Rewind (`contracts/product-api.md`, "File reviews").
 
+## Run my tasks on this Mac
+
+**Status: built 2026-11-27 (stream RM), boards D19 (this page) and W119 (the web's picker), approved 2026-11-27.** A person can start a task or a chat run that runs **on their own Mac, with their own signed-in Claude Code** on their own Claude plan, in the workspace on this Mac: its workspace folder ("Workspace folder") or its drive. The API side is `contracts/remote-runners.md`, "A person's Mac".
+
+**The rule:** only tasks and chats the person starts themselves, and sends to this Mac, run here. Never a routine, never a run someone else starts, never a run for a teammate: the API refuses those (`403`), and the app takes only what its token is sent. Otterflo never touches the person's Claude login or tokens: the app starts their own unmodified `claude`, which talks to Anthropic directly.
+
+### The switch (D19)
+
+Settings › This Mac › Overview, for the workspace the page is about, under the sync card: "Run my tasks on this Mac" (New), with its switch. Below it, while on: "Who can send work here: Only you", "Runs with: Your Claude Code · <plan> plan" and "If this Mac sleeps" (Ask me to finish in the cloud, or Wait for this Mac). Then "Runs Otterflo starts" (routines, teammates' requests and anything sent to Otterflo cloud use the workspace's API key, never your Claude Code) and the existing "Run agents on this Mac" row, which stays the workspace runner (Settings › Runners), with the workspace's keys, in sandboxes.
+
+- **Turning it on** needs the workspace on this Mac (a drive or a workspace folder: `not_a_drive` otherwise), Claude Code found (`claude_not_found`) and its ACP adapter found (`adapter_not_found`). The app then makes a Mac for this account and workspace, `POST /v1/workspaces/:id/runners/mine` `{ name: <device name> }`, with the account's desktop session, keeps the token in the Keychain (service `com.otterflo.desktop.runner`, account `<userId>.<workspaceId>`, the same access group as sessions), and starts its channel. Its record (runner id, name, `whenAway`) is in `mac-runs.json` in the app's data folder; never the token.
+- **Turning it off** ends the runs going on here (Claude Code stops), calls `DELETE /v1/runners/:id`, which ends them in Otterflo ("Run my tasks on this Mac was turned off on <name>, so this run ended."), and forgets the token. When the API can't be told (offline, or the session ended), the app ends them itself with the same sentence. Signing out of the account, or turning the workspace's drive or folder off, turns it off the same way. A token the API refuses (`401`: turned off elsewhere, or the person left the workspace) turns it off here too, saying so.
+- **If this Mac sleeps** is `PATCH /v1/runners/:id { whenAway: "ask" | "wait" }`.
+- The switch is per account and workspace, so each signed-in account's workspace on this Mac has its own Mac token. One app runs at most 2 runs at once, all its tokens together; the work poll asks without runs (`runs=0`) when it is full.
+
+### Why the app talks to the API itself
+
+The app makes the runner's calls itself instead of embedding or launching `otterflo-runner remote`. A run on a Mac has no sandbox, no model proxy, no budgets, no save-back and no data sources, which is most of what the runner's remote mode is, and that mode needs Docker. What is left is a handful of HTTPS calls (heartbeat, work poll, claim, context, events, approval expiry) and one ACP client: about as much code as a launcher would need to set up, watch and update a second program, without bundling a binary that links Docker, Redis and Postgres clients into the app, or a second cargo workspace into its build. The MCP relay needs no code here: Claude Code calls `/v1/runner/mcp` itself.
+
+### The channel
+
+The same calls as a remote runner (`contracts/remote-runners.md`, "The channel" and "A run on a remote runner"), with the Mac's token and each run's lease:
+
+- **Heartbeat** every 15 seconds: `{ version: <app version>, agents: ["claude-code"] (while Claude Code and its adapter are found, else []), models: [], sandbox: false, sources: [], runs: <its runs>, claudeCode: { version, plan, email } }`.
+- **The work poll** waits 25 seconds; `runs=0` when the app is full. A `run` item is claimed, then its context read with the lease. `control` items stop a run, or answer one of its approval cards (`resume`). `hold` and `release` change nothing on a Mac: there is no clock to stop.
+- **Events** are numbered from 1 (`seq`), sent in order, and sent again with the same numbers when an answer didn't come ("Event numbers").
+- A network error backs off (1 second, doubling to 30) and tries again. A `429` waits for the next minute.
+
+### A run on this Mac
+
+1. **The folder.** The workspace on this Mac: its workspace folder, or its drive's folder (`~/Otterflo/<Workspace>`). A task run works in its folder there (`<root><context.folder>`), a chat run at the root. The folder must exist and stay inside the root once symbolic links are resolved; otherwise the run fails: "The folder /Development/web isn't on Alex's Mac yet. Wait for it to sync, then start the run again." A drive's online-only files download as Claude Code opens them.
+2. **Claude Code.** The app starts Claude Code's ACP adapter, `claude-agent-acp`, found on the login shell's `PATH` as `claude` is, with `CLAUDE_CODE_EXECUTABLE` set to the `claude` the app found, so the adapter runs the person's own installed Claude Code and never one of its own. It runs in the run's folder, with the person's own environment and the login shell's `PATH`, and **nothing added**: no API key, no base URL, no model, no settings file. Claude Code signs in as it always does on this Mac, with the person's own plan, and calls Anthropic itself. Debug builds only: `OTTERFLO_CLAUDE_ACP=<program>` starts that program instead (the live check's scripted agent, "Tests").
+3. **ACP.** `initialize` (protocol 1, no file system or terminal capabilities: Claude Code works on the real files itself), `session/new` with the folder as `cwd` and one MCP server, Otterflo's for this run: `{ type: "http", name: "otterflo", url: <context.mcp.url>, headers: [Authorization: Bearer <run token>, Otterflo-Run-Lease: <lease>] }`, then `session/set_mode` `default` (Claude Code asks before edits and commands), then `session/prompt` with the run's instruction, as the runner sends a coding agent's (the chat's history isn't sent; Claude Code reads what it needs through the MCP server). A mode option (`configOptions`) is used when the adapter offers one, else `session/set_mode`; an adapter without a `default` mode runs in its own.
+4. **Events.** `run.started` first; Claude Code's text as `message.delta`, and `message.completed` before each approval and at the end; each tool call as `step.started` and `step.finished` (`ok`, `error` or `denied`), its title as Claude Code gives it.
+5. **Permissions** follow the run's `rules`, as the runner applies them (`contracts/agent-runs.md`, "Rule keys": `execute` is `shell`; `edit`, `delete` and `move` are `edit`; `read` and `search` are `read`; `fetch` is `webfetch`; Otterflo's own MCP tools are Allowed here, because the MCP server applies the run's rules to them):
+   - **Allowed:** allowed once, with no card. **Off:** rejected, with no card.
+   - **Ask:** an approval card (`approval.requested`, an id of the app's own) for the person, in the web and in this app's window, the Inbox included. Their answer comes back as a `resume` control item. Always allow answers this ask and later asks for the same tool in this run. Nobody answering within `approvalTimeoutSeconds` expires it (`POST /v1/runner/runs/:runId/approvals/:id/expire`), and the app uses the decision that call returns; an expired or denied ask is rejected, and Claude Code hears why in the next prompt, as on the runner.
+   - What the person's own Claude Code settings allow never reaches the app: Claude Code runs it without asking, the same as when they run `claude` themselves.
+6. **Edits** sync as the person's own Claude Code's edits do: each file Claude Code's tool calls report changing (ACP `locations` and diffs) is recorded as the hook records an edit ("Labeling Claude Code's edits"), so the sync uploads it labeled "Claude Code on <device>", with Keep and Rewind. Edits inside a repo folder, or anywhere that never syncs, stay git's, as for the hook. `changedFiles` lists the workspace paths of the files it recorded.
+7. **Stopping.** A `stop` control item sends `session/cancel`; the run ends with `run.finished`, status `stopped`.
+8. **The end.** `run.finished` with `status`, `summary` (Claude Code's last message, cut to 2,000 characters, or "Claude Code finished."), `usage`, `changedFiles` and `conflicts: []`; or `run.failed` with the reason (the adapter didn't start, exited, or Claude Code said it can't sign in: "Claude Code on Alex's Mac isn't signed in. Run claude there and sign in, then start the run again."). Then the adapter is ended, with its process group.
+9. **Usage.** When the prompt's answer reports tokens (ACP `usage`), the run's usage gets them, with `costCents: 0` (the API stores 0 whatever is sent): it is the person's plan. Otherwise the usage is zeros.
+
+- **No sandbox.** A run on a Mac has none. It is the person's own Claude Code on their own machine, with their files, their tools, their git and their network, exactly as when they run `claude` themselves in that folder. Otterflo's rules decide what Claude Code asks about, and its MCP server applies the run's rules to Otterflo's tools; nothing else is held back.
+- **What else Claude Code has.** The person's own Claude Code settings, hooks and MCP servers apply as they always do, the Otterflo server that Connect added with the person's API key among them. Those act as the person, as when they run Claude Code themselves.
+- **The run's MCP token** reaches Claude Code on its command line (the adapter passes a session's MCP servers to `claude` that way), where other macOS users of the same Mac can read it while the run goes on. It works for that run only, and stops when the run ends.
+- **Sleep.** The app and Claude Code pause with the Mac, and the run carries on when it wakes. Meanwhile the API keeps it waiting, up to a day (`contracts/remote-runners.md`, "When the Mac is away").
+- **The app quit** (Quit, a restart, a logout) while runs were going: it ends each first, with `run.failed`, "The Otterflo app on <device> quit while Claude Code was working on this run. Start the run again.", and ends their adapters. A crash leaves them to the API's lost-run check.
+
+### Where it lives, and tests
+
+The code is `apps/desktop/src-tauri/src/mac_runs` (the switch, the channel, a run, the ACP client, the rules, the events' numbering) and `src/claude_code/account.rs` (`claude auth status` and finding the adapter). The adapter runs in its own process group, which the app ends (TERM, then KILL) when the run ends.
+
+- **Unit tests** (`cargo test --workspace --manifest-path src-tauri/Cargo.toml`, in `apps/desktop`): the rules a permission request falls under, the events' numbers (retries keep them; a `409` with `reason: "seq"` moves on), a whole run against a scripted Claude Code over an in-memory pipe (its MCP server and headers, a card answered, an edit recorded, usage, a denial's words in the next prompt, an expiry and a decision that landed just in time, a stop, a Claude Code that isn't signed in), the folder staying inside the workspace, `claude auth status` keeping only the email and the plan, and the switch's refusals.
+- **The live check** (`tests/mac_runs_live.rs`, the same command, against `make up`): a new person signs in as the app does, turns it on, starts a task run with `where: "mac:<id>"`, and the app runs it with a scripted adapter (`OTTERFLO_CLAUDE_ACP`, a small `node` program that speaks ACP): never the real `claude`, never a model. It checks the card (answered through the API), the run's end, `changedFiles`, `costCents: 0`, the edit recorded for the sync's label, the adapter's folder and `CLAUDE_CODE_EXECUTABLE`, Otterflo's MCP server answering the run's token and lease, and turning it off. Without the stack, or while the API answers `404` for `/v1/workspaces/:id/runners/mine`, it says so and passes.
+
 ## The bridge
 
 The web UI runs in the app's webview, built from `apps/web`. The app points it at the configured Otterflo address (dev: `http://app.otterflo.localhost:4300`). The app exposes `window.otterfloDesktop`:
 
 - **Accounts:** `accounts()`, `activeAccount()`, `switchAccount(userId)`, `addAccount()`, `signOut(userId)`, `authHeader()`.
-- **Drives:** `drives()`, `setDrive(workspaceId, on)`, `keepOnThisMac(path, on)`, `revealInFinder(path)`.
+- **Drives:** `drives()`, `setDrive(workspaceId, on)`, `keepOnThisMac(path, on)`, `revealInFinder(path)`, `openTerminal(path)`.
+- **Workspace folders:** `folderPlan(workspaceId, path)`, `chooseFolder(path)`, `setFolder(workspaceId, path)`, `folderStatus(workspaceId)`, `pullRepo(workspaceId, path)`, `cloneRepo(workspaceId, path)`, `setLeftOut(workspaceId, path, leftOut)`.
 - **Claude Code:** `claudeCode()` (installed, version, path), `connect(workspaceId)`, `disconnect(workspaceId)`, `openIn(workspaceId, app)`.
 - **This Mac:** `syncStatus()` (per drive: state, pending, conflicts, space used), `pauseSync(on)`.
+- **Run my tasks on this Mac (D19):** `macRuns(workspaceId)`, `setMacRuns(workspaceId, on)`, `setWhenAway(workspaceId, whenAway)`.
 
-The desktop-only pages (D13, D16, D17) and the account menu with several accounts (D11) check for `window.otterfloDesktop` and never show in a browser.
+The desktop-only pages (D13, D16, D17, D18a, D18b) and the account menu with several accounts (D11) check for `window.otterfloDesktop` and never show in a browser.
 
 The details (`apps/web/src/features/desktop/bridge.ts` has the types):
 
-- Every method returns a promise. A refusal rejects with an `Error` whose `code` says why: `signed_out`, `not_a_drive`, `claude_not_found`, `claude_failed`, `claude_settings` (the person's `settings.json` isn't JSON the app can merge into; it is left alone), `invalid`, `network`, `failed`.
+- Every method returns a promise. A refusal rejects with an `Error` whose `code` says why: `signed_out`, `not_a_drive`, `claude_not_found`, `claude_failed`, `claude_settings` (the person's `settings.json` isn't JSON the app can merge into; it is left alone), `invalid`, `network`, `failed`, and for folders `mode_taken`, `not_a_folder`, `git_not_found`, `git_failed` and the folder checks' codes ("Choosing the folder").
 - `accounts()` lists `{ userId, name, email, image, active, needsSignIn, workspaces: [{ id, name, slug, role, logo, color }] }`, in the order the accounts were added. The app reads each account's `GET /v1/me` again at most every 30 seconds.
 - `addAccount()` resolves with the account once the browser comes back, or `null` when the person said Cancel there; the UI shows a quiet "Sign-in canceled." A second `addAccount()` replaces the first, which rejects with `replaced` (shown as nothing).
 - `authHeader()` is `"Bearer ofd_…"` for the active account, or `null`. The web app adds it to every product API request (`credentials: "omit"`), never as a cookie.
-- `setDrive`, `connect`, `disconnect` and `openIn` take a last argument `{ userId }` for a workspace two signed-in accounts share; without it, the active account's. `connect(workspaceId, { labelEdits })` adds the hook only with `labelEdits: true`, after the person said yes. `openIn(workspaceId, app)` takes `"terminal"`, `"iterm"`, `"vscode"` or `"cursor"`, or `null` for the one chosen last.
-- `drives()` lists every signed-in account's workspaces: `{ id, userId, email, workspace, name, on, path, displayPath, keepOnThisMac, kept, onThisMac, total, claudeCode: { server, connectedAt } | null }`.
+- `setDrive`, `connect`, `disconnect`, `openIn` and the folder methods that take a `workspaceId` take a last argument `{ userId }` for a workspace two signed-in accounts share; without it, the active account's. `connect(workspaceId, { labelEdits })` adds the hook only with `labelEdits: true`, after the person said yes. `openIn(workspaceId, app)` takes `"terminal"`, `"iterm"`, `"vscode"` or `"cursor"`, or `null` for the one chosen last.
+- `drives()` lists every signed-in account's workspaces: `{ id, userId, email, workspace, name, on, mode, path, displayPath, keepOnThisMac, kept, onThisMac, total, claudeCode: { server, connectedAt } | null }`. `on` is true for a drive or a workspace folder; `mode` says which (`"drive"`, `"folder"`, or `null`). For a folder, `path` and `displayPath` are the folder, `onThisMac` its bytes, and `keepOnThisMac`, `kept` and `total` are `false`, `[]` and `null`. `setDrive(workspaceId, true)` for a workspace with a folder answers `mode_taken`.
+- `folderPlan(workspaceId, path?)` is D18a: `{ path, displayPath, check: { ok, code, message }, size, tree: [{ name, path, depth, kind: "folder" | "repo", repo: { repo, defaultBranch } | null }], drive }`. Without `path`, the suggestion. `drive` is whether the drive is on, so "Use this folder" replaces it. `size` is the map's at `/`.
+- `chooseFolder(path?)` opens the macOS folder picker at `path` (or its nearest existing parent) and resolves with the folder picked, or `null`.
+- `setFolder(workspaceId, path, { userId, replaceDrive })` starts the folder at `path` after checking it again (the check's code otherwise). With the drive on, it needs `replaceDrive: true` (`mode_taken` otherwise) and turns the drive off first. `setFolder(workspaceId, null)` stops it; the files stay.
+- `folderStatus(workspaceId, { userId, refresh })` is D18b: `{ driveId, path, displayPath, state, pending, spaceUsed, conflicts, repos: { total, copying }, rows }`. `state` and `conflicts` are as in `syncStatus()`. Each row is `{ name, path, depth, kind: "team" | "folder" | "repo", keptBy: "otterflo" | "git" | null, state, pending, branch, changed, ahead, behind, progress, message }`, in tree order: team folders, and under a team folder with repos, its folders on the way to them. A team or folder row's `state` is `upToDate`, `syncing` (with `pending`) or `leftOut`; a repo row's is a repo state ("Repo folders"). `refresh: true` reads the repo mounts and checks every repo now, fetching when the last fetch is over a minute old.
+- `pullRepo(workspaceId, path)` and `cloneRepo(workspaceId, path)` ("Try again") take a repo row's `path`; `git_failed` carries git's last line. `setLeftOut(workspaceId, path, leftOut)` leaves a team folder out, or adds it back ("Add").
+- `openTerminal(path)` opens a Terminal window at a drive's or a folder's path (D18b's "Open in Terminal"), without starting anything there.
 - `claudeCode({ checkAgain? })` is `{ installed, version, path, labelsEdits, openWith, connected, device }`.
+- `macRuns(workspaceId, { userId })` is D19's card: `{ on, runnerId, name, whenAway, state, message, claudeCode: { installed, version, adapter, plan, email }, runs }`. `state` is `off`, `connecting` (on, no answer from the API yet), `online`, `offline` (the API out of reach; it keeps trying) or `error` (`message` says why, such as a token the API refused). `adapter` is whether `claude-agent-acp` was found; `plan` and `email` are from `claude auth status`, or null. `runs` counts the runs going on here for this workspace.
+- `setMacRuns(workspaceId, on, { userId })` turns it on or off and resolves with `macRuns`. Refusals: `not_a_drive` (the workspace isn't on this Mac), `claude_not_found`, `adapter_not_found` ("Claude Code's ACP adapter isn't installed. Install it with npm install -g @agentclientprotocol/claude-agent-acp."), `signed_out`, `network`, `failed`.
+- `setWhenAway(workspaceId, "ask" | "wait", { userId })` saves "If this Mac sleeps" and resolves with `macRuns`.
 - `syncStatus()` lists `{ driveId, state, pending, conflicts: [{ path, copy, at }], spaceUsed, claudeCodeEdits: [{ path, changes, lastAt, newFile }] }`, paths inside the drive. `claudeCodeEdits` are today's, for "Changes from this Mac" (D14).
-- `keepOnThisMac` and `revealInFinder` take only paths inside a drive (`not_a_drive` otherwise).
-- When something changes, the app dispatches `otterflo-desktop` on `window`, with `detail.what`: `accounts` (with `active`), `drives`, `claude-code`, `sync`, or `navigate` (with `page`: `this-mac`, `drives`, `claude-code`, `changes`, `conflict`). A page that shows another account than the active one loads again.
+- `keepOnThisMac` takes only paths inside a drive; `revealInFinder` and `openTerminal` take paths inside a drive or a workspace folder (`not_a_drive` otherwise).
+- When something changes, the app dispatches `otterflo-desktop` on `window`, with `detail.what`: `accounts` (with `active`), `drives`, `claude-code`, `sync`, `mac-runs` (D19's card changed: on, off, online, a run started or ended), or `navigate` (with `page`: `this-mac`, `drives`, `claude-code`, `changes`, `conflict`). A page that shows another account than the active one loads again.
 - The bridge exists only in pages from the configured address: the app's `bridge` command is allowed for that origin alone, and its windows never navigate elsewhere (links open in the browser).
 
 ## The menu bar extra
 
-The drives, grouped by account, with their status, Open folder and Open in Claude Code for each. Then Pause syncing, Open Otterflo, Add an account, Drives and settings, and Quit (D12).
+The drives and workspace folders, grouped by account, with their status, Open folder and Open in Claude Code for each. Then Pause syncing, Open Otterflo, Add an account, Drives and settings, and Quit (D12).
 
 - The otter is a template image, so macOS tints it for light, dark and highlighted menu bars. A click shows the panel: a small window under the otter with the web app's `/desktop/menu-bar` page, which closes when the person clicks elsewhere. A right-click shows a short native menu (Open Otterflo, Drives and settings, Quit) that works even when the page can't load.
 - The panel's own actions are `window.otterfloDesktopShell`: `openWindow(page?)`, `hideMenuBar()`, `resize(height)` and `quit()`. They are not part of the bridge.
-- Pause syncing pauses every drive; it has no durations.
+- Pause syncing pauses every drive and every workspace folder; it has no durations.
+- The otter's tooltip says the same first line as the panel: "Otterflo: All files synced", "Otterflo: Syncing", "Otterflo: Syncing paused".
 
 ## Links (`otterflo://`)
 
@@ -177,4 +371,4 @@ File Provider extensions only load in a signed app. The team id comes from a loc
 - Several accounts in the web app.
 - "Run agents on this Mac": the remote runner bundled with the app (D16 shows the switch; for now it opens Settings › Runners).
 - The `otterflo` CLI on the same engine.
-- Choosing which team folders sync.
+- Choosing which team folders sync, on a drive. A workspace folder can leave team folders out (D18b), but only "Add" has a control so far.

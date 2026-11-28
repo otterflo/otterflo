@@ -38,6 +38,15 @@ export interface RemoteRun {
   kind: 'chat' | 'task';
   /** The task run's folder, such as "/Marketing/Spring launch"; null for chat runs, or when unknown. */
   folder: string | null;
+  /** A run on its person's own Mac: their Claude plan, so its usage costs the workspace nothing. */
+  mac?: boolean;
+}
+
+/** A Mac's usage as stored: the tokens it reports, and no money (contracts/remote-runners.md, "A person's Mac"). */
+function planUsage(value: unknown): { inputTokens: number; outputTokens: number; costCents: 0 } {
+  const usage = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const tokens = (field: string) => (Number.isSafeInteger(usage[field]) && (usage[field] as number) >= 0 ? (usage[field] as number) : 0);
+  return { inputTokens: tokens('inputTokens'), outputTokens: tokens('outputTokens'), costCents: 0 };
 }
 
 /**
@@ -79,7 +88,8 @@ function keepInside(value: unknown, run: RemoteRun): string[] {
  * An event's data as a remote runner may have it:
  * - `step.started` loses `input`, so the step counts as every folder its person can open;
  * - `approval.requested` is the runner's own card (`source: "worker"`);
- * - `run.finished` and `run.failed` keep only changed files inside a task run's folder.
+ * - `run.finished` and `run.failed` keep only changed files inside a task run's folder;
+ * - on a person's Mac, their `usage` costs nothing, whatever the Mac says.
  */
 export function remoteEventData(type: RemoteEventType, data: Record<string, unknown>, run: RemoteRun): Record<string, unknown> {
   switch (type) {
@@ -93,11 +103,17 @@ export function remoteEventData(type: RemoteEventType, data: Record<string, unkn
       return approval ? { ...data, approval: { ...approval, source: 'worker' } } : data;
     }
     case 'run.finished':
-      return { ...data, changedFiles: keepInside(data.changedFiles, run), conflicts: keepInside(data.conflicts, run) };
+      return {
+        ...data,
+        changedFiles: keepInside(data.changedFiles, run),
+        conflicts: keepInside(data.conflicts, run),
+        ...(run.mac ? { usage: planUsage(data.usage) } : {}),
+      };
     case 'run.failed': {
       const out = { ...data };
       if ('changedFiles' in out) out.changedFiles = keepInside(out.changedFiles, run);
       if ('conflicts' in out) out.conflicts = keepInside(out.conflicts, run);
+      if (run.mac && 'usage' in out) out.usage = planUsage(out.usage);
       return out;
     }
     default:

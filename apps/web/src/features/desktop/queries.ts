@@ -5,12 +5,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import {
   desktopBridge,
+  desktopFolders,
+  desktopMacRuns,
   onDesktopChange,
   type ClaudeCodeStatus,
   type DesktopAccount,
   type DesktopChange,
   type DesktopDrive,
+  type DesktopFolders,
   type DriveSyncStatus,
+  type FolderPlan,
+  type FolderStatus,
+  type MacRuns,
   type OtterfloDesktop,
 } from "./bridge";
 
@@ -20,6 +26,15 @@ export const desktopKeys = {
   drives: ["desktop", "drives"] as const,
   claudeCode: ["desktop", "claude-code"] as const,
   sync: ["desktop", "sync"] as const,
+  /** Every workspace folder's status (D18b). */
+  folders: ["desktop", "folder"] as const,
+  folder: (driveId: string) => ["desktop", "folder", driveId] as const,
+  /** D18a's plans. */
+  plans: ["desktop", "folder-plan"] as const,
+  plan: (driveId: string, path: string | null) => ["desktop", "folder-plan", driveId, path ?? ""] as const,
+  /** D19's card, per account and workspace. */
+  macRunsAll: ["desktop", "mac-runs"] as const,
+  macRuns: (userId: string, workspaceId: string) => ["desktop", "mac-runs", userId, workspaceId] as const,
 };
 
 /** Which queries an app change makes stale. */
@@ -28,11 +43,13 @@ export function staleKeys(change: DesktopChange): (readonly string[])[] {
     case "accounts":
       return [desktopKeys.accounts, desktopKeys.drives];
     case "drives":
-      return [desktopKeys.drives, desktopKeys.sync];
+      return [desktopKeys.drives, desktopKeys.sync, desktopKeys.folders, desktopKeys.plans, desktopKeys.macRunsAll];
     case "claude-code":
-      return [desktopKeys.claudeCode, desktopKeys.drives];
+      return [desktopKeys.claudeCode, desktopKeys.drives, desktopKeys.macRunsAll];
+    case "mac-runs":
+      return [desktopKeys.macRunsAll];
     case "sync":
-      return [desktopKeys.sync];
+      return [desktopKeys.sync, desktopKeys.folders];
     case "navigate":
       return [];
   }
@@ -82,6 +99,63 @@ export function useSyncStatus() {
     queryKey: desktopKeys.sync,
     queryFn: () => bridge.syncStatus(),
     // Sync moves on its own; the app also says when.
+    refetchInterval: 15_000,
+  });
+}
+
+/**
+ * D19: "Run my tasks on this Mac" for this account's workspace. Null data when the app is older
+ * than the feature: the card then doesn't show.
+ */
+export function useMacRuns(workspaceId: string, userId: string) {
+  const bridge = desktopMacRuns(desktopBridge());
+  useDesktopEvents();
+  return useQuery<MacRuns | null>({
+    queryKey: desktopKeys.macRuns(userId, workspaceId),
+    queryFn: () => (bridge ? bridge.macRuns(workspaceId, { userId }) : Promise.resolve(null)),
+    // Online and offline move on their own; the app also says when.
+    refetchInterval: 15_000,
+  });
+}
+
+/** The bridge with workspace folders, which the folder pages (D18a, D18b) can count on. */
+export function useFolderBridge(): OtterfloDesktop & DesktopFolders {
+  const bridge = desktopFolders();
+  if (!bridge) throw new Error("This page is for a newer Otterflo app.");
+  return bridge;
+}
+
+/** D18a: the folder `path` (or the suggestion), checked, and the tree that will be there. */
+export function useFolderPlan(drive: DesktopDrive | undefined, path: string | null) {
+  const bridge = useFolderBridge();
+  useDesktopEvents();
+  return useQuery<FolderPlan>({
+    queryKey: desktopKeys.plan(drive?.id ?? "", path),
+    queryFn: () => bridge.folderPlan(drive!.workspace.id, path, { userId: drive!.userId }),
+    enabled: drive !== undefined,
+    staleTime: 10_000,
+  });
+}
+
+/** D18b: a workspace folder's sync, repos and rows. Opening the page asks the app to check every repo now. */
+export function useFolderStatus(drive: DesktopDrive | undefined) {
+  const bridge = useFolderBridge();
+  const queryClient = useQueryClient();
+  useDesktopEvents();
+  const enabled = drive !== undefined && drive.mode === "folder";
+  const workspaceId = drive?.workspace.id;
+  const userId = drive?.userId;
+  useEffect(() => {
+    if (!enabled || !workspaceId) return;
+    void bridge
+      .folderStatus(workspaceId, { userId, refresh: true })
+      .then((status) => queryClient.setQueryData(desktopKeys.folder(status.driveId), status))
+      .catch(() => undefined);
+  }, [bridge, enabled, workspaceId, userId, queryClient]);
+  return useQuery<FolderStatus>({
+    queryKey: desktopKeys.folder(drive?.id ?? ""),
+    queryFn: () => bridge.folderStatus(drive!.workspace.id, { userId: drive!.userId }),
+    enabled,
     refetchInterval: 15_000,
   });
 }

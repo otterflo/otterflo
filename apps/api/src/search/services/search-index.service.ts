@@ -2,7 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
-import type { DocumentKind } from '../entities/search-document.entity.js';
+import { basename, isTaskPath } from '../../tasks/lib/task-paths.js';
+import type { DocumentKind, GrepState } from '../entities/search-document.entity.js';
+import { GREP_CHECK, type GrepColumns, partWindows } from '../lib/grep-text.js';
+import { addApplied, floorAt, rangesOf, type Watermark } from '../lib/grep-watermark.js';
 import { cleanText, folderOf, splitParts, wordsOf } from '../lib/text.js';
 
 /** One thing to index, before its text is cleaned and cut into parts. */
@@ -24,6 +27,8 @@ export interface DocumentInput {
   version?: number | null;
   eventSeq?: number | null;
   updatedAt: Date | string;
+  /** Files and tasks: how the text stands for grep (lib/grep-text.ts). Absent: `check`. */
+  grep?: GrepColumns | null;
 }
 
 /** A name, title or path is at most this many characters in the index. */
@@ -110,18 +115,23 @@ export class SearchIndexService {
     const path = doc.path ? cleanText(doc.path, MAX_TITLE_CHARS) : null;
     const parts = splitParts(cleanText(doc.body));
     const taskId = doc.taskId ? cleanText(doc.taskId, 50) : null;
+    const isNode = doc.kind === 'file' || doc.kind === 'task';
+    const grep = isNode ? (doc.grep ?? GREP_CHECK) : null;
+    const windows = grep ? partWindows(parts, grep) : parts.map(() => ({ before: '', after: '' }));
     await tx.query(
       `INSERT INTO search_documents (workspace_id, kind, source_id, part, node_id, root_id, chat_id, message_id, comment_id, task_id,
-         title, path, body, tsv, version, event_seq, updated_at, indexed_at)
+         title, path, body, tsv, version, event_seq, updated_at, indexed_at, grep_state, grep_before, grep_after)
        SELECT $1::uuid, $2::text, $3::text, (p.n - 1)::int, $4::uuid, $5::uuid, $6::uuid, $7::uuid, $8::uuid, $9::text,
-         $10::text, $11::text, p.body, ${TSV('$12::text', '$13::text', 'p.words')}, $14::int, $15::bigint, $16::timestamptz, now()
-       FROM unnest($17::text[], $18::text[]) WITH ORDINALITY AS p(body, words, n)
+         $10::text, $11::text, p.body, ${TSV('$12::text', '$13::text', 'p.words')}, $14::int, $15::bigint, $16::timestamptz, now(),
+         $19::text, p.before, p.after
+       FROM unnest($17::text[], $18::text[], $20::text[], $21::text[]) WITH ORDINALITY AS p(body, words, before, after, n)
        ON CONFLICT (kind, source_id, part) DO UPDATE SET
          workspace_id = EXCLUDED.workspace_id, node_id = EXCLUDED.node_id, root_id = EXCLUDED.root_id,
          chat_id = EXCLUDED.chat_id, message_id = EXCLUDED.message_id, comment_id = EXCLUDED.comment_id,
          task_id = EXCLUDED.task_id, title = EXCLUDED.title, path = EXCLUDED.path, body = EXCLUDED.body, tsv = EXCLUDED.tsv,
          version = EXCLUDED.version, event_seq = GREATEST(search_documents.event_seq, EXCLUDED.event_seq),
-         updated_at = EXCLUDED.updated_at, indexed_at = now()`,
+         updated_at = EXCLUDED.updated_at, indexed_at = now(),
+         grep_state = EXCLUDED.grep_state, grep_before = EXCLUDED.grep_before, grep_after = EXCLUDED.grep_after`,
       [
         doc.workspaceId,
         doc.kind,
@@ -141,6 +151,9 @@ export class SearchIndexService {
         doc.updatedAt,
         parts,
         parts.map(wordsOf),
+        grep?.state ?? null,
+        windows.map((window) => window.before),
+        windows.map((window) => window.after),
       ],
     );
     await tx.query(`DELETE FROM search_documents WHERE kind = $1 AND source_id = $2 AND part >= $3`, [doc.kind, doc.sourceId, parts.length]);
@@ -212,14 +225,85 @@ export class SearchIndexService {
     return Number(result[1] ?? 0);
   }
 
-  /** What is indexed of a file: its node kind, version, path and folder. */
-  async known(nodeId: string): Promise<{ kind: 'file' | 'task'; version: number | null; path: string | null; rootId: string | null } | null> {
-    const rows: Array<{ kind: 'file' | 'task'; version: number | null; path: string | null; root_id: string | null }> = await this.dataSource.query(
-      `SELECT kind, version, path, root_id FROM search_documents WHERE node_id = $1 AND kind = ANY($2::text[]) ORDER BY part LIMIT 1`,
-      [nodeId, NODE_KINDS],
-    );
+  /** What is indexed of a file: its node kind, version, path, folder and grep state (null: indexed before grep's columns). */
+  async known(
+    nodeId: string,
+  ): Promise<{ kind: 'file' | 'task'; version: number | null; path: string | null; rootId: string | null; grepState: GrepState | null } | null> {
+    const rows: Array<{ kind: 'file' | 'task'; version: number | null; path: string | null; root_id: string | null; grep_state: GrepState | null }> =
+      await this.dataSource.query(
+        `SELECT kind, version, path, root_id, grep_state FROM search_documents WHERE node_id = $1 AND kind = ANY($2::text[]) ORDER BY part LIMIT 1`,
+        [nodeId, NODE_KINDS],
+      );
     const row = rows[0];
-    return row ? { kind: row.kind, version: row.version, path: row.path, rootId: row.root_id } : null;
+    return row ? { kind: row.kind, version: row.version, path: row.path, rootId: row.root_id, grepState: row.grep_state } : null;
+  }
+
+  // --- grep (contracts/search.md, "grep_files and the index") -------------------------------
+
+  /**
+   * A file the index couldn't read (or whose event was given up on): grep must read it. Its rows
+   * say `check`; one with no rows gets a row by its name, of no version, so the next read
+   * replaces it.
+   */
+  async markCheck(file: { workspaceId: string; nodeId: string; rootId: string; path: string; updatedAt?: Date | string }): Promise<void> {
+    if (!isUuid(file.nodeId) || !isUuid(file.rootId)) return;
+    const updated: [unknown[], number] = await this.dataSource.query(
+      `UPDATE search_documents SET grep_state = 'check' WHERE node_id = $1 AND kind = ANY($2::text[])`,
+      [file.nodeId, NODE_KINDS],
+    );
+    if (Number(updated[1] ?? 0) > 0) return;
+    await this.writeGone(() =>
+      this.write({
+        workspaceId: file.workspaceId,
+        kind: isTaskPath(file.path) ? 'task' : 'file',
+        sourceId: file.nodeId,
+        nodeId: file.nodeId,
+        rootId: file.rootId,
+        title: basename(file.path),
+        path: file.path,
+        body: '',
+        version: null,
+        updatedAt: file.updatedAt ?? new Date(),
+        grep: GREP_CHECK,
+      }),
+    );
+  }
+
+  /** These change events of the workspace are applied: its grep watermark moves up past them. */
+  async markApplied(workspaceId: string, seqs: number[]): Promise<void> {
+    if (!isUuid(workspaceId) || !seqs.length) return;
+    await this.updateWatermark(workspaceId, (mark) => addApplied(mark, seqs));
+  }
+
+  /** A backfill read the tree at `cursor`: at its start (when there is no mark yet) or once it indexed every file. */
+  async grepFloor(workspaceId: string, cursor: number, when: 'start' | 'finish'): Promise<void> {
+    if (!isUuid(workspaceId)) return;
+    await this.updateWatermark(workspaceId, (mark) => floorAt(mark, cursor, when));
+  }
+
+  private async updateWatermark(workspaceId: string, change: (mark: Watermark) => Watermark): Promise<void> {
+    try {
+      await this.dataSource.transaction(async (tx) => {
+        await tx.query(`INSERT INTO search_state (workspace_id) VALUES ($1) ON CONFLICT (workspace_id) DO NOTHING`, [workspaceId]);
+        const rows: Array<{ grep_seq: string | null; grep_done: unknown }> = await tx.query(
+          `SELECT grep_seq, grep_done FROM search_state WHERE workspace_id = $1 FOR UPDATE`,
+          [workspaceId],
+        );
+        const row = rows[0];
+        if (!row) return;
+        const before: Watermark = { seq: row.grep_seq === null ? null : Number(row.grep_seq), done: rangesOf(row.grep_done) };
+        const after = change(before);
+        if (after.seq === before.seq && JSON.stringify(after.done) === JSON.stringify(before.done)) return;
+        await tx.query(`UPDATE search_state SET grep_seq = $2, grep_done = $3::jsonb WHERE workspace_id = $1`, [
+          workspaceId,
+          after.seq,
+          JSON.stringify(after.done),
+        ]);
+      });
+    } catch (error) {
+      // The workspace is gone: nothing to keep.
+      if (!isGoneRow(error)) throw error;
+    }
   }
 
   // --- chats and comments, read from their tables -------------------------------------------

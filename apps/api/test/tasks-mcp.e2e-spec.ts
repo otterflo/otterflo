@@ -55,6 +55,9 @@ describe('MCP task tools (e2e)', () => {
       // contracts/search.md.
       'search',
       'grep_files',
+      // contracts/workspace-map.md.
+      'workspace_map',
+      'describe_folder',
       'list_tasks',
       'get_task',
       'create_task',
@@ -92,6 +95,9 @@ describe('MCP task tools (e2e)', () => {
       'design_screenshot',
       'design_bind_data',
       'design_unbind',
+      // contracts/documents.md: test/documents.e2e-spec.ts covers these.
+      'read_document',
+      'convert_document',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     expect(byName.list_tasks!.annotations).toMatchObject({ readOnlyHint: true });

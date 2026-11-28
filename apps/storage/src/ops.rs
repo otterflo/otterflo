@@ -19,6 +19,7 @@ use crate::db::{self, FileState, NewNode, NewVersion, NodeRow, Stamp, VersionRow
 use crate::error::{ApiError, ApiResult};
 use crate::model::{self, Author, ChangeKind, CommitResult, Event, Node, NodeKind};
 use crate::names::{self, MAX_DEPTH};
+use crate::repo_folders;
 
 /// Changes to one workspace that may hold a database connection at once, on this instance. A
 /// workspace's changes run one at a time anyway (the `seq` row lock), so the others wait at
@@ -88,7 +89,8 @@ pub async fn node_for(
     Ok(node)
 }
 
-/// A live file the caller may do `action` with.
+/// A live file the caller may do `action` with. Writing one inside a repo folder is refused
+/// (`repo_folders.rs`).
 pub async fn file_for(
     conn: &mut sqlx::PgConnection,
     caller: &Caller<'_>,
@@ -98,6 +100,9 @@ pub async fn file_for(
     let node = node_for(conn, caller, id, action).await?;
     if !node.is_file() {
         return Err(ApiError::invalid("That is a folder, not a file"));
+    }
+    if action == Action::Write {
+        repo_folders::refuse_inside(conn, caller.workspace_id, node.id).await?;
     }
     Ok(node)
 }
@@ -115,6 +120,8 @@ pub async fn folder_for(
     if !node.is_folder() {
         return Err(ApiError::invalid("The parent is a file, not a folder"));
     }
+    // Nothing is made inside a repo folder: git owns what is there (`repo_folders.rs`).
+    repo_folders::refuse_inside(conn, caller.workspace_id, node.id).await?;
     Ok(node)
 }
 
@@ -551,6 +558,8 @@ pub async fn rename(
     let mut change = Change::begin(state, caller.workspace_id).await?;
     let node = node_for(&mut change.tx, caller, node_id, Action::Write).await?;
     check_roots(&node, roots, "renamed")?;
+    // Not inside a repo folder, the repo folder itself, or a folder holding one.
+    repo_folders::refuse_around(&mut change.tx, &node).await?;
     let new_name = name.unwrap_or(&node.name).to_string();
 
     let moved_to = match parent_id {
@@ -574,6 +583,7 @@ pub async fn rename(
             if !parent.is_folder() {
                 return Err(ApiError::invalid("You can only move into a folder"));
             }
+            repo_folders::refuse_inside(&mut change.tx, caller.workspace_id, parent.id).await?;
             // Every ancestor of the new parent, up to its share root: the check is exact.
             let above = room_inside(&mut change.tx, parent.id).await?;
             if above.contains(&node.id) {
@@ -654,6 +664,7 @@ pub async fn delete(
     let mut change = Change::begin(state, caller.workspace_id).await?;
     let node = node_for(&mut change.tx, caller, node_id, Action::Write).await?;
     check_roots(&node, roots, "archived")?;
+    repo_folders::refuse_around(&mut change.tx, &node).await?;
     let path = db::path_of(&mut change.tx, node.id).await?;
     let stamp = change.stamp(caller.author);
     db::delete_subtree(&mut change.tx, node.id, stamp).await?;

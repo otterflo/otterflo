@@ -199,6 +199,11 @@ impl RemoteRunner {
             allow_private: config.allow_private,
             consumer,
             undelivered: Mutex::default(),
+            // A remote runner keeps one sandbox per run: its runs have no session.
+            sessions: None,
+            // Nor repos yet (contracts/github.md, "Not in v1").
+            git: None,
+            view: None,
         });
         let images = parse_images(config.images.as_deref(), &default_images());
         tracing::info!(
@@ -374,7 +379,8 @@ impl RemoteRunner {
 
     async fn refresh(&self) {
         if let Some(provider) = &self.provider {
-            refresh_harnesses(provider, &self.images, &self.coding, &self.docker_up).await;
+            let provider: Arc<dyn crate::backend::Backend> = provider.clone();
+            refresh_harnesses(&provider, &self.images, &self.coding, &self.docker_up).await;
         }
     }
 

@@ -59,6 +59,10 @@ export function approvalTitle(tool: string, args: Args): string {
       return title(`Update task ${str(args.id) ?? ''}`.trim());
     case 'get_task':
       return title(`Read task ${str(args.id) ?? ''}`.trim());
+    case 'read_document':
+      return title(`Read ${fileName(path)}`);
+    case 'convert_document':
+      return title(`Save ${fileName(str(args.outputPath))}`);
     case 'list_tasks':
       return 'List tasks';
     case 'next_task':
@@ -80,6 +84,8 @@ export function approvalDetails(agentName: string, tool: string, args: Args): st
         return `${agentName} wants to create the task "${str(args.title) ?? 'untitled'}".`;
       case 'update_task':
         return `${agentName} wants to update ${str(args.id) ?? 'a task'}.`;
+      case 'convert_document':
+        return `${agentName} wants to save ${str(args.outputPath) ?? 'a file'}, made from ${path ?? 'a file'}.`;
       default:
         return `${agentName} wants to use ${humanize(tool)}.`;
     }

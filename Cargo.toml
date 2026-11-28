@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 otterflo-chunk = { path = "crates/otterflo-chunk" }
+otterflo-sync = { path = "crates/otterflo-sync" }
 
 # Chunking and hashing. Chunk boundaries are a wire format (chunker "v1"): the golden tests in
 # crates/otterflo-chunk fail if an upgrade moves them.
@@ -36,6 +37,8 @@ object_store = { version = "0.14.2", default-features = false, features = ["aws"
 redis = { version = "1.8.2", default-features = false, features = ["tokio-comp", "tokio-rustls-comp", "connection-manager", "streams"] }
 # `POST /v1/grep`: finite automata only, so a search runs in time linear in the text (no ReDoS).
 regex = "1.11"
+# `POST /v1/grep/plan`: the parser `regex` runs, to find the literals a match must contain.
+regex-syntax = "0.8"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
 thiserror = "2.0.21"

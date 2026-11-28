@@ -354,13 +354,14 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     // One MCP token for the whole run: a coding agent can't fetch another one mid-run.
     expect(new Date(ctx.mcp.expiresAt).getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
 
-    // A storage token for the run's folder only, recorded as the agent for the person.
+    // A storage token that reads what the person (an owner) can open and writes the run's folder's
+    // root only, recorded as the agent for the person (contracts/access-token.md, "Run tokens").
     const tokenRes = await fetch(`${t.url}/internal/runs/${created.id}/storage-token`, { method: 'POST', headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
     expect(tokenRes.status).toBe(200);
     const { token } = (await tokenRes.json()) as { token: string };
     const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8'));
-    expect(claims).toMatchObject({ sub: alex.userId, ws, act: { type: 'agent', id: 'opencode', name: 'OpenCode' }, roots: { [marketing.rootId]: ['list', 'read', 'write'] } });
-    expect(Object.keys(claims.roots)).toEqual([marketing.rootId]);
+    expect(claims).toMatchObject({ sub: alex.userId, ws, act: { type: 'agent', id: 'opencode', name: 'OpenCode' } });
+    expect(claims.roots).toEqual({ '*': ['list', 'read'], [marketing.rootId]: ['list', 'read', 'write'] });
     expect((await fetch(`${t.url}/internal/runs/${created.id}/storage-token`, { method: 'POST' })).status).toBe(401);
 
     await finish(created.id);
@@ -397,7 +398,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
       ]),
     );
     // By group, in the page's order: the sandbox's reading tools come with the other reading tools.
-    expect(rules.tools.filter((tool: Json) => tool.source === 'sandbox').map((tool: Json) => tool.tool)).toEqual(['read', 'glob', 'grep', 'skill', 'shell', 'edit', 'webfetch']);
+    expect(rules.tools.filter((tool: Json) => tool.source === 'sandbox').map((tool: Json) => tool.tool)).toEqual(['read', 'glob', 'grep', 'skill', 'shell', 'edit', 'git_push', 'use_secret', 'webfetch']);
     // Sandbox tools take rules like any other tool, and reach the run's rules.
     await rule('shell', 'allowed');
     await rule('webfetch', 'off');

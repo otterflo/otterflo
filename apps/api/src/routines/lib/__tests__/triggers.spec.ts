@@ -52,4 +52,15 @@ describe('triggers', () => {
     const later = withNextSlots(triggers, new Date('2026-11-23T10:00:00Z'));
     expect(nextRunOf(later)?.toISOString()).toBe('2026-11-24T08:30:00.000Z');
   });
+
+  it("takes one GitHub trigger, on a task's pull request comments, failed checks or both", () => {
+    const [github] = normalizeTriggers([{ kind: 'github', on: ['check.failed', 'pull_request.comment', 'check.failed'] }], [], now);
+    expect(github).toEqual({ id: expect.any(String), kind: 'github', on: ['check.failed', 'pull_request.comment'] });
+    expect(() => normalizeTriggers([{ kind: 'github', on: [] }], [], now)).toThrow(TriggerError);
+    expect(() => normalizeTriggers([{ kind: 'github', on: ['file.created'] }], [], now)).toThrow(/a GitHub trigger needs on/);
+    expect(() => normalizeTriggers([{ kind: 'github', on: ['check.failed'], path: 'x' }], [], now)).toThrow(/path isn't for github triggers/);
+    expect(() => normalizeTriggers([{ kind: 'github', on: ['check.failed'] }, { kind: 'github', on: ['pull_request.comment'] }], [], now)).toThrow(/at most one GitHub/);
+    // And an event trigger doesn't take GitHub's events.
+    expect(() => normalizeTriggers([{ kind: 'event', on: ['file.created', 'check.failed'] }], [], now)).toThrow(/an event trigger needs on/);
+  });
 });

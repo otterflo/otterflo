@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_VIEW_ROOTS,
+  cleanViewRoots,
   cleanApproval,
   cleanChangedFiles,
   cleanDelta,
@@ -16,6 +18,15 @@ const HALF_EMOJI = '\uD83D';
 const storable = (value: string) => !value.includes('\u0000') && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value);
 
 describe('run event data', () => {
+  it("keeps a view.roots' distinct share root ids, at most 500, and nothing else", () => {
+    const root = '7a1c2d3e-0000-4000-8000-00000000000a';
+    expect(cleanViewRoots([root, root.toUpperCase(), 'Finance', 7, null])).toEqual([root]);
+    expect(cleanViewRoots([])).toBeNull();
+    expect(cleanViewRoots('7a1c2d3e-0000-4000-8000-00000000000a')).toBeNull();
+    const many = Array.from({ length: 600 }, (_, i) => `7a1c2d3e-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    expect(cleanViewRoots(many)).toHaveLength(MAX_VIEW_ROOTS);
+  });
+
   it('drops NUL and replaces half an emoji in every text the runner sends', () => {
     const text = `a\u0000b${HALF_EMOJI}c`;
     expect(cleanDelta(text)).toBe('ab\uFFFDc');

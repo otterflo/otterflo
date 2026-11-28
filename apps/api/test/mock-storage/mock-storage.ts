@@ -84,6 +84,8 @@ class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly extra?: Record<string, unknown>,
+    /** Fields beside `code` and `message` in `error`, such as a repo folder's `repo` and `path`. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -107,6 +109,8 @@ function checkName(name: unknown): string {
 export class MockStorage {
   readonly workspaces = new Map<string, { name: string; seq: number }>();
   readonly nodes = new Map<string, MockNode>();
+  /** Repo folders (contracts/github.md, "Repo mounts"): node id → `owner/name`. Writes inside are refused. */
+  readonly repoFolders = new Map<string, string>();
   /**
    * Every request's access (after verification), for tests to inspect, except the API's own
    * index readers': they read in the background, at any moment.
@@ -151,7 +155,7 @@ export class MockStorage {
       const e = error instanceof HttpError ? error : new HttpError(500, 'internal', String(error));
       res
         .writeHead(e.status, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ error: { code: e.code, message: e.message }, ...e.extra }));
+        .end(JSON.stringify({ error: { ...e.details, code: e.code, message: e.message }, ...e.extra }));
     }
   }
 
@@ -172,6 +176,13 @@ export class MockStorage {
       if ((match = path.match(/^\/internal\/v1\/workspaces\/([^/]+)\/roots\/([^/]+)$/))) {
         if (method === 'PATCH') return this.renameRoot(match[1]!, match[2]!, json(body));
         if (method === 'DELETE') return this.archiveRoot(match[1]!, match[2]!);
+      }
+      if ((match = path.match(/^\/internal\/v1\/workspaces\/([^/]+)\/repo-folders\/([^/]+)$/))) {
+        if (method === 'PUT') return this.markRepoFolder(match[1]!, match[2]!, json(body));
+        if (method === 'DELETE') {
+          this.repoFolders.delete(match[2]!);
+          return undefined;
+        }
       }
       throw new HttpError(404, 'not_found', 'No such route');
     }
@@ -401,9 +412,56 @@ export class MockStorage {
     return node;
   }
 
+  // --- repo folders (as the storage service's repo_folders.rs) ---------------------------------
+
+  /** The repo folder that is `node` or holds it. */
+  private repoHolding(node: MockNode): { id: string; repo: string } | null {
+    for (let n: MockNode | undefined = node; n; n = n.parentId ? this.nodes.get(n.parentId) : undefined) {
+      const repo = this.repoFolders.get(n.id);
+      if (repo && !this.isDeleted(n)) return { id: n.id, repo };
+    }
+    return null;
+  }
+
+  private refuseInside(node: MockNode): void {
+    const held = this.repoHolding(node);
+    if (!held) return;
+    const path = this.pathOf(this.nodes.get(held.id)!);
+    throw new HttpError(409, 'repo_folder', `This folder is the GitHub repo ${held.repo}. Changes go through a task's branch.`, undefined, { repo: held.repo, path });
+  }
+
+  private refuseAround(node: MockNode): void {
+    this.refuseInside(node);
+    if (node.kind !== 'folder' || node.parentId === null) return;
+    for (const [id, repo] of this.repoFolders) {
+      const folder = this.nodes.get(id);
+      if (!folder || id === node.id || this.isDeleted(folder)) continue;
+      for (let n = folder.parentId ? this.nodes.get(folder.parentId) : undefined; n; n = n.parentId ? this.nodes.get(n.parentId) : undefined) {
+        if (n.id === node.id) {
+          const path = this.pathOf(folder);
+          throw new HttpError(409, 'holds_repo_folder', `This folder holds the GitHub repo ${repo}, at ${path}. Unmount the repo in Otterflo first.`, undefined, { repo, path });
+        }
+      }
+    }
+  }
+
+  private markRepoFolder(workspaceId: string, nodeId: string, body: Record<string, unknown>): RouteResult {
+    const node = this.nodes.get(nodeId);
+    if (!node || node.workspaceId !== workspaceId || this.isDeleted(node)) throw new HttpError(404, 'not_found', 'Folder not found');
+    if (node.kind !== 'folder' || node.parentId === null) throw new HttpError(400, 'invalid', 'A repo is mounted on a folder inside a team folder');
+    this.refuseInside(this.nodes.get(node.parentId)!);
+    this.refuseAround(node);
+    if ([...this.nodes.values()].some((n) => n.parentId === node.id && !n.deleted)) {
+      throw new HttpError(409, 'not_empty', 'The folder already holds files. A repo is mounted on an empty folder.');
+    }
+    this.repoFolders.set(node.id, String(body.repo ?? ''));
+    return [200, { nodeId: node.id, repo: body.repo, path: this.pathOf(node) }];
+  }
+
   private async createNode(access: Access, body: Record<string, unknown>): Promise<RouteResult> {
     const parent = this.node(access, String(body.parentId ?? ''), 'write');
     if (parent.kind !== 'folder') throw new HttpError(400, 'invalid', 'Parent is a file');
+    this.refuseInside(parent);
     const name = this.freeName(parent, checkName(body.name));
     const kind = body.kind === 'file' ? 'file' : 'folder';
     const node = this.add({ id: randomUUID(), workspaceId: parent.workspaceId, parentId: parent.id, rootId: parent.rootId, kind, name, by: access.author });
@@ -415,6 +473,7 @@ export class MockStorage {
   private async createFile(access: Access, parentId: string, rawName: string, content: Buffer, mediaType: string | null): Promise<RouteResult> {
     const parent = this.node(access, parentId, 'write');
     if (parent.kind !== 'folder') throw new HttpError(400, 'invalid', 'Parent is a file');
+    this.refuseInside(parent);
     const name = this.freeName(parent, checkName(rawName));
     const node = this.add({ id: randomUUID(), workspaceId: parent.workspaceId, parentId: parent.id, rootId: parent.rootId, kind: 'file', name, by: access.author });
     const version = this.addVersion(node, content, mediaType, access.author, null);
@@ -425,6 +484,7 @@ export class MockStorage {
   private async saveContent(access: Access, node: MockNode, baseVersion: number, content: Buffer, mediaType: string | null): Promise<RouteResult> {
     this.require(access, node, 'write');
     if (node.kind !== 'file') throw new HttpError(400, 'invalid', 'Not a file');
+    this.refuseInside(node);
     if (!Number.isInteger(baseVersion) || baseVersion < 1) throw new HttpError(400, 'invalid', 'baseVersion is required');
     const latest = node.versions.at(-1)!;
     if (baseVersion !== latest.version) {
@@ -459,6 +519,7 @@ export class MockStorage {
   private async updateNode(access: Access, node: MockNode, body: Record<string, unknown>): Promise<RouteResult> {
     this.require(access, node, 'write');
     if (node.parentId === null) throw new HttpError(403, 'forbidden', 'Team folders are renamed through the product API');
+    this.refuseAround(node);
     if (body.name === undefined && body.parentId === undefined) throw new HttpError(400, 'invalid', 'Give a new name, a new parentId, or both');
     const name = body.name === undefined ? node.name : checkName(body.name);
     let parent = this.nodes.get(node.parentId)!;
@@ -467,6 +528,7 @@ export class MockStorage {
       parent = this.node(access, String(body.parentId), 'list');
       if (parent.rootId !== node.rootId) await this.checkMoveTicket(access, node, parent, body.moveTicket);
       if (parent.kind !== 'folder') throw new HttpError(400, 'invalid', 'You can only move into a folder');
+      this.refuseInside(parent);
       for (let n: MockNode | undefined = parent; n; n = n.parentId ? this.nodes.get(n.parentId) : undefined) {
         if (n.id === node.id) throw new HttpError(400, 'invalid', "A folder can't move into itself");
       }
@@ -493,6 +555,7 @@ export class MockStorage {
   private async deleteNode(access: Access, node: MockNode): Promise<RouteResult> {
     this.require(access, node, 'write');
     if (node.parentId === null) throw new HttpError(403, 'forbidden', 'Team folders are archived through the product API');
+    this.refuseAround(node);
     node.deleted = true;
     await this.emit(node, 'delete', access.author);
     return undefined;
@@ -517,6 +580,7 @@ export class MockStorage {
 
   private async restore(access: Access, node: MockNode, body: Record<string, unknown>): Promise<RouteResult> {
     this.require(access, node, 'write');
+    this.refuseInside(node);
     const from = node.versions.find((v) => v.version === Number(body.version));
     if (!from) throw new HttpError(404, 'not_found', 'No such version');
     const version = this.addVersion(node, from.content, from.mediaType, access.author, from.version);

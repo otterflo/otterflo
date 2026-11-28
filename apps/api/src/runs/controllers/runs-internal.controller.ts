@@ -9,6 +9,7 @@ import { AppError, unauthorized } from '../../common/lib/errors.js';
 import { BorrowSpendDto } from '../../spend/dto/spend.dto.js';
 import { type BorrowResult, LedgerService } from '../../spend/services/ledger.service.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
+import { RunStorageService } from '../services/run-storage.service.js';
 
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
@@ -28,23 +29,30 @@ export class RunsInternalController {
     private readonly runs: RunsService,
     @InjectEnv() private readonly env: Env,
     private readonly ledger: LedgerService,
+    private readonly runStorage: RunStorageService,
   ) {}
 
   @Get(':runId/context')
   // It holds a model key: no caching anywhere.
   @Header('Cache-Control', 'no-store')
-  context(@Req() req: Request, @Param('runId') runId: string): Promise<RunContext> {
+  async context(@Req() req: Request, @Param('runId') runId: string): Promise<RunContext> {
     this.checkServiceToken(req);
-    return this.runs.context(runId);
+    const context = await this.runs.context(runId);
+    // A chat run's storage narrowing is worked out at its start, with its map's (contracts/access-token.md, "Run tokens").
+    await this.runStorage.atStart(runId);
+    return context;
   }
 
-  /** A storage token for a task run's agent, for the share root of its folder. */
+  /**
+   * A storage token for the run's agent: `list` and `read` on what its person can open (narrowed
+   * in a chat already shared at the start), `write` on a task run's folder's root only.
+   */
   @Post(':runId/storage-token')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   storageToken(@Req() req: Request, @Param('runId') runId: string): Promise<{ token: string; expiresAt: Date }> {
     this.checkServiceToken(req);
-    return this.runs.storageToken(runId);
+    return this.runStorage.storageToken(runId);
   }
 
   /** A coding agent's approval nobody answered in time: it expires, unless the person just decided. */

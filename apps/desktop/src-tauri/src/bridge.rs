@@ -2,12 +2,15 @@
 //! web app's pages and sends every call to the one `bridge` command, which only pages from the
 //! configured Otterflo address may invoke (the `web-app` capability, src/lib.rs).
 
+use std::sync::Arc;
+
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
 use crate::claude_code::open::OpenApp;
+use crate::mac_runs::MacRuns;
 use crate::state::{AppState, BridgeError, BridgeResult, Change};
 use crate::windows;
 
@@ -41,6 +44,10 @@ struct Options {
     label_edits: Option<bool>,
     /// `claudeCode`: look for Claude Code again instead of using what was found.
     check_again: Option<bool>,
+    /// `setFolder`: the drive is on, and the person said to use the folder instead.
+    replace_drive: Option<bool>,
+    /// `folderStatus`: read the repo mounts and check every repo now (D18b opened).
+    refresh: Option<bool>,
 }
 
 fn arg<T: DeserializeOwned>(args: &[Value], index: usize, name: &str) -> BridgeResult<T> {
@@ -91,7 +98,10 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             }
         }
         "signOut" => {
-            state.sign_out(&arg::<String>(&args, 0, "userId")?).await?;
+            let user_id = arg::<String>(&args, 0, "userId")?;
+            // Its Macs turn off first, while its session can still tell Otterflo.
+            app.state::<Arc<MacRuns>>().turn_off_user(&user_id).await;
+            state.sign_out(&user_id).await?;
             if !state.has_accounts() {
                 windows::show_page(&app, "/desktop/setup");
             }
@@ -103,7 +113,9 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
         "drives" => json(state.drives().await?),
         "setDrive" => {
             let options = options(&args, 2)?;
-            state.set_drive(&arg::<String>(&args, 0, "workspaceId")?, arg(&args, 1, "on")?, options.user_id.as_deref()).await?;
+            let workspace: String = arg(&args, 0, "workspaceId")?;
+            state.set_drive(&workspace, arg(&args, 1, "on")?, options.user_id.as_deref()).await?;
+            app.state::<Arc<MacRuns>>().workspace_changed(&workspace, options.user_id.as_deref()).await;
             json(())
         }
         "keepOnThisMac" => {
@@ -112,6 +124,62 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
         }
         "revealInFinder" => {
             state.reveal_in_finder(&arg::<String>(&args, 0, "path")?).await?;
+            json(())
+        }
+        "openTerminal" => {
+            state.open_terminal(&arg::<String>(&args, 0, "path")?).await?;
+            json(())
+        }
+
+        // Workspace folders (D18a, D18b)
+        "folderPlan" => {
+            let options = options(&args, 2)?;
+            let path: Option<String> = arg(&args, 1, "path")?;
+            json(state.folder_plan(&arg::<String>(&args, 0, "workspaceId")?, path.as_deref(), options.user_id.as_deref()).await?)
+        }
+        "chooseFolder" => {
+            let start: Option<String> = arg(&args, 0, "path")?;
+            let start = start.map(|path| match path.strip_prefix("~/") {
+                Some(rest) => state.config.home.join(rest),
+                None => std::path::PathBuf::from(path),
+            });
+            let picked = crate::folders::picker::choose(&app, start.or_else(|| Some(state.config.home.join("Code"))))
+                .await
+                .map_err(|error| BridgeError::new("failed", error.to_string()))?;
+            json(picked.map(|path| path.display().to_string()))
+        }
+        "setFolder" => {
+            let options = options(&args, 2)?;
+            let path: Option<String> = arg(&args, 1, "path")?;
+            let workspace: String = arg(&args, 0, "workspaceId")?;
+            state.set_folder(&workspace, path.as_deref(), options.user_id.as_deref(), options.replace_drive.unwrap_or(false)).await?;
+            app.state::<Arc<MacRuns>>().workspace_changed(&workspace, options.user_id.as_deref()).await;
+            json(())
+        }
+        "folderStatus" => {
+            let options = options(&args, 1)?;
+            json(state.folder_status(&arg::<String>(&args, 0, "workspaceId")?, options.user_id.as_deref(), options.refresh.unwrap_or(false)).await?)
+        }
+        "pullRepo" => {
+            let options = options(&args, 2)?;
+            state.pull_repo(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "path")?, options.user_id.as_deref()).await?;
+            json(())
+        }
+        "cloneRepo" => {
+            let options = options(&args, 2)?;
+            state.clone_repo(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "path")?, options.user_id.as_deref()).await?;
+            json(())
+        }
+        "setLeftOut" => {
+            let options = options(&args, 3)?;
+            state
+                .set_left_out(
+                    &arg::<String>(&args, 0, "workspaceId")?,
+                    &arg::<String>(&args, 1, "path")?,
+                    arg(&args, 2, "leftOut")?,
+                    options.user_id.as_deref(),
+                )
+                .await?;
             json(())
         }
 
@@ -143,6 +211,19 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
         "pauseSync" => {
             state.pause_sync(arg(&args, 0, "on")?).await?;
             json(())
+        }
+
+        // Run my tasks on this Mac (D19, src/mac_runs)
+        "macRuns" => json(app.state::<Arc<MacRuns>>().view(&arg::<String>(&args, 0, "workspaceId")?, options(&args, 1)?.user_id.as_deref())?),
+        "setMacRuns" => {
+            let options = options(&args, 2)?;
+            let macs = app.state::<Arc<MacRuns>>().inner().clone();
+            json(macs.set(&arg::<String>(&args, 0, "workspaceId")?, arg(&args, 1, "on")?, options.user_id.as_deref()).await?)
+        }
+        "setWhenAway" => {
+            let options = options(&args, 2)?;
+            let when_away: String = arg(&args, 1, "whenAway")?;
+            json(app.state::<Arc<MacRuns>>().set_when_away(&arg::<String>(&args, 0, "workspaceId")?, &when_away, options.user_id.as_deref()).await?)
         }
 
         // The menu bar extra's own actions (window.otterfloDesktopShell, src/bridge.js).
