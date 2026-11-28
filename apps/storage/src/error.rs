@@ -226,6 +226,17 @@ impl From<sqlx::Error> for ApiError {
 
 impl From<object_store::Error> for ApiError {
     fn from(err: object_store::Error) -> Self {
+        if crate::cloud::credentials_ran_out(&err) {
+            tracing::error!(error = %err, "object storage unavailable");
+            return Self::unavailable("Otterflo Cloud storage can't be reached right now");
+        }
+        if crate::encryption::store::sealing_error(&err).is_some() {
+            tracing::error!(
+                error = %err,
+                "a stored object didn't open with the storage key: damaged, changed or another key"
+            );
+            return Self::internal();
+        }
         tracing::error!(error = %err, "object storage error");
         Self::internal()
     }

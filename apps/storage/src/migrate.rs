@@ -5,20 +5,28 @@
 //! chunk the target already has, at the same size, is skipped. Each chunk is checked against its
 //! hash as it is read from the current storage, and a sample is read back from the target and
 //! checked again at the end.
+//!
+//! Either side may be encrypted (`STORAGE_ENCRYPTION`): an encrypted source is decrypted as it
+//! is read, an encrypted target encrypts as it is written, and sizes and hashes are always the
+//! plaintext's. An encrypted source's chunk names are HMACs, so its chunks are listed from the
+//! storage schema instead of the store.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use futures::StreamExt;
+use futures::stream::BoxStream;
 use object_store::path::Path;
-use object_store::{ObjectMeta, ObjectStoreExt, PutPayload};
+use object_store::{ObjectStoreExt, PutPayload};
 use otterflo_chunk::Hash;
+use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::backend::{self, AWS_VARIABLES, StorageSettings, Tuning, VARIABLES};
-use crate::objects::Objects;
+use crate::backend::{self, AWS_VARIABLES, VARIABLES};
+use crate::objects::{Objects, chunk_path};
 use crate::probe::{self, Step};
+use crate::store::{self, Purpose, Storage};
 
 /// Failures kept for the report; the rest are only counted.
 const FAILURES_SHOWN: usize = 20;
@@ -77,7 +85,7 @@ impl Report {
     }
 
     /// The report, for people.
-    pub fn summary(&self, to: &StorageSettings, options: &Options) -> String {
+    pub fn summary(&self, to: &Storage, options: &Options) -> String {
         let mut lines = Vec::new();
         let copied = if options.dry_run {
             "Would copy"
@@ -166,7 +174,7 @@ enum To {
 }
 
 /// The target's settings and the options, from the arguments after `migrate`.
-pub fn parse_args(args: &[String]) -> anyhow::Result<(StorageSettings, Options)> {
+pub fn parse_args(args: &[String]) -> anyhow::Result<(Storage, Options)> {
     let mut to = Vec::new();
     let mut options = Options::default();
     let mut iter = args.iter();
@@ -223,15 +231,16 @@ fn to_value(value: &str) -> To {
 }
 
 /// The storage settings in a file (the `.env` format), as `--to <file>` reads them.
-pub fn settings_file(path: impl Into<PathBuf>) -> anyhow::Result<StorageSettings> {
+pub fn settings_file(path: impl Into<PathBuf>) -> anyhow::Result<Storage> {
     target_settings(&[To::File(path.into())])
 }
 
 /// The target's settings: only what `--to` says, never this process's environment. Files are
 /// read in order, then `KEY=VALUE` values win.
-fn target_settings(to: &[To]) -> anyhow::Result<StorageSettings> {
+fn target_settings(to: &[To]) -> anyhow::Result<Storage> {
     let known = |key: &str| {
         VARIABLES.contains(&key)
+            || crate::encryption::VARIABLES.contains(&key)
             || AWS_VARIABLES.contains(&key)
             || key == "AWS_REGION"
             || key == "AWS_DEFAULT_REGION"
@@ -258,23 +267,13 @@ fn target_settings(to: &[To]) -> anyhow::Result<StorageSettings> {
             vars.insert(key.clone(), value.clone());
         }
     }
-    StorageSettings::from_lookup(|name| vars.get(name).cloned())
+    Storage::from_lookup(|name| vars.get(name).cloned())
         .context("the --to settings aren't complete")
 }
 
 /// The chunk's hash when `path` is a chunk's (`ws/<workspaceId>/chunks/<hash[0..2]>/<hash>`).
 pub fn chunk_hash(path: &Path) -> Option<Hash> {
-    let parts: Vec<_> = path.parts().collect();
-    let [ws, workspace, chunks, shard, hex] = parts.as_slice() else {
-        return None;
-    };
-    if ws.as_ref() != "ws" || chunks.as_ref() != "chunks" {
-        return None;
-    }
-    workspace.as_ref().parse::<Uuid>().ok()?;
-    let hash = Hash::from_hex(hex.as_ref()).ok()?;
-    let canonical = hash.to_hex();
-    (canonical == hex.as_ref() && shard.as_ref() == &canonical[..2]).then_some(hash)
+    crate::objects::parse_chunk_path(path).map(|(_, hash)| hash)
 }
 
 enum Outcome {
@@ -284,12 +283,53 @@ enum Outcome {
     Failed(String),
 }
 
+/// What a listing of the source gives: a chunk with its plaintext size, or another object.
+enum Listed {
+    Chunk { path: Path, hash: Hash, size: u64 },
+    Other,
+}
+
+/// Every chunk the storage schema records (for `workspaces`, or all), a page at a time, so no
+/// statement runs long.
+pub fn recorded_chunks<'a>(
+    pool: &'a PgPool,
+    workspaces: &'a [Uuid],
+) -> BoxStream<'a, sqlx::Result<(Uuid, Hash, u64)>> {
+    const PAGE: i64 = 1000;
+    futures::stream::unfold(
+        (None::<(Uuid, Hash)>, false),
+        move |(after, done)| async move {
+            if done {
+                return None;
+            }
+            let page = async {
+                let mut conn = pool.acquire().await?;
+                crate::db::chunk_page(&mut conn, workspaces, after.as_ref(), PAGE).await
+            }
+            .await;
+            match page {
+                Ok(rows) => {
+                    let last = rows.last().map(|(workspace, hash, _)| (*workspace, *hash));
+                    let done = (rows.len() as i64) < PAGE;
+                    let rows: Vec<sqlx::Result<_>> = rows.into_iter().map(Ok).collect();
+                    Some((futures::stream::iter(rows), (last.or(after), done)))
+                }
+                Err(err) => Some((futures::stream::iter(vec![Err(err)]), (after, true))),
+            }
+        },
+    )
+    .flatten()
+    .boxed()
+}
+
 /// Copies every chunk in `from` to `to`, after checking `to` the way the service checks its
-/// storage on start. `progress` is called every [`PROGRESS_EVERY`] objects.
+/// storage on start. `db` is the storage schema's database, needed when `from` is encrypted.
+/// `progress` is called every [`PROGRESS_EVERY`] objects.
 pub async fn run(
-    from: &StorageSettings,
-    to: &StorageSettings,
+    from: &Storage,
+    to: &Storage,
     options: &Options,
+    db: Option<&PgPool>,
     progress: impl Fn(&Report),
 ) -> anyhow::Result<Report> {
     if from.place() == to.place() {
@@ -298,43 +338,73 @@ pub async fn run(
             to.describe()
         );
     }
-    probe::check_settings(to).await?;
-    let source = backend::build(from, Tuning::Serve)?;
-    let target = backend::build(to, Tuning::Serve)?;
+    let target = store::open(to, Purpose::Target).await?.objects;
+    let source = store::open(from, Purpose::Source).await?.objects;
 
     let mut report = Report::default();
     let mut sample = Sample::new(options.sample);
-    let prefixes: Vec<Path> = if options.workspaces.is_empty() {
-        vec![Path::from("ws")]
+    let listing: BoxStream<'_, Result<Listed, String>> = if from.encryption.is_on() {
+        let pool = db.context(
+            "the current storage is encrypted, so migrate lists its chunks from the storage \
+             schema: set DATABASE_URL",
+        )?;
+        recorded_chunks(pool, &options.workspaces)
+            .map(|row| {
+                row.map(|(workspace, hash, size)| Listed::Chunk {
+                    path: chunk_path(workspace, &hash),
+                    hash,
+                    size,
+                })
+                .map_err(|err| format!("can't list the chunks in the storage schema: {err}"))
+            })
+            .boxed()
     } else {
-        options
-            .workspaces
-            .iter()
-            .map(|workspace| Path::from(format!("ws/{workspace}")))
-            .collect()
+        let prefixes: Vec<Path> = if options.workspaces.is_empty() {
+            vec![Path::from("ws")]
+        } else {
+            options
+                .workspaces
+                .iter()
+                .map(|workspace| Path::from(format!("ws/{workspace}")))
+                .collect()
+        };
+        let source = source.clone();
+        futures::stream::iter(prefixes)
+            .flat_map(move |prefix| source.list(Some(&prefix)))
+            .map(|meta| match meta {
+                Ok(meta) => Ok(match chunk_hash(&meta.location) {
+                    Some(hash) => Listed::Chunk {
+                        path: meta.location,
+                        hash,
+                        size: meta.size,
+                    },
+                    None => Listed::Other,
+                }),
+                Err(err) => Err(format!(
+                    "can't list the chunks in {}: {}",
+                    from.describe(),
+                    probe::explain(&from.backend, Step::List, &err)
+                )),
+            })
+            .boxed()
     };
-    let listing = futures::stream::iter(prefixes).flat_map(|prefix| source.list(Some(&prefix)));
     let mut outcomes = listing
-        .map(|meta| {
+        .map(|listed| {
             let source = source.clone();
             let target = target.clone();
             async move {
-                match meta {
-                    Ok(meta) => Ok(copy_one(&source, &target, meta, options.dry_run).await),
-                    Err(err) => Err(err),
+                match listed? {
+                    Listed::Other => Ok(Outcome::Other),
+                    Listed::Chunk { path, hash, size } => {
+                        Ok(copy_one(&source, &target, path, hash, size, options.dry_run).await)
+                    }
                 }
             }
         })
         .buffer_unordered(options.jobs);
     let mut seen = 0u64;
     while let Some(outcome) = outcomes.next().await {
-        let outcome = outcome.map_err(|err| {
-            anyhow::anyhow!(
-                "can't list the chunks in {}: {}",
-                from.describe(),
-                probe::explain(from, Step::List, &err)
-            )
-        })?;
+        let outcome = outcome.map_err(|why: String| anyhow::anyhow!(why))?;
         match outcome {
             Outcome::Other => report.other += 1,
             Outcome::Skipped(size, path, hash) => {
@@ -392,19 +462,24 @@ pub async fn run(
     Ok(report)
 }
 
-async fn copy_one(source: &Objects, target: &Objects, meta: ObjectMeta, dry_run: bool) -> Outcome {
-    let path = meta.location;
-    let Some(hash) = chunk_hash(&path) else {
-        return Outcome::Other;
-    };
+/// Copies one chunk of `size` plaintext bytes, unless the target has it at that size.
+async fn copy_one(
+    source: &Objects,
+    target: &Objects,
+    path: Path,
+    hash: Hash,
+    size: u64,
+    dry_run: bool,
+) -> Outcome {
     match target.head(&path).await {
-        Ok(there) if there.size == meta.size => return Outcome::Skipped(meta.size, path, hash),
+        Ok(there) if there.size == size => return Outcome::Skipped(size, path, hash),
         // A different size can only be a damaged copy: write it again.
         Ok(_) | Err(object_store::Error::NotFound { .. }) => {}
+        Err(err) if crate::encryption::store::sealing_error(&err).is_some() => {}
         Err(err) => return Outcome::Failed(format!("{path}: checking the target: {err}")),
     }
     if dry_run {
-        return Outcome::Copied(meta.size, path, hash);
+        return Outcome::Copied(size, path, hash);
     }
     let data = match async { source.get(&path).await?.bytes().await }.await {
         Ok(data) => data,
@@ -507,9 +582,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             to,
-            StorageSettings::Local {
+            Storage::plain(crate::backend::StorageSettings::Local {
                 dir: "/srv/objects".into()
-            }
+            })
         );
         assert_eq!(
             options,
@@ -540,7 +615,7 @@ mod tests {
         .unwrap();
         std::fs::remove_file(&file).unwrap();
         assert_eq!(options.workspaces, vec![workspace]);
-        let StorageSettings::Bucket(bucket) = to else {
+        let crate::backend::StorageSettings::Bucket(bucket) = to.backend else {
             panic!("not a bucket");
         };
         assert_eq!(
@@ -550,6 +625,34 @@ mod tests {
         assert_eq!(
             bucket.endpoint.as_deref(),
             Some("https://s3.us-west-004.backblazeb2.com")
+        );
+    }
+
+    #[test]
+    fn the_target_has_its_own_encryption_settings() {
+        let (to, _) = parse_args(&args(&[
+            "--to",
+            "STORAGE_BACKEND=local",
+            "--to",
+            "STORAGE_LOCAL_DIR=/srv/objects",
+            "--to",
+            "STORAGE_ENCRYPTION=on",
+            "--to",
+            "STORAGE_ENCRYPTION_KEY_FILE=/srv/target-key",
+        ]))
+        .unwrap();
+        assert_eq!(to.encryption.key_file(), Some("/srv/target-key".as_ref()));
+        let (cloud, _) = parse_args(&args(&[
+            "--to",
+            "STORAGE_BACKEND=otterflo-cloud",
+            "--to",
+            "SERVICE_TOKEN=token",
+        ]))
+        .unwrap();
+        assert_eq!(
+            cloud.encryption.key_file(),
+            Some(crate::encryption::DEFAULT_KEY_FILE.as_ref()),
+            "on by default with otterflo-cloud"
         );
     }
 

@@ -1,6 +1,6 @@
 //! A small S3 for the storage check's tests: PUT, GET (with Range), HEAD and DeleteObjects on
 //! path-style URLs, kept in memory, answering with the failures a test asks for. It checks no
-//! signatures.
+//! signatures, but records which access key and session token each request was signed with.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,6 +32,8 @@ pub struct FakeS3 {
     pub ignore_ranges: AtomicBool,
     /// GET flips the first byte.
     pub corrupt_reads: AtomicBool,
+    /// Each request's access key ID and session token (`x-amz-security-token`).
+    signed: Mutex<Vec<(String, Option<String>)>>,
 }
 
 impl FakeS3 {
@@ -62,6 +64,16 @@ impl FakeS3 {
     /// The keys stored, `<bucket>/<key>`.
     pub fn keys(&self) -> Vec<String> {
         self.objects.lock().unwrap().keys().cloned().collect()
+    }
+
+    /// An object's bytes, by `<bucket>/<key>`.
+    pub fn object(&self, key: &str) -> Option<Bytes> {
+        self.objects.lock().unwrap().get(key).cloned()
+    }
+
+    /// The access key IDs and session tokens requests were signed with, oldest first; clears them.
+    pub fn take_signed(&self) -> Vec<(String, Option<String>)> {
+        std::mem::take(&mut *self.signed.lock().unwrap())
     }
 }
 
@@ -96,6 +108,19 @@ async fn handle(
     body: Bytes,
 ) -> Response {
     let key = uri.path().trim_start_matches('/').to_string();
+    let key_id = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split("Credential=").nth(1))
+        .and_then(|v| v.split('/').next())
+        .map(String::from);
+    if let Some(key_id) = key_id {
+        let token = headers
+            .get("x-amz-security-token")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        fake.signed.lock().unwrap().push((key_id, token));
+    }
     let op = match (&method, uri.query()) {
         (&Method::POST, Some(query)) if query.starts_with("delete") => Op::Delete,
         (&Method::PUT, _) => Op::Put,

@@ -14,8 +14,8 @@ use tokio::sync::Notify;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::TokenVerifier;
-use crate::backend::{self, Tuning};
 use crate::config::{Config, KeyConfig};
+use crate::store::{self, Purpose};
 use crate::{AppState, chunks, db, feed, gates, probe, relay, router};
 
 /// How long open requests get to finish after a shutdown signal.
@@ -26,13 +26,26 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     db::migrate(&pool).await?;
     tracing::info!("database ready");
 
-    // Fail now, in plain words, rather than on the first upload.
-    probe::check_settings(&config.storage).await?;
+    // Fail now, in plain words, rather than on the first upload: Otterflo Cloud's credentials,
+    // the key check (with encryption on), the storage check, then the database's chunks.
+    let opened = store::open(&config.storage, Purpose::Serve).await?;
+    for note in &opened.notes {
+        tracing::warn!("{note}");
+    }
+    match tokio::time::timeout(
+        store::DATABASE_CHECK_TIMEOUT,
+        store::check_database(&pool, &config.storage, &opened),
+    )
+    .await
+    {
+        Ok(checked) => checked?,
+        Err(_) => tracing::warn!("looking for a recorded chunk in object storage took too long"),
+    }
     tracing::info!(storage = %config.storage.describe(), "object storage ready");
-    if let Some(note) = probe::reminder(&config.storage) {
+    if let Some(note) = probe::reminder(&config.storage.backend) {
         tracing::info!("{note}");
     }
-    let objects = backend::build(&config.storage, Tuning::Serve)?;
+    let objects = opened.objects.clone();
     let tokens = match &config.keys {
         // The key set is fetched on first use, so the service starts without the product API.
         KeyConfig::Url(url) => {

@@ -8,6 +8,9 @@ Otterflo keeps the contents of files as chunks (about 1 MiB each) in object stor
 | `s3` (the default) | AWS S3, or any S3-compatible service (MinIO, Wasabi …) at `S3_ENDPOINT` | AWS, or your own object storage |
 | `r2` | Cloudflare R2 | No egress fees: every device and teammate downloads the files |
 | `b2` | Backblaze B2 | Low storage prices |
+| `otterflo-cloud` | Otterflo Cloud storage, for a server linked to Otterflo Cloud | No bucket to run: [otterflo-cloud.md](otterflo-cloud.md), "Storage" |
+
+Any of them can keep the chunks **encrypted** with a key only your server holds ("Encryption" below): on by default with `otterflo-cloud`, one setting with the others.
 
 The service checks its storage every time it starts (it writes, reads and deletes a small probe object) and stops with a plain message if something is wrong, such as "B2 rejected the key: is the region right?". [contracts/object-storage.md](../../contracts/object-storage.md) has the details, the full list of settings and what each message means.
 
@@ -107,6 +110,53 @@ S3_SECRET_ACCESS_KEY=…
 - A key works only in its own account's region. "B2 rejected the key: is the region right?" usually means `S3_REGION` doesn't match the bucket's Endpoint.
 - The key needs `writeFiles`, `readFiles` and `deleteFiles` (Read and Write access gives them), and `listFiles` for `migrate`.
 
+## Encryption
+
+With encryption on, the storage service encrypts every chunk before it leaves the server and decrypts it after reading, with a key only the server holds. The store (your bucket, or Otterflo Cloud) sees only ciphertext, under names it can't link to the content: not what a chunk holds, and not whether a known file is there. It still sees how many chunks there are, their sizes, and when they are written and read.
+
+```sh
+STORAGE_ENCRYPTION=on
+STORAGE_ENCRYPTION_KEY_FILE=/var/lib/otterflo/storage-key
+```
+
+`on` is the default with `otterflo-cloud`, `off` with the other backends. The key file's path above is the default.
+
+- **Turn it on before the first file**, or move the files: a store holds plain chunks or encrypted ones, never both. To encrypt a store that has files, `migrate` them to a new encrypted store ("Move to another backend"). The service refuses to start on a store of the other kind, and says so.
+- **Small files** (64 KiB or less), file names, folders and history stay in Postgres, as without encryption: encrypt Postgres' disk and its backups the way you already do.
+- **What it costs:** 16 bytes per 64 KiB, plus 16 per chunk: a 4 MiB chunk grows by 1,040 bytes, a 10 MB file by about 2.6 KB (0.026%). Reading a whole chunk reads that much more. A small range (a video player seeking, for example) reads the 64 KiB pieces that hold it, so 4 KiB from the middle of a file reads 64 KiB, or 128 KiB across a boundary. The service needs the same permissions as without encryption: write, read, delete. The encryption itself is AES-256-GCM, which current servers run in hardware.
+
+### The key file
+
+The first start with encryption on makes the key file (mode 600, readable only by the service's user) when it is missing and the store holds nothing encrypted yet, and logs that you must back it up. To make it ahead of time:
+
+```sh
+otterflo-storage key create
+```
+
+**Back the key up outside the server, now.** Losing it loses the files: nobody can read them without it, not this server, not Otterflo Cloud, not support. A server restored from a backup needs the same key file. This prints it, to copy into a password manager or an offline copy:
+
+```sh
+otterflo-storage key export
+```
+
+- **In Docker, put the key file's folder on a volume** (`-v otterflo-storage-key:/var/lib/otterflo`): `key rotate` and `key drop` replace the file in its folder, so mount the folder, not the file alone. A container that starts without its key file and finds encrypted files stops ("STORAGE_ENCRYPTION_KEY_FILE … is missing, but … holds files encrypted with a storage key. Restore the key file from its backup") instead of making a new key.
+- **The file is plain text**: a format line, the name secret and one line per key version. Keep it out of repositories, tickets and chats.
+- **Every start checks the key:** it opens a small object sealed with each version (`otterflo-key-check/<version>`). The wrong file stops the service: "The storage key doesn't open what is stored in … Is STORAGE_ENCRYPTION_KEY_FILE (/var/lib/otterflo/storage-key) the file this server used?" An older copy, from before a rotation, stops it too: "… holds files sealed with storage key version 3, which STORAGE_ENCRYPTION_KEY_FILE … doesn't have".
+
+### Rotating the key
+
+Rotate when you believe the key was exposed, or on a schedule you choose. Each step is safe while the service runs:
+
+1. `otterflo-storage key rotate` adds version 2. The running service reads the file again within 10 seconds, and new chunks use version 2.
+2. `otterflo-storage rekey --from 1 --dry-run` counts the chunks version 1 still seals.
+3. `otterflo-storage rekey --from 1` rewrites them with version 2: the same files, new ciphertext.
+4. `otterflo-storage key drop 1` removes version 1 from the file, once no chunk uses it.
+5. `otterflo-storage key export`: back the new file up, and delete the old copies.
+
+- `rekey` and `key drop` run with the service's settings (`DATABASE_URL`, the storage settings and the key file): they list the chunks from the database and read each chunk's 16-byte header. `rekey` reads and rewrites every chunk of that version, so on a big store it takes a while and counts as requests on your bill; it is safe to stop and run again. `--jobs <n>` (default 16) sets how many chunks at once.
+- `key drop` refuses while any chunk still uses the version, and never drops the current one.
+- Until you drop an old version, the key file still opens what it sealed, and so does every older copy of the file: a key believed exposed isn't retired until `key drop` and the old copies are gone.
+
 ## Check the settings
 
 The service checks its storage on start. To check settings without starting it:
@@ -115,7 +165,7 @@ The service checks its storage on start. To check settings without starting it:
 otterflo-storage check
 ```
 
-It reads the same variables as the service, writes, reads (whole and a range) and deletes a probe object, and prints what is wrong if a step fails:
+It reads the same variables as the service, opens the storage key's check objects when encryption is on, writes, reads (whole and a range) and deletes a probe object, and prints what is wrong if a step fails:
 
 ```
 Storage check failed for the B2 bucket `acme-files` in us-west-004: B2 rejected the key: is the region right? A B2 key works only in its account's region (S3_REGION=us-west-004 sends requests to s3.us-west-004.backblazeb2.com). Also check that S3_ACCESS_KEY_ID is the keyID, not the key's name
@@ -153,6 +203,7 @@ Read back 100 chunks from the target and checked them by hash: 100 match.
 - **The target reads only `--to`**: a file, or `--to KEY=VALUE` for single settings (keep secrets in the file, out of your shell history). Several `--to` are fine; later ones win.
 - `--workspace <id>` copies one workspace's chunks (repeatable). `--jobs <n>` sets how many chunks are copied at once (default 16).
 - The command exits non-zero if any chunk failed; run it again.
+- **Encrypted on either side.** Each side's `STORAGE_ENCRYPTION` and `STORAGE_ENCRYPTION_KEY_FILE` come from its own settings (the target's from `--to`; the default key file is the same path on both sides, so set the target's when it should have a key of its own). An encrypted source is decrypted as it is read, an encrypted target encrypts as it is written (and makes its key file if it has none), and every chunk is checked by hash on its plaintext. An encrypted source's chunks are listed from the database, so `DATABASE_URL` must be set. To encrypt an existing store, migrate it to a new bucket (or folder) with `STORAGE_ENCRYPTION=on` in the target's settings.
 
 To switch with no lost writes:
 

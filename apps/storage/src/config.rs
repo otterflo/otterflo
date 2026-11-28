@@ -2,8 +2,8 @@
 
 use anyhow::{Context, bail};
 
-use crate::backend::StorageSettings;
 use crate::gates::CommitLimits;
+use crate::store::Storage;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -11,8 +11,9 @@ pub struct Config {
     pub database_url: String,
     /// Unset: change events are not added to the Redis Stream.
     pub redis_url: Option<String>,
-    /// Where chunks are kept (`STORAGE_BACKEND` and its settings).
-    pub storage: StorageSettings,
+    /// Where chunks are kept (`STORAGE_BACKEND` and its settings), and whether they are
+    /// encrypted (`STORAGE_ENCRYPTION`).
+    pub storage: Storage,
     pub keys: KeyConfig,
     pub token_issuer: String,
     pub token_audience: String,
@@ -80,7 +81,7 @@ impl Config {
             port,
             database_url: required("DATABASE_URL")?,
             redis_url: var("REDIS_URL"),
-            storage: StorageSettings::from_env()?,
+            storage: Storage::from_env()?,
             keys,
             token_issuer: var("TOKEN_ISSUER").unwrap_or_else(|| "otterflo-api".into()),
             token_audience: var("TOKEN_AUDIENCE").unwrap_or_else(|| "otterflo-storage".into()),

@@ -6,6 +6,7 @@
 
 #![allow(dead_code)]
 
+pub mod fake_api;
 pub mod fake_s3;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -59,6 +60,15 @@ impl TestDb {
             .await
             .expect("migrate the test database");
         db
+    }
+
+    /// The test database's URL, for commands run as their own process.
+    pub fn url(&self) -> String {
+        let (server, _) = self
+            .admin_url
+            .rsplit_once('/')
+            .expect("DATABASE_URL names a database");
+        format!("{server}/{}", self.name)
     }
 
     /// A database without the schema.

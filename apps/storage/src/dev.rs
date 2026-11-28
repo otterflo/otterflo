@@ -201,8 +201,9 @@ otterflo-storage [serve]
       Run the storage service (the default). It checks its object storage first.
 
   check
-      Check the object storage settings (STORAGE_BACKEND and the rest): write, read, read a
-      range of, and delete a probe object. docs/self-hosting/storage.md lists the settings.
+      Check the object storage settings (STORAGE_BACKEND and the rest): with encryption on, open
+      every key version's key check object; then write, read, read a range of, and delete a
+      probe object. docs/self-hosting/storage.md lists the settings.
 
   migrate --to <file or KEY=VALUE> [--to …] [options]
       Copy every chunk from the current object storage to the one --to describes. Each --to is
@@ -213,6 +214,29 @@ otterflo-storage [serve]
         --workspace <id>    only this workspace's chunks; repeatable (default: every workspace)
         --jobs <n>          chunks copied at once, default 16
         --sample <n>        chunks read back from the target and checked by hash, default 100
+      Either side may be encrypted (STORAGE_ENCRYPTION, its own STORAGE_ENCRYPTION_KEY_FILE): an
+      encrypted source is listed from the storage schema (DATABASE_URL) and decrypted, an
+      encrypted target encrypts. Hashes are checked on the plaintext.
+
+  key create
+      Make STORAGE_ENCRYPTION_KEY_FILE (default /var/lib/otterflo/storage-key) with version 1,
+      readable only by this user. Refuses to replace a file.
+
+  key export
+      Print the key file, to back it up outside the server. Without it, nobody can read the
+      files in encrypted storage.
+
+  key rotate
+      Add the next key version: new chunks use it (the service reads the file again within
+      10 seconds). Then run rekey and key drop for the old version.
+
+  key drop <version>
+      Remove an old version from the key file, after reading every chunk's header to check
+      none uses it. Needs the service's settings, DATABASE_URL included.
+
+  rekey --from <version> [--jobs <n>] [--dry-run]
+      Rewrite every chunk sealed with <version> with the current version. Lists the chunks from
+      the storage schema (DATABASE_URL). Safe to stop and run again.
 
 DEVELOPMENT ONLY (debug builds):
 

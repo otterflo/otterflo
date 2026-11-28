@@ -26,7 +26,12 @@ use otterflo_storage::chunks;
 use otterflo_storage::migrate;
 use otterflo_storage::objects::{self, Objects};
 use otterflo_storage::probe::{self, CheckError, Step};
+use otterflo_storage::store::Storage;
 use uuid::Uuid;
+
+fn plain(settings: &StorageSettings) -> Storage {
+    Storage::plain(settings.clone())
+}
 
 fn settings(vars: &[(&str, &str)]) -> StorageSettings {
     let vars: HashMap<String, String> = vars
@@ -626,9 +631,15 @@ async fn migrates_between_a_local_folder_and_versitygw() {
     };
 
     // Local to versitygw: every chunk, and a sample checked by hash.
-    let report = migrate::run(&from, &bucket, &options(workspace), |_| {})
-        .await
-        .unwrap();
+    let report = migrate::run(
+        &plain(&from),
+        &plain(&bucket),
+        &options(workspace),
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
     assert!(report.ok(), "{report:?}");
     assert_eq!(
         (
@@ -643,9 +654,15 @@ async fn migrates_between_a_local_folder_and_versitygw() {
     assert!(report.copied_bytes > 12 * 1000);
 
     // Again: nothing to copy.
-    let again = migrate::run(&from, &bucket, &options(workspace), |_| {})
-        .await
-        .unwrap();
+    let again = migrate::run(
+        &plain(&from),
+        &plain(&bucket),
+        &options(workspace),
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!((again.copied, again.skipped), (0, 12), "{again:?}");
     assert_eq!(again.skipped_bytes, report.copied_bytes);
 
@@ -655,16 +672,22 @@ async fn migrates_between_a_local_folder_and_versitygw() {
         .delete(&objects::chunk_path(workspace, &hashes[3]))
         .await
         .unwrap();
-    let resumed = migrate::run(&from, &bucket, &options(workspace), |_| {})
-        .await
-        .unwrap();
+    let resumed = migrate::run(
+        &plain(&from),
+        &plain(&bucket),
+        &options(workspace),
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!((resumed.copied, resumed.skipped), (1, 11), "{resumed:?}");
 
     // A dry run copies nothing.
     let dry = temp.local("dry");
     let mut dry_options = options(workspace);
     dry_options.dry_run = true;
-    let report = migrate::run(&bucket, &dry, &dry_options, |_| {})
+    let report = migrate::run(&plain(&bucket), &plain(&dry), &dry_options, None, |_| {})
         .await
         .unwrap();
     assert_eq!((report.copied, report.verified), (12, 0), "{report:?}");
@@ -674,7 +697,7 @@ async fn migrates_between_a_local_folder_and_versitygw() {
     let to = temp.local("to");
     let mut back_options = options(workspace);
     back_options.sample = 100;
-    let report = migrate::run(&bucket, &to, &back_options, |_| {})
+    let report = migrate::run(&plain(&bucket), &plain(&to), &back_options, None, |_| {})
         .await
         .unwrap();
     assert!(report.ok(), "{report:?}");
@@ -689,7 +712,7 @@ async fn migrates_between_a_local_folder_and_versitygw() {
             .unwrap();
         assert_eq!(original, copied);
     }
-    let summary = report.summary(&to, &back_options);
+    let summary = report.summary(&plain(&to), &back_options);
     assert!(summary.contains("Copied 12 of 12 chunks"), "{summary}");
     assert!(summary.contains("12 match"), "{summary}");
 }
@@ -710,9 +733,15 @@ async fn migrate_leaves_out_damaged_chunks_and_says_so() {
         .await
         .unwrap();
     let to = temp.local("to");
-    let report = migrate::run(&from, &to, &migrate::Options::default(), |_| {})
-        .await
-        .unwrap();
+    let report = migrate::run(
+        &plain(&from),
+        &plain(&to),
+        &migrate::Options::default(),
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
     assert!(!report.ok());
     assert_eq!(
         (report.chunks, report.copied, report.failed),
@@ -730,7 +759,7 @@ async fn migrate_leaves_out_damaged_chunks_and_says_so() {
             .is_err(),
         "the damaged chunk isn't copied"
     );
-    let summary = report.summary(&to, &migrate::Options::default());
+    let summary = report.summary(&plain(&to), &migrate::Options::default());
     assert!(summary.contains("run the same command again"), "{summary}");
 }
 
@@ -742,9 +771,15 @@ async fn migrate_refuses_to_copy_onto_itself() {
     let same = StorageSettings::Local {
         dir: temp.0.join("objects").join("..").join("objects"),
     };
-    let err = migrate::run(&from, &same, &migrate::Options::default(), |_| {})
-        .await
-        .unwrap_err();
+    let err = migrate::run(
+        &plain(&from),
+        &plain(&same),
+        &migrate::Options::default(),
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap_err();
     assert!(
         err.to_string().contains("where the chunks already are"),
         "{err}"

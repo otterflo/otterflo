@@ -1076,6 +1076,38 @@ pub async fn chunk_size(
     Ok(size.map(|s| s as u64))
 }
 
+/// Recorded chunks after `after`, in (workspace, hash) order, at most `limit`: of `workspaces`,
+/// or of every workspace when it is empty. `migrate`, `rekey` and `key drop` page through them.
+pub async fn chunk_page(
+    conn: &mut PgConnection,
+    workspaces: &[Uuid],
+    after: Option<&(Uuid, Hash)>,
+    limit: i64,
+) -> sqlx::Result<Vec<(Uuid, Hash, u64)>> {
+    let (after_workspace, after_hash) = match after {
+        Some((workspace, hash)) => (Some(*workspace), Some(hash.as_bytes().to_vec())),
+        None => (None, None),
+    };
+    let rows: Vec<(Uuid, Vec<u8>, i32)> = sqlx::query_as(
+        "SELECT workspace_id, hash, size FROM storage.chunks \
+         WHERE (cardinality($1::uuid[]) = 0 OR workspace_id = ANY($1)) \
+           AND ($2::uuid IS NULL OR (workspace_id, hash) > ($2::uuid, $3::bytea)) \
+         ORDER BY workspace_id, hash LIMIT $4",
+    )
+    .bind(workspaces)
+    .bind(after_workspace)
+    .bind(after_hash)
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(workspace, hash, size)| {
+            Hash::from_slice(&hash).map(|hash| (workspace, hash, size as u64))
+        })
+        .collect())
+}
+
 /// Records a stored chunk. `false` if it was already recorded.
 pub async fn insert_chunk(
     conn: &mut PgConnection,

@@ -91,7 +91,7 @@ Everything is HKDF-SHA256 or HMAC-SHA256 (RFC 5869, RFC 2104). `<ws>` is the wor
 | Object key (version, path), for the objects outside `ws/` (the probe, key checks) | HKDF: key material version `v`'s key, salt `otterflo/storage/v1/object`, info `otterflo/storage/v1/object/<path>`, 32 bytes |
 | A chunk's object name | `hex(HMAC-SHA256(name key, hash))`, at `ws/<ws>/chunks/<name[0..2]>/<name>` |
 
-So no two chunks share a key, one workspace's keys open nothing of another's, and the store can't tell which content a chunk holds or test whether a known file is there. A chunk's key comes from its hash, so the service seals only bytes that hash to the name they are written under (it checks, whoever asks): the same key and nonce never seal two different plaintexts.
+So no two chunks share a key, one workspace's keys open nothing of another's, and the store can't tell which content a chunk holds or test whether a known file is there. A chunk's key comes from its hash, so the service seals only bytes that hash to the name they are written under (it checks, whoever asks), and outside `ws/` it seals only probes and key checks, whose bytes follow from their names: the same key and nonce never seal two different plaintexts.
 
 ### The format
 
@@ -106,7 +106,7 @@ So no two chunks share a key, one workspace's keys open nothing of another's, an
 - **Nonce:** 4 zero bytes, then the segment's index (from 0) as 8 bytes big-endian. **Additional data:** the 16-byte header, the index (8 bytes big-endian) and one byte, 1 for the last segment and 0 for the others. So a changed byte, a cut, a reordered or an appended segment, a changed version or another key all fail to open, and the read fails rather than returning other bytes.
 - **An empty object** is one empty segment (header and a tag). Chunks are never empty; the format allows it.
 - **Deterministic:** the same chunk with the same key version always gives the same bytes, so a repeated upload changes nothing and an interrupted copy finishes by copying what is missing.
-- **Size:** `16 + n + 16 × max(1, ⌈n / 65,536⌉)` bytes for `n` bytes of plaintext. A 4 MiB chunk (the largest) grows by 1,040 bytes (0.025%); a 1 MiB chunk (the average) by 272. **A 10 MB file** (10,000,000 bytes) in v1 chunks stores 10,002,476 bytes, 2,476 bytes more (`tests/encryption.rs` measures it with the chunker).
+- **Size:** `16 + n + 16 × max(1, ⌈n / 65,536⌉)` bytes for `n` bytes of plaintext. A 4 MiB chunk (the largest) grows by 1,040 bytes (0.025%); a 1 MiB chunk (the average) by 272. **A 10 MB file** (10,000,000 random bytes) is 8 chunks of 157 segments in all, and stores 10,002,640 bytes: 2,640 more (0.026%; `tests/encryption.rs` measures it with the clients' chunker).
 - **Head and listing sizes:** the service reports a chunk's plaintext size, worked out from the stored size; a stored size the formula can't give is a damaged object.
 
 ### Range reads
@@ -149,14 +149,24 @@ The service needs no list permission for any of this.
 |---|---|---|
 | `otterflo-storage key create` | Makes `STORAGE_ENCRYPTION_KEY_FILE` with version 1 (`0600`, the folder made `0700` if missing). Refuses when the file exists | The key file setting |
 | `otterflo-storage key export` | Prints the key file on stdout, for a backup; a reminder of where to keep it goes to stderr | The key file setting |
-| `otterflo-storage key rotate` | Adds the next version. Restart the service so new chunks use it | The key file setting |
+| `otterflo-storage key rotate` | Adds the next version. The running service reads the key file again within 10 seconds, so new chunks use it without a restart | The key file setting |
 | `otterflo-storage rekey --from <version> [--jobs <n>] [--dry-run]` | Rewrites every chunk sealed with `<version>` with the current version: the same name and plaintext, new ciphertext. It lists the chunks from the storage schema, reads each chunk's 16-byte header (a range read), and rewrites only those of that version, checking each one's hash on its plaintext. Safe to stop and run again. Refuses when `<version>` is the current one ("rotate first") | The service's settings: `DATABASE_URL`, the storage settings, the key file |
 | `otterflo-storage key drop <version>` | Removes an old version from the key file, after reading every chunk's header to check none uses it ("rekey first" otherwise, with how many do). Deletes `otterflo-key-check/<version>`. Refuses the current version | The service's settings |
 
-- **A key believed exposed:** `key rotate`, restart the service, `rekey --from <old>`, `key drop <old>`. Back the file up again after each change.
+- **A key believed exposed:** `key rotate`, `rekey --from <old>`, `key drop <old>`. Back the file up again after each change.
+- **The running service follows the file:** writes look at its modification time every 10 seconds and read it again when it changed, and a read that meets a version the service doesn't have reads it again too. So a `rekey` run while the service runs never leaves it with chunks it can't open.
 - **Rekeying reads and writes every chunk of that version,** and dropping reads every chunk's header, so both count as requests. `--jobs` (default 16, 1 to 256) sets how many chunks at once.
 - **Losing the key loses the files:** nothing can read them without it, Otterflo Cloud included. Back it up outside the server.
 - **Small files** (inline in Postgres) and file names never reach the store, so they aren't affected.
+
+### For Settings › Otterflo Cloud (proposed, not built)
+
+The approved boards show key versions in Settings and a **Download the storage key** button (`contracts/cloud-services.md`, "Encryption on the server"). The product API can't read the key file, so the storage service would need two internal routes (service token, like `/internal/v1/*` today). **Proposed by stream SE, 2026-11-28; not built, and the second needs a yes, since it hands the key to the API process:**
+
+| Method and path | Returns |
+|---|---|
+| `GET /internal/v1/storage-key` | `{ "encryption": "on" \| "off", "versions": [{ "version", "madeAt", "current" }] }`. No key material |
+| `POST /internal/v1/storage-key/export` | The key file's text, `Cache-Control: no-store`. The API checks the person is a server admin signed in within the last 10 minutes, and records the download, before it calls this |
 
 ### What else changes
 

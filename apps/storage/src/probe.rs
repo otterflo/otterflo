@@ -60,8 +60,15 @@ impl std::fmt::Display for CheckError {
 
 impl StdError for CheckError {}
 
-/// Checks `settings` with a store that gives up in seconds, not minutes.
+/// Checks `settings`, without encryption, with a store that gives up in seconds, not minutes.
+/// [`crate::store::open`] runs the whole check: Otterflo Cloud's credentials and the key check
+/// too.
 pub async fn check_settings(settings: &StorageSettings) -> anyhow::Result<()> {
+    if matches!(settings, StorageSettings::Cloud(_)) {
+        let storage = crate::store::Storage::plain(settings.clone());
+        crate::store::open(&storage, crate::store::Purpose::Check).await?;
+        return Ok(());
+    }
     let objects = backend::build(settings, Tuning::Check)?;
     check(&objects, settings).await?;
     Ok(())
@@ -144,10 +151,25 @@ pub fn reminder(settings: &StorageSettings) -> Option<&'static str> {
 }
 
 fn failed(settings: &StorageSettings, step: Step, err: &object_store::Error) -> CheckError {
+    // An encrypted probe that doesn't open: the store gave back other bytes.
+    if crate::encryption::store::sealing_error(err).is_some() {
+        return mismatch(settings, step);
+    }
+    store_failure(settings, step, "the probe object", err)
+}
+
+/// A failed request to the store, in the storage check's words: where, the likely cause, then
+/// what the store said. `object` is what the request was for ("the probe object").
+pub fn store_failure(
+    settings: &StorageSettings,
+    step: Step,
+    object: &str,
+    err: &object_store::Error,
+) -> CheckError {
     CheckError {
         step,
         message: format!(
-            "Storage check failed for {}: {}\n  ({} the probe object; the store said: {})",
+            "Storage check failed for {}: {}\n  ({} {object}; the store said: {})",
             settings.describe(),
             explain(settings, step, err),
             step.doing(),
@@ -160,6 +182,7 @@ fn mismatch(settings: &StorageSettings, step: Step) -> CheckError {
     let provider = match settings {
         StorageSettings::Local { .. } => "the local folder".to_string(),
         StorageSettings::Bucket(bucket) => bucket.provider(),
+        StorageSettings::Cloud(_) => "Otterflo Cloud storage".to_string(),
     };
     let what = match step {
         Step::RangeRead => format!(
@@ -269,7 +292,60 @@ pub fn explain(settings: &StorageSettings, step: Step, err: &object_store::Error
     match settings {
         StorageSettings::Local { dir } => explain_local(&dir.display().to_string(), step, &facts),
         StorageSettings::Bucket(bucket) => explain_bucket(bucket, step, &facts),
+        StorageSettings::Cloud(_) => explain_cloud(step, err, &facts),
     }
+}
+
+/// Otterflo Cloud storage: the endpoint and keys come from the product API, so the advice is
+/// about the link, the network and the plan, not settings.
+fn explain_cloud(step: Step, err: &object_store::Error, facts: &Facts) -> String {
+    if crate::cloud::credentials_ran_out(err) {
+        return "the storage credentials from the product API ran out and it gave no new ones: \
+                is the API running, and can it reach Otterflo Cloud?"
+            .into();
+    }
+    if facts.status.is_none() && (facts.http.is_some() || facts.has("dns error")) {
+        return "can't reach Otterflo Cloud storage: check that this server can make HTTPS \
+                requests to storage.otterflo.com (a firewall or a proxy?)"
+            .into();
+    }
+    if facts.code_is(&[
+        "InvalidAccessKeyId",
+        "SignatureDoesNotMatch",
+        "ExpiredToken",
+        "InvalidToken",
+    ]) || facts.status == Some(401)
+    {
+        return "Otterflo Cloud storage refused the credentials the product API gave: check \
+                Settings › Otterflo Cloud (is the server still linked, with storage on?)"
+            .into();
+    }
+    if facts.code_is(&["NoSuchBucket"]) {
+        return "Otterflo Cloud has no storage for this server: check Settings › Otterflo Cloud \
+                (is storage on?)"
+            .into();
+    }
+    if facts.code_is(&["AccessDenied", "QuotaExceeded"]) || facts.status == Some(403) {
+        return match step {
+            Step::Write => "Otterflo Cloud storage refused the write: a plan limit may be \
+                            reached (Settings › Otterflo Cloud)"
+                .into(),
+            _ => format!(
+                "Otterflo Cloud storage refused {} an object: check Settings › Otterflo Cloud",
+                step.doing()
+            ),
+        };
+    }
+    if facts.has("non-partial response when range requested") {
+        return "Otterflo Cloud storage ignored the range request".into();
+    }
+    if let Some(status @ 500..=599) = facts.status {
+        return format!(
+            "Otterflo Cloud storage answered with an error ({status}) after a few tries: try \
+             again in a while"
+        );
+    }
+    format!("{} the probe object failed", step.doing())
 }
 
 fn explain_local(dir: &str, step: Step, facts: &Facts) -> String {

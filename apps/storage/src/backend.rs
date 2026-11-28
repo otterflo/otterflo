@@ -7,6 +7,7 @@
 //! | `s3` (the default) | AWS S3, or any S3-compatible service at `S3_ENDPOINT` | `S3_BUCKET`, `S3_REGION`, keys optional on AWS |
 //! | `r2` | Cloudflare R2 | `R2_ACCOUNT_ID`, `S3_BUCKET`, keys |
 //! | `b2` | Backblaze B2 | `S3_REGION`, `S3_BUCKET`, keys |
+//! | `otterflo-cloud` | Otterflo Cloud storage | `SERVICE_TOKEN`, `API_INTERNAL_URL`; credentials from the product API (`cloud.rs`) |
 //!
 //! R2 and B2 speak the S3 API, so the three cloud backends share the `S3_*` names; the presets
 //! only work out the endpoint and region.
@@ -21,6 +22,7 @@ use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
 use object_store::local::LocalFileSystem;
 use object_store::{BackoffConfig, ClientOptions, RetryConfig};
 
+use crate::cloud::CloudSettings;
 use crate::objects::Objects;
 
 /// Where the settings are explained, for error messages.
@@ -37,6 +39,8 @@ pub const VARIABLES: &[&str] = &[
     "S3_SECRET_ACCESS_KEY",
     "R2_ACCOUNT_ID",
     "R2_JURISDICTION",
+    "API_INTERNAL_URL",
+    "SERVICE_TOKEN",
 ];
 
 /// The standard AWS variables `s3` honors when `S3_ACCESS_KEY_ID` is unset: keys, a web identity
@@ -63,6 +67,8 @@ pub enum BackendKind {
     S3,
     R2,
     B2,
+    /// Otterflo Cloud storage (`otterflo-cloud`).
+    Cloud,
 }
 
 impl BackendKind {
@@ -73,6 +79,7 @@ impl BackendKind {
             Self::S3 => "s3",
             Self::R2 => "r2",
             Self::B2 => "b2",
+            Self::Cloud => "otterflo-cloud",
         }
     }
 }
@@ -84,6 +91,8 @@ pub enum StorageSettings {
     Local { dir: PathBuf },
     /// A bucket over the S3 API: AWS S3, R2, B2 or another S3-compatible service.
     Bucket(BucketSettings),
+    /// Otterflo Cloud storage: a bucket and short-lived keys from the product API.
+    Cloud(CloudSettings),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -117,6 +126,7 @@ impl fmt::Debug for StorageSettings {
         match self {
             Self::Local { dir } => f.debug_struct("Local").field("dir", dir).finish(),
             Self::Bucket(bucket) => f.debug_tuple("Bucket").field(bucket).finish(),
+            Self::Cloud(cloud) => f.debug_tuple("Cloud").field(cloud).finish(),
         }
     }
 }
@@ -187,8 +197,19 @@ impl StorageSettings {
             "s3" => s3(&get).map(Self::Bucket),
             "r2" => r2(&get).map(Self::Bucket),
             "b2" => b2(&get).map(Self::Bucket),
+            "otterflo-cloud" => Ok(Self::Cloud(CloudSettings {
+                api_url: get("API_INTERNAL_URL")
+                    .unwrap_or_else(|| crate::cloud::DEFAULT_API_URL.into())
+                    .trim_end_matches('/')
+                    .to_string(),
+                service_token: get("SERVICE_TOKEN").context(
+                    "STORAGE_BACKEND=otterflo-cloud needs SERVICE_TOKEN: the storage service asks \
+                     the product API for Otterflo Cloud storage credentials with it",
+                )?,
+            })),
             other => bail!(
-                "STORAGE_BACKEND={other} isn't a storage backend: pick local, s3, r2 or b2 ({DOCS})"
+                "STORAGE_BACKEND={other} isn't a storage backend: pick local, s3, r2, b2 or \
+                 otterflo-cloud ({DOCS})"
             ),
         }
     }
@@ -197,6 +218,7 @@ impl StorageSettings {
         match self {
             Self::Local { .. } => BackendKind::Local,
             Self::Bucket(bucket) => bucket.kind,
+            Self::Cloud(_) => BackendKind::Cloud,
         }
     }
 
@@ -205,6 +227,7 @@ impl StorageSettings {
         match self {
             Self::Local { dir } => format!("the local folder {}", dir.display()),
             Self::Bucket(bucket) => bucket.describe(),
+            Self::Cloud(_) => "Otterflo Cloud storage".into(),
         }
     }
 
@@ -216,6 +239,7 @@ impl StorageSettings {
                 format!("file://{}", dir.display())
             }
             Self::Bucket(bucket) => format!("{}/{}", bucket.endpoint_url(), bucket.bucket),
+            Self::Cloud(cloud) => format!("otterflo-cloud:{}", cloud.api_url),
         }
     }
 }
@@ -273,7 +297,7 @@ fn bucket(get: &Get, backend: BackendKind) -> anyhow::Result<String> {
     get("S3_BUCKET").with_context(|| {
         format!(
             "S3_BUCKET is not set: the bucket chunks are kept in (STORAGE_BACKEND={}). \
-             STORAGE_BACKEND picks where files go: local, s3, r2 or b2 ({DOCS})",
+             STORAGE_BACKEND picks where files go: local, s3, r2, b2 or otterflo-cloud ({DOCS})",
             backend.name()
         )
     })
@@ -430,6 +454,7 @@ fn is_b2_region(region: &str) -> bool {
 }
 
 /// The object store for `settings`. A local folder is created when it is missing.
+/// `otterflo-cloud` needs its credentials first: [`crate::store::open`] gets them.
 pub fn build(settings: &StorageSettings, tuning: Tuning) -> anyhow::Result<Objects> {
     match settings {
         StorageSettings::Local { dir } => {
@@ -447,10 +472,14 @@ pub fn build(settings: &StorageSettings, tuning: Tuning) -> anyhow::Result<Objec
             Ok(Arc::new(store))
         }
         StorageSettings::Bucket(bucket) => Ok(Arc::new(s3_builder(bucket, tuning)?.build()?)),
+        StorageSettings::Cloud(_) => {
+            bail!("Otterflo Cloud storage needs its credentials from the product API first")
+        }
     }
 }
 
-fn s3_builder(settings: &BucketSettings, tuning: Tuning) -> anyhow::Result<AmazonS3Builder> {
+/// An S3 builder with the retries `tuning` asks for.
+pub(crate) fn tuned(tuning: Tuning) -> AmazonS3Builder {
     let mut builder = AmazonS3Builder::new();
     if tuning == Tuning::Check {
         builder = builder
@@ -465,7 +494,11 @@ fn s3_builder(settings: &BucketSettings, tuning: Tuning) -> anyhow::Result<Amazo
                     .with_timeout(Duration::from_secs(20)),
             );
     }
-    builder = builder
+    builder
+}
+
+fn s3_builder(settings: &BucketSettings, tuning: Tuning) -> anyhow::Result<AmazonS3Builder> {
+    let mut builder = tuned(tuning)
         .with_bucket_name(&settings.bucket)
         .with_region(&settings.region)
         .with_virtual_hosted_style_request(!settings.path_style);
@@ -760,7 +793,10 @@ mod tests {
     fn s3_explains_what_is_wrong() {
         let no_bucket = error(&[]);
         assert!(no_bucket.contains("S3_BUCKET is not set"), "{no_bucket}");
-        assert!(no_bucket.contains("local, s3, r2 or b2"), "{no_bucket}");
+        assert!(
+            no_bucket.contains("local, s3, r2, b2 or otterflo-cloud"),
+            "{no_bucket}"
+        );
         assert!(error(&[("S3_BUCKET", "b")]).contains("S3_REGION is not set"));
         assert!(error(&[("S3_BUCKET", "b"), ("S3_REGION", "auto")]).contains("STORAGE_BACKEND=r2"));
         let scheme = error(&[("S3_ENDPOINT", "objects:7070"), ("S3_BUCKET", "b")]);
@@ -770,7 +806,37 @@ mod tests {
     #[test]
     fn unknown_backends_are_refused() {
         let message = error(&[("STORAGE_BACKEND", "gcs")]);
-        assert!(message.contains("local, s3, r2 or b2"), "{message}");
+        assert!(
+            message.contains("local, s3, r2, b2 or otterflo-cloud"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn otterflo_cloud_asks_the_product_api() {
+        let cloud = settings(&[
+            ("STORAGE_BACKEND", "otterflo-cloud"),
+            ("SERVICE_TOKEN", "service-secret"),
+        ])
+        .unwrap();
+        let StorageSettings::Cloud(inner) = &cloud else {
+            panic!("not otterflo-cloud: {cloud:?}");
+        };
+        assert_eq!(inner.api_url, "http://api:4302");
+        assert_eq!(cloud.kind(), BackendKind::Cloud);
+        assert_eq!(cloud.describe(), "Otterflo Cloud storage");
+        assert_eq!(cloud.place(), "otterflo-cloud:http://api:4302");
+        assert!(!format!("{cloud:?}").contains("service-secret"));
+        let elsewhere = settings(&[
+            ("STORAGE_BACKEND", "Otterflo-Cloud"),
+            ("API_INTERNAL_URL", "http://10.0.0.5:4302/"),
+            ("SERVICE_TOKEN", "service-secret"),
+        ])
+        .unwrap();
+        assert_eq!(elsewhere.place(), "otterflo-cloud:http://10.0.0.5:4302");
+        let message = error(&[("STORAGE_BACKEND", "otterflo-cloud")]);
+        assert!(message.contains("needs SERVICE_TOKEN"), "{message}");
+        assert!(build(&cloud, Tuning::Serve).is_err());
     }
 
     #[test]

@@ -18,6 +18,7 @@ use object_store::path::Path;
 use otterflo_chunk::Hash;
 use otterflo_storage::backend::{self, Tuning};
 use otterflo_storage::objects::{self, Objects};
+use otterflo_storage::store::Storage;
 use otterflo_storage::{migrate, probe};
 use uuid::Uuid;
 
@@ -37,7 +38,8 @@ async fn live(variable: &str) {
         eprintln!("skipped: {variable} is not set");
         return;
     };
-    let settings = migrate::settings_file(file).expect("read the settings file");
+    let storage = migrate::settings_file(file).expect("read the settings file");
+    let settings = storage.backend.clone();
     probe::check_settings(&settings)
         .await
         .unwrap_or_else(|err| panic!("{err:#}"));
@@ -62,12 +64,28 @@ async fn live(variable: &str) {
         ..migrate::Options::default()
     };
     let remote = backend::build(&settings, Tuning::Serve).unwrap();
-    let up = migrate::run(&from, &settings, &options, |_| {}).await;
+    let up = migrate::run(
+        &Storage::plain(from.clone()),
+        &storage,
+        &options,
+        None,
+        |_| {},
+    )
+    .await;
     let back_to = backend::StorageSettings::Local {
         dir: dir.join("to"),
     };
     let down = match &up {
-        Ok(_) => Some(migrate::run(&settings, &back_to, &options, |_| {}).await),
+        Ok(_) => Some(
+            migrate::run(
+                &storage,
+                &Storage::plain(back_to.clone()),
+                &options,
+                None,
+                |_| {},
+            )
+            .await,
+        ),
         Err(_) => None,
     };
     delete_prefix(&remote, workspace).await;

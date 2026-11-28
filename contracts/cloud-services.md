@@ -406,7 +406,7 @@ At `git.otterflo.com`: DNS only, with a public certificate on the git proxy's ow
 
 ## Storage: `STORAGE_BACKEND=otterflo-cloud`
 
-A backend of the storage service, beside `local`, `s3`, `r2` and `b2` (`contracts/object-storage.md`). Only the storage service touches it, so nothing else changes. **Decided 2026-11-28:** a Cloudflare Workers gateway in front of B2; chunks encrypted by the Otterflo server before upload, on by default; subscription tiers with overage in credits.
+A backend of the storage service, beside `local`, `s3`, `r2` and `b2` (`contracts/object-storage.md`). Only the storage service touches it, so nothing else changes. **The storage service's side, the encryption layer and its key commands are built (2026-11-28, stream SE)**; `contracts/object-storage.md` ("Encryption", "Otterflo Cloud credentials") has the exact format and every answer the API's route must give. The route itself is the API's (OF-1). **Decided 2026-11-28:** a Cloudflare Workers gateway in front of B2; chunks encrypted by the Otterflo server before upload, on by default; subscription tiers with overage in credits.
 
 ### Settings and credentials
 
