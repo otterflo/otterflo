@@ -18,7 +18,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | Path | What it is | Stack | Status |
 |---|---|---|---|
 | `apps/web` | The workbench: file tree, chat and previews. The same bundle runs inside the desktop app | React, Vite, shadcn/ui | In progress |
-| `apps/api` | Product API: accounts, workspaces, teams, chats, plugins (app accounts through PrimaryAPI, GitHub, databases), access tokens and the MCP server | NestJS | In progress |
+| `apps/api` | Product API: accounts, workspaces, teams, chats, plugins (app accounts through Otterflo Cloud's connect service or on the server, GitHub, databases), the Otterflo Cloud link, access tokens and the MCP server | NestJS | In progress |
 | `apps/storage` | Storage service: file tree, uploads, versions, Rewind and the live change feed, on a local folder, S3, R2 or B2 | Rust, axum | In progress |
 | `apps/otterflo-agent` | The built-in agent as its own sandbox image, speaking ACP to the runner (`contracts/builtin-agent.md`) | TypeScript, Mastra | In progress |
 | `apps/runner` | Carries out every agent run: a sandbox per conversation (a chat or a task, plus its person), paused between runs, the model, git, storage and package registry proxies, events and approvals. Later it also runs inside a company's own network, next to its database and tools, and gives agents read-only, masked access | Rust | In progress |

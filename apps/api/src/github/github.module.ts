@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CloudModule } from '../cloud/cloud.module.js';
 import { ENV } from '../config/config.module.js';
 import type { Env } from '../config/lib/env.js';
 import { RoutinesModule } from '../routines/routines.module.js';
@@ -21,6 +22,7 @@ import { GITHUB_PROVIDER, type GithubProvider } from './lib/github-provider.js';
 import { DirectGithubProvider } from './services/direct-github.provider.js';
 import { FakeGithubProvider } from './services/fake-github.provider.js';
 import { GithubCheckFixesService } from './services/github-check-fixes.service.js';
+import { GithubCloudEventsService } from './services/github-cloud-events.service.js';
 import { GithubInstallationsService } from './services/github-installations.service.js';
 import { GithubRunsService } from './services/github-runs.service.js';
 import { GithubWebhooksService } from './services/github-webhooks.service.js';
@@ -38,7 +40,7 @@ import { RepoReadsService } from './services/repo-reads.service.js';
  * tools refuse writes in repo folders with RepoMountsService.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule],
+  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule],
   controllers: [GithubController, GithubSetupController, GithubWebhooksController, WorkspaceReposController, ReposController, RepoReadsController, TaskPullRequestsController, GithubInternalController],
   providers: [
     DirectGithubProvider,
@@ -54,6 +56,8 @@ import { RepoReadsService } from './services/repo-reads.service.js';
     RepoMountsService,
     GithubRunsService,
     GithubWebhooksService,
+    // GitHub's deliveries through Otterflo Cloud's events (contracts/cloud-services.md, "GitHub").
+    GithubCloudEventsService,
     // "Fix the failing check": the claim on a task run, checked on GitHub (contracts/github.md).
     GithubCheckFixesService,
     // The reads of a mounted repo: a runner's mirror first, else the provider's REST (contracts/github.md, "Reads").

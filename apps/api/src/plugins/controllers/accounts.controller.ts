@@ -27,14 +27,14 @@ export class WorkspaceAccountsController {
   }
 
   @Post('connect')
-  @ApiOperation({ summary: 'Connect an account through PrimaryAPI', description: 'Anyone for their own, owners and admins for the workspace’s (W121a). Open `url` in a new tab.' })
+  @ApiOperation({ summary: 'Connect an account through Otterflo Cloud', description: 'Anyone for their own, owners and admins for the workspace’s (W121a). Open `url` in a new tab. 409 when the server isn’t linked or plugins are off; 503 when Otterflo Cloud can’t be reached.' })
   @ApiCreatedResponse({ schema: { type: 'object' } })
   connect(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectAccountDto) {
     return this.flows.start(actor, id, body);
   }
 
   @Post('key')
-  @ApiOperation({ summary: 'Connect an account with a pasted key', description: 'Providers PrimaryAPI connects with a key (Stripe). The key goes to PrimaryAPI only.' })
+  @ApiOperation({ summary: 'Connect an account with a pasted key', description: 'Providers the connect service connects with a key (Stripe). The key goes to Otterflo Cloud only.' })
   @ApiCreatedResponse({ schema: { type: 'object' } })
   key(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectWithKeyDto) {
     return this.flows.connectWithKey(actor, id, body);

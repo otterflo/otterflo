@@ -6,6 +6,7 @@ import { ApprovalsModule } from './approvals/approvals.module.js';
 import { RoutinesModule } from './routines/routines.module.js';
 import { AuthModule, AuthProvidersModule, AuthRoutesModule } from './auth/auth.module.js';
 import { ChatsModule } from './chats/chats.module.js';
+import { CloudModule } from './cloud/cloud.module.js';
 import { CommentsModule } from './comments/comments.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
@@ -115,7 +116,9 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     GithubModule,
     // Secrets: environment variables runs get in their sandboxes, values write-only (contracts/secrets.md).
     SecretsModule,
-    // Plugins: app accounts through PrimaryAPI or Otterflo's own IMAP client, the agent tools, PrimaryAPI's events (contracts/plugins.md).
+    // Otterflo Cloud: the server's link, its events reader and the storage service's credentials (contracts/cloud-services.md).
+    CloudModule,
+    // Plugins: app accounts through Otterflo Cloud's connect service or Otterflo's own IMAP client, the agent tools (contracts/plugins.md).
     PluginsModule,
     // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
     OnboardingModule,

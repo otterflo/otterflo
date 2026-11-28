@@ -16,12 +16,12 @@ describe("the hand-off to the provider (W121b)", () => {
 
   it("points the blank tab at the provider, or opens a new one when there is none", () => {
     const tab = { closed: false, location: { href: "" } } as unknown as Window;
-    expect(sendTabTo(tab, "https://primaryapi.example/v1/connect/abc/go")).toBe(true);
-    expect(tab.location.href).toBe("https://primaryapi.example/v1/connect/abc/go");
+    expect(sendTabTo(tab, "https://api.otterflo.example/v1/sign-in/abc")).toBe(true);
+    expect(tab.location.href).toBe("https://api.otterflo.example/v1/sign-in/abc");
     const open = vi.fn(() => ({}) as Window);
-    expect(sendTabTo(null, "https://primaryapi.example/v1/connect/abc/go", open)).toBe(true);
-    expect(open).toHaveBeenCalledWith("https://primaryapi.example/v1/connect/abc/go", "_blank", "noopener");
-    expect(sendTabTo({ closed: true } as Window, "https://primaryapi.example/x", () => null)).toBe(false);
+    expect(sendTabTo(null, "https://api.otterflo.example/v1/sign-in/abc", open)).toBe(true);
+    expect(open).toHaveBeenCalledWith("https://api.otterflo.example/v1/sign-in/abc", "_blank", "noopener");
+    expect(sendTabTo({ closed: true } as Window, "https://api.otterflo.example/x", () => null)).toBe(false);
   });
 
   it("knows the return tab's message", () => {

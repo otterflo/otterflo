@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   accountFacts,
-  accountKindsCount,
   actionOutcome,
   actionPlace,
   addableEntries,
@@ -25,7 +24,6 @@ import {
   statusNote,
   teamList,
   usedByLine,
-  waitingForKey,
 } from "../format";
 import { ACTIONS, ALEX_GMAIL, CATALOG, EMAIL_CARD, EMAIL_INPUT, GITHUB, HELLO_ACCOUNT, HELLO_GMAIL, LINKEDIN, ME, PLUGINS, POST_CARD, POSTGRES } from "./fixtures";
 
@@ -57,7 +55,7 @@ describe("W120's groups", () => {
     expect(connectAction({ ...github, connected: 0 }, "admin")).toBe("github");
     expect(connectAction({ ...postgres, connected: 0 }, "owner")).toBe("postgres");
     expect(connectAction(imap, "member")).toBe("imap");
-    expect(connectAction({ ...imap, available: false, reason: "needs_key" }, "owner")).toBeNull();
+    expect(connectAction({ ...imap, available: false, reason: "not_linked" }, "owner")).toBeNull();
     expect(addableEntries(CATALOG, "member").flatMap((group) => group.entries.map((item) => item.provider))).toEqual([
       "gmail",
       "microsoft",
@@ -158,21 +156,6 @@ describe("W122, an account", () => {
     expect(actionPlace({ ...ACTIONS[0]!, person: { userId: "u-dana", name: "Dana Brooks" }, where: { kind: "folder", path: "/Sales/Leads" } })).toBe(
       "Claude Code for Dana · Sales › Leads",
     );
-  });
-});
-
-describe("W124a and W124b", () => {
-  it("counts the accounts that wait for the key, by group", () => {
-    const catalog = { ...CATALOG, entries: CATALOG.entries.map((entry) => (entry.via === "primaryapi" ? { ...entry, available: false, reason: "needs_key" as const } : entry)) };
-    expect(waitingForKey(catalog).map((group) => [group.title, group.entries.length])).toEqual([
-      ["Email", 2],
-      ["Dev and chat", 1],
-      ["Social", 2],
-      ["Ads", 2],
-      ["Commerce", 1],
-      ["More", 1],
-    ]);
-    expect(accountKindsCount(CATALOG)).toBe(9);
   });
 });
 

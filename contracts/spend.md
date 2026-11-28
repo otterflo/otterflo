@@ -151,7 +151,7 @@ The model proxy (`contracts/agent-runs.md`, "Model proxy") never spends money it
 
 ## Plugin calls
 
-**Status: contract, 2026-11-28, changed the same day for Otterflo Cloud (`contracts/plugins.md`, "Spend"; `contracts/cloud-services.md`, "Billing hooks"). Not built.**
+**Status: contract, 2026-11-28, changed the same day for Otterflo Cloud (`contracts/plugins.md`, "Spend"; `contracts/cloud-services.md`, "Billing hooks"). No money, built 2026-11-28 (stream OF-1): plugin calls hold and charge nothing, and `plugin_calls.cost_cents` and `credits` stay 0. Not built: `usage.plugins` in runs and Usage.**
 
 **Decided 2026-11-28, until plugin pricing is set with Otterflo Cloud's prices: plugin calls through Otterflo Cloud's connect service are part of the server's or the workspace's plan, so they count no money here.** Providers that charge per call (X) stay off until priced. The cloud keeps a usage record of each call and refuses calls past the plan's limits (`plan_limit`) before they run.
 

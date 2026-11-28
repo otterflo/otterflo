@@ -11,17 +11,9 @@ export class UsedByEntryDto {
   folder?: string | null;
 }
 
-/** PUT …/plugins/primaryapi (contracts/plugins.md, "The key"). */
-export class SetPrimaryApiKeyDto {
-  @ApiProperty({ description: 'A PrimaryAPI API key with full access and Connected apps turned on. Never returned.', example: 'pa_live_…' })
-  @IsString()
-  @MaxLength(512)
-  key: string;
-}
-
 /** POST …/plugins/accounts/connect (W121a). */
 export class ConnectAccountDto {
-  @ApiProperty({ example: 'linkedin', description: "PrimaryAPI's provider id, as the catalog lists it." })
+  @ApiProperty({ example: 'linkedin', description: "The connect service's provider id, as the catalog lists it." })
   @IsString()
   @MaxLength(40)
   provider: string;
@@ -38,13 +30,13 @@ export class ConnectAccountDto {
 
 /** POST …/plugins/accounts/key ("With a key"). */
 export class ConnectWithKeyDto extends ConnectAccountDto {
-  @ApiProperty({ description: "The provider's key: it goes to PrimaryAPI only, never stored or logged here." })
+  @ApiProperty({ description: "The provider's key: it goes to Otterflo Cloud only, never stored or logged here." })
   @IsString()
   @MaxLength(512)
   apiKey: string;
 }
 
-/** POST …/plugins/accounts/imap (W123): PrimaryAPI's ImapCredentialsSchema, plus who owns it and who uses it. */
+/** POST …/plugins/accounts/imap (W123): the connect service's mail login, plus who owns it and who uses it. */
 export class ConnectMailboxDto {
   @ApiProperty({ enum: ['me', 'workspace'] })
   @IsIn(['me', 'workspace'])

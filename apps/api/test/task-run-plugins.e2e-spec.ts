@@ -1,4 +1,4 @@
-// Task runs' app accounts (contracts/plugins.md, "Task runs"), with the fake PrimaryAPI: no call
+// Task runs' app accounts (contracts/plugins.md, "Task runs"), with the fake Otterflo Cloud: no call
 // leaves the test. Everyone on a task's team sees its runs, so a task run uses only the accounts
 // every member of the team could use: someone's own account only in a one-person team. The suite
 // plays the runner (a run's context and its MCP calls on its run token) and the browser
@@ -6,6 +6,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { linkWithKey, resetCloud, serverAdminEmail, signUpWith } from './setup/cloud.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -13,7 +14,8 @@ process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
 // A write card holds its call for 3 seconds here (5 minutes by default), then waits in the Inbox.
 process.env.MCP_APPROVAL_TIMEOUT_SECONDS = '3';
 
-const KEY = 'pa_live_teams_0001abcd';
+const KEY = 'ofck_test_teams_0001abcd';
+const ADMIN_EMAIL = serverAdminEmail();
 type Json = Record<string, any>;
 type Person = Awaited<ReturnType<TestApp['signUp']>> & { key: string };
 type ToolResult = { isError?: boolean; content: Array<{ type: string; text: string }> };
@@ -58,7 +60,7 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
   let leads: Json;
   let samGmail: string;
   let linkedin: string;
-  let fake: import('../src/plugins/lib/fake-primaryapi-client.js').FakePrimaryApiClient;
+  let fake: import('../src/plugins/lib/fake-connect-client.js').FakeConnect;
   const clients: Client[] = [];
 
   const join = async (person: Awaited<ReturnType<TestApp['signUp']>>, role: string): Promise<Person> => {
@@ -107,14 +109,13 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
   };
   const kept = async (runId: string) => (await t.db.query(`SELECT shared, plugin_accounts FROM run_storage_scopes WHERE run_id = $1`, [runId])).rows[0];
   const names = async (client: Client) => ((await tool(client, 'list_plugins', { kind: 'account' })).body!.plugins as Json[]).map((plugin) => plugin.name);
-  const gmailCalls = () => fake.calls.filter((call) => call.sku.startsWith('gmail.')).length;
-  const sends = () => fake.calls.filter((call) => call.sku === 'gmail.send').length;
+  const gmailCalls = () => fake.calls.filter((call) => call.api.startsWith('gmail.')).length;
+  const sends = () => fake.calls.filter((call) => call.api === 'gmail.send').length;
 
   beforeAll(async () => {
-    t = await startTestApp({ env: { PRIMARYAPI_PROVIDER: 'fake', IMAP_PLUGIN: 'fake' } });
-    const { PrimaryApiService } = await import('../src/plugins/services/primaryapi.service.js');
-    fake = t.app.get(PrimaryApiService).fake!;
-    fake.reset();
+    t = await startTestApp({ env: { OTTERFLO_CLOUD: 'fake', IMAP_PLUGIN: 'fake', SERVER_ADMIN_EMAILS: ADMIN_EMAIL } });
+    const { ConnectService } = await import('../src/plugins/services/connect.service.js');
+    fake = t.app.get(ConnectService).fake!;
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
@@ -131,7 +132,8 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     support = await team('Support', 'violet', [sam]);
     leads = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: sales.id, name: 'Leads' }).expect(201)).body;
 
-    await alex.agent.put(`/v1/workspaces/${ws}/plugins/primaryapi`).send({ key: KEY }).expect(200);
+    await resetCloud(t);
+    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY);
     samGmail = await connect(sam, { provider: 'gmail', owner: 'me' }, 'sam@acme.example');
     linkedin = await connect(alex, { provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: sales.id }] }, 'Acme');
     // The workspace's Slack, for one folder of Sales only.

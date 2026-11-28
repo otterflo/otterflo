@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import { ACTIONS, CATALOG, EMAIL_CARD, EMAIL_INPUT, HELLO_ACCOUNT, LINK_CONNECTED, LINK_NONE, ME, PLUGINS, POST_CARD, TEAMS } from "./fixtures";
+import { ACTIONS, CATALOG, EMAIL_CARD, EMAIL_INPUT, HELLO_ACCOUNT, ME, PLUGINS, POST_CARD, TEAMS } from "./fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
 
@@ -24,7 +24,6 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
 const { PluginsPage } = await import("../plugins-page");
 const { AccountView } = await import("../account-page");
 const { cardImageSrc, PluginApprovalCard } = await import("../approval-card");
-const { appRows } = await import("../primaryapi-card");
 const { pluginKeys } = await import("../api");
 const { queryKeys } = await import("@/lib/api/queries");
 const { taskKeys } = await import("@/features/tasks/queries");
@@ -39,11 +38,10 @@ function render(element: ReturnType<typeof createElement>, seed: (client: QueryC
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
-const page = (link: typeof LINK_NONE | null, catalog = CATALOG, plugins = PLUGINS) =>
+const page = (_link: null, catalog = CATALOG, plugins = PLUGINS) =>
   render(createElement(PluginsPage), (client) => {
     client.setQueryData(pluginKeys.list("ws-1"), plugins);
     client.setQueryData(pluginKeys.catalog("ws-1"), catalog);
-    client.setQueryData(pluginKeys.primaryApi("ws-1"), link ?? { mode: "deployment", status: "connected", host: null, key: null, account: null, apps: null, redirectBase: null, links: null });
   });
 
 describe("Settings › Plugins (W120)", () => {
@@ -74,50 +72,17 @@ describe("Settings › Plugins (W120)", () => {
     role = "owner";
   });
 
-  it("asks an owner of a self-hosted server for a PrimaryAPI key, with what it opens (W124a)", () => {
+  it("shows no Connect chips for app accounts while the server isn't linked to Otterflo Cloud; IMAP, GitHub and Postgres stay", () => {
     role = "owner";
-    const waiting = { primaryapi: { mode: "workspace" as const, ready: false }, entries: CATALOG.entries.map((entry) => (entry.via === "primaryapi" ? { ...entry, available: false, reason: "needs_key" as const, connected: 0 } : { ...entry, connected: 0 })) };
-    const html = page(LINK_NONE, waiting, []);
-    expect(html).toContain("Self-hosted · otterflo.acme.example");
-    expect(html).toContain("Power plugins with PrimaryAPI");
-    expect(html).toContain("PrimaryAPI key");
-    expect(html).toContain("Save key");
-    expect(html).toContain("Get a key at primaryapi.com");
-    expect(html).toContain("Ready when the key is in");
-    expect(html).toContain("IMAP email works without a key");
-    expect(html).toContain("Postgres works without a key");
-    expect(html).not.toContain("Add plugin");
-    // An admin sees what waits for the key, not the key's form.
-    role = "admin";
-    expect(page(LINK_NONE, waiting, [])).not.toContain("Save key");
-    role = "owner";
-  });
-
-  it("shows the key, the plan, the balance and the workspace's own apps once the key is in (W124b)", () => {
-    role = "owner";
-    const html = page(LINK_CONNECTED, { ...CATALOG, primaryapi: { mode: "workspace", ready: true } });
-    expect(html).toContain("Powered by PrimaryAPI");
-    expect(html).toContain("pa_live_…8f2c");
-    expect(html).toContain("added by Alex Morgan on Nov 27");
-    expect(html).toContain("48,200");
-    expect(html).toContain("6,940");
-    expect(html).toContain("Your own OAuth apps");
-    expect(html).toContain("Acme Agents");
-    expect(html).toContain("Custom · Active");
-    expect(html).toContain("Draft · Untested");
-    expect(html).toContain("Google and 2 more");
-    expect(html).toContain("https://otterflo.acme.example/oauth");
-    expect(html).toContain("…/oauth/github/callback");
-    expect(html).toContain("All 9 kinds of account can connect now, same list as Otterflo cloud.");
-    expect(html).toContain("hello@acme.example");
-  });
-
-  it("groups the apps: the workspace's own and drafts one row each, the managed ones in one", () => {
-    expect(appRows(LINK_CONNECTED.apps!).map((row) => [row.name, row.line, row.state])).toEqual([
-      ["GitHub", "Your app · Acme Agents", "yours"],
-      ["Slack", "Plugin Connector until your draft passes a test", "draft"],
-      ["Google and 2 more", "Plugin Connector", "managed"],
-    ]);
+    const notLinked = {
+      cloud: { mode: "self_hosted" as const, ready: false, canLink: true },
+      entries: CATALOG.entries.map((entry) => (entry.via === "cloud" ? { ...entry, available: false, reason: "not_linked" as const, connected: 0 } : { ...entry, connected: 0 })),
+    };
+    const html = page(null, notLinked, []);
+    expect(html).not.toContain('aria-label="Connect Microsoft email"');
+    expect(html).toContain('aria-label="Connect IMAP email"');
+    expect(html).toContain('aria-label="Connect Postgres"');
+    expect(html).not.toContain("PrimaryAPI");
   });
 });
 

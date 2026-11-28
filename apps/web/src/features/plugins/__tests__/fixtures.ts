@@ -1,5 +1,5 @@
 // Sample plugins for the tests (contracts/plugins.md), with Acme's sample people and teams.
-import type { Account, CatalogEntry, Plugin, PluginAction, PluginApproval, PluginCatalog, PrimaryApiLink } from "../types";
+import type { Account, CatalogEntry, Plugin, PluginAction, PluginApproval, PluginCatalog } from "../types";
 
 export const ME = { id: "u-alex", name: "Alex Morgan" };
 
@@ -13,7 +13,7 @@ export const TEAMS = {
 const base = {
   status: "connected" as const,
   statusMessage: null,
-  via: "primaryapi" as const,
+  via: "cloud" as const,
   createdBy: { userId: "u-dana", name: "Dana Brooks" },
   createdAt: "2026-11-20T10:00:00Z",
   lastUsedAt: null,
@@ -102,7 +102,7 @@ const entry = (provider: string, name: string, group: CatalogEntry["group"], ext
   provider,
   name,
   group,
-  via: "primaryapi",
+  via: "cloud",
   available: true,
   reason: null,
   authMethods: ["oauth"],
@@ -111,7 +111,7 @@ const entry = (provider: string, name: string, group: CatalogEntry["group"], ext
 });
 
 export const CATALOG: PluginCatalog = {
-  primaryapi: { mode: "deployment", ready: true },
+  cloud: { mode: "hosted", ready: true, canLink: false },
   entries: [
     entry("gmail", "Gmail", "email", { connected: 2 }),
     entry("microsoft", "Microsoft email", "email"),
@@ -169,7 +169,7 @@ export const ACTIONS: PluginAction[] = [
     waitingFor: null,
     approvalId: "ap1",
     runId: "r1",
-    credits: 1,
+    items: 1,
     at: "2026-11-28T11:56:00Z",
   },
   {
@@ -186,35 +186,10 @@ export const ACTIONS: PluginAction[] = [
     waitingFor: null,
     approvalId: null,
     runId: "r2",
-    credits: 1,
+    items: 1,
     at: "2026-11-28T11:48:00Z",
   },
 ];
-
-export const LINK_NONE: PrimaryApiLink = {
-  mode: "workspace",
-  status: "none",
-  host: "otterflo.acme.example",
-  key: null,
-  account: null,
-  apps: null,
-  redirectBase: "https://otterflo.acme.example/oauth",
-  links: { dashboard: "https://primaryapi.example/dashboard", keys: "https://primaryapi.example/keys", topUp: "https://primaryapi.example/billing", addApp: "https://primaryapi.example/apps" },
-};
-
-export const LINK_CONNECTED: PrimaryApiLink = {
-  ...LINK_NONE,
-  status: "connected",
-  key: { last4: "8f2c", addedBy: { userId: ME.id, name: ME.name }, addedAt: "2026-11-27T09:00:00Z" },
-  account: { workspaceName: "Acme", plan: { name: "Pro", interval: "monthly" }, balance: { credits: 48200 }, usedThisMonth: { credits: 6940 } },
-  apps: [
-    { provider: "github", providerName: "GitHub", app: "yours", name: "Acme Agents" },
-    { provider: "slack", providerName: "Slack", app: "draft", name: "Acme Agents" },
-    { provider: "google-calendar", providerName: "Google", app: "managed", name: null },
-    { provider: "gmail", providerName: "Gmail", app: "managed", name: null },
-    { provider: "linkedin", providerName: "LinkedIn", app: "managed", name: null },
-  ],
-};
 
 const BODY = (name: string) => `Hi ${name}, thanks for trying Acme this week. Want 15 minutes on Thursday?\n\nDana Brooks, Acme`;
 

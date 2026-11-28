@@ -12,25 +12,13 @@ function recorder(answer: unknown = {}) {
 }
 
 describe("the Plugins API (contracts/plugins.md)", () => {
-  it("reads the grouped list, the catalog and the PrimaryAPI link", async () => {
+  it("reads the grouped list and the catalog", async () => {
     const { calls, api } = recorder({ plugins: [{ id: "p1" }] });
     expect(await api.list("ws 1")).toEqual([{ id: "p1" }]);
     await api.catalog("ws-1");
-    await api.primaryApi("ws-1");
     expect(calls).toEqual([
       { method: "GET", path: "/v1/workspaces/ws%201/plugins" },
       { method: "GET", path: "/v1/workspaces/ws-1/plugins/catalog" },
-      { method: "GET", path: "/v1/workspaces/ws-1/plugins/primaryapi" },
-    ]);
-  });
-
-  it("saves and removes the workspace's PrimaryAPI key (W124a, W124b)", async () => {
-    const { calls, api } = recorder();
-    await api.saveKey("ws-1", "pa_live_example");
-    await api.removeKey("ws-1");
-    expect(calls).toEqual([
-      { method: "PUT", path: "/v1/workspaces/ws-1/plugins/primaryapi", body: { key: "pa_live_example" } },
-      { method: "DELETE", path: "/v1/workspaces/ws-1/plugins/primaryapi" },
     ]);
   });
 

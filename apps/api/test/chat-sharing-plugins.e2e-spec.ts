@@ -1,15 +1,17 @@
-// App accounts in shared chats (contracts/chat-sharing.md, "Plugins"), with the fake PrimaryAPI: no
+// App accounts in shared chats (contracts/chat-sharing.md, "Plugins"), with the fake Otterflo Cloud: no
 // call leaves the test. The suite plays the runner (a chat run's events, and its MCP calls on its
 // run token) and the browser (connecting accounts through the fake consent screen).
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { linkWithKey, resetCloud, serverAdminEmail, signUpWith } from './setup/cloud.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
 
-const KEY = 'pa_live_sharing_0001abcd';
+const KEY = 'ofck_test_sharing_0001abcd';
+const ADMIN_EMAIL = serverAdminEmail();
 type Person = Awaited<ReturnType<TestApp['signUp']>> & { key: string };
 type Json = Record<string, any>;
 const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
@@ -99,7 +101,7 @@ describe('app accounts in shared chats (e2e)', () => {
   };
 
   beforeAll(async () => {
-    t = await startTestApp({ env: { PRIMARYAPI_PROVIDER: 'fake', IMAP_PLUGIN: 'fake' } });
+    t = await startTestApp({ env: { OTTERFLO_CLOUD: 'fake', IMAP_PLUGIN: 'fake', SERVER_ADMIN_EMAILS: ADMIN_EMAIL } });
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
@@ -111,7 +113,8 @@ describe('app accounts in shared chats (e2e)', () => {
     sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'orange' }).expect(201)).body;
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${sales.id}/members`).send({ userId: sam.userId }).expect(204);
 
-    await alex.agent.put(`/v1/workspaces/${ws}/plugins/primaryapi`).send({ key: KEY }).expect(200);
+    await resetCloud(t);
+    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY);
     samGmail = await connect(sam, { provider: 'gmail', owner: 'me' }, 'sam.taylor@acme.example');
     linkedin = await connect(alex, { provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: general.id, folder: null }] }, 'Acme Sharing');
 

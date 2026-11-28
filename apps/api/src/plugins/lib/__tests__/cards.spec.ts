@@ -8,6 +8,7 @@ const facts = {
   agentName: 'Claude Code',
   api: { sku: 'gmail.send', title: 'Send an email' },
   ability: 'send' as const,
+  roles: { to: 'recipients', cc: 'cc', bcc: 'bcc', subject: 'subject', text: 'body' },
 };
 
 describe('write cards (W125)', () => {
@@ -42,6 +43,7 @@ describe('write cards (W125)', () => {
       accountName: 'Acme',
       api: { sku: 'linkedin.create_post', title: 'Post to LinkedIn' },
       ability: 'post',
+      roles: { text: 'text', media: 'media', visibility: 'visibility' },
       inputs: [{ text: 'Checkout is twice as fast this month.', media: [{ url: 'https://acme.example/release.png', alt: 'November release' }], visibility: 'public' }],
     });
     expect(card.title).toBe('Post to LinkedIn as Acme?');
@@ -49,8 +51,19 @@ describe('write cards (W125)', () => {
     expect(card.notes).toEqual(['Text and 1 image · public']);
   });
 
-  it('shows anything else as fields, without the connection', () => {
-    const card = buildCard({ ...facts, provider: 'google-ads', providerName: 'Google Ads', accountName: 'Acme', api: { sku: 'google-ads.update_campaign_budget', title: 'Change a campaign budget' }, ability: 'spend', inputs: [{ campaignId: '42', amountMicros: 5_000_000 }] });
+  it('shows a chat post as a message to its channel', () => {
+    const card = buildCard({ ...facts, provider: 'slack', providerName: 'Slack', accountName: 'Acme', api: { sku: 'slack.post_message', title: 'Post in a channel' }, ability: 'post', roles: { channel: 'channel', text: 'text' }, inputs: [{ channel: '#support', text: 'On it.' }] });
+    expect(card.title).toBe('Send a message in #support?');
+    expect(card.preview).toEqual({ kind: 'message', to: '#support', text: 'On it.', paths: { to: 'channel', text: 'text' } });
+  });
+
+  it('shows an API without input roles as fields, whatever it does', () => {
+    const card = buildCard({ ...facts, roles: null, inputs: [{ to: 'riley@northwind.example', subject: 'Hi' }] });
+    expect(card.preview.kind).toBe('fields');
+  });
+
+  it('shows anything else as fields', () => {
+    const card = buildCard({ ...facts, provider: 'google-ads', providerName: 'Google Ads', accountName: 'Acme', api: { sku: 'google-ads.update_campaign_budget', title: 'Change a campaign budget' }, ability: 'spend', roles: { campaignId: 'target', amountMicros: 'amount' }, inputs: [{ campaignId: '42', amountMicros: 5_000_000 }] });
     expect(card.title).toBe('Change a campaign budget as Acme?');
     expect(card.preview).toEqual({ kind: 'fields', rows: [{ label: 'campaignId', value: '42' }, { label: 'amountMicros', value: '5000000' }], paths: { campaignId: 'campaignId', amountMicros: 'amountMicros' } });
   });

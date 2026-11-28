@@ -92,6 +92,16 @@ export class StorageInternalClient {
     );
   }
 
+  /** The storage key's versions (contracts/object-storage.md, "For Settings › Otterflo Cloud"). Never key material. */
+  storageKey(): Promise<{ encryption: 'on' | 'off'; versions: Array<{ version: number; madeAt: string; current: boolean }> }> {
+    return this.run('read the storage key’s versions', () => storageJson(this.baseUrl, '/internal/v1/storage-key', { token: this.token }));
+  }
+
+  /** The storage key file's text, for a server admin's backup. The caller checks who asks and records it; never log it. */
+  exportStorageKey(): Promise<string> {
+    return this.run('export the storage key', async () => (await storageFetch(this.baseUrl, '/internal/v1/storage-key/export', { method: 'POST', token: this.token })).text());
+  }
+
   private async run<T>(action: string, call: () => Promise<T>, conflictMessage?: string): Promise<T> {
     try {
       return await call();

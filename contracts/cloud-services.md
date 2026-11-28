@@ -1,6 +1,6 @@
 # Otterflo Cloud services
 
-**Status: contract, 2026-11-28 (stream CC). Not built.** It replaces the PrimaryAPI link in `contracts/plugins.md` and the `primaryapi` placeholder in `contracts/github.md`, adds Otterflo Cloud models (`contracts/agent-runs.md`) and `STORAGE_BACKEND=otterflo-cloud` (`contracts/object-storage.md`). **Decisions of 2026-11-28 are applied** (the founder's and the lead's, "Decisions"): each is marked **Decided 2026-11-28**. Values still marked **Proposed** are defaults nobody has confirmed yet. The cloud side is built in the private `otterflo-cloud` repository (its `docs/port-from-primaryapi.md`); nothing there is needed to self-host. Screens need Paper boards first ("Screens").
+**Status: contract, 2026-11-28 (stream CC). The server's side of linking, the key, identity, the events reader, the connect client, the storage service's credentials, the storage key for Settings and the fake cloud are built 2026-11-28 (stream OF-1, `apps/api/src/cloud`, `apps/api/src/plugins`); "As built (OF-1)" lists what the build settled or reads differently. Not built yet: the models service and the GitHub `cloud` provider (stream OF-2), the screens (stream OF-3, boards W126 to W135b).** It replaces the PrimaryAPI link in `contracts/plugins.md` and the `primaryapi` placeholder in `contracts/github.md`, adds Otterflo Cloud models (`contracts/agent-runs.md`) and `STORAGE_BACKEND=otterflo-cloud` (`contracts/object-storage.md`). **Decisions of 2026-11-28 are applied** (the founder's and the lead's, "Decisions"): each is marked **Decided 2026-11-28**. Values still marked **Proposed** are defaults nobody has confirmed yet. The cloud side is built in the private `otterflo-cloud` repository (its `docs/port-from-primaryapi.md`); nothing there is needed to self-host. Screens need Paper boards first ("Screens").
 
 Otterflo Cloud is four optional services that a self-hosted Otterflo server can use with one key, and that hosted Otterflo (app.otterflo.com) uses internally:
 
@@ -47,7 +47,7 @@ The preferred way, like an OAuth sign-in with PKCE.
 
 1. **Start.** A server admin presses **Link this server**. `POST /v1/server/cloud/link` `{ services? }` (default all four) makes a link request: a `state` (32 random bytes, base64url, stored as its SHA-256) and a PKCE `verifier` (stored sealed), and answers `{ id, url, expiresAt }` (30 minutes). `url` is `https://app.otterflo.com/link?server=<serverId>&name=<server name>&host=<WEB_URL host>&return=<API_PUBLIC_URL>/v1/server/cloud/link/return&state=<state>&challenge=<S256(verifier)>&services=plugins,models,github,storage&version=<release>`. The web app opens it in a new tab (a blank tab on the click, then pointed at `url`, as for plugin sign-ins).
 2. **At app.otterflo.com.** The person signs in or signs up, picks a plan (or keeps theirs), and sees what each service sends to the cloud ("Security and privacy"), with the server's name and host large ("Link Acme's server at otterflo.acme.example?"). They can untick services. **Link** confirms.
-3. **Return.** The cloud makes the instance and a one-time code (10 minutes, single use) and sends the browser to `return?code=<code>&state=<state>`, or `?error=<code>&state=<state>` (`access_denied`, `expired`, `plan_required`). `return` must be `https` (or `http` on `localhost` and `*.localhost` for the cloud's test accounts only).
+3. **Return.** The cloud makes the instance and a one-time code (10 minutes, single use) and sends the browser to `return?code=<code>&state=<state>`, or `?error=<code>&state=<state>` (`access_denied`, `expired`, `plan_required`). `return` must be `https`; `http` to `localhost` and `*.localhost` is allowed only by a development flag of the cloud's, refused in production. **Every link makes a new instance, even for the same server** (the server then revokes the old one, below); the approved services live on the instance, not on the key.
 4. **Exchange.** `GET /v1/server/cloud/link/return` (public: the state is the authority) finds the request by `state`, then calls `POST https://api.otterflo.com/v1/instance/link-codes/exchange` `{ code, verifier, serverId }`, and gets `{ instanceId, key, account: { name }, plan: { name }, services, eventsSecret }`. It seals and stores the key ("The key"), registers the server's workspaces ("Identity"), and answers `302` to `WEB_URL/link-done?status=linked` (a tab that tells the first one over the `otterflo-cloud` `BroadcastChannel` and closes, as `/plugins/connected` does), or `?status=error&reason=`.
 5. **Back in Otterflo.** Settings › Otterflo Cloud polls `GET /v1/server/cloud/link/:id` every 2 seconds while it waits, then shows the server linked.
 
@@ -81,7 +81,7 @@ The fallback, for a server whose admin can't open a browser on it. On app.otterf
 
 | Who | What | Effect |
 |---|---|---|
-| Server admin | **Rotate key** (`POST /v1/server/cloud/key/rotate`) | The server asks `POST /v1/instance/keys`, stores the new key, then the cloud revokes the old one after its first use of the new one (at most 24 hours later) |
+| Server admin | **Rotate key** (`POST /v1/server/cloud/key/rotate`) | The server asks `POST /v1/instance/keys`, stores the new key and uses it at once. The old key stops at the new key's first use or after 24 hours, whichever comes first. An instance has at most two live keys (the one that asked and the new one; any other stops at once). `Idempotency-Key` doesn't replay a rotation: a repeat mints a newer key |
 | Server admin | **Unlink** (`DELETE /v1/server/cloud`) | `DELETE /v1/instance`: the key is revoked at once ("What unlinking does"). Refused (`409` `storage_in_use`) while `STORAGE_BACKEND=otterflo-cloud`: move the files first (`otterflo-storage migrate`) |
 | The account | **Revoke** on app.otterflo.com, Linked servers | The key is revoked at once. The server's next call gets `401` `instance_revoked`; Settings shows "Unlinked from Otterflo Cloud by the account on Nov 28" with Link again |
 | The cloud | Abuse or a key seen leaked | The same as Revoke, with a reason |
@@ -105,7 +105,7 @@ The fallback, for a server whose admin can't open a browser on it. On app.otterf
 | The server | `serverId`: a UUID the API makes on its first start and keeps (`server_identity`). Sent on every request as `Otterflo-Server`. The instance is bound to it at link |
 | The instance | `instanceId` (`ins_` plus 26 base32 characters), the cloud's; given at link. The key names it |
 | Its address | `WEB_URL` and `API_PUBLIC_URL`, given at link and on every start (`PUT /v1/instance` `{ name, webUrl, apiUrl, version }`). Sign-in returns are allowed only to `API_PUBLIC_URL` |
-| A workspace | Its Otterflo UUID, sent as `Otterflo-Workspace` on workspace routes. Registered with `PUT /v1/instance/workspaces/:workspaceId` `{ name, slug }` at link, when one is made or renamed, and on first use; `DELETE` when one is deleted, which revokes its accounts and forgets its GitHub link |
+| A workspace | Its Otterflo UUID, sent as `Otterflo-Workspace` on workspace routes. Registered with `PUT /v1/instance/workspaces/:workspaceId` `{ name, slug }` at link, when one is made or renamed, and on first use; `DELETE` when one is deleted, which revokes its accounts and forgets its GitHub link. **As built:** at link, in the hourly floor, and before each API instance's first workspace route for it, again whenever its name or address changed since (a rename is sent with its next request); workspaces can't be deleted yet, so nothing sends `DELETE` |
 | A plugin account | Its Otterflo UUID (`plugin_accounts.id`), sent as `accountId`. The cloud keys everything by (instance, workspace, account) |
 
 ### Product API routes
@@ -118,16 +118,22 @@ The fallback, for a server whose admin can't open a browser on it. On app.otterf
 | `DELETE /v1/server/cloud/link/:id` | Its person | | `204` |
 | `GET /v1/server/cloud/link/return` | Public (a browser) | The cloud's query | `302` to `WEB_URL/link-done?status=` |
 | `PUT /v1/server/cloud/key` | Server admins, signed in | `{ key }` | `200` CloudLink. `400`, `409`, `503` as above |
-| `PATCH /v1/server/cloud` | Server admins, signed in | `{ name?, services?: { plugins?, models?, github?, storage? } }` | `200` CloudLink. Turning a service off works at once. Turning on one the key lacks answers `202` `{ url }`: the account approves it at app.otterflo.com/link, as in "Sign-in and return" |
+| `PATCH /v1/server/cloud` | Server admins, signed in | `{ name?, services?: { plugins?, models?, github?, storage? } }` | `200` CloudLink. Turning a service off works at once. Turning on one the instance lacks answers `202` `{ url }` and keeps the switch on: the account approves it on app.otterflo.com (`/link?server=&instance=&services=&approve=1`, **as built**: the same instance, no new link), and `instance.updated` brings the approval back |
 | `POST /v1/server/cloud/key/rotate` | Server admins, signed in | | `200` CloudLink |
 | `DELETE /v1/server/cloud` | Server admins, signed in | | `204`. `409` `storage_in_use` |
+| `GET /v1/server/storage-key` | Server admins, signed in | | `200` StorageKey (below). `Cache-Control: no-store` |
+| `POST /v1/server/storage-key/export` | Server admins, signed in within the last 10 minutes | | `200` the key file (`text/plain`, `Content-Disposition: attachment; filename="otterflo-storage-key.txt"`, `Cache-Control: no-store`). `403` `forbidden` with `reason: "reauthenticate"` for an older sign-in; `429` past 5 an hour per person; `400` with encryption off. Every download is recorded (`storage_key_events`) |
+| `POST /v1/server/storage-key/kept` | Server admins, signed in | `{ version }` | `200` StorageKey: the admin kept a copy of that version outside the server, which ends the backup banner |
 
 CloudLink:
 
 | Field | Notes |
 |---|---|
 | `mode` | `hosted` (`OTTERFLO_CLOUD_SERVICE_TOKEN`), `self_hosted` or `off` (`OTTERFLO_CLOUD=off`) |
-| `status` | `none`, `linked`, `key_refused`, `revoked` or `unreachable` |
+| `status` | `none`, `linked`, `key_refused`, `revoked`, `unreachable` (no answer for 5 minutes) or `upgrade_required` (**as built**: the cloud answered `426`) |
+| `statusAt`, `statusReason` | **As built:** when `status` last changed ("Unlinked … on Nov 28", "since 10:42"), and why: `account` for a revoke; null otherwise |
+| `checkedAt` | **As built:** the last answer from the cloud or event read |
+| `limits` | **As built:** `[{ service, meter, state: "warning" \| "reached", resetsAt }]` from `usage.limit`, for the banners; a `reached` one makes its service's `state` `plan_limit` |
 | `canManage` | The caller is a server admin |
 | `server` | `{ id, name, host }` |
 | `account` | `{ name, plan: { name } }` or null |
@@ -137,7 +143,9 @@ CloudLink:
 | `usage` | This calendar month (UTC), from `GET /v1/instance/usage`: `{ plugins: { calls }, models: { inputTokens, outputTokens, allowance: { used, limit } }, github: { gitBytes }, storage: { bytes } }`. Server admins |
 | `links` | `{ manage, billing }`: the account's pages on app.otterflo.com |
 
-In `hosted` and `off` mode every field but `mode`, `status` and `services` is null.
+In `hosted` and `off` mode every field but `mode`, `status`, `services` and `limits` is null.
+
+StorageKey (**built**, for W135a and W135b): `{ encryption: "on" | "off", versions: [{ version, madeAt, current }] (newest first, never key material), kept: { by: { userId, name }, at, version } | null, lastExport: { by: { userId, name }, at } | null, needsBackup }`. `needsBackup` is true while encryption is on and nobody said they kept the current version. The product API reads the versions and the file from the storage service (`contracts/object-storage.md`, "For Settings › Otterflo Cloud"); the file passes through the API only on its way to the admin's browser, never stored or logged.
 
 ### Hosted Otterflo
 
@@ -159,17 +167,21 @@ What every service shares.
 
 | Status, code | When |
 |---|---|
-| `400 invalid` | A body or input that doesn't fit (the API's own words in `message`) |
+| `400 invalid` | A body or input that doesn't fit (the API's own words in `message`; `details.issues` lists the fields), or a key's request without `Otterflo-Server` |
+| `400 invalid_grant` | A link code that is wrong, used or expired, the wrong verifier, or another server's code: any refused exchange |
 | `401 unauthorized`, `401 instance_revoked` | No key or a wrong one; a revoked instance |
 | `403 server_mismatch` | The key is bound to another `Otterflo-Server` |
 | `403 service_off` | The key lacks the service, or the server turned it off |
 | `403 plan_limit` | A plan limit is reached ("Billing hooks"). `details`: `{ service, meter, limit, used, resetsAt, manageUrl }`. Never charged |
 | `403 account_needs_reconnect`, `403 missing_capability` | A plugin account's provider refused its token, or lacks what the call needs |
-| `404 not_found` | Anything of another instance or workspace, or nothing there |
+| `404 not_found` | Anything of another instance or workspace, or nothing there. A workspace route for a workspace the instance hasn't registered answers `details.workspace: "not_registered"`: the server registers it and tries once more |
 | `409 conflict` | A state that doesn't allow it (`storage_in_use`, `installation_in_use`) |
 | `426 upgrade_required` | The server's release is too old |
 | `429 rate_limited`, `429 account_rate_limited` | The instance's request rate; a plugin account's provider limit or its share of Otterflo's app quota (`details.reason`: `provider_limit` or `shared_quota`, with `retryAfterSeconds` and `providerNote`) |
+| `500 internal` | A bug on the cloud's side |
 | `503 unavailable` | The cloud or a provider can't be reached. Try again later |
+
+Every answer carries `Otterflo-Request-Id` (the cloud's id for the request, for support); the server logs it with what went wrong, never a body.
 
 ### Names
 
@@ -205,7 +217,9 @@ Some things happen in the cloud first: an account a provider revoked, a sign-in 
 
 **Built first (Decided 2026-11-28): an outbound long poll.** The server opens the connection, so it works behind any firewall and needs no inbound port or public address. Hosted reads the same way. One API instance at a time reads (the one holding a Postgres advisory lock, as for `otterflo:run-events`):
 
-`GET /v1/instance/events?after=<seq>&wait=25&limit=100` answers `{ events: [Event], next }` as soon as there are events, or empty after `wait` seconds. The server stores `next` (`cloud_links.events_cursor`) after it has handled the events, so they arrive at least once; handlers are safe to repeat (the event `id`). Events are kept 7 days; a server away longer resyncs ("The floor").
+`GET /v1/instance/events?after=<seq>&wait=25&limit=100` answers `{ events: [Event], next, resync }` as soon as there are events, or empty after `wait` seconds (`wait` defaults to 0 and is at most 25; `limit` at most 100). `after` acknowledges everything up to it. The server stores `next` (`cloud_links.events_cursor`) after it has handled the events, so they arrive at least once; handlers are safe to repeat (the event `id`). Events are kept 7 days. `resync: true` when `after` is past the newest event or behind the 7-day floor: the server re-reads its accounts, installations and services ("The floor") and reads on from `next`.
+
+**As built (OF-1):** one API instance reads, the one holding the session-level advisory lock `(0x6f66636c, 1)` on a connection of its own; the others wait and try again every 15 seconds. Each event's id is kept in Redis for 7 days (`otterflo:cloud:event:<id>`), so it is handled once; an event whose handler fails stops the batch there and is read again, up to 5 tries, then passed over with an error in the log. Handlers register by type (`CloudEventsService.on(type, handler)`; the floor's parts with `onFloor`): plugins take `account.*` and `session.ended`, GitHub `github.delivery`, the cloud module `instance.updated` and `usage.limit`; `provider.event` has no handler in v1.
 
 **Later, only if a customer needs it:** signed pushes to a public server, `POST <API_PUBLIC_URL>/v1/server/cloud/events` with `Otterflo-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` keyed with the `eventsSecret` from the link, `t` within 5 minutes, as routines' webhooks are checked.
 
@@ -215,14 +229,14 @@ Event: `{ id, seq, type, workspaceId, at, data }`.
 
 | `type` | `data` | The server |
 |---|---|---|
-| `account.connected` | `{ accountId, sessionId, refreshed }` | Completes the connect flow, as its return would |
-| `account.needs_reconnect` | `{ accountId, reason }` (`revoked_at_provider`, `token_refused`, `idle`, `credentials_rejected`) | The account becomes `needs_reconnect` |
+| `account.connected` | `{ accountId, sessionId, refreshed, fromSession? }` (`fromSession` a boolean, on a consent's other assets) | Completes the connect flow, as its return would |
+| `account.needs_reconnect` | `{ accountId, reason }` (`revoked_at_provider`, `token_refused`, `idle`, `credentials_rejected`, `app_replaced`) | The account becomes `needs_reconnect` |
 | `account.disconnected` | `{ accountId, reason }` | The account becomes `disconnected`, with `contracts/plugins.md` "Disconnecting"'s effects |
 | `session.ended` | `{ sessionId, status: "connected" \| "failed" \| "expired", error }` | Ends the flow |
 | `provider.event` | `{ accountId, provider, type, providerType, resource: { kind, id }, occurredAt }`: thin, never content (`email.received`, `chat.message.created`, `social.*`, `commerce.*`, `payments.*`…) | Ignored in v1; routine triggers later |
 | `github.delivery` | `{ installationId, deliveryId, event, payload }` in GitHub's own shape, or `payloadUrl` (readable 7 days with the key) for a payload over 256 KB | Handled as a GitHub webhook ("GitHub") |
 | `instance.updated` | `{ services, plan }` | Refreshes CloudLink |
-| `usage.limit` | `{ service, meter, state: "warning" \| "reached", resetsAt }` | Shows the banner; tells server admins in the Inbox at `reached` |
+| `usage.limit` | `{ service, meter, state: "warning" \| "reached", resetsAt }` | Shows the banner (CloudLink `limits`); tells server admins in the Inbox at `reached` (**not built**: the Inbox item needs its board) |
 
 ## Plugins: the connect service
 
@@ -529,14 +543,14 @@ Proposed text for otterflo.com/privacy (the operator is Program Alpha, Inc.), an
 | `OTTERFLO_CLOUD_WEB_URL` | Default `https://app.otterflo.com`: the link page and the account's pages |
 | `OTTERFLO_CLOUD_KEY` | A key from the environment ("From the environment"). Never stored, returned or logged |
 | `OTTERFLO_CLOUD_SERVICE_TOKEN` | Hosted only: makes `mode: hosted` |
-| `OTTERFLO_CLOUD_FAKE_SEED` | With `fake`: a JSON file of providers, APIs, accounts, models and installations it starts with |
+| `OTTERFLO_CLOUD_FAKE_SEED` | With `fake`: a JSON file it starts with. **As built:** `{ "cloud": { "storage": { endpoint, bucket?, region?, accessKeyId, secretAccessKey, sessionToken? } }, "connect": { "providers": [...], "apis": [...] } }`; models and installations come with OF-2 |
 | `SERVER_ADMIN_EMAILS` | Who manages the link (**Decided 2026-11-28**), comma-separated; unset, the owners of the oldest workspace |
 | `IMAP_PLUGIN` | `direct` (the default), `cloud` (hosted), `fake` or `off` |
 | `GITHUB_PROVIDER` | `auto` (**Proposed** default), `direct`, `cloud` or `fake` |
 
 **Removed:** `PRIMARYAPI_PROVIDER`, `PRIMARYAPI_URL`, `PRIMARYAPI_WEB_URL`, `PRIMARYAPI_CALLBACK_URL`, `PRIMARYAPI_API_KEY`, `PRIMARYAPI_WEBHOOK_SECRET`, `PRIMARYAPI_FAKE_SEED`, `PLUGIN_CREDIT_CENTS`; `IMAP_PLUGIN=primaryapi` and `GITHUB_PROVIDER=primaryapi`.
 
-**The fake** (`OTTERFLO_CLOUD=fake`, the Docker stack's default, as the fake PrimaryAPI is today): the cloud in memory. A fake link page (`GET /v1/server/cloud/fake/link`) links at once, or says no with `?deny=1`; fake keys are `ofck_test_<name>_<letters and digits>` (`ofck_test_refused_0000` is refused); a fake consent page (`GET /v1/plugins/cloud/fake/consent/:sessionId`, `?account=` or `?deny=1`) connects a made-up account; fake models answer through the scripted model; fake installations work as `GITHUB_FAKE_SEED`'s do. **No test calls Otterflo Cloud.**
+**The fake** (`OTTERFLO_CLOUD=fake`, the Docker stack's default): the cloud in memory, answering at the wire (`apps/api/src/cloud/lib/fake-cloud.ts`, a transport the real clients send their requests to, so the tests exercise them). A fake link page (`GET /v1/server/cloud/fake/link`) links at once, or says no with `?deny=1` (`?error=expired` and `plan_required` too); a fake approval page (`GET /v1/server/cloud/fake/approve`) approves services at once; fake keys are `ofck_test_<name>_<letters and digits>`, made an instance on first use (`ofck_test_refused_0000` is refused); a fake consent page (`GET /v1/plugins/cloud/fake/consent/:sessionId`, `?account=`, `?also=` for a second asset of the same consent, or `?deny=1`) connects a made-up account; fake models answer through the scripted model and fake installations work as `GITHUB_FAKE_SEED`'s do (OF-2: they mount on the fake with `FakeCloud.mount`). **No test calls Otterflo Cloud.**
 
 **Proxies:** route `/v1/server/cloud/link/return` and `/v1/plugins/connect/return/` to the API as plain browser GETs, as today. The runner and the storage service need outbound HTTPS to `api.otterflo.com`, `git.otterflo.com` and `storage.otterflo.com` when those services are on; sandboxes reach none of them.
 
@@ -545,11 +559,12 @@ Proposed text for otterflo.com/privacy (the operator is Program Alpha, Inc.), an
 | Table | What |
 |---|---|
 | `server_identity` | One row: `server_id`, `created_at` |
-| `cloud_links` | One row while linked: `instance_id`, `key_sealed`, `key_last4`, `key_source`, `name`, `account_name`, `plan_name`, `services` (jsonb: on, approved), `linked_by`, `linked_at`, `status`, `checked_at`, `events_cursor`, `events_secret_sealed` |
+| `cloud_links` | One row while linked (and with a key from the environment or the service token, for the events cursor): `instance_id`, `key_sealed`, `key_last4`, `key_source` (`link`, `pasted`, `environment`, `service`), `name`, `account_name`, `plan_name`, `services` (jsonb: on, approved), `linked_by`, `linked_at`, `status`, `status_at`, `status_reason`, `checked_at`, `events_cursor`, `events_secret_sealed`, `limits`, `storage_used_at` (the storage service's last ask for credentials) |
 | `cloud_link_requests` | `id`, `user_id`, `state_hash`, `verifier_sealed`, `services`, `status`, `reason`, `expires_at`, `created_at` |
 | `plugin_primaryapi_links` | Dropped (a new migration; nobody uses it) |
 | `plugin_accounts.connected_app_id` | Dropped: the account's own id names it in the cloud. `via` becomes `cloud` or `direct` |
 | `plugin_connect_flows.invite_id` | Becomes `session_id` (a new column; the old one dropped) |
+| `storage_key_events` | **Built:** each download of the storage key by a server admin (`exported`) and each word that they kept a copy (`kept`): `kind`, `user_id`, `user_name`, `key_version`, `created_at`. Never the key |
 
 ## What changes in the product
 
@@ -589,6 +604,49 @@ None is drawn yet. Each needs a Paper board and the founder's approval before UI
 | 11 | app.otterflo.com/link (cloud side) | Sign in or sign up, then: the server's name and host, large; the plan to pick; each service with what it sends; Link; the errors (expired request, a return address that isn't allowed); "Returning you to your server" |
 | 12 | Linked servers (app.otterflo.com) | Each server's name, host, services, usage this month and last seen; Add a server with a key (the key shown once); a server's page with usage per service and per workspace; Revoke (its confirm says what stops) |
 | 13 | Billing (app.otterflo.com) | The plan's included usage per service and the meters against it; the billing stream draws it with its plans |
+
+## As built (OF-1)
+
+Built 2026-11-28 by stream OF-1. What the build settled where this contract left it open, or reads it differently; the rest is as above.
+
+**The link.**
+
+- **The return's endings** (`WEB_URL/link-done?status=…`): `linked`; `error` with `reason` `access_denied`, `expired`, `plan_required` (the cloud's), `wrong_person` (not signed in here as the admin who started it: the request stays pending, so the right person can still come back), `invalid_grant` (a refused exchange), `unreachable`, `not_found` (no such request) or `internal`; and `approved` from the fake's approval page.
+- **Linking again** (a link or a pasted key for another instance): the new key is stored first, then the old instance is unlinked with its own key (`DELETE /v1/instance`), and every account through the old link becomes `disconnected` on the server at once, with "Link it again, then reconnect it". A revoke the server learns of (`401 instance_revoked`) does the same.
+- **Storage in use** (unlink's `409 storage_in_use`, CloudLink `services.storage.inUse`): the storage service asked for credentials within the last 2 hours (it asks every hour). The product API can't read the storage service's settings, so a server that moved its files out can unlink 2 hours after its storage service stopped asking.
+- **`unreachable`** comes after 5 minutes without an answer, counted by each API instance from its first failure; any answer clears it.
+- **The release** sent as `Otterflo-Version` and at link: `2026.12.0`, a constant in `apps/api/src/cloud/lib/cloud-wire.ts` until releases are numbered.
+- **The owner tag** is an HMAC of the workspace's and the person's ids (`person:` plus 32 base64url characters), so one person has a different tag in each workspace and the cloud can't tie them together.
+- **Idempotency keys** on every write: `of-<what>-<uuid>`; a plugin call's `of-<action id>-<n>`, so a retried call never runs twice.
+
+**The connect service's wire, as the server reads it** (`apps/api/src/plugins/lib/live-connect-client.ts`; the fake answers the same):
+
+| Route | Request | Answer |
+|---|---|---|
+| `GET /v1/providers` | | `{ providers: [{ id, name, group, available, reason, authMethods }] }` (`items` is read too) |
+| `GET /v1/apis` | | `{ apis: [ConnectApi] }`, with `ETag`; `GET /v1/apis/:api` answers one ConnectApi. ConnectApi: `{ api, title, summary, provider, ability, writes, writesIf, inputRoles: { <field>: <role> }, inputSchema, outputSchema, examples, notes }`; the roles are the cloud's (`recipients`, `cc`, `bcc`, `subject`, `body`, `body_html`, `text`, `title`, `media`, `attachments`, `visibility`, `channel`, `thread`, `target`, `amount`) |
+| `POST /v1/sessions` | `{ accountId, provider, owner, reconnect, redirectUrl }` | `201` `{ id, url, expiresAt }` |
+| `GET /v1/sessions/:id` | | `{ id, status, accountId, refreshed, error: { code, message } \| null }` (a string `error` is read as its code). `wrong_account`'s `message` names the account signed in as |
+| `GET /v1/accounts?ids=` | Up to 100 ids | `{ accounts: [ConnectAccount] }`, only those of this instance and workspace |
+| `POST /v1/accounts/key` | `{ accountId, provider, owner, apiKey }` | `201` `{ account: ConnectAccount, refreshed }` |
+| `POST /v1/accounts/credentials` | `{ accountId, owner, dryRun }` and the mail login's fields beside them (`email`, `displayName?`, `password`, `imap`, `smtp?`) | `{ dryRun, ok, reason, checks, account? }`; a failed check is `400 invalid` with `details: { reason, checks }` |
+| `POST /v1/calls/check` | `{ api, accountId, input }` | `{ valid, problem, writes, items: { max } }` |
+| `POST /v1/calls` | `{ api, accountId, input, fields?, maxItems? }`, `Prefer: wait=25` | `200` `{ status: "done", callId, output, items, nextCursor }` or `202` `{ status: "running", callId, retryAfterSeconds }` |
+| `GET /v1/calls/:callId?fields=&maxItems=` | | As `POST /v1/calls` |
+| `POST /v1/uploads` | `{ name, size, contentType }` | `201` `{ uploadId, putUrl, expiresAt }`; then a `PUT` of the bytes to `putUrl`, with no key unless `putUrl` is under `OTTERFLO_CLOUD_URL` |
+| `GET /v1/mail-discovery?email=` | | `{ imap, smtp, source }` |
+
+Every connect route is a workspace route (`Otterflo-Workspace`). The client is built and exercised; the server doesn't use `upload`, `mailDiscovery` or `connectWithClientCredentials` yet (media by `{ path }`, a settings lookup in the IMAP form and Shopify's merchant app wait for their screens and wiring).
+
+**For other streams:**
+
+| Stream | Uses |
+|---|---|
+| OF-2 (models, GitHub) | `CloudService.client` (`apps/api/src/cloud/services/cloud.service.ts`): every request with the link's credentials and headers, `CloudError` on refusals; `CloudService.block(service)` (`null`, or `off`, `not_linked`, `service_off`, `plan_limit`, `cloud_unreachable`); `CloudEventsService.on(type, handler)` and `.onFloor(hook)`; `CloudService.fake?.mount(prefixes, handler, { service, workspace })` for the fake's models and GitHub routes. `github.delivery` already goes to `GithubWebhooksService.handle` (`apps/api/src/github/services/github-cloud-events.service.ts`) for any provider but `direct`, reading `payloadUrl` with the key |
+| OF-3 (screens) | The routes above, CloudLink (with `statusAt`, `statusReason`, `checkedAt`, `limits`), StorageKey, the catalog's `cloud: { mode, ready, canLink }` and `reason`s (`contracts/plugins.md`), and the `/link-done` page the return sends the browser to (not built: a tab that tells the first one over the `otterflo-cloud` `BroadcastChannel` and closes) |
+| SE (storage) | `POST /internal/cloud/storage-credentials`, as `contracts/object-storage.md` says |
+
+**Not built:** the Inbox item for server admins at `usage.limit` `reached` (its board first); signed event pushes (not in v1); the models and GitHub services (OF-2); the screens (OF-3).
 
 ## Decisions
 

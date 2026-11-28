@@ -459,6 +459,16 @@ export const MAIL_ABILITIES: Readonly<Record<MailSku, MailAbility>> = {
   'imap.update_flags': 'organize',
 };
 
+/** Which input field is which, for write cards (contracts/plugins.md, "Approval cards for writes"): the connect service's `inputRoles`. */
+export const MAIL_INPUT_ROLES: Readonly<Partial<Record<MailSku, Record<string, string>>>> = {
+  'imap.create_draft': { to: 'recipients', cc: 'cc', bcc: 'bcc', subject: 'subject', text: 'body', html: 'body_html', attachments: 'attachments' },
+  'imap.send': { to: 'recipients', cc: 'cc', bcc: 'bcc', subject: 'subject', text: 'body', html: 'body_html', attachments: 'attachments' },
+  'imap.reply': { id: 'thread', cc: 'cc', text: 'body', html: 'body_html', attachments: 'attachments' },
+  'imap.forward': { id: 'thread', to: 'recipients', cc: 'cc', bcc: 'bcc', note: 'body' },
+  'imap.move': { ids: 'target', to: 'channel' },
+  'imap.update_flags': { ids: 'target' },
+};
+
 const WRITE_NOTE = 'It changes the mailbox for real: with an agent, the account’s rules ask a person first unless they allow it.';
 const EXAMPLE_ID = 'INBOX/1700000001/2';
 

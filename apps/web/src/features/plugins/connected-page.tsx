@@ -5,7 +5,7 @@ import { announceReturn } from "./hand-off";
 
 /**
  * `/plugins/connected` (global): the tab a provider's sign-in comes back to (W121b's "Tab
- * closes"; contracts/plugins.md, "Through PrimaryAPI", step 4). It tells the tab that started the
+ * closes"; contracts/plugins.md, "Through the connect service", step 4). It tells the tab that started the
  * connect, which takes it from there, and closes itself. A browser that keeps it open shows one
  * line and the way back.
  */

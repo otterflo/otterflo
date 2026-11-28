@@ -8,9 +8,9 @@ export type FlowStatus = (typeof FLOW_STATUSES)[number];
 const among = (column: string, values: readonly string[]) => `"${column}" IN (${values.map((value) => `'${value}'`).join(', ')})`;
 
 /**
- * One person connecting (or reconnecting) an account through PrimaryAPI (contracts/plugins.md,
- * "Connecting an account"). `state_hash` is the SHA-256 of the return address's state, the only
- * authority on the return; the continue address is sealed (it holds the invite's token).
+ * One person connecting (or reconnecting) an account through Otterflo Cloud's connect service
+ * (contracts/plugins.md, "Connecting an account"). `state_hash` is the SHA-256 of the return
+ * address's state, the only authority on the return; the session's address is sealed.
  */
 @Entity({ name: 'plugin_connect_flows' })
 @Check(among('status', FLOW_STATUSES))
@@ -46,9 +46,10 @@ export class PluginConnectFlow {
   @Column({ type: 'jsonb', default: () => "'[]'" })
   usedBy: Array<{ teamId: string; subpath: string | null }>;
 
-  @Index()
+  /** The connect service's sign-in session. */
+  @Index('idx_plugin_connect_flows_session_id')
   @Column({ type: 'text', nullable: true })
-  inviteId: string | null;
+  sessionId: string | null;
 
   @Column({ type: 'text', nullable: true })
   continueUrlSealed: string | null;

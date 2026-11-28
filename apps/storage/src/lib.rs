@@ -85,6 +85,8 @@ pub struct AppState {
     pub grep_limits: grep::Limits,
     /// Canceled when the service shuts down; open feeds close.
     pub shutdown: CancellationToken,
+    /// Whether chunks are encrypted, and with which key file (`GET /internal/v1/storage-key`).
+    pub encryption: encryption::Encryption,
 }
 
 impl AppState {
@@ -110,6 +112,7 @@ impl AppState {
             timeouts: Timeouts::default(),
             grep_limits: grep::Limits::default(),
             shutdown: CancellationToken::new(),
+            encryption: encryption::Encryption::Off,
         }
     }
 }

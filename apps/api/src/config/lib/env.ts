@@ -143,33 +143,34 @@ export const envSchema = z
     /** The email address on agents' commits. */
     GIT_COMMIT_EMAIL: z.email().default('agents@otterflo.invalid'),
     /**
-     * Plugins through PrimaryAPI (contracts/plugins.md, "The PrimaryAPI client"): `live`, its REST
-     * API; `fake`, in memory, for tests and development (never in production); `off`, none.
+     * Otterflo Cloud (contracts/cloud-services.md, "Settings"): `live`, its services at
+     * OTTERFLO_CLOUD_URL once a server admin links the server; `fake`, in memory, for tests and
+     * development (never in production); `off`, never talks to the cloud.
      */
-    PRIMARYAPI_PROVIDER: z.enum(['live', 'fake', 'off']).default('live'),
-    PRIMARYAPI_URL: httpUrl.default('https://api.primaryapi.com'),
-    PRIMARYAPI_WEB_URL: httpUrl.default('https://primaryapi.com'),
-    /** Where GET /oauth/:provider/callback sends people: PrimaryAPI's callback for a workspace's own apps. */
-    PRIMARYAPI_CALLBACK_URL: httpUrl.default('https://primaryapi.com/_api/v1/connected-apps/callback'),
-    /** The server's own key and its webhook signing secret: deployment mode (Otterflo cloud). Never stored or logged. */
-    PRIMARYAPI_API_KEY: z.string().min(16, 'must be a PrimaryAPI API key').optional(),
-    PRIMARYAPI_WEBHOOK_SECRET: z.string().min(16, 'must be at least 16 characters').optional(),
-    /** Development: a JSON file the fake PrimaryAPI starts with. */
-    PRIMARYAPI_FAKE_SEED: z.string().optional(),
-    /** Cents per PrimaryAPI credit, such as 0.5. Unset: PrimaryAPI's own price for the key's workspace. */
-    PLUGIN_CREDIT_CENTS: z.coerce.number().min(0).max(100).optional(),
-    /** IMAP mailboxes: `direct` (Otterflo's own client), `primaryapi` (Otterflo cloud), `fake` (tests, development) or `off`. */
-    IMAP_PLUGIN: z.enum(['direct', 'primaryapi', 'fake', 'off']).default('direct'),
+    OTTERFLO_CLOUD: z.enum(['live', 'fake', 'off']).default('live'),
+    OTTERFLO_CLOUD_URL: httpUrl.default('https://api.otterflo.com'),
+    /** The link page and the account's pages. */
+    OTTERFLO_CLOUD_WEB_URL: httpUrl.default('https://app.otterflo.com'),
+    /** A key from the environment links the server (infrastructure as code). Never stored, returned or logged. */
+    OTTERFLO_CLOUD_KEY: z.string().regex(/^ofck_(live|test)_[A-Za-z0-9_]{4,120}$/, 'must be an Otterflo Cloud key (ofck_live_…)').optional(),
+    /** Hosted Otterflo only: its service token (mode `hosted`). Never stored, returned or logged. */
+    OTTERFLO_CLOUD_SERVICE_TOKEN: z.string().min(16, 'must be at least 16 characters').optional(),
+    /** Development: a JSON file the fake cloud starts with (providers, APIs, accounts). */
+    OTTERFLO_CLOUD_FAKE_SEED: z.string().optional(),
+    /** Who manages the server's link: verified emails, comma-separated. Unset: the owners of the oldest workspace. */
+    SERVER_ADMIN_EMAILS: list,
+    /** IMAP mailboxes: `direct` (Otterflo's own client), `cloud` (the connect service, hosted), `fake` (tests, development) or `off`. */
+    IMAP_PLUGIN: z.enum(['direct', 'cloud', 'fake', 'off']).default('direct'),
     /** Mail hosts on private networks; set it to false on a server many workspaces share. */
     ALLOW_PRIVATE_MAIL_HOSTS: flag(true),
   })
-  .refine((env) => !!env.PRIMARYAPI_API_KEY === !!env.PRIMARYAPI_WEBHOOK_SECRET, {
-    message: 'Set both PRIMARYAPI_API_KEY and PRIMARYAPI_WEBHOOK_SECRET, or neither',
-    path: ['PRIMARYAPI_WEBHOOK_SECRET'],
+  .refine((env) => env.NODE_ENV !== 'production' || (env.OTTERFLO_CLOUD !== 'fake' && env.IMAP_PLUGIN !== 'fake'), {
+    message: 'the fake Otterflo Cloud and the fake mail client are for tests and development only',
+    path: ['OTTERFLO_CLOUD'],
   })
-  .refine((env) => env.NODE_ENV !== 'production' || (env.PRIMARYAPI_PROVIDER !== 'fake' && env.IMAP_PLUGIN !== 'fake'), {
-    message: 'the fake PrimaryAPI and the fake mail client are for tests and development only',
-    path: ['PRIMARYAPI_PROVIDER'],
+  .refine((env) => !(env.OTTERFLO_CLOUD_KEY && env.OTTERFLO_CLOUD_SERVICE_TOKEN), {
+    message: 'Set OTTERFLO_CLOUD_KEY (a self-hosted server) or OTTERFLO_CLOUD_SERVICE_TOKEN (hosted Otterflo), not both',
+    path: ['OTTERFLO_CLOUD_KEY'],
   })
   .refine((env) => !!env.GITHUB_CLIENT_ID === !!env.GITHUB_CLIENT_SECRET, {
     message: 'Set both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or neither',

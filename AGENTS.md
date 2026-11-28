@@ -36,14 +36,14 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | Unit tests in one package | `pnpm --filter <package> test` |
 | American spelling in every tracked file | `make spelling` |
 | Spelling, then Rust and TypeScript unit tests, in Docker | `make test` |
-| API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e`. Plugins run on the fake PrimaryAPI and the fake mail client (`PRIMARYAPI_PROVIDER=fake`, `IMAP_PLUGIN=fake`, also the Docker stack's defaults): no test calls PrimaryAPI or a mail server (`docs/development.md`, "Plugins in development") |
+| API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e`. Otterflo Cloud (the link, its events and the connect service) and plugins run on the fake cloud and the fake mail client (`OTTERFLO_CLOUD=fake`, `IMAP_PLUGIN=fake`, also the Docker stack's defaults): no test calls Otterflo Cloud or a mail server (`docs/development.md`, "Otterflo Cloud and plugins in development") |
 | The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/otterflo-agent test:image` |
 | The runner with real sandboxes (needs Docker), the registry proxy included: installs from an internal network, and nothing else reached | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
 | Dependency caches with real sandboxes (needs Docker; reaches npm's registry) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` |
 | The runner on E2B (opt-in: E2B time, temporary tunnels) | `apps/runner/scripts/e2b-spike.sh` (`apps/runner/README.md`, "Tests") |
 | The lazy workspace view with real FUSE mounts (a throwaway container with `/dev/fuse`) | `crates/otterflo-fuse/README.md`, "Mount tests" |
 | The runner's workspace view path and registry proxy in a live E2B sandbox (opt-in: E2B time and temporary tunnels) | `apps/runner/scripts/e2b-view.sh` |
-| The storage service's own tests: a local folder and versitygw, the storage check's messages against a fake S3, and `migrate` between them (needs `make infra`; `make test` runs them) | `cargo test -p otterflo-storage` |
+| The storage service's own tests: a local folder and versitygw, the storage check's messages against a fake S3, `migrate` between them, encryption (the key check, rotation, `rekey`, plain↔encrypted `migrate`) and `otterflo-cloud` against a fake of the API's credentials route (needs `make infra`; `make test` runs them) | `cargo test -p otterflo-storage` |
 | The storage check alone, against the service's settings: writes, reads and deletes a probe object | `cargo run -p otterflo-storage -- check` (`docs/self-hosting/storage.md`) |
 | The storage check and `migrate` against real S3, R2 and B2 buckets (opt-in: real requests with real keys, ask first) | `cargo test -p otterflo-storage --test live_backends -- --ignored` (its header says which settings files) |
 | The running stack, through nginx (needs `make up`) | `make smoke` |

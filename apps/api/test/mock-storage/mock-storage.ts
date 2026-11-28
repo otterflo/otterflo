@@ -118,6 +118,19 @@ export class MockStorage {
   readonly seenAccess: Access[] = [];
   /** The query of every `GET /v1/tree`, for tests to inspect: '' fetched the whole tree. */
   readonly treeQueries: string[] = [];
+  /**
+   * The storage key (contracts/object-storage.md, "For Settings › Otterflo Cloud"): null with
+   * encryption off. A made-up file: nothing reads chunks with it here.
+   */
+  storageKey: { text: string; versions: Array<{ version: number; madeAt: string; current: boolean }> } | null = {
+    text: '# Otterflo storage key. Keep a copy outside this server.\notterflo-storage-key 1\nnames bW9jay1uYW1lcy1zZWNyZXQ=\nkey 1 2026-11-28T10:00:00Z bW9jay1rZXktb25l\nkey 2 2026-11-28T11:00:00Z bW9jay1rZXktdHdv\n',
+    versions: [
+      { version: 2, madeAt: '2026-11-28T11:00:00Z', current: true },
+      { version: 1, madeAt: '2026-11-28T10:00:00Z', current: false },
+    ],
+  };
+  /** How many times the key file was exported. */
+  storageKeyExports = 0;
   jwksUrl: string | undefined;
   private jwks: JwkSet = { keys: [] };
   private server: Server | null = null;
@@ -169,6 +182,14 @@ export class MockStorage {
         throw new HttpError(401, 'unauthorized', 'Bad service token');
       }
       if (method === 'POST' && path === '/internal/v1/workspaces') return this.createWorkspace(json(body));
+      if (method === 'GET' && path === '/internal/v1/storage-key') {
+        return [200, this.storageKey ? { encryption: 'on', versions: this.storageKey.versions } : { encryption: 'off', versions: [] }];
+      }
+      if (method === 'POST' && path === '/internal/v1/storage-key/export') {
+        if (!this.storageKey) throw new HttpError(409, 'conflict', 'Encryption is off on this server: there is no storage key.');
+        this.storageKeyExports += 1;
+        return new RawResponse(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, Buffer.from(this.storageKey.text));
+      }
       if ((match = path.match(/^\/internal\/v1\/workspaces\/([^/]+)\/roots$/))) {
         if (method === 'GET') return [200, { roots: this.roots(match[1]!).map((n) => this.view(n)) }];
         if (method === 'POST') return this.createRoot(match[1]!, json(body));

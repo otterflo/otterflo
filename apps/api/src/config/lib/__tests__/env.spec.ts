@@ -46,6 +46,15 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...valid, BETTER_AUTH_SECRET: 'short' })).toThrow(/openssl rand -base64 32/);
   });
 
+  it("reads Otterflo Cloud's settings, and refuses the fake in production", () => {
+    expect(parseEnv(valid)).toMatchObject({ OTTERFLO_CLOUD: 'live', OTTERFLO_CLOUD_URL: 'https://api.otterflo.com', OTTERFLO_CLOUD_WEB_URL: 'https://app.otterflo.com', IMAP_PLUGIN: 'direct', SERVER_ADMIN_EMAILS: [] });
+    expect(parseEnv({ ...valid, SERVER_ADMIN_EMAILS: 'alex@acme.example, dana@acme.example' }).SERVER_ADMIN_EMAILS).toEqual(['alex@acme.example', 'dana@acme.example']);
+    expect(() => parseEnv({ ...valid, NODE_ENV: 'production', OTTERFLO_CLOUD: 'fake' })).toThrow(/OTTERFLO_CLOUD: the fake Otterflo Cloud/);
+    expect(() => parseEnv({ ...valid, OTTERFLO_CLOUD_KEY: 'pa_live_old_key_0000' })).toThrow(/OTTERFLO_CLOUD_KEY/);
+    expect(() => parseEnv({ ...valid, OTTERFLO_CLOUD_KEY: 'ofck_live_abcd1234', OTTERFLO_CLOUD_SERVICE_TOKEN: 'x'.repeat(32) })).toThrow(/not both/);
+    expect(() => parseEnv({ ...valid, IMAP_PLUGIN: 'primaryapi' })).toThrow(/IMAP_PLUGIN/);
+  });
+
   it('trusts the web app and CORS origins', () => {
     expect(trustedOrigins(parseEnv(valid))).toEqual(['http://localhost:4301', 'http://app.otterflo.localhost:4300']);
   });

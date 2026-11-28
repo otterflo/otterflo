@@ -10,7 +10,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import {
   type AbilityId,
   abilitiesOf,
-  abilityOfApi,
+  abilityOf,
   abilityTakes,
   defaultAbilityRule,
   groupOf,
@@ -20,21 +20,21 @@ import {
   type PluginGroup,
   type PluginRule,
 } from '../lib/abilities.js';
-import { MAIL_APIS } from '../lib/mail/mail-client.js';
-import { PrimaryApiError, type PaApi } from '../lib/primaryapi-client.js';
+import { CloudError } from '../../cloud/lib/cloud-wire.js';
+import type { ConnectApi } from '../lib/connect-client.js';
+import { MAIL_APIS, MAIL_INPUT_ROLES } from '../lib/mail/mail-client.js';
 import type { AccountMail, AccountStatus } from '../entities/plugin-account.entity.js';
-import { PrimaryApiService } from './primaryapi.service.js';
+import { ConnectService } from './connect.service.js';
 
 /** An account row as the service reads it. */
 export interface AccountRow {
   id: string;
   workspace_id: string;
   provider: string;
-  via: 'primaryapi' | 'direct';
+  via: 'cloud' | 'direct';
   owner_kind: 'workspace' | 'person';
   owner_user_id: string | null;
   owner_name: string | null;
-  connected_app_id: string | null;
   handle: string;
   account_kind: string | null;
   status: AccountStatus;
@@ -93,7 +93,7 @@ export interface PluginView {
   statusMessage: string | null;
   rules: { reads: PluginRule; changes: { ability: AbilityId; label: string; rule: PluginRule } | null; readOnly: boolean };
   detail: { accountKind: string | null };
-  via: 'primaryapi' | 'direct';
+  via: 'cloud' | 'direct';
   createdBy: { userId: string; name: string } | null;
   createdAt: string;
   lastUsedAt: string | null;
@@ -178,7 +178,7 @@ export class PluginAccountsService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly access: WorkspaceAccessService,
-    private readonly primaryapi: PrimaryApiService,
+    private readonly connect: ConnectService,
   ) {}
 
   // --- reading ----------------------------------------------------------------------------------
@@ -193,15 +193,9 @@ export class PluginAccountsService {
     return rows[0] ?? null;
   }
 
-  /** The account bound to a PrimaryAPI connected app, if any. */
-  async byConnectedApp(connectedAppId: string): Promise<AccountRow | null> {
-    const rows: AccountRow[] = await this.db.query(`SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM} WHERE a."connected_app_id" = $1`, [connectedAppId]);
-    return rows[0] ?? null;
-  }
-
-  /** Workspaces with accounts through PrimaryAPI, for the hourly status sync. */
+  /** Workspaces with accounts through the connect service, for the status sync. */
   async workspacesWithAccounts(): Promise<string[]> {
-    const rows: Array<{ workspace_id: string }> = await this.db.query(`SELECT DISTINCT "workspace_id" FROM "plugin_accounts" WHERE "via" = 'primaryapi' LIMIT 1000`);
+    const rows: Array<{ workspace_id: string }> = await this.db.query(`SELECT DISTINCT "workspace_id" FROM "plugin_accounts" WHERE "via" = 'cloud' AND "status" <> 'disconnected' LIMIT 1000`);
     return rows.map((row) => row.workspace_id);
   }
 
@@ -255,29 +249,27 @@ export class PluginAccountsService {
     return { account, entries, reach };
   }
 
-  /** The APIs of an account's provider: Otterflo's own for a direct mailbox, else PrimaryAPI's. */
-  async apisOf(account: Pick<AccountRow, 'provider' | 'via'>): Promise<PaApi[]> {
+  /** The APIs of an account's provider: Otterflo's own mail client's for a direct mailbox, else the connect service's. */
+  async apisOf(account: Pick<AccountRow, 'provider' | 'via' | 'workspace_id'>): Promise<ConnectApi[]> {
     if (account.via === 'direct') {
       return MAIL_APIS.map((api) => ({
-        sku: api.sku,
+        api: api.sku,
         title: api.title,
         summary: api.summary,
         provider: 'imap',
-        capabilities: [],
-        writes: api.writes,
+        ability: api.ability,
+        writes: api.writes ? 'always' : 'never',
         writesIf: null,
+        inputRoles: MAIL_INPUT_ROLES[api.sku] ?? {},
         inputSchema: api.inputSchema,
         outputSchema: api.outputSchema,
         examples: api.examples,
-        fromCredits: 0,
-        maxCredits: 0,
         notes: (api as { notes?: string }).notes ?? null,
       }));
     }
-    const client = this.primaryapi.client;
-    if (!client) return [];
+    if (await this.connect.block()) return [];
     try {
-      return (await client.catalog()).filter((api) => api.provider === account.provider);
+      return await this.connect.client.apis(account.workspace_id, { provider: account.provider });
     } catch {
       return [];
     }
@@ -290,11 +282,11 @@ export class PluginAccountsService {
     return defaultAbilityRule(ability);
   }
 
-  abilities(account: AccountRow, apis: readonly PaApi[] | null): AbilityView[] {
+  abilities(account: AccountRow, apis: readonly ConnectApi[] | null): AbilityView[] {
     const { abilities } = abilitiesOf(account.provider, account.handle);
     const counts = new Map<AbilityId, number>();
     for (const api of apis ?? []) {
-      const ability = abilityOfApi(account.provider, api.sku, api.writes);
+      const ability = abilityOf(api);
       counts.set(ability, (counts.get(ability) ?? 0) + 1);
     }
     const list = abilities.some((ability) => ability.id === 'change') || !counts.get('change') ? abilities : [...abilities, OTHER_CHANGES];
@@ -467,7 +459,7 @@ export class PluginAccountsService {
     return this.get(actor, account.id);
   }
 
-  /** Marks what PrimaryAPI (or the mail server) says of an account. */
+  /** Marks what the connect service (or the mail server) says of an account. */
   async setStatus(accountId: string, status: AccountStatus, message: string | null): Promise<void> {
     await this.db.query(`UPDATE "plugin_accounts" SET "status" = $2, "status_message" = $3, "updated_at" = now() WHERE "id" = $1 AND ("status" <> $2 OR "status_message" IS DISTINCT FROM $3)`, [
       accountId,
@@ -517,8 +509,8 @@ export class PluginAccountsService {
   }
 
   /**
-   * Disconnects an account (contracts/plugins.md, "Disconnecting"): agents stop at once, PrimaryAPI
-   * revokes it (a direct mailbox's passwords go), its waiting cards are canceled, the routines that
+   * Disconnects an account (contracts/plugins.md, "Disconnecting"): agents stop at once, the
+   * connect service revokes it (a direct mailbox's passwords go), its waiting cards are canceled, the routines that
    * need it pause, and the row goes. Its actions stay, with its handle.
    */
   async disconnect(actor: Actor, accountId: string): Promise<{ pausedRoutines: Array<{ id: string; name: string }> }> {
@@ -535,16 +527,13 @@ export class PluginAccountsService {
     return this.remove(account);
   }
 
-  /** Removes an account for whatever reason (its person left, the key went): no access checks. */
+  /** Removes an account for whatever reason (its person left, its link ended): no access checks. */
   async remove(account: AccountRow): Promise<{ pausedRoutines: Array<{ id: string; name: string }> }> {
     const pausedRoutines = await this.pauseRoutinesUsing(account);
-    if (account.via === 'primaryapi' && account.connected_app_id) {
-      const key = await this.primaryapi.keyFor(account.workspace_id);
-      if (key && this.primaryapi.client) {
-        await this.primaryapi.client.revokeConnectedApp(key, account.connected_app_id).catch((error: unknown) => {
-          this.logger.warn(`Account ${account.id}: PrimaryAPI didn't revoke its connected app: ${error instanceof PrimaryApiError ? error.code : String(error)}`);
-        });
-      }
+    if (account.via === 'cloud' && account.status !== 'disconnected' && !(await this.connect.block())) {
+      await this.connect.client.disconnect(account.workspace_id, account.id).catch((error: unknown) => {
+        this.logger.warn(`Account ${account.id}: the connect service didn't disconnect it: ${error instanceof CloudError ? error.code : String(error)}`);
+      });
     }
     await this.cancelWaiting(account.id, 'The account was disconnected, so this no longer applies.');
     await this.db.query(`DELETE FROM "plugin_accounts" WHERE "id" = $1`, [account.id]);
@@ -562,8 +551,9 @@ export class PluginAccountsService {
   }
 
   /**
-   * An account PrimaryAPI no longer has (revoked there, or the key changed): `disconnected`, its
-   * routines paused, its waiting cards canceled. The row stays, so people see what happened.
+   * An account the connect service no longer has (revoked there, or the server unlinked):
+   * `disconnected`, its routines paused, its waiting cards canceled. The row stays, so people see
+   * what happened.
    */
   async markDisconnected(account: AccountRow, message: string): Promise<void> {
     if (account.status === 'disconnected') return;
@@ -572,11 +562,14 @@ export class PluginAccountsService {
     await this.pauseRoutinesUsing(account);
   }
 
-  /** Every account through PrimaryAPI in a workspace, when its key is removed. */
-  async keyRemoved(workspaceId: string): Promise<void> {
-    for (const account of await this.rows(workspaceId, `a."via" = 'primaryapi'`)) {
-      await this.markDisconnected(account, 'The PrimaryAPI key was removed. Add a key, then reconnect it.');
-    }
+  /**
+   * Every account through the connect service, in every workspace, when the server's link to
+   * Otterflo Cloud ends (unlinked, revoked, or linked again to another instance).
+   */
+  async cloudLinkEnded(message: string): Promise<number> {
+    const rows: AccountRow[] = await this.db.query(`SELECT ${ACCOUNT_COLUMNS} FROM ${ACCOUNT_FROM} WHERE a."via" = 'cloud' AND a."status" <> 'disconnected'`);
+    for (const account of rows) await this.markDisconnected(account, message);
+    return rows.length;
   }
 
   /** Accounts of people who left their workspace: disconnected with them ("Accounts"). */

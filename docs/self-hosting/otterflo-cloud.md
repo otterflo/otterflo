@@ -2,13 +2,67 @@
 
 Otterflo Cloud is four optional services a self-hosted Otterflo server can use with one link: **plugins** (app accounts through Otterflo's own verified apps), **models** (Otterflo Cloud models with your plan's usage), **github** (Otterflo's GitHub App) and **storage** (file contents in Otterflo Cloud instead of your own bucket). Each one is optional, and your server works without any of them. The design is in [contracts/cloud-services.md](../../contracts/cloud-services.md).
 
-A server admin links the server in **Settings › Otterflo Cloud** and picks the services. This page covers each service's setup on the server as it ships; storage is first.
+A server admin links the server in **Settings › Otterflo Cloud** and picks the services. This page covers linking, then each service's setup on the server as it ships.
+
+## Linking the server
+
+**Status:** the product API's side is in this release (`/v1/server/cloud…`); the Settings › Otterflo Cloud screens come next, so for now an admin links with the API or with `OTTERFLO_CLOUD_KEY`.
+
+### Who links
+
+**Server admins**: the people whose verified email is in `SERVER_ADMIN_EMAILS` (comma-separated) in the API's settings, or, when it is unset, the owners of the server's oldest workspace. Everyone else sees whether the server is linked and which services are on, nothing more. The link covers the whole server: every workspace on it can use the services that are on.
+
+### Three ways to link
+
+| Way | How | When |
+|---|---|---|
+| Sign in and come back | **Link this server** (`POST /v1/server/cloud/link`) opens app.otterflo.com in a new tab: sign in or sign up, pick a plan, untick the services you don't want, and **Link**. The browser comes back to your server (`<API_PUBLIC_URL>/v1/server/cloud/link/return`), which exchanges a one-time code for the key (PKCE: the code is useless without the secret only your server holds) | The usual way |
+| Paste a key | On app.otterflo.com, Linked servers › **Add a server with a key** shows a key once (`ofck_live_…`). Paste it in **Paste a key instead** (`PUT /v1/server/cloud/key`); the server checks it with Otterflo Cloud before keeping it | An admin who can't open a browser on the server's address |
+| From the settings | `OTTERFLO_CLOUD_KEY=ofck_live_…` in the API's environment. It wins over any other key, is never stored, and Settings shows "Linked by this server's settings" with no Unlink or Rotate | Infrastructure as code |
+
+The return goes to `API_PUBLIC_URL`, so it must be the address browsers reach the API at. Behind a proxy, route `/v1/server/cloud/link/return` and `/v1/plugins/connect/return/` to the API as plain browser `GET`s.
+
+### The key
+
+- Sealed on your server with the same encryption as secrets (a key derived from `BETTER_AUTH_SECRET`): keep that secret the same, or the server can't open its key and needs linking again.
+- It never leaves the product API: never sent to a runner, a sandbox or the storage service, never logged, never shown again after linking (only its last 4).
+- **Rotate key** (`POST /v1/server/cloud/key/rotate`) gets a new key; the old one stops at the new one's first use, at most 24 hours later.
+- A pasted key binds to the first server that uses it; another server using it later is refused.
+
+### What leaves your server when you link
+
+Only what each service needs, and only for the services that are on:
+
+| Always | Plugins | Models | GitHub | Storage |
+|---|---|---|---|---|
+| The server's id, name, web and API addresses and release; each workspace's id, name and address (registered on first use) | Each app account's id, provider and owner tag (an opaque hash, never a name or email); each call's API and input | Prompts and answers, passed to the model provider and not stored | Git traffic and API calls for repositories through Otterflo's GitHub App, not stored | Encrypted file chunks (below) |
+
+The names and emails of your server's people never go to Otterflo Cloud, except the Otterflo account that linked it. IMAP mailboxes stay on your server, linked or not: their passwords never leave it.
+
+### Events
+
+Things that happen in the cloud first (an account the provider revoked, a sign-in finished in a tab that never came back, a GitHub delivery) wait in a queue for your server. The API reads it with an outbound long poll, so the server needs no inbound port and no public address for it; one API instance reads at a time (a Postgres advisory lock), and every event is handled once. Without events at all it still checks its accounts and link every hour.
+
+### Unlinking
+
+**Unlink** (`DELETE /v1/server/cloud`) revokes the key at once: app accounts through the cloud become disconnected, and the services stop. It waits while the storage service keeps files in Otterflo Cloud storage: move them out first (below). If the Otterflo account revokes the server on app.otterflo.com instead, Settings shows when, with **Link again**.
+
+### Settings
+
+| Variable (API) | What |
+|---|---|
+| `OTTERFLO_CLOUD` | `live` (the default), `fake` (in memory, for development; refused in production) or `off` (never talks to the cloud) |
+| `OTTERFLO_CLOUD_URL`, `OTTERFLO_CLOUD_WEB_URL` | Default `https://api.otterflo.com` and `https://app.otterflo.com` |
+| `OTTERFLO_CLOUD_KEY` | A key from the environment (above) |
+| `SERVER_ADMIN_EMAILS` | Who manages the link (above) |
+
+The API needs outbound HTTPS to `api.otterflo.com`; the runner and the storage service to `git.otterflo.com` and `storage.otterflo.com` when those services are on. Sandboxes reach none of them.
 
 ## Storage
 
 With storage on, the storage service keeps file chunks in Otterflo Cloud storage (`storage.otterflo.com`, in front of Backblaze B2) instead of a bucket you run. Your server encrypts every chunk before it leaves, with a key only your server holds, so Otterflo Cloud stores ciphertext it can't read.
 
-**Status:** the storage service's side (below) is in this release. Linking a server, and the product API's route that hands the storage service its credentials, come with Settings › Otterflo Cloud; until then the storage service stops at start with "the product API … has no storage-credentials route". The encryption works with every backend today ([storage.md](storage.md), "Encryption").
+**Status:** in this release: the storage service's side (below) and the product API's route that hands it its credentials (`POST /internal/cloud/storage-credentials`). The encryption works with every backend ([storage.md](storage.md), "Encryption").
 
 ### Turning it on
 
@@ -28,7 +82,7 @@ With storage on, the storage service keeps file chunks in Otterflo Cloud storage
    | `STORAGE_ENCRYPTION` | `on` | Encryption ([storage.md](storage.md), "Encryption"). `off` stores chunks unencrypted, named by their hashes; the server shows a warning |
    | `STORAGE_ENCRYPTION_KEY_FILE` | `/var/lib/otterflo/storage-key` | The storage key. In Docker, keep `/var/lib/otterflo` on a volume |
 
-3. **Back up the storage key** as soon as the service has started: `otterflo-storage key export` prints it (Settings › Otterflo Cloud asks a server admin to do this, and keeps a banner up until they confirm). Store it in a password manager or an offline copy.
+3. **Back up the storage key** as soon as the service has started: `otterflo-storage key export` prints it, or a server admin downloads it in Settings › Otterflo Cloud (`POST /v1/server/storage-key/export`, within 10 minutes of signing in; every download is recorded). Settings keeps a banner up until a server admin confirms they kept a copy. Store it in a password manager or an offline copy.
 
 There are no storage keys to copy: the storage service asks the product API for short-lived credentials (an hour), and asks again 5 minutes before they expire. They live only in the service's memory, never in a file or an environment, and end with the link.
 

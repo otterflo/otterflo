@@ -429,17 +429,18 @@ Runs that start by themselves, on a schedule, a change in a folder or a task, or
 
 ## Plugins
 
-Everything external a workspace's agents use: app accounts (through Otterflo Cloud's connect service, or an IMAP mailbox on Otterflo's own client), GitHub and its repos, and databases. The server's link to Otterflo Cloud and its four services are in `contracts/cloud-services.md` (contract 2026-11-28, replacing the built PrimaryAPI link). All in `contracts/plugins.md`, which also has the old routes each one replaces ("Routes: old and new"); GitHub's and databases' own rules stay in `contracts/github.md` and `contracts/data-sources.md`.
+Everything external a workspace's agents use: app accounts (through Otterflo Cloud's connect service, or an IMAP mailbox on Otterflo's own client), GitHub and its repos, and databases. The server's link to Otterflo Cloud and its four services are in `contracts/cloud-services.md` (2026-11-28; the link built the same day, replacing the PrimaryAPI link). All in `contracts/plugins.md`, which also has the old routes each one replaces ("Routes: old and new"); GitHub's and databases' own rules stay in `contracts/github.md` and `contracts/data-sources.md`.
 
 | Method and path | Returns |
 |---|---|
 | `GET /v1/workspaces/:id/plugins`, `GET /v1/workspaces/:id/plugins/catalog` | Every plugin the caller can see, by group; what can be connected here |
-| `GET`, `PATCH`, `DELETE /v1/server/cloud`, `POST /v1/server/cloud/link`, `GET`, `DELETE …/link/:id`, `PUT …/key`, `POST …/key/rotate` | The server's Otterflo Cloud link: its mode and services, linking by sign-in and return or a pasted key, rotation, unlinking (`contracts/cloud-services.md`). Replaces the built `GET`, `PUT`, `DELETE /v1/workspaces/:id/plugins/primaryapi` |
+| `GET`, `PATCH`, `DELETE /v1/server/cloud`, `POST /v1/server/cloud/link`, `GET`, `DELETE …/link/:id`, `PUT …/key`, `POST …/key/rotate` | The server's Otterflo Cloud link: its mode and services, linking by sign-in and return or a pasted key, rotation, unlinking (`contracts/cloud-services.md`). Replaced `GET`, `PUT`, `DELETE /v1/workspaces/:id/plugins/primaryapi` |
+| `GET /v1/server/storage-key`, `POST /v1/server/storage-key/export`, `POST /v1/server/storage-key/kept` | The storage key's versions, its file for a backup (server admins signed in within 10 minutes; recorded), and the word that a copy was kept (`contracts/cloud-services.md`, "Product API routes") |
 | `GET /v1/workspaces/:id/plugins/accounts`, `POST …/accounts/connect`, `POST …/accounts/imap`, `POST …/accounts/key`; `GET`, `PATCH`, `DELETE /v1/plugins/accounts/:accountId` and its `reconnect`, `test` and `actions`; `GET`, `DELETE /v1/plugins/connect-flows/:flowId` | App accounts: connecting, rules, who can use them, their actions, disconnecting |
 | `GET /v1/approvals/:approvalId/media?url=` | An image a pending write card's post shows from another site, fetched by the API for the people who see the card, so the web app's Content-Security-Policy stays strict: that card's own image URLs only, PNG, JPEG, GIF or WebP by their bytes, at most 5 MB, never from a private address, no cookies or credentials sent, kept 5 minutes (`contracts/plugins.md`, "Images on a card") |
 | `/v1/workspaces/:id/plugins/databases`, `/v1/plugins/databases/:databaseId…` | Databases (were `/sources`) |
 | `/v1/workspaces/:id/plugins/github…`, `/v1/workspaces/:id/plugins/repos`, `/v1/plugins/repos/:mountId…` | GitHub and repo mounts (were `/github` and `/repos`) |
-| `GET /v1/plugins/connect/return/:state`, `GET /v1/server/cloud/link/return` | Public: a provider sign-in's return; a server link's return. (Built, going with the port: `POST /v1/plugins/primaryapi/events[/:hookId]` and `GET /oauth/:provider/callback`; Otterflo Cloud's events come over an outbound long poll instead) |
+| `GET /v1/plugins/connect/return/:state`, `GET /v1/server/cloud/link/return` | Public: a provider sign-in's return; a server link's return. (`POST /v1/plugins/primaryapi/events[/:hookId]` and `GET /oauth/:provider/callback` are gone: Otterflo Cloud's events come over an outbound long poll) |
 
 ## Spend
 

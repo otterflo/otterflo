@@ -6,6 +6,7 @@ mod files;
 mod grep;
 mod internal;
 mod nodes;
+mod storage_key;
 mod sync;
 mod tree;
 
@@ -88,6 +89,8 @@ pub fn router(state: AppState) -> Router {
             "/internal/v1/workspaces/{workspace_id}/repo-folders/{node_id}",
             put(internal::mark_repo_folder).delete(internal::unmark_repo_folder),
         )
+        .route("/internal/v1/storage-key", get(storage_key::versions))
+        .route("/internal/v1/storage-key/export", post(storage_key::export))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(

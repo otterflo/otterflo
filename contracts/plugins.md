@@ -1,8 +1,8 @@
 # Plugins
 
-**Status: built 2026-11-28 (stream PLG-A, API; stream PLG-W, web app; shared chats and the web app against the real API, stream INT3; task runs' accounts, stream TR), with the fake PrimaryAPI and the fake mail client in development and tests; "Departures" lists what differs from this contract and the boards.** Paper boards W120 to W125 ("Web app · Connections" in "Otterflo — Design", approved 2026-11-28; the boards say "Connections", which the founder renamed "Plugins" the same day). Databases keep their contract (`contracts/data-sources.md`), GitHub its own (`contracts/github.md`); this contract adds app accounts, the umbrella list, the Otterflo Cloud link and the agent tools, and renames the routes of all three.
+**Status: built 2026-11-28 (stream PLG-A, API; stream PLG-W, web app; shared chats and the web app against the real API, stream INT3; task runs' accounts, stream TR), with the fake Otterflo Cloud and the fake mail client in development and tests; ported to Otterflo Cloud's connect service 2026-11-28 (stream OF-1); "Departures" lists what differs from this contract and the boards.** Paper boards W120 to W125 ("Web app · Connections" in "Otterflo — Design", approved 2026-11-28; the boards say "Connections", which the founder renamed "Plugins" the same day). Databases keep their contract (`contracts/data-sources.md`), GitHub its own (`contracts/github.md`); this contract adds app accounts, the umbrella list, the Otterflo Cloud link and the agent tools, and renames the routes of all three.
 
-**Otterflo Cloud replaces PrimaryAPI (contract 2026-11-28, stream CC; not built).** The founder paused PrimaryAPI on 2026-11-28, and its connection engine moves into Otterflo Cloud as the **connect service** (`contracts/cloud-services.md`). This contract now describes the target: app accounts go through the connect service with the server's Otterflo Cloud key. The code built on 2026-11-28 still calls PrimaryAPI (`PrimaryApiClient`, `PRIMARYAPI_*`) until the port lands; "What changed for Otterflo Cloud" at the end lists every change from what is built.
+**Otterflo Cloud replaces PrimaryAPI (contract 2026-11-28, stream CC; built 2026-11-28, stream OF-1).** The founder paused PrimaryAPI on 2026-11-28, and its connection engine moves into Otterflo Cloud as the **connect service** (`contracts/cloud-services.md`). App accounts go through the connect service with the server's Otterflo Cloud link (`ConnectClient`, `OTTERFLO_CLOUD_*`); "What changed for Otterflo Cloud" at the end lists every change from the PrimaryAPI build, and `contracts/cloud-services.md`, "As built (OF-1)", the wire as the server reads it.
 
 A **plugin** is anything external a workspace's agents can use: an app account (a mailbox, a LinkedIn page, a Stripe account), GitHub and its repos, or a database. Later, agent add-ons. People see one list, grouped (W120); each plugin keeps its own rules.
 
@@ -484,7 +484,7 @@ A write can wait longer than a run holds a call (`MCP_APPROVAL_TIMEOUT_SECONDS`,
 
 Each plugin call is kept as an **action**, for W122's Recent agent actions and as the audit trail of what agents did with each account. Never its input or its output.
 
-PluginAction: `{ id, summary, api, ability, writes, agent: { id, name }, person: { userId, name }, where, outcome, reason, decidedBy, waitingFor, approvalId, runId, items, at }`. (Built: `credits` in place of `items`.)
+PluginAction: `{ id, summary, api, ability, writes, agent: { id, name }, person: { userId, name }, where, outcome, reason, decidedBy, waitingFor, approvalId, runId, items, at }`. `items` is how many calls the action made (a batch's size).
 
 - `summary`: one line in plain words, past tense when it ran: "Sent a reply to riley@northwind.example", "Read 14 new emails", "Drafted 3 follow-ups"; the plain verb otherwise: "Archive 40 old threads".
 - `where`: what the run worked on: `{ kind: "task", taskId, title }`, `{ kind: "chat", chatId }`, `{ kind: "routine", routineId, name }` or `{ kind: "folder", path }` ("Claude Code for Sam · task SUP-41", "Routine · Sort the support inbox", "Sales › Leads").
@@ -624,13 +624,15 @@ PLG-A's 15 asks of PrimaryAPI ("Until PrimaryAPI offers it", until 2026-11-28). 
 
 What the build does differently from this contract or the boards, on purpose or for now:
 
-- **The whole PrimaryAPI link** is what is built ("What changed for Otterflo Cloud"); the connect service isn't, yet.
+- **Not linked** (W132): the catalog lists the app accounts gray with `reason: "not_linked"` (and `cloud.canLink` for server admins), but the web app shows no chip for them until W132's screen is built (stream OF-3).
+- **Media by `{ path }`** isn't uploaded to the connect service yet (`ConnectClient.upload` is built, not wired): a post's media works by `{ url }`.
+- **A consent's other assets** ("Several accounts from one consent", proposed) are built as proposed: the event's account is added with the session's flow's owner and `usedBy`.
 - **Usage:** the run's `usage.plugins` and Usage's plugin totals aren't built; each action has its credits (built) or `items` (the connect service).
 - **W120:** no "Syncing 12 files" for Google Drive and no counts in subtitles ("4 channels", "2 properties"), as the lead decided; GitHub's `detail.repos` is null in the list, so its row says "GitHub · 3 repos in Files", not "4 repos, 3 in Files". Subtitles name the account's kind only when the connect service says it: "Slack · Support can use it".
 - **W122:** no "All activity" link: the audit log page isn't in v1 ("Not in v1"). A task's action names the task by its ID ("task SUP-41"; `where.title` is null).
 - **A waiting action allowed after its rule was turned Off** doesn't answer `409`: the answer is saved and the call ends `canceled` (the check runs after the answer).
 - **A member who leaves:** their own accounts are disconnected by the hourly sweep, within an hour, not at once; nothing uses them meanwhile (every call checks membership).
-- **Development** defaults to the fakes (`.docker/docker-compose.dev.yml`: built, `PRIMARYAPI_PROVIDER=fake`; with the port, `OTTERFLO_CLOUD=fake`; and `IMAP_PLUGIN=fake`). The fake's key, link and consent pages are in `contracts/cloud-services.md`, "Settings".
+- **Development** defaults to the fakes (`.docker/docker-compose.dev.yml`: `OTTERFLO_CLOUD=fake` and `IMAP_PLUGIN=fake`). The fake's key, link and consent pages are in `contracts/cloud-services.md`, "Settings".
 
 ## Not in v1
 
@@ -659,9 +661,9 @@ What the build does differently from this contract or the boards, on purpose or 
 | `docs/architecture.md`, `docs/development.md` | "Plugins" for connections; the new variables; Otterflo Cloud's connect service as the connection layer (with the port) |
 | `contracts/cloud-services.md` | The link, the wire, the connect service and the other three services (2026-11-28) |
 
-## What changed for Otterflo Cloud (2026-11-28, contract)
+## What changed for Otterflo Cloud (2026-11-28, contract; built the same day, stream OF-1)
 
-The founder paused PrimaryAPI; its connection engine moves into Otterflo Cloud. Every change from what was built the same day, for the streams that port it (`contracts/cloud-services.md`; the cloud side in `otterflo-cloud/docs/port-from-primaryapi.md`):
+The founder paused PrimaryAPI; its connection engine moves into Otterflo Cloud. Every change from what was built the same day, all ported by stream OF-1 but 13 (media by `{ path }`) and 20 (the screens, stream OF-3) (`contracts/cloud-services.md`; the cloud side in `otterflo-cloud/docs/port-from-primaryapi.md`):
 
 | # | Built (PrimaryAPI) | Now |
 |---|---|---|

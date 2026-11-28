@@ -40,7 +40,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, type Target } from "@/lib/links";
 import { useInstallResult } from "@/features/github/plugins-github";
 import { LoadError, SettingsPage } from "@/features/settings/settings-page";
-import { catalogQuery, pluginsQuery, primaryApiQuery, useDisconnectAccount } from "./api";
+import { catalogQuery, pluginsQuery, useDisconnectAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
 import {
   addableEntries,
@@ -57,16 +57,15 @@ import {
 } from "./format";
 import { ImapDialog } from "./imap-dialog";
 import { ConnectChip, OwnerChip } from "./plugin-bits";
-import { AllReadyBanner, KeyCard, OwnAppsCard, PasteKeyCard, ReadyWhenKeyIsIn, SelfHostedBadge } from "./primaryapi-card";
 import { ProviderTile } from "./provider-tile";
 import type { CatalogEntry, Plugin } from "./types";
 
 /*
  * Settings › Plugins (W120; was Connections until 2026-11-28): every plugin the person can see,
- * by group, each with its owner and its rules in a line, then the group's Connect chips. On a
- * self-hosted server that links its own PrimaryAPI key, the key's card comes first (W124a,
- * W124b). A row opens its plugin: an account's page (W122), GitHub's section (W113), a
- * database's page (W38).
+ * by group, each with its owner and its rules in a line, then the group's Connect chips. A row
+ * opens its plugin: an account's page (W122), GitHub's section (W113), a database's page (W38).
+ * App accounts connect through the server's Otterflo Cloud link; while it has none, their chips
+ * don't show (W132's not-linked state is stream OF-3's, from its board).
  */
 export function PluginsPage() {
   const { workspace, me } = useActiveWorkspace();
@@ -74,15 +73,12 @@ export function PluginsPage() {
   const role = workspace.role as Role;
   const plugins = useQuery(pluginsQuery(workspace.id));
   const catalog = useQuery(catalogQuery(workspace.id));
-  const link = useQuery(primaryApiQuery(workspace.id));
   const [connecting, setConnecting] = useState<ConnectStart | null>(null);
   const [imap, setImap] = useState(false);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   // GitHub's install page sends people back here with `?github=connected` (contracts/github.md).
   useInstallResult();
 
-  const selfHosted = link.data?.mode === "workspace";
-  const keyIn = selfHosted && link.data?.status !== "none";
   const markNew = (accountId: string) => setFresh((previous) => new Set([...previous, accountId]));
 
   const connect = (entry: CatalogEntry) => {
@@ -104,35 +100,16 @@ export function PluginsPage() {
     }
   };
 
-  const sections = pluginSections(plugins.data ?? [], catalog.data, role)
-    // Before a self-hosted server has its key, its connects sit in "Ready when the key is in".
-    .filter((section) => !(selfHosted && !keyIn) || section.rows.length > 0)
-    .map((section) => (selfHosted && !keyIn ? { ...section, chips: [] } : section));
+  const sections = pluginSections(plugins.data ?? [], catalog.data, role);
 
   return (
     <SettingsPage
       title="Plugins"
       description={`Accounts ${workspace.name}’s agents can use, each with its own access.`}
-      action={selfHosted ? <SelfHostedBadge host={link.data?.host ?? null} /> : <AddPluginMenu catalog={catalog.data} role={role} onConnect={connect} />}
+      action={<AddPluginMenu catalog={catalog.data} role={role} onConnect={connect} />}
     >
       <div className="flex flex-col gap-6">
-        {selfHosted && link.data ? (
-          keyIn ? (
-            role !== "member" ? (
-              <>
-                <KeyCard link={link.data} owner={role === "owner"} workspaceId={workspace.id} />
-                <OwnAppsCard link={link.data} workspace={workspace} />
-                {link.data.status === "connected" ? (
-                  <AllReadyBanner catalog={catalog.data} onConnect={() => document.getElementById("plugin-groups")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
-                ) : null}
-              </>
-            ) : null
-          ) : role === "owner" ? (
-            <PasteKeyCard link={link.data} catalog={catalog.data} workspaceId={workspace.id} />
-          ) : null
-        ) : (
-          <RulesStrip />
-        )}
+        <RulesStrip />
         {plugins.isPending ? (
           <GroupsSkeleton />
         ) : plugins.isError ? (
@@ -151,9 +128,6 @@ export function PluginsPage() {
             ))}
           </div>
         )}
-        {selfHosted && !keyIn ? (
-          <ReadyWhenKeyIsIn catalog={catalog.data} onConnect={connect} canConnect={(entry) => connectAction(entry, role) !== null} />
-        ) : null}
       </div>
       <ConnectDialog start={connecting} onClose={() => setConnecting(null)} onConnected={(accountId, refreshed) => !refreshed && markNew(accountId)} />
       <ImapDialog open={imap} onClose={() => setImap(false)} onConnected={markNew} />

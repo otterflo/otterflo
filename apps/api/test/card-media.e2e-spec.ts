@@ -1,4 +1,4 @@
-// Images on write cards (contracts/plugins.md, "Images on a card", W125), with the fake PrimaryAPI
+// Images on write cards (contracts/plugins.md, "Images on a card", W125), with the fake Otterflo Cloud
 // and a local server standing in for the sites images come from: no request leaves the test. A
 // post's image linked from another site is fetched by the API for the people who see the card, so
 // the web app's Content-Security-Policy stays strict.
@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { linkWithKey, resetCloud, serverAdminEmail, signUpWith } from './setup/cloud.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -14,7 +15,8 @@ process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
 // A write card holds its call for 3 seconds here, then waits in the Inbox, still pending.
 process.env.MCP_APPROVAL_TIMEOUT_SECONDS = '3';
 
-const KEY = 'pa_live_media_0001abcd';
+const KEY = 'ofck_test_media_0001abcd';
+const ADMIN_EMAIL = serverAdminEmail();
 type Person = Awaited<ReturnType<TestApp['signUp']>> & { key: string };
 type Json = Record<string, any>;
 
@@ -145,7 +147,7 @@ describe('images on write cards, fetched by Otterflo (e2e)', () => {
     await sites.start();
     const { CARD_MEDIA_FETCH_POLICY, CARD_MEDIA_USER_AGENT, MAX_IMAGE_BYTES } = await import('../src/plugins/lib/card-media.js');
     t = await startTestApp({
-      env: { PRIMARYAPI_PROVIDER: 'fake', IMAP_PLUGIN: 'fake' },
+      env: { OTTERFLO_CLOUD: 'fake', IMAP_PLUGIN: 'fake', SERVER_ADMIN_EMAILS: ADMIN_EMAIL },
       overrides: [
         {
           provide: CARD_MEDIA_FETCH_POLICY,
@@ -176,7 +178,8 @@ describe('images on write cards, fetched by Otterflo (e2e)', () => {
     jordan = await join(await t.signUp('Jordan Bailey'), 'member');
     const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
 
-    await alex.agent.put(`/v1/workspaces/${ws}/plugins/primaryapi`).send({ key: KEY }).expect(200);
+    await resetCloud(t);
+    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY);
     const flow = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: general.id }] }).expect(201))
       .body as Json;
     const tab = await t.browser().get(`${path(flow.url)}?account=Acme`).expect(302);

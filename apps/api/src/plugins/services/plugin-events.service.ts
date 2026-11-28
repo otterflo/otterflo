@@ -1,42 +1,60 @@
-import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
-import { AppError, unavailable } from '../../common/lib/errors.js';
+import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
+import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { HOOK_ID_PATTERN, PRIMARYAPI_EVENT_ID_HEADER, PRIMARYAPI_SIGNATURE_HEADER, parseCustomId, verifyPrimaryApi } from '../lib/plugin-keys.js';
+import { type CloudEvent, CloudEventsService } from '../../cloud/services/cloud-events.service.js';
+import { CloudService } from '../../cloud/services/cloud.service.js';
 import { ConnectFlowsService } from './connect-flows.service.js';
+import { ConnectService } from './connect.service.js';
 import { PluginAccountsService } from './plugin-accounts.service.js';
 import { PluginCallsService } from './plugin-calls.service.js';
-import { PrimaryApiService } from './primaryapi.service.js';
 
-/** How long an event id is remembered: beyond PrimaryAPI's last retry (about 3.5 days). */
-const SEEN_SECONDS = 7 * 86_400;
-/** The hourly sweep: status sync, expired flows and cards, leavers' accounts. */
+/** The hourly sweep: expired flows and cards, leavers' accounts. */
 const SWEEP_MS = 60 * 60_000;
 
-type Json = Record<string, unknown>;
-type Headers = Record<string, string | string[] | undefined>;
-
-const header = (headers: Headers, name: string): string | undefined => {
-  const value = headers[name];
-  return Array.isArray(value) ? value[0] : value;
+const RECONNECT_MESSAGES: Record<string, string> = {
+  revoked_at_provider: 'The provider revoked Otterflo’s access. Reconnect it.',
+  token_refused: 'The provider refused the account’s sign-in. Reconnect it.',
+  idle: 'It wasn’t used for 90 days, so Otterflo Cloud let it go. Reconnect it.',
+  credentials_rejected: 'The mail server refused its password. Reconnect it.',
+  app_replaced: 'Otterflo’s app for this provider changed. Reconnect it.',
 };
+const RECONNECT_DEFAULT = 'The provider asks for the account to be connected again.';
+const DISCONNECTED = 'It was disconnected in Otterflo Cloud. Reconnect it, or remove it.';
 
 /**
- * PrimaryAPI's signed events (contracts/plugins.md, "Events from PrimaryAPI"), and keeping
- * accounts' status current without them ("Keeping status"). The signature is the only proof: a
- * missing or wrong one is 401, and nothing is read.
+ * The connect service's events (contracts/plugins.md, "Events from Otterflo Cloud"), handed over by
+ * the cloud module's reader, and keeping accounts' status current without them ("Keeping status"):
+ * the floor's sync, at most once a minute when someone opens Settings › Plugins, and every hour.
  */
 @Injectable()
-export class PluginEventsService implements OnApplicationBootstrap, OnApplicationShutdown {
+export class PluginEventsService implements OnModuleInit, OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(PluginEventsService.name);
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
-    private readonly primaryapi: PrimaryApiService,
+    private readonly cloud: CloudService,
+    private readonly events: CloudEventsService,
+    private readonly connect: ConnectService,
     private readonly accounts: PluginAccountsService,
     private readonly flows: ConnectFlowsService,
     private readonly calls: PluginCallsService,
     private readonly redis: RedisService,
   ) {}
+
+  onModuleInit(): void {
+    this.events.on('account.connected', (event) => this.connected(event));
+    this.events.on('account.needs_reconnect', (event) => this.needsReconnect(event));
+    this.events.on('account.disconnected', (event) => this.disconnected(event));
+    this.events.on('session.ended', (event) => this.sessionEnded(event));
+    // `provider.event` (new mail, chat messages, …) is received and ignored in v1.
+    this.events.onFloor(async () => {
+      for (const workspaceId of await this.accounts.workspacesWithAccounts()) await this.syncWorkspace(workspaceId);
+    });
+    // Unlinked, revoked, or linked again elsewhere: what went through the old link is gone.
+    this.cloud.onRevoked(async () => {
+      await this.accounts.cloudLinkEnded('This server’s link to Otterflo Cloud ended. Link it again, then reconnect it.');
+    });
+  }
 
   onApplicationBootstrap(): void {
     if (process.env.NODE_ENV === 'test') return;
@@ -48,87 +66,67 @@ export class PluginEventsService implements OnApplicationBootstrap, OnApplicatio
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** `POST /v1/plugins/primaryapi/events[/:hookId]`. */
-  async receive(hookId: string | null, headers: Headers, body: Buffer): Promise<{ status: 'handled' | 'ignored' | 'duplicate' }> {
-    if (hookId !== null && !HOOK_ID_PATTERN.test(hookId)) throw new AppError('unauthorized', 'This event is not signed by PrimaryAPI.', 401);
-    const signer = await this.primaryapi.eventSecret(hookId);
-    if (!signer || !verifyPrimaryApi(header(headers, PRIMARYAPI_SIGNATURE_HEADER), body, signer.secret)) {
-      throw new AppError('unauthorized', 'This event is not signed by PrimaryAPI.', 401);
-    }
-    let event: Json;
-    try {
-      event = JSON.parse(body.toString('utf8')) as Json;
-    } catch {
-      return { status: 'ignored' };
-    }
-    const id = header(headers, PRIMARYAPI_EVENT_ID_HEADER) ?? (typeof event.id === 'string' ? event.id : null);
-    if (id) {
-      const first = await this.redis.client.set(`otterflo:primaryapi:event:${id.slice(0, 200)}`, '1', 'EX', SEEN_SECONDS, 'NX').catch(() => {
-        throw unavailable('Redis is unavailable; PrimaryAPI will send this event again.');
-      });
-      if (first !== 'OK') return { status: 'duplicate' };
-    }
-    try {
-      return { status: (await this.handle(signer.workspaceId, event)) ? 'handled' : 'ignored' };
-    } catch (error) {
-      // Let PrimaryAPI send it again.
-      if (id) await this.redis.client.del(`otterflo:primaryapi:event:${id.slice(0, 200)}`).catch(() => undefined);
-      throw error;
-    }
+  /** The account the event names, in the event's workspace. */
+  private async accountOf(event: CloudEvent) {
+    const accountId = event.data.accountId;
+    if (typeof accountId !== 'string' || !isUuid(accountId)) return null;
+    const account = await this.accounts.row(accountId);
+    if (!account || account.via !== 'cloud' || (event.workspaceId && account.workspace_id !== event.workspaceId)) return null;
+    return account;
   }
 
-  /** What an event changes. `workspaceId`: the link the event came through, or null for the server's key. */
-  private async handle(workspaceId: string | null, event: Json): Promise<boolean> {
-    const type = typeof event.type === 'string' ? event.type : '';
-    if (!type.startsWith('connected_app.')) return false;
-    const data = (event.data ?? {}) as Json;
-    const connection = (data.connection ?? {}) as Json;
-    const invite = (data.invite ?? {}) as Json;
-    const appId = typeof connection.id === 'string' ? connection.id : typeof data.connectionId === 'string' ? data.connectionId : null;
-
-    if (type === 'connected_app.invite_expired') {
-      return typeof invite.id === 'string' ? (await this.flows.expireInvite(invite.id)) > 0 : false;
+  /** `account.connected`: completes the session's flow as its return would; otherwise the account is back. */
+  private async connected(event: CloudEvent): Promise<void> {
+    const sessionId = typeof event.data.sessionId === 'string' ? event.data.sessionId : '';
+    if (event.data.fromSession === true && sessionId && typeof event.data.accountId === 'string') {
+      await this.flows.addFromSession(sessionId, event.data.accountId);
+      return;
     }
-    if (!appId) return false;
-    const rows = await this.accounts.byConnectedApp(appId);
-    const account = rows && (!workspaceId || rows.workspace_id === workspaceId) ? rows : null;
-
-    if (type === 'connected_app.connected') {
-      const inviteId = typeof invite.id === 'string' ? invite.id : typeof connection.inviteId === 'string' ? connection.inviteId : null;
-      if (inviteId && (await this.flows.completeByInvite(inviteId, appId))) return true;
-      if (!account) return false;
-      await this.accounts.setStatus(account.id, 'connected', null);
-      const custom = typeof connection.customId === 'string' ? connection.customId : null;
-      const mine = parseCustomId(custom);
-      if (custom !== null && mine?.accountId !== account.id) await this.flows.restoreCustomId(account);
-      return true;
+    const flow = sessionId ? await this.flows.flowBySession(sessionId) : null;
+    if (flow?.status === 'pending') {
+      await this.flows.settle(flow.id);
+      return;
     }
-    if (!account) return false;
-    if (type === 'connected_app.needs_reauth' || type === 'connected_app.revoked_at_provider') {
-      await this.accounts.setStatus(account.id, 'needs_reconnect', 'The provider asks for the account to be connected again.');
-      return true;
-    }
-    if (type === 'connected_app.disconnected') {
-      await this.accounts.markDisconnected(account, 'It was disconnected in PrimaryAPI. Reconnect it, or remove it.');
-      return true;
-    }
-    return false;
+    const account = await this.accountOf(event);
+    if (account && account.status !== 'disconnected') await this.accounts.setStatus(account.id, 'connected', null);
   }
 
-  /** Reads each account's connected app from PrimaryAPI and notes its status ("Keeping status"). */
+  private async needsReconnect(event: CloudEvent): Promise<void> {
+    const account = await this.accountOf(event);
+    if (!account || account.status === 'disconnected') return;
+    const reason = typeof event.data.reason === 'string' ? event.data.reason : '';
+    await this.accounts.setStatus(account.id, 'needs_reconnect', RECONNECT_MESSAGES[reason] ?? RECONNECT_DEFAULT);
+  }
+
+  private async disconnected(event: CloudEvent): Promise<void> {
+    const account = await this.accountOf(event);
+    if (account) await this.accounts.markDisconnected(account, DISCONNECTED);
+  }
+
+  /** `session.ended`: the flow ends as its session did. */
+  private async sessionEnded(event: CloudEvent): Promise<void> {
+    const sessionId = typeof event.data.sessionId === 'string' ? event.data.sessionId : '';
+    const flow = sessionId ? await this.flows.flowBySession(sessionId) : null;
+    if (flow?.status === 'pending') await this.flows.settle(flow.id);
+  }
+
+  /** Reads each account through the connect service, 100 at a time, and notes its status ("Keeping status"). */
   async syncWorkspace(workspaceId: string): Promise<void> {
-    const key = await this.primaryapi.keyFor(workspaceId);
-    const client = this.primaryapi.client;
-    if (!key || !client) return;
-    for (const account of await this.accounts.rows(workspaceId, `a."via" = 'primaryapi' AND a."connected_app_id" IS NOT NULL AND a."status" <> 'disconnected'`)) {
-      try {
-        const app = await client.connectedApp(key, account.connected_app_id!);
-        if (!app || app.status === 'revoked') await this.accounts.markDisconnected(account, 'It was disconnected in PrimaryAPI. Reconnect it, or remove it.');
-        else if (app.status === 'needs_reauth') await this.accounts.setStatus(account.id, 'needs_reconnect', 'The provider asks for the account to be connected again.');
-        else if (account.status === 'needs_reconnect') await this.accounts.setStatus(account.id, 'connected', null);
-      } catch {
-        return; // PrimaryAPI out of reach or the key refused: try again later.
-      }
+    if (await this.connect.block()) return;
+    const rows = await this.accounts.rows(workspaceId, `a."via" = 'cloud' AND a."status" <> 'disconnected'`);
+    if (!rows.length) return;
+    let found;
+    try {
+      found = await this.connect.client.accounts(workspaceId, rows.map((row) => row.id));
+    } catch {
+      return; // Otterflo Cloud out of reach, or the key refused: try again later.
+    }
+    const byId = new Map(found.map((account) => [account.accountId, account]));
+    for (const row of rows) {
+      const account = byId.get(row.id);
+      if (!account || account.status === 'revoked') await this.accounts.markDisconnected(row, DISCONNECTED);
+      else if (account.status === 'needs_reconnect') await this.accounts.setStatus(row.id, 'needs_reconnect', RECONNECT_MESSAGES[account.reason ?? ''] ?? RECONNECT_DEFAULT);
+      else if (row.status === 'needs_reconnect') await this.accounts.setStatus(row.id, 'connected', null);
     }
   }
 
@@ -145,6 +143,5 @@ export class PluginEventsService implements OnApplicationBootstrap, OnApplicatio
     await this.flows.expireFlows();
     await this.calls.expireCards();
     await this.accounts.sweepLeavers();
-    for (const workspaceId of await this.accounts.workspacesWithAccounts()) await this.syncWorkspace(workspaceId);
   }
 }

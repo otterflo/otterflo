@@ -88,14 +88,13 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `GITHUB_API_URL`, `GITHUB_URL` | unset (`https://api.github.com`, `https://github.com`) | the same |
 | `GIT_PROXY_URL` | unset (`http://models.otterflo.internal:4311`) | unset. The runner's git proxy as sandboxes reach it; the runner's own `GIT_PROXY_URL` wins |
 | `GIT_COMMIT_EMAIL` | unset (`agents@otterflo.invalid`) | the same. The address on agents' commits |
-| `PRIMARYAPI_PROVIDER` | `fake` (`${PRIMARYAPI_PROVIDER:-fake}`) | unset (`live`). What talks to PrimaryAPI for plugins (`contracts/plugins.md`, "The PrimaryAPI client"): `live` (PrimaryAPI's REST API), `fake` (in memory, for tests and development; refused when `NODE_ENV=production`) or `off` (no PrimaryAPI: only GitHub, databases and IMAP) |
-| `PRIMARYAPI_URL` | unset (`https://api.primaryapi.com`) | the same |
-| `PRIMARYAPI_WEB_URL` | unset (`https://primaryapi.com`) | the same. PrimaryAPI's pages that Settings › Plugins opens |
-| `PRIMARYAPI_CALLBACK_URL` | unset (`https://primaryapi.com/_api/v1/connected-apps/callback`) | the same. Where `GET /oauth/:provider/callback` sends people |
-| `PRIMARYAPI_API_KEY`, `PRIMARYAPI_WEBHOOK_SECRET` | unset | unset. The server's own PrimaryAPI key and its signing secret: `deployment` mode, as on Otterflo cloud, for every workspace on the server. Both or neither. Read from the environment only: never stored or logged. Unset, an owner can paste a key for their own workspace |
-| `PRIMARYAPI_FAKE_SEED` | unset | unset. With `PRIMARYAPI_PROVIDER=fake`, a JSON file of providers, APIs and connected apps the fake starts with |
-| `PLUGIN_CREDIT_CENTS` | unset | unset. Cents per PrimaryAPI credit, a decimal such as `0.5` (`contracts/spend.md`, "Plugin calls"). Unset: PrimaryAPI's price |
-| `IMAP_PLUGIN` | `fake` (`${IMAP_PLUGIN:-fake}`) | unset (`direct`). What serves IMAP mailboxes (`contracts/plugins.md`, "IMAP mailboxes"): `direct` (Otterflo's own IMAP and SMTP client, in the API), `primaryapi` (through PrimaryAPI, as on Otterflo cloud), `fake` (in memory; tests and development only) or `off` |
+| `OTTERFLO_CLOUD` | `fake` (`${OTTERFLO_CLOUD:-fake}`) | unset (`live`). Which Otterflo Cloud the server talks to (`contracts/cloud-services.md`, "Settings"): `live` (api.otterflo.com, once a server admin links the server), `fake` (in memory, for tests and development; refused when `NODE_ENV=production`) or `off` (never: only GitHub, databases and IMAP; Settings › Otterflo Cloud hidden) |
+| `OTTERFLO_CLOUD_URL`, `OTTERFLO_CLOUD_WEB_URL` | unset (`https://api.otterflo.com`, `https://app.otterflo.com`) | the same. The cloud's services, and its link and account pages |
+| `OTTERFLO_CLOUD_KEY` | unset | unset. A key from the environment links the server (`ofck_live_…`). Never stored, returned or logged; Settings shows no link, rotate or unlink then |
+| `OTTERFLO_CLOUD_SERVICE_TOKEN` | unset | unset. Hosted Otterflo only: the service token instead of a link (`mode: hosted`) |
+| `OTTERFLO_CLOUD_FAKE_SEED` | unset | unset. With `OTTERFLO_CLOUD=fake`, a JSON file: `cloud.storage` (what the fake's storage credentials answer, such as the dev stack's versitygw) and `connect` (`providers`, `apis` the fake connect service starts with) |
+| `SERVER_ADMIN_EMAILS` | unset | unset. Who manages the server's link, comma-separated verified emails; unset, the owners of the oldest workspace |
+| `IMAP_PLUGIN` | `fake` (`${IMAP_PLUGIN:-fake}`) | unset (`direct`). What serves IMAP mailboxes (`contracts/plugins.md`, "IMAP mailboxes"): `direct` (Otterflo's own IMAP and SMTP client, in the API; self-hosted servers, linked or not), `cloud` (Otterflo Cloud's connect service, as on hosted Otterflo), `fake` (in memory; tests and development only) or `off` |
 | `ALLOW_PRIVATE_MAIL_HOSTS` | unset (`true`) | unset (`true`). `false` refuses IMAP and SMTP hosts on private, loopback or link-local addresses: set it on a server many workspaces share |
 | `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` | `local-only-agents-service-token` |
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
@@ -243,14 +242,17 @@ Set it to `false` on a server that many workspaces share. Then a provider's base
 
 Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.env`).
 
-### Plugins in development
+### Otterflo Cloud and plugins in development
 
-The Docker stack runs the API with `PRIMARYAPI_PROVIDER=fake` and `IMAP_PLUGIN=fake` (`make up` with `PRIMARYAPI_PROVIDER=live` reaches the real one), so the whole connect flow (`contracts/plugins.md`, "Connecting an account") and the agent tools work with no PrimaryAPI and no mail server:
+The Docker stack runs the API with `OTTERFLO_CLOUD=fake` and `IMAP_PLUGIN=fake` (`make up` with `OTTERFLO_CLOUD=live` reaches the real cloud), so linking (`contracts/cloud-services.md`, "Linking a self-hosted server"), the connect flow (`contracts/plugins.md`, "Connecting an account") and the agent tools work with no Otterflo Cloud and no mail server:
 
-- **The key:** in Settings › Plugins, an owner pastes any fake key, `pa_live_<name>_<letters and digits>` (`pa_live_dev_0001`); keys with the same `<name>` share one fake PrimaryAPI workspace. `pa_live_refused_0000000000` is refused, `pa_live_viewonly_0000000000` lacks full access.
-- **Connecting:** the fake's sign-in, `GET /v1/plugins/primaryapi/fake/consent/:inviteId`, connects a made-up account (`?account=hello@acme.example`) or says no (`?deny=1`), and comes back to Otterflo as PrimaryAPI would.
+- **Linking:** a server admin (the oldest workspace's owners, or `SERVER_ADMIN_EMAILS`) starts a link; its address is the fake link page, `GET /v1/server/cloud/fake/link`, which links at once (`?deny=1` says no, `?error=expired` and `plan_required` too) and comes back to the server as app.otterflo.com would. Or paste any fake key, `ofck_test_<name>_<letters and digits>` (`ofck_test_dev_0001`): keys with the same `<name>` share one fake instance; `ofck_test_refused_0000` is refused.
+- **Approving a service** the key lacks: `PATCH /v1/server/cloud` answers `202` with the fake's approval page, `GET /v1/server/cloud/fake/approve`, which approves at once and queues `instance.updated`.
+- **Connecting:** the fake's sign-in, `GET /v1/plugins/cloud/fake/consent/:sessionId`, connects a made-up account (`?account=hello@acme.example`; `?also=` adds a second asset of the same consent) or says no (`?deny=1`), and comes back to Otterflo as Otterflo Cloud would.
+- **Events** queue in the fake cloud; the events reader long-polls them in development as it would the real queue.
+- **Storage:** the fake's storage credentials are made up unless `OTTERFLO_CLOUD_FAKE_SEED`'s `cloud.storage` points them at a store (the dev stack's versitygw: `{"cloud":{"storage":{"endpoint":"http://objects:7070","bucket":"otterflo-dev","region":"us-east-1","accessKeyId":"otterflo","secretAccessKey":"local-only-objects-secret"}}}`).
 - **IMAP:** the fake mail client takes the password `correct-app-password`; `wrong`, `app-password-required`, `imap-disabled` and `too-many-attempts` fail as their names say, and the host `closed.acme.example` is unreachable.
-- Calls, quotes and events stay in memory; restarting the API forgets them. Tests never call PrimaryAPI. Neither fake runs in production.
+- The fakes keep everything in memory; restarting the API forgets them (a link stored in Postgres then binds a new fake instance on its next request). Tests never call Otterflo Cloud. Neither fake runs in production.
 
 ### Web app (`apps/web`)
 
@@ -356,8 +358,7 @@ Routines can be fired by a webhook: `POST /v1/hooks/:hookId` on the API's host (
 - **The API.** The route is `@Public()`: no session or API key, only its HMAC signature (`Otterflo-Signature`). `configureApp` (`apps/api/src/app.setup.ts`) reads its body raw, whatever its content type, before any other parser, so the signature covers exactly the bytes sent; more than 256 KB answers `413`.
 - **nginx.** `.docker/nginx/default.conf` sends `location /v1/hooks/` on `api.otterflo.localhost` to the API with `client_max_body_size 256k`, so a big body is cut off before it reaches the API. A production proxy must do the same: route `/v1/hooks/` with no auth in front of it, keep the body and its `Content-Type` as they are (no rewriting, no decompressing), pass `Otterflo-Signature` on, and cap the body at 256 KB. Try it locally with `curl -X POST http://api.otterflo.localhost:4300/v1/hooks/<hookId> -H 'content-type: application/json' -H "otterflo-signature: t=$(date +%s),v1=<hex>" -d '{}'`.
 - **GitHub's webhooks** come to `POST /v1/github/webhooks` the same way: `@Public()`, signed (`X-Hub-Signature-256`), read raw by `configureApp`, at most 25 MB (`contracts/github.md`, "Webhooks"). In development they need a tunnel from GitHub; the e2e suite signs its own with the fake provider (`GITHUB_PROVIDER=fake`).
-- **PrimaryAPI's events** come to `POST /v1/plugins/primaryapi/events` (the server's own key) and `POST /v1/plugins/primaryapi/events/:hookId` (a workspace's key) the same way: `@Public()`, signed (`PrimaryAPI-Signature`), read raw by `configureApp`, at most 256 KB (`contracts/plugins.md`, "Events from PrimaryAPI"). A production proxy routes them with no auth in front, keeps the body and its `Content-Type` as they are, and passes `PrimaryAPI-Signature`, `PrimaryAPI-Event-Id` and `PrimaryAPI-Event-Type` on.
-- **Sign-in returns** are public browser GETs: `GET /v1/plugins/connect/return/:state` (back from a provider's sign-in) and `GET /oauth/:provider/callback` (a workspace's own OAuth apps). A production proxy routes `/v1/plugins/connect/return/` and `/oauth/` to the API as plain GETs.
+- **Sign-in returns** are public browser GETs: `GET /v1/plugins/connect/return/:state` (back from a provider's sign-in through Otterflo Cloud) and `GET /v1/server/cloud/link/return` (back from linking the server on app.otterflo.com). A production proxy routes `/v1/plugins/connect/return/` and `/v1/server/cloud/link/return` to the API as plain GETs. Otterflo Cloud's events need no route: the API reads them with an outbound long poll.
 - **The scheduler.** Every API instance runs the routines' scheduler every 15 seconds and reads `otterflo:changes` with the group `api-routines`; they share the work through Postgres (`FOR UPDATE SKIP LOCKED`) and Redis, so add instances freely.
 
 ## Data retention

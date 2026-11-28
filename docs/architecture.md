@@ -173,14 +173,15 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 - **Warehouses bill by the query.** A query that would cost more than a set limit asks first, using the same Allowed / Ask / Off rules and budgets as other tools.
 - **The same connectors run in two places:** in a remote runner, for private databases whose credentials never leave the customer's network; or in our cloud, as a direct connection to a database that is reachable from the internet.
 
-## Plugins and PrimaryAPI
+## Plugins and Otterflo Cloud
 
-**Built 2026-11-28: `contracts/plugins.md`** (with a fake PrimaryAPI and a fake mail client in development and tests). A plugin is anything external a workspace's agents can use: an app account (a mailbox, a LinkedIn page, a Stripe account), GitHub and its repos, or a database. Settings › Plugins lists them in one grouped list.
+**Built 2026-11-28: `contracts/plugins.md`, `contracts/cloud-services.md`** (with a fake Otterflo Cloud and a fake mail client in development and tests). A plugin is anything external a workspace's agents can use: an app account (a mailbox, a LinkedIn page, a Stripe account), GitHub and its repos, or a database. Settings › Plugins lists them in one grouped list.
 
-- **PrimaryAPI holds app accounts:** their OAuth consent, their tokens and the calls to each provider.
-- **Otterflo is the gatekeeper.** Its rules, approval cards and budgets apply before any call leaves Otterflo. Agents never see the PrimaryAPI key or its MCP server: they use Otterflo's own tools, and the product API calls PrimaryAPI's REST API for them.
-- **The open-source core doesn't need PrimaryAPI.** Without a key, GitHub (Otterflo's own GitHub App), databases and, on a self-hosted server, IMAP mailboxes on Otterflo's own mail client still work. A self-hosted owner can paste a PrimaryAPI key for their workspace; Otterflo cloud has one for every workspace.
-- **Reads run, changes ask.** Each account has a rule per ability (read, send, post, refund, spend…). A write waits on an approval card that shows exactly what goes out, and can wait in the Inbox for a day past its run. Plugin calls hold and spend money from the same budgets as model calls.
+- **Otterflo Cloud's connect service holds app accounts:** their OAuth consent through Otterflo's own apps, their tokens and the calls to each provider. A self-hosted server reaches it with one key for the server, linked by a server admin (`apps/api/src/cloud`); hosted Otterflo with its service token. The same link carries Otterflo Cloud's models, GitHub App and storage, each optional.
+- **Otterflo is the gatekeeper.** Its rules and approval cards apply before any call leaves Otterflo. Agents never see the server's key: they use Otterflo's own tools, and the product API calls the connect service for them.
+- **The open-source core doesn't need Otterflo Cloud.** Without a link, GitHub (Otterflo's own GitHub App), databases and IMAP mailboxes on Otterflo's own mail client still work; IMAP stays on the server even when linked.
+- **Events come by an outbound long poll:** one API instance (an advisory lock) reads the cloud's queue for the server, so a private server needs no inbound route.
+- **Reads run, changes ask.** Each account has a rule per ability (read, send, post, refund, spend…). A write waits on an approval card that shows exactly what goes out, and can wait in the Inbox for a day past its run. Plugin calls through the cloud are part of the plan until they are priced: no money in Otterflo's budgets.
 - **What an agent read through an account is that account's.** In a shared chat, readers who couldn't use the account don't see the calls on it, nor anything the run said after them, as with folders ([contracts/chat-sharing.md](../contracts/chat-sharing.md), "Plugins"). In a task run, what it drew from someone's own account shows to that person only, owners and admins included ([contracts/plugins.md](../contracts/plugins.md), "Task runs").
 - **A card's images from other sites** come through the API, for the people who see the card, so the web app's content policy stays strict ([contracts/plugins.md](../contracts/plugins.md), "Images on a card").
 

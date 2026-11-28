@@ -1,9 +1,6 @@
 // What agents may do with an account, one rule per ability (contracts/plugins.md, "Rules"), and
-// which W120 group a provider is in ("Groups"). Framework-free.
-//
-// Until PrimaryAPI marks each API with its action ("Until PrimaryAPI offers it", item 9), an API's
-// ability comes from its SKU here: reads are `read`, a write this map doesn't know is `change`, so
-// it asks like any change.
+// which W120 group a provider is in ("Groups"). Which ability an API is comes from the connect
+// service (each API's `ability`), not from a map here. Framework-free.
 
 export const ABILITY_IDS = ['read', 'draft', 'send', 'post', 'message', 'organize', 'delete', 'refund', 'spend', 'change'] as const;
 export type AbilityId = (typeof ABILITY_IDS)[number];
@@ -139,36 +136,16 @@ export function abilitiesOf(provider: string, accountName: string): { abilities:
 /** The label of "Other changes", for a write the provider's own abilities don't cover. */
 export const OTHER_CHANGES: AbilityLabel = { id: 'change', label: 'Other changes' };
 
-/** The action part of a SKU: `gmail.send_draft` → `send_draft`. */
-const actionOf = (sku: string): string => sku.slice(sku.indexOf('.') + 1).toLowerCase();
-
-/** Which ability one API is, by its provider, its SKU and whether it writes. */
-export function abilityOfApi(provider: string, sku: string, writes: boolean): AbilityId {
-  if (!writes) return 'read';
-  const action = actionOf(sku);
-  const family = familyOf(provider);
-  const has = new Set(abilitiesOf(provider, '').abilities.map((ability) => ability.id));
-  const pick = (ability: AbilityId): AbilityId => (has.has(ability) ? ability : 'change');
-  if (family === 'ads') return 'spend';
-  if (/refund/.test(action)) return pick('refund');
-  if (/(^|_)(delete|remove|trash|purge)(_|$)/.test(action)) return pick('delete');
-  if (family === 'mail') {
-    if (/(^|_)send_draft(_|$)|(^|_)(send|reply|forward)(_|$)/.test(action)) return 'send';
-    if (/draft/.test(action)) return 'draft';
-    if (/(^|_)(move|archive|label|labels|flag|flags|update_flags|mark|categorize)(_|$)/.test(action)) return 'organize';
-    return 'change';
-  }
-  if (family === 'chat') {
-    if (/(^|_)(dm|direct_message|open_dm)(_|$)/.test(action)) return 'message';
-    if (/(^|_)(post|reply|message|send)/.test(action)) return 'post';
-    return 'change';
-  }
-  if (family === 'social') {
-    if (/(^|_)(dm|direct_message|send_message|message)(_|$)/.test(action)) return 'message';
-    if (/(^|_)(post|publish|comment|reply|tweet|upload|share)/.test(action)) return 'post';
-    return 'change';
-  }
-  return 'change';
+/**
+ * Which ability one call of an API is (contracts/plugins.md, "Rules"): the connect service names
+ * it. An API that never writes, or a `sometimes` API whose check says this input only reads, is
+ * `read`; a write the service calls `read`, or an ability Otterflo doesn't know, counts as
+ * `change`, so it asks like any change.
+ */
+export function abilityOf(api: { ability: string; writes: 'never' | 'always' | 'sometimes' }, writesNow: boolean | null = null): AbilityId {
+  if (api.writes === 'never' || writesNow === false) return 'read';
+  if (!isAbility(api.ability) || api.ability === 'read') return 'change';
+  return api.ability;
 }
 
 // --- groups (W120) ------------------------------------------------------------------------------
@@ -212,6 +189,6 @@ const GROUP: Record<string, PluginGroup> = {
   postgres: 'files_and_data',
 };
 
-/** A provider PrimaryAPI adds lands in `more` until the table names it. */
+/** A provider the connect service adds lands in `more` until the table names it (or the service gives its group). */
 export const groupOf = (provider: string): PluginGroup => GROUP[provider] ?? 'more';
 export const groupOrder = (group: PluginGroup): number => PLUGIN_GROUPS.findIndex((candidate) => candidate.id === group);

@@ -67,6 +67,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         config.redis_url.is_some(),
     );
     state.commits = Arc::new(gates::CommitGates::new(config.commit_limits));
+    state.encryption = config.storage.encryption.clone();
 
     let relay_wake = Arc::new(Notify::new());
     let mut tasks = tokio::task::JoinSet::new();

@@ -36,10 +36,11 @@ x-node-env: &node-env
   INCLUDED_FAST_MODEL: ${INCLUDED_FAST_MODEL:-}
   INCLUDED_PRICE_INPUT_USD_PER_MTOK: ${INCLUDED_PRICE_INPUT_USD_PER_MTOK:-0}
   INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: ${INCLUDED_PRICE_OUTPUT_USD_PER_MTOK:-0}
-  # Plugins in development (docs/development.md, "Plugins in development"): PrimaryAPI and the mail
-  # client in memory, so the connect flow, the IMAP form and the agent tools work with no live calls.
-  # `make up` with PRIMARYAPI_PROVIDER=live (and a key in Settings › Plugins) reaches the real one.
-  PRIMARYAPI_PROVIDER: ${PRIMARYAPI_PROVIDER:-fake}
+  # Otterflo Cloud and plugins in development (docs/development.md, "Otterflo Cloud and plugins in
+  # development"): the cloud (its link pages, connect service and events) and the mail client in
+  # memory, so linking, the connect flow, the IMAP form and the agent tools work with no live calls.
+  # `make up` with OTTERFLO_CLOUD=live reaches the real one once a server admin links the server.
+  OTTERFLO_CLOUD: ${OTTERFLO_CLOUD:-fake}
   IMAP_PLUGIN: ${IMAP_PLUGIN:-fake}
   SMTP_URL: smtp://mailpit:1025
   MAIL_FROM: Otterflo <hello@otterflo.localhost>

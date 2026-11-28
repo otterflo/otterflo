@@ -1,5 +1,5 @@
 // Plugins in the web app (contracts/plugins.md): app accounts, GitHub and databases in one list,
-// what can be connected, the PrimaryAPI link, connect flows, rules, actions and write cards.
+// what can be connected, connect flows, rules, actions and write cards.
 
 export type PluginKind = "account" | "github" | "database";
 
@@ -70,7 +70,7 @@ export interface Plugin {
   /** Null on someone else's own account: owners and admins see its row, not its rules. */
   rules: PluginRuleSummary | null;
   detail: AccountDetail | GithubDetail | DatabaseDetail | null;
-  via: "primaryapi" | "direct";
+  via: "cloud" | "direct";
   createdBy: { userId: string; name: string } | null;
   createdAt: string;
   lastUsedAt: string | null;
@@ -78,16 +78,21 @@ export interface Plugin {
 
 // The catalog -----------------------------------------------------------------------------------
 
-export type AuthMethod = "oauth" | "api_key" | "credentials" | "install";
+export type AuthMethod = "oauth" | "api_key" | "credentials" | "client_credentials" | "install";
 
-export type CatalogReason = "needs_key" | "primaryapi_unreachable" | "github_not_set_up" | "off";
+/**
+ * Why an entry can't connect now (contracts/plugins.md, "The catalog"): the server isn't linked to
+ * Otterflo Cloud, its `plugins` service is off, a plan limit, the provider's app review, the cloud
+ * out of reach, no GitHub App here, or `OTTERFLO_CLOUD=off`.
+ */
+export type CatalogReason = "not_linked" | "service_off" | "plan_limit" | "in_review" | "cloud_unreachable" | "github_not_set_up" | "off";
 
 export interface CatalogEntry {
   kind: PluginKind;
   provider: string;
   name: string;
   group: PluginGroup;
-  via: "primaryapi" | "direct";
+  via: "cloud" | "direct";
   available: boolean;
   reason: CatalogReason | null;
   authMethods: AuthMethod[];
@@ -95,42 +100,11 @@ export interface CatalogEntry {
   connected: number;
 }
 
-export type PrimaryApiMode = "deployment" | "workspace" | "off";
-
 /** `GET /v1/workspaces/:id/plugins/catalog`. */
 export interface PluginCatalog {
-  primaryapi: { mode: PrimaryApiMode; ready: boolean };
+  /** The server's Otterflo Cloud link: `canLink` when the caller is a server admin (the not-linked line's Link this server). */
+  cloud: { mode: "hosted" | "self_hosted" | "off"; ready: boolean; canLink: boolean };
   entries: CatalogEntry[];
-}
-
-// The PrimaryAPI link (W124a, W124b) ------------------------------------------------------------
-
-export type PrimaryApiStatus = "none" | "connected" | "key_refused" | "unreachable";
-
-export interface PrimaryApiApp {
-  provider: string;
-  providerName: string;
-  /** `managed` (Plugin Connector), `yours` (the workspace's own app, active) or `draft` (saved, not tested yet). */
-  app: "managed" | "yours" | "draft";
-  /** The app's name in PrimaryAPI ("Acme Agents"), or null for a managed one. */
-  name: string | null;
-}
-
-/** `GET /v1/workspaces/:id/plugins/primaryapi`. In `deployment` and `off` mode only `mode` and `status` are set. */
-export interface PrimaryApiLink {
-  mode: PrimaryApiMode;
-  status: PrimaryApiStatus;
-  host: string | null;
-  key: { last4: string; addedBy: { userId: string; name: string }; addedAt: string } | null;
-  account: {
-    workspaceName: string;
-    plan: { name: string; interval: string } | null;
-    balance: { credits: number };
-    usedThisMonth: { credits: number };
-  } | null;
-  apps: PrimaryApiApp[] | null;
-  redirectBase: string | null;
-  links: { dashboard: string; keys: string; topUp: string; addApp: string } | null;
 }
 
 // Accounts --------------------------------------------------------------------------------------
@@ -266,7 +240,8 @@ export interface PluginAction {
   waitingFor: { userId: string; name: string } | null;
   approvalId: string | null;
   runId: string | null;
-  credits: number | null;
+  /** How many calls the action made. */
+  items: number;
   at: string;
 }
 

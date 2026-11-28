@@ -23,7 +23,14 @@ export type ErrorCode =
   | 'no_model'
   | 'included_spent'
   | 'invalid_grant'
-  | 'internal';
+  | 'internal'
+  // Otterflo Cloud's own codes, passed on as the cloud answered them (contracts/cloud-services.md, "The wire").
+  | 'service_off'
+  | 'instance_revoked'
+  | 'server_mismatch'
+  | 'upgrade_required'
+  | 'plan_limit'
+  | 'storage_in_use';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
 export class AppError extends HttpException {

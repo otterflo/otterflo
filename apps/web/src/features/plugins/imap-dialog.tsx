@@ -46,7 +46,7 @@ import type { Account, MailCheck, MailCheckResult, MailSecurity, OwnerChoice } f
 /*
  * Connect IMAP email (W123): whose mailbox, its servers and app password, the three-step test
  * (signed in, found the inbox, can send), then Connect. On a self-hosted server it runs on
- * Otterflo's own mail client; on cloud through PrimaryAPI. The form is the same either way.
+ * Otterflo's own mail client; on hosted Otterflo through Otterflo Cloud. The form is the same either way.
  */
 
 export function ImapDialog({ open, onClose, onConnected }: { open: boolean; onClose: () => void; onConnected?: (accountId: string) => void }) {

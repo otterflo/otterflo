@@ -3,21 +3,22 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
-import { conflict, forbidden, invalid, notFound, rateLimited, unavailable } from '../../common/lib/errors.js';
+import { CloudError } from '../../cloud/lib/cloud-wire.js';
+import { AppError, conflict, forbidden, invalid, notFound, rateLimited, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { deriveSecretKek, openSecretValue, sealSecretValue } from '../../secrets/lib/secret-crypto.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { customIdFor, hashState, newState, STATE_PATTERN } from '../lib/plugin-keys.js';
-import { type PaConnectedApp, PrimaryApiError } from '../lib/primaryapi-client.js';
+import type { ConnectAccount } from '../lib/connect-client.js';
+import { hashState, newState, STATE_PATTERN } from '../lib/plugin-keys.js';
 import type { FlowStatus } from '../entities/plugin-connect-flow.entity.js';
+import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService, mailOf, parseMailForm } from './mail-client.service.js';
 import { type AccountView, PluginAccountsService, providerName } from './plugin-accounts.service.js';
-import { PrimaryApiService } from './primaryapi.service.js';
 
-/** A flow lasts this long, then ends `expired` and its invite is revoked. */
+/** A flow lasts this long, then ends `expired` and its session is ended. */
 const FLOW_MINUTES = 30;
 /** Mailbox checks a person may run a minute. */
 const MAIL_CHECKS_PER_MINUTE = 10;
@@ -43,7 +44,7 @@ interface FlowRow {
   account_id: string;
   reconnect: boolean;
   used_by: Array<{ teamId: string; subpath: string | null }>;
-  invite_id: string | null;
+  session_id: string | null;
   continue_url_sealed: string | null;
   status: FlowStatus;
   error_code: string | null;
@@ -53,29 +54,24 @@ interface FlowRow {
   expires_at: Date;
 }
 
-/** Plain sentences for PrimaryAPI's connect errors (contracts/plugins.md, "ConnectFlow"). */
+/** Plain sentences for the connect service's codes and Otterflo's (contracts/plugins.md, "ConnectFlow"). */
 const ERROR_MESSAGES: Record<string, string> = {
   access_denied: 'You said no at the provider, so nothing was connected. Try again when you are ready.',
-  session_mismatch: 'The sign-in came back in another browser. Try again in this one.',
   exchange_failed: "The provider didn't finish the sign-in. Try again.",
-  invite_unavailable: 'This sign-in link was used or has expired. Try again.',
   rate_limited: 'Too many sign-ins at once. Try again in a minute.',
   not_available: "This kind of account can't be connected right now.",
   state_expired: 'The sign-in took too long. Try again.',
-  internal_error: 'Something went wrong at PrimaryAPI. Try again.',
-  not_confirmed: "PrimaryAPI didn't confirm the connection, so nothing was saved. Try again.",
+  provider_single_grant: 'This account is connected in another Otterflo workspace. Remove it there first.',
+  bound_in_workspace: 'This account is already connected here under the other owner.',
+  wrong_account: 'You signed in as another account than the one to reconnect.',
+  internal_error: 'Something went wrong at Otterflo Cloud. Try again.',
+  not_confirmed: "Otterflo Cloud didn't confirm the account, so nothing was saved. Try again.",
 };
 
-/** What a new account is bound to, or why it can't be. */
-type Binding =
-  | { kind: 'new' }
-  | { kind: 'same'; accountId: string }
-  | { kind: 'refused'; code: 'bound_in_workspace' | 'bound_elsewhere' | 'wrong_account'; message: string; restore: { accountId: string; customId: string } | null };
-
 /**
- * Connecting app accounts (contracts/plugins.md, "Connecting an account"): through PrimaryAPI's
- * invites (a new tab to the provider and back), with a pasted key, or an IMAP form; reconnecting;
- * and binding each PrimaryAPI connected app to one Otterflo account.
+ * Connecting app accounts (contracts/plugins.md, "Connecting an account"): through the connect
+ * service's sessions (a new tab straight to the provider and back), with a pasted key, or an IMAP
+ * form; reconnecting. Each account's own id names it at the connect service, with its owner tag.
  */
 @Injectable()
 export class ConnectFlowsService {
@@ -85,7 +81,7 @@ export class ConnectFlowsService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly access: WorkspaceAccessService,
-    private readonly primaryapi: PrimaryApiService,
+    private readonly connect: ConnectService,
     private readonly accounts: PluginAccountsService,
     private readonly mail: MailClientService,
     private readonly redis: RedisService,
@@ -105,26 +101,27 @@ export class ConnectFlowsService {
     return { membership, ownerKind: (owner === 'workspace' ? 'workspace' : 'person') as 'workspace' | 'person', entries };
   }
 
-  /** PrimaryAPI's providers this workspace can connect a given way (the catalog's rule). */
-  private async provider(provider: unknown, method: 'oauth2' | 'api_key'): Promise<string> {
+  /** The connect service's providers this server can connect a given way (the catalog's rule). */
+  private async provider(workspaceId: string, provider: unknown, method: 'oauth2' | 'api_key'): Promise<string> {
     if (typeof provider !== 'string' || !/^[a-z0-9-]{1,40}$/.test(provider) || provider === 'github' || provider === 'imap') {
       throw invalid('Pick a provider the catalog offers.', { field: 'provider' });
     }
-    const client = this.primaryapi.client;
-    const providers = client ? await client.providers(null).catch(() => null) : null;
-    if (!providers) throw unavailable("PrimaryAPI can't be reached right now. Try again shortly.");
+    const client = await this.connect.require();
+    const providers = await client.providers(workspaceId).catch((error: unknown) => {
+      throw this.refusal(error);
+    });
     const found = providers.find((candidate) => candidate.id === provider);
-    if (!found || !found.authMethods.includes(method)) {
+    if (!found || !found.available || !found.authMethods.includes(method)) {
       throw invalid(method === 'api_key' ? `${providerName(provider)} doesn't connect with a key.` : `${providerName(provider)} can't be connected here.`, { field: 'provider' });
     }
     return provider;
   }
 
-  // --- through PrimaryAPI's invites -----------------------------------------------------------
+  // --- through the connect service's sessions -------------------------------------------------
 
   async start(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown }): Promise<ConnectFlowView> {
     const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
-    const provider = await this.provider(input.provider, 'oauth2');
+    const provider = await this.provider(workspaceId, input.provider, 'oauth2');
     return this.open({ workspaceId, userId: actor.userId, provider, ownerKind, accountId: randomUUID(), reconnect: false, usedBy: entries });
   }
 
@@ -154,22 +151,25 @@ export class ConnectFlowsService {
     reconnect: boolean;
     usedBy: Array<{ teamId: string; subpath: string | null }>;
   }): Promise<ConnectFlowView> {
-    const { client, key } = await this.primaryapi.require(input.workspaceId);
+    const client = await this.connect.require();
+    // A reconnect keeps the account's owner: its person's tag, whoever presses Reconnect.
+    const ownerUserId = input.reconnect && input.ownerKind === 'person' ? ((await this.accounts.row(input.accountId))?.owner_user_id ?? input.userId) : input.userId;
     const state = newState();
-    let invite;
+    let session;
     try {
-      invite = await client.createInvite(key, input.provider, {
-        customId: customIdFor(input.workspaceId, input.ownerKind, input.accountId),
+      session = await client.startSession(input.workspaceId, {
+        accountId: input.accountId,
+        provider: input.provider,
+        owner: this.connect.ownerTag(input.workspaceId, input.ownerKind, ownerUserId),
+        reconnect: input.reconnect,
         redirectUrl: `${this.env.API_PUBLIC_URL}/v1/plugins/connect/return/${state}`,
-        expiresInDays: 1,
       });
     } catch (error) {
-      throw this.refusal(error, input.workspaceId);
+      throw this.refusal(error);
     }
-    if (!invite.continueUrl) throw unavailable("PrimaryAPI didn't give a sign-in address. Try again shortly.");
     const id = randomUUID();
     await this.db.query(
-      `INSERT INTO "plugin_connect_flows" ("id", "workspace_id", "user_id", "provider", "owner_kind", "account_id", "reconnect", "used_by", "invite_id", "continue_url_sealed", "state_hash", "expires_at")
+      `INSERT INTO "plugin_connect_flows" ("id", "workspace_id", "user_id", "provider", "owner_kind", "account_id", "reconnect", "used_by", "session_id", "continue_url_sealed", "state_hash", "expires_at")
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(mins => $12))`,
       [
         id,
@@ -180,8 +180,8 @@ export class ConnectFlowsService {
         input.accountId,
         input.reconnect,
         JSON.stringify(input.usedBy),
-        invite.id,
-        sealSecretValue(invite.continueUrl, this.kek, `plugin-flow:${id}`),
+        session.id,
+        sealSecretValue(session.url, this.kek, `plugin-flow:${id}`),
         hashState(state),
         FLOW_MINUTES,
       ],
@@ -234,7 +234,7 @@ export class ConnectFlowsService {
     if (flow.status === 'pending') await this.finish(flow, 'canceled', {});
   }
 
-  /** Ends a pending flow; anything but `connected` revokes its invite at PrimaryAPI. */
+  /** Ends a pending flow; anything but `connected` ends its session at the connect service. */
   private async finish(
     flow: FlowRow,
     status: Exclude<FlowStatus, 'pending'>,
@@ -246,31 +246,24 @@ export class ConnectFlowsService {
        WHERE "id" = $1 AND "status" = 'pending'`,
       [flow.id, status, result.accountId ?? null, result.refreshed ?? false, result.code ?? null, result.message ?? null],
     );
-    if (status !== 'connected' && flow.invite_id) {
-      const key = await this.primaryapi.keyFor(flow.workspace_id);
-      if (key) await this.primaryapi.client?.revokeInvite(key, flow.invite_id).catch(() => undefined);
+    if (status !== 'connected' && flow.session_id && !(await this.connect.block())) {
+      await this.connect.client.endSession(flow.workspace_id, flow.session_id).catch(() => undefined);
     }
   }
 
   /**
-   * The browser comes back from PrimaryAPI (`GET /v1/plugins/connect/return/:state`). The state is
-   * the only authority, and the query is never trusted: the connected app is read from PrimaryAPI.
-   * Answers where the browser goes next; null for a state that names no flow (404).
+   * The browser comes back from the connect service (`GET /v1/plugins/connect/return/:state`).
+   * The state is the only authority, and the query is never trusted: the session is read from the
+   * connect service. Answers where the browser goes next; null for a state that names no flow (404).
    */
-  async return(state: string, query: Record<string, unknown>): Promise<string | null> {
+  async return(state: string): Promise<string | null> {
     if (!STATE_PATTERN.test(state)) return null;
     const rows: FlowRow[] = await this.db.query(`SELECT * FROM "plugin_connect_flows" WHERE "state_hash" = $1`, [hashState(state)]);
     let flow = rows[0];
     if (!flow) return null;
     if (flow.status === 'pending') {
-      if (new Date(flow.expires_at).getTime() <= Date.now()) {
-        await this.finish(flow, 'expired', {});
-      } else if (query.status === 'connected' && typeof query.connection_id === 'string') {
-        await this.complete(flow.id, query.connection_id.slice(0, 200));
-      } else {
-        const code = typeof query.error === 'string' && /^[a-z_]{1,40}$/.test(query.error) ? query.error : 'internal_error';
-        await this.finish(flow, 'failed', { code, message: ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal_error });
-      }
+      if (new Date(flow.expires_at).getTime() <= Date.now()) await this.finish(flow, 'expired', {});
+      else await this.settle(flow.id);
       flow = (await this.flowRow(flow.id))!;
     }
     const url = new URL(`${this.env.WEB_URL}/plugins/connected`);
@@ -279,111 +272,125 @@ export class ConnectFlowsService {
     return url.toString();
   }
 
-  /** A `connected_app.connected` event for a flow's invite: completes it as its return would. */
-  async completeByInvite(inviteId: string, connectedAppId: string): Promise<boolean> {
-    const rows: Array<{ id: string }> = await this.db.query(`SELECT "id" FROM "plugin_connect_flows" WHERE "invite_id" = $1 AND "status" = 'pending'`, [inviteId]);
-    if (!rows[0]) return false;
-    await this.complete(rows[0].id, connectedAppId);
-    return true;
+  /**
+   * Reads a pending flow's session from the connect service and ends the flow as it says: the
+   * return, and the `account.connected` and `session.ended` events, all come here.
+   */
+  async settle(flowId: string): Promise<void> {
+    const flow = await this.flowRow(flowId);
+    if (!flow || flow.status !== 'pending' || !flow.session_id) return;
+    let session;
+    try {
+      session = await (await this.connect.require()).session(flow.workspace_id, flow.session_id);
+    } catch {
+      await this.finish(flow, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed });
+      return;
+    }
+    if (!session || session.status === 'pending') return;
+    if (session.status === 'expired') {
+      await this.finish(flow, 'expired', {});
+      return;
+    }
+    if (session.status === 'failed' || !session.accountId) {
+      const code = session.error?.code && /^[a-z_]{1,40}$/.test(session.error.code) ? session.error.code : 'internal_error';
+      await this.finish(flow, 'failed', { code, message: session.error?.message ?? ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal_error });
+      return;
+    }
+    await this.complete(flow, session.accountId, session.refreshed);
   }
 
-  /** Binds the connected app PrimaryAPI made for a flow to its account, once. */
-  private async complete(flowId: string, connectedAppId: string): Promise<void> {
-    const flow = await this.flowRow(flowId);
-    if (!flow || flow.status !== 'pending') return;
-    const key = await this.primaryapi.keyFor(flow.workspace_id);
-    const client = this.primaryapi.client;
-    if (!key || !client) {
-      await this.finish(flow, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed });
-      return;
+  /** A session's flow, for its events. */
+  async flowBySession(sessionId: string): Promise<FlowRow | null> {
+    const rows: FlowRow[] = await this.db.query(`SELECT * FROM "plugin_connect_flows" WHERE "session_id" = $1 ORDER BY "created_at" DESC LIMIT 1`, [sessionId]);
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Saves (or refreshes) the account a connected session names, once. It must be the flow's own
+   * account, or, refreshed, an account of this workspace with the same provider and owner.
+   */
+  private async complete(flow: FlowRow, accountId: string, refreshed: boolean): Promise<void> {
+    const sameAccount = accountId === flow.account_id;
+    const existing = await this.accounts.row(accountId);
+    if (!sameAccount) {
+      const fits =
+        refreshed &&
+        !!existing &&
+        existing.workspace_id === flow.workspace_id &&
+        existing.provider === flow.provider &&
+        existing.via === 'cloud' &&
+        existing.owner_kind === flow.owner_kind &&
+        (flow.owner_kind === 'workspace' || existing.owner_user_id === flow.user_id);
+      if (!fits) {
+        await this.finish(flow, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed });
+        return;
+      }
     }
-    let app: PaConnectedApp | null;
+    let account: ConnectAccount | null;
     try {
-      app = await client.connectedApp(key, connectedAppId);
+      account = await this.connect.client.account(flow.workspace_id, accountId);
     } catch {
-      app = null;
+      account = null;
     }
-    if (!app || app.inviteId !== flow.invite_id || app.provider !== flow.provider) {
+    if (!account || account.provider !== flow.provider || account.status === 'revoked') {
       await this.finish(flow, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed });
       return;
     }
-    const expected = customIdFor(flow.workspace_id, flow.owner_kind, flow.account_id);
-    const binding = await this.bindingOf(flow.workspace_id, flow.owner_kind, flow.user_id, app, flow.reconnect ? flow.account_id : null);
-    if (binding.kind === 'refused') {
-      if (binding.restore) await client.setCustomId(key, app.id, binding.restore.customId).catch(() => undefined);
-      else if (binding.code === 'wrong_account') await client.revokeConnectedApp(key, app.id).catch(() => undefined);
-      await this.finish(flow, 'failed', { code: binding.code, message: binding.message });
-      return;
-    }
-    const accountId = binding.kind === 'same' ? binding.accountId : flow.account_id;
-    const customId = binding.kind === 'same' ? await this.customIdOf(binding.accountId) : expected;
-    if (customId && app.customId !== customId) await client.setCustomId(key, app.id, customId).catch(() => undefined);
     await this.db.transaction(async (manager) => {
       const locked = await this.flowRow(flow.id, manager, true);
       if (!locked || locked.status !== 'pending') return;
-      if (binding.kind === 'same') {
-        await this.refresh(manager, binding.accountId, app);
-      } else {
+      const row = await this.accounts.row(accountId, manager);
+      if (row && row.workspace_id === flow.workspace_id) {
+        await this.refresh(manager, accountId, account);
+      } else if (!row) {
         await this.insert(manager, {
           id: accountId,
           workspaceId: flow.workspace_id,
           provider: flow.provider,
-          via: 'primaryapi',
+          via: 'cloud',
           ownerKind: flow.owner_kind,
           ownerUserId: flow.owner_kind === 'person' ? flow.user_id : null,
-          app,
+          account,
           createdBy: flow.user_id,
           usedBy: flow.used_by,
         });
+      } else {
+        await this.finish(locked, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed }, manager);
+        return;
       }
-      await this.finish(locked, 'connected', { accountId, refreshed: binding.kind === 'same' }, manager);
+      await this.finish(locked, 'connected', { accountId, refreshed: !!row || refreshed }, manager);
     });
   }
 
-  private async customIdOf(accountId: string): Promise<string | null> {
-    const account = await this.accounts.row(accountId);
-    return account ? customIdFor(account.workspace_id, account.owner_kind, account.id) : null;
-  }
-
   /**
-   * One connected app is one Otterflo account at a time ("Connected elsewhere"): the same account
-   * by the same owner here is refreshed; anything else is refused, and the other account's customId
-   * goes back. A reconnect must come back with its own connected app.
+   * A further account from one consent (Meta's Pages and ad accounts): `account.connected` with
+   * `fromSession`, added with the session's flow's owner and `usedBy`.
    */
-  private async bindingOf(workspaceId: string, ownerKind: 'workspace' | 'person', userId: string, app: PaConnectedApp, reconnectOf: string | null): Promise<Binding> {
-    const holders: Array<{ id: string; workspace_id: string; owner_kind: 'workspace' | 'person'; owner_user_id: string | null; handle: string; connected_app_id: string | null }> =
-      await this.db.query(`SELECT "id", "workspace_id", "owner_kind", "owner_user_id", "handle", "connected_app_id" FROM "plugin_accounts" WHERE "connected_app_id" = $1`, [app.id]);
-    const holder = holders[0];
-    if (reconnectOf) {
-      const account = await this.accounts.row(reconnectOf);
-      if (account && account.connected_app_id === app.id) return { kind: 'same', accountId: account.id };
-      return {
-        kind: 'refused',
-        code: 'wrong_account',
-        message: `You signed in as ${app.label}, not ${account?.handle ?? 'the account to reconnect'}. Reconnect with ${account?.handle ?? 'that account'}, or connect ${app.label} as a new account.`,
-        restore: holder ? { accountId: holder.id, customId: customIdFor(holder.workspace_id, holder.owner_kind, holder.id) } : null,
-      };
-    }
-    if (!holder) return { kind: 'new' };
-    const restore = { accountId: holder.id, customId: customIdFor(holder.workspace_id, holder.owner_kind, holder.id) };
-    if (holder.workspace_id === workspaceId && holder.owner_kind === ownerKind && (ownerKind === 'workspace' || holder.owner_user_id === userId)) {
-      return { kind: 'same', accountId: holder.id };
-    }
-    if (holder.workspace_id === workspaceId) {
-      return {
-        kind: 'refused',
-        code: 'bound_in_workspace',
-        message: `${holder.handle} is already connected here as ${holder.owner_kind === 'workspace' ? 'the workspace’s account' : 'someone’s own account'}.`,
-        restore,
-      };
-    }
-    return { kind: 'refused', code: 'bound_elsewhere', message: `This ${providerName(app.provider)} account is connected in another Otterflo workspace. Remove it there first.`, restore };
+  async addFromSession(sessionId: string, accountId: string): Promise<boolean> {
+    const flow = await this.flowBySession(sessionId);
+    if (!flow || !isUuid(accountId) || (await this.accounts.row(accountId))) return false;
+    const account = await this.connect.client.account(flow.workspace_id, accountId).catch(() => null);
+    if (!account || account.status === 'revoked') return false;
+    await this.db.transaction((manager) =>
+      this.insert(manager, {
+        id: accountId,
+        workspaceId: flow.workspace_id,
+        provider: account.provider,
+        via: 'cloud',
+        ownerKind: flow.owner_kind,
+        ownerUserId: flow.owner_kind === 'person' ? flow.user_id : null,
+        account,
+        createdBy: flow.user_id,
+        usedBy: flow.used_by,
+      }),
+    );
+    return true;
   }
 
-  private async refresh(manager: EntityManager, accountId: string, app: PaConnectedApp): Promise<void> {
+  private async refresh(manager: EntityManager, accountId: string, account: ConnectAccount): Promise<void> {
     await manager.query(
       `UPDATE "plugin_accounts" SET "status" = $2, "status_message" = NULL, "handle" = $3, "account_kind" = COALESCE($4, "account_kind"), "connected_at" = now(), "updated_at" = now() WHERE "id" = $1`,
-      [accountId, app.status === 'needs_reauth' ? 'needs_reconnect' : 'connected', app.label || 'account', app.accountKind],
+      [accountId, account.status === 'needs_reconnect' ? 'needs_reconnect' : 'connected', account.handle || 'account', account.accountKind],
     );
   }
 
@@ -393,10 +400,10 @@ export class ConnectFlowsService {
       id: string;
       workspaceId: string;
       provider: string;
-      via: 'primaryapi' | 'direct';
+      via: 'cloud' | 'direct';
       ownerKind: 'workspace' | 'person';
       ownerUserId: string | null;
-      app: PaConnectedApp | null;
+      account: ConnectAccount | null;
       handle?: string;
       mail?: unknown;
       passwordSealed?: string | null;
@@ -406,8 +413,8 @@ export class ConnectFlowsService {
     },
   ): Promise<void> {
     await manager.query(
-      `INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "owner_user_id", "connected_app_id", "handle", "account_kind", "status", "mail", "password_sealed", "smtp_password_sealed", "created_by", "updated_by")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
+      `INSERT INTO "plugin_accounts" ("id", "workspace_id", "provider", "via", "owner_kind", "owner_user_id", "handle", "account_kind", "status", "mail", "password_sealed", "smtp_password_sealed", "created_by", "updated_by")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)`,
       [
         input.id,
         input.workspaceId,
@@ -415,10 +422,9 @@ export class ConnectFlowsService {
         input.via,
         input.ownerKind,
         input.ownerUserId,
-        input.app?.id ?? null,
-        input.app?.label || input.handle || 'account',
-        input.app?.accountKind ?? (input.provider === 'imap' ? 'mailbox' : null),
-        input.app?.status === 'needs_reauth' ? 'needs_reconnect' : 'connected',
+        input.account?.handle || input.handle || 'account',
+        input.account?.accountKind ?? (input.provider === 'imap' ? 'mailbox' : null),
+        input.account?.status === 'needs_reconnect' ? 'needs_reconnect' : 'connected',
         input.mail === undefined ? null : JSON.stringify(input.mail),
         input.passwordSealed ?? null,
         input.smtpPasswordSealed ?? null,
@@ -428,45 +434,34 @@ export class ConnectFlowsService {
     if (input.ownerKind === 'workspace') await this.accounts.replaceUsedBy(manager, input.id, input.usedBy);
   }
 
-  /** Saves a connected app PrimaryAPI made at once (a key, a mailbox), or refuses it as a flow would. */
-  private async bindNow(
-    actor: Actor,
-    workspaceId: string,
-    ownerKind: 'workspace' | 'person',
-    accountId: string,
-    usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>,
-    app: PaConnectedApp,
-  ): Promise<string> {
-    const { client, key } = await this.primaryapi.require(workspaceId);
-    const binding = await this.bindingOf(workspaceId, ownerKind, actor.userId, app, null);
-    if (binding.kind === 'refused') {
-      if (binding.restore) await client.setCustomId(key, app.id, binding.restore.customId).catch(() => undefined);
-      throw conflict(binding.message, { reason: binding.code });
+  /** Saves an account the connect service made at once (a key, a mailbox): new, or the same one refreshed. */
+  private async saveNow(actor: Actor, workspaceId: string, ownerKind: 'workspace' | 'person', requested: string, usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>, account: ConnectAccount): Promise<string> {
+    const existing = await this.accounts.row(account.accountId);
+    if (existing && existing.workspace_id === workspaceId) {
+      await this.refresh(this.db.manager, existing.id, account);
+      return existing.id;
     }
-    if (binding.kind === 'same') {
-      await this.refresh(this.db.manager, binding.accountId, app);
-      return binding.accountId;
-    }
+    if (existing || account.accountId !== requested) throw conflict(ERROR_MESSAGES.not_confirmed, { reason: 'not_confirmed' });
     await this.db.transaction((manager) =>
-      this.insert(manager, { id: accountId, workspaceId, provider: app.provider, via: 'primaryapi', ownerKind, ownerUserId: ownerKind === 'person' ? actor.userId : null, app, createdBy: actor.userId, usedBy }),
+      this.insert(manager, { id: account.accountId, workspaceId, provider: account.provider, via: 'cloud', ownerKind, ownerUserId: ownerKind === 'person' ? actor.userId : null, account, createdBy: actor.userId, usedBy }),
     );
-    return accountId;
+    return account.accountId;
   }
 
-  /** "With a key": providers PrimaryAPI connects with a pasted key (Stripe's restricted keys). */
+  /** "With a key": providers the connect service connects with a pasted key (Stripe's restricted keys). */
   async connectWithKey(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown; apiKey?: unknown }): Promise<AccountView> {
     const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
-    const provider = await this.provider(input.provider, 'api_key');
+    const provider = await this.provider(workspaceId, input.provider, 'api_key');
     if (typeof input.apiKey !== 'string' || !/^[\x21-\x7E]{16,512}$/.test(input.apiKey.trim())) throw invalid('Paste the whole key: it has no spaces.', { field: 'apiKey' });
-    const { client, key } = await this.primaryapi.require(workspaceId);
+    const client = await this.connect.require();
     const accountId = randomUUID();
-    let app: PaConnectedApp;
+    let account: ConnectAccount;
     try {
-      app = await client.connectWithKey(key, provider, { apiKey: input.apiKey.trim(), customId: customIdFor(workspaceId, ownerKind, accountId) });
+      account = await client.connectWithKey(workspaceId, { accountId, provider, owner: this.connect.ownerTag(workspaceId, ownerKind, actor.userId), apiKey: input.apiKey.trim() });
     } catch (error) {
-      throw this.refusal(error, workspaceId);
+      throw this.refusal(error);
     }
-    const id = await this.bindNow(actor, workspaceId, ownerKind, accountId, entries, app);
+    const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, account);
     return this.accounts.get(actor, id);
   }
 
@@ -486,7 +481,7 @@ export class ConnectFlowsService {
 
   /**
    * `POST …/plugins/accounts/imap`: checks a mailbox (`dryRun`) or connects it, on this server's
-   * own client (`IMAP_PLUGIN=direct`) or through PrimaryAPI (`primaryapi`).
+   * own client (`IMAP_PLUGIN=direct`) or through the connect service (`cloud`).
    */
   async connectMailbox(
     actor: Actor,
@@ -501,18 +496,18 @@ export class ConnectFlowsService {
     const accountId = randomUUID();
 
     if (!this.mail.direct) {
-      const { client, key } = await this.primaryapi.require(workspaceId);
+      const client = await this.connect.require();
       let result;
       try {
-        result = await client.connectWithCredentials(key, { ...form, customId: customIdFor(workspaceId, ownerKind, accountId), dryRun });
+        result = await client.connectMailbox(workspaceId, { accountId, owner: this.connect.ownerTag(workspaceId, ownerKind, actor.userId), login: form, dryRun });
       } catch (error) {
-        throw this.refusal(error, workspaceId);
+        throw this.refusal(error);
       }
       if (result.dryRun) {
         if (dryRun) return { dryRun: true, ok: result.ok, checks: result.checks };
-        throw invalid(result.checks.find((check) => check.problem)?.problem ?? 'The mailbox check failed.', { reason: result.reason, checks: result.checks });
+        throw invalid(result.checks.find((check) => check.problem)?.problem ?? (result.reason === 'use_oauth' ? 'Connect Gmail instead.' : 'The mailbox check failed.'), { reason: result.reason, checks: result.checks });
       }
-      const id = await this.bindNow(actor, workspaceId, ownerKind, accountId, entries, result.connectedApp);
+      const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, result.account);
       return this.accounts.get(actor, id);
     }
 
@@ -541,7 +536,7 @@ export class ConnectFlowsService {
           via: 'direct',
           ownerKind,
           ownerUserId: ownerKind === 'person' ? actor.userId : null,
-          app: null,
+          account: null,
           handle: form.email,
           mail: mailOf(form),
           passwordSealed: sealed,
@@ -590,20 +585,6 @@ export class ConnectFlowsService {
     return { ok: check.ok, checks: check.checks };
   }
 
-  /** A `connected_app.invite_expired` event: the flow that made the invite ends `expired`. */
-  async expireInvite(inviteId: string): Promise<number> {
-    const rows: FlowRow[] = await this.db.query(`SELECT * FROM "plugin_connect_flows" WHERE "invite_id" = $1 AND "status" = 'pending'`, [inviteId]);
-    for (const flow of rows) await this.finish(flow, 'expired', {});
-    return rows.length;
-  }
-
-  /** Puts an account's own customId back at PrimaryAPI (another connect took it). */
-  async restoreCustomId(account: { id: string; workspace_id: string; owner_kind: 'workspace' | 'person'; connected_app_id: string | null }): Promise<void> {
-    const key = await this.primaryapi.keyFor(account.workspace_id);
-    if (!key || !account.connected_app_id || !this.primaryapi.client) return;
-    await this.primaryapi.client.setCustomId(key, account.connected_app_id, customIdFor(account.workspace_id, account.owner_kind, account.id)).catch(() => undefined);
-  }
-
   /** Flows past their time end `expired` (the hourly sweep). */
   async expireFlows(): Promise<number> {
     const rows: FlowRow[] = await this.db.query(`SELECT * FROM "plugin_connect_flows" WHERE "status" = 'pending' AND "expires_at" <= now() LIMIT 200`);
@@ -611,17 +592,16 @@ export class ConnectFlowsService {
     return rows.length;
   }
 
-  /** PrimaryAPI's refusal as Otterflo's error. */
-  private refusal(error: unknown, workspaceId: string): Error {
-    if (!(error instanceof PrimaryApiError)) return error instanceof Error ? error : new Error(String(error));
-    if (error.status === 401) {
-      void this.primaryapi.noteKeyStatus(workspaceId, 'key_refused');
-      return conflict('PrimaryAPI refused this workspace’s key. An owner can add a new one in Settings › Plugins.');
-    }
-    if (error.status === 403) return conflict('This PrimaryAPI key can’t connect accounts: it needs full access and Connected apps turned on.');
-    if (error.status === 0 || error.status >= 500) return unavailable("PrimaryAPI can't be reached right now. Try again shortly.");
-    if (error.status === 429) return rateLimited('PrimaryAPI asks to slow down. Try again in a minute.');
-    if (error.status === 409) return conflict(error.message);
+  /** The connect service's refusal as Otterflo's error. */
+  private refusal(error: unknown): Error {
+    if (error instanceof AppError) return error;
+    if (!(error instanceof CloudError)) return error instanceof Error ? error : new Error(String(error));
+    if (error.code === 'not_linked' || error.status === 401) return conflict(BLOCK_MESSAGES.not_linked, { reason: 'not_linked' });
+    if (error.code === 'service_off') return conflict(BLOCK_MESSAGES.service_off, { reason: 'service_off' });
+    if (error.code === 'plan_limit') return conflict(BLOCK_MESSAGES.plan_limit, { reason: 'plan_limit' });
+    if (error.status === 0 || error.status >= 500) return unavailable(BLOCK_MESSAGES.cloud_unreachable);
+    if (error.status === 429) return rateLimited('Otterflo Cloud asks to slow down. Try again in a minute.');
+    if (error.status === 409) return conflict(error.message, { reason: (error.details?.reason as string | undefined) ?? error.code });
     return invalid(error.message, { reason: (error.details?.reason as string | undefined) ?? error.code });
   }
 }

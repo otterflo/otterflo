@@ -82,15 +82,6 @@ export function pluginSections(plugins: readonly Plugin[], catalog: PluginCatalo
   });
 }
 
-/** W124a: the entries that wait for a PrimaryAPI key, by group. */
-export function waitingForKey(catalog: PluginCatalog | undefined): Array<{ group: PluginGroup; title: string; entries: CatalogEntry[] }> {
-  const entries = (catalog?.entries ?? []).filter((entry) => entry.reason === "needs_key");
-  return GROUPS.flatMap(({ id, title }) => {
-    const inGroup = entries.filter((entry) => entry.group === id);
-    return inGroup.length ? [{ group: id, title, entries: inGroup }] : [];
-  });
-}
-
 /** The entries the Add plugin menu offers: everything this person can connect, connected or not. */
 export function addableEntries(catalog: PluginCatalog | undefined, role: Role): Array<{ title: string; entries: CatalogEntry[] }> {
   const entries = (catalog?.entries ?? []).filter((entry) => connectAction(entry, role) !== null);
@@ -98,11 +89,6 @@ export function addableEntries(catalog: PluginCatalog | undefined, role: Role): 
     const inGroup = entries.filter((entry) => entry.group === id);
     return inGroup.length ? [{ title, entries: inGroup }] : [];
   });
-}
-
-/** How many kinds of account connect through PrimaryAPI here (W124a's "21 kinds of account", W124b's "All 21"). */
-export function accountKindsCount(catalog: PluginCatalog | undefined): number {
-  return (catalog?.entries ?? []).filter((entry) => entry.kind === "account" && entry.via === "primaryapi").length;
 }
 
 // Rows (W120) ------------------------------------------------------------------------------------

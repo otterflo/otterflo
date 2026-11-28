@@ -1,7 +1,7 @@
 // Approval cards for writes to app accounts (contracts/plugins.md, "Approval cards for writes",
 // W125) and the one-line summaries of actions (W122's Recent agent actions). Which input field is
-// which comes from the common names launch APIs use, until PrimaryAPI marks input fields' roles
-// ("Until PrimaryAPI offers it", item 10); anything else shows as label and value. Framework-free.
+// which comes from each API's `inputRoles` (the connect service's, or the server's own mail
+// client's); an API without them shows its input as label and value. Framework-free.
 import type { AbilityId } from './abilities.js';
 import { familyOf } from './abilities.js';
 
@@ -22,6 +22,8 @@ export interface CardFacts {
   api: { sku: string; title: string };
   ability: AbilityId;
   inputs: Json[];
+  /** The API's input field → role (`recipients`, `subject`, `body`, `text`, `media`, `channel`, …); null or empty: none. */
+  roles: Record<string, string> | null;
 }
 
 export interface PluginCard {
@@ -35,7 +37,6 @@ const BODY_MAX = 20_000;
 const TITLE_MAX = 80;
 const DETAILS_MAX = 240;
 
-const firstKey = (input: Json, keys: string[]): string | null => keys.find((key) => input[key] !== undefined && input[key] !== null) ?? null;
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : value === undefined || value === null ? null : JSON.stringify(value));
 const clip = (value: string, max: number): string => (value.length <= max ? value : `${value.slice(0, max - 1)}…`);
 
@@ -50,22 +51,36 @@ function addresses(value: unknown): string[] {
 
 const unique = (values: string[]): string[] => [...new Set(values.map((value) => value.toLowerCase()))].map((lower) => values.find((value) => value.toLowerCase() === lower)!);
 
-function emailPreview(inputs: Json[]): PluginPreview {
+/** The input field that holds a role, or null. */
+const fieldFor = (roles: Record<string, string>, ...wanted: string[]): string | null => {
+  for (const role of wanted) {
+    const field = Object.keys(roles).find((name) => roles[name] === role);
+    if (field) return field;
+  }
+  return null;
+};
+
+function emailPreview(inputs: Json[], roles: Record<string, string>): PluginPreview {
   const first = inputs[0] ?? {};
-  const bodyKey = firstKey(first, ['text', 'body', 'html', 'content']);
-  const attachments = Array.isArray(first.attachments)
-    ? (first.attachments as Json[]).map((item) => ({ name: text(item.name ?? item.filename ?? item.path) ?? 'attachment', size: typeof item.size === 'number' ? item.size : null }))
+  const to = fieldFor(roles, 'recipients');
+  const cc = fieldFor(roles, 'cc');
+  const bcc = fieldFor(roles, 'bcc');
+  const subject = fieldFor(roles, 'subject');
+  const bodyKey = fieldFor(roles, 'body', 'body_html', 'text');
+  const attachmentsKey = fieldFor(roles, 'attachments');
+  const attachments = attachmentsKey && Array.isArray(first[attachmentsKey])
+    ? (first[attachmentsKey] as Json[]).map((item) => ({ name: text(item.name ?? item.filename ?? item.path) ?? 'attachment', size: typeof item.size === 'number' ? item.size : null }))
     : [];
   return {
     kind: 'email',
-    to: unique(inputs.flatMap((input) => addresses(input.to))),
-    cc: unique(inputs.flatMap((input) => addresses(input.cc))),
-    bcc: unique(inputs.flatMap((input) => addresses(input.bcc))),
-    subject: text(first.subject),
-    body: bodyKey ? clip(text(first[bodyKey]) ?? '', BODY_MAX) : null,
+    to: to ? unique(inputs.flatMap((input) => addresses(input[to]))) : [],
+    cc: cc ? unique(inputs.flatMap((input) => addresses(input[cc]))) : [],
+    bcc: bcc ? unique(inputs.flatMap((input) => addresses(input[bcc]))) : [],
+    subject: subject ? text(first[subject]) : null,
+    body: bodyKey && first[bodyKey] !== undefined ? clip(text(first[bodyKey]) ?? '', BODY_MAX) : null,
     attachments,
     messages: inputs.length,
-    paths: { to: 'to', cc: 'cc', bcc: 'bcc', subject: 'subject', body: bodyKey ?? 'text' },
+    paths: { to: to ?? 'to', cc: cc ?? 'cc', bcc: bcc ?? 'bcc', subject: subject ?? 'subject', body: bodyKey ?? 'text' },
   };
 }
 
@@ -80,42 +95,44 @@ function mediaOf(value: unknown): Array<{ kind: 'image' | 'video'; name: string 
   });
 }
 
-function postPreview(facts: CardFacts): PluginPreview {
+function postPreview(facts: CardFacts, roles: Record<string, string>): PluginPreview {
   const first = facts.inputs[0] ?? {};
-  const textKey = firstKey(first, ['text', 'content', 'message', 'body', 'caption']);
+  const textKey = fieldFor(roles, 'text', 'body');
+  const mediaKey = fieldFor(roles, 'media');
+  const visibilityKey = fieldFor(roles, 'visibility');
   return {
     kind: 'post',
     as: facts.accountName,
-    text: textKey ? clip(text(first[textKey]) ?? '', BODY_MAX) : null,
-    media: mediaOf(first.media ?? first.images ?? first.image),
-    visibility: text(first.visibility),
-    paths: { text: textKey ?? 'text', media: 'media', visibility: 'visibility' },
+    text: textKey && first[textKey] !== undefined ? clip(text(first[textKey]) ?? '', BODY_MAX) : null,
+    media: mediaKey ? mediaOf(first[mediaKey]) : [],
+    visibility: visibilityKey ? text(first[visibilityKey]) : null,
+    paths: { text: textKey ?? 'text', media: mediaKey ?? 'media', visibility: visibilityKey ?? 'visibility' },
   };
 }
 
-function messagePreview(facts: CardFacts): PluginPreview {
+function messagePreview(facts: CardFacts, roles: Record<string, string>): PluginPreview {
   const first = facts.inputs[0] ?? {};
-  const toKey = firstKey(first, ['channel', 'to', 'recipient', 'user', 'conversation']);
-  const textKey = firstKey(first, ['text', 'message', 'content', 'body']);
+  const toKey = fieldFor(roles, 'channel', 'recipients');
+  const textKey = fieldFor(roles, 'text', 'body');
   const to = toKey ? text(first[toKey]) : null;
-  return { kind: 'message', to, text: textKey ? clip(text(first[textKey]) ?? '', BODY_MAX) : null, paths: { to: toKey ?? 'channel', text: textKey ?? 'text' } };
+  return { kind: 'message', to, text: textKey && first[textKey] !== undefined ? clip(text(first[textKey]) ?? '', BODY_MAX) : null, paths: { to: toKey ?? 'channel', text: textKey ?? 'text' } };
 }
 
 function fieldsPreview(inputs: Json[]): PluginPreview {
   const first = inputs[0] ?? {};
   const rows = Object.entries(first)
-    .filter(([key]) => key !== 'connection')
     .slice(0, 40)
     .map(([key, value]) => ({ label: key, value: clip(text(value) ?? '', 500) }));
   return { kind: 'fields', rows, paths: Object.fromEntries(rows.map((row) => [row.label, row.label])) };
 }
 
 function previewOf(facts: CardFacts): PluginPreview {
-  const family = familyOf(facts.provider);
-  if (family === 'mail' && (facts.ability === 'send' || facts.ability === 'draft')) return emailPreview(facts.inputs);
-  if (facts.ability === 'post' && family === 'chat') return messagePreview(facts);
-  if (facts.ability === 'post') return postPreview(facts);
-  if (facts.ability === 'message') return messagePreview(facts);
+  const roles = facts.roles ?? {};
+  if (!Object.keys(roles).length) return fieldsPreview(facts.inputs);
+  const has = (...wanted: string[]) => fieldFor(roles, ...wanted) !== null;
+  if ((facts.ability === 'send' || facts.ability === 'draft') && has('recipients', 'subject', 'body', 'body_html')) return emailPreview(facts.inputs, roles);
+  if (facts.ability === 'message' || (facts.ability === 'post' && has('channel'))) return messagePreview(facts, roles);
+  if (facts.ability === 'post') return postPreview(facts, roles);
   return fieldsPreview(facts.inputs);
 }
 

@@ -1,5 +1,5 @@
 /*
- * The hand-off to a provider and the return (W121b; contracts/plugins.md, "Through PrimaryAPI"):
+ * The hand-off to a provider and the return (W121b; contracts/plugins.md, "Through the connect service"):
  * a tab opened on the click, pointed at the flow's address once the API answers; the tab that
  * comes back tells this one on a BroadcastChannel and closes itself.
  */

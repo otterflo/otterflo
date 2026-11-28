@@ -4,13 +4,15 @@ import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { CloudService } from '../../cloud/services/cloud.service.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { groupOf, groupOrder, type PluginGroup } from '../lib/abilities.js';
+import { groupOf, groupOrder, PLUGIN_GROUPS, type PluginGroup } from '../lib/abilities.js';
+import type { ConnectProvider } from '../lib/connect-client.js';
+import { ConnectService } from './connect.service.js';
 import { MailClientService } from './mail-client.service.js';
 import { PluginAccountsService, type PluginView, providerName } from './plugin-accounts.service.js';
-import { PrimaryApiService } from './primaryapi.service.js';
 
 /** A row of W120 for GitHub or a database (accounts use PluginView). */
 interface OtherPlugin {
@@ -32,20 +34,55 @@ interface OtherPlugin {
   lastUsedAt: string | null;
 }
 
+export type CatalogReason = 'not_linked' | 'service_off' | 'plan_limit' | 'in_review' | 'cloud_unreachable' | 'github_not_set_up' | 'off';
+
 export interface CatalogEntry {
   kind: 'account' | 'github' | 'database';
   provider: string;
   name: string;
   group: PluginGroup;
-  via: 'primaryapi' | 'direct';
+  via: 'cloud' | 'direct';
   available: boolean;
-  reason: 'needs_key' | 'primaryapi_unreachable' | 'github_not_set_up' | 'off' | null;
+  reason: CatalogReason | null;
   authMethods: string[];
   connected: number;
 }
 
-/** PrimaryAPI's auth methods in Otterflo's words. */
-const METHOD: Record<string, string> = { oauth2: 'oauth', api_key: 'api_key', credentials: 'credentials' };
+/** The connect service's auth methods in Otterflo's words. */
+const METHOD: Record<string, string> = { oauth2: 'oauth', api_key: 'api_key', credentials: 'credentials', client_credentials: 'client_credentials' };
+
+/**
+ * What W132 shows gray when the server can't ask the connect service (not linked, `plugins` off,
+ * out of reach): the providers of W120's groups, as the connect service connects them.
+ */
+const KNOWN_PROVIDERS: Array<{ id: string; authMethods: string[] }> = [
+  { id: 'gmail', authMethods: ['oauth2'] },
+  { id: 'microsoft', authMethods: ['oauth2'] },
+  { id: 'slack', authMethods: ['oauth2'] },
+  { id: 'discord', authMethods: ['oauth2'] },
+  { id: 'linkedin', authMethods: ['oauth2'] },
+  { id: 'x', authMethods: ['oauth2'] },
+  { id: 'instagram', authMethods: ['oauth2'] },
+  { id: 'tiktok', authMethods: ['oauth2'] },
+  { id: 'facebook', authMethods: ['oauth2'] },
+  { id: 'youtube', authMethods: ['oauth2'] },
+  { id: 'reddit', authMethods: ['oauth2'] },
+  { id: 'meta-ads', authMethods: ['oauth2'] },
+  { id: 'google-ads', authMethods: ['oauth2'] },
+  { id: 'google-analytics', authMethods: ['oauth2'] },
+  { id: 'search-console', authMethods: ['oauth2'] },
+  { id: 'google-tag-manager', authMethods: ['oauth2'] },
+  { id: 'stripe', authMethods: ['oauth2', 'api_key'] },
+  { id: 'shopify', authMethods: ['oauth2', 'client_credentials'] },
+  { id: 'google-drive', authMethods: ['oauth2'] },
+];
+
+/** A provider's group: W120's table, else the one the connect service gives, else More. */
+const groupFor = (provider: string, given: string | null): PluginGroup => {
+  const known = groupOf(provider);
+  if (known !== 'more' || !given) return known;
+  return PLUGIN_GROUPS.some((group) => group.id === given) ? (given as PluginGroup) : 'more';
+};
 
 /**
  * The umbrella list and the catalog (contracts/plugins.md, "The plugin list", "The catalog"):
@@ -57,7 +94,8 @@ export class PluginsListService {
     @InjectDataSource() private readonly db: DataSource,
     private readonly access: WorkspaceAccessService,
     private readonly accounts: PluginAccountsService,
-    private readonly primaryapi: PrimaryApiService,
+    private readonly connect: ConnectService,
+    private readonly cloud: CloudService,
     private readonly mail: MailClientService,
     @InjectEnv() private readonly env: Env,
   ) {}
@@ -183,32 +221,48 @@ export class PluginsListService {
     return ruleForTool('git_push', Object.fromEntries(rows.map((row) => [row.tool, row.rule])), false);
   }
 
-  async catalog(actor: Actor, workspaceId: string): Promise<{ primaryapi: { mode: string; ready: boolean }; entries: CatalogEntry[] }> {
+  /**
+   * `GET …/plugins/catalog` (contracts/plugins.md, "The catalog"): the connect service's providers
+   * this server can connect now (gray, with why, when it can't ask), IMAP on this server, GitHub
+   * and Postgres, and the link's state for the not-linked line.
+   */
+  async catalog(actor: Actor, workspaceId: string): Promise<{ cloud: { mode: string; ready: boolean; canLink: boolean }; entries: CatalogEntry[] }> {
     const { plugins } = await this.list(actor, workspaceId);
     const count = (provider: string) => plugins.filter((plugin) => plugin.provider === provider).length;
-    const mode = this.primaryapi.mode;
-    const key = mode === 'off' ? null : await this.primaryapi.keyFor(workspaceId);
+    const mode = this.connect.mode;
+    const canLink = mode === 'self_hosted' && !actor.apiKey && (await this.cloud.isServerAdmin(actor));
+    let block = await this.connect.block();
+    let providers: ConnectProvider[] = [];
+    if (!block) {
+      try {
+        providers = await this.connect.client.providers(workspaceId);
+      } catch {
+        block = 'cloud_unreachable';
+      }
+    }
+    const imapHere = this.mail.direct || this.env.IMAP_PLUGIN === 'off';
     const entries: CatalogEntry[] = [];
-    let unreachable = false;
-    if (this.primaryapi.client) {
-      const providers = await this.primaryapi.client.providers(null).catch(() => {
-        unreachable = true;
-        return [];
+    if (mode !== 'off') {
+      const account = (id: string, group: PluginGroup, authMethods: string[], available: boolean, reason: CatalogReason | null): CatalogEntry => ({
+        kind: 'account',
+        provider: id,
+        name: providerName(id),
+        group,
+        via: 'cloud',
+        available,
+        reason,
+        authMethods: authMethods.map((method) => METHOD[method] ?? method),
+        connected: count(id),
       });
-      for (const provider of providers) {
-        if (!provider.authMethods.length || provider.id === 'github') continue;
-        if (provider.id === 'imap' && (this.mail.direct || this.env.IMAP_PLUGIN === 'off')) continue;
-        entries.push({
-          kind: 'account',
-          provider: provider.id,
-          name: providerName(provider.id),
-          group: groupOf(provider.id),
-          via: 'primaryapi',
-          available: !!key,
-          reason: key ? null : 'needs_key',
-          authMethods: provider.authMethods.map((method) => METHOD[method] ?? method),
-          connected: count(provider.id),
-        });
+      if (block) {
+        for (const known of KNOWN_PROVIDERS) entries.push(account(known.id, groupOf(known.id), known.authMethods, false, block));
+      } else {
+        for (const provider of providers) {
+          if (!provider.authMethods.length || provider.id === 'github') continue;
+          if (provider.id === 'imap' && imapHere) continue;
+          if (!provider.available && provider.reason !== 'in_review' && provider.reason !== 'plan_limit') continue;
+          entries.push(account(provider.id, groupFor(provider.id, provider.group), provider.authMethods, provider.available, provider.available ? null : (provider.reason as CatalogReason)));
+        }
       }
     }
     if (this.mail.direct) {
@@ -227,6 +281,6 @@ export class PluginsListService {
     });
     entries.push({ kind: 'database', provider: 'postgres', name: 'Postgres', group: 'files_and_data', via: 'direct', available: true, reason: null, authMethods: ['credentials'], connected: count('postgres') });
     entries.sort((a, b) => groupOrder(a.group) - groupOrder(b.group));
-    return { primaryapi: { mode, ready: !!key && !unreachable }, entries: unreachable ? entries.map((entry) => (entry.via === 'primaryapi' ? { ...entry, available: false, reason: 'primaryapi_unreachable' as const } : entry)) : entries };
+    return { cloud: { mode, ready: mode !== 'off' && !block, canLink }, entries };
   }
 }

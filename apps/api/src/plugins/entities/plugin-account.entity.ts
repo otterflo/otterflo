@@ -4,7 +4,7 @@ import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
 export const ACCOUNT_STATUSES = ['connected', 'needs_reconnect', 'disconnected'] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
-export const ACCOUNT_VIAS = ['primaryapi', 'direct'] as const;
+export const ACCOUNT_VIAS = ['cloud', 'direct'] as const;
 export type AccountVia = (typeof ACCOUNT_VIAS)[number];
 
 const among = (column: string, values: readonly string[]) => `"${column}" IN (${values.map((value) => `'${value}'`).join(', ')})`;
@@ -18,16 +18,15 @@ export interface AccountMail {
 }
 
 /**
- * An app account a workspace's agents can use (contracts/plugins.md, "Accounts"): a connected app
- * in PrimaryAPI (`connected_app_id`), or an IMAP mailbox on Otterflo's own client, its passwords
- * sealed with the secrets' crypto. The id is allocated when connecting starts: it is in the
- * account's customId at PrimaryAPI.
+ * An app account a workspace's agents can use (contracts/plugins.md, "Accounts"): an account at
+ * Otterflo Cloud's connect service (`via: "cloud"`), named there by this row's own id, or an IMAP
+ * mailbox on Otterflo's own client (`direct`), its passwords sealed with the secrets' crypto. The
+ * id is allocated when connecting starts.
  */
 @Entity({ name: 'plugin_accounts' })
 @Check(among('via', ACCOUNT_VIAS))
 @Check(`("owner_kind" = 'workspace' AND "owner_user_id" IS NULL) OR ("owner_kind" = 'person' AND "owner_user_id" IS NOT NULL)`)
 @Check(among('status', ACCOUNT_STATUSES))
-@Index('uq_plugin_accounts_connected_app_id', { synchronize: false })
 export class PluginAccount {
   @PrimaryColumn({ type: 'uuid' })
   id: string;
@@ -39,7 +38,7 @@ export class PluginAccount {
   @JoinColumn({ name: 'workspace_id' })
   workspace?: Relation<Workspace>;
 
-  /** PrimaryAPI's provider id (`gmail`, `linkedin`, `imap`, …). */
+  /** The connect service's provider id (`gmail`, `linkedin`, `imap`, …). */
   @Column({ type: 'text' })
   provider: string;
 
@@ -54,9 +53,6 @@ export class PluginAccount {
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'owner_user_id' })
   ownerUser?: Relation<User>;
-
-  @Column({ type: 'text', nullable: true })
-  connectedAppId: string | null;
 
   /** The account at the provider: `hello@acme.example`, `@acme`, `Acme`. */
   @Column({ type: 'text' })

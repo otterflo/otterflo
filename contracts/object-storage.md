@@ -1,6 +1,6 @@
 # Object storage
 
-**Status: built (2026-11-28).** The storage service keeps file chunks in a local folder, AWS S3, Cloudflare R2, Backblaze B2 or another S3-compatible service, picked with `STORAGE_BACKEND`. It checks its storage on start, and `otterflo-storage migrate` moves the chunks to another backend. Live tests against real AWS, R2 and B2 buckets exist and are opt-in ("Tests"). How to set each one up: [docs/self-hosting/storage.md](../docs/self-hosting/storage.md). **Built 2026-11-28 (stream SE):** a fifth backend, **`otterflo-cloud`** (Otterflo Cloud storage for a linked server, with short-lived credentials from the product API), and **an encryption layer** for chunks, on by default with it and available with every backend (**Decided 2026-11-28**), with its key commands ("Encryption", "Otterflo Cloud credentials"). **Not built yet:** the product API's side, `POST /internal/cloud/storage-credentials` (stream OF-1); this contract says exactly what it must answer, and the storage service's tests run against a fake of it.
+**Status: built (2026-11-28).** The storage service keeps file chunks in a local folder, AWS S3, Cloudflare R2, Backblaze B2 or another S3-compatible service, picked with `STORAGE_BACKEND`. It checks its storage on start, and `otterflo-storage migrate` moves the chunks to another backend. Live tests against real AWS, R2 and B2 buckets exist and are opt-in ("Tests"). How to set each one up: [docs/self-hosting/storage.md](../docs/self-hosting/storage.md). **Built 2026-11-28 (stream SE):** a fifth backend, **`otterflo-cloud`** (Otterflo Cloud storage for a linked server, with short-lived credentials from the product API), and **an encryption layer** for chunks, on by default with it and available with every backend (**Decided 2026-11-28**), with its key commands ("Encryption", "Otterflo Cloud credentials"). **Built 2026-11-28 (stream OF-1):** the product API's side, `POST /internal/cloud/storage-credentials`, and the storage key's routes for Settings › Otterflo Cloud ("For Settings › Otterflo Cloud").
 
 Only the storage service (`apps/storage`) touches object storage. The product API, the runner, sandboxes and clients reach chunks through its routes (`storage-api.yaml`), so no other service needs storage credentials, and changing backends changes nothing for them.
 
@@ -159,14 +159,17 @@ The service needs no list permission for any of this.
 - **Losing the key loses the files:** nothing can read them without it, Otterflo Cloud included. Back it up outside the server.
 - **Small files** (inline in Postgres) and file names never reach the store, so they aren't affected.
 
-### For Settings › Otterflo Cloud (proposed, not built)
+### For Settings › Otterflo Cloud
 
-The approved boards show key versions in Settings and a **Download the storage key** button (`contracts/cloud-services.md`, "Encryption on the server"). The product API can't read the key file, so the storage service would need two internal routes (service token, like `/internal/v1/*` today). **Proposed by stream SE, 2026-11-28; not built, and the second needs a yes, since it hands the key to the API process:**
+**Built 2026-11-28 (stream OF-1; approved by the lead, as the founder approved board W135b with its Download button).** The approved boards show key versions in Settings and a **Download the storage key** button (`contracts/cloud-services.md`, "Encryption on the server"). The product API can't read the key file, so the storage service has two internal routes (service token, like `/internal/v1/*`; `apps/storage/src/routes/storage_key.rs`):
 
 | Method and path | Returns |
 |---|---|
-| `GET /internal/v1/storage-key` | `{ "encryption": "on" \| "off", "versions": [{ "version", "madeAt", "current" }] }`. No key material |
-| `POST /internal/v1/storage-key/export` | The key file's text, `Cache-Control: no-store`. The API checks the person is a server admin signed in within the last 10 minutes, and records the download, before it calls this |
+| `GET /internal/v1/storage-key` | `200` `{ "encryption": "on" \| "off", "versions": [{ "version", "madeAt", "current" }] }`, newest first. No key material. `409` `conflict` when encryption is on and the key file is missing |
+| `POST /internal/v1/storage-key/export` | `200` the key file's text (`text/plain; charset=utf-8`, `Cache-Control: no-store`). `409` `conflict` with encryption off or the file missing |
+
+- Neither logs the key or puts it in an error; a key file that can't be read answers `500` `internal`, with only its path in the log.
+- The product API exposes them to server admins only (`contracts/cloud-services.md`, "Product API routes": `GET /v1/server/storage-key`, `POST /v1/server/storage-key/export`, `POST /v1/server/storage-key/kept`): a download needs a sign-in within the last 10 minutes (else `403` with `reason: "reauthenticate"`), is recorded (`storage_key_events`), is limited to 5 an hour per person, and answers `Cache-Control: no-store`.
 
 ### What else changes
 
@@ -177,7 +180,7 @@ The approved boards show key versions in Settings and a **Download the storage k
 
 ## Otterflo Cloud credentials
 
-With `STORAGE_BACKEND=otterflo-cloud`, the storage service gets its bucket, endpoint and short-lived S3 credentials from the product API, which asks Otterflo Cloud (`contracts/cloud-services.md`, "Storage"). **The storage side is built; the API's route is not (stream OF-1).** What the route must do:
+With `STORAGE_BACKEND=otterflo-cloud`, the storage service gets its bucket, endpoint and short-lived S3 credentials from the product API, which asks Otterflo Cloud (`contracts/cloud-services.md`, "Storage"). **Both sides are built** (the API's route by stream OF-1, `apps/api/src/cloud`). What the route does:
 
 `POST {API_INTERNAL_URL}/internal/cloud/storage-credentials`, on the internal network only (never through nginx), with `Authorization: Bearer <SERVICE_TOKEN>` (the API's `STORAGE_SERVICE_TOKEN`), `Content-Type: application/json` and the body `{}`. The storage service waits 30 seconds for an answer and follows no redirects.
 
@@ -193,7 +196,8 @@ With `STORAGE_BACKEND=otterflo-cloud`, the storage service gets its bucket, endp
 - **When the credentials run out** with no new ones, every request to the store fails, and the storage service answers `503` `unavailable` ("Otterflo Cloud storage can't be reached right now") until the API answers again.
 - The credentials live only in the storage service's memory. Nothing is written to a file or an environment, and nothing logs them.
 - An answer with another `endpoint` or `bucket` than the first is logged as an error and not used: the service keeps the store it started with until it is restarted.
-- **Encryption** is on by default with this backend ("Encryption"). Its key never goes to the API or the cloud.
+- **Encryption** is on by default with this backend ("Encryption"). Its key never goes to the cloud, and to the API only as a server admin's download ("For Settings › Otterflo Cloud").
+- **As built (the API):** `409` also when the server isn't linked (`conflict`), on hosted Otterflo and with `OTTERFLO_CLOUD=off`; `403` `service_off` when storage is off on the server or not approved. Every answered ask marks storage in use for 2 hours, which keeps a server admin from unlinking while files are there (`contracts/cloud-services.md`, "As built (OF-1)").
 
 ## The storage check
 

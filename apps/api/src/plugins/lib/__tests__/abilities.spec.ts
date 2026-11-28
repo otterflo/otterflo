@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { abilitiesOf, abilityOfApi, abilityTakes, defaultAbilityRule, groupOf, stricter } from '../abilities.js';
+import { abilitiesOf, abilityOf, abilityTakes, defaultAbilityRule, groupOf, stricter } from '../abilities.js';
 
 describe('abilities (contracts/plugins.md, "Rules")', () => {
   it('reads run and changes ask when nothing is set; ads spend only asks or is off', () => {
@@ -37,21 +37,16 @@ describe('abilities (contracts/plugins.md, "Rules")', () => {
     expect(abilitiesOf('something-new', 'x').abilities.map((ability) => ability.id)).toEqual(['read', 'change']);
   });
 
-  it('gives each API an ability by its SKU; an unknown write is a change, so it asks', () => {
-    expect(abilityOfApi('gmail', 'gmail.search', false)).toBe('read');
-    expect(abilityOfApi('gmail', 'gmail.send', true)).toBe('send');
-    expect(abilityOfApi('gmail', 'gmail.send_draft', true)).toBe('send');
-    expect(abilityOfApi('imap', 'imap.reply', true)).toBe('send');
-    expect(abilityOfApi('gmail', 'gmail.create_draft', true)).toBe('draft');
-    expect(abilityOfApi('imap', 'imap.update_flags', true)).toBe('organize');
-    expect(abilityOfApi('gmail', 'gmail.delete_message', true)).toBe('delete');
-    expect(abilityOfApi('gmail', 'gmail.create_filter', true)).toBe('change');
-    expect(abilityOfApi('linkedin', 'linkedin.create_post', true)).toBe('post');
-    expect(abilityOfApi('x', 'x.send_message', true)).toBe('message');
-    expect(abilityOfApi('slack', 'slack.post_message', true)).toBe('post');
-    expect(abilityOfApi('google-ads', 'google-ads.update_campaign_budget', true)).toBe('spend');
-    expect(abilityOfApi('stripe', 'stripe.create_refund', true)).toBe('refund');
-    expect(abilityOfApi('google-analytics', 'google-analytics.delete_key_event', true)).toBe('change');
+  it("takes each API's ability from the connect service; an unknown or mislabeled write is a change, so it asks", () => {
+    expect(abilityOf({ ability: 'read', writes: 'never' })).toBe('read');
+    expect(abilityOf({ ability: 'send', writes: 'always' })).toBe('send');
+    expect(abilityOf({ ability: 'spend', writes: 'always' })).toBe('spend');
+    expect(abilityOf({ ability: 'teleport', writes: 'always' })).toBe('change');
+    expect(abilityOf({ ability: 'read', writes: 'always' })).toBe('change');
+    // A `sometimes` API: the check says whether this input writes.
+    expect(abilityOf({ ability: 'change', writes: 'sometimes' }, false)).toBe('read');
+    expect(abilityOf({ ability: 'change', writes: 'sometimes' }, true)).toBe('change');
+    expect(abilityOf({ ability: 'change', writes: 'sometimes' }, null)).toBe('change');
   });
 
   it('puts providers in W120 groups, and new ones in More', () => {
