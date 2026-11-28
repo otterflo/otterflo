@@ -7,6 +7,8 @@ import {
   GONE_ACCOUNT,
   pluginReaderFor,
   pluginStepTarget,
+  type TaskAccountFacts,
+  taskRunAccounts,
   usableAccounts,
 } from '../plugin-uses.js';
 import { NOWHERE, stepPlaces } from '../step-places.js';
@@ -145,5 +147,40 @@ describe('a chat run that used an app account, as each reader sees it', () => {
     const view = new RunEventsView(folders, [ROOT]);
     view.view(event('plugin.used', { accounts: [LINKEDIN] }));
     expect(view.view(event('message.delta', { text: 'Hi' })).data).toEqual({ hidden: true, sources: [], dataSources: [], plugins: [GONE_ACCOUNT] });
+  });
+});
+
+describe('the accounts a task run may use (contracts/plugins.md, "Task runs")', () => {
+  const SALES_ROOT = '00000000-0000-4000-8000-0000000000e1';
+  const GENERAL_ROOT = '00000000-0000-4000-8000-0000000000e2';
+  const sales = { rootId: SALES_ROOT, path: '/Sales' };
+  const leads = { rootId: SALES_ROOT, path: '/Sales/Leads' };
+  const general = { rootId: GENERAL_ROOT, path: '/General' };
+  const taskAccounts: TaskAccountFacts[] = [
+    { id: MAILBOX, ownerKind: 'person', ownerUserId: ALEX, entries: [] },
+    { id: SALES_INBOX, ownerKind: 'workspace', ownerUserId: null, entries: [{ rootId: SALES_ROOT, folder: null }] },
+    { id: LINKEDIN, ownerKind: 'workspace', ownerUserId: null, entries: [{ rootId: GENERAL_ROOT, folder: null }] },
+    { id: LEADS_ONLY, ownerKind: 'workspace', ownerUserId: null, entries: [{ rootId: SALES_ROOT, folder: '/Sales/Leads' }] },
+  ];
+
+  it("keeps someone's own account to a one-person team: a team of two can't use one member's own", () => {
+    expect(taskRunAccounts(taskAccounts, sales, [ALEX])).toEqual([MAILBOX, SALES_INBOX]);
+    // The run's person counts once, whether or not they are in the team too.
+    expect(taskRunAccounts(taskAccounts, sales, [ALEX, ALEX])).toContain(MAILBOX);
+    expect(taskRunAccounts(taskAccounts, sales, [ALEX, SAM])).toEqual([SALES_INBOX]);
+    // A run for Sam never uses Alex's, alone or not.
+    expect(taskRunAccounts(taskAccounts, sales, [SAM])).not.toContain(MAILBOX);
+  });
+
+  it("offers a workspace account its entries reach the task's folder by, the same for every member", () => {
+    expect(taskRunAccounts(taskAccounts, leads, [ALEX, SAM])).toEqual([SALES_INBOX, LEADS_ONLY]);
+    expect(taskRunAccounts(taskAccounts, { rootId: SALES_ROOT, path: '/sales/leads/2027' }, [ALEX, SAM])).toEqual([SALES_INBOX, LEADS_ONLY]);
+    // General's entry reaches tasks in General's folder only, as a task run keeps to its team.
+    expect(taskRunAccounts(taskAccounts, general, [ALEX, SAM])).toEqual([LINKEDIN]);
+    expect(taskRunAccounts(taskAccounts, { rootId: SALES_ROOT, path: '/Sales/Leadership' }, [SAM])).toEqual([SALES_INBOX]);
+  });
+
+  it('uses nothing without members to check (a task with no team)', () => {
+    expect(taskRunAccounts(taskAccounts, sales, [])).toEqual([]);
   });
 });

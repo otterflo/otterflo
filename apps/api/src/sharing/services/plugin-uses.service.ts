@@ -10,6 +10,8 @@ import {
   type PluginReader,
   pluginReaderFor,
   pluginStepTarget,
+  type TaskAccountFacts,
+  taskRunAccounts,
   usableAccounts,
 } from '../lib/plugin-uses.js';
 
@@ -77,6 +79,31 @@ export class PluginUsesService {
   async usable(workspaceId: string, userId: string, accounts?: readonly AccountFacts[]): Promise<string[]> {
     const [all, person] = await Promise.all([accounts ? Promise.resolve(accounts) : this.accounts(workspaceId), this.person(workspaceId, userId)]);
     return usableAccounts(all, person);
+  }
+
+  /**
+   * The accounts a task run may use (contracts/plugins.md, "Task runs"): those every one of
+   * `members` (the run's person and its task's team's members) could use in a run of their own on
+   * the task in `folder`, as the accounts and their entries are now. Disconnected ones count: each
+   * call checks status.
+   */
+  async forTaskRun(workspaceId: string, folder: { rootId: string; path: string }, members: readonly string[]): Promise<string[]> {
+    if (!isUuid(workspaceId)) return [];
+    const rows: Array<{ id: string; owner_kind: string; owner_user_id: string | null; entries: Array<{ rootId: string; team: string; subpath: string | null }> | null }> =
+      await this.dataSource.query(
+        `SELECT a."id", a."owner_kind", a."owner_user_id",
+           (SELECT json_agg(json_build_object('rootId', t."root_id", 'team', t."name", 'subpath', x."subpath"))
+              FROM "plugin_account_access" x JOIN "teams" t ON t."id" = x."team_id" WHERE x."account_id" = a."id") AS "entries"
+         FROM "plugin_accounts" a WHERE a."workspace_id" = $1 ORDER BY lower(a."handle"), a."id"`,
+        [workspaceId],
+      );
+    const accounts: TaskAccountFacts[] = rows.map((row) => ({
+      id: row.id,
+      ownerKind: row.owner_kind === 'person' ? 'person' : 'workspace',
+      ownerUserId: row.owner_user_id,
+      entries: (row.entries ?? []).map((entry) => ({ rootId: entry.rootId, folder: entry.subpath ? `/${entry.team}/${entry.subpath}` : null })),
+    }));
+    return taskRunAccounts(accounts, folder, members);
   }
 
   /**

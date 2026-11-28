@@ -325,7 +325,9 @@ describe('plugins: accounts through PrimaryAPI and on this server, the agent too
 
     beforeAll(async () => {
       alexGmail = (await connect(alex, { provider: 'gmail', owner: 'me' }, { account: 'alex@acme.example' })).done.account.id;
-      const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: 'Follow up with trials' }).expect(201)).body.id;
+      // A one-person team, so its task runs may use Alex's own mailbox (contracts/plugins.md, "Task runs").
+      const founders = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Founders', color: 'indigo' }).expect(201)).body;
+      const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: founders.id, title: 'Follow up with trials' }).expect(201)).body.id;
       const run = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body;
       runId = run.id;
       await emit(run.id, 'run.started', { run });

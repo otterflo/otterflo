@@ -11,6 +11,7 @@ import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { ToolError } from '../../mcp/lib/paths.js';
 import { type HeldRun, McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
+import { type RunPluginScope, RunStorageService } from '../../runs/services/run-storage.service.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
@@ -19,6 +20,7 @@ import { type AbilityId, abilitiesOf, abilityOfApi, OTHER_CHANGES, type PluginRu
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
 import { type PaApi, PrimaryApiError, type PaRunResult } from '../lib/primaryapi-client.js';
+import { canceledReason, type CanceledCode, notConnectedText, outsideTaskText } from '../lib/task-accounts.js';
 import { MailClientService } from './mail-client.service.js';
 import { type AccessEntry, type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from './plugin-accounts.service.js';
 import { PrimaryApiService } from './primaryapi.service.js';
@@ -77,6 +79,17 @@ interface CallContext {
   teamId: string | null;
 }
 
+/** The accounts a caller can use now, and for a task run those it reaches but its set leaves out. */
+interface UsableSet {
+  list: Usable[];
+  /** A task run's accounts it reaches now but may not use ("Task runs"); empty otherwise. */
+  outside: Usable[];
+  /** A task run's set, kept from its start; null otherwise. */
+  task: RunPluginScope | null;
+  reach: Reach;
+  ctx: CallContext;
+}
+
 const json = (value: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 
 const writesWord = (api: PaApi): 'never' | 'always' | 'sometimes' => (!api.writes ? 'never' : api.writesIf ? 'sometimes' : 'always');
@@ -105,6 +118,7 @@ export class PluginCallsService implements OnModuleInit {
     private readonly ledger: LedgerService,
     private readonly tasks: TasksService,
     private readonly streams: RunStreamsService,
+    private readonly runStorage: RunStorageService,
   ) {}
 
   onModuleInit(): void {
@@ -130,15 +144,33 @@ export class PluginCallsService implements OnModuleInit {
     return { reach, ctx: { workspaceId: caller.workspaceId, userId, agent: caller.agent, run, teamId } };
   }
 
-  /** The accounts a caller can use now, not disconnected. */
-  private async usable(caller: PluginCaller): Promise<{ list: Usable[]; reach: Reach; ctx: CallContext }> {
+  /**
+   * The accounts a caller can use now, not disconnected. A task run keeps to its set, worked out
+   * at its start: the accounts every member of its task's team could use (contracts/plugins.md,
+   * "Task runs"); the ones it reaches but the set leaves out are `outside`, for its errors.
+   */
+  private async usable(caller: PluginCaller): Promise<UsableSet> {
     const { reach, ctx } = await this.reachOf(caller);
     const rows = await this.accounts.rows(caller.workspaceId, `a."status" <> 'disconnected'`);
     const entries = await this.accounts.entries(rows.map((row) => row.id));
-    const list = rows
+    const reachable = rows
       .map((account) => ({ account, entries: entries.get(account.id) ?? [] }))
       .filter((item) => accountReaches(item.account, item.entries, reach));
-    return { list, reach, ctx };
+    if (ctx.run?.kind !== 'task') return { list: reachable, outside: [], task: null, reach, ctx };
+    const task = (await this.runStorage.pluginScopeFor(ctx.run)) ?? { accounts: [], shared: true };
+    const allowed = new Set(task.accounts);
+    return {
+      list: reachable.filter((item) => allowed.has(item.account.id)),
+      outside: reachable.filter((item) => !allowed.has(item.account.id)),
+      task,
+      reach,
+      ctx,
+    };
+  }
+
+  /** Why a task run can't use an account its set leaves out, and what to do. */
+  private outsideText(account: AccountRow, set: Pick<UsableSet, 'reach' | 'task'>): string {
+    return outsideTaskText({ handle: account.handle, ownerKind: account.owner_kind, ownerName: account.owner_name }, set.reach.folder?.path, set.task?.shared ?? true);
   }
 
   private async catalogOf(account: AccountRow): Promise<PaApi[]> {
@@ -152,16 +184,27 @@ export class PluginCallsService implements OnModuleInit {
     return client.catalog().catch(() => []);
   }
 
-  /** An account named by id or handle among the usable ones of a provider. */
-  private pick(usable: readonly Usable[], provider: string | null, name: string | undefined): Usable {
-    const candidates = usable.filter((item) => !provider || item.account.provider === provider);
+  /**
+   * An account named by id or handle among the usable ones of a provider. A task run naming one
+   * its set leaves out, or with only such accounts of the provider, hears why ("Task runs").
+   */
+  private pick(set: Pick<UsableSet, 'list' | 'outside' | 'reach' | 'task'>, provider: string | null, name: string | undefined): Usable {
+    const ofProvider = (item: Usable) => !provider || item.account.provider === provider;
+    const candidates = set.list.filter(ofProvider);
+    const outside = set.outside.filter(ofProvider);
     if (name) {
       const wanted = name.trim().replace(/^@/, '').toLowerCase();
-      const found = candidates.find((item) => item.account.id === name.trim() || item.account.handle.replace(/^@/, '').toLowerCase() === wanted);
-      if (!found) throw new ToolError(`No account ${name} this run can use${provider ? ` for ${providerName(provider)}` : ''}. Use list_plugins to see them.`);
+      const named = (item: Usable) => item.account.id === name.trim() || item.account.handle.replace(/^@/, '').toLowerCase() === wanted;
+      const found = candidates.find(named);
+      if (!found) {
+        const left = outside.find(named);
+        if (left) throw new ToolError(this.outsideText(left.account, set));
+        throw new ToolError(`No account ${name} this run can use${provider ? ` for ${providerName(provider)}` : ''}. Use list_plugins to see them.`);
+      }
       return found;
     }
     if (candidates.length === 1) return candidates[0]!;
+    if (!candidates.length && provider && outside[0]) throw new ToolError(this.outsideText(outside[0].account, set));
     if (!candidates.length) {
       throw new ToolError(
         provider
@@ -226,8 +269,9 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   private async find(caller: PluginCaller, input: { query?: string; plugin?: string; provider?: string; limit?: number }): Promise<unknown> {
-    const { list } = await this.usable(caller);
-    const accounts = input.plugin ? [this.pick(list, input.provider ?? null, input.plugin)] : list.filter((item) => !input.provider || item.account.provider === input.provider);
+    const set = await this.usable(caller);
+    const { list } = set;
+    const accounts = input.plugin ? [this.pick(set, input.provider ?? null, input.plugin)] : list.filter((item) => !input.provider || item.account.provider === input.provider);
     const query = words(input.query ?? '');
     const score = (api: PaApi): number => {
       if (!query.length) return 1;
@@ -268,7 +312,17 @@ export class PluginCallsService implements OnModuleInit {
         if (have.has(api.provider) || api.provider === 'github' || !score(api)) continue;
         counts.set(api.provider, (counts.get(api.provider) ?? 0) + 1);
       }
-      for (const [provider, count] of counts) notConnected.push({ provider, providerName: providerName(provider), apis: count });
+      for (const [provider, count] of counts) {
+        // A task run's person may have one its set leaves out: say so, not "connect one".
+        const left = set.outside.find((item) => item.account.provider === provider);
+        notConnected.push({
+          provider,
+          providerName: providerName(provider),
+          apis: count,
+          reason: left ? 'task_team' : 'not_connected',
+          message: left ? this.outsideText(left.account, set) : notConnectedText(providerName(provider), set.task),
+        });
+      }
     }
     return { apis, notConnected };
   }
@@ -282,8 +336,9 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   private async describe(caller: PluginCaller, input: { api: string }): Promise<unknown> {
-    const { list } = await this.usable(caller);
-    const api = await this.apiNamed(input.api, list);
+    const { list, outside } = await this.usable(caller);
+    // Describing an API reads nothing from an account: a task run may describe one of any account it reaches.
+    const api = await this.apiNamed(input.api, [...list, ...outside]);
     if (!api) throw new ToolError(`No API ${input.api}. Use find_plugin_apis to find one.`);
     const ability = abilityOfApi(api.provider, api.sku, api.writes);
     return {
@@ -305,7 +360,7 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   private async result(caller: PluginCaller, input: { requestId: string; fields?: string[]; maxItems?: number }): Promise<unknown> {
-    const { ctx } = await this.reachOf(caller);
+    const { ctx, reach } = await this.reachOf(caller);
     const rows: Array<{ account_id: string | null; provider: string; account_handle: string }> = await this.db.query(
       `SELECT "account_id", "provider", "account_handle" FROM "plugin_calls" WHERE "workspace_id" = $1 AND "user_id" = $2 AND $3 = ANY("request_ids") LIMIT 1`,
       [caller.workspaceId, ctx.userId, input.requestId],
@@ -314,6 +369,14 @@ export class PluginCallsService implements OnModuleInit {
     if (!row) throw new ToolError(`No call ${input.requestId} of yours. Run the API again with run_plugin_api.`);
     // A disconnected account's calls are refused, its results included (contracts/plugins.md, "Disconnecting").
     if (!row.account_id) throw new ToolError(`${row.account_handle} was disconnected, so the result of ${input.requestId} can't be read any more.`);
+    if (ctx.run?.kind === 'task') {
+      // A task run reads only results of its set's accounts ("Task runs"), as it calls only them.
+      const task = (await this.runStorage.pluginScopeFor(ctx.run)) ?? { accounts: [], shared: true };
+      if (!task.accounts.includes(row.account_id)) {
+        const account = await this.accounts.row(row.account_id);
+        throw new ToolError(account ? this.outsideText(account, { reach, task }) : `${row.account_handle} can't be used in this task run.`);
+      }
+    }
     await this.noteUse(ctx, row.account_id);
     const { client, key } = await this.primaryapi.require(caller.workspaceId);
     try {
@@ -342,10 +405,11 @@ export class PluginCallsService implements OnModuleInit {
       if (!one || typeof one !== 'object' || Array.isArray(one)) throw new ToolError('Each input is an object of the API’s fields.');
       if ('connection' in one) throw new ToolError('Leave out connection: name the account with plugin.');
     }
-    const { list, ctx } = await this.usable(caller);
-    const providerOfApi = (await this.apiNamed(input.api, list))?.provider ?? null;
+    const set = await this.usable(caller);
+    const { ctx } = set;
+    const providerOfApi = (await this.apiNamed(input.api, [...set.list, ...set.outside]))?.provider ?? null;
     if (!providerOfApi) throw new ToolError(`No API ${input.api}. Use find_plugin_apis to find one.`);
-    const { account } = this.pick(list, providerOfApi, input.plugin);
+    const { account } = this.pick(set, providerOfApi, input.plugin);
     const api = (await this.catalogOf(account)).find((candidate) => candidate.sku === input.api);
     if (!api) throw new ToolError(`${account.handle} has no API ${input.api}. Use find_plugin_apis with plugin to see its APIs.`);
     if (account.status === 'needs_reconnect') throw new ToolError(this.reconnectText(account));
@@ -751,9 +815,16 @@ export class PluginCallsService implements OnModuleInit {
     const sku = (plugin.api as Json | undefined)?.sku;
     const api = (await this.catalogOf(account)).find((candidate) => candidate.sku === sku);
     const reaches = account.status !== 'disconnected' && accountReaches(account, entries, reach);
-    if (!api || !reaches || this.accounts.ruleOf(account, ability) === 'off') {
-      await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "error_code" = 'no_longer_allowed', "finished_at" = now() WHERE "approval_id" = $1 AND "outcome" = 'waiting'`, [
+    let canceled: CanceledCode | null = !api || !reaches || this.accounts.ruleOf(account, ability) === 'off' ? 'no_longer_allowed' : null;
+    if (!canceled && run.kind === 'task') {
+      // A task run's card runs only while every member of its team, as it is now, could still use the account ("Task runs").
+      const [kept, now] = await Promise.all([this.runStorage.pluginScopeFor(run), this.runStorage.pluginAccountsNow(run)]);
+      if (!kept?.accounts.includes(account.id) || !now?.includes(account.id)) canceled = 'task_team';
+    }
+    if (canceled || !api) {
+      await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "error_code" = $2, "finished_at" = now() WHERE "approval_id" = $1 AND "outcome" = 'waiting'`, [
         decision.approvalId,
+        canceled ?? 'no_longer_allowed',
       ]);
       return;
     }
@@ -823,6 +894,7 @@ export class PluginCallsService implements OnModuleInit {
             ? { kind: 'chat', chatId: row.chat_id }
             : null,
       outcome: row.outcome,
+      reason: row.outcome === 'canceled' ? canceledReason((row.error_code as string | null) ?? null, String(row.account_handle ?? '')) : null,
       decidedBy: row.decided_by ? { userId: row.decided_by, name: row.decided_by_name ?? '' } : null,
       waitingFor: row.outcome === 'waiting' && row.waiting_for ? { userId: row.waiting_for, name: row.waiting_for_name ?? '' } : null,
       approvalId: row.approval_id,

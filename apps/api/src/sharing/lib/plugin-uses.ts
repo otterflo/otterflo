@@ -3,6 +3,7 @@
 // the account themselves in a chat run of their own: someone's own account, only its person; a
 // workspace account, the readers a whole-team entry reaches (General everyone, owners and admins
 // every team). Worked out at every read. Framework-free.
+import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { OTTERFLO_SERVER } from './step-places.js';
 
 /**
@@ -64,6 +65,35 @@ export function pluginReaderFor(accounts: readonly AccountFacts[], person: Plugi
     },
     nameOf: (accountId) => byId.get(accountId)?.handle ?? GONE_ACCOUNT,
   };
+}
+
+/** An account as a task run's rule needs it: whose it is, and the places its entries name (a team's whole folder, or one folder in it). */
+export interface TaskAccountFacts {
+  id: string;
+  ownerKind: 'workspace' | 'person';
+  ownerUserId: string | null;
+  /** Each entry's team folder root, and for a folder entry its workspace path (`/Sales/Leads`); `folder` null: the whole team folder. */
+  entries: ReadonlyArray<{ rootId: string; folder: string | null }>;
+}
+
+/**
+ * The accounts a task run may use (contracts/plugins.md, "Task runs"): those every member of its
+ * task's team could use in a run of their own on that task. Someone's own account: only when its
+ * person is every member (a one-person team, the run's person counting whether or not they are in
+ * it). A workspace account: when an entry reaches the task's folder, which is the same for every
+ * member, as entries reach a task run by its folder, never by its person. `members` holds the
+ * run's person and the team's members; none (no team) uses nothing.
+ */
+export function taskRunAccounts(accounts: readonly TaskAccountFacts[], folder: { rootId: string; path: string }, members: readonly string[]): string[] {
+  const people = new Set(members);
+  if (!people.size) return [];
+  return accounts
+    .filter((account) =>
+      account.ownerKind === 'person'
+        ? !!account.ownerUserId && people.size === 1 && people.has(account.ownerUserId)
+        : account.entries.some((entry) => entry.rootId === folder.rootId && (entry.folder === null || isAtOrInside(folder.path, entry.folder))),
+    )
+    .map((account) => account.id);
 }
 
 /** A reader who can use no account: for code paths that were given no accounts (fail closed). */

@@ -81,6 +81,7 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
   ],
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).
-  exports: [RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes],
+  // RunStorageService: the plugins module keeps a task run to its team's accounts (contracts/plugins.md, "Task runs").
+  exports: [RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes, RunStorageService],
 })
 export class RunsModule {}

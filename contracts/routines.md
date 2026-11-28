@@ -73,7 +73,7 @@ A create or change that adds a webhook trigger, a rotation of its secret, and a 
   - `title` is a template, 1–200 characters, one line: `{{date}}` (YYYY-MM-DD) and `{{time}}` (HH:MM) of the firing, in the schedule's time zone for a schedule and UTC otherwise; `{{trigger}}` (`Schedule`, `Changes`, `Webhook` or `Run now`); `{{routine}}` (its name). Unknown `{{…}}` stay as written. The result is cut to 200 characters.
   - `description` (at most 20,000 characters, the same placeholders) becomes the task's description; `status` (default `todo`) its status before the run moves it to In progress.
   - The task is created as "<routine name> for <owner>" (agent id `routine`). The run's instruction is the task's, as for any task run (`contracts/tasks-api.md`, "Agent runs"), followed by the routine's instruction and what fired it. What fired it is never written into the task file.
-  - The run is a task run: it charges the owner, the team whose folder holds it, and the workspace.
+  - The run is a task run: it charges the owner, the team whose folder holds it, and the workspace. It uses only the app accounts every member of that team could use, the owner's own only in a one-person team (`contracts/plugins.md`, "Task runs").
   - Budgets are checked before the task is made, so a spent budget skips the firing without leaving a task behind.
 
 Every rule for runs applies to a routine's runs: the owner's access is the ceiling, its approvals go to the owner and only they answer them, spend charges as above, role caps, `model_unpriced`, `budget_spent` and the run modes. Runs carry `routineId` and `firingId` (`contracts/agent-runs.md`, "Run").
