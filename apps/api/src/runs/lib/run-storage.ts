@@ -56,6 +56,26 @@ export function runTokenOptions(
   return only ? { onlyRoots: [...only], writeRoots: [] } : { writeRoots: [] };
 }
 
+/** A remote runner's row as far as its runs' storage tokens go. */
+export interface ViewRunner {
+  kind: string | null;
+  personalUserId: string | null;
+  serves: unknown;
+  revokedAt: Date | null;
+}
+
+/**
+ * Whether a remote runner's runs get the workspace view's tokens (contracts/run-locations.md, "The
+ * workspace's files there"): a person's server or a team's, not removed, whose last heartbeat said
+ * `view: true`. Never a Mac (`kind` null with a person is a Mac from before `runners.kind`).
+ */
+export function mountsView(runner: ViewRunner | null | undefined): boolean {
+  if (!runner || runner.revokedAt) return false;
+  const kind = runner.kind ?? (runner.personalUserId ? 'mac' : 'workspace');
+  if (kind === 'mac') return false;
+  return (runner.serves as { view?: unknown } | null | undefined)?.view === true;
+}
+
 /** Whether grants allow `action` on `rootId` ("*" reaches every root). */
 export function allows(roots: RootGrants, rootId: string, action: StorageAction): boolean {
   return [rootId, '*'].some((key) => roots[key]?.includes(action) ?? false);

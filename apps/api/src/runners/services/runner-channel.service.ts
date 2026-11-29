@@ -23,6 +23,7 @@ import {
   MAX_WAIT_SECONDS,
   pendingSourceKey,
   type RunnerControl,
+  type RunnerServes,
 } from '../lib/runner-types.js';
 import { belowMinVersion, updateRequiredMessage } from '../lib/runner-heartbeat.js';
 import { RunnerReleasesService } from './runner-releases.service.js';
@@ -32,6 +33,8 @@ const STREAM_ID = /^\d{1,20}-\d{1,20}$/;
 /** Runs one poll lists at most. */
 const RUNS_PER_POLL = 20;
 const ITEMS_PER_POLL = 50;
+/** Ended sessions a poll from the start lists at most. */
+const ENDED_SESSIONS_PER_POLL = 100;
 const CONTROL_TYPES = new Set(['stop', 'resume', 'hold', 'release']);
 
 export interface WorkQuery {
@@ -104,11 +107,13 @@ export class RunnerChannelService implements OnApplicationBootstrap, BeforeAppli
     let cursor = query.after && STREAM_ID.test(query.after) ? query.after : await this.tail(key);
     let entries = await this.read(key, cursor, 0);
     let runs = withRuns ? await this.queuedRuns(runner.id) : [];
-    if (!entries.length && !runs.length && wait > 0 && !signal?.aborted) {
+    // A poll from the start (the runner started again) also hears of the sessions ended while it was away.
+    const ended = !query.after && (runner.serves as RunnerServes | null)?.sessions === true ? await this.endedSessions(runner.id) : [];
+    if (!entries.length && !runs.length && !ended.length && wait > 0 && !signal?.aborted) {
       entries = await this.read(key, cursor, wait * 1000, signal);
       if (withRuns && entries.some(([, fields]) => parseItem(fields)?.type === 'run')) runs = await this.queuedRuns(runner.id);
     }
-    const items: WorkItem[] = runs.map((runId) => ({ type: 'run', runId }));
+    const items: WorkItem[] = [...runs.map((runId): WorkItem => ({ type: 'run', runId })), ...ended];
     for (const [id, fields] of entries) {
       cursor = id;
       const item = parseItem(fields);
@@ -119,9 +124,24 @@ export class RunnerChannelService implements OnApplicationBootstrap, BeforeAppli
         if (request) items.push({ type: 'source', request });
       } else if (item.type === 'control') {
         items.push({ type: 'control', control: { ...item.control } });
+      } else if (item.type === 'session') {
+        items.push({ type: 'session', session: { id: item.session.id, action: 'end', reason: item.session.reason ?? null } });
       }
     }
     return { cursor, items };
+  }
+
+  /**
+   * The runner's sessions that ended in the last day (contracts/run-locations.md, "Sessions on a
+   * server"), as `session` items: its inbox is read from now on, so a runner that was away hears of
+   * them here. Ending one twice changes nothing on the runner.
+   */
+  private async endedSessions(runnerId: string): Promise<WorkItem[]> {
+    const rows: Array<{ id: string; end_reason: string | null }> = await this.dataSource.query(
+      `SELECT "id", "end_reason" FROM "agent_sessions" WHERE "key" LIKE $1 AND "ended_at" > now() - interval '1 day' ORDER BY "ended_at" DESC LIMIT $2`,
+      [`runner:${runnerId}:%`, ENDED_SESSIONS_PER_POLL],
+    );
+    return rows.map((row) => ({ type: 'session', session: { id: row.id, action: 'end', reason: row.end_reason } }));
   }
 
   /** The id of the inbox's last entry: a poll without `after` starts from now. */

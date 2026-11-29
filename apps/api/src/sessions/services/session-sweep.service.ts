@@ -12,8 +12,8 @@ const SWEEP_LOCK_MS = 50_000;
 const missingTable = (error: unknown) => (error as { driverError?: { code?: string }; code?: string })?.driverError?.code === '42P01';
 
 /**
- * Ends sessions whose chat or task was deleted, or whose person lost access to it
- * (`SessionsService.sweep`), every minute, on one API instance at a time.
+ * Ends sessions whose chat or task was deleted, whose person lost access to it, or whose remote
+ * runner was removed (`SessionsService.sweep`), every minute, on one API instance at a time.
  */
 @Injectable()
 export class SessionSweepService implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -47,7 +47,7 @@ export class SessionSweepService implements OnApplicationBootstrap, BeforeApplic
   }
 
   /** Sweeps unless another instance is: null then (or while Redis is away). */
-  async runIfFree(): Promise<{ deleted: number; accessLost: number } | null> {
+  async runIfFree(): Promise<{ deleted: number; accessLost: number; runnerGone: number } | null> {
     let taken: string | null;
     try {
       taken = await this.redis.client.set(SWEEP_LOCK_KEY, this.instance, 'PX', SWEEP_LOCK_MS, 'NX');
@@ -56,8 +56,10 @@ export class SessionSweepService implements OnApplicationBootstrap, BeforeApplic
     }
     if (taken !== 'OK') return null;
     const ended = await this.sessions.sweep();
-    if (ended.deleted || ended.accessLost) {
-      this.logger.log(`Sessions sweep: ended ${ended.deleted} whose chat or task is gone, ${ended.accessLost} whose person lost access.`);
+    if (ended.deleted || ended.accessLost || ended.runnerGone) {
+      this.logger.log(
+        `Sessions sweep: ended ${ended.deleted} whose chat or task is gone, ${ended.accessLost} whose person lost access, ${ended.runnerGone} on a runner that was removed.`,
+      );
     }
     return ended;
   }

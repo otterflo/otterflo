@@ -240,7 +240,10 @@ export interface RunContext {
   approvalTimeoutSeconds: number;
   /** The inline workspace map for the run's person (contracts/workspace-map.md, "The run context"), or null. */
   workspaceMap: string | null;
-  /** The run's session, whose sandbox it works in (contracts/agent-runs.md, "Sessions"). Null for a remote runner's run. */
+  /**
+   * The run's session, whose sandbox it works in (contracts/agent-runs.md, "Sessions"). A remote
+   * runner's run has one only on a runner whose heartbeat says `sessions: true`.
+   */
   session: SessionRef | null;
   /** The GitHub repos mounted in a task run's folder (contracts/github.md, "Runs"), from RunContextParts; else []. */
   repos: RunContextExtras['repos'];
@@ -799,8 +802,8 @@ export class RunsService {
       machineId ? Promise.resolve(run.model) : this.settings.fastModel(run.workspaceId, run.model),
       this.pricesFor(run.workspaceId, run.model),
       this.ledger.ofRun(run.id),
-      // A remote runner keeps one sandbox per run: no session.
-      remote ? Promise.resolve(null) : this.sessions.refOf(run.sessionId),
+      // A remote runner keeps one sandbox per run, unless it keeps sessions (contracts/run-locations.md, "Sessions on a server").
+      remote ? this.sessions.remoteRef(run) : this.sessions.refOf(run.sessionId),
     ]);
     // Otterflo Cloud's models: a token for this run from the cloud, and the gateway's address for
     // its provider (contracts/cloud-services.md, "How a run uses it"). Never the server's key.

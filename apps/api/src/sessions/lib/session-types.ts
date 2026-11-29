@@ -32,7 +32,9 @@ export const SESSIONS_ENDED_KEY = 'otterflo:sessions:ended';
  * What a run's session is found by. Null: the run has no session (no chat or task to hang on). A
  * run on a person's cloud machine has a session of its own there, apart from the chat's or task's
  * in Otterflo cloud: `machine:<machineId>:chat:<chatId>` or `machine:<machineId>:task:<taskId>`
- * (the machine is its person's, in one workspace).
+ * (the machine is its person's, in one workspace). A run on a server that keeps sessions has one
+ * there (contracts/run-locations.md, "The conversation"): `runner:<runnerId>:chat:<chatId>:<userId>`
+ * or `runner:<runnerId>:task:<workspaceId>:<taskId>:<userId>`, since a team's server serves many people.
  */
 export function sessionKey(run: {
   kind: SessionKind;
@@ -41,7 +43,12 @@ export function sessionKey(run: {
   taskId: string | null;
   startedBy: string;
   machineId?: string | null;
+  runnerId?: string | null;
 }): string | null {
+  if (run.runnerId) {
+    if (run.kind === 'chat') return run.chatId ? `runner:${run.runnerId}:chat:${run.chatId}:${run.startedBy}` : null;
+    return run.taskId ? `runner:${run.runnerId}:task:${run.workspaceId}:${run.taskId}:${run.startedBy}` : null;
+  }
   if (run.machineId) {
     if (run.kind === 'chat') return run.chatId ? `machine:${run.machineId}:chat:${run.chatId}` : null;
     return run.taskId ? `machine:${run.machineId}:task:${run.taskId}` : null;
@@ -54,6 +61,33 @@ export function sessionKey(run: {
 export function machineOfKey(key: string): string | null {
   const match = /^machine:([0-9a-f-]{36}):(?:chat|task):/i.exec(key);
   return match ? match[1]!.toLowerCase() : null;
+}
+
+/** The remote runner a session's key names, or null for a session elsewhere. */
+export function runnerOfKey(key: string): string | null {
+  const match = /^runner:([0-9a-f-]{36}):(?:chat|task):/i.exec(key);
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+/** A runner row as far as sessions go. */
+export interface SessionRunner {
+  kind: string | null;
+  personalUserId: string | null;
+  serves: unknown;
+  revokedAt: Date | null;
+}
+
+/**
+ * Whether a remote runner keeps sessions (contracts/run-locations.md, "Sessions on a server"): a
+ * person's server or a team's, not removed, whose last heartbeat said `sessions: true`. Never a
+ * Mac, whose app keeps its own (`kind` null with a person is a Mac from before `runners.kind`).
+ */
+export function keepsSessions(runner: SessionRunner | null | undefined): boolean {
+  if (!runner || runner.revokedAt) return false;
+  const kind = runner.kind ?? (runner.personalUserId ? 'mac' : 'workspace');
+  if (kind === 'mac') return false;
+  const serves = runner.serves as { sessions?: unknown } | null | undefined;
+  return serves?.sessions === true;
 }
 
 /** The folder a session's sandbox holds a copy of: a task run's folder and its share root. */

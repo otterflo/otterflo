@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { limitWrites, narrowGrants } from '../../../tokens/services/storage-access.service.js';
 import { type RootGrants, rootGrants } from '../../../tokens/lib/access-token.js';
 import { chatMapScope } from '../../../workspace-map/lib/chat-scope.js';
-import { allows, narrowingOf, runTokenOptions, teamNarrowing } from '../run-storage.js';
+import { allows, mountsView, narrowingOf, runTokenOptions, teamNarrowing } from '../run-storage.js';
 
 const GENERAL = '00000000-0000-4000-8000-0000000000a1';
 const MARKETING = '00000000-0000-4000-8000-0000000000a2';
@@ -111,5 +111,27 @@ describe("a run's storage token", () => {
     expect(allows({ '*': ['list', 'read'] }, FINANCE, 'read')).toBe(true);
     expect(allows({ [GENERAL]: ['list'] }, GENERAL, 'read')).toBe(false);
     expect(allows({ [GENERAL]: ['list', 'read'] }, FINANCE, 'read')).toBe(false);
+  });
+});
+
+describe("a remote runner's tokens", () => {
+  const runner = (kind: string | null, serves: unknown, personalUserId: string | null = null, revokedAt: Date | null = null) => ({ kind, personalUserId, serves, revokedAt });
+  const ALEX = '6f1c3d20-0000-4000-8000-000000000001';
+
+  it("grow to the view's only while a server or a team server says it mounts the view", () => {
+    expect(mountsView(runner('server', { view: true, sessions: true }, ALEX))).toBe(true);
+    expect(mountsView(runner('workspace', { view: true }))).toBe(true);
+    expect(mountsView(runner(null, { view: true }))).toBe(true);
+    expect(mountsView(runner('server', { view: false }, ALEX))).toBe(false);
+    expect(mountsView(runner('server', { sessions: true }, ALEX))).toBe(false);
+    expect(mountsView(runner('server', { view: 'fuse' }, ALEX))).toBe(false);
+    expect(mountsView(runner('server', null, ALEX))).toBe(false);
+  });
+
+  it("never grow on a Mac or a runner that was removed", () => {
+    expect(mountsView(runner('mac', { view: true }, ALEX))).toBe(false);
+    expect(mountsView(runner(null, { view: true }, ALEX))).toBe(false);
+    expect(mountsView(runner('workspace', { view: true }, null, new Date()))).toBe(false);
+    expect(mountsView(null)).toBe(false);
   });
 });

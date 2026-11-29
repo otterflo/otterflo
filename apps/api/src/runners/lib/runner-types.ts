@@ -185,13 +185,15 @@ export const INBOX_MAX_LENGTH = 1_000;
 /**
  * What one runner may do in a minute (contracts/remote-runners.md, "Rate limits"). `run` counts
  * every call with one of its runs' leases: context, events, storage tokens, approvals and slices.
+ * `session` counts its sessions' state reports and eviction tokens (contracts/run-locations.md,
+ * "Sessions on a server").
  */
-export const RUNNER_RATE_LIMITS = { heartbeat: 30, poll: 120, claim: 60, reply: 600, run: 3_000 } as const;
+export const RUNNER_RATE_LIMITS = { heartbeat: 30, poll: 120, claim: 60, reply: 600, run: 3_000, session: 600 } as const;
 export type RunnerRateKind = keyof typeof RUNNER_RATE_LIMITS;
 export const RATE_WINDOW_MS = 60_000;
 export const rateKey = (runnerId: string, kind: RunnerRateKind, window: number) => `otterflo:runner-rate:${runnerId}:${kind}:${window}`;
 
-/** A runner's inbox: run wake-ups, source requests (sealed), control messages and `revoked`. */
+/** A runner's inbox: run wake-ups, source requests (sealed), control messages, sessions the API ended and `revoked`. */
 export const inboxKey = (runnerId: string) => `otterflo:runner-inbox:${runnerId}`;
 /** Which runner a source request went to, until its reply lands or it expires. */
 export const pendingSourceKey = (requestId: string) => `otterflo:runner-source:${requestId}`;
@@ -204,7 +206,16 @@ export type InboxItem =
   | { type: 'run'; runId: string }
   | { type: 'source'; id: string; sealed: string }
   | { type: 'control'; control: RunnerControl }
+  | { type: 'session'; session: RunnerSessionItem }
   | { type: 'revoked' };
+
+/** A session of the runner's that the API ended (contracts/run-locations.md, "Sessions on a server"): its sandbox goes. */
+export interface RunnerSessionItem {
+  id: string;
+  action: 'end';
+  /** Why, as the session's `endReason`: for the runner's log. */
+  reason: string | null;
+}
 
 export interface RunnerControl {
   runId: string;

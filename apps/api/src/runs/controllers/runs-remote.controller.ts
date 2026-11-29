@@ -37,8 +37,11 @@ export class RunsRemoteController {
   /** The run's context, without any model key. */
   @Get(':runId/context')
   @Header('Cache-Control', 'no-store')
-  context(@CurrentLease() lease: LeaseContext): Promise<RunContext> {
-    return this.runs.context(lease.runId, { remote: true });
+  async context(@CurrentLease() lease: LeaseContext): Promise<RunContext> {
+    const context = await this.runs.context(lease.runId, { remote: true });
+    // Its storage narrowing is worked out at its start, as a server runner's run's: a server with the view reads within it.
+    await this.runStorage.atStart(lease.runId);
+    return context;
   }
 
   /**
@@ -65,7 +68,7 @@ export class RunsRemoteController {
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   storageToken(@CurrentLease() lease: LeaseContext): Promise<{ token: string; expiresAt: Date }> {
-    // A remote runner never mounts the workspace view: its task run's folder's root only.
+    // A task run's folder's root only, unless its runner mounts the workspace view (contracts/run-locations.md, "The workspace's files there").
     return this.runStorage.storageToken(lease.runId, { remote: true });
   }
 

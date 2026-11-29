@@ -8,6 +8,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { RunnersService } from '../../runners/services/runners.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
@@ -19,7 +20,17 @@ import { User } from '../../users/entities/user.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { SessionDto, SessionStateReportDto } from '../dto/sessions.dto.js';
 import { AgentSession } from '../entities/agent-session.entity.js';
-import { expiresAt, reportChanges, runnerReport, SESSIONS_ENDED_KEY, type SessionEndReason, sessionFor, sessionKey } from '../lib/session-types.js';
+import {
+  expiresAt,
+  keepsSessions,
+  reportChanges,
+  runnerOfKey,
+  runnerReport,
+  SESSIONS_ENDED_KEY,
+  type SessionEndReason,
+  sessionFor,
+  sessionKey,
+} from '../lib/session-types.js';
 
 /** What a run's context carries about its session (contracts/agent-runs.md, "Runner protocol"). */
 export interface SessionRef {
@@ -33,7 +44,10 @@ const SWEEP_BATCH = 200;
 /**
  * Sessions (contracts/agent-runs.md, "Sessions"): the API finds or makes a run's session as it
  * creates the run, ends sessions (Start fresh, a deleted chat or task, lost access, a new folder)
- * and tells the runner through `otterflo:sessions:ended`, and keeps what the runner reports.
+ * and tells the runner through `otterflo:sessions:ended`, and keeps what the runner reports. A
+ * server that keeps sessions has its own (contracts/run-locations.md, "Sessions on a server"),
+ * keyed `runner:<runnerId>:…`; it hears of their ends through its work poll, and reports with its
+ * runner token.
  */
 @Injectable()
 export class SessionsService {
@@ -50,6 +64,7 @@ export class SessionsService {
     private readonly readers: ChatReadersService,
     private readonly access: WorkspaceAccessService,
     private readonly storageAccess: StorageAccessService,
+    private readonly runners: RunnersService,
     @InjectEnv() env: Env,
   ) {
     this.ttlMs = env.SESSION_TTL_HOURS * 3_600_000;
@@ -59,12 +74,21 @@ export class SessionsService {
 
   /**
    * Finds or makes the session of a run just saved, in its transaction, and sets the run's
-   * `sessionId`. A run sent to a remote runner has none. A task run whose folder (path or share
-   * root) differs from the live session's, or a session unused for SESSION_TTL_HOURS, starts over.
+   * `sessionId`. A run sent to a remote runner has one there only while that runner keeps sessions
+   * (a server or a team's server whose heartbeat says `sessions: true`); else none, and a run placed
+   * again onto such a runner leaves its old place's. A task run whose folder (path or share root)
+   * differs from the live session's, or a session unused for SESSION_TTL_HOURS, starts over.
    */
   async attach(run: Run, manager: EntityManager = this.dataSource.manager): Promise<string | null> {
-    if (run.runnerId) return null;
-    const key = sessionKey({ ...run, machineId: machineIdOf(run.sandbox) });
+    const runnerId = run.runnerId && (await this.runnerKeepsSessions(run.runnerId, manager)) ? run.runnerId : null;
+    if (run.runnerId && !runnerId) {
+      if (run.sessionId) {
+        await manager.update(Run, { id: run.id }, { sessionId: null });
+        run.sessionId = null;
+      }
+      return null;
+    }
+    const key = sessionKey({ ...run, machineId: runnerId ? null : machineIdOf(run.sandbox), runnerId });
     if (!key) return null;
     const found = run.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
     const folder = found ? { path: found.path, rootId: found.rootId } : null;
@@ -106,6 +130,28 @@ export class SessionsService {
     return session ? { id: session.id, key: session.key } : null;
   }
 
+  /**
+   * The session a remote runner's run context names (contracts/run-locations.md, "Sessions on a
+   * server"): one on that runner, while its heartbeat says `sessions: true`; else null. A run
+   * without a live one there (placed before the runner said so, or its session ended since) gets
+   * one now.
+   */
+  async remoteRef(run: Run): Promise<SessionRef | null> {
+    if (!run.runnerId || !(await this.runnerKeepsSessions(run.runnerId))) return null;
+    const live = run.sessionId ? await this.sessions.findOne({ where: { id: run.sessionId, endedAt: IsNull() }, select: { id: true, key: true } }) : null;
+    if (live && runnerOfKey(live.key) === run.runnerId.toLowerCase()) return { id: live.id, key: live.key };
+    return this.refOf(await this.attach(run));
+  }
+
+  private async runnerKeepsSessions(runnerId: string, manager: EntityManager = this.dataSource.manager): Promise<boolean> {
+    const rows: Array<{ kind: string | null; personal_user_id: string | null; serves: unknown; revoked_at: Date | null }> = await manager.query(
+      `SELECT "kind", "personal_user_id", "serves", "revoked_at" FROM "runners" WHERE "id" = $1`,
+      [runnerId],
+    );
+    const row = rows[0];
+    return keepsSessions(row ? { kind: row.kind, personalUserId: row.personal_user_id, serves: row.serves, revokedAt: row.revoked_at } : null);
+  }
+
   /** A run ended: its session, if it is still the session's last run, counts as used now. Safe to repeat. */
   async touchRun(runId: string): Promise<void> {
     await this.sessions.update({ lastRunId: runId, endedAt: IsNull() }, { lastUsedAt: () => 'now()' } as never);
@@ -125,7 +171,7 @@ export class SessionsService {
       { state: 'gone', endedAt: () => 'now()', endReason: reason } as never,
     );
     const ended = (result.affected ?? 0) > 0;
-    if (ended && tell) await this.tellRunner([sessionId]);
+    if (ended && tell) await this.tellRunner([sessionId], reason);
     return ended;
   }
 
@@ -151,17 +197,37 @@ export class SessionsService {
   private async endAll(ids: string[], reason: SessionEndReason): Promise<number> {
     const ended: string[] = [];
     for (const id of ids) if (await this.end(id, reason, this.dataSource.manager, false)) ended.push(id);
-    await this.tellRunner(ended);
+    await this.tellRunner(ended, reason);
     return ended.length;
   }
 
-  private async tellRunner(ids: string[]): Promise<void> {
+  /**
+   * Tells the runners holding these sessions that they ended: a remote runner's through its work
+   * poll (`{ type: "session", session: { id, action: "end", reason } }`), the server runners'
+   * through `otterflo:sessions:ended`.
+   */
+  private async tellRunner(ids: string[], reason: SessionEndReason): Promise<void> {
     if (!ids.length) return;
+    const warn = (error: unknown) =>
+      this.logger.warn(`Could not tell the runners that ${ids.length} session(s) ended: ${error instanceof Error ? error.message : String(error)}`);
+    let onRunners: Array<{ id: string; key: string }> = [];
+    try {
+      onRunners = await this.sessions.find({ where: { id: In(ids), key: Like('runner:%') }, select: { id: true, key: true } });
+    } catch (error) {
+      warn(error);
+    }
+    for (const session of onRunners) {
+      const runnerId = runnerOfKey(session.key);
+      if (runnerId) await this.runners.inbox(runnerId, { type: 'session', session: { id: session.id, action: 'end', reason } }).catch(warn);
+    }
+    const remote = new Set(onRunners.map((session) => session.id));
+    const others = ids.filter((id) => !remote.has(id));
+    if (!others.length) return;
     const now = Date.now();
     try {
-      await this.redis.client.zadd(SESSIONS_ENDED_KEY, ...ids.flatMap((id) => [now, id]));
+      await this.redis.client.zadd(SESSIONS_ENDED_KEY, ...others.flatMap((id) => [now, id]));
     } catch (error) {
-      this.logger.warn(`Could not tell the runners that ${ids.length} session(s) ended: ${error instanceof Error ? error.message : String(error)}`);
+      warn(error);
     }
   }
 
@@ -213,6 +279,36 @@ export class SessionsService {
     );
   }
 
+  /**
+   * A remote runner's report (`POST /v1/runner/sessions/:sessionId/state`): as the internal one,
+   * for one of its own sessions only.
+   */
+  async reportFromRunner(runnerId: string, sessionId: string, body: SessionStateReportDto): Promise<void> {
+    await this.ownSession(runnerId, sessionId);
+    await this.report(sessionId, body);
+  }
+
+  /** A remote runner's eviction token (`POST /v1/runner/sessions/:sessionId/storage-token`): its own sessions only, for the session's folder only. */
+  async storageTokenForRunner(runnerId: string, sessionId: string): Promise<{ token: string; expiresAt: Date }> {
+    await this.ownSession(runnerId, sessionId);
+    return this.storageToken(sessionId);
+  }
+
+  /**
+   * `404` unless the session is this runner's own: on it (its key names the runner), and the
+   * session of a run leased to it, so its id came to the runner in a context.
+   */
+  private async ownSession(runnerId: string, sessionId: string): Promise<void> {
+    const missing = notFound('Session not found.');
+    if (!isUuid(sessionId) || !isUuid(runnerId)) throw missing;
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM "agent_sessions" s WHERE s."id" = $1 AND s."key" LIKE $2
+         AND EXISTS (SELECT 1 FROM "runs" r JOIN "runner_leases" l ON l."run_id" = r."id" WHERE r."session_id" = s."id" AND l."runner_id" = $3)`,
+      [sessionId, `runner:${runnerId.toLowerCase()}:%`, runnerId],
+    );
+    if (!rows.length) throw missing;
+  }
+
   // --- a person's own session ----------------------------------------------------------------
 
   /** The caller's session in a chat, where their latest run there went (Otterflo cloud or their cloud machine). */
@@ -244,8 +340,12 @@ export class SessionsService {
     if (!found?.access) throw missing;
     if (!(await this.access.isMember(found.chat.workspaceId, actor.userId))) throw missing;
     const run = { kind: 'chat' as const, workspaceId: found.chat.workspaceId, chatId: found.chat.id, taskId: null, startedBy: actor.userId };
-    const latest = await this.runs.findOne({ where: { chatId: found.chat.id, startedBy: actor.userId }, order: { createdAt: 'DESC' }, select: { id: true, sandbox: true } });
-    return this.keysOf(run, latest?.sandbox ?? null, { chatId: found.chat.id });
+    const latest = await this.runs.findOne({
+      where: { chatId: found.chat.id, startedBy: actor.userId },
+      order: { createdAt: 'DESC' },
+      select: { id: true, sandbox: true, runnerId: true },
+    });
+    return this.keysOf(run, latest, { chatId: found.chat.id });
   }
 
   private async taskKeys(actor: Actor, taskId: string, workspaceId?: string): Promise<{ latest: string; all: string[] }> {
@@ -255,19 +355,29 @@ export class SessionsService {
     const id = parseTaskId(taskId)?.id;
     if (!id) throw notFound('Task not found.');
     const run = { kind: 'task' as const, workspaceId: workspace, chatId: null, taskId: id, startedBy: actor.userId };
-    const latest = await this.runs.findOne({ where: { workspaceId: workspace, taskId: id, startedBy: actor.userId }, order: { createdAt: 'DESC' }, select: { id: true, sandbox: true } });
-    return this.keysOf(run, latest?.sandbox ?? null, { workspaceId: workspace, taskId: id });
+    const latest = await this.runs.findOne({
+      where: { workspaceId: workspace, taskId: id, startedBy: actor.userId },
+      order: { createdAt: 'DESC' },
+      select: { id: true, sandbox: true, runnerId: true },
+    });
+    return this.keysOf(run, latest, { workspaceId: workspace, taskId: id });
   }
 
+  /**
+   * `latest`: where the latest run went (a remote runner's own key, which has a session only on a
+   * server that keeps them); `all`: Otterflo cloud's, and the person's live ones on cloud machines
+   * and servers.
+   */
   private async keysOf(
     run: { kind: 'chat' | 'task'; workspaceId: string; chatId: string | null; taskId: string | null; startedBy: string },
-    latestSandbox: unknown,
+    latestRun: Pick<Run, 'sandbox' | 'runnerId'> | null,
     where: { chatId?: string; workspaceId?: string; taskId?: string },
   ): Promise<{ latest: string; all: string[] }> {
     const cloud = sessionKey(run)!;
-    const latest = sessionKey({ ...run, machineId: machineIdOf(latestSandbox) })!;
-    const onMachines = await this.sessions.find({ where: { ...where, kind: run.kind, userId: run.startedBy, key: Like('machine:%'), endedAt: IsNull() }, select: { key: true } });
-    return { latest, all: [...new Set([cloud, latest, ...onMachines.map((session) => session.key)])] };
+    const latest = sessionKey({ ...run, machineId: machineIdOf(latestRun?.sandbox ?? null), runnerId: latestRun?.runnerId ?? null })!;
+    const mine = { ...where, kind: run.kind, userId: run.startedBy, endedAt: IsNull() };
+    const elsewhere = await this.sessions.find({ where: [{ ...mine, key: Like('machine:%') }, { ...mine, key: Like('runner:%') }], select: { key: true } });
+    return { latest, all: [...new Set([cloud, latest, ...elsewhere.map((session) => session.key)])] };
   }
 
   private async liveDto(key: string): Promise<SessionDto | null> {
@@ -310,10 +420,12 @@ export class SessionsService {
 
   /**
    * Ends live sessions whose chat or task is gone (`deleted`), and those whose person can no
-   * longer open them (`access_lost`): out of the workspace, a chat no longer shared with them, or
-   * a task folder whose team they left. Returns how many ended, by reason.
+   * longer open them (`access_lost`): out of the workspace, a chat no longer shared with them, a
+   * task folder whose team they left, or a person's server in a workspace that turned personal
+   * servers off. A session on a remote runner that was removed or turned off ends `sandbox_lost`
+   * (`runnerGone`): nothing reaches its sandbox now. Returns how many ended, by reason.
    */
-  async sweep(): Promise<{ deleted: number; accessLost: number }> {
+  async sweep(): Promise<{ deleted: number; accessLost: number; runnerGone: number }> {
     const ids = async (sql: string): Promise<string[]> =>
       ((await this.dataSource.query(`${sql} LIMIT ${SWEEP_BATCH}`)) as Array<{ id: string }>).map((row) => row.id);
     const deleted = [
@@ -342,13 +454,26 @@ export class SessionsService {
          AND NOT EXISTS (SELECT 1 FROM "teams" t WHERE t."workspace_id" = s."workspace_id" AND t."root_id" = s."root_id"
            AND (t."is_general" OR EXISTS (SELECT 1 FROM "team_members" tm WHERE tm."team_id" = t."id" AND tm."user_id" = s."user_id")))`,
       )),
+      // On a person's server, in a workspace whose run locations no longer allow them (contracts/run-locations.md, "What an admin can restrict").
+      ...(await ids(
+        `SELECT s."id" FROM "agent_sessions" s
+         JOIN "runners" n ON n."id"::text = split_part(s."key", ':', 2)
+         JOIN "workspace_run_locations" w ON w."workspace_id" = n."workspace_id"
+         WHERE s."ended_at" IS NULL AND s."key" LIKE 'runner:%' AND n."kind" = 'server' AND w."allow"->>'server' = 'false'`,
+      )),
     ];
+    const gone = await ids(
+      `SELECT s."id" FROM "agent_sessions" s WHERE s."ended_at" IS NULL AND s."key" LIKE 'runner:%'
+       AND NOT EXISTS (SELECT 1 FROM "runners" n WHERE n."id"::text = split_part(s."key", ':', 2) AND n."revoked_at" IS NULL)`,
+    );
     const deletedSet = new Set(deleted);
+    const lostSet = new Set([...lost].filter((id) => !deletedSet.has(id)));
     return {
       deleted: await this.endAll([...deletedSet], 'deleted'),
-      accessLost: await this.endAll(
-        [...new Set(lost)].filter((id) => !deletedSet.has(id)),
-        'access_lost',
+      accessLost: await this.endAll([...lostSet], 'access_lost'),
+      runnerGone: await this.endAll(
+        gone.filter((id) => !deletedSet.has(id) && !lostSet.has(id)),
+        'sandbox_lost',
       ),
     };
   }

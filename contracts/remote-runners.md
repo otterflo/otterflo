@@ -61,6 +61,7 @@ Every call here sends `Authorization: Bearer ofrn_…` and is answered `401` onc
   - `{ type: "run", runId }`: a queued run sent to this runner that no runner claimed. Every poll lists them all again until they are claimed, so `runs=0` leaves them out (a runner at its concurrency asks with it).
   - `{ type: "source", request }`: a data source request ("Sources on a runner").
   - `{ type: "control", control }`: `{ runId, type: "stop" | "resume" | "hold" | "release", approvalId?, decision?, message?, by? }`, as on `otterflo:run-control` (`contracts/agent-runs.md`, "Runner protocol"), for this runner's runs only.
+  - `{ type: "session", session: { id, action: "end", reason } }`: a session of this server's that the API ended (`contracts/run-locations.md`, "Sessions on a server"). A poll without `after` also lists the ones that ended in the last day.
 
   `cursor` goes back as `after` on the next poll. Without `after`, a poll starts from now. Source requests and control messages wait for the runner for a day at most; a source request past its `expiresAt` is dropped by the runner.
 - **Claims** happen once. A claim sets the run's `claimedAt` (from then on a stop goes to the runner, as for server runners) and mints its lease. A lease that never reached the runner leaves the run claimed but not held: the next heartbeat, 30 seconds on, ends it ("Lost runs").
@@ -82,8 +83,8 @@ The run's calls are the server runners' internal calls (`contracts/agent-runs.md
 The answers are the same, with these differences:
 
 - **The context has no model key.** `model.apiKey`, `model.baseUrl` and `model.providerId` are null and `model.keyUnreadable` false, whatever the workspace saved: the runner calls models with its own keys ("Models"). `mcp.url` is `<API_PUBLIC_URL>/v1/runner/mcp`, `storageUrl` is `STORAGE_PUBLIC_URL`.
-- **No session, no repos, no secrets.** The context's `session` is null (a remote runner keeps one sandbox per run), and `repos` and `secrets` are `[]`.
-- **Storage tokens are narrower.** A remote runner never mounts the workspace view, so a task run's token covers its folder's share root only, and a chat run gets none (`400`). A server runner's lists and reads every root its person can open (`contracts/access-token.md`, "Run tokens").
+- **A session only on a server that keeps them.** The context's `session` is null (one sandbox per run), unless the runner is a server whose heartbeat says `sessions: true` (`contracts/run-locations.md`, "Sessions on a server"). `repos` and `secrets` are a server's as "Repos on a server" and "Secrets on a server" there say, and `[]` on a Mac.
+- **Storage tokens are narrower,** unless the runner mounts the workspace view: a task run's token covers its folder's share root only, and a chat run gets none (`400`). A server whose heartbeat says `view: true` gets a server runner's, chat runs included (`contracts/run-locations.md`, "The workspace's files there"), which lists and reads every root its person can open (`contracts/access-token.md`, "Run tokens").
 - **Event numbers.** The runner numbers each run's events, 1, 2, 3…, as `seq`, going up within a batch, and sends an event again with the same number when it didn't get an answer. The API stores each number once, in one step with its check (a Redis script over the run's numbers and its stream):
   - the same number with the same event (type and data) is taken and ignored: `duplicates` counts it;
   - the same number with another event, or a new number at or below the run's last, refuses the whole batch: `409` with `reason: "seq"`, `seq` and `lastSeq`, and nothing of it is stored. A runner that restarted counts from 1 again, so it goes on after `lastSeq`;
@@ -99,7 +100,7 @@ The answers are the same, with these differences:
 
 ## Rate limits
 
-Each runner may make, in a minute (fixed windows, counted in Redis): 30 heartbeats, 120 work polls, 60 claims, 600 source replies, and 3,000 calls with its runs' leases (context, events, storage tokens, approval expiry and slices, all its runs together). Past one, `429` `rate_limited` until the next minute; the runner backs off and tries again (it counts `429` like an API that is down). The MCP relay's calls count against the run token's own limit (600 a minute, `contracts/agent-runs.md`). While Redis can't count, calls go through uncounted.
+Each runner may make, in a minute (fixed windows, counted in Redis): 30 heartbeats, 120 work polls, 60 claims, 600 source replies, 600 session calls (a server's state reports and eviction tokens), and 3,000 calls with its runs' leases (context, events, storage tokens, approval expiry and slices, all its runs together). Past one, `429` `rate_limited` until the next minute; the runner backs off and tries again (it counts `429` like an API that is down). The MCP relay's calls count against the run token's own limit (600 a minute, `contracts/agent-runs.md`). While Redis can't count, calls go through uncounted.
 
 ## Where a run goes
 

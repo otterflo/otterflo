@@ -27,7 +27,7 @@ A run is one agent working for one person, on a chat message or a task.
 | `contentHidden` | True for an owner or admin looking at someone else's chat run: `summary`, `error`, `changedFiles` and `conflicts` are left out (null or empty), and its events can't be read. See "Who can see runs" |
 | `posts` | True when the workspace's `agentPosts` was on as the run was created: the agent talks to people with `post_message`, and its events are its session ("Posts and the session"). It never changes after |
 | `routineId`, `firingId` | The routine and its firing that started the run (`contracts/routines.md`), or null. A routine's run is an ordinary chat or task run acting for the routine's owner |
-| `sessionId` | The session whose sandbox the run works in ("Sessions"), or null (a run sent to a remote runner, or from before sessions) |
+| `sessionId` | The session whose sandbox the run works in ("Sessions"), or null (a run sent to a remote runner that keeps no sessions, or from before sessions) |
 | `createdAt`, `startedAt`, `finishedAt` | `finishedAt` is set with the run's last event |
 
 ## Endpoints (product API)
@@ -489,7 +489,7 @@ The built-in agent's run differs: nothing is copied in or saved back (it works o
 
 ## Sessions
 
-**Status: built 2026-11-27** for server runners with Docker sandboxes; the E2B provider implements the same sandbox interface (`apps/runner/src/e2b.rs`). Remote runners keep one sandbox per run: their runs' contexts have no `session`. Proposed 2026-11-28 (`contracts/run-locations.md`, "Continuity"): sessions on remote runners, session keys per place, `session.missed` for a session another place ran past, and Run's `location`, `fallback` and `waiting`.
+**Status: built 2026-11-27** for server runners with Docker sandboxes; the E2B provider implements the same sandbox interface (`apps/runner/src/e2b.rs`). Remote runners keep one sandbox per run, and their runs' contexts have no `session`, unless they are servers that keep sessions (built 2026-11-28: `contracts/run-locations.md`, "Sessions on a server"). Proposed 2026-11-28 (`contracts/run-locations.md`, "Continuity"): sessions on remote runners, session keys per place, `session.missed` for a session another place ran past, and Run's `location`, `fallback` and `waiting`.
 
 A sandbox belongs to a **session**, not to one run: one session per chat and person, and one per task and person. The session's runs share its sandbox, which is paused between them instead of made again for every message.
 
@@ -539,7 +539,7 @@ The API finds or makes the session as it creates the run, by its **key**: `chat:
 
 - **A changed person or folder never reuses a session.** The person is part of the key. A task run whose folder (its path or its share root) differs from its session's starts a new session; the old one ends with `folder_changed`.
 - A run for another agent, or with another network (its `webfetch` rule changed, or the server's `SANDBOX_EGRESS`), or on a runner with another `WORKSPACE_VIEW`, keeps the session but gets a new sandbox: the runner removes the old one first. Its agent's conversation starts again, with `history`.
-- A run sent to a remote runner has no session.
+- A run sent to a remote runner has none, unless the runner is a server that keeps sessions (`contracts/run-locations.md`, "Sessions on a server"): its key is then the server's own.
 
 ### Files
 
@@ -565,7 +565,7 @@ The web app shows a person's own session in the chat or task header (W118): Read
 
 ### Runner protocol for sessions
 
-- **Context.** `session`: `{ id, key }`, or null (a remote runner's run, or a run from before sessions).
+- **Context.** `session`: `{ id, key }`, or null (a run on a remote runner that keeps no sessions, or a run from before sessions).
 - **State.** `POST /internal/sessions/:sessionId/state` (agents service token) `{ state, sandboxId, reason }`: the runner says what became of a session's sandbox. `state` is `resuming`, `ready`, `paused` or `gone`; `reason` goes with `gone` (`expired`, `sandbox_lost`). `204`; `404` for an unknown session. An ended session stays ended: later reports are ignored.
 - **Ended.** The API adds each session it ends to the Redis sorted set `otterflo:sessions:ended` (member: the session id, score: when, in ms since the epoch). The runner holding it removes its sandbox and takes the entry out; entries no runner holds go after `SESSION_TTL_HOURS`.
 - **The runner's records.** Each session's record is in the Redis hash `otterflo:runner:sessions` (field: the key; value: JSON with the session id, the runner that holds it, the provider, the sandbox id, its image, network and workdir, its state, when it was last used, the folder and the versions last synced, and the agent's ACP session id). The warm pool is in `otterflo:runner:warm` (field: the sandbox id). Only runners read them.

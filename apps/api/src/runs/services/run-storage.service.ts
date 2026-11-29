@@ -14,7 +14,7 @@ import type { RootAccess } from '../../workspace-map/lib/view.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { Run } from '../entities/run.entity.js';
 import { RunStorageScope } from '../entities/run-storage-scope.entity.js';
-import { allows, narrowingOf, type RunStorageNarrowing, runTokenOptions, teamNarrowing } from '../lib/run-storage.js';
+import { allows, mountsView, narrowingOf, type RunStorageNarrowing, runTokenOptions, teamNarrowing } from '../lib/run-storage.js';
 
 /** A task run's app accounts, kept from its start: those every member of its team could use. */
 export interface RunPluginScope {
@@ -51,8 +51,10 @@ export class RunStorageService {
   /**
    * A storage token for the run's agent, as "<agent> for <person>", with the run's id. It works
    * until the run's last event is stored. Tokens live 10 minutes. `remote`: for the remote runner
-   * the run was sent to, which never mounts the view: a task run's folder's share root only, as
-   * before, and none for a chat run (`400`).
+   * the run was sent to. One whose last heartbeat says `view: true` (a server or a team's server
+   * that mounts the workspace view on its host) gets a server runner's tokens, chat runs included
+   * (contracts/run-locations.md, "The workspace's files there"); any other copies a task run's
+   * folder in: its share root only, and none for a chat run (`400`).
    */
   async storageToken(runId: string, { remote = false }: { remote?: boolean } = {}): Promise<{ token: string; expiresAt: Date }> {
     const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
@@ -64,12 +66,14 @@ export class RunStorageService {
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
     const agent = { id: run.agent.id, name: run.agent.name };
-    if (remote && run.kind !== 'task') throw invalid('Only task runs work on a workspace folder.');
+    // Read now, at each token: a runner that stops mounting the view gets folder-only tokens from its next one.
+    const copies = remote && !(run.runnerId && (await this.mountsView(run.runnerId)));
+    if (copies && run.kind !== 'task') throw invalid('Only task runs work on a workspace folder.');
     if (run.kind === 'task') {
       if (!run.taskId) throw notFound('This run has no task, so it has no folder to work in.');
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
       if (!folder) throw notFound(`${run.taskId}'s file was not found, so the run has no folder to work in.`);
-      const options = remote
+      const options = copies
         ? { onlyRoots: [folder.rootId], writeRoots: [folder.rootId] }
         : runTokenOptions(run, { taskRoot: folder.rootId, narrowing: await this.narrowingFor(run, folder) });
       const issued = await this.storageAccess.issue(actor, run.workspaceId, agent, { ...options, runId: run.id });
@@ -80,6 +84,15 @@ export class RunStorageService {
     const options = runTokenOptions(run, { narrowing });
     const issued = await this.storageAccess.issue(actor, run.workspaceId, agent, { ...options, runId: run.id });
     return { token: issued.token, expiresAt: issued.expiresAt };
+  }
+
+  private async mountsView(runnerId: string): Promise<boolean> {
+    const rows: Array<{ kind: string | null; personal_user_id: string | null; serves: unknown; revoked_at: Date | null }> = await this.dataSource.query(
+      `SELECT "kind", "personal_user_id", "serves", "revoked_at" FROM "runners" WHERE "id" = $1`,
+      [runnerId],
+    );
+    const row = rows[0];
+    return mountsView(row ? { kind: row.kind, personalUserId: row.personal_user_id, serves: row.serves, revokedAt: row.revoked_at } : null);
   }
 
   /**

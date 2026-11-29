@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expiresAt, machineOfKey, reportChanges, runnerReport, sessionFor, sessionKey } from '../session-types.js';
+import { expiresAt, keepsSessions, machineOfKey, reportChanges, runnerOfKey, runnerReport, sessionFor, sessionKey } from '../session-types.js';
 
 const WORKSPACE = '6f1c3d20-0000-4000-8000-0000000000aa';
 const CHAT = '6f1c3d20-0000-4000-8000-0000000000cc';
@@ -22,6 +22,35 @@ describe('session keys', () => {
     expect(sessionKey({ kind: 'task', workspaceId: WORKSPACE, chatId: null, taskId: null, startedBy: ALEX, machineId })).toBeNull();
     expect(machineOfKey(onMachine!)).toBe(machineId);
     expect(machineOfKey(`chat:${CHAT}:${ALEX}`)).toBeNull();
+  });
+
+  it("is the server's own for a run on a server, one per person there too", () => {
+    const runnerId = '6f1c3d20-0000-4000-8000-0000000000dd';
+    const onServer = sessionKey({ kind: 'chat', workspaceId: WORKSPACE, chatId: CHAT, taskId: null, startedBy: ALEX, runnerId });
+    expect(onServer).toBe(`runner:${runnerId}:chat:${CHAT}:${ALEX}`);
+    expect(sessionKey({ kind: 'chat', workspaceId: WORKSPACE, chatId: CHAT, taskId: null, startedBy: SAM, runnerId })).not.toBe(onServer);
+    expect(sessionKey({ kind: 'task', workspaceId: WORKSPACE, chatId: null, taskId: 'MKT-12', startedBy: ALEX, runnerId })).toBe(`runner:${runnerId}:task:${WORKSPACE}:MKT-12:${ALEX}`);
+    expect(sessionKey({ kind: 'task', workspaceId: WORKSPACE, chatId: null, taskId: null, startedBy: ALEX, runnerId })).toBeNull();
+    expect(runnerOfKey(onServer!)).toBe(runnerId);
+    expect(runnerOfKey(`runner:${runnerId.toUpperCase()}:task:${WORKSPACE}:MKT-12:${ALEX}`)).toBe(runnerId);
+    expect(runnerOfKey(`chat:${CHAT}:${ALEX}`)).toBeNull();
+    expect(runnerOfKey(`machine:${runnerId}:chat:${CHAT}`)).toBeNull();
+    expect(machineOfKey(onServer!)).toBeNull();
+  });
+
+  it('keeps sessions only on a server or a team server that says so, never on a Mac or a removed one', () => {
+    const runner = (kind: string | null, serves: unknown, personalUserId: string | null = null, revokedAt: Date | null = null) => ({ kind, personalUserId, serves, revokedAt });
+    expect(keepsSessions(runner('server', { sessions: true }, ALEX))).toBe(true);
+    expect(keepsSessions(runner('workspace', { sessions: true }))).toBe(true);
+    expect(keepsSessions(runner(null, { sessions: true }))).toBe(true);
+    expect(keepsSessions(runner('server', { sessions: false }, ALEX))).toBe(false);
+    expect(keepsSessions(runner('server', { view: true }, ALEX))).toBe(false);
+    expect(keepsSessions(runner('server', null, ALEX))).toBe(false);
+    expect(keepsSessions(runner('server', { sessions: 'true' }, ALEX))).toBe(false);
+    expect(keepsSessions(runner('mac', { sessions: true }, ALEX))).toBe(false);
+    expect(keepsSessions(runner(null, { sessions: true }, ALEX))).toBe(false);
+    expect(keepsSessions(runner('server', { sessions: true }, ALEX, new Date()))).toBe(false);
+    expect(keepsSessions(null)).toBe(false);
   });
 
   it('never shares a session between two people', () => {

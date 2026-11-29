@@ -238,7 +238,8 @@ export interface ClaimAnswer {
 export type WorkItem =
   | { type: 'run'; runId: string }
   | { type: 'source'; request: Record<string, unknown> }
-  | { type: 'control'; control: Record<string, unknown> };
+  | { type: 'control'; control: Record<string, unknown> }
+  | { type: 'session'; session: { id: string; action: 'end'; reason: string | null } };
 
 export interface WorkAnswer {
   cursor: string;
