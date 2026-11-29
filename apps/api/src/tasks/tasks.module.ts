@@ -18,6 +18,7 @@ import { TaskStorageService } from './services/task-storage.js';
 import { TaskToolsFactory } from './services/task-tools.js';
 import { TasksController } from './controllers/tasks.controller.js';
 import { TasksService } from './services/tasks.service.js';
+import { RunLocationsModule } from '../run-locations/run-locations.module.js';
 
 /**
  * Projects and tasks: Markdown files in the workspace (project.md, tasks/*.md), an index of them
@@ -25,7 +26,7 @@ import { TasksService } from './services/tasks.service.js';
  * the task tools of the MCP server.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule],
+  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
   controllers: [ProjectsController, TasksController],
   providers: [
     TaskStorageService,

@@ -39,8 +39,11 @@ export interface RoutineDraft {
   agentId: string | null;
   /** `provider/id`; null: the agent's default model. */
   modelKey: string | null;
-  /** A remote runner every firing's run goes to, `runner:<id>` (W102); null: Otterflo cloud. */
-  where: `runner:${string}` | null;
+  /**
+   * A remote runner every firing's run goes to, `runner:<id>` (W102); `auto`: where the workspace
+   * sends runs Otterflo starts (contracts/run-locations.md); null: Otterflo cloud.
+   */
+  where: `runner:${string}` | "auto" | null;
   triggers: TriggerDraft[];
   action: "chat" | "task";
   taskTitle: string;
@@ -78,9 +81,10 @@ export function emptyDraft(options: { teamId?: string | null; projectId?: string
 
 const dollarsText = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(2));
 
-/** The runner a saved routine's runs go to, or null for Otterflo cloud. */
-function savedWhere(routine: Pick<Routine, "agent">): `runner:${string}` | null {
+/** The runner a saved routine's runs go to, `auto`, or null for Otterflo cloud. */
+function savedWhere(routine: Pick<Routine, "agent">): `runner:${string}` | "auto" | null {
   const where = routine.agent.where;
+  if (where === "auto") return "auto";
   return where && where.startsWith("runner:") && where.length > "runner:".length ? (where as `runner:${string}`) : null;
 }
 

@@ -189,6 +189,10 @@ impl SharedContainer {
     pub fn forget(&self, domain_id: &str) -> anyhow::Result<()> {
         let dir = self.domain_dir(domain_id);
         anyhow::ensure!(!domain_id.is_empty() && !domain_id.contains('/') && domain_id != ".." && domain_id != ".", "bad domain id");
+        // The generated files for agents are locked (`chflags uchg`): they go first.
+        if let Err(error) = crate::agent_files::generated::remove_all(&dir.join("generated")) {
+            tracing::warn!("drive {domain_id}: {error}");
+        }
         match fs::remove_dir_all(dir) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
@@ -249,6 +253,17 @@ mod tests {
         assert!(written.contains("\"workspaceSlug\": \"alexs-sandbox\""));
         assert!(!written.contains("\"engine\""), "no engine means the sync engine");
         assert!(container.root.ends_with("Library/Group Containers/TEAM123456.com.otterflo.desktop"));
+    }
+
+    #[test]
+    fn forgetting_a_drive_removes_its_locked_files_for_agents() {
+        use crate::agent_files::generated::{Kind, Planned, apply};
+        let (_home, container) = container();
+        let generated = container.domain_dir("u.w").join("generated");
+        apply(&generated, &[Planned { path: ".codex/config.toml".into(), content: "x".into(), kind: Kind::Pointer }]).unwrap();
+        assert!(crate::agent_files::lock::is_locked(&generated.join(".codex/config.toml")));
+        container.forget("u.w").unwrap();
+        assert!(!container.domain_dir("u.w").exists());
     }
 
     #[test]

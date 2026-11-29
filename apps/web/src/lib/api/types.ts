@@ -168,7 +168,7 @@ export interface PostMessageInput {
    * Starts a run with this agent; it becomes the chat's agent (contracts/agent-runs.md). `where`
    * sends this message's run to a remote runner (contracts/remote-runners.md); the chat keeps the agent, not where.
    */
-  agent?: { id: string; model?: { provider: string; id: string }; where?: `runner:${string}` | `mac:${string}` };
+  agent?: { id: string; model?: { provider: string; id: string }; where?: "auto" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}` };
 }
 
 export type InvitationRole = "admin" | "member";

@@ -52,6 +52,14 @@ export const RUNS_GOING = 'Runs are going on your cloud machine. Sign out once t
 export const MACHINE_GONE = 'Your cloud machine is gone. Set it up again and sign in to Claude.';
 export const TERMINAL_ENDED = 'This sign-in ended. Start a new one.';
 export const TERMINAL_DIDNT_START = "Your cloud machine didn't start its sign-in. Try again.";
+/** Why a run going on a machine that went ended, in its person's words. */
+export const ENDED_RUN: Record<MachineEndReason, string> = {
+  forgotten: 'Your cloud machine was forgotten, so this run ended.',
+  expired: 'Your cloud machine was removed after going unused, so this run ended.',
+  sandbox_lost: 'Your cloud machine was lost, so this run ended.',
+  access_lost: 'You left the workspace, so this run ended.',
+  turned_off: 'Your cloud machine was turned off, so this run ended.',
+};
 const OFF_BECAUSE: Record<MachineOffReason, string> = {
   server: 'this server stopped offering cloud machines',
   workspace: 'this workspace turned Claude Code off',
@@ -197,4 +205,36 @@ export function offStep(machine: { offReason: MachineOffReason | null; offSince:
   if (now - machine.offSince.getTime() >= OFF_GRACE_MS) return { kind: 'forget' };
   // Still off, maybe for the other reason now: the notice says the current one, the clock runs on.
   return machine.offReason === offNow ? { kind: 'none' } : { kind: 'off', reason: offNow };
+}
+
+// --- Runs on a machine (contracts/agent-runs.md, "Which runs") --------------------------------
+
+export const ROUTINES_NEVER_ON_A_PLAN =
+  "Routines never run on someone's Claude plan. They run in Otterflo cloud on the workspace's keys, or on one of the workspace's runners.";
+export const MACHINES_ARE_STARTED_BY_PEOPLE = 'Only you can send work to your cloud machine, from Otterflo itself: not with an API key, and not from an agent.';
+export const NO_MACHINE = 'Set up your cloud machine and sign in to Claude first.';
+export const MACHINE_SIGNED_OUT = 'Sign in to Claude in your cloud machine first.';
+export const onlyClaudeCode = (agentName: string) =>
+  `Only Claude Code runs on your cloud machine, with your own Claude plan. Pick Claude Code, or run ${agentName} in Otterflo cloud.`;
+
+/** A run's model on a machine: the one the person's own Claude Code picks. */
+export const MACHINE_MODEL = { provider: 'anthropic', id: 'default' } as const;
+
+/** Secrets a machine run never gets: they would take Claude Code off the person's plan. */
+export const NEVER_ON_A_MACHINE = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN'] as const;
+
+/** A machine run's secrets: all of the run's but those that would take Claude Code off the person's plan. */
+export function machineSecrets<T extends { name: string }>(secrets: readonly T[]): T[] {
+  return secrets.filter((secret) => !(NEVER_ON_A_MACHINE as readonly string[]).includes(secret.name.toUpperCase()));
+}
+
+const PLAN_WINDOWS = /^[a-z0-9_]{1,40}$/;
+
+/** `run.failed`'s `planLimit` `{ window, resetsAt }`, as the runner sends it; null when it isn't one. */
+export function cleanPlanLimit(raw: unknown): { window: string; resetsAt: string | null } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const limit = raw as { window?: unknown; resetsAt?: unknown };
+  if (typeof limit.window !== 'string' || !PLAN_WINDOWS.test(limit.window)) return null;
+  const resets = typeof limit.resetsAt === 'string' ? new Date(limit.resetsAt) : null;
+  return { window: limit.window, resetsAt: resets && !Number.isNaN(resets.getTime()) ? resets.toISOString() : null };
 }

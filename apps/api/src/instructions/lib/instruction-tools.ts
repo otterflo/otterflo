@@ -4,8 +4,8 @@
 // admins), so it is registered outside the record the server's gate wraps, and left out when
 // the run's rule for it is Off.
 import { Logger } from '@nestjs/common';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';

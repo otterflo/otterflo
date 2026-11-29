@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
+import { SessionsModule } from '../sessions/sessions.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { MachinesInternalController } from './controllers/machines-internal.controller.js';
 import { MachinesController } from './controllers/machines.controller.js';
@@ -15,7 +16,7 @@ import { MachinesService } from './services/machines.service.js';
  * reports of it. Runs reach a machine through MachinesService, never the other way round.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([Machine]), WorkspacesModule, AgentSettingsModule],
+  imports: [TypeOrmModule.forFeature([Machine]), WorkspacesModule, AgentSettingsModule, SessionsModule],
   controllers: [MachinesController, MachinesInternalController],
   providers: [MachinesService, MachineTerminalsService, MachineSweepService],
   exports: [MachinesService],

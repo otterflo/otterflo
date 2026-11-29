@@ -432,6 +432,12 @@ impl DriveHost for FileProviderDrives {
         Ok(())
     }
 
+    async fn signal_working_set(&self, domain_id: &str) -> anyhow::Result<()> {
+        let id = domain_id.to_string();
+        self.system(move |provider| provider.signal_working_set(&id)).await??;
+        Ok(())
+    }
+
     async fn item_path(&self, domain_id: &str, node_id: &str) -> anyhow::Result<Option<PathBuf>> {
         let Some((record, _)) = self.ours().await?.into_iter().find(|(record, _)| record.domain_id == domain_id) else {
             return Ok(None);

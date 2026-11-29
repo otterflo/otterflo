@@ -66,6 +66,9 @@ pub struct MacRunner {
     pub name: String,
     #[serde(default)]
     pub when_away: Option<String>,
+    /// "Keep this Mac awake for runs", from an API that keeps it on the row.
+    #[serde(default)]
+    pub keep_awake: Option<String>,
 }
 
 /// The answer that makes a Mac: the runner and its token, shown this once.
@@ -99,6 +102,9 @@ pub struct Heartbeat {
     pub accounts: std::collections::BTreeMap<String, AccountReport>,
     /// Claude Code's alone, for an API from before 2026-11-28 (deprecated).
     pub claude_code: ClaudeCodeReport,
+    /// `{ source, batteryPercent, keepingAwake }` (contracts/run-locations.md, "Fields and events").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power: Option<crate::power::PowerReport>,
 }
 
 /// One agent's account in the heartbeat.

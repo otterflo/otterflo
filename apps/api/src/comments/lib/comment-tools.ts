@@ -2,8 +2,8 @@
 // list_comments, add_comment, reply_comment and resolve_comment. They are registered beside the
 // other tools (src/mcp/lib/mcp-server.ts), so a run's rules gate them like any other.
 // Framework-free.
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';

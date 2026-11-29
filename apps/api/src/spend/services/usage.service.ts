@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { LedgerService } from './ledger.service.js';
+import { type SandboxMonth, SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
@@ -49,6 +50,7 @@ export class UsageService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly access: WorkspaceAccessService,
     private readonly ledger: LedgerService,
+    private readonly sandboxTime: SandboxTimeService,
   ) {}
 
   /** Owners and admins see the workspace; members only their own runs. */
@@ -68,10 +70,22 @@ export class UsageService {
       [workspaceId, month, own ? actor.userId : null],
     );
     const usage = summarize(rows, { month: monthKey(month), own, viewer: actor.userId });
+    // Otterflo's sandbox time, where this server counts it (contracts/run-locations.md, "What people see").
+    if (this.sandboxTime.on) withSandboxTime(usage, await this.sandboxTime.month(workspaceId, monthKey(month), own ? actor.userId : null));
     // While the deployment includes models: the workspace's included allowance and what used it (contracts/spend.md, "Included AI").
     const included = await this.ledger.includedUsage(workspaceId, month);
     return included ? { ...usage, included } : usage;
   }
+}
+
+/** Adds a month's sandbox time to its usage: the month's seconds, and each group's. Exported for unit tests. */
+export function withSandboxTime(usage: UsageDto, time: SandboxMonth): UsageDto {
+  usage.sandbox = { includedSeconds: time.includedSeconds, usedSeconds: time.usedSeconds, overageSeconds: time.overageSeconds };
+  usage.totals.sandboxSeconds = time.usedSeconds;
+  for (const group of usage.byTeam) group.sandboxSeconds = time.byTeam.get(group.team?.id ?? null) ?? 0;
+  for (const group of usage.byPerson) group.sandboxSeconds = group.person ? (time.byPerson.get(group.person.userId) ?? 0) : 0;
+  for (const group of usage.byAgent) group.sandboxSeconds = group.agent ? (time.byAgent.get(group.agent.id) ?? 0) : 0;
+  return usage;
 }
 
 /** Adds up a month's runs. Exported for unit tests. */

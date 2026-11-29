@@ -23,7 +23,11 @@ enum DriveSetup {
         let engineDirectory = container.engineDirectory(domainId: domainId)
         try FileManager.default.createDirectory(at: engineDirectory, withIntermediateDirectories: true)
         let temporary = try? NSFileProviderManager(for: domain)?.temporaryDirectoryURL()
-        let engine = try EngineFactory.make(drive: drive, directory: engineDirectory, temporaryDirectory: temporary, tokens: tokens)
+        // The files Otterflo writes for agents, at the drive's top, read only; the repo folders, read only too.
+        let engine = GeneratedEngine(
+            inner: try EngineFactory.make(drive: drive, directory: engineDirectory, temporaryDirectory: temporary, tokens: tokens),
+            generatedDirectory: container.generatedDirectory(domainId: domainId), reposFile: container.reposFile(domainId: domainId)
+        )
         let pins = PinStore(file: container.pinsFile(domainId: domainId), lockFile: container.pinsLock(domainId: domainId))
         let system = SystemServices(domain: domain, statusFile: container.statusFile(domainId: domainId))
         return DriveCore(drive: drive, engine: engine, pins: pins, prefix: prefix, system: system)

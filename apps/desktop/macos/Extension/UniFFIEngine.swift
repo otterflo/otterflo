@@ -95,6 +95,10 @@ final class UniFFIEngine: SyncEngine, @unchecked Sendable {
         engine.neverSyncs(parentId: parentId, name: name)
     }
 
+    func setRepoFolders(_ paths: [String]) -> Bool {
+        engine.setRepoFolders(paths: paths)
+    }
+
     /// On a conflict the other item of the pair is reported too: the copy after a modify, or the
     /// original after a create whose outcome is the copy.
     private func written(_ outcome: WriteOutcome) -> EngineWriteResult {

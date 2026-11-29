@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../../../auth/lib/actor.js';
 import type { McpApprovalsService } from '../../../mcp/services/mcp-approvals.service.js';

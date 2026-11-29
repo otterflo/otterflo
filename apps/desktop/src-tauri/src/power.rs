@@ -11,10 +11,11 @@
 //! - **What it can't do:** closing the lid, the Apple menu, low battery and heat still put the Mac
 //!   to sleep. The app never uses `pmset disablesleep` or scheduled wakes (they need root).
 //!
-//! [`Awake`] decides, behind [`Power`] (IOKit on a Mac, a fake in tests) and [`Clock`]. The app
-//! tells it when runs start and end, and calls [`Awake::tick`] with each heartbeat, so a Mac
-//! plugged in or unplugged mid-run is seen within 15 seconds. [`Awake::report`] is the
-//! heartbeat's `power`.
+//! [`Awake`] decides, behind [`Power`] (IOKit on a Mac, a fake in tests) and [`Clock`]. `mac_runs`
+//! gives it each Mac's setting (one per account and workspace, from `mac-runs.json`, and
+//! `setKeepAwake`), tells it when runs start and end, and calls [`Awake::tick`] with each
+//! heartbeat, so a Mac plugged in or unplugged mid-run is seen within 15 seconds. It holds while
+//! any Mac's setting says so. [`Awake::report`] is the heartbeat's `power`; quitting releases it.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -166,14 +167,16 @@ struct Held {
 }
 
 struct State {
-    setting: KeepAwake,
-    /// Runs going here, by id, each with when it stops counting (`maxMinutes` plus 5).
-    runs: HashMap<String, Instant>,
+    /// Each Mac's setting, by its key (`<userId>.<workspaceId>`): one app can be several Macs.
+    settings: HashMap<String, KeepAwake>,
+    /// Runs going here, by id: their Mac's key, and when they stop counting (`maxMinutes` plus 5).
+    runs: HashMap<String, (String, Instant)>,
     held: Option<Held>,
     reading: Reading,
 }
 
-/// Holds the assertion while the setting, the power source and the runs going here say so.
+/// Holds the assertion while a Mac's setting, the power source and that Mac's runs say so. With
+/// several Macs on one app, it holds while any of them says so.
 pub struct Awake {
     power: Arc<dyn Power>,
     clock: Arc<dyn Clock>,
@@ -187,7 +190,7 @@ impl Awake {
             power,
             clock,
             state: Mutex::new(State {
-                setting: KeepAwake::default(),
+                settings: HashMap::new(),
                 runs: HashMap::new(),
                 held: None,
                 reading,
@@ -204,24 +207,39 @@ impl Awake {
         Awake::new(power, Arc::new(SystemClock))
     }
 
-    pub fn setting(&self) -> KeepAwake {
-        self.state.lock().unwrap().setting
+    /// A Mac's setting; the default for one it wasn't told about.
+    pub fn setting(&self, mac: &str) -> KeepAwake {
+        self.state
+            .lock()
+            .unwrap()
+            .settings
+            .get(mac)
+            .copied()
+            .unwrap_or_default()
     }
 
-    /// The person changed "Keep this Mac awake for runs".
-    pub fn set_setting(&self, setting: KeepAwake) {
+    /// A Mac's "Keep this Mac awake for runs": when it is turned on or the app starts with it, and
+    /// when the person changes it.
+    pub fn set_setting(&self, mac: &str, setting: KeepAwake) {
         let mut state = self.state.lock().unwrap();
-        state.setting = setting;
+        state.settings.insert(mac.to_string(), setting);
         self.apply(&mut state);
     }
 
-    /// A run started here. `max_minutes` is its budget's (`run.budget.maxMinutes`); without one,
+    /// A Mac was turned off: its setting no longer counts.
+    pub fn forget(&self, mac: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.settings.remove(mac);
+        self.apply(&mut state);
+    }
+
+    /// A run started on a Mac. `max_minutes` is its budget's (`budget.maxMinutes`); without one,
     /// the default budget's.
-    pub fn run_started(&self, run_id: &str, max_minutes: Option<u64>) {
+    pub fn run_started(&self, run_id: &str, mac: &str, max_minutes: Option<u64>) {
         let minutes = max_minutes.filter(|m| *m > 0).unwrap_or(DEFAULT_MAX_MINUTES);
         let until = self.clock.now() + Duration::from_secs(minutes.saturating_mul(60)) + BACKSTOP_EXTRA;
         let mut state = self.state.lock().unwrap();
-        state.runs.insert(run_id.to_string(), until);
+        state.runs.insert(run_id.to_string(), (mac.to_string(), until));
         self.apply(&mut state);
     }
 
@@ -257,10 +275,11 @@ impl Awake {
         }
     }
 
-    /// Releases the assertion whatever the setting: the app is quitting.
+    /// Releases the assertion whatever the settings: the app is quitting.
     pub fn release_all(&self) {
         let mut state = self.state.lock().unwrap();
         state.runs.clear();
+        state.settings.clear();
         if let Some(held) = state.held.take() {
             self.power.release(held.id);
         }
@@ -272,27 +291,49 @@ impl Awake {
         if state.held.is_some_and(|held| held.until <= now) {
             state.held = None;
         }
-        let last_run = state.runs.values().copied().filter(|until| *until > now).max();
-        let want = should_hold(state.setting, state.reading, last_run.is_some());
-        if !want {
+        // Each Mac with a setting or a run: whether it holds, until when its runs need it, and
+        // whether it holds without runs (`on_power`).
+        let mut macs: Vec<&String> = state
+            .settings
+            .keys()
+            .chain(state.runs.values().map(|(mac, _)| mac))
+            .collect();
+        macs.sort();
+        macs.dedup();
+        let (mut last_run, mut on_power) = (None::<Instant>, false);
+        for mac in macs {
+            let setting = state.settings.get(mac).copied().unwrap_or_default();
+            let last = state
+                .runs
+                .values()
+                .filter(|(of, until)| of == mac && *until > now)
+                .map(|(_, until)| *until)
+                .max();
+            if should_hold(setting, state.reading, last.is_some()) {
+                last_run = last_run.max(last);
+                on_power |= setting == KeepAwake::OnPower;
+            }
+        }
+        if last_run.is_none() && !on_power {
             if let Some(held) = state.held.take() {
                 self.power.release(held.id);
             }
             return;
         }
         // Until when it must hold: the last run's backstop, or `on_power`'s own, renewed.
-        let needed = match (last_run, state.setting) {
-            (Some(until), _) => until,
+        let needed = match (last_run, on_power) {
+            (Some(until), false) => until,
+            (Some(until), true) => until.max(now + ON_POWER_BACKSTOP),
             (None, _) => now + ON_POWER_BACKSTOP,
         };
         let fresh = match state.held {
             None => true,
             // A later run, or `on_power` running low: a new one first, then the old one goes, so
             // there is no moment without one.
-            Some(held) => match last_run {
-                Some(until) => until > held.until,
-                None => held.until.saturating_duration_since(now) < RENEW_BEFORE,
-            },
+            Some(held) => {
+                last_run.is_some_and(|until| until > held.until)
+                    || (on_power && held.until.saturating_duration_since(now) < RENEW_BEFORE)
+            }
         };
         if !fresh {
             return;
@@ -582,6 +623,9 @@ mod tests {
         (Awake::new(power.clone(), clock.clone()), power, clock)
     }
 
+    /// The Mac most tests use: one account's workspace.
+    const MAC: &str = "u1.w1";
+
     const AC: Reading = Reading {
         source: Source::Ac,
         battery_percent: None,
@@ -636,7 +680,7 @@ mod tests {
     fn holds_while_a_run_goes_on_power_and_releases_when_it_ends() {
         let (awake, power, _clock) = awake(Source::Ac, None);
         assert!(!awake.keeping_awake());
-        awake.run_started("run-1", Some(30));
+        awake.run_started("run-1", MAC, Some(30));
         assert_eq!(
             power.calls(),
             vec![Call::Hold {
@@ -661,7 +705,7 @@ mod tests {
     #[test]
     fn holds_one_assertion_for_runs_at_once_and_lengthens_it_for_a_later_one() {
         let (awake, power, clock) = awake(Source::Ac, None);
-        awake.run_started("run-1", Some(60));
+        awake.run_started("run-1", MAC, Some(60));
         assert_eq!(
             power.calls(),
             vec![Call::Hold {
@@ -671,10 +715,10 @@ mod tests {
         );
         // A shorter run within the first one's time: nothing changes.
         clock.advance(Duration::from_secs(10 * 60));
-        awake.run_started("run-2", Some(20));
+        awake.run_started("run-2", MAC, Some(20));
         assert_eq!(power.calls(), vec![]);
         // A longer one: a new assertion first, then the old one goes.
-        awake.run_started("run-3", Some(120));
+        awake.run_started("run-3", MAC, Some(120));
         assert_eq!(
             power.calls(),
             vec![
@@ -695,8 +739,8 @@ mod tests {
     #[test]
     fn a_run_without_a_budget_gets_the_default_one() {
         let (awake, power, _clock) = awake(Source::Ac, None);
-        awake.run_started("run-1", None);
-        awake.run_started("run-2", Some(0));
+        awake.run_started("run-1", MAC, None);
+        awake.run_started("run-2", MAC, Some(0));
         assert_eq!(
             power.calls(),
             vec![Call::Hold {
@@ -709,7 +753,7 @@ mod tests {
     #[test]
     fn follows_the_power_cord_on_each_tick() {
         let (awake, power, _clock) = awake(Source::Battery, Some(80));
-        awake.run_started("run-1", Some(30));
+        awake.run_started("run-1", MAC, Some(30));
         assert_eq!(power.calls(), vec![], "on battery, the default setting doesn't hold");
         power.set(Source::Ac, Some(80));
         awake.tick();
@@ -738,8 +782,8 @@ mod tests {
     #[test]
     fn running_holds_on_battery_until_twenty_percent() {
         let (awake, power, _clock) = awake(Source::Battery, Some(50));
-        awake.set_setting(KeepAwake::Running);
-        awake.run_started("run-1", Some(30));
+        awake.set_setting(MAC, KeepAwake::Running);
+        awake.run_started("run-1", MAC, Some(30));
         assert_eq!(
             power.calls(),
             vec![Call::Hold {
@@ -755,7 +799,7 @@ mod tests {
     #[test]
     fn on_power_holds_without_runs_and_renews_its_own_backstop() {
         let (awake, power, clock) = awake(Source::Ac, None);
-        awake.set_setting(KeepAwake::OnPower);
+        awake.set_setting(MAC, KeepAwake::OnPower);
         assert_eq!(
             power.calls(),
             vec![Call::Hold {
@@ -778,14 +822,14 @@ mod tests {
                 Call::Release(1)
             ]
         );
-        awake.set_setting(KeepAwake::Never);
+        awake.set_setting(MAC, KeepAwake::Never);
         assert_eq!(power.calls(), vec![Call::Release(2)]);
     }
 
     #[test]
     fn a_run_past_its_backstop_no_longer_keeps_the_mac_awake() {
         let (awake, power, clock) = awake(Source::Ac, None);
-        awake.run_started("run-1", Some(10));
+        awake.run_started("run-1", MAC, Some(10));
         assert_eq!(
             power.calls(),
             vec![Call::Hold {
@@ -799,7 +843,7 @@ mod tests {
         awake.tick();
         assert_eq!(power.calls(), vec![]);
         // A new run holds again; the old one's end changes nothing.
-        awake.run_started("run-2", Some(10));
+        awake.run_started("run-2", MAC, Some(10));
         assert_eq!(
             power.calls(),
             vec![Call::Hold {
@@ -814,11 +858,11 @@ mod tests {
     #[test]
     fn never_holds_and_a_refused_assertion_is_tried_again_next_tick() {
         let (awake, power, _clock) = awake(Source::Ac, None);
-        awake.set_setting(KeepAwake::Never);
-        awake.run_started("run-1", Some(30));
+        awake.set_setting(MAC, KeepAwake::Never);
+        awake.run_started("run-1", MAC, Some(30));
         assert_eq!(power.calls(), vec![]);
         *power.fail.lock().unwrap() = true;
-        awake.set_setting(KeepAwake::RunningOnPower);
+        awake.set_setting(MAC, KeepAwake::RunningOnPower);
         assert!(!awake.keeping_awake());
         *power.fail.lock().unwrap() = false;
         awake.tick();
@@ -834,12 +878,62 @@ mod tests {
     #[test]
     fn quitting_releases_it() {
         let (awake, power, _clock) = awake(Source::Ac, None);
-        awake.run_started("run-1", Some(30));
+        awake.run_started("run-1", MAC, Some(30));
         power.calls();
         awake.release_all();
         assert_eq!(power.calls(), vec![Call::Release(1)]);
         drop(awake);
         assert_eq!(power.calls(), vec![], "nothing left to release");
+    }
+
+    #[test]
+    fn each_mac_keeps_its_own_setting_and_any_of_them_can_hold() {
+        let (awake, power, _clock) = awake(Source::Battery, Some(60));
+        awake.set_setting("u1.acme", KeepAwake::Never);
+        awake.set_setting("u1.globex", KeepAwake::Running);
+        assert_eq!(
+            (
+                awake.setting("u1.acme"),
+                awake.setting("u1.globex"),
+                awake.setting("u2.other")
+            ),
+            (KeepAwake::Never, KeepAwake::Running, KeepAwake::RunningOnPower)
+        );
+        // Acme's run doesn't hold the Mac awake; Globex's does, on battery too.
+        awake.run_started("run-acme", "u1.acme", Some(30));
+        assert_eq!(power.calls(), vec![]);
+        awake.run_started("run-globex", "u1.globex", Some(10));
+        assert_eq!(
+            power.calls(),
+            vec![Call::Hold {
+                id: 1,
+                seconds: 15 * 60
+            }]
+        );
+        awake.run_ended("run-globex");
+        assert_eq!(
+            power.calls(),
+            vec![Call::Release(1)],
+            "Acme's run still goes, but Acme says never"
+        );
+        // A Mac left at home: `on_power` on one Mac holds without runs once it is plugged in.
+        awake.set_setting("u1.acme", KeepAwake::OnPower);
+        assert_eq!(power.calls(), vec![]);
+        power.set(Source::Ac, Some(60));
+        awake.tick();
+        assert_eq!(
+            power.calls(),
+            vec![Call::Hold {
+                id: 2,
+                seconds: 35 * 60
+            }],
+            "Acme's run's backstop is longer than on_power's"
+        );
+        // Turned off, a Mac's setting no longer counts.
+        awake.run_ended("run-acme");
+        awake.forget("u1.acme");
+        assert_eq!(power.calls(), vec![Call::Release(2)]);
+        assert_eq!(awake.setting("u1.acme"), KeepAwake::RunningOnPower);
     }
 
     /// The live checks hold a real assertion for a moment and look for it with `pmset`. Holding

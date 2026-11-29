@@ -236,6 +236,13 @@ impl DriveEngine {
         self.engine.never_syncs(&parent_id, &name)
     }
 
+    /// The workspace's repo folders (`/Development/web`), which the app shares with the
+    /// extension: read only on the drive from the next item the engine hands out. Returns
+    /// whether they changed (the extension then lists the drive again).
+    pub fn set_repo_folders(&self, paths: Vec<String>) -> bool {
+        self.engine.set_repo_folders(paths)
+    }
+
     /// Claude Code changed the file at `path` (a storage path, `/Marketing/plan.md`): its next
     /// commit within 2 minutes is labeled for `agent`.
     pub fn note_agent_edit(&self, path: String, agent: String) -> Result<(), SyncError> {

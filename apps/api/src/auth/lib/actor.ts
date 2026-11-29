@@ -26,6 +26,21 @@ export interface RunContext {
   role?: 'owner' | 'admin' | 'member' | null;
 }
 
+/**
+ * An agent signed in to the MCP server with OAuth (contracts/agents-anywhere.md, "Connected
+ * agents"): the connection its token names. Its calls act as the person, with the person's rules
+ * and the connection's mode; `apiKey` is set beside it to the connection's workspace, so everything
+ * that refuses keys (approving, managing keys and connections) refuses it too.
+ */
+export interface ConnectionContext {
+  id: string;
+  /** The agent, from the connection: never from what the client says. */
+  agent: ActingAgent;
+  /** The device the connection is labeled with: "Alex's Mac". */
+  device: string | null;
+  mode: 'ask_before_changes' | 'accept_edits' | 'full_access';
+}
+
 /** Who is calling: a person with a session cookie, or a person's workspace API key. */
 export interface Actor {
   userId: string;
@@ -42,6 +57,8 @@ export interface Actor {
   activeWorkspaceId: string | null;
   /** Set when an agent run calls with its run token. */
   run?: RunContext | null;
+  /** Set when an agent calls the MCP server with an OAuth access token. */
+  connection?: ConnectionContext | null;
   /**
    * Set when the request's session was made by desktop sign-in (contracts/desktop.md): the
    * device it is for. Only such a session may label storage tokens with an agent and a device.

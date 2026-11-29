@@ -45,6 +45,9 @@ pub struct MacRecord {
     pub name: String,
     #[serde(default)]
     pub when_away: WhenAway,
+    /// "Keep this Mac awake for runs" (contracts/run-locations.md, "Keeping a Mac awake").
+    #[serde(default)]
+    pub keep_awake: crate::power::KeepAwake,
     /// RFC 3339.
     #[serde(default)]
     pub turned_on_at: String,
@@ -118,6 +121,7 @@ mod tests {
             runner_id: format!("runner-{ws}"),
             name: "Alex’s Mac".into(),
             when_away: WhenAway::Ask,
+            keep_awake: crate::power::KeepAwake::default(),
             turned_on_at: "2026-11-27T10:00:00Z".into(),
         }
     }

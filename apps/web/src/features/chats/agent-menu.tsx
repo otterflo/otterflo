@@ -23,6 +23,8 @@ import type { Where } from "@/features/runners/types";
 import { RunsOnMenuGroup, showsRunsOn } from "@/features/runners/runs-on";
 import { showsWhere, WhereMenuGroup } from "@/features/runners/where-picker";
 import type { WhereOption } from "@/features/runners/where";
+import { ownPlan, placeName, showsPlaces, type PlacePick } from "@/features/run-locations/choices";
+import { PlaceMark, PlaceMenuGroup } from "@/features/run-locations/place-picker";
 import type { ModelChoice } from "./picker";
 
 /** Where the message's run goes (W102): the places, the one picked, and how to change it. */
@@ -30,13 +32,19 @@ export interface WhereChoice {
   options: readonly WhereOption[];
   value: Where;
   onChange: (where: Where) => void;
+  /**
+   * The run-locations places (contracts/run-locations.md, "The run picker"), which replace the
+   * runners and Macs above when the server lists them: Automatic first, then each place.
+   */
+  places?: PlacePick | null;
 }
 
 /*
  * The composer's agent menu (board 05, Composer; W21 for the agents' look): the agents that can
  * answer in a chat, each with its real logo, the built-in one marked "Built in", and the model
  * where the agent takes one. The trigger names the agent with the wand (W04). With runners, a
- * "Where" group says where the message's run goes (W102), and the trigger names the runner.
+ * "Where" group says where the message's run goes (W102), and the trigger names the runner. With
+ * run locations it is their group (Automatic, then each place), and the trigger names the place.
  */
 export function AgentMenu({
   agents,
@@ -67,24 +75,38 @@ export function AgentMenu({
 }) {
   const navigate = useNavigate();
   const name = agent ? agentDisplayName(agent) : "Pick an agent";
+  // Run locations' places, when the server lists them and there is more than Otterflo cloud.
+  const places = where?.places && showsPlaces(where.places.choices) ? where.places : null;
   // W102's "Where" list with workspace runners; W119's "Runs on" control with the person's Macs alone.
-  const runsOn = Boolean(where && showsRunsOn(where.options));
-  const place = where && (showsWhere(where.options) || runsOn) ? (where.options.find((option) => option.where === where.value) ?? null) : null;
+  const runsOn = !places && Boolean(where && showsRunsOn(where.options));
+  const place = !places && where && (showsWhere(where.options) || runsOn) ? (where.options.find((option) => option.where === where.value) ?? null) : null;
   const runner = place?.runner ? place : null;
-  // On a Mac, Claude Code uses the person's own plan and model: no model to pick.
-  const onMac = place?.kind === "mac";
+  // The place by name on the trigger: anything but Otterflo cloud.
+  const picked = places && places.value !== "cloud" ? (places.choices.places.find((option) => option.where === places.value) ?? null) : null;
+  const pickedName = places && places.value !== "cloud" ? placeName(places.choices, places.value) : null;
+  // On a Mac (or the person's server or cloud machine), the agent uses their own plan and model: no model to pick.
+  const onMac = places ? ownPlan(places.value) : place?.kind === "mac";
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
       <DropdownMenuTrigger
         disabled={disabled}
-        aria-label={`Agent: ${name}${model && !onMac ? `, ${model.label}` : ""}${runner ? `, on ${runner.name}` : ""}`}
+        aria-label={`Agent: ${name}${model && !onMac ? `, ${model.label}` : ""}${runner ? `, on ${runner.name}` : pickedName ? `, ${places?.value === "auto" ? "where: " : "on "}${pickedName}` : ""}`}
         className={cn(
           "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-sm font-medium text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50 aria-expanded:bg-accent",
-          runner ? (onMac ? "max-w-80 bg-accent" : "max-w-80 bg-muted") : "max-w-56",
+          runner ? (onMac ? "max-w-80 bg-accent" : "max-w-80 bg-muted") : pickedName ? "max-w-80 bg-muted" : "max-w-56",
         )}
       >
         <AgentTile size="xs" />
         <span className="truncate">{name}</span>
+        {pickedName ? (
+          <>
+            <span aria-hidden className="text-muted-foreground">
+              ·
+            </span>
+            {picked ? <PlaceMark place={picked} /> : null}
+            <span className="truncate">{pickedName}</span>
+          </>
+        ) : null}
         {runner?.presence ? (
           <>
             <span aria-hidden className="text-muted-foreground">
@@ -96,7 +118,7 @@ export function AgentMenu({
         ) : null}
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className={place ? "w-80" : "w-72"}>
+      <DropdownMenuContent side="top" align="end" className={places ? "w-[22rem]" : place ? "w-80" : "w-72"}>
         <DropdownMenuGroup>
           <DropdownMenuLabel>Works with your access</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={agent?.id ?? ""} onValueChange={(value) => onAgentChange(String(value))}>
@@ -129,7 +151,19 @@ export function AgentMenu({
             })}
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
-        {where && runsOn ? (
+        {places ? (
+          <>
+            <DropdownMenuSeparator />
+            <PlaceMenuGroup
+              places={places.choices.places}
+              order={places.choices.order}
+              value={places.value}
+              onChange={(next) => places.onChange(next as typeof places.value)}
+              workspaceName={places.workspaceName}
+              harness={places.harness}
+            />
+          </>
+        ) : where && runsOn ? (
           <>
             <DropdownMenuSeparator />
             <RunsOnMenuGroup options={where.options} value={where.value} onChange={where.onChange} />

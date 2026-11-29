@@ -12,6 +12,7 @@ import {
   HugeiconsIcon,
   Key01Icon,
   SecurityCheckIcon,
+  Route01Icon,
   ServerStack01Icon,
   UserCircleIcon,
   UserMultipleIcon,
@@ -45,7 +46,7 @@ export interface NavGroup {
 
 /** The settings pages, in the order of the side navigation (W09, with W22 and W23 under Access). */
 export const SETTINGS_NAV: readonly NavGroup[] = [
-  { label: null, items: [{ page: "account", label: "Account", icon: UserCircleIcon }] },
+  { label: null, items: [{ page: "account", label: "Account", icon: UserCircleIcon }, { page: "runs", label: "Where runs go", icon: Route01Icon }] },
   {
     label: "Workspace",
     items: [

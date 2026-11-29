@@ -100,7 +100,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     await t?.close();
   });
 
-  it('MCP: refuses Off tools and leaves them out of tools/list, for run tokens only', async () => {
+  it('MCP: refuses Off tools and leaves them out of tools/list, for run tokens and keys alike', async () => {
     const { token } = await startedRun();
     await rule('restore_version', 'off');
     const agent = await connect(token);
@@ -109,9 +109,13 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(listed).not.toContain('restore_version');
     const refused = await call(agent, 'restore_version', { path: '/Marketing/plan.md', version: 1 });
     expect(refused).toEqual({ isError: true, content: [{ type: 'text', text: "restore_version is turned off in this workspace, so this run can't use it. Carry on without it." }] });
-    // A workspace API key acts as its owner: the run's rules don't apply to it.
+    // A workspace API key follows its owner's rules too (contracts/agents-anywhere.md, "Rules"): Off is off.
     const person = await connect(alex.key);
-    expect((await person.listTools()).tools.map((tool) => tool.name)).toContain('restore_version');
+    expect((await person.listTools()).tools.map((tool) => tool.name)).not.toContain('restore_version');
+    expect(await call(person, 'restore_version', { path: '/Marketing/plan.md', version: 1 })).toEqual({
+      isError: true,
+      content: [{ type: 'text', text: "restore_version is turned off for you in this workspace, so it can't be used here. Carry on without it." }],
+    });
     await unrule('restore_version');
   });
 

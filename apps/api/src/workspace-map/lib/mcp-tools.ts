@@ -2,8 +2,8 @@
 // registered on the Otterflo MCP server by src/mcp/lib/mcp-server.ts before its gate is applied,
 // so run tokens' rules cover them like every other tool.
 import { Logger } from '@nestjs/common';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';

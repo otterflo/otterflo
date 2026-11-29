@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError, conflict, invalid } from '../../common/lib/errors.js';

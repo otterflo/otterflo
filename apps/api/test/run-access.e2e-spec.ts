@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RunStreamsService } from '../src/runs/services/run-streams.service.js';
-import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, eventually, startTestApp, takeBackKeyWrites, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
@@ -100,9 +100,11 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
   });
 
   it("keeps a task run to its task's team: its folder only, and its team's tasks", async () => {
-    // Alex is an owner: her own key reaches every team.
+    // Alex is an owner: her own key reaches every team. A key follows her rules, under which writes ask: allowed for this one.
+    await allowKeyWrites(alex.agent, ws, ['write_file']);
     const person = await connect(alex.key);
     json(await call(person, 'write_file', { path: '/Sales/pipeline.md', content: 'Q4 numbers' }));
+    await takeBackKeyWrites(alex.agent, ws, ['write_file']);
     const salesTask = await newTask(sales.id, 'Close the deal');
     const { taskId, token } = await startedRun();
 

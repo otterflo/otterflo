@@ -70,12 +70,23 @@ export class AgentClientsService {
     const device = normalizeDevice(input.device);
     if (!device) throw invalid('device must be 1 to 64 characters, without control characters.');
 
-    const existing = await this.find(workspace.id, actor.userId, { agent: input.agent, device });
-    if (existing) return { client: toDto(existing), created: false };
-
     const serverUrl = workspaceResource(this.env.API_PUBLIC_URL, workspace.id);
     const port = callbackPortFor(`${actor.userId}:${workspace.id}:${input.agent}:${device}`);
     const { redirectUris } = appClientRedirects(input.agent, port, serverUrl);
+    const existing = await this.find(workspace.id, actor.userId, { agent: input.agent, device });
+    if (existing) {
+      // A client made before its agent's callbacks changed (VS Code's on the shared .mcp.json client) gets them now.
+      const current: string[] = existing.redirect_uris ?? [];
+      if (redirectUris.some((uri) => !current.includes(uri))) {
+        await this.dataSource.query(`UPDATE "oauth_clients" SET "redirect_uris" = $2::jsonb, "updated_at" = now() WHERE "client_id" = $1`, [
+          existing.client_id,
+          JSON.stringify(redirectUris),
+        ]);
+        return { client: toDto({ ...existing, redirect_uris: redirectUris }), created: false };
+      }
+      return { client: toDto(existing), created: false };
+    }
+
     const agentName = findAgent(input.agent)?.name ?? input.agent;
     let clientId: string;
     try {

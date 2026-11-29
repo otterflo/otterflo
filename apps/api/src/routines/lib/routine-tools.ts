@@ -1,8 +1,8 @@
 // The routines tools of the MCP server (contracts/routines.md, "MCP tools"): list_routines,
 // create_routine and update_routine. They are registered beside the other tools
 // (src/mcp/lib/mcp-server.ts), so a run's rules gate them like any other. Framework-free.
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 import { MODEL_ID_PATTERN } from '../../model-providers/dto/model-providers.dto.js';

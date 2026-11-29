@@ -19,7 +19,7 @@ use tokio::sync::{Notify, watch};
 use super::git::Git;
 use super::repos::{self, CloneError, Repo, RepoState};
 use super::tree::{MapAnswer, MapFolder};
-use super::{FolderRecord, Shared, map_files};
+use super::{FolderRecord, Shared};
 use crate::api::RepoMount;
 
 const MOUNTS_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -46,6 +46,10 @@ pub struct Live {
     pub passes: u64,
     /// The repo folders' paths, in lower case, so changes inside them aren't pending.
     pub repo_paths: Vec<String>,
+    /// The team folders read only for this person (`/Finance`), and what stays here in them
+    /// with why (`<path>: Finance is read only for you`), as the last pass found them.
+    pub read_only_teams: Vec<String>,
+    pub cant_sync: Vec<String>,
 }
 
 impl Live {
@@ -172,6 +176,8 @@ impl MirrorListener for Listener {
                     live.pending.retain(|path, seen| *seen > until || failed.iter().any(|f| f == path));
                     live.error = None;
                     live.offline = false;
+                    live.read_only_teams = report.read_only_teams.clone();
+                    live.cant_sync = report.read_only.clone();
                     if !(report.created_local_folders.is_empty()
                         && report.created_remote_folders.is_empty()
                         && report.moved_local.is_empty()
@@ -547,7 +553,8 @@ impl FolderSync {
         }
     }
 
-    /// Reads the map (JSON for D18b, Markdown for agents) and writes the root's files.
+    /// Reads the map (JSON, for D18b's rows), then the root's generated files: AGENTS.md and the
+    /// rest, compiled by the API for the person (src/agent_files, with their ETag).
     async fn write_map(&self) -> bool {
         let Some(token) = self.shared.token(&self.user_id) else { return false };
         if let Ok(value) = self.shared.api.workspace_map(&token, &self.workspace_id, 10).await
@@ -556,14 +563,7 @@ impl FolderSync {
             *self.map.lock().unwrap() = Some(answer.folder);
             self.shared.changed();
         }
-        let Ok(markdown) = self.shared.api.workspace_map_markdown(&token, &self.workspace_id).await else { return false };
-        let name = self.workspace_name.lock().unwrap().clone();
-        let mut mounts = self.mounts();
-        mounts.sort_by(|a, b| a.path.cmp(&b.path));
-        let repos: Vec<(String, String, String)> = mounts.into_iter().map(|mount| (mount.path, mount.repo, mount.default_branch)).collect();
-        let body = format!("{}\n{}", map_files::note(&name, &self.shared.device, &repos), markdown.trim_start());
-        let root = self.root.clone();
-        matches!(tokio::task::spawn_blocking(move || map_files::write(&root, &body)).await, Ok(Ok(_)))
+        self.shared.agent_files.refresh(&self.id, true).await.is_ok()
     }
 }
 

@@ -9,6 +9,7 @@ import type { RunModel } from '../../runs/lib/run-types.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { Runner } from '../entities/runner.entity.js';
 import type { Actor } from '../../auth/lib/actor.js';
+import { ONLY_YOUR_OWN_SERVER, ROUTINES_NEVER_ON_A_SERVER, SERVER_HARNESSES, SERVERS_ARE_STARTED_BY_PEOPLE, serverSignedOutMessage } from '../lib/runner-heartbeat.js';
 import {
   macAgentNames,
   macAgentOf,
@@ -18,6 +19,7 @@ import {
   MACS_ARE_STARTED_BY_PEOPLE,
   ONLY_YOUR_OWN_MAC,
   ROUTINES_NEVER_ON_A_MAC,
+  macAccountsOf,
   servesOf,
 } from '../lib/runner-types.js';
 import { RunnersService } from './runners.service.js';
@@ -68,14 +70,55 @@ export class RunnerTargetsService {
    * admins may send runs to a runner, so a member gets `403` before anything about the runner is
    * looked up, and learns nothing about which runners exist.
    */
-  async runner(workspaceId: string, runnerId: string, role: WorkspaceRole): Promise<Runner> {
-    if (role !== 'owner' && role !== 'admin') throw forbidden(RUNNERS_ARE_FOR_ADMINS);
-    const runner = await this.runners.inWorkspace(workspaceId, runnerId);
+  async runner(workspaceId: string, runnerId: string, role: WorkspaceRole, options: { chosenByWorkspace?: boolean } = {}): Promise<Runner> {
+    const admin = role === 'owner' || role === 'admin';
+    // A member may send runs to a team server open to members, and an admin's `otterfloStarts` sends
+    // the workspace's own starts there (contracts/run-locations.md). Anything else answers the same
+    // 403, whether the runner exists or not.
+    const runner = admin || options.chosenByWorkspace ? await this.runners.inWorkspace(workspaceId, runnerId) : await this.openToMembers(workspaceId, runnerId);
     if (!runner) throw invalid(`There is no runner ${runnerId} in this workspace.`);
     if (!runner.lastSeenAt) {
       throw invalid(`The runner ${runner.name} hasn't connected yet, so Otterflo doesn't know what it can run. Start it with its token first.`);
     }
     return runner;
+  }
+
+  /** A team server open to members, else 403 as for any runner a member names. */
+  private async openToMembers(workspaceId: string, runnerId: string): Promise<Runner> {
+    const runner = await this.runners.inWorkspace(workspaceId, runnerId);
+    if (!runner?.members) throw forbidden(RUNNERS_ARE_FOR_ADMINS);
+    return runner;
+  }
+
+  /**
+   * The person's own server a run names (`server:<id>`, contracts/run-locations.md, "Two kinds"),
+   * checked as a Mac is: never a routine's run (403), only from the person themselves, signed in
+   * (403 for an API key or an agent), only one of their own servers (403, saying nothing of other
+   * people's), and one that has connected.
+   */
+  async server(workspaceId: string, runnerId: string, startedBy: Actor, options: { routine: boolean }): Promise<Runner> {
+    if (options.routine) throw forbidden(ROUTINES_NEVER_ON_A_SERVER);
+    if (startedBy.apiKey || startedBy.run) throw forbidden(SERVERS_ARE_STARTED_BY_PEOPLE);
+    const server = await this.runners.serverOf(workspaceId, runnerId, startedBy.userId);
+    if (!server) throw forbidden(ONLY_YOUR_OWN_SERVER);
+    if (!server.lastSeenAt) throw invalid(`${server.name} hasn't connected yet. Sign it in there with \`sudo otterflo-runner login\`.`);
+    return server;
+  }
+
+  /**
+   * A personal server runs Claude Code and Codex, each signed in there by its person: 400 for any
+   * other agent, and while its last heartbeat doesn't list the agent with a signed-in account.
+   */
+  async requireServerAgent(server: Runner, agentId: string): Promise<AgentDefinition> {
+    const agent = this.availability.agentsFor({ harnesses: new Set(SERVER_HARNESSES) }).find((entry) => entry.id === agentId);
+    if (!agent) throw invalid(`There is no agent "${agentId}".`);
+    if (!agent.harness || !SERVER_HARNESSES.includes(agent.harness)) {
+      throw invalid(`Only agents signed in on your server run there, on your own plan: Claude Code or Codex. Pick one of them, or run ${agent.name} in Otterflo cloud.`);
+    }
+    const account = macAccountsOf(server.serves)?.[agent.harness];
+    const signedIn = servesOf(server.serves).agents.includes(agent.harness) && !!(account?.email || account?.method || account?.plan);
+    if (!signedIn) throw invalid(serverSignedOutMessage(agent.name, agent.harness, server.name));
+    return { ...agent, available: true };
   }
 
   /**

@@ -1,8 +1,8 @@
 // The data source tools of the MCP server (contracts/data-sources.md, "MCP tools"): list_sources,
 // describe_source and query_source. They are registered beside the file and task tools
 // (src/mcp/lib/mcp-server.ts), so a run's rules gate them like any other. Framework-free.
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 

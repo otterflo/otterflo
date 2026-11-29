@@ -1,9 +1,9 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { registerPluginTools } from '../../../plugins/lib/plugin-tools.js';
 import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 

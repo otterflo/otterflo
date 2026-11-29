@@ -3,6 +3,7 @@ import { IncludedSpend } from './entities/included-spend.entity.js';
 import { IncludedSpendDaily } from './entities/included-spend-daily.entity.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { User } from '../users/entities/user.entity.js';
+import { SandboxTimeModule } from '../sandbox-time/sandbox-time.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { BudgetsController } from './controllers/budgets.controller.js';
 import { ModelPricesController } from './controllers/model-prices.controller.js';
@@ -25,7 +26,7 @@ import { UsageService } from './services/usage.service.js';
  * LedgerService when they start, borrow and end; the Inbox lists BudgetNoticesService's items.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([SpendBudget, SpendTotal, RunSpend, BudgetNotice, BudgetNoticeDone, ModelPrice, User, IncludedSpend, IncludedSpendDaily]), WorkspacesModule],
+  imports: [TypeOrmModule.forFeature([SpendBudget, SpendTotal, RunSpend, BudgetNotice, BudgetNoticeDone, ModelPrice, User, IncludedSpend, IncludedSpendDaily]), WorkspacesModule, SandboxTimeModule],
   controllers: [BudgetsController, UsageController, ModelPricesController],
   providers: [LedgerService, BudgetsService, UsageService, BudgetNoticesService, ModelPricesService],
   exports: [LedgerService, BudgetNoticesService, ModelPricesService, BudgetsService],

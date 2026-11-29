@@ -8,7 +8,7 @@ import type { SandboxMeter, SandboxRecordDimensions } from '../lib/sandbox-time.
  */
 @Entity({ name: 'sandbox_usage_records' })
 @Index('uq_sandbox_usage_records_meter_ref', ['meter', 'ref'], { unique: true })
-@Index(['workspaceId', 'at'])
+@Index('idx_sandbox_usage_records_workspace_id_at', ['workspaceId', 'at'])
 @Index(['runId'])
 export class SandboxUsageRecord {
   @PrimaryGeneratedColumn('uuid')

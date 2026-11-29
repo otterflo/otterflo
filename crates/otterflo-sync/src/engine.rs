@@ -132,6 +132,39 @@ pub struct Engine {
     cache: ChunkCache,
     client: Client,
     tokens: Arc<Tokens>,
+    /// The workspace's repo folders (`/Development/web`), in lower case: read only on a drive
+    /// ([`Engine::set_repo_folders`]).
+    repo_folders: std::sync::RwLock<Vec<String>>,
+}
+
+/// Where an item is against the repo folders: git owns what is inside one, and the storage
+/// service refuses every change there, and to the folder itself or a folder holding one
+/// (`409 repo_folder`, `holds_repo_folder`; contracts/agents-anywhere.md, "Read only on the
+/// computer").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepoPlace {
+    Outside,
+    /// A folder with a repo folder somewhere inside it: it can't be renamed, moved or deleted.
+    Holds,
+    /// A repo folder, or in one: nothing can change.
+    Inside,
+}
+
+pub(crate) fn repo_place(repo_folders: &[String], path: &str) -> RepoPlace {
+    let path = path.trim_end_matches('/').to_lowercase();
+    if path.is_empty() {
+        return RepoPlace::Outside;
+    }
+    let mut place = RepoPlace::Outside;
+    for repo in repo_folders {
+        if path == *repo || path.starts_with(&format!("{repo}/")) {
+            return RepoPlace::Inside;
+        }
+        if repo.starts_with(&format!("{path}/")) {
+            place = RepoPlace::Holds;
+        }
+    }
+    place
 }
 
 impl Engine {
@@ -176,7 +209,28 @@ impl Engine {
             cache,
             client,
             tokens,
+            repo_folders: std::sync::RwLock::new(Vec::new()),
         }))
+    }
+
+    /// The workspace's repo folders (`/Development/web`), as the app learned them from the
+    /// product API: on a drive they are read only, and so is everything in them; a folder
+    /// holding one can't be renamed, moved or deleted. Returns whether they changed.
+    pub fn set_repo_folders(&self, paths: Vec<String>) -> bool {
+        let mut paths: Vec<String> = paths
+            .iter()
+            .map(|path| format!("/{}", path.trim_matches('/')).to_lowercase())
+            .filter(|path| path.len() > 1)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        let mut current = self
+            .repo_folders
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = *current != paths;
+        *current = paths;
+        changed
     }
 
     pub fn workspace_id(&self) -> &str {
@@ -193,6 +247,12 @@ impl Engine {
 
     pub(crate) fn device_label(&self) -> &str {
         self.device_name.as_deref().unwrap_or("this device")
+    }
+
+    /// Whether this person may change what is in a team folder (its share root), as their last
+    /// token says: the mirror's read-only modes (contracts/agents-anywhere.md).
+    pub(crate) fn writes_root(&self, root_id: &str) -> bool {
+        self.tokens.roots().allows(root_id, "write")
     }
 
     // ---- items ----
@@ -236,7 +296,23 @@ impl Engine {
         let write = roots.allows(&stored.root_id, "write");
         let team = stored.is_team_folder();
         let folder = stored.kind == ItemKind::Folder;
-        let capabilities = if team {
+        let repo = repo_place(
+            &self
+                .repo_folders
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            &path,
+        );
+        let capabilities = if repo == RepoPlace::Inside {
+            ItemCapabilities {
+                read,
+                write: false,
+                rename: false,
+                reparent: false,
+                delete: false,
+                add_children: false,
+            }
+        } else if team {
             ItemCapabilities {
                 read,
                 write: false,
@@ -246,12 +322,13 @@ impl Engine {
                 add_children: write,
             }
         } else {
+            let movable = write && repo == RepoPlace::Outside;
             ItemCapabilities {
                 read,
                 write: write && !folder,
-                rename: write,
-                reparent: write,
-                delete: write,
+                rename: movable,
+                reparent: movable,
+                delete: movable,
                 add_children: write && folder,
             }
         };
@@ -1388,6 +1465,24 @@ fn safe_file_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_folders_and_what_holds_them_are_read_only_on_a_drive() {
+        let repos = vec!["/development/web".to_string()];
+        assert_eq!(repo_place(&repos, "/Development/web"), RepoPlace::Inside);
+        assert_eq!(
+            repo_place(&repos, "/Development/web/src/app.ts"),
+            RepoPlace::Inside
+        );
+        assert_eq!(repo_place(&repos, "/Development"), RepoPlace::Holds);
+        assert_eq!(
+            repo_place(&repos, "/Development/website"),
+            RepoPlace::Outside
+        );
+        assert_eq!(repo_place(&repos, "/Marketing/plan.md"), RepoPlace::Outside);
+        assert_eq!(repo_place(&repos, "/"), RepoPlace::Outside);
+        assert_eq!(repo_place(&[], "/Development/web"), RepoPlace::Outside);
+    }
 
     #[test]
     fn anchors_wrap_the_cursor() {

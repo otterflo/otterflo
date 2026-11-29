@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { McpServer, type McpServerOptions, type RegisteredTool, type ServerContext } from '@modelcontextprotocol/server';
+import type { CallToolResult, InputRequiredResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { type RoutineToolset, registerRoutineTools } from '../../routines/lib/routine-tools.js';
 import { type PostToolset, registerPostTools } from '../../chats/lib/post-tools.js';
@@ -84,10 +84,12 @@ export function createMcpServer(
   documents?: () => DocumentToolset,
   plugins?: () => PluginToolset,
   instructions?: () => InstructionToolset,
+  /** A local session's check_approval and the server's `requestState` check (contracts/agents-anywhere.md, "Waiting"). */
+  local?: { checkApproval: CheckApproval; requestState: McpServerOptions['requestState'] },
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
-    { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS },
+    { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS, ...(local ? { requestState: local.requestState } : {}) },
   );
   const tools: Record<string, RegisteredTool> = {};
 
@@ -204,8 +206,55 @@ export function createMcpServer(
   if (plugins) registerPluginTools(server, plugins, tools, gate);
   // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
   if (instructions) registerInstructionTools(server, instructions, tools, gate);
+  // The tools as they run once allowed: check_approval runs a card's call through these, once.
+  const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   if (gate) applyGate(tools, gate);
+  if (local) registerCheckApproval(server, local.checkApproval, ungated);
   return server;
+}
+
+type ToolHandler = (args: Record<string, unknown>, ctx: ServerContext) => CallToolResult | InputRequiredResult | Promise<CallToolResult | InputRequiredResult>;
+
+/**
+ * check_approval for a local session: holds again like the call did, then answers the card's call
+ * (run now, exactly as it was asked, once), the refusal, `waiting` again, or that it expired.
+ */
+export type CheckApproval = (
+  approvalId: string,
+  run: (tool: string, args: Record<string, unknown>) => Promise<CallToolResult | InputRequiredResult>,
+  ctx: ServerContext,
+) => Promise<CallToolResult>;
+
+function registerCheckApproval(server: McpServer, check: CheckApproval, tools: Record<string, ToolHandler>): void {
+  server.registerTool(
+    'check_approval',
+    {
+      title: 'Check an approval',
+      description:
+        'Waits for the answer to an approval card a call of yours made (its approvalId came back with status "waiting"). ' +
+        'When the person allowed it, the call runs now and this answers its result; otherwise it says they said no, ' +
+        "that nobody answered in time, or that it's still waiting. Don't call the original tool again.",
+      inputSchema: { approvalId: z.string().uuid().describe('The approvalId from the "waiting" answer.') },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ approvalId }, ctx) => {
+      try {
+        return await check(
+          approvalId,
+          async (tool, args) => {
+            const handler = tools[tool];
+            if (!handler) return { isError: true, content: [{ type: 'text', text: `${tool} isn't a tool here any more, so it did not run.` }] };
+            return handler(args, ctx);
+          },
+          ctx,
+        );
+      } catch (error) {
+        if (error instanceof ToolError || error instanceof AppError) return { isError: true, content: [{ type: 'text', text: error.message }] };
+        logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
+        return { isError: true, content: [{ type: 'text', text: 'Something went wrong. Try again.' }] };
+      }
+    },
+  );
 }
 
 // --- task tools ------------------------------------------------------------------------------

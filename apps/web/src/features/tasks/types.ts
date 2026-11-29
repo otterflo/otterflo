@@ -1,4 +1,5 @@
 import type { PluginApproval } from "@/features/plugins/types";
+import type { RunLocationFields } from "@/features/run-locations/types";
 import type { RunStatus, TaskAssignee, TaskPriority, TaskStatus } from "@otterflo/ui/lib/tasks";
 
 /*
@@ -139,7 +140,8 @@ export interface RunAgent {
   harness: string;
 }
 
-export interface Run {
+/** With where it is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md). */
+export interface Run extends RunLocationFields {
   id: string;
   workspaceId: string;
   kind: "chat" | "task";
@@ -154,7 +156,8 @@ export interface Run {
   usage: { inputTokens: number; outputTokens: number; costCents: number | null };
   /** `runnerId` with `kind: "runner"`: the remote runner the run was sent to (contracts/remote-runners.md). */
   /** `name` with `kind: "mac"`: the Mac's name when the run started (W119's "on Alex's Mac"). */
-  sandbox: { kind: SandboxKind; runnerId?: string; name?: string } | null;
+  /** `plan` for a place on the person's own plan: the words shown instead of a cost ("Your Claude plan"). */
+  sandbox: { kind: SandboxKind; runnerId?: string; name?: string; plan?: string } | null;
   summary: string | null;
   error: string | null;
   changedFiles: string[];
@@ -274,7 +277,7 @@ export interface StartRunInput {
   agent: string;
   model?: { provider: string; id: string };
   /** A sandbox kind, or a remote runner as `runner:<id>` (contracts/remote-runners.md, "Where a run goes"). */
-  where?: SandboxKind | `runner:${string}` | `mac:${string}`;
+  where?: SandboxKind | "auto" | "cloud" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}`;
   budget?: { maxCostCents?: number; maxMinutes?: number };
   mode?: RunMode;
 }

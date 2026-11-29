@@ -14,6 +14,7 @@ import type { Env } from '../../config/lib/env.js';
 import { normalizeDevice } from '../../desktop/lib/desktop-sign-in.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
 import type { RunMode } from '../../runs/lib/run-types.js';
+import { MeEventsHub } from '../../agent-files/services/me-events.hub.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type {
   AgentConnectionDto,
@@ -85,6 +86,7 @@ export class AgentConnectionsService {
     @InjectEnv() private readonly env: Env,
     private readonly access: WorkspaceAccessService,
     private readonly settings: AgentSettingsService,
+    private readonly events: MeEventsHub,
   ) {}
 
   /** The caller's connections in a workspace, or with `all` (owners and admins) everyone's, newest use first. */
@@ -135,10 +137,15 @@ export class AgentConnectionsService {
     const { workspace, role } = await this.access.membership(actor, workspaceId);
     if (!isUuid(connectionId)) throw notFound('Connection not found.');
     const deleted: unknown[] = await this.dataSource.query(
-      `DELETE FROM "agent_connections" WHERE "id" = $1 AND "workspace_id" = $2 AND ($3::uuid IS NULL OR "user_id" = $3) RETURNING "id"`,
+      `DELETE FROM "agent_connections" WHERE "id" = $1 AND "workspace_id" = $2 AND ($3::uuid IS NULL OR "user_id" = $3) RETURNING "id", "user_id"`,
       [connectionId, workspace.id, role === 'member' ? actor.userId : null],
     );
     if (!changed(deleted)) throw notFound('Connection not found.');
+    // The person's Otterflo app redraws its Connect rows (contracts/agents-anywhere.md, "Keeping them current").
+    const rows = (Array.isArray(deleted[0]) ? deleted[0] : deleted) as Array<{ user_id: string }>;
+    await this.events
+      .publish('agent-connections', rows.map((row) => ({ userId: row.user_id, data: { workspaceId: workspace.id } })))
+      .catch(() => undefined);
   }
 
   /** What the consent page shows, from Better Auth's signed query. Nothing is written. */
@@ -158,7 +165,7 @@ export class AgentConnectionsService {
       `SELECT DISTINCT "desktop_device" FROM "sessions" WHERE "user_id" = $1 AND "desktop_device" IS NOT NULL AND "expires_at" > now() ORDER BY "desktop_device"`,
       [actor.userId],
     );
-    const agent = agentOfClient(subject.client, subject.app?.agent ?? null);
+    const agent = agentOfClient(subject.client, subject.app?.agent ?? null, subject.query.redirectUri);
     const kind = kindOfClient(subject.client, !!subject.app);
     return {
       client: {
@@ -211,7 +218,7 @@ export class AgentConnectionsService {
 
     const session = await this.auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
     if (!session) throw unauthorized('Sign in again.');
-    const agent = agentOfClient(subject.client, subject.app?.agent ?? null);
+    const agent = agentOfClient(subject.client, subject.app?.agent ?? null, subject.query.redirectUri);
     const kind = kindOfClient(subject.client, !!subject.app);
     const pendingUntil = new Date(Date.now() + PENDING_CONSENT_SECONDS * 1000);
     const id = await this.dataSource.transaction(async (tx) => {

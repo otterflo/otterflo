@@ -2,8 +2,8 @@
 // element, as MCP image content. Bound elements are drawn as placeholders, never values, so a
 // screenshot never puts live data in front of the model. Framework-free.
 import { Logger } from '@nestjs/common';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 import { DesignError } from '../../design/lib/design-files.js';

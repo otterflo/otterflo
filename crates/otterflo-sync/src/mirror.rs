@@ -27,6 +27,13 @@
 //! folders and what `.gitignore` files cover never sync, either way. Without rules, a mirror
 //! works as it always has. [`Mirror::run_with`] tells a [`MirrorListener`] what it is doing.
 //!
+//! A team folder this person can only view (their token has no `write` on it) is read only in a
+//! workspace folder too (`contracts/agents-anywhere.md`, "Read only on the computer"): its files
+//! are `0444` and its folders `0555`, and the usual modes come back with `write`. A change made
+//! there anyway is put back from Otterflo, the changed file kept beside it as `<name> (changed on
+//! <device>).<ext>`, which never uploads; a new file stays here, listed in
+//! [`MirrorReport::read_only`]. Repo folders and git checkouts stay the person's own, writable.
+//!
 //! Leaving a team folder out ([`FolderRules::leave_out`]) uploads first: the folder keeps syncing
 //! until a pass ends with nothing in it here waiting to upload, and only then is it left out
 //! ([`MirrorReport::left_out`]). A change that can't upload yet (offline, an error) keeps it
@@ -47,6 +54,8 @@ use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
 use crate::never_synced::{is_never_synced, is_never_synced_name};
 use crate::state::{Held, paths_of};
+
+mod modes;
 
 /// The mirror's own folder, at the top of the mirrored folder.
 pub const WORK_DIR: &str = ".otterflo-sync";
@@ -69,6 +78,11 @@ pub struct MirrorReport {
     /// Team folders being left out ([`FolderRules::leaving`]) that this pass finished: nothing
     /// in them here waited to upload, so they are left out now.
     pub left_out: Vec<String>,
+    /// What stays here because its team folder is read only for this person, with why: a new
+    /// file, or a changed one kept beside Otterflo's ("Can't sync: Finance is read only for you").
+    pub read_only: Vec<String>,
+    /// The team folders read only for this person in this pass (`/Finance`).
+    pub read_only_teams: Vec<String>,
 }
 
 impl MirrorReport {
@@ -132,6 +146,9 @@ pub struct Mirror {
     rules: std::sync::Mutex<Option<FolderRules>>,
     /// While [`Mirror::run_with`] runs: asks it for a pass ([`Mirror::sync_soon`]).
     nudge: std::sync::Mutex<Option<mpsc::UnboundedSender<()>>>,
+    /// The team folders this mirror made read only, by their path in lower case, so they open
+    /// fully when `write` comes back.
+    closed: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Mirror {
@@ -144,6 +161,7 @@ impl Mirror {
             pass: tokio::sync::Mutex::new(()),
             rules: std::sync::Mutex::new(None),
             nudge: std::sync::Mutex::new(None),
+            closed: std::sync::Mutex::new(HashSet::new()),
         })
     }
 
@@ -269,17 +287,116 @@ impl Mirror {
             None => None,
         };
 
-        self.apply_moves_and_edits(&remote, &mut held, &mut report)
+        // A workspace folder's team folders without `write` (a plain mirror keeps the usual modes).
+        let read_only = match &rules {
+            Some(_) => self.read_only_teams(&remote),
+            None => HashMap::new(),
+        };
+        report.read_only_teams = read_only.values().map(|team| format!("/{team}")).collect();
+        report.read_only_teams.sort();
+        self.apply_moves_and_edits(&remote, &mut held, &mut report, &read_only)
             .await?;
         self.apply_deletes(&mut remote, &mut held, &mut report)
             .await?;
         self.bring_down_new(&remote, &mut held, &mut report).await?;
-        self.send_up_new(&remote, &mut held, &mut report, checker.as_ref())
-            .await?;
+        self.send_up_new(
+            &remote,
+            &mut held,
+            &mut report,
+            checker.as_ref(),
+            &read_only,
+        )
+        .await?;
         if let (Some(rules), Some(checker)) = (&rules, &checker) {
             self.finish_leaving(rules, checker, &mut held, &mut report)?;
         }
+        if let (Some(rules), Some(checker)) = (&rules, &checker) {
+            // Team folders left out stop syncing, so they are the person's again.
+            let mut closed = self
+                .closed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut want = |path: &str, read_only: bool| {
+                let lower = path.to_lowercase();
+                if read_only {
+                    closed.insert(lower);
+                    modes::Want::ReadOnly
+                } else if closed.remove(&lower) {
+                    modes::Want::Reopen
+                } else {
+                    modes::Want::Writable
+                }
+            };
+            let mut teams: Vec<(String, modes::Want)> = rules
+                .left_out
+                .iter()
+                .map(|team| (team.clone(), want(team, false)))
+                .collect();
+            // One that finished leaving in this pass is the person's again too (the app may move
+            // it to the Trash).
+            for item in remote.values() {
+                if item.parent_id.is_none() && item.kind == ItemKind::Folder {
+                    let lower = item.path.to_lowercase();
+                    let read_only = read_only.contains_key(&lower)
+                        && !report
+                            .left_out
+                            .iter()
+                            .any(|team| team.to_lowercase() == lower);
+                    teams.push((item.path.clone(), want(&item.path, read_only)));
+                }
+            }
+            drop(closed);
+            let skip = |path: &str, is_folder: bool| {
+                is_never_synced(path) || checker.skip(path, is_folder).is_some()
+            };
+            modes::apply(&self.root, &teams, &skip);
+        }
         Ok(report)
+    }
+
+    /// The team folders this person can't change, by their path in lower case, with their name.
+    fn read_only_teams(&self, remote: &HashMap<String, Remote>) -> HashMap<String, String> {
+        remote
+            .values()
+            .filter(|item| {
+                item.parent_id.is_none()
+                    && item.kind == ItemKind::Folder
+                    && !self.engine.writes_root(&item.id)
+            })
+            .map(|item| {
+                (
+                    item.path.to_lowercase(),
+                    item.path.trim_start_matches('/').to_string(),
+                )
+            })
+            .collect()
+    }
+
+    /// A file changed here in a read-only team folder: kept beside it as `<name> (changed on
+    /// <device>).<ext>`, which never uploads, and Otterflo's version put back at the path.
+    async fn keep_aside(
+        &self,
+        item: &Remote,
+        path: &str,
+        team: &str,
+        held: &mut HashMap<String, Held>,
+        report: &mut MirrorReport,
+    ) -> Result<()> {
+        let file = self.local(path);
+        let copy = modes::aside_path(path, self.engine.device_label(), |candidate| {
+            self.local(candidate).symlink_metadata().is_ok()
+        });
+        modes::open_for_writes(&self.root, &file);
+        std::fs::rename(&file, self.local(&copy))?;
+        self.download(item, path, held).await?;
+        report.downloaded.push(path.to_string());
+        let name = |path: &str| path.rsplit('/').next().unwrap_or_default().to_string();
+        report.read_only.push(format!(
+            "{copy}: {team} is read only for you, so your change to {} stayed on this Mac as {}.",
+            name(path),
+            name(&copy)
+        ));
+        Ok(())
     }
 
     /// Team folders being left out whose changes here have all uploaded are left out now: no
@@ -447,6 +564,7 @@ impl Mirror {
             {
                 continue;
             }
+            modes::open_for_writes(&self.root, &self.local(&path));
             match (row.kind, self.stat(&path)) {
                 (ItemKind::File, Some(local))
                     if local.kind == ItemKind::File && !changed(&row, &local) =>
@@ -470,6 +588,7 @@ impl Mirror {
         remote: &HashMap<String, Remote>,
         held: &mut HashMap<String, Held>,
         report: &mut MirrorReport,
+        read_only: &HashMap<String, String>,
     ) -> Result<()> {
         let mut ids: Vec<(usize, String)> = held
             .values()
@@ -490,6 +609,8 @@ impl Mirror {
                 let from = self.local(&held_path);
                 let to = self.local(&item.path);
                 if from.symlink_metadata().is_ok() && to.symlink_metadata().is_err() {
+                    modes::open_for_writes(&self.root, &from);
+                    modes::open_for_writes(&self.root, &to);
                     if let Some(parent) = to.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
@@ -532,10 +653,13 @@ impl Mirror {
                     .download(item, &path, held)
                     .await
                     .map(|()| report.downloaded.push(path.clone())),
-                (true, _) => {
-                    self.upload_edit(item, &row, &path, local, held, report)
-                        .await
-                }
+                (true, _) => match modes::team_of(read_only, &path) {
+                    Some(team) => self.keep_aside(item, &path, team, held, report).await,
+                    None => {
+                        self.upload_edit(item, &row, &path, local, held, report)
+                            .await
+                    }
+                },
             };
             if let Err(err) = result {
                 report.errors.push(format!("{path}: {err}"));
@@ -577,6 +701,7 @@ impl Mirror {
                 (None, None) => self.forget(held, &id)?,
                 (None, Some(local)) => {
                     // Deleted in Otterflo.
+                    modes::open_for_writes(&self.root, &self.local(&path));
                     if row.kind == ItemKind::File {
                         if local.kind == ItemKind::File && !changed(&row, &local) {
                             std::fs::remove_file(self.local(&path))?;
@@ -640,6 +765,7 @@ impl Mirror {
         for item in new {
             let result = match (item.kind, self.stat(&item.path)) {
                 (ItemKind::Folder, None) => {
+                    modes::open_for_writes(&self.root, &self.local(&item.path));
                     std::fs::create_dir_all(self.local(&item.path))?;
                     report.created_local_folders.push(item.path.clone());
                     self.keep(held, folder_row(&item.id, &item.path))
@@ -701,6 +827,7 @@ impl Mirror {
         held: &mut HashMap<String, Held>,
         report: &mut MirrorReport,
         checker: Option<&Checker<'_, FolderLook>>,
+        read_only: &HashMap<String, String>,
     ) -> Result<()> {
         let mut by_path: HashMap<String, Held> = held
             .values()
@@ -730,6 +857,20 @@ impl Mirror {
                 report.skipped.push(format!(
                     "{path}: team folders are made in Otterflo, so this stays here"
                 ));
+                continue;
+            }
+            if let Some(team) = modes::team_of(read_only, &path) {
+                // Once per new folder, not for each thing in it, and once per kept file.
+                let lower = path.to_lowercase();
+                let listed = report.read_only.iter().any(|line| {
+                    let listed = line.split(": ").next().unwrap_or_default().to_lowercase();
+                    lower == listed || lower.starts_with(&format!("{listed}/"))
+                });
+                if !listed {
+                    report
+                        .read_only
+                        .push(format!("{path}: {team} is read only for you"));
+                }
                 continue;
             }
             let Some(parent) = by_path
@@ -922,6 +1063,7 @@ impl Mirror {
             }
         };
         let dest = self.local(path);
+        modes::open_for_writes(&self.root, &dest);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }

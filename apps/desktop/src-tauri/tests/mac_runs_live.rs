@@ -305,6 +305,14 @@ where
     None
 }
 
+/// Whether this test's own process holds the app's power assertion, as `pmset -g assertions`
+/// lists it.
+fn held_here() -> bool {
+    let out = std::process::Command::new("pmset").args(["-g", "assertions"]).output().expect("pmset runs");
+    let pid = format!("pid {}(", std::process::id());
+    String::from_utf8_lossy(&out.stdout).lines().any(|line| line.contains(&pid) && line.contains(otterflo_desktop::power::ASSERTION_NAME))
+}
+
 fn executable(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(path, text).unwrap();
@@ -406,6 +414,18 @@ async fn a_task_run_on_this_mac_runs_with_the_persons_claude_code_against_the_de
     .expect("an approval card for the edit");
     assert_eq!(approval["tool"], "edit");
     assert_eq!(approval["title"], "Edit notes.md");
+    // While it goes, the app keeps this Mac awake if it is plugged in (keepAwake's default,
+    // running_on_power), and says so in its heartbeat and on D19's card.
+    let plugged_in = {
+        use otterflo_desktop::power::Power as _;
+        otterflo_desktop::power::iokit::IoKit.read().source == otterflo_desktop::power::Source::Ac
+    };
+    let view = macs.view(&ws, None).unwrap();
+    assert_eq!((view.keep_awake, view.keeping_awake), (otterflo_desktop::power::KeepAwake::RunningOnPower, plugged_in));
+    assert_eq!(held_here(), plugged_in, "pmset lists the assertion under this process only when plugged in");
+    if !plugged_in {
+        eprintln!("on battery: checked that a run doesn't keep this Mac awake (plug it in to check that it does)");
+    }
     let (status, answered) =
         person.call("POST", &format!("/v1/approvals/{}", approval["id"].as_str().unwrap()), Some(json!({ "decision": "allow_once" }))).await;
     assert_eq!(status, 200, "answer: {answered}");
@@ -420,6 +440,9 @@ async fn a_task_run_on_this_mac_runs_with_the_persons_claude_code_against_the_de
     assert_eq!(ended["summary"], "Wrote notes.md.");
     assert_eq!(ended["changedFiles"], json!(["/Marketing/notes.md"]));
     assert_eq!(ended["usage"]["costCents"], 0);
+    // Its end releases the assertion.
+    assert!(eventually(10, || async { (!held_here()).then_some(()) }).await.is_some(), "the assertion goes with the run");
+    assert!(!macs.view(&ws, None).unwrap().keeping_awake);
 
     // The file is on this Mac, recorded as Claude Code's edit for the sync's label.
     let written = std::fs::canonicalize(root.join("Marketing/notes.md")).unwrap();

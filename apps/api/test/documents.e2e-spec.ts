@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { docxFile, minimalPdf, p, xlsxFile } from '../src/documents/lib/__tests__/fixtures.js';
 import { deriveRendererKey } from '../src/design-export/lib/renderer-auth.js';
-import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, eventually, startTestApp, takeBackKeyWrites, type TestApp } from './setup/test-app.js';
 import { SERVICE_TOKEN } from './setup/test-env.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -119,6 +119,9 @@ describe('documents (e2e)', () => {
     ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
+    // Keys follow their person's rules, under which writes ask: allowed here, until the run rules' test.
+    await allowKeyWrites(alex.agent, ws);
+    await allowKeyWrites(sam.agent, ws);
     general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
     finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body;
 
@@ -221,6 +224,8 @@ describe('documents (e2e)', () => {
   });
 
   it('follows the run rules: reading runs, converting asks and saves once allowed, Accept edits runs it, and a task run keeps to its team', async () => {
+    // Alex's runs follow Alex's rules: back to the default, where converting asks.
+    await takeBackKeyWrites(alex.agent, ws);
     const asked = await startedRun(finance);
     const sandbox = await connect(asked.token, '/internal/mcp', 'otterflo-agent');
     expect(json(await call(sandbox, 'read_document', { path: '/Finance/Q4 budget.xlsx' }))).toMatchObject({ format: 'xlsx' });

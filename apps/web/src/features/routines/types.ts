@@ -164,7 +164,7 @@ export interface CreateRoutineInput {
   name: string;
   description?: string;
   folder: { teamId: string; projectId?: string | null };
-  agent?: { id: string; model?: { provider: string; id: string }; where?: `runner:${string}` | null };
+  agent?: { id: string; model?: { provider: string; id: string }; where?: `runner:${string}` | "auto" | null };
   mode?: RunMode;
   budget?: { maxCostCents?: number | null; maxMinutes?: number | null };
   instruction: string;

@@ -13,6 +13,7 @@ import {
 import type { Runner } from "@/features/runners/types";
 import { chatsOnlyReason, macIdOf, runsOnMac } from "@/features/runners/macs";
 import { asWhere, canStartSomewhere, runnerIdOf, settleWhere, whereOptions, type WhereOption, type WhereProviders } from "@/features/runners/where";
+import { AUTO_WHERE, ownPlan, pickable, settlePlace, showsPlaces, type PlaceChoices, type PlaceWhere } from "@/features/run-locations/choices";
 import { dollars, modelLabel } from "./format";
 import type { RunMode, StartRunInput } from "./types";
 
@@ -229,6 +230,12 @@ export interface PickerState {
   agentId: string | null;
   modelKey: string | null;
   where: PickerWhere;
+  /**
+   * The place wanted from the run-locations list (contracts/run-locations.md, "The run picker"):
+   * `auto`, `cloud` or a place's `where`, or null before one is picked. What the run gets is it
+   * settled against the agent's places (`pickerPlace`); a server without places uses `where`.
+   */
+  place: string | null;
   mode: RunMode;
   budgetKey: string | null;
   query: string;
@@ -242,7 +249,7 @@ export interface PickerMemory {
   mode?: RunMode;
   budgetKey?: string;
   modelKey?: string;
-  /** `runner:<id>` or `mac:<id>`, or left out for Otterflo cloud. */
+  /** `runner:<id>` or `mac:<id>`, or left out for Otterflo cloud; with run locations also `auto`, `cloud` or `server:<id>`. */
   where?: string;
 }
 
@@ -258,6 +265,11 @@ export interface PickerContext {
   macs?: readonly Runner[];
   /** The workspace's model providers: a runner can't run the deployment's included models. */
   providers?: WhereProviders | null;
+  /**
+   * The picked agent's places with the person's run order (features/run-locations), which replace
+   * `runners` and `macs` for where the run goes. Null on a server without run locations.
+   */
+  places?: PlaceChoices | null;
 }
 
 /** The places this run can go, each with why it can't take the run picked (features/runners/where.ts). */
@@ -273,6 +285,14 @@ export function pickerWhereOptions(state: Pick<PickerState, "agentId" | "modelKe
     },
     context.macs ?? [],
   );
+}
+
+/**
+ * Where the run goes from the run-locations list: the place picked while it can take this agent,
+ * else Automatic or the run order's first (`settlePlace`). Null on a server without places.
+ */
+export function pickerPlace(state: Pick<PickerState, "place">, context: Pick<PickerContext, "places">): PlaceWhere | null {
+  return context.places ? settlePlace(context.places, state.place) : null;
 }
 
 /** The place the run goes: the one picked while it can take this agent and model, else the first that can. */
@@ -310,6 +330,7 @@ export function initialPickerState(context: PickerContext, memory: PickerMemory 
     agentId: agent?.id ?? null,
     modelKey,
     where: settledWhere({ agentId: agent?.id ?? null, modelKey }, context, memory.where ?? "docker"),
+    place: memory.where ?? null,
     mode: clampMode(memory.mode ?? "ask_before_changes", context.maxRunMode),
     budgetKey,
     query: "",
@@ -345,6 +366,12 @@ export function pickerReducer(state: PickerState, action: PickerAction, context:
       return { ...state, modelKey: action.key, where: settledWhere(next, context, state.where) };
     }
     case "where": {
+      if (context.places) {
+        const wanted = action.where === "docker" ? "cloud" : action.where;
+        if (wanted === AUTO_WHERE) return showsPlaces(context.places) ? { ...state, place: AUTO_WHERE } : state;
+        const place = context.places.places.find((candidate) => candidate.where === wanted);
+        return place && pickable(place) ? { ...state, place: place.where } : state;
+      }
       const wanted = runnerIdOf(action.where) || macIdOf(action.where) ? asWhere(action.where) : action.where === "docker" || action.where === "cloud" ? "cloud" : null;
       const option = pickerWhereOptions(state, context).find((candidate) => candidate.where === wanted);
       return option && !option.reason ? { ...state, where: asPickerWhere(option.where) } : state;
@@ -381,16 +408,23 @@ export function primaryAction(state: PickerState, agents: readonly PickerAgent[]
  * (W102's list) only when the person has a runner to pick (members have none, so their runs go to
  * the cloud), and `runsOn` (W119's Otterflo cloud | Alex's Mac) for Claude Code when the person has
  * a Mac and no runners. On a Mac the run uses the person's own Claude Code and plan, so the model
- * and budget rows don't apply there.
+ * and budget rows don't apply there. With run locations (`places`), `where` is their list whenever
+ * there is a place besides Otterflo cloud, and every place on the person's own plan (a Mac, their
+ * server, their cloud machine) drops the model and budget rows.
  */
 export function pickerRows(
   state: PickerState,
   agents: readonly PickerAgent[],
   runners: readonly unknown[] = [],
   macs: readonly unknown[] = [],
+  places: PlaceChoices | null = null,
 ): { settings: boolean; model: boolean; where: boolean; runsOn: boolean; budget: boolean } {
   const agent = agents.find((candidate) => candidate.id === state.agentId);
   if (!agent || agent.kind === "mcp") return { settings: false, model: false, where: false, runsOn: false, budget: false };
+  if (places) {
+    const own = ownPlan(settlePlace(places, state.place));
+    return { settings: true, model: agent.models.length > 0 && !own, where: showsPlaces(places), runsOn: false, budget: !own };
+  }
   const onMac = Boolean(macIdOf(state.where));
   const mac = runsOnMac(agent) && macs.length > 0;
   return {
@@ -407,8 +441,23 @@ export function startRunInput(state: PickerState, context: PickerContext): Start
   const agent = context.agents.find((candidate) => candidate.id === state.agentId);
   if (!startable(agent)) return null;
   const model = agent.models.find((choice) => choice.key === state.modelKey);
-  if (agent.models.length > 0 && !model && !macIdOf(state.where)) return null;
+  const placed = pickerPlace(state, context);
+  if (agent.models.length > 0 && !model && !(placed ? ownPlan(placed) : macIdOf(state.where))) return null;
   const budget = context.budgets.find((choice) => choice.key === state.budgetKey);
+  if (placed) {
+    const mode = clampMode(state.mode, context.maxRunMode);
+    // A place on the person's own plan: their CLI picks the model, and no budget applies (contracts/run-locations.md).
+    if (ownPlan(placed)) return { agent: agent.id, where: placed as Exclude<PlaceWhere, "auto" | "cloud">, mode };
+    // Otterflo cloud as before; Automatic (`auto`) and a team server by name as they are.
+    const where = placed === "cloud" ? (agent.kind === "coding" ? "docker" : undefined) : placed;
+    return {
+      agent: agent.id,
+      ...(model ? { model: { provider: model.provider, id: model.id } } : {}),
+      ...(where ? { where } : {}),
+      ...(budget ? { budget: { maxCostCents: budget.maxCostCents, maxMinutes: budget.maxMinutes } } : {}),
+      mode,
+    };
+  }
   // A person's own Mac runs Claude Code on their plan: no model, no budget (contracts/remote-runners.md).
   if (macIdOf(state.where)) return { agent: agent.id, where: state.where as `mac:${string}`, mode: clampMode(state.mode, context.maxRunMode) };
   // A runner takes any agent; the cloud's Docker sandboxes are named for coding agents only.

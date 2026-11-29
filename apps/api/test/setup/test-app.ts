@@ -7,6 +7,7 @@ import { Redis } from 'ioredis';
 import pg from 'pg';
 import request from 'supertest';
 import { MockStorage } from '../mock-storage/mock-storage.js';
+import { ASK_ONLY_TOOLS, defaultRule, TOOL_CATALOG } from '../../src/tool-rules/lib/tool-catalog.js';
 import { E2E_DATABASE_URL, E2E_REDIS_URL, SERVICE_TOKEN, WEB_ORIGIN } from './test-env.js';
 
 export interface TestApp {
@@ -111,6 +112,26 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<TestAp
     },
   };
 }
+
+/**
+ * Lets the agents a person's API keys bring write without asking: their own Allowed rule for each
+ * tool that changes something (default: every Otterflo tool that asks by default). A key follows its
+ * person's rules, under which writes ask (contracts/agents-anywhere.md, "Rules"). Runs follow the
+ * same rules, so a suite that tests a run's Ask keeps that to another person or tool.
+ */
+export async function allowKeyWrites(agent: request.Agent, workspaceId: string, tools: readonly string[] = WRITE_TOOLS): Promise<void> {
+  for (const tool of tools) await agent.put(`/v1/workspaces/${workspaceId}/tool-rules`).send({ tool, rule: 'allowed', personal: true }).expect(200);
+}
+
+/** Takes back what allowKeyWrites allowed: the tools ask again, for the person's keys and runs. */
+export async function takeBackKeyWrites(agent: request.Agent, workspaceId: string, tools: readonly string[] = WRITE_TOOLS): Promise<void> {
+  for (const tool of tools) await agent.delete(`/v1/workspaces/${workspaceId}/tool-rules/${tool}?personal=true`).expect(204);
+}
+
+/** The Otterflo MCP tools that ask by default: writes, and `query_source`. */
+const WRITE_TOOLS = TOOL_CATALOG.filter((tool) => tool.source === 'otterflo' && !ASK_ONLY_TOOLS.has(tool.tool) && defaultRule(tool.tool, tool.readOnly) === 'ask').map(
+  (tool) => tool.tool,
+);
 
 /** Polls until `check` returns a value (not undefined), or fails after `timeoutMs`. */
 export async function eventually<T>(check: () => Promise<T | undefined>, timeoutMs = 10_000): Promise<T> {

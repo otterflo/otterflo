@@ -23,6 +23,8 @@ import {
   whenAwayLabel,
 } from "./mac-runs";
 import { desktopKeys } from "./queries";
+import { KeepAwakeControl } from "@/features/run-locations/keep-awake";
+import type { KeepAwake } from "@/features/run-locations/types";
 
 /*
  * D19: "Run my tasks on this Mac" on Settings › This Mac. Tasks and chats the person starts can
@@ -101,6 +103,7 @@ export function MacRunsCard({
     }
   };
   const setWhenAway = (whenAway: WhenAway) => bridge && void act(() => bridge.setWhenAway(workspaceId, whenAway, { userId }));
+  const setKeepAwake = bridge?.setKeepAwake ? (keepAwake: KeepAwake) => void act(() => bridge.setKeepAwake!(workspaceId, keepAwake, { userId })) : undefined;
 
   // Antigravity: each call is there only in an app that has it.
   const options = { userId };
@@ -218,6 +221,7 @@ export function MacRunsCard({
               </SelectContent>
             </Select>
           </div>
+          {macRuns.keepAwake ? <KeepAwakeControl value={macRuns.keepAwake} keepingAwake={macRuns.keepingAwake === true} disabled={busy} onChange={setKeepAwake} /> : null}
           {plans.map((plan) => (
             <div key={plan.id} className="flex flex-col gap-[5px]" title={plan.hint}>
               <span className="text-xs text-muted-foreground">{plan.title}</span>

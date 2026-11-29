@@ -9,7 +9,6 @@ pub mod adapter_install;
 pub mod detect;
 pub mod edits;
 pub mod hooks;
-pub mod mcp;
 pub mod open;
 
 use std::collections::BTreeMap;

@@ -3,6 +3,7 @@
  * Otterflo app for macOS defines it in pages from its configured address; in a browser it is
  * missing, and the desktop-only pages and menus never show.
  */
+import type { KeepAwake } from "@/features/run-locations/types";
 import type { WorkspaceRole } from "@/lib/api/types";
 
 export interface DesktopWorkspace {
@@ -249,6 +250,10 @@ export interface MacRuns {
   /** "Alex's MacBook Pro": the name the web's pickers show. */
   name: string | null;
   whenAway: WhenAway;
+  /** "Keep this Mac awake for runs" (contracts/run-locations.md); apps from before it leave it out. */
+  keepAwake?: KeepAwake;
+  /** The app holds its power assertion now. */
+  keepingAwake?: boolean;
   state: MacRunsState;
   /** Why, for `error`: such as a token the API refused. */
   message: string | null;
@@ -354,6 +359,8 @@ export interface DesktopMacRuns {
   /** Turns it on or off. Refusals: `not_a_drive`, `claude_not_found`, `adapter_not_found`, `signed_out`, `network`, `failed`. */
   setMacRuns(workspaceId: string, on: boolean, options?: AccountOption): Promise<MacRuns>;
   setWhenAway(workspaceId: string, whenAway: WhenAway, options?: AccountOption): Promise<MacRuns>;
+  /** "Keep this Mac awake for runs": kept on this Mac and sent as `PATCH /v1/runners/:id { keepAwake }`. Apps from before it don't have it. */
+  setKeepAwake?(workspaceId: string, keepAwake: KeepAwake, options?: AccountOption): Promise<MacRuns>;
   /**
    * Installs Claude Code's ACP adapter, pinned, into the app's own folder, and resolves with
    * `macRuns` once it is done. Refusals: `node_not_found`, `install_failed`. Apps from before

@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { githubSignature } from '../src/github/lib/webhook-signature.js';
-import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 const WEBHOOK_SECRET = 'e2e-github-webhook-secret';
@@ -196,6 +196,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
   });
 
   it("refuses Otterflo's file tools inside a repo folder, pointing to the checkout", async () => {
+    // A key follows its person's rules, under which write_file asks: Alex allows it for this test only (runs below ask as before).
+    await allowKeyWrites(alex.agent, ws, ['write_file']);
     const client = new Client({ name: 'claude-code', version: '2.1.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${alex.key}` } } }));
     try {
@@ -208,6 +210,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
       expect(beside.isError).toBeFalsy();
     } finally {
       await client.close();
+      await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/write_file?personal=true`).expect(204);
     }
   });
 

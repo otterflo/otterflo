@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
-import { RUNNER_WHEN_AWAY, type RunnerWhenAway } from '../lib/runner-types.js';
+import { RUNNER_KEEP_AWAKE, RUNNER_WHEN_AWAY, type RunnerKeepAwake, type RunnerWhenAway } from '../lib/runner-types.js';
 
 /** `POST /v1/workspaces/:id/runners`. */
 export class CreateRunnerDto {
@@ -25,6 +25,16 @@ export class UpdateRunnerDto {
   @IsOptional()
   @IsIn(RUNNER_WHEN_AWAY)
   whenAway?: RunnerWhenAway;
+
+  @ApiPropertyOptional({ enum: RUNNER_KEEP_AWAKE, description: "A Mac's \"Keep this Mac awake for runs\": while a run goes and it is plugged in (the default), while a run goes, whenever it is plugged in, or never." })
+  @IsOptional()
+  @IsIn(RUNNER_KEEP_AWAKE)
+  keepAwake?: RunnerKeepAwake;
+
+  @ApiPropertyOptional({ description: "A team server's \"Members can send runs here\" (contracts/run-locations.md). Owners and admins." })
+  @IsOptional()
+  @IsBoolean()
+  members?: boolean;
 }
 
 export class RunnerSourceRefDto {
@@ -104,6 +114,24 @@ export class RunnerDto {
     description: "A Mac's Claude Code from its last heartbeat: { version, plan, email }, as Claude Code reports them. Never a credential. Use `accounts`.",
   })
   claudeCode: { version: string | null; plan: string | null; email: string | null } | null;
+
+  @ApiProperty({ enum: ['workspace', 'mac', 'server'], description: 'A team server, a person\'s Mac, or a person\'s own server (contracts/run-locations.md).' })
+  kind: 'workspace' | 'mac' | 'server';
+
+  @ApiProperty({ description: 'A team server members may send runs to. False for anything else.' })
+  members: boolean;
+
+  @ApiProperty({ enum: RUNNER_KEEP_AWAKE, nullable: true, description: "A Mac's \"Keep this Mac awake for runs\". Null for anything but a Mac." })
+  keepAwake: RunnerKeepAwake | null;
+
+  @ApiProperty({ type: Object, nullable: true, description: 'A server\'s health from its last heartbeat: { docker, runtime, view, sessions, diskFreeMb, memoryFreeMb, images }. Null for a Mac.' })
+  health: Record<string, unknown> | null;
+
+  @ApiProperty({ type: String, nullable: true, enum: ['awake', 'sleeping', 'quitting'], description: "A Mac's last word on being away. Null for a server." })
+  state: string | null;
+
+  @ApiProperty({ description: 'Its version is below the oldest release this server gives work to: Settings says it needs an update (contracts/run-locations.md, "Updates").' })
+  needsUpdate: boolean;
 }
 
 export class CreatedRunnerDto extends RunnerDto {
@@ -162,11 +190,44 @@ export class HeartbeatDto {
   @IsOptional()
   @IsObject()
   claudeCode?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ enum: ['awake', 'sleeping', 'quitting'], description: "A Mac: sent as macOS announces sleep or the app quits, so the API knows at once. A workspace runner's is ignored." })
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @ApiPropertyOptional({ type: Object, description: 'A Mac: { source: "ac" | "battery", batteryPercent, keepingAwake }. Cleaned, not refused.' })
+  @IsOptional()
+  @IsObject()
+  power?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ type: String, isArray: true, description: 'A Mac: the ids of runs that changed files in a repo folder.' })
+  @IsOptional()
+  @IsArray()
+  repoRuns?: unknown[];
+
+  @ApiPropertyOptional({ type: Object, description: 'A server: { docker, runtime, view, sessions, diskFreeMb, memoryFreeMb, images }. Cleaned, not refused.' })
+  @IsOptional()
+  @IsObject()
+  health?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ description: 'It mounts the workspace view on its host.' })
+  @IsOptional()
+  @IsBoolean()
+  view?: boolean;
+
+  @ApiPropertyOptional({ description: 'It keeps sessions with pause.' })
+  @IsOptional()
+  @IsBoolean()
+  sessions?: boolean;
 }
 
 export interface HeartbeatAnswer {
   runner: { id: string; name: string; workspaceId: string };
   heartbeatSeconds: number;
+  /** The release this server names, and the oldest one it takes work from, once it has read its feed (contracts/run-locations.md, "Updates"). */
+  latestVersion?: string;
+  minVersion?: string | null;
 }
 
 export interface ClaimAnswer {

@@ -48,6 +48,7 @@ use self::limits::{PlanLimit, Seen, Usage, WindowView};
 use self::run::{AgentCommand, RunHandle, RunIo, RunSpec, StopReason};
 use self::signal::Signal;
 use self::store::{MacRecord, Store, WhenAway};
+use crate::power::{Awake, KeepAwake};
 use crate::accounts::keychain::SecretStore;
 use crate::claude_code::adapter_install::{self, Pinned};
 use crate::state::{BridgeError, BridgeResult};
@@ -215,6 +216,10 @@ pub struct MacRunsView {
     pub runner_id: Option<String>,
     pub name: Option<String>,
     pub when_away: WhenAway,
+    /// "Keep this Mac awake for runs": `running_on_power`, `running`, `on_power` or `never`.
+    pub keep_awake: KeepAwake,
+    /// The app holds its power assertion now.
+    pub keeping_awake: bool,
     /// `off`, `connecting`, `online`, `offline` or `error`.
     pub state: &'static str,
     pub message: Option<String>,
@@ -279,6 +284,8 @@ pub struct MacRuns {
     /// When Codex was last asked about its account and limits, and whether it is being asked now.
     last_probe: Mutex<Option<Instant>>,
     probing: AtomicBool,
+    /// Keeps this Mac awake while its runs go, as each Mac's `keepAwake` says (src/power.rs).
+    power: Arc<Awake>,
 }
 
 impl MacRuns {
@@ -308,6 +315,7 @@ impl MacRuns {
             logins: tokio::sync::Mutex::new(HashMap::new()),
             last_probe: Mutex::new(None),
             probing: AtomicBool::new(false),
+            power: Awake::mac(),
         }))
     }
 
@@ -339,7 +347,10 @@ impl MacRuns {
         self.refresh_agents(!records.is_empty()).await;
         for record in records {
             match self.tokens.get(&record.key()) {
-                Ok(Some(token)) => self.open(&record.key(), token),
+                Ok(Some(token)) => {
+                    self.power.set_setting(&record.key(), record.keep_awake);
+                    self.open(&record.key(), token)
+                }
                 // Its token is gone from the Keychain: it can't dial out any more.
                 _ => {
                     self.store.lock().unwrap().remove(&record.key());
@@ -497,6 +508,8 @@ impl MacRuns {
             runner_id: record.as_ref().map(|r| r.runner_id.clone()),
             name: record.as_ref().map(|r| r.name.clone()),
             when_away: record.as_ref().map(|r| r.when_away).unwrap_or_default(),
+            keep_awake: record.as_ref().map(|r| r.keep_awake).unwrap_or_default(),
+            keeping_awake: self.power.keeping_awake(),
             state,
             message,
             claude_code,
@@ -837,8 +850,10 @@ impl MacRuns {
             runner_id: created.runner.id.clone(),
             name: created.runner.name.clone(),
             when_away: created.runner.when_away.as_deref().and_then(WhenAway::parse).unwrap_or_default(),
+            keep_awake: created.runner.keep_awake.as_deref().and_then(KeepAwake::parse).unwrap_or_default(),
             turned_on_at: crate::claude_code::now_rfc3339(),
         };
+        self.power.set_setting(key, record.keep_awake);
         self.store.lock().unwrap().put(record);
         self.save();
         self.messages.lock().unwrap().remove(key);
@@ -888,6 +903,33 @@ impl MacRuns {
             record.when_away = when_away;
         }
         self.save();
+        self.changed();
+        Ok(self.view_of(&key))
+    }
+
+    /// `setKeepAwake(workspaceId, keepAwake)`: "Keep this Mac awake for runs", `keepAwake` on the
+    /// Mac's row (`PATCH /v1/runners/:id`). This app is what acts on it, so an API that doesn't
+    /// keep it yet (a `400` for the field) leaves it set here all the same.
+    pub async fn set_keep_awake(&self, workspace_id: &str, keep_awake: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let keep_awake = KeepAwake::parse(keep_awake)
+            .ok_or_else(|| BridgeError::new("invalid", "Keep this Mac awake is running_on_power, running, on_power or never."))?;
+        let (key, owner) = self.key_for(workspace_id, user_id)?;
+        let record =
+            self.store.lock().unwrap().get(&key).cloned().ok_or_else(|| BridgeError::new("invalid", "Turn on Run my tasks on this Mac first."))?;
+        let session = self
+            .host()
+            .and_then(|host| host.session(&owner))
+            .ok_or_else(|| BridgeError::new("signed_out", "This account is signed out. Sign in again."))?;
+        match self.client.update_mac(&session, &record.runner_id, json!({ "keepAwake": keep_awake.as_str() })).await {
+            Ok(_) => {}
+            Err(error) if error.status == 400 => tracing::info!("Otterflo doesn't keep keepAwake on this Mac's row yet: {}", error.message),
+            Err(error) => return Err(bridge_error(error)),
+        }
+        if let Some(record) = self.store.lock().unwrap().get_mut(&key) {
+            record.keep_awake = keep_awake;
+        }
+        self.save();
+        self.power.set_setting(&key, keep_awake);
         self.changed();
         Ok(self.view_of(&key))
     }
@@ -950,6 +992,7 @@ impl MacRuns {
         for key in keys {
             self.close(&key);
         }
+        self.power.release_all();
     }
 
     // The channel --------------------------------------------------------------------------------
@@ -980,6 +1023,7 @@ impl MacRuns {
     }
 
     fn forget(&self, key: &str) {
+        self.power.forget(key);
         self.store.lock().unwrap().remove(key);
         self.save();
         if let Err(error) = self.tokens.delete(key) {
@@ -1042,6 +1086,7 @@ impl MacRuns {
                 })
                 .collect(),
             claude_code: ClaudeCodeReport { version: claude.version, plan: claude.plan, email: claude.email },
+            power: Some(self.power.report()),
             ..Heartbeat::default()
         }
     }
@@ -1051,6 +1096,8 @@ impl MacRuns {
             if channel.stop.is_set() {
                 return;
             }
+            // Plugged in or unplugged since the last one: held or released to match.
+            self.power.tick();
             let body = self.heartbeat_body(&channel.key);
             match self.client.heartbeat(&channel.token, &body).await {
                 Ok(_) => self.set_link(&channel, Link::Online),
@@ -1158,6 +1205,7 @@ impl MacRuns {
         self.changed();
         self.run(channel, handle, lease, outbox).await;
         self.runs.lock().unwrap().remove(&run_id);
+        self.power.run_ended(&run_id);
         self.changed();
     }
 
@@ -1184,6 +1232,8 @@ impl MacRuns {
             }
             return outbox.close();
         }
+        // It goes: the Mac stays awake for it, as its setting says, for its maxMinutes plus 5.
+        self.power.run_started(&run_id, &channel.key, context.pointer("/budget/maxMinutes").and_then(Value::as_u64));
         let spec = match RunSpec::from_context(&context, &lease, &self.device) {
             Ok(spec) => spec,
             Err(error) => {
@@ -1818,6 +1868,7 @@ mod tests {
             runner_id: "r1".into(),
             name: "Mac".into(),
             when_away: WhenAway::Wait,
+            keep_awake: KeepAwake::Never,
             turned_on_at: String::new(),
         });
         store.save(&dir.path().join("mac-runs.json")).unwrap();
@@ -1826,6 +1877,123 @@ mod tests {
         macs.start(fake(None, vec![], None)).await;
         assert!(!macs.view_of("u1.w1").on);
         assert!(Store::load(&dir.path().join("mac-runs.json")).macs.is_empty());
+    }
+
+    /// A stand-in for the API's `PATCH /v1/runners/:id`, answering `status`; anything else gets
+    /// `503`. It keeps each PATCH's body.
+    async fn runners_api(status: u16) -> (url::Url, Arc<Mutex<Vec<Value>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = url::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let patches = Arc::new(Mutex::new(Vec::new()));
+        let seen = patches.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let seen = seen.clone();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let (head, body) = loop {
+                        let Ok(n) = socket.read(&mut buf).await else { return };
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&request).to_string();
+                        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                            let length = head
+                                .lines()
+                                .find_map(|line| line.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                                .unwrap_or(0);
+                            if body.len() >= length {
+                                break (head.to_string(), body.to_string());
+                            }
+                        }
+                    };
+                    let patch = head.starts_with("PATCH /v1/runners/r1 ");
+                    if patch {
+                        seen.lock().unwrap().push(serde_json::from_str(&body).unwrap_or(Value::Null));
+                    }
+                    let (code, answer) = match (patch, status) {
+                        (true, 200) => (200, json!({ "id": "r1", "name": "Alex’s Mac" })),
+                        (true, code) => (code, json!({ "error": { "code": "invalid", "message": "property keepAwake should not exist" } })),
+                        (false, _) => (503, json!({ "error": { "code": "unavailable", "message": "down" } })),
+                    };
+                    let answer = answer.to_string();
+                    let _ = socket
+                        .write_all(format!("HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len()).as_bytes())
+                        .await;
+                });
+            }
+        });
+        (url, patches)
+    }
+
+    #[tokio::test]
+    async fn keeps_each_macs_keep_awake_and_reports_power_in_its_heartbeat() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::default();
+        store.put(MacRecord {
+            user_id: "u1".into(),
+            workspace_id: "w1".into(),
+            runner_id: "r1".into(),
+            name: "Mac".into(),
+            when_away: WhenAway::Ask,
+            keep_awake: KeepAwake::Running,
+            turned_on_at: String::new(),
+        });
+        store.save(&dir.path().join("mac-runs.json")).unwrap();
+        let (api, patches) = runners_api(200).await;
+        let tokens = Arc::new(MemoryStore::default());
+        tokens.set("u1.w1", "test", "ofrn_test").unwrap();
+        let macs = MacRuns::new(api, "test", "Alex’s Mac", dir.path(), tokens).unwrap();
+        macs.start(fake(None, vec![], Some("session".into()))).await;
+        // The Mac that was on comes back with its setting; no run goes, so nothing is held.
+        assert_eq!(macs.power.setting("u1.w1"), KeepAwake::Running);
+        let view = macs.view_of("u1.w1");
+        assert_eq!((view.keep_awake, view.keeping_awake), (KeepAwake::Running, false));
+        let power = macs.heartbeat_body("u1.w1").power.expect("the heartbeat's power");
+        assert!(!power.keeping_awake);
+        let wire = serde_json::to_value(macs.heartbeat_body("u1.w1")).unwrap();
+        assert!(wire["power"].get("keepingAwake").is_some() && wire["power"].get("batteryPercent").is_some(), "{wire}");
+
+        // Changed on D19's card: on the row and here.
+        let error = macs.set_keep_awake("w1", "always", None).await.unwrap_err();
+        assert_eq!(error.code, "invalid");
+        let view = macs.set_keep_awake("w1", "never", None).await.unwrap();
+        assert_eq!(view.keep_awake, KeepAwake::Never);
+        assert_eq!(*patches.lock().unwrap(), vec![json!({ "keepAwake": "never" })]);
+        assert_eq!(macs.power.setting("u1.w1"), KeepAwake::Never);
+        assert_eq!(Store::load(&dir.path().join("mac-runs.json")).get("u1.w1").unwrap().keep_awake, KeepAwake::Never);
+
+        // Turned off: its setting no longer counts.
+        macs.forget("u1.w1");
+        assert_eq!(macs.power.setting("u1.w1"), KeepAwake::default());
+    }
+
+    #[tokio::test]
+    async fn an_api_without_keep_awake_on_the_row_leaves_it_set_on_this_mac() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::default();
+        store.put(MacRecord {
+            user_id: "u1".into(),
+            workspace_id: "w1".into(),
+            runner_id: "r1".into(),
+            name: "Mac".into(),
+            when_away: WhenAway::Ask,
+            keep_awake: KeepAwake::default(),
+            turned_on_at: String::new(),
+        });
+        store.save(&dir.path().join("mac-runs.json")).unwrap();
+        let (api, patches) = runners_api(400).await;
+        let tokens = Arc::new(MemoryStore::default());
+        tokens.set("u1.w1", "test", "ofrn_test").unwrap();
+        let macs = MacRuns::new(api, "test", "Alex’s Mac", dir.path(), tokens).unwrap();
+        macs.start(fake(None, vec![], Some("session".into()))).await;
+        let view = macs.set_keep_awake("w1", "never", None).await.unwrap();
+        assert_eq!(view.keep_awake, KeepAwake::Never);
+        assert_eq!(patches.lock().unwrap().len(), 1);
+        assert_eq!(macs.power.setting("u1.w1"), KeepAwake::Never);
     }
 
     #[test]

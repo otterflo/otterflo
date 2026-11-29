@@ -261,4 +261,48 @@ public protocol SyncEngine: AnyObject, Sendable {
     func startFeed(listener: EngineFeedListener)
     func stopFeed()
     func status() async -> EngineStatus
+
+    /// The workspace's repo folders (`/Development/web`): read only from the next item handed out,
+    /// and a folder holding one can't be renamed, moved or deleted. Returns whether they changed.
+    func setRepoFolders(_ paths: [String]) -> Bool
+}
+
+public extension SyncEngine {
+    /// An engine without repo folders of its own (a test's) keeps every item as it is.
+    func setRepoFolders(_ paths: [String]) -> Bool { false }
+}
+
+/// Where an item is against the repo folders, as `crates/otterflo-sync` (`repo_place`) works it out.
+public enum RepoPlace: Equatable, Sendable {
+    case outside
+    /// A folder with a repo folder inside it: it can't be renamed, moved or deleted.
+    case holds
+    /// A repo folder, or in one: nothing can change.
+    case inside
+
+    /// `path` and `repos` are workspace paths (`/Development/web`), compared without regard to case.
+    public static func of(_ path: String, repos: [String]) -> RepoPlace {
+        let path = "/" + path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if path == "/" { return .outside }
+        var place = RepoPlace.outside
+        for repo in repos {
+            let repo = "/" + repo.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if repo == "/" { continue }
+            if path == repo || path.hasPrefix(repo + "/") { return .inside }
+            if repo.hasPrefix(path + "/") { place = .holds }
+        }
+        return place
+    }
+
+    /// What an item there may do, for a person who can write its team folder.
+    public func capabilities(kind: EngineItem.Kind) -> EngineCapabilities? {
+        switch self {
+        case .outside:
+            return nil
+        case .holds:
+            return EngineCapabilities(read: true, write: kind == .file, rename: false, reparent: false, delete: false, addChildren: kind == .folder)
+        case .inside:
+            return EngineCapabilities(read: true, write: false, rename: false, reparent: false, delete: false, addChildren: false)
+        }
+    }
 }

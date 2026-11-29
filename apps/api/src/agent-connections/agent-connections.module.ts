@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
+import { AgentFilesModule } from '../agent-files/agent-files.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { AgentClientsController } from './controllers/agent-clients.controller.js';
 import { AgentConnectionsController } from './controllers/agent-connections.controller.js';
@@ -43,6 +44,8 @@ import { OAuthResourcesService } from './services/oauth-resources.service.js';
     ]),
     WorkspacesModule,
     AgentSettingsModule,
+    // MeEventsHub: a connection made or revoked reaches the person's Otterflo app.
+    AgentFilesModule,
   ],
   controllers: [OAuthMetadataController, AgentConsentController, AgentConnectionsController, AgentClientsController],
   providers: [AgentConnectionsService, AgentClientsService, OAuthResourcesService, OAuthCleanupService],

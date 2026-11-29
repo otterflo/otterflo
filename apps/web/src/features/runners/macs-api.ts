@@ -35,7 +35,9 @@ export function useMyMacs(workspaceId: string, options: { enabled?: boolean } = 
     retry: false,
     refetchInterval: 30_000,
   });
-  return { macs: query.data ?? [], loaded: query.isSuccess || query.isError, query };
+  const mine = query.data ?? [];
+  // `runners/mine` lists the person's own servers beside their Macs (contracts/run-locations.md): Macs only here.
+  return { macs: mine.filter((runner) => runner.kind !== "server"), servers: mine.filter((runner) => runner.kind === "server"), loaded: query.isSuccess || query.isError, query };
 }
 
 /**

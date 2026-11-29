@@ -124,11 +124,17 @@ mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 missing=$(get '",".join(sorted({"list_files","list_versions","read_file","restore_version","search_files","write_file"} - {t["name"] for t in d["result"]["tools"]}))')
 [ -z "$missing" ] || fail "MCP tools lack $missing"; ok "MCP lists the six file tools"
 
+# A key follows its person's rules (contracts/agents-anywhere.md, "Rules"): write_file asks unless they allowed it.
+api PUT "/v1/workspaces/$WS/tool-rules" '{"tool":"write_file","rule":"allowed","personal":true}'
+[ "$STATUS" = 200 ] || fail "allow write_file for the key's person"; ok "the key's person allows write_file"
 mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write_file","arguments":{"path":"/Marketing/notes-from-agent.md","content":"Drafted by the agent."}}}'
 [ "$(get 'd["result"].get("isError", False)')" = False ] || fail "MCP write_file"; ok "MCP write_file"
 
 mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"/Marketing/notes-from-agent.md"}}}'
 grep -q "Drafted by the agent." "$work/body" || fail "MCP read_file"; ok "MCP read_file"
+# Back to the default, so the runs below ask before write_file as before.
+api DELETE "/v1/workspaces/$WS/tool-rules/write_file?personal=true"
+[ "$STATUS" = 204 ] || fail "remove the write_file rule"; ok "write_file asks again"
 
 st GET /v1/resolve?path=/Marketing/notes-from-agent.md
 AGENT_FILE=$(get 'd["id"]'); st GET "/v1/nodes/$AGENT_FILE/versions"

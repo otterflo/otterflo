@@ -10,6 +10,11 @@ import Foundation
 //   <App Group>/Drives/<domain id>/pins.lock  flock(2) around every read-modify-write of pins.json
 //   <App Group>/Drives/<domain id>/status.json the drive's sync state (the extension writes it)
 //   <App Group>/Drives/<domain id>/engine/    the sync engine's own state and chunk cache
+//   <App Group>/Drives/<domain id>/generated/ the files Otterflo writes for agents at the drive's
+//                                             top, and their record (the app writes them;
+//                                             `apps/desktop/src-tauri/src/agent_files`)
+//   <App Group>/Drives/<domain id>/repos.json the workspace's repo folders, read only here (the app
+//                                             writes it)
 
 /// One drive: an account and a workspace. The domain's identifier is `<userId>.<workspaceId>`.
 public struct DriveRecord: Codable, Equatable, Sendable {
@@ -88,6 +93,10 @@ public struct SharedContainer: Sendable {
     public func engineDirectory(domainId: String) -> URL {
         directory(domainId: domainId).appendingPathComponent("engine", isDirectory: true)
     }
+    public func generatedDirectory(domainId: String) -> URL {
+        directory(domainId: domainId).appendingPathComponent("generated", isDirectory: true)
+    }
+    public func reposFile(domainId: String) -> URL { directory(domainId: domainId).appendingPathComponent("repos.json") }
 
     public func readDrives() throws -> DrivesFile {
         guard FileManager.default.fileExists(atPath: drivesFile.path) else { return DrivesFile(drives: []) }
@@ -104,6 +113,23 @@ public struct SharedContainer: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(file).write(to: drivesFile, options: .atomic)
+    }
+}
+
+/// The workspace's repo folders (`/Development/web`), as the app last read them from the product
+/// API. Git owns what is in them, so on the drive they are read only.
+public struct RepoFoldersFile: Codable, Equatable, Sendable {
+    public var version: Int
+    public var repos: [String]
+    public init(version: Int = 1, repos: [String]) {
+        self.version = version
+        self.repos = repos
+    }
+
+    /// The folders in the file at `url`; none when it is missing or unreadable.
+    public static func read(from url: URL) -> [String] {
+        guard let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(RepoFoldersFile.self, from: data) else { return [] }
+        return file.repos
     }
 }
 

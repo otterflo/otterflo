@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useReducer, useState, type ReactElement, type ReactNode } from "react";
+import { useMemo, useReducer, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverFooter, PopoverTitle, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
@@ -14,10 +14,13 @@ import { AgentLogo, type AgentEntry } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
 import { useRunners } from "@/features/runners/api";
+import { chatsOnlyReason } from "@/features/runners/macs";
 import { useMyMacs } from "@/features/runners/macs-api";
 import { RunsOnRow } from "@/features/runners/runs-on";
 import type { Runner } from "@/features/runners/types";
 import { WhereList } from "@/features/runners/where-picker";
+import { PlaceList } from "@/features/run-locations/place-picker";
+import { usePlaceChoices } from "@/features/run-locations/use-place-choices";
 import { conflictingRunId, errorMessage } from "./api";
 import {
   assignInput,
@@ -27,6 +30,7 @@ import {
   initialPickerState,
   modeAllowed,
   pickerAgents,
+  pickerPlace,
   pickerReducer,
   pickerRows,
   pickerWhereOptions,
@@ -86,7 +90,7 @@ export function AgentPicker({
           <PickerBody
             task={task}
             place={place}
-            context={pickerContext(agents.data, settings.data, providers.data, remote.runners, mine.macs)}
+            context={pickerContext(agents.data, settings.data, providers.data, remote.runners, mine.macs, mine.servers)}
             onClose={() => onOpenChange(false)}
           />
         ) : failed || agents.data === null ? (
@@ -111,8 +115,10 @@ function pickerContext(
   providers: ModelProvider[] | undefined,
   remoteRunners: readonly Runner[],
   macs: readonly Runner[],
+  /** The person's own servers (contracts/run-locations.md): an agent only one of them has can start too. */
+  servers: readonly Runner[] = [],
 ): PickerContext {
-  const { runners, assistants } = pickerAgents(agents, { defaultModel: settings.defaultModel, providers }, remoteRunners, macs);
+  const { runners, assistants } = pickerAgents(agents, { defaultModel: settings.defaultModel, providers }, [...remoteRunners, ...servers], macs);
   return {
     agents: [...runners, ...assistants],
     budgets: budgetChoices(settings.defaultBudget),
@@ -125,14 +131,24 @@ function pickerContext(
   };
 }
 
-function PickerBody({ task, place, context, onClose }: { task: Task; place: string; context: PickerContext; onClose: () => void }) {
+function PickerBody({ task, place, context: base, onClose }: { task: Task; place: string; context: PickerContext; onClose: () => void }) {
   const { workspace } = useActiveWorkspace();
   const memoryKey = `otterflo.tasks.${workspace.id}.picker`;
+  // The reducer reads the context of the last render: the places come in after the state they depend on.
+  const latest = useRef(base);
   const [state, dispatch] = useReducer(
-    (current: ReturnType<typeof initialPickerState>, action: Parameters<typeof pickerReducer>[1]) => pickerReducer(current, action, context),
+    (current: ReturnType<typeof initialPickerState>, action: Parameters<typeof pickerReducer>[1]) => pickerReducer(current, action, latest.current),
     undefined,
-    () => initialPickerState(context, readStored<PickerMemory>(memoryKey, {}, isMemory)),
+    () => initialPickerState(base, readStored<PickerMemory>(memoryKey, {}, isMemory)),
   );
+  // Where the run goes (contracts/run-locations.md, "The run picker"): the agent's places and the
+  // person's run order. A chats-only agent (Antigravity) can't take a task to a Mac. A server
+  // without places keeps the runners and Macs above.
+  const agentNow = base.agents.find((agent) => agent.id === state.agentId && agent.kind !== "mcp");
+  const placeChoices = usePlaceChoices(workspace.id, agentNow?.id ?? null, { blockMac: agentNow ? (chatsOnlyReason(agentNow.entry, "task")?.full ?? null) : null });
+  const context = useMemo<PickerContext>(() => ({ ...base, places: placeChoices.choices }), [base, placeChoices.choices]);
+  latest.current = context;
+  const placed = pickerPlace(state, context);
   const start = useStartRun(workspace.id, task.id ?? "");
   const assign = useUpdateTask(workspace.id);
   const [failed, setFailed] = useState<string | null>(null);
@@ -148,10 +164,12 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
   const moreAssistants = assistants.filter((agent) => agent.more);
   const action = primaryAction(state, context.agents);
   const asking = refused !== null && action.kind === "start";
-  const rows = pickerRows(state, context.agents, context.runners, context.macs);
+  const rows = pickerRows(state, context.agents, context.runners, context.macs, context.places);
   const places = pickerWhereOptions(state, context);
   const selected = context.agents.find((agent) => agent.id === state.agentId);
   const busy = start.isPending || assign.isPending;
+  // Until the agent's places first load, the rows wait, so the model and budget don't come and go.
+  const placesPending = !placeChoices.loaded;
 
   function remember() {
     writeStored(memoryKey, {
@@ -159,12 +177,12 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
       mode: state.mode,
       budgetKey: state.budgetKey ?? undefined,
       modelKey: state.modelKey ?? undefined,
-      where: state.where === "docker" ? undefined : state.where,
+      where: context.places ? (state.place ?? undefined) : state.where === "docker" ? undefined : state.where,
     } satisfies PickerMemory);
   }
 
   function submit() {
-    if (action.disabled || busy || !selected) return;
+    if (action.disabled || busy || !selected || (action.kind === "start" && placesPending)) return;
     setFailed(null);
     if (action.kind === "assign") {
       const input = assignInput(selected);
@@ -296,7 +314,13 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
       ) : null}
 
       <Divider className="mt-0.5" />
-      {rows.settings && selected ? (
+      {rows.settings && selected && placesPending ? (
+        <div className="flex flex-col gap-1.5 px-1 py-1" aria-busy="true" aria-label="Loading where it can run">
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="h-[26px] animate-pulse rounded-md bg-muted" />
+          ))}
+        </div>
+      ) : rows.settings && selected ? (
         <div className="flex flex-col px-1">
           {rows.model ? (
             <SettingRow label="Model">
@@ -373,7 +397,19 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
               />
             </>
           ) : null}
-          {rows.where ? (
+          {rows.where && context.places ? (
+            <>
+              <Divider className="mt-1" />
+              <PlaceList
+                places={context.places.places}
+                order={context.places.order}
+                value={placed ?? "cloud"}
+                onChange={(where) => dispatch({ type: "where", where })}
+                workspaceName={workspace.name}
+                harness={selected.id}
+              />
+            </>
+          ) : rows.where ? (
             <>
               <Divider className="mt-1" />
               <WhereList
@@ -409,7 +445,7 @@ function PickerBody({ task, place, context, onClose }: { task: Task; place: stri
           <Button variant="outline" shortcut="escape" onClick={onClose}>
             Cancel
           </Button>
-          <Button shortcut={asking ? undefined : "mod+enter"} disabled={action.disabled || asking} loading={busy} onClick={submit}>
+          <Button shortcut={asking ? undefined : "mod+enter"} disabled={action.disabled || asking || (action.kind === "start" && placesPending)} loading={busy} onClick={submit}>
             {action.label}
           </Button>
           {refused && asking && task.id ? <AskToGoOverButton input={{ task: { taskId: task.id, ...refused.input } }} onAsked={onClose} /> : null}

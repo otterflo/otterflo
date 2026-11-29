@@ -332,7 +332,18 @@ describe('Agents signing in (e2e)', () => {
       .send({ agent: 'claude-code', device: DEVICE })
       .expect(201);
     expect(made.body).toMatchObject({ clientId: expect.any(String), agent: 'claude-code', device: DEVICE, state: 'waiting' });
-    expect(made.body.redirectUris).toEqual([`http://localhost:${made.body.callbackPort}/callback`, `http://127.0.0.1:${made.body.callbackPort}/callback`]);
+    // The root .mcp.json's client: VS Code reads the same file, so its callbacks are the client's too.
+    expect(made.body.redirectUris).toEqual([
+      `http://localhost:${made.body.callbackPort}/callback`,
+      `http://127.0.0.1:${made.body.callbackPort}/callback`,
+      'http://127.0.0.1:33418/',
+      'https://vscode.dev/redirect',
+      'https://insiders.vscode.dev/redirect',
+    ]);
+    // Signing in through it at VS Code's callback, the consent page says VS Code.
+    const viaVsCode = await authorize(alex.agent, { clientId: made.body.clientId, resource: workspaceResource(acme.id), redirectUri: 'http://127.0.0.1:33418/' });
+    const info = await alex.agent.get('/v1/agent-connections/consent').query({ oauthQuery: viaVsCode.oauthQuery }).expect(200);
+    expect(info.body.client).toMatchObject({ name: 'VS Code', agent: { id: 'github-copilot', name: 'VS Code' }, kind: 'app' });
     const again = await request(t.url)
       .post(`/v1/workspaces/${acme.id}/agent-clients`)
       .set('Authorization', alex.desktop)

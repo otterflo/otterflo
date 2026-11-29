@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import type { RunTeam } from '../../mcp/lib/run-scope.js';

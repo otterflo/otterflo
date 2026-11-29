@@ -11,6 +11,8 @@ import {
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity.js';
 import { Run } from '../../runs/entities/run.entity.js';
+import { AgentConnection } from '../../agent-connections/entities/agent-connection.entity.js';
+import { ApiKey } from '../../api-keys/entities/api-key.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
 export const APPROVAL_STATUSES = ['pending', 'allowed', 'denied', 'canceled', 'expired'] as const;
@@ -43,6 +45,8 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
 @Check(`"status" IN (${list(APPROVAL_STATUSES)})`)
 @Check(`"decision" IS NULL OR "decision" IN (${list(APPROVAL_DECISIONS)})`)
 @Check(`"source" IN (${list(APPROVAL_SOURCES)})`)
+// A run's card, a connected agent's, or an API key's (contracts/agents-anywhere.md, "Attribution"): exactly one.
+@Check(`num_nonnulls("run_id", "connection_id", "api_key_id") = 1`)
 export class Approval {
   @PrimaryColumn({ type: 'uuid' })
   id: string;
@@ -101,12 +105,33 @@ export class Approval {
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
+  /** The run that asks; null for a local session's card (`connectionId` or `apiKeyId`). */
   @Index()
-  @Column({ type: 'uuid' })
-  runId: string;
+  @Column({ type: 'uuid', nullable: true })
+  runId: string | null;
   @ManyToOne(() => Run, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'run_id' })
   run?: Relation<Run>;
+
+  /** The connected agent that asks, from the person's own computer (contracts/agents-anywhere.md, "Asking"). */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  connectionId: string | null;
+  @ManyToOne(() => AgentConnection, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'connection_id' })
+  connection?: Relation<AgentConnection>;
+
+  /** The API key whose client asks (scripts and agents that can't sign in). */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  apiKeyId: string | null;
+  @ManyToOne(() => ApiKey, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'api_key_id' })
+  apiKey?: Relation<ApiKey>;
+
+  /** A local session's agent as the card shows it: "Claude Code on Alex's Mac". Null on a run's card. */
+  @Column({ type: 'jsonb', nullable: true })
+  agent: { id: string | null; name: string; device: string | null } | null;
 
   @Column({ type: 'uuid' })
   workspaceId: string;

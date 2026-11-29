@@ -1,6 +1,7 @@
 // Which agent a client is (contracts/agents-anywhere.md, "Registering a client"): the app's client
 // names it; otherwise its name and `software_id` are matched as `mcpClientNames` are.
 import { agentForClient, findAgent } from '@otterflo/agent-registry';
+import { appAgentForRedirect } from './app-clients.js';
 import type { ClientKind } from './connection-types.js';
 
 export interface ClientAgent {
@@ -17,10 +18,15 @@ export interface ClientRow {
   client_discovery_id: string | null;
 }
 
-/** The agent a client is: the app's client's agent, else the registry's match, else the client's own name. */
-export function agentOfClient(client: ClientRow, appAgent: string | null): ClientAgent {
-  const known = (appAgent ? findAgent(appAgent) : undefined) ?? agentForClient(client.name) ?? (client.software_id ? (findAgent(client.software_id) ?? agentForClient(client.software_id)) : undefined);
-  if (known) return { id: known.id, name: known.name, logo: known.logo };
+/**
+ * The agent a client is: the app's client's agent (by where it calls back, for the shared
+ * `.mcp.json` client: VS Code's addresses are "VS Code"), else the registry's match, else the
+ * client's own name.
+ */
+export function agentOfClient(client: ClientRow, appAgent: string | null, redirectUri: string | null = null): ClientAgent {
+  const app = appAgent ? appAgentForRedirect(appAgent, redirectUri) : null;
+  const known = (app ? findAgent(app.id) : undefined) ?? agentForClient(client.name) ?? (client.software_id ? (findAgent(client.software_id) ?? agentForClient(client.software_id)) : undefined);
+  if (known) return { id: known.id, name: (app?.id === known.id ? app.name : null) ?? known.name, logo: known.logo };
   const name = client.name?.trim().slice(0, 80) || 'An MCP client';
   return { id: null, name, logo: null };
 }

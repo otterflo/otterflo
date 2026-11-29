@@ -3,14 +3,14 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
-import { invalid } from '../../common/lib/errors.js';
+import { forbidden, invalid } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { isRunEventType, RUN_EVENTS_STREAM } from '../../runs/lib/run-events.js';
 import type { RunSandbox } from '../../runs/lib/run-types.js';
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { AUTO_WHERE, billingOf, CLOUD_PLACE, type OrderPlace, parseWhere, type Place, type RunLocationSettings } from '../lib/places.js';
+import { AUTO_WHERE, billingOf, CLOUD_PLACE, kindAllowed, kindOffMessage, type OrderPlace, parseWhere, type Place, type RunLocationSettings } from '../lib/places.js';
 import { locationOf, type Placement, refOf, type RunFallback, type RunLocation, type RunWaiting, walk } from '../lib/placement.js';
 import { RUNNER_PLACE_COLUMNS } from '../lib/runner-rows.js';
 import { CLOUD_NAME, type PlaceAsker, PlacesService } from './places.service.js';
@@ -45,6 +45,8 @@ export interface PlacedStart {
   where: string | null;
   /** What `insert` records with the run; null when there is nothing to record. */
   placement: PlacementRecord | null;
+  /** The workspace's `otterfloStarts` chose the place: a team server it names takes the start whoever's it is. */
+  byWorkspace?: boolean;
 }
 
 /** What a Run gains (contracts/run-locations.md, "Fields and events"). */
@@ -101,7 +103,14 @@ export class RunLocationsService {
   async place(start: PlaceStart): Promise<PlacedStart> {
     const parsed = parseWhere(start.where);
     if (start.where?.toLowerCase() === AUTO_WHERE) return this.walkFor(start);
+    // A kind of place the workspace turned off: starts there are 403 (runs already going finish).
+    if (parsed && (parsed.kind === 'mac' || parsed.kind === 'server')) {
+      const settings = await this.settings.of(start.workspaceId);
+      if (!kindAllowed(settings.allow, parsed.kind)) throw forbidden(kindOffMessage((await this.access.membership(start.startedBy, start.workspaceId)).workspace.name, parsed.kind));
+    }
     if (parsed?.kind === 'cloud' || !start.where || CLOUD_KINDS.has(start.where)) {
+      // Otterflo's sandbox time, checked at the door (403 sandbox_time_spent once it is used up with extra time off).
+      if (this.sandboxTime.on) await this.sandboxTime.check(start.workspaceId);
       const location = { where: 'cloud', kind: 'cloud' as const, name: CLOUD_NAME, billing: billingOf('cloud', { sandboxTime: this.sandboxTime.on }) };
       return { where: parsed?.kind === 'cloud' ? null : (start.where ?? null), placement: { auto: false, personal: RunLocationsService.personal(start), location, fallback: null, waiting: null, ask: false } };
     }
@@ -138,7 +147,7 @@ export class RunLocationsService {
       const { places, overage } = await this.places.fill({ ...asker, role: 'admin' }, settings, otterfloOrder(settings), agent.id);
       decision = walk({ places, harness: agent.harness, whenItCosts: 'allow', keysFallback: 'within_budget', overage });
     }
-    return this.placed(decision, agent.name, personal);
+    return { ...this.placed(decision, agent.name, personal), byWorkspace: !personal };
   }
 
   private placed(decision: Placement, agentName: string, personal: boolean): PlacedStart {

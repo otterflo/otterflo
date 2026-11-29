@@ -31,6 +31,8 @@ import { useRunners } from "@/features/runners/api";
 import { useMyMacs } from "@/features/runners/macs-api";
 import type { Where } from "@/features/runners/types";
 import { asWhere, canStartSomewhere, settleWhere, whereInput, whereOfSandbox, whereOptions } from "@/features/runners/where";
+import { isPlaceWhere, ownPlan, settlePlace, startWhere, type PlacePick } from "@/features/run-locations/choices";
+import { usePlaceChoices } from "@/features/run-locations/use-place-choices";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
@@ -117,10 +119,10 @@ export function ChatPanel({
   // Owners' and admins' runners (W102); members don't see runners, so their runs go to Otterflo cloud.
   const { runners, loaded: runnersLoaded } = useRunners(workspaceId, workspace.role);
   // The person's own Macs (W119): Claude Code can answer there, on their own plan.
-  const { macs, loaded: macsLoaded } = useMyMacs(workspaceId);
-  // An agent only a runner has (Claude Code on someone's Mac) can answer too, on that runner.
+  const { macs, servers, loaded: macsLoaded } = useMyMacs(workspaceId);
+  // An agent only a runner has (Claude Code on someone's Mac or server) can answer too, on that runner.
   // A chat message the person types: Antigravity takes their Mac for it too.
-  const canStart = useCallback((candidate: AgentEntry) => canStartSomewhere(candidate, runners, macs, "chat"), [runners, macs]);
+  const canStart = useCallback((candidate: AgentEntry) => canStartSomewhere(candidate, [...runners, ...servers], macs, "chat"), [runners, servers, macs]);
 
   // The agent and model: picked here, else the chat's, else the last one used, else the default.
   const agents = useMemo(() => chatAgents(agentList.data), [agentList.data]);
@@ -143,6 +145,20 @@ export function ChatPanel({
     [runners, agent, model, providers.data, macs],
   );
   const runPlace: Where = settleWhere(whereChoices, asWhere(wantedWhere), { loaded: runnersLoaded && macsLoaded });
+  // With run locations (contracts/run-locations.md, "The run picker"), the agent's places and the
+  // person's run order replace those: Automatic by default once the order holds more than Otterflo
+  // cloud, and the chat keeps the last pick, as it keeps its agent.
+  const [wantedPlace, setWantedPlace] = useStoredState<string | null>(
+    `otterflo.chats.place.${workspaceId}`,
+    null,
+    (value): value is string | null => value === null || isString(value),
+  );
+  const placeChoices = usePlaceChoices(workspaceId, agent?.id ?? null);
+  const chatPlace = placeChoices.choices ? settlePlace(placeChoices.choices, wantedPlace ?? (wantedWhere === "cloud" ? null : wantedWhere)) : null;
+  const placePick: PlacePick | null =
+    placeChoices.choices && chatPlace
+      ? { choices: placeChoices.choices, value: chatPlace, onChange: setWantedPlace, workspaceName: workspace.name, harness: agent?.id ?? null }
+      : null;
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
 
   // The newest run: Stop, the approval keys and the queue follow it.
@@ -193,9 +209,9 @@ export function ChatPanel({
       toast.error("No agent can answer here yet", { description: "An owner or admin can set one up in Settings." });
       throw new Error("No agent");
     }
-    const runner = whereInput(runPlace);
-    // On a Mac, Claude Code uses the person's own plan and model (contracts/remote-runners.md).
-    const onMac = runner?.startsWith("mac:") ?? false;
+    const runner = chatPlace ? startWhere(chatPlace) : whereInput(runPlace);
+    // On a Mac (or the person's server or cloud machine), the agent uses their own plan and model (contracts/run-locations.md).
+    const onMac = chatPlace ? ownPlan(chatPlace) : (runner?.startsWith("mac:") ?? false);
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
@@ -247,12 +263,13 @@ export function ChatPanel({
       toast.error("Couldn't start it again", { description: "The message that started it isn't loaded. Send it again from the composer." });
       return;
     }
-    const place = whereOfSandbox(ran.sandbox);
-    const where = place?.startsWith("runner:") || place?.startsWith("mac:") ? (place as `runner:${string}` | `mac:${string}`) : undefined;
+    // Where it ran: its place (contracts/run-locations.md), else its sandbox on an older server.
+    const place = ran.location && ran.location.where !== "cloud" ? ran.location.where : whereOfSandbox(ran.sandbox);
+    const where = isPlaceWhere(place) && place !== "cloud" && place !== "auto" ? place : undefined;
     void sendInput({
       content: message.content,
       attachments: message.attachments.flatMap((attachment) => ("nodeId" in attachment ? [{ nodeId: attachment.nodeId }] : [])),
-      agent: { id: ran.agent.id, ...(where?.startsWith("mac:") ? {} : { model: ran.model }), ...(where ? { where } : {}) },
+      agent: { id: ran.agent.id, ...(ownPlan(where) ? {} : { model: ran.model }), ...(where ? { where } : {}) },
     }).catch(() => undefined);
   };
   const startElsewhere = (runId: string) => {
@@ -435,7 +452,7 @@ export function ChatPanel({
                   models={models}
                   model={model}
                   onModelChange={(key) => agent && setModelMemory((previous) => ({ ...previous, [agent.id]: key }))}
-                  where={{ options: whereChoices, value: runPlace, onChange: (next) => setWantedWhere(next) }}
+                  where={{ options: whereChoices, value: runPlace, onChange: (next) => setWantedWhere(next), places: placePick }}
                   canStartAgent={canStart}
                   agentMenuOpen={agentMenuOpen}
                   onAgentMenuOpenChange={setAgentMenuOpen}

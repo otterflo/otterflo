@@ -132,6 +132,14 @@ describe("the form", () => {
     expect(updateInput({ ...draftFromRoutine(onMac), where: null }, onMac).agent).toMatchObject({ where: null });
   });
 
+  it("keeps Automatic, where the workspace sends runs Otterflo starts (contracts/run-locations.md)", () => {
+    expect(createInput(filled({ agentId: "claude-code", where: "auto" })).agent).toEqual({ id: "claude-code", where: "auto" });
+    const automatic = { ...routine, agent: { ...routine.agent, where: "auto" } };
+    expect(draftFromRoutine(automatic).where).toBe("auto");
+    expect(updateInput(draftFromRoutine(automatic), automatic)).toEqual({});
+    expect(updateInput({ ...draftFromRoutine(automatic), where: null }, automatic).agent).toMatchObject({ where: null });
+  });
+
   it("adds up the day's cost cap", () => {
     expect(perRunCents({ budget: "2.00" }, 500)).toBe(200);
     expect(perRunCents({ budget: "" }, 500)).toBe(500);

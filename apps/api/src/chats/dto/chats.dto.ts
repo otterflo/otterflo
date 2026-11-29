@@ -78,7 +78,7 @@ export class MessageAgentDto {
       "A remote runner (`runner:<id>`) or your own Mac (`mac:<id>`, Claude Code only) for this message's run (contracts/remote-runners.md). The chat keeps the agent, not where.",
   })
   @IsOptional()
-  @Matches(NAMED_WHERE, { message: 'agent.where must be runner:<runnerId> or mac:<runnerId>' })
+  @Matches(NAMED_WHERE, { message: 'agent.where must be auto, cloud, runner:<runnerId>, mac:<runnerId> or server:<runnerId>' })
   where?: `runner:${string}` | `mac:${string}`;
 }
 

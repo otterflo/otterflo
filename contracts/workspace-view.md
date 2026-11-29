@@ -105,7 +105,7 @@ A repo folder is a hole in the view at its real path: the view shows nothing fro
 
 ## Virtual files
 
-`/AGENTS.md` and `/CLAUDE.md` are the workspace map (`contracts/workspace-map.md`, "Coding agents": at the view's root, `AGENTS.md` is the map and `CLAUDE.md` says to read it). Each comes from a file outside the view (`--virtual AGENTS.md=<file>`), read again whenever that file changes; without the file, the virtual file isn't there. They are read-only (`0444`): writing, truncating, deleting or renaming one is refused (`EACCES`), and a team folder with the same name is hidden. Proposed 2026-11-28: their text comes from the run context's `agentFiles` (`contracts/agents-anywhere.md`, "In a run").
+`/AGENTS.md` and `/CLAUDE.md` are the workspace map (`contracts/workspace-map.md`, "Coding agents": at the view's root, `AGENTS.md` is the map and `CLAUDE.md` says to read it). Each comes from a file outside the view (`--virtual AGENTS.md=<file>`), read again whenever that file changes; without the file, the virtual file isn't there. They are read-only (`0444`): writing, truncating, deleting or renaming one is refused (`EACCES`), and a team folder with the same name is hidden. Since 2026-11-28 their text is the run context's `agentFiles` when it has them (`contracts/agents-anywhere.md`, "In a run"): none when it is null, the map when the API sends no `agentFiles` at all.
 
 ## Access and revocation
 

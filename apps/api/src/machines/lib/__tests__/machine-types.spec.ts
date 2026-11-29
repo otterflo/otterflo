@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, cleanAccount, expiresAt, inputLines, maySignIn, OFF_GRACE_MS, offNotice, offStep, RENEW_MS } from '../machine-types.js';
+import {
+  changesOf,
+  cleanAccount,
+  cleanPlanLimit,
+  expiresAt,
+  inputLines,
+  machineSecrets,
+  maySignIn,
+  OFF_GRACE_MS,
+  offNotice,
+  offStep,
+  RENEW_MS,
+} from '../machine-types.js';
 
 const DAY = 24 * 3_600_000;
 
@@ -108,5 +120,19 @@ describe('a machine turned off', () => {
       "Your cloud machine is off because this server stopped offering cloud machines. It's deleted on December 5, 2026 unless it's turned back on.",
     );
     expect(offNotice({ offReason: null, offSince: null })).toBeNull();
+  });
+});
+
+describe('a run on a machine', () => {
+  it("gets none of the secrets that would take Claude Code off the person's plan", () => {
+    const secrets = ['ANTHROPIC_API_KEY', 'anthropic_base_url', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'STRIPE_KEY', 'GITHUB_TOKEN'].map((name) => ({ name, id: name }));
+    expect(machineSecrets(secrets).map((secret) => secret.name)).toEqual(['STRIPE_KEY', 'GITHUB_TOKEN']);
+  });
+
+  it("keeps the plan's limit as the runner sends it", () => {
+    expect(cleanPlanLimit({ window: 'five_hour', resetsAt: '2026-11-28T15:40:00Z', extra: 1 })).toEqual({ window: 'five_hour', resetsAt: '2026-11-28T15:40:00.000Z' });
+    expect(cleanPlanLimit({ window: 'seven_day', resetsAt: 'soon' })).toEqual({ window: 'seven_day', resetsAt: null });
+    expect(cleanPlanLimit({ window: '<b>', resetsAt: null })).toBeNull();
+    expect(cleanPlanLimit('five_hour')).toBeNull();
   });
 });

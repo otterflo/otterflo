@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expiresAt, reportChanges, runnerReport, sessionFor, sessionKey } from '../session-types.js';
+import { expiresAt, machineOfKey, reportChanges, runnerReport, sessionFor, sessionKey } from '../session-types.js';
 
 const WORKSPACE = '6f1c3d20-0000-4000-8000-0000000000aa';
 const CHAT = '6f1c3d20-0000-4000-8000-0000000000cc';
@@ -11,6 +11,17 @@ describe('session keys', () => {
   it('is one per chat and person, and one per task and person', () => {
     expect(sessionKey({ kind: 'chat', workspaceId: WORKSPACE, chatId: CHAT, taskId: null, startedBy: ALEX })).toBe(`chat:${CHAT}:${ALEX}`);
     expect(sessionKey({ kind: 'task', workspaceId: WORKSPACE, chatId: null, taskId: 'MKT-12', startedBy: ALEX })).toBe(`task:${WORKSPACE}:MKT-12:${ALEX}`);
+  });
+
+  it("is the machine's own for a run on a person's cloud machine, apart from Otterflo cloud's", () => {
+    const machineId = '6f1c3d20-0000-4000-8000-0000000000ee';
+    const onMachine = sessionKey({ kind: 'chat', workspaceId: WORKSPACE, chatId: CHAT, taskId: null, startedBy: ALEX, machineId });
+    expect(onMachine).toBe(`machine:${machineId}:chat:${CHAT}`);
+    expect(onMachine).not.toBe(sessionKey({ kind: 'chat', workspaceId: WORKSPACE, chatId: CHAT, taskId: null, startedBy: ALEX }));
+    expect(sessionKey({ kind: 'task', workspaceId: WORKSPACE, chatId: null, taskId: 'MKT-12', startedBy: ALEX, machineId })).toBe(`machine:${machineId}:task:MKT-12`);
+    expect(sessionKey({ kind: 'task', workspaceId: WORKSPACE, chatId: null, taskId: null, startedBy: ALEX, machineId })).toBeNull();
+    expect(machineOfKey(onMachine!)).toBe(machineId);
+    expect(machineOfKey(`chat:${CHAT}:${ALEX}`)).toBeNull();
   });
 
   it('never shares a session between two people', () => {

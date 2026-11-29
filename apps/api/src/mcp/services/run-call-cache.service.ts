@@ -71,6 +71,16 @@ export class RunCallCache {
     return this.rules.get(run.id, version) ?? this.rules.set(run.id, this.runs.rulesFor(run), version);
   }
 
+  /**
+   * The rules a local session follows now (contracts/agents-anywhere.md, "Rules"): its person's,
+   * as a chat run they started in this mode would (RunsService.rulesFor).
+   */
+  rulesForPerson(workspaceId: string, userId: string, mode: Run['mode']): Promise<Record<string, ToolRuleValue>> {
+    const version = this.changes.version(workspaceId);
+    const key = `person:${workspaceId}:${userId}:${mode}`;
+    return this.rules.get(key, version) ?? this.rules.set(key, this.runs.rulesFor({ workspaceId, startedBy: userId, mode }), version);
+  }
+
   /** The team a task run works in; null for a chat run. */
   teamOf(run: Run): Promise<RunTeam | null> {
     return this.teams.get(run.id) ?? this.teams.set(run.id, this.scopes.teamOf(run));

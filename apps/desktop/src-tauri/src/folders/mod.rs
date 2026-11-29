@@ -6,7 +6,7 @@
 //! - `check`: choosing the folder (empty, or one that already matches; never another sync's).
 //! - `sync`: one running folder: the mirror, the repos, the map.
 //! - `git`, `repos`: the person's git, and each repo folder's state.
-//! - `map_files`: the generated `AGENTS.md` and `CLAUDE.md`.
+//! - The root's generated `AGENTS.md`, `CLAUDE.md` and pointer files: `crate::agent_files`.
 //! - `tree`: D18a's preview and D18b's rows.
 //! - `picker`: the macOS folder picker.
 //!
@@ -14,7 +14,6 @@
 
 pub mod check;
 pub mod git;
-pub mod map_files;
 pub mod picker;
 pub mod repos;
 pub mod sync;
@@ -31,6 +30,7 @@ use self::repos::RepoState;
 use self::sync::FolderSync;
 use self::tree::{MapFolder, RowKind};
 use crate::accounts::keychain::SecretStore;
+use crate::agent_files::{AgentFiles, PlaceSpec, Target};
 use crate::api::{Api, RepoMount};
 use crate::drive_host::SyncState;
 
@@ -130,6 +130,8 @@ pub struct Shared {
     store: Arc<Store>,
     notifier: Mutex<Option<Notifier>>,
     git: tokio::sync::OnceCell<Option<Git>>,
+    /// The roots' generated files and the agents' Connect switches (contracts/agents-anywhere.md).
+    pub agent_files: Arc<AgentFiles>,
 }
 
 impl Shared {
@@ -196,15 +198,19 @@ impl Shared {
     #[cfg(test)]
     pub fn for_tests() -> Arc<Self> {
         let dir = std::env::temp_dir().join(format!("otterflo-folders-{}", std::process::id()));
+        let secrets: Arc<dyn SecretStore> = Arc::new(crate::accounts::keychain::MemoryStore::default());
+        let api_url = url::Url::parse("http://api.otterflo.localhost:4300").unwrap();
+        let agent_files = AgentFiles::new(&api_url, "test", "Alex’s Mac", &dir, &dir, secrets.clone()).unwrap();
         Arc::new(Self {
             api: Api::new(url::Url::parse("http://api.otterflo.localhost:4300").unwrap(), "test").unwrap(),
             api_url: "http://api.otterflo.localhost:4300".into(),
             device: "Alex’s Mac".into(),
             home: dir.clone(),
-            secrets: Arc::new(crate::accounts::keychain::MemoryStore::default()),
+            secrets,
             store: Arc::new(Store::load(dir.join("folders.json"))),
             notifier: Mutex::new(None),
             git: tokio::sync::OnceCell::new(),
+            agent_files,
         })
     }
 }
@@ -217,7 +223,7 @@ pub struct Folders {
 }
 
 impl Folders {
-    pub fn new(data_dir: &Path, home: &Path, api: Api, api_url: &str, device: &str, secrets: Arc<dyn SecretStore>) -> Self {
+    pub fn new(data_dir: &Path, home: &Path, api: Api, api_url: &str, device: &str, secrets: Arc<dyn SecretStore>, agent_files: Arc<AgentFiles>) -> Self {
         let store = Arc::new(Store::load(data_dir.join("folders.json")));
         let shared = Arc::new(Shared {
             api,
@@ -228,6 +234,7 @@ impl Folders {
             store: store.clone(),
             notifier: Mutex::new(None),
             git: tokio::sync::OnceCell::new(),
+            agent_files,
         });
         Self { shared, store, running: Mutex::new(HashMap::new()) }
     }
@@ -276,13 +283,16 @@ impl Folders {
         let token = self.shared.token(&record.user_id).ok_or_else(|| anyhow::anyhow!("This account is signed out. Sign in again."))?;
         let folder = FolderSync::start(record, workspace_name, &token, self.shared.clone())?;
         self.running.lock().unwrap().insert(record.id.clone(), folder);
+        let place = PlaceSpec { id: record.id.clone(), user_id: record.user_id.clone(), workspace_id: record.workspace_id.clone(), root: record.path.clone(), target: Target::Folder };
+        self.shared.agent_files.register(place);
         Ok(())
     }
 
     /// Keeps a new folder (replacing the workspace's old one) and starts it.
     pub fn add(&self, record: FolderRecord, workspace_name: &str) -> anyhow::Result<()> {
         if let Some(old) = self.record(&record.id).filter(|old| old.path != record.path) {
-            map_files::remove(&old.path);
+            self.shared.agent_files.forget(&old.id);
+            let _ = crate::agent_files::generated::remove_all(&old.path);
         }
         self.store.update(|list| {
             list.folders.retain(|other| other.id != record.id);
@@ -299,7 +309,9 @@ impl Folders {
         let record = self.record(id);
         self.store.update(|list| list.folders.retain(|other| other.id != id))?;
         if let Some(record) = &record {
-            map_files::remove(&record.path);
+            // Its generated files go, its switches turn off and the app's clients for it are deleted.
+            self.shared.agent_files.forget(&record.id);
+            let _ = crate::agent_files::generated::remove_all(&record.path);
         }
         Ok(record)
     }
@@ -397,6 +409,8 @@ impl Folders {
                     message: None,
                     bytes: None,
                     repo_inside: false,
+                    read_only: false,
+                    cant_sync: Vec::new(),
                 };
                 if row.kind == RowKind::Team {
                     let team = space.as_ref().and_then(|space| space.get(&row.path.to_lowercase()));
@@ -429,6 +443,13 @@ impl Folders {
                     view.kept_by = Some("git");
                     view.state = "checkout".into();
                     return view;
+                }
+                if let Some(live) = &live {
+                    let live = live.lock().unwrap();
+                    view.read_only = live.read_only_teams.iter().any(|team| tree::inside(&row.path, team) || same_team(&row.path, team));
+                    if row.kind == RowKind::Team {
+                        view.cant_sync = cant_sync_in(&live.cant_sync, &row.path);
+                    }
                 }
                 let pending = live.as_ref().map_or(0, |live| live.lock().unwrap().pending_in(&row.path)) as u32;
                 if row.kind == RowKind::Team && rules.is_leaving(&row.path) {
@@ -522,6 +543,29 @@ pub struct RowView {
     pub bytes: Option<u64>,
     /// A team folder holds a repo folder or a git checkout: its files never go to the Trash.
     pub repo_inside: bool,
+    /// In a team folder this person can only view: "Read only for you" (contracts/agents-anywhere.md,
+    /// "Read only on the computer").
+    pub read_only: bool,
+    /// A team folder's "Can't sync" rows: what stays here because it is read only, with Show in Finder.
+    pub cant_sync: Vec<CantSync>,
+}
+
+/// One "Can't sync" row: a new file, or a changed one kept as `<name> (changed on Alex's Mac).<ext>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CantSync {
+    pub path: String,
+    pub message: String,
+}
+
+/// The mirror's read-only lines (`<path>: <why>`) inside one team folder.
+fn cant_sync_in(lines: &[String], team: &str) -> Vec<CantSync> {
+    lines
+        .iter()
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(path, _)| tree::inside(path, team) || same_team(path, team))
+        .map(|(path, message)| CantSync { path: path.to_string(), message: message.to_string() })
+        .collect()
 }
 
 impl RowView {
@@ -593,6 +637,21 @@ mod tests {
     }
 
     #[test]
+    fn cant_sync_rows_are_the_read_only_lines_in_their_team_folder() {
+        let lines = [
+            "/Finance/q3.md: Finance is read only for you".to_string(),
+            "/Finance/budget (changed on Alex’s Mac).xlsx: Finance is read only for you, so your change to budget.xlsx stayed on this Mac as budget (changed on Alex’s Mac).xlsx.".to_string(),
+            "/Finances/other.md: Finances is read only for you".to_string(),
+        ];
+        let rows = cant_sync_in(&lines, "/finance");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], CantSync { path: "/Finance/q3.md".into(), message: "Finance is read only for you".into() });
+        assert!(rows[1].message.starts_with("Finance is read only for you, so your change to budget.xlsx"));
+        let json = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(json["path"], "/Finance/q3.md");
+    }
+
+    #[test]
     fn rows_show_left_out_team_folders_and_repo_state() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("acme");
@@ -606,6 +665,7 @@ mod tests {
             "http://api.otterflo.localhost:4300",
             "Alex’s Mac",
             Arc::new(crate::accounts::keychain::MemoryStore::default()),
+            test_agent_files(dir.path()),
         );
         let mount =
             RepoMount { id: "m1".into(), path: "/Development/web".into(), repo: "acme/web".into(), default_branch: "main".into(), status: "connected".into() };
@@ -645,6 +705,11 @@ mod tests {
         assert_eq!(serde_json::to_value(&rows[0]).unwrap()["repoInside"], true);
     }
 
+    fn test_agent_files(dir: &Path) -> Arc<AgentFiles> {
+        let api_url = url::Url::parse("http://api.otterflo.localhost:4300").unwrap();
+        AgentFiles::new(&api_url, "test", "Alex’s Mac", dir, dir, Arc::new(crate::accounts::keychain::MemoryStore::default())).unwrap()
+    }
+
     fn folders_with(root: &Path) -> (Folders, String) {
         let folders = Folders::new(
             root,
@@ -653,6 +718,7 @@ mod tests {
             "http://api.otterflo.localhost:4300",
             "Alex’s Mac",
             Arc::new(crate::accounts::keychain::MemoryStore::default()),
+            test_agent_files(root),
         );
         let record = FolderRecord {
             id: "u1.w1".into(),

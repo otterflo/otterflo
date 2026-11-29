@@ -45,6 +45,18 @@ export interface Runner {
    * agent's own CLI reports them. Null for a workspace runner; servers before 2026-11-28 leave it out.
    */
   accounts?: Record<string, RunnerAccount> | null;
+  /** A team server, a person's Mac, or a person's own server (contracts/run-locations.md). Older servers leave it out. */
+  kind?: "workspace" | "mac" | "server";
+  /** A team server members may send runs to. */
+  members?: boolean;
+  /** A server's or a team server's health from its last heartbeat; null for a Mac. */
+  health?: import("@/features/run-locations/types").RunnerHealth | null;
+  /** A Mac's last word on being away: `awake`, `sleeping`, `quitting`. */
+  state?: "awake" | "sleeping" | "quitting" | null;
+  /** Its version is below the oldest release this server gives work to. */
+  needsUpdate?: boolean;
+  /** A Mac's "Keep this Mac awake for runs"; null for anything else. */
+  keepAwake?: import("@/features/run-locations/types").KeepAwake | null;
 }
 
 /** A Mac's "If this Mac sleeps" (D19). */

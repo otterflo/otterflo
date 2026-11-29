@@ -68,6 +68,8 @@ export const settingsActivity = defineActivity({
         page("runners/new", lazyRouteComponent(() => import("@/features/runners/add-runner-page"), "AddRunnerPage")),
         page("runners/$runner", lazyRouteComponent(() => import("@/features/runners/runner-page"), "RunnerPage")),
         page("agent-rules", lazyRouteComponent(() => import("./agent-rules-page"), "AgentRulesPage")),
+        // Where runs go (contracts/run-locations.md): features/run-locations.
+        page("runs", lazyRouteComponent(() => import("@/features/run-locations/run-order-page"), "RunOrderPage")),
         // Spend (W42, W43): features/spend.
         createRoute({
           getParentRoute: () => settings,

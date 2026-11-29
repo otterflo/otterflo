@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { MachinesModule } from '../machines/machines.module.js';
+import { RunLocationsModule } from '../run-locations/run-locations.module.js';
+import { SandboxTimeModule } from '../sandbox-time/sandbox-time.module.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
 import { User } from '../users/entities/user.entity.js';
@@ -63,6 +66,12 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
     WorkspaceMapModule,
     // The session whose sandbox each run works in (contracts/agent-runs.md, "Sessions").
     SessionsModule,
+    // Placing runs: `auto`, `cloud`, and where each run went (contracts/run-locations.md).
+    RunLocationsModule,
+    // Run usage's Otterflo sandbox time (contracts/run-locations.md, "What people see").
+    SandboxTimeModule,
+    // A person's cloud machine: Claude Code on their own Claude plan (contracts/agent-runs.md, "Which runs").
+    MachinesModule,
   ],
   controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceRunsController],
   providers: [

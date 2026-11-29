@@ -4,7 +4,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 process.env.AGENTS_SERVICE_TOKEN = 'e2e-agents-service-token';
 
@@ -64,6 +64,8 @@ describe('design requests (e2e)', () => {
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, dana.userId]);
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: dana.userId }).expect(204);
     const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Laptop' }).expect(201)).body.key as string;
+    // A key follows its person's rules, under which writes ask: Alex allows them here.
+    await allowKeyWrites(alex.agent, ws);
     client = new Client({ name: 'claude-code', version: '2.1.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
   });

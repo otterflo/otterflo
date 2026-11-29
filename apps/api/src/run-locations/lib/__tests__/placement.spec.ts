@@ -99,5 +99,6 @@ describe('what people see', () => {
       "Waiting for Alex's MacBook Pro, which is asleep. Otterflo cloud could run it now on Acme's keys.",
     );
     expect(askSentence(macRef, 'asleep', { name: 'Otterflo cloud', kind: 'cloud', words: "Acme's keys" })).toBe("Alex's MacBook Pro is asleep. Run this in Otterflo cloud on Acme's keys?");
+    expect(askSentence(macRef, 'asleep', { name: 'Acme build box', kind: 'runner', words: "Acme's keys" })).toBe("Alex's MacBook Pro is asleep. Run this on Acme build box, on Acme's keys?");
   });
 });

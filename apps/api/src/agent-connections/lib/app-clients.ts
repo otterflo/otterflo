@@ -29,11 +29,19 @@ export interface AppClientRedirects {
   callbackPort: number | null;
 }
 
-/** Each agent's callback addresses, as its current version calls back (spike 5). */
+/** VS Code's callback addresses: its own loopback port, and vscode.dev's (Insiders' too). */
+export const VSCODE_REDIRECTS: readonly string[] = ['http://127.0.0.1:33418/', 'https://vscode.dev/redirect', 'https://insiders.vscode.dev/redirect'];
+
+/**
+ * Each agent's callback addresses, as its current version calls back (spike 5). Claude Code's
+ * client is the root `.mcp.json`'s, which VS Code and Grok Build read too ("Shared files"), so it
+ * takes VS Code's addresses as well. Grok Build's own callback isn't documented: with the file's
+ * `oauth.callbackPort` it calls back where Claude Code does (the live check, stream 11, confirms it).
+ */
 export function appClientRedirects(agent: AppClientAgent, port: number, serverUrl: string): AppClientRedirects {
   switch (agent) {
     case 'claude-code':
-      return { redirectUris: [`http://localhost:${port}/callback`, `http://127.0.0.1:${port}/callback`], callbackPort: port };
+      return { redirectUris: [`http://localhost:${port}/callback`, `http://127.0.0.1:${port}/callback`, ...VSCODE_REDIRECTS], callbackPort: port };
     case 'codex':
       return { redirectUris: [`http://127.0.0.1:${port}/callback/${codexCallbackId(serverUrl)}`], callbackPort: port };
     case 'gemini-cli':
@@ -46,11 +54,18 @@ export function appClientRedirects(agent: AppClientAgent, port: number, serverUr
       return { redirectUris: ['http://localhost:8787/callback'], callbackPort: null };
     case 'github-copilot':
       // VS Code's: Copilot CLI has a "copy the address" row until the live check.
-      return {
-        redirectUris: ['http://127.0.0.1:33418/', 'https://vscode.dev/redirect', 'https://insiders.vscode.dev/redirect'],
-        callbackPort: null,
-      };
+      return { redirectUris: [...VSCODE_REDIRECTS], callbackPort: null };
     case 'antigravity':
       return { redirectUris: ['https://antigravity.google/oauth-callback'], callbackPort: null };
   }
+}
+
+/**
+ * Which agent a sign-in with an app-made client is, from where it calls back: the `.mcp.json`
+ * client signs in Claude Code, VS Code or Grok Build, and each calls back to its own address
+ * ("Needs an OK", 1). VS Code's addresses are VS Code's; any other is the client's own agent.
+ */
+export function appAgentForRedirect(appAgent: string, redirectUri: string | null): { id: string; name: string | null } {
+  if (appAgent === 'claude-code' && redirectUri && VSCODE_REDIRECTS.includes(redirectUri)) return { id: 'github-copilot', name: 'VS Code' };
+  return { id: appAgent, name: null };
 }

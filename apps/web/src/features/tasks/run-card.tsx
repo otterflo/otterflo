@@ -34,6 +34,7 @@ import { ranFor, runnerEnding, runnerWait } from "@/features/runners/run-wait";
 import { presenceOf } from "@/features/runners/status";
 import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
 import { useMacRun } from "@/features/runners/use-mac-run";
+import { RunPlaceNoteView } from "@/features/run-locations/run-place-rows";
 import { BudgetStopNotice } from "@/features/spend/ask";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
@@ -155,11 +156,16 @@ export function RunCard({
     );
 
   const files = state.changedFiles.length;
-  const spend = onMac.mac
-    ? onMac.planCost
-    : state.usage.costCents !== null && state.usage.costCents !== undefined
-      ? `${dollars(Math.round(state.usage.costCents))} of ${dollars(run.budget.maxCostCents)}`
-      : `${run.budget.maxMinutes} min budget`;
+  // A run on the person's own server or cloud machine (contracts/run-locations.md): its place by name, on their plan.
+  const ownPlace = !onMac.mac && !runnerId && run.location && run.location.kind !== "cloud" ? run.location : null;
+  const spend =
+    ownPlace?.billing.model === "plan"
+      ? (run.sandbox?.plan ?? "Your own plan")
+      : onMac.mac
+        ? onMac.planCost
+        : state.usage.costCents !== null && state.usage.costCents !== undefined
+          ? `${dollars(Math.round(state.usage.costCents))} of ${dollars(run.budget.maxCostCents)}`
+          : `${run.budget.maxMinutes} min budget`;
 
   const content = (
     <>
@@ -173,6 +179,8 @@ export function RunCard({
       </div>
 
       <div className="flex flex-col px-3 pb-1.5">
+        {/* Where it ran when that isn't where it was sent, and who pays now (contracts/run-locations.md). */}
+        {run.waiting ? null : <RunPlaceNoteView fields={run} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="mb-1" />}
         {done.length > 0 ? (
           <button
             type="button"
@@ -224,6 +232,8 @@ export function RunCard({
           />
         ) : wait ? (
           <RunnerWaitNotice wait={wait} runner={runner} className="my-1" />
+        ) : active && run.waiting ? (
+          <RunPlaceNoteView fields={run} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="my-1" />
         ) : state.status === "queued" ? (
           <Line icon={<RunStatusIcon status="queued" />} className="text-muted-foreground">
             Waiting for a runner
@@ -316,7 +326,7 @@ export function RunCard({
       </div>
 
       <div className="flex h-9 shrink-0 items-center gap-1.5 border-t border-border px-3 text-xs text-muted-foreground">
-        <HugeiconsIcon icon={onMac.mac ? LaptopIcon : runnerId ? ServerStack01Icon : CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+        <HugeiconsIcon icon={onMac.mac ? LaptopIcon : runnerId || (ownPlace && ownPlace.kind !== "machine") ? ServerStack01Icon : CloudIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           {runner ? <PresenceDot presence={presenceOf(runner)} /> : null}
           <span className="truncate">
@@ -324,7 +334,9 @@ export function RunCard({
               ? onMac.mac.name
               : runnerId
                 ? (runner?.name ?? "A runner")
-                : run.sandbox
+                : ownPlace
+                  ? ownPlace.name
+                  : run.sandbox
                   ? (placeLabels[run.sandbox.kind] ?? "Otterflo")
                   : "Otterflo"}{" "}
             · {spend}

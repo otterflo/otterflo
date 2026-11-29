@@ -79,7 +79,7 @@ export class RunMovesService {
     const model = await this.modelFor(run, place, from.location.name);
     const cost = placementCost(from.location.billing, place.billing, overage);
     const note = handoffNote({ agentName: run.agent.name, fromName: from.location.name, reason: from.reason, summary: summarize(await this.handoffEvents(run.id)) });
-    await this.runs.stop(actor, run.id);
+    await this.runs.stop(actor, run.id, { where: place.where, name: place.name });
     await this.stopped(run.id, from.location.name);
     const startWhere = (place.kind === 'cloud' ? undefined : place.where) as RunWhere | undefined;
     let created: RunDto;

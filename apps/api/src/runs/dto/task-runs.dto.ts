@@ -60,11 +60,11 @@ export class StartTaskRunDto {
     type: String,
     example: 'runner:3f8e1c2a-0000-4000-8000-000000000001',
     description:
-      `Where the agent runs: ${SANDBOX_KINDS.join(', ')}, a remote runner as \`runner:<runnerId>\`, or your own Mac as \`mac:<runnerId>\` (Claude Code only; contracts/remote-runners.md). ` +
+      `Where the agent runs: ${SANDBOX_KINDS.join(', ')}, a remote runner as \`runner:<runnerId>\`, your own Mac as \`mac:<runnerId>\` (contracts/remote-runners.md), or your own cloud machine as \`machine\` (Claude Code on your own Claude plan; contracts/agent-runs.md). ` +
       "Default docker. The built-in agent takes only a named runner: otherwise it runs on the server's own runner.",
   })
   @IsOptional()
-  @Matches(RUN_WHERE_PATTERN, { message: 'where must be docker, runner, desktop, hosted, runner:<runnerId> or mac:<runnerId>' })
+  @Matches(RUN_WHERE_PATTERN, { message: 'where must be docker, runner, desktop, hosted, auto, cloud, runner:<runnerId>, mac:<runnerId>, server:<runnerId> or machine' })
   where?: RunWhere;
 
   @ApiPropertyOptional({ type: RunBudgetInputDto, description: "Merged over the workspace's default budget." })

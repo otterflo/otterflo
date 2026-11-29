@@ -43,12 +43,24 @@ class ApprovalRunDto {
   agent: { id: string; name: string };
 }
 
+/** A local session's agent (contracts/agents-anywhere.md, "Attribution"): "Claude Code on Alex's Mac". */
+class ApprovalAgentDto {
+  @ApiProperty({ type: String, nullable: true, example: 'claude-code', description: "The agent registry's id, or null." })
+  id: string | null;
+
+  @ApiProperty({ example: 'Claude Code' })
+  name: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Alex’s Mac' })
+  device: string | null;
+}
+
 export class ApprovalDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ format: 'uuid' })
-  runId: string;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'Null for a local session\'s card: `agent` says who asks.' })
+  runId: string | null;
 
   @ApiProperty({ example: 'write_file' })
   tool: string;
@@ -103,8 +115,15 @@ export class ApprovalDto {
   })
   plugin: Record<string, unknown> | null;
 
-  @ApiProperty({ type: ApprovalRunDto, description: 'Where the run came from, for the Inbox.' })
-  run: ApprovalRunDto;
+  @ApiProperty({ type: ApprovalRunDto, nullable: true, description: 'Where the run came from, for the Inbox. Null for a local session\'s card.' })
+  run: ApprovalRunDto | null;
+
+  @ApiProperty({
+    type: ApprovalAgentDto,
+    nullable: true,
+    description: 'A local session\'s card: the connected agent, or the API key\'s client, that asks. Null on a run\'s card.',
+  })
+  agent: ApprovalAgentDto | null;
 }
 
 export class ListApprovalsQuery {

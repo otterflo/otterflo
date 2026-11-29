@@ -1,5 +1,6 @@
 // Runners as places (contracts/run-locations.md, "When a place counts as away"): a runner row's
 // kind, presence and agents, read defensively from what its heartbeats stored. Framework-free.
+import { SERVER_HARNESSES } from '../../runners/lib/runner-heartbeat.js';
 import { MAC_HARNESSES, ONLINE_SECONDS, servesOf } from '../../runners/lib/runner-types.js';
 import { billingOf, type Place, type PlaceKind, type PlaceState } from './places.js';
 
@@ -11,7 +12,7 @@ export const runnerKindSql = (alias: string) =>
   `COALESCE(${alias}."kind", CASE WHEN ${alias}."personal_user_id" IS NULL THEN 'workspace' ELSE 'mac' END)`;
 
 /** The agents a personal server runs: each the person's own CLI, signed in on it. */
-export const SERVER_HARNESSES: readonly string[] = ['claude-code', 'codex'];
+export { SERVER_HARNESSES } from '../../runners/lib/runner-heartbeat.js';
 
 /** What a heartbeat's `state` says (Macs): the app announced sleep or quitting, so it is away at once. */
 export const AWAY_STATES = ['sleeping', 'quitting'] as const;

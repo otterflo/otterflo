@@ -4,6 +4,7 @@
  */
 import { readPluginApproval } from "@/features/plugins/approval";
 import type { PluginApproval } from "@/features/plugins/types";
+import type { RunLocationFields } from "@/features/run-locations/types";
 import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
 
 export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
@@ -42,7 +43,8 @@ export interface RunUsage {
   costCents: number | null;
 }
 
-export interface Run {
+/** With where it is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md). */
+export interface Run extends RunLocationFields {
   id: string;
   workspaceId: string;
   kind: RunKind;

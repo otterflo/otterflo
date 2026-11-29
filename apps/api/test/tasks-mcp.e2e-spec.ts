@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, startTestApp, type TestApp } from './setup/test-app.js';
 
 type ToolResult = { isError?: boolean; content: Array<{ type: string; text: string }> };
 
@@ -30,6 +30,8 @@ describe('MCP task tools (e2e)', () => {
     const marketing = (await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     await owner.agent.post(`/v1/workspaces/${workspaceId}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201);
     const key = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Laptop' }).expect(201)).body.key;
+    // A key follows its person's rules, under which writes ask: Alex allows them here.
+    await allowKeyWrites(owner.agent, workspaceId);
 
     client = new Client({ name: 'claude-code', version: '2.1.0' });
     await client.connect(
@@ -104,6 +106,9 @@ describe('MCP task tools (e2e)', () => {
       'describe_plugin_api',
       'get_plugin_result',
       'run_plugin_api',
+      'get_instructions',
+      'update_instructions',
+      'check_approval',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     expect(byName.list_tasks!.annotations).toMatchObject({ readOnlyHint: true });

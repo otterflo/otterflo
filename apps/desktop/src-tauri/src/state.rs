@@ -1,6 +1,7 @@
 //! Everything the bridge, the menu bar extra and the deep link act on: accounts, drives,
 //! workspace folders, Claude Code and sync. Locks are never held across an `.await`.
 
+mod agent_actions;
 mod folder_actions;
 mod mac_runs_host;
 
@@ -20,7 +21,7 @@ use crate::api::{Api, ApiError};
 use crate::claude_code::detect::{self, Installed};
 use crate::claude_code::edits::{self, Log};
 use crate::claude_code::open::OpenApp;
-use crate::claude_code::{self, Connection, hooks, mcp};
+use crate::claude_code::{self, hooks};
 use crate::config::Config;
 use crate::drive_host::{self, DomainSpec, DomainState, DriveHost, SyncState};
 use crate::folders::Folders;
@@ -37,6 +38,8 @@ pub enum Change {
     /// D19's card: Run my tasks on this Mac turned on or off, went online or offline, a run
     /// started or ended (`mac-runs`).
     MacRuns,
+    /// The Agents card: a switch, a sign-in, a generated file put back or moved aside (`agents`).
+    Agents,
     /// Show a page in the workbench window: `this-mac`, `drives`, `claude-code`, `conflict`.
     Navigate { page: String },
 }
@@ -220,7 +223,18 @@ impl AppState {
             None => config.data_dir.clone(),
         }
         .join("agent-edits.json");
-        let folders = Arc::new(Folders::new(&config.data_dir, &config.home, api.clone(), config.api_url.as_str(), &config.device_name, secrets.clone()));
+        let agent_files = crate::agent_files::AgentFiles::new(&config.api_url, &config.user_agent(), &config.device_name, &config.home, &config.data_dir, secrets.clone())?;
+        // A drive's extension lists its generated files and repo folders again when they change.
+        let signals = drives.clone();
+        agent_files.set_drive_signal(move |id| {
+            let (drives, id) = (signals.clone(), id.to_string());
+            tokio::spawn(async move {
+                if let Err(error) = drives.signal_working_set(&id).await {
+                    tracing::debug!("drive {id}: {error}");
+                }
+            });
+        });
+        let folders = Arc::new(Folders::new(&config.data_dir, &config.home, api.clone(), config.api_url.as_str(), &config.device_name, secrets.clone(), agent_files));
         Ok(Self {
             folders,
             accounts: Mutex::new(store::load(&accounts_file)),
@@ -247,6 +261,8 @@ impl AppState {
         let notifier: Notifier = Arc::new(notifier);
         let folders = notifier.clone();
         self.folders.set_notifier(move || folders(&Change::Sync));
+        let agents = notifier.clone();
+        self.folders.shared().agent_files.set_notifier(move || agents(&Change::Agents));
         *self.notifier.lock().unwrap() = Some(notifier);
     }
 
@@ -539,9 +555,14 @@ impl AppState {
                     kept: domain.map(|d| d.kept.iter().map(|p| p.display().to_string()).collect()).unwrap_or_default(),
                     on_this_mac: domain.and_then(|d| d.on_this_mac).or(folder_bytes),
                     total: domain.and_then(|d| d.total),
-                    claude_code: connections
-                        .get(&id)
-                        .map(|c| ConnectionView { server: c.server.clone(), connected_at: c.connected_at.clone() }),
+                    // Claude Code's switch (contracts/agents-anywhere.md), else a key-based connection not upgraded yet.
+                    claude_code: self
+                        .folders
+                        .shared()
+                        .agent_files
+                        .claude_code_since(&id)
+                        .map(|since| ConnectionView { server: "otterflo".into(), connected_at: since })
+                        .or_else(|| connections.get(&id).map(|c| ConnectionView { server: c.server.clone(), connected_at: c.connected_at.clone() })),
                     id,
                 });
             }
@@ -700,6 +721,8 @@ impl AppState {
     /// The drives' folders for the hook helper: each `~/Otterflo` path and where it points.
     pub async fn write_roots(&self) {
         let domains = self.drives.domains().await.unwrap_or_default();
+        // The drives' generated files are kept with the folders' (src/agent_files).
+        self.folders.shared().agent_files.sync_drives(self.drive_places(&domains));
         let places = domains
             .into_iter()
             .map(|domain| (domain.id, domain.path))
@@ -739,7 +762,20 @@ impl AppState {
             path: installed.path,
             labels_edits: hooks::installed(&hooks::settings_path(&self.config.home)),
             open_with: store.open_with,
-            connected: store.connections.keys().cloned().collect(),
+            connected: {
+                let agent_files = &self.folders.shared().agent_files;
+                let mut ids: Vec<String> = store.connections.keys().cloned().collect();
+                let accounts = self.accounts.lock().unwrap().clone();
+                for account in &accounts.accounts {
+                    for ws in &account.workspaces {
+                        let id = drive_host::domain_id(&account.user_id, &ws.id);
+                        if agent_files.claude_code_since(&id).is_some() && !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+                ids
+            },
             device: self.config.device_name.clone(),
         }
     }
@@ -765,107 +801,72 @@ impl AppState {
         Ok(())
     }
 
-    /// Connects a drive: a workspace API key named "Claude Code on <device>", then
-    /// `claude mcp add --scope local …` in the drive's folder. With `label_edits`, also the hook.
+    /// Connect for Claude Code (contracts/agents-anywhere.md, "Connect, per agent"; kept for one
+    /// release beside `setAgentConnected`): its switch on, which writes the root's `.mcp.json` with
+    /// the app's client and no key. With `label_edits`, also the hook that labels its edits.
     pub async fn connect(&self, workspace_id: &str, user_id: Option<&str>, label_edits: Option<bool>) -> BridgeResult<()> {
-        let spec = self.spec_for(workspace_id, user_id)?;
-        let folder = self
-            .place(&spec.id)
-            .await?
-            .ok_or_else(|| BridgeError::new("not_a_drive", "Turn this workspace on as a drive or a folder first."))?;
         let installed = self.claude_code(false).await;
-        let claude = installed
-            .path
-            .clone()
-            .filter(|_| installed.installed)
-            .ok_or_else(|| BridgeError::new("claude_not_found", "Claude Code isn't installed on this Mac."))?;
-        if self.claude.lock().unwrap().connections.contains_key(&spec.id) {
-            // Reconnect: a fresh key, and the old one deleted.
-            self.disconnect(workspace_id, Some(&spec.user_id)).await?;
+        if !installed.installed {
+            return Err(BridgeError::new("claude_not_found", "Claude Code isn't installed on this Mac."));
         }
-        let token = self.token(&spec.user_id)?;
-        let slug = self
-            .accounts
-            .lock()
-            .unwrap()
-            .get(&spec.user_id)
-            .and_then(|account| account.workspaces.iter().find(|ws| ws.id == workspace_id).map(|ws| ws.slug.clone()))
-            .unwrap_or_default();
-        let server = mcp::server_name(&slug);
-        let key = self.api.create_api_key(&token, workspace_id, &claude_code::key_name(&self.config.device_name)).await?;
-        let path_var = detect::shell_path_or_default().await;
-        let args = mcp::add_args(&server, &mcp::mcp_url(&self.config.api_url), &key.key);
-        // A server of that name left in this folder from before: replaced.
-        let _ = mcp::run(Path::new(&claude), &folder, &path_var, &mcp::remove_args(&server)).await;
-        let run = mcp::run(Path::new(&claude), &folder, &path_var, &args).await;
-        let failed = match &run {
-            Ok(run) if run.ok => None,
-            Ok(run) => Some(mcp::redact(&run.output, Some(&key.key))),
-            Err(error) => Some(error.to_string()),
-        };
-        if let Some(message) = failed {
-            let _ = self.api.delete_api_key(&token, workspace_id, &key.id).await;
-            return Err(BridgeError::new("claude_failed", format!("Claude Code couldn't add the connection: {message}")));
-        }
-        {
-            let mut store = self.claude.lock().unwrap();
-            store.connections.insert(
-                spec.id.clone(),
-                Connection {
-                    user_id: spec.user_id.clone(),
-                    workspace_id: workspace_id.to_string(),
-                    key_id: key.id,
-                    server,
-                    folder: folder.clone(),
-                    connected_at: claude_code::now_rfc3339(),
-                },
-            );
-            store.save(&self.claude_file)?;
-        }
+        self.set_agent_connected(workspace_id, "claude-code", true, user_id).await?;
         if label_edits.unwrap_or(false) {
             hooks::install(&hooks::settings_path(&self.config.home), &helper_path()?)?;
+        }
+        self.notify(Change::ClaudeCode);
+        Ok(())
+    }
+
+    /// Claude Code's switch off: its pointer goes, then its client, which ends its sign-in. A
+    /// key-based connection from before is removed as the upgrade does. The hook goes when no
+    /// workspace has Claude Code on any more.
+    pub async fn disconnect(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<()> {
+        let spec = self.spec_for(workspace_id, user_id)?;
+        let legacy = self.claude.lock().unwrap().connections.get(&spec.id).cloned();
+        if let Some(connection) = legacy {
+            let installed = self.claude_code(false).await;
+            if let (true, Some(claude)) = (installed.installed, installed.path.as_deref())
+                && connection.folder.is_dir()
+            {
+                let path_var = detect::shell_path_or_default().await;
+                crate::agent_files::upgrade::remove_key_connection(Path::new(claude), &connection.folder, &path_var, &connection.server)
+                    .await
+                    .map_err(|error| BridgeError::new("claude_failed", error.to_string()))?;
+            }
+            if let Ok(token) = self.token(&spec.user_id) {
+                match self.api.delete_api_key(&token, workspace_id, &connection.key_id).await {
+                    Ok(()) | Err(ApiError::Unauthorized) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            let mut store = self.claude.lock().unwrap();
+            store.connections.remove(&spec.id);
+            store.save(&self.claude_file)?;
+        }
+        if self.folders.shared().agent_files.place_for(&spec.user_id, workspace_id).is_some() {
+            self.set_agent_connected(workspace_id, "claude-code", false, Some(&spec.user_id)).await?;
+        } else if !self.any_claude_code_left() {
+            hooks::uninstall(&hooks::settings_path(&self.config.home))?;
         }
         self.notify(Change::ClaudeCode);
         self.notify(Change::Drives);
         Ok(())
     }
 
-    /// Removes a drive's connection: `claude mcp remove` in its folder, then its key. The hook
-    /// goes when no drive is connected any more.
-    pub async fn disconnect(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<()> {
-        let spec = self.spec_for(workspace_id, user_id)?;
-        let Some(connection) = self.claude.lock().unwrap().connections.get(&spec.id).cloned() else {
-            return Ok(());
-        };
-        let installed = self.claude_code(false).await;
-        if let (true, Some(claude)) = (installed.installed, installed.path.as_deref())
-            && connection.folder.is_dir()
-        {
-            let path_var = detect::shell_path_or_default().await;
-            let run = mcp::run(Path::new(claude), &connection.folder, &path_var, &mcp::remove_args(&connection.server)).await?;
-            if !run.ok && !mcp::says_not_found(&run.output) {
-                let detail = mcp::redact(&run.output, None);
-                return Err(BridgeError::new("claude_failed", format!("Claude Code couldn't remove the connection: {detail}")));
-            }
-        }
-        if let Ok(token) = self.token(&spec.user_id) {
-            match self.api.delete_api_key(&token, workspace_id, &connection.key_id).await {
-                Ok(()) | Err(ApiError::Unauthorized) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        let none_left = {
-            let mut store = self.claude.lock().unwrap();
-            store.connections.remove(&spec.id);
-            store.save(&self.claude_file)?;
-            store.connections.is_empty()
-        };
-        if none_left {
-            hooks::uninstall(&hooks::settings_path(&self.config.home))?;
-        }
-        self.notify(Change::ClaudeCode);
-        self.notify(Change::Drives);
-        Ok(())
+    /// Whether a key-based connection or Claude Code's switch is left anywhere.
+    fn any_claude_code_left(&self) -> bool {
+        !self.claude.lock().unwrap().connections.is_empty() || !self.claude_code_connected_ids().is_empty()
+    }
+
+    fn claude_code_connected_ids(&self) -> Vec<String> {
+        let agent_files = &self.folders.shared().agent_files;
+        let accounts = self.accounts.lock().unwrap().clone();
+        accounts
+            .accounts
+            .iter()
+            .flat_map(|account| account.workspaces.iter().map(move |ws| drive_host::domain_id(&account.user_id, &ws.id)))
+            .filter(|id| agent_files.claude_code_since(id).is_some())
+            .collect()
     }
 
     pub async fn open_in(&self, workspace_id: &str, app: OpenApp, user_id: Option<&str>) -> BridgeResult<()> {

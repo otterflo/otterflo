@@ -1,0 +1,1015 @@
+//! The root's generated files on this Mac (contracts/agents-anywhere.md, "The generated files",
+//! "Keeping them current", "Connect, per agent"): AGENTS.md, CLAUDE.md and .otterflo/MAP.md as the
+//! API compiles them for the person (`GET …/agent-files`, with its ETag), and the pointer file of
+//! each agent whose Connect switch is on, naming the client the app made for that file. They are
+//! Otterflo's: written read only and locked, put back within 2 seconds when something changes or
+//! deletes one, rebuilt within seconds of an `agent-files` event on `GET /v1/me/events`, and
+//! removed when the folder is turned off or the account signs out.
+//!
+//! - `generated`: the files on disk, their record, moving the person's own aside.
+//! - `lock`: `0444` and `chflags uchg`.
+//! - `pointers`: each agent's pointer file.
+//! - `client`: the API's calls and the event stream's parser.
+//! - `upgrade`: the key-based Claude Code connection, and old files as personal instructions.
+//!
+//! A workspace folder's root is its folder; a drive's is `<domain id>/generated/` in the App Group
+//! container, which the drive's extension shows at the drive's top (stream 8).
+
+pub mod client;
+pub mod generated;
+pub mod lock;
+pub mod pointers;
+pub mod upgrade;
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use self::client::{ApiFile, AppClient, Fetched, FilesClient, SseEvent, SseParser};
+use self::generated::{Kind, Planned};
+use self::pointers::Pointer;
+use crate::accounts::keychain::SecretStore;
+use crate::api::ApiError;
+
+/// How often the roots are checked for a file someone changed or deleted.
+const CHECK_EVERY: Duration = Duration::from_secs(2);
+/// A root's files are rebuilt at most this often.
+const REBUILD_AT_MOST: Duration = Duration::from_secs(5);
+/// One file is put back at most this often.
+const RESTORE_GAP: Duration = Duration::from_secs(5);
+/// After this many restores of one file in a minute, the app stops and says so.
+const MAX_RESTORES: usize = 10;
+/// A drive's files are read again this often without an event (a folder's: its housekeeping).
+const DRIVE_EVERY: Duration = Duration::from_secs(30 * 60);
+/// The event stream sends a comment every 25 seconds: this long with nothing means it is gone.
+const STREAM_IDLE: Duration = Duration::from_secs(60);
+/// The CLIs on this Mac are looked for again after this long.
+const DETECT_FOR: Duration = Duration::from_secs(60);
+
+/// Where a root is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Target {
+    Folder,
+    Drive,
+}
+
+impl Target {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Drive => "drive",
+        }
+    }
+}
+
+/// A root the app keeps the files of: a workspace folder, or a drive's staging folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceSpec {
+    /// `<userId>.<workspaceId>`, the drive's or folder's id.
+    pub id: String,
+    pub user_id: String,
+    pub workspace_id: String,
+    pub root: PathBuf,
+    pub target: Target,
+}
+
+#[derive(Debug, Default)]
+struct Place {
+    spec: Option<PlaceSpec>,
+    etag: Option<String>,
+    generation: u64,
+    /// The API's files as last fetched: what a restore writes back.
+    files: Vec<ApiFile>,
+    built: Option<Instant>,
+    /// A rebuild waits for the 5 seconds to pass.
+    scheduled: bool,
+    /// When each file was last put back, for the last minute.
+    restores: HashMap<String, VecDeque<Instant>>,
+    /// Files that kept changing: not put back again until the next rebuild.
+    stuck: HashSet<String>,
+    problem: Option<String>,
+    /// The person isn't in the workspace any more (`404`).
+    gone: bool,
+}
+
+impl Place {
+    /// The restore bookkeeping for the files that drifted: whether to put any back now (each at
+    /// most once every 5 seconds), and whether one just became stuck (put back 10 times in a
+    /// minute: left alone until the next rebuild, with D18b's message).
+    fn plan_restores(&mut self, drifted: &[String], now: Instant) -> (bool, bool) {
+        let (mut restore, mut newly_stuck) = (false, false);
+        for path in drifted {
+            if self.stuck.contains(path) {
+                continue;
+            }
+            let times = self.restores.entry(path.clone()).or_default();
+            while times.front().is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60)) {
+                times.pop_front();
+            }
+            if times.back().is_some_and(|at| now.duration_since(*at) < RESTORE_GAP) {
+                continue;
+            }
+            if times.len() >= MAX_RESTORES {
+                self.stuck.insert(path.clone());
+                let name = path.rsplit('/').next().unwrap_or(path);
+                self.problem = Some(format!("Something keeps changing {name} on this Mac."));
+                newly_stuck = true;
+                continue;
+            }
+            times.push_back(now);
+            restore = true;
+        }
+        (restore, newly_stuck)
+    }
+}
+
+/// The client the app made for a pointer file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientRef {
+    pub client_id: String,
+    #[serde(default)]
+    pub callback_port: Option<u16>,
+    /// `waiting` or `signedIn`, as the API last said.
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// A file of the person's that went to `.otterflo/your-files/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedFile {
+    pub path: String,
+    pub to: String,
+}
+
+/// A root's Connect switches, kept in `agents.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Switches {
+    /// The workspace's slug: Gemini CLI's server is `otterflo-<slug>`.
+    #[serde(default)]
+    pub slug: String,
+    /// The agents turned on, with when (RFC 3339).
+    #[serde(default)]
+    pub agents: BTreeMap<String, String>,
+    /// By pointer file: the client the app made for it.
+    #[serde(default)]
+    pub clients: BTreeMap<String, ClientRef>,
+    /// The person's own files moved aside, until they say Add or Not now.
+    #[serde(default)]
+    pub moved: Vec<MovedFile>,
+    /// A one-time line for the Agents card ("Claude Code now signs in to Otterflo…").
+    #[serde(default)]
+    pub notice: Option<String>,
+    /// Why the last switch failed.
+    #[serde(default)]
+    pub failed: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SwitchFile {
+    #[serde(default)]
+    places: BTreeMap<String, Switches>,
+}
+
+/// One agent's row on the Agents card (`agents(workspaceId)`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRow {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Its pointer file at the root.
+    pub file: &'static str,
+    pub found: bool,
+    pub version: Option<String>,
+    pub install_url: &'static str,
+    pub on: bool,
+    /// `off`, `waiting` (the pointer is written, no sign-in yet), `signedIn`, `failed`.
+    pub state: &'static str,
+    /// Why, for `failed`.
+    pub message: Option<String>,
+    /// What to do once, for `waiting`.
+    pub first_steps: Option<String>,
+    /// The name its tools are under: `otterflo`, Gemini CLI's `otterflo-<slug>`.
+    pub server: String,
+}
+
+/// The Agents card (Settings › This Mac), for one workspace on this Mac.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentsView {
+    pub workspace_id: String,
+    pub target: Option<Target>,
+    pub root: Option<String>,
+    /// The MCP server's address, for agents without a pointer file ("copy the address").
+    pub server_url: String,
+    pub agents: Vec<AgentRow>,
+    /// "Something keeps changing AGENTS.md on this Mac.", or why the files couldn't be read.
+    pub problem: Option<String>,
+    pub moved: Vec<MovedView>,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedView {
+    pub path: String,
+    pub to: String,
+    /// What the card says of it.
+    pub message: String,
+    /// AGENTS.md or CLAUDE.md: "Add to my instructions" is offered.
+    pub instructions: bool,
+}
+
+type Notifier = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Debug, Clone, Default)]
+struct Found {
+    at: Option<Instant>,
+    agents: HashMap<&'static str, (bool, Option<String>)>,
+}
+
+/// The generated files of every root on this Mac.
+pub struct AgentFiles {
+    client: FilesClient,
+    /// The API's public address: the MCP server's addresses start with it.
+    api_url: String,
+    device: String,
+    home: PathBuf,
+    switches_file: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+    places: Mutex<HashMap<String, Place>>,
+    switches: Mutex<SwitchFile>,
+    refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    streams: Mutex<HashSet<String>>,
+    watching: AtomicBool,
+    notifier: Mutex<Option<Notifier>>,
+    /// Tells a drive's extension its items changed (`signalEnumerator(for: .workingSet)`).
+    drive_signal: Mutex<Option<DriveSignal>>,
+    found: Mutex<Found>,
+}
+
+type DriveSignal = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Beside a drive's `generated/` folder: the repo folders the extension makes read only
+/// (`{ "version": 1, "repos": ["/Development/web"] }`), read by `SharedFiles.swift`.
+pub const REPOS_FILE: &str = "repos.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReposFile {
+    pub version: u32,
+    pub repos: Vec<String>,
+}
+
+/// Writes a drive's repo folders when they changed; true when it did.
+pub fn write_repos(dir: &Path, mut repos: Vec<String>) -> anyhow::Result<bool> {
+    repos.sort();
+    repos.dedup();
+    let file = dir.join(REPOS_FILE);
+    let next = ReposFile { version: 1, repos };
+    let current = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice::<ReposFile>(&bytes).ok());
+    if current.as_ref() == Some(&next) {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(dir)?;
+    crate::files::write_private(&file, &serde_json::to_vec_pretty(&next)?)?;
+    Ok(true)
+}
+
+/// The kind of a file the API compiles.
+fn kind_of(path: &str) -> Kind {
+    match path {
+        "CLAUDE.md" => Kind::Claude,
+        ".otterflo/MAP.md" => Kind::Map,
+        _ => Kind::Agents,
+    }
+}
+
+/// Every file a root has now: the API's, then each pointer file with a switch on.
+pub fn plan(files: &[ApiFile], switches: &Switches, api_url: &str, workspace_id: &str) -> Vec<Planned> {
+    let mut planned: Vec<Planned> = files.iter().map(|file| Planned { path: file.path.clone(), content: file.content.clone(), kind: kind_of(&file.path) }).collect();
+    let mut files_on: Vec<&'static str> = Vec::new();
+    for agent in switches.agents.keys() {
+        if let Some(entry) = pointers::find(agent)
+            && !files_on.contains(&entry.file)
+        {
+            files_on.push(entry.file);
+        }
+    }
+    for file in files_on {
+        let Some(client) = switches.clients.get(file) else { continue };
+        let pointer = Pointer {
+            server_url: pointers::server_url(api_url, workspace_id),
+            client_id: client.client_id.clone(),
+            callback_port: client.callback_port,
+            slug: switches.slug.clone(),
+        };
+        if let Some(content) = pointers::content(file, &pointer) {
+            planned.push(Planned { path: file.to_string(), content, kind: Kind::Pointer });
+        }
+    }
+    planned
+}
+
+fn now_rfc3339() -> String {
+    crate::claude_code::now_rfc3339()
+}
+
+impl AgentFiles {
+    pub fn new(api_url: &url::Url, user_agent: &str, device: &str, home: &Path, data_dir: &Path, secrets: Arc<dyn SecretStore>) -> anyhow::Result<Arc<Self>> {
+        let switches_file = data_dir.join("agents.json");
+        let switches = std::fs::read(&switches_file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        Ok(Arc::new(Self {
+            client: FilesClient::new(api_url.clone(), user_agent)?,
+            api_url: api_url.as_str().trim_end_matches('/').to_string(),
+            device: device.to_string(),
+            home: home.to_path_buf(),
+            switches_file,
+            secrets,
+            places: Mutex::new(HashMap::new()),
+            switches: Mutex::new(switches),
+            refreshing: Mutex::new(HashMap::new()),
+            streams: Mutex::new(HashSet::new()),
+            watching: AtomicBool::new(false),
+            notifier: Mutex::new(None),
+            drive_signal: Mutex::new(None),
+            found: Mutex::new(Found::default()),
+        }))
+    }
+
+    pub fn set_notifier(&self, notifier: impl Fn() + Send + Sync + 'static) {
+        *self.notifier.lock().unwrap() = Some(Arc::new(notifier));
+    }
+
+    /// How a drive's extension hears that its generated files or repo folders changed.
+    pub fn set_drive_signal(&self, signal: impl Fn(&str) + Send + Sync + 'static) {
+        *self.drive_signal.lock().unwrap() = Some(Arc::new(signal));
+    }
+
+    fn signal_drive(&self, spec: &PlaceSpec) {
+        if spec.target != Target::Drive {
+            return;
+        }
+        let signal = self.drive_signal.lock().unwrap().clone();
+        if let Some(signal) = signal {
+            signal(&spec.id);
+        }
+    }
+
+    fn changed(&self) {
+        let notifier = self.notifier.lock().unwrap().clone();
+        if let Some(notifier) = notifier {
+            notifier();
+        }
+    }
+
+    fn switches_of(&self, id: &str) -> Switches {
+        self.switches.lock().unwrap().places.get(id).cloned().unwrap_or_default()
+    }
+
+    fn update_switches(&self, id: &str, change: impl FnOnce(&mut Switches)) -> anyhow::Result<()> {
+        let mut file = self.switches.lock().unwrap();
+        change(file.places.entry(id.to_string()).or_default());
+        crate::files::write_private(&self.switches_file, &serde_json::to_vec_pretty(&*file)?)
+    }
+
+    fn spec(&self, id: &str) -> Option<PlaceSpec> {
+        self.places.lock().unwrap().get(id).and_then(|place| place.spec.clone())
+    }
+
+    /// The root of a workspace on this Mac, by its id.
+    pub fn place_for(&self, user_id: &str, workspace_id: &str) -> Option<PlaceSpec> {
+        self.places.lock().unwrap().values().filter_map(|place| place.spec.clone()).find(|spec| spec.user_id == user_id && spec.workspace_id == workspace_id)
+    }
+
+    /// A root starts being kept: its files are read now, and the account's event stream runs.
+    pub fn register(self: &Arc<Self>, spec: PlaceSpec) {
+        let fresh = {
+            let mut places = self.places.lock().unwrap();
+            let place = places.entry(spec.id.clone()).or_default();
+            let fresh = place.spec.as_ref() != Some(&spec);
+            if fresh {
+                *place = Place { spec: Some(spec.clone()), ..Place::default() };
+            }
+            fresh
+        };
+        self.ensure_watching();
+        self.ensure_stream(&spec.user_id);
+        if fresh {
+            let me = self.clone();
+            let id = spec.id.clone();
+            tokio::spawn(async move {
+                if let Err(error) = me.refresh(&id, true).await {
+                    tracing::warn!("agent files of {id}: {error}");
+                }
+            });
+        }
+    }
+
+    /// Drives on this Mac now: each one's staging folder is kept, and a drive that went is forgotten.
+    pub fn sync_drives(self: &Arc<Self>, drives: Vec<PlaceSpec>) {
+        let known: Vec<String> = self
+            .places
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|place| place.spec.as_ref())
+            .filter(|spec| spec.target == Target::Drive)
+            .map(|spec| spec.id.clone())
+            .collect();
+        for id in known {
+            if !drives.iter().any(|drive| drive.id == id) {
+                self.forget(&id);
+            }
+        }
+        for drive in drives {
+            self.register(drive);
+        }
+    }
+
+    /// A root stops being kept (the folder was turned off, the account signed out): every
+    /// generated file goes, every switch turns off, and the app's clients for it are deleted,
+    /// which ends their connections.
+    pub fn forget(self: &Arc<Self>, id: &str) {
+        let spec = self.places.lock().unwrap().remove(id).and_then(|place| place.spec);
+        let switches = {
+            let mut file = self.switches.lock().unwrap();
+            let taken = file.places.remove(id).unwrap_or_default();
+            if let Ok(bytes) = serde_json::to_vec_pretty(&*file) {
+                let _ = crate::files::write_private(&self.switches_file, &bytes);
+            }
+            taken
+        };
+        let Some(spec) = spec else { return };
+        if let Err(error) = generated::remove_all(&spec.root) {
+            tracing::warn!("agent files of {id}: {error}");
+        }
+        if spec.target == Target::Drive
+            && let Some(dir) = spec.root.parent()
+        {
+            let _ = std::fs::remove_file(dir.join(REPOS_FILE));
+        }
+        self.signal_drive(&spec);
+        // The session may be ending: its token is read now, the calls made after.
+        if let Some(token) = self.secrets.get(&spec.user_id).ok().flatten() {
+            let client = self.client.clone();
+            tokio::spawn(async move {
+                for client_ref in switches.clients.values() {
+                    let _ = client.delete_client(&token, &spec.workspace_id, &client_ref.client_id).await;
+                }
+            });
+        }
+        self.changed();
+    }
+
+    /// Reads the root's files from the API (with the ETag the app has) and writes them, with the
+    /// pointer files. At most once every 5 seconds: a call sooner is done once that passes, unless
+    /// `now` (a switch, a start).
+    pub async fn refresh(self: &Arc<Self>, id: &str, now: bool) -> anyhow::Result<()> {
+        if !now {
+            let wait = {
+                let mut places = self.places.lock().unwrap();
+                let Some(place) = places.get_mut(id) else { return Ok(()) };
+                let wait = place.built.map(|at| REBUILD_AT_MOST.saturating_sub(at.elapsed())).unwrap_or_default();
+                if !wait.is_zero() {
+                    if place.scheduled {
+                        return Ok(());
+                    }
+                    place.scheduled = true;
+                }
+                wait
+            };
+            if !wait.is_zero() {
+                let me = self.clone();
+                let id = id.to_string();
+                tokio::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    if let Some(place) = me.places.lock().unwrap().get_mut(&id) {
+                        place.scheduled = false;
+                    }
+                    if let Err(error) = me.rebuild(&id).await {
+                        tracing::warn!("agent files of {id}: {error}");
+                    }
+                });
+                return Ok(());
+            }
+        }
+        self.rebuild(id).await
+    }
+
+    /// The read and the write, one at a time per root.
+    async fn rebuild(&self, id: &str) -> anyhow::Result<()> {
+        let gate = self.refreshing.lock().unwrap().entry(id.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone();
+        let _turn = gate.lock().await;
+        let Some(spec) = self.spec(id) else { return Ok(()) };
+        let token = self.secrets.get(&spec.user_id).ok().flatten().ok_or_else(|| anyhow::anyhow!("signed out"))?;
+        let etag = self.places.lock().unwrap().get(id).and_then(|place| place.etag.clone());
+        let fetched = self.client.agent_files(&token, &spec.workspace_id, spec.target.as_str(), &self.device, etag.as_deref()).await;
+        match fetched {
+            Ok(Fetched::Files { etag, generation, files }) => {
+                if let Some(place) = self.places.lock().unwrap().get_mut(id) {
+                    place.etag = etag;
+                    place.generation = generation;
+                    place.files = files;
+                    place.gone = false;
+                }
+            }
+            Ok(Fetched::NotModified) => {}
+            Ok(Fetched::Gone) => {
+                // Out of the workspace: what it said of their access is wrong now.
+                if let Some(place) = self.places.lock().unwrap().get_mut(id) {
+                    place.gone = true;
+                    place.files.clear();
+                    place.etag = None;
+                }
+                let root = spec.root.clone();
+                let _ = tokio::task::spawn_blocking(move || generated::remove_all(&root)).await;
+                self.signal_drive(&spec);
+                self.changed();
+                return Ok(());
+            }
+            Err(error) => {
+                // The files stay as they are; the next event, start or half hour tries again.
+                if let Some(place) = self.places.lock().unwrap().get_mut(id) {
+                    place.problem = Some(format!("The files for agents couldn't be read: {error}"));
+                }
+                return Err(error.into());
+            }
+        }
+        // A drive's repo folders are read only there: the extension reads them beside its files.
+        if spec.target == Target::Drive
+            && let Some(dir) = spec.root.parent()
+        {
+            match self.client.repo_folders(&token, &spec.workspace_id).await {
+                Ok(repos) => match write_repos(dir, repos) {
+                    Ok(true) => self.signal_drive(&spec),
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!("repo folders of {id}: {error}"),
+                },
+                Err(error) => tracing::debug!("repo folders of {id}: {error}"),
+            }
+        }
+        self.write(id, &spec).await
+    }
+
+    /// Writes the root's planned files (the API's as last read, and the pointer files).
+    async fn write(&self, id: &str, spec: &PlaceSpec) -> anyhow::Result<()> {
+        let files = self.places.lock().unwrap().get(id).map(|place| place.files.clone()).unwrap_or_default();
+        if files.is_empty() {
+            return Ok(());
+        }
+        let planned = plan(&files, &self.switches_of(id), &self.api_url, &spec.workspace_id);
+        let root = spec.root.clone();
+        let applied = tokio::task::spawn_blocking(move || generated::apply(&root, &planned)).await??;
+        {
+            let mut places = self.places.lock().unwrap();
+            if let Some(place) = places.get_mut(id) {
+                place.built = Some(Instant::now());
+                place.stuck.clear();
+                place.problem = None;
+            }
+        }
+        if !applied.moved.is_empty() {
+            self.update_switches(id, |entry| {
+                for (path, to) in &applied.moved {
+                    entry.moved.push(MovedFile { path: path.clone(), to: to.clone() });
+                }
+            })?;
+        }
+        if !applied.written.is_empty() || !applied.removed.is_empty() || !applied.moved.is_empty() {
+            self.signal_drive(spec);
+            self.changed();
+        }
+        Ok(())
+    }
+
+    fn ensure_watching(self: &Arc<Self>) {
+        if self.watching.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(CHECK_EVERY).await;
+                let ids: Vec<String> = me.places.lock().unwrap().keys().cloned().collect();
+                for id in ids {
+                    me.check(&id).await;
+                }
+            }
+        });
+    }
+
+    /// Puts back what someone changed, deleted or unlocked; and reads a drive's files every half hour.
+    async fn check(self: &Arc<Self>, id: &str) {
+        let Some(spec) = self.spec(id) else { return };
+        let (built, gone) = self.places.lock().unwrap().get(id).map(|place| (place.built, place.gone)).unwrap_or((None, true));
+        if gone {
+            return;
+        }
+        let Some(built) = built else { return };
+        if spec.target == Target::Drive && built.elapsed() > DRIVE_EVERY {
+            let _ = self.refresh(id, false).await;
+            return;
+        }
+        let root = spec.root.clone();
+        let Ok(drifted) = tokio::task::spawn_blocking(move || generated::drifted(&root)).await else { return };
+        if drifted.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = drifted.into_iter().map(|(path, _)| path).collect();
+        let (restore, newly_stuck) = {
+            let mut places = self.places.lock().unwrap();
+            let Some(place) = places.get_mut(id) else { return };
+            place.plan_restores(&paths, Instant::now())
+        };
+        if !restore {
+            if newly_stuck {
+                self.changed();
+            }
+            return;
+        }
+        let problem = self.places.lock().unwrap().get(id).and_then(|place| place.problem.clone());
+        if let Err(error) = self.write(id, &spec).await {
+            tracing::warn!("agent files of {id}: putting a file back: {error}");
+        }
+        // A stuck file's message stays until its next rebuild from the API.
+        if let Some(problem) = problem
+            && let Some(place) = self.places.lock().unwrap().get_mut(id)
+        {
+            place.problem = Some(problem);
+        }
+    }
+
+    fn has_places_for(&self, user_id: &str) -> bool {
+        self.places.lock().unwrap().values().any(|place| place.spec.as_ref().is_some_and(|spec| spec.user_id == user_id))
+    }
+
+    fn ensure_stream(self: &Arc<Self>, user_id: &str) {
+        if !self.streams.lock().unwrap().insert(user_id.to_string()) {
+            return;
+        }
+        let me = self.clone();
+        let user_id = user_id.to_string();
+        tokio::spawn(async move {
+            me.stream(&user_id).await;
+            me.streams.lock().unwrap().remove(&user_id);
+        });
+    }
+
+    /// `GET /v1/me/events` for one account while it has a root here, reconnecting with the last
+    /// event's id: a stream that missed events is told to rebuild (`reasons: ["missed"]`).
+    async fn stream(self: &Arc<Self>, user_id: &str) {
+        let mut last_id: Option<String> = None;
+        let mut backoff = Duration::from_secs(1);
+        while self.has_places_for(user_id) {
+            let Some(token) = self.secrets.get(user_id).ok().flatten() else {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                continue;
+            };
+            match self.client.events(&token, last_id.as_deref()).await {
+                Ok(mut response) => {
+                    backoff = Duration::from_secs(1);
+                    let mut parser = SseParser::from_last(last_id.clone());
+                    let mut pending: Vec<u8> = Vec::new();
+                    while let Ok(Ok(Some(bytes))) = tokio::time::timeout(STREAM_IDLE, response.chunk()).await {
+                        pending.extend_from_slice(&bytes);
+                        // Only whole characters: a chunk may end inside one.
+                        let valid = match std::str::from_utf8(&pending) {
+                            Ok(text) => text.len(),
+                            Err(error) => error.valid_up_to(),
+                        };
+                        let text = String::from_utf8_lossy(&pending[..valid]).into_owned();
+                        pending.drain(..valid);
+                        for event in parser.feed(&text) {
+                            self.handle(user_id, &event);
+                        }
+                        last_id = parser.last_id.clone();
+                        if !self.has_places_for(user_id) {
+                            return;
+                        }
+                    }
+                }
+                Err(ApiError::Unauthorized | ApiError::Status { status: 403, .. }) => tokio::time::sleep(Duration::from_secs(60)).await,
+                Err(_) => {
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(Duration::from_secs(60));
+                }
+            }
+        }
+    }
+
+    fn handle(self: &Arc<Self>, user_id: &str, event: &SseEvent) {
+        let data: serde_json::Value = serde_json::from_str(&event.data).unwrap_or_default();
+        let Some(workspace_id) = data.get("workspaceId").and_then(|value| value.as_str()) else { return };
+        let Some(spec) = self.place_for(user_id, workspace_id) else { return };
+        let me = self.clone();
+        match event.event.as_str() {
+            "agent-files" => {
+                tokio::spawn(async move {
+                    if let Err(error) = me.refresh(&spec.id, false).await {
+                        tracing::warn!("agent files of {}: {error}", spec.id);
+                    }
+                });
+            }
+            "agent-connections" => {
+                tokio::spawn(async move {
+                    me.read_client_states(&spec).await;
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Each pointer file's client state (`waiting`, `signedIn`), as the API says now.
+    async fn read_client_states(&self, spec: &PlaceSpec) {
+        let Some(token) = self.secrets.get(&spec.user_id).ok().flatten() else { return };
+        let Ok(clients) = self.client.clients(&token, &spec.workspace_id).await else { return };
+        let _ = self.update_switches(&spec.id, |entry| {
+            for client_ref in entry.clients.values_mut() {
+                client_ref.state = clients.iter().find(|client: &&AppClient| client.client_id == client_ref.client_id).and_then(|client| client.state.clone());
+            }
+        });
+        self.changed();
+    }
+
+    // --- the Agents card --------------------------------------------------------------------------
+
+    /// Which agents' CLIs are on this Mac, with Claude Code's and Codex's versions.
+    async fn found(&self) -> HashMap<&'static str, (bool, Option<String>)> {
+        {
+            let found = self.found.lock().unwrap();
+            if found.at.is_some_and(|at| at.elapsed() < DETECT_FOR) {
+                return found.agents.clone();
+            }
+        }
+        let path_var = crate::claude_code::detect::shell_path_or_default().await;
+        let mut agents = HashMap::new();
+        let claude = crate::claude_code::detect::detect(&self.home).await;
+        agents.insert("claude-code", (claude.installed, claude.version));
+        let (codex, codex_version) = crate::codex::detect::detect(&self.home, &path_var).await;
+        agents.insert("codex", (codex.is_some(), codex_version));
+        for entry in pointers::AGENTS.iter().filter(|entry| !matches!(entry.agent, "claude-code" | "codex")) {
+            let here = crate::claude_code::detect::find_named_in(Some(&path_var), entry.command, &[], crate::claude_code::detect::executable).is_some();
+            agents.insert(entry.agent, (here, None));
+        }
+        let mut found = self.found.lock().unwrap();
+        found.at = Some(Instant::now());
+        found.agents = agents.clone();
+        agents
+    }
+
+    /// The Agents card for a workspace's root on this Mac (none: the workspace isn't on this Mac).
+    pub async fn agents(&self, user_id: &str, workspace_id: &str) -> AgentsView {
+        let spec = self.place_for(user_id, workspace_id);
+        let switches = spec.as_ref().map(|spec| self.switches_of(&spec.id)).unwrap_or_default();
+        let found = self.found().await;
+        let problem = spec.as_ref().and_then(|spec| self.places.lock().unwrap().get(&spec.id).and_then(|place| place.problem.clone()));
+        let root = spec.as_ref().map(|spec| spec.root.display().to_string());
+        let agents: Vec<AgentRow> = pointers::AGENTS
+            .iter()
+            .map(|entry| {
+                let on = switches.agents.contains_key(entry.agent);
+                let client = switches.clients.get(entry.file);
+                let failed = switches.failed.get(entry.agent).cloned();
+                let state = if failed.is_some() {
+                    "failed"
+                } else if !on {
+                    "off"
+                } else if client.and_then(|client| client.state.as_deref()) == Some("signedIn") {
+                    "signedIn"
+                } else {
+                    "waiting"
+                };
+                let server = pointers::server_name(entry.agent, &switches.slug);
+                let (here, version) = found.get(entry.agent).cloned().unwrap_or((false, None));
+                AgentRow {
+                    id: entry.agent,
+                    name: entry.name,
+                    file: entry.file,
+                    found: here,
+                    version,
+                    install_url: entry.install_url,
+                    on,
+                    state,
+                    message: failed,
+                    first_steps: (state == "waiting")
+                        .then(|| entry.first_steps.replace("{root}", root.as_deref().map(|root| self.tilde(root)).as_deref().unwrap_or("the folder")).replace("{server}", &server)),
+                    server,
+                }
+            })
+            .collect();
+        let moved = switches
+            .moved
+            .iter()
+            .map(|moved| {
+                let instructions = matches!(moved.path.as_str(), "AGENTS.md" | "CLAUDE.md");
+                let message = if instructions {
+                    format!("Otterflo writes {} here now. Yours is kept in .otterflo/your-files. Add it to your instructions?", moved.path)
+                } else {
+                    let agent = pointers::readers(&moved.path).next().map(|entry| entry.name).unwrap_or("the agent");
+                    let hint = if moved.path == ".mcp.json" { " Add them in Claude Code with claude mcp add --scope user." } else { "" };
+                    format!("Your {} is kept in .otterflo/your-files: your other servers belong in {agent}'s own settings now.{hint}", moved.path)
+                };
+                MovedView { path: moved.path.clone(), to: moved.to.clone(), message, instructions }
+            })
+            .collect();
+        AgentsView {
+            workspace_id: workspace_id.to_string(),
+            target: spec.as_ref().map(|spec| spec.target),
+            root,
+            server_url: pointers::server_url(&self.api_url, workspace_id),
+            problem,
+            moved,
+            // The upgrade's notice says to sign in once: it goes when Claude Code has.
+            notice: switches.notice.clone().filter(|_| !agents.iter().any(|row| row.id == "claude-code" && row.state == "signedIn")),
+            agents,
+        }
+    }
+
+    fn tilde(&self, path: &str) -> String {
+        match Path::new(path).strip_prefix(&self.home) {
+            Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => path.to_string(),
+        }
+    }
+
+    /// Turns an agent's Connect on or off. On: the client for its pointer file (made once per
+    /// file and device), then the file, locked. Off: the file goes once no agent reading it is on,
+    /// then its client, which ends its connections.
+    pub async fn set_agent(self: &Arc<Self>, user_id: &str, workspace_id: &str, slug: &str, agent: &str, on: bool) -> Result<(), ApiError> {
+        let entry = pointers::find(agent).ok_or_else(|| ApiError::Status { status: 400, code: "invalid".into(), message: format!("{agent} has no pointer file Otterflo writes.") })?;
+        let spec = self.place_for(user_id, workspace_id).ok_or_else(|| ApiError::Status {
+            status: 404,
+            code: "not_a_drive".into(),
+            message: "Turn this workspace on as a drive or a folder first.".into(),
+        })?;
+        let token = self.secrets.get(user_id).ok().flatten().ok_or(ApiError::Unauthorized)?;
+        let switches = self.switches_of(&spec.id);
+        if on {
+            if !switches.clients.contains_key(entry.file) {
+                let made = self.client.create_client(&token, workspace_id, entry.client_agent, &self.device).await;
+                let made = match made {
+                    Ok(made) => made,
+                    Err(error) => {
+                        let _ = self.update_switches(&spec.id, |entry_switches| {
+                            entry_switches.failed.insert(agent.to_string(), format!("The connection couldn't be set up: {error}"));
+                        });
+                        self.changed();
+                        return Err(error);
+                    }
+                };
+                let _ = self.update_switches(&spec.id, |entry_switches| {
+                    entry_switches.clients.insert(entry.file.to_string(), ClientRef { client_id: made.client_id, callback_port: made.callback_port, state: made.state });
+                });
+            }
+            let _ = self.update_switches(&spec.id, |entry_switches| {
+                entry_switches.slug = slug.to_string();
+                entry_switches.failed.remove(agent);
+                entry_switches.agents.entry(agent.to_string()).or_insert_with(now_rfc3339);
+            });
+        } else {
+            let still_read = pointers::readers(entry.file).any(|reader| reader.agent != agent && switches.agents.contains_key(reader.agent));
+            let _ = self.update_switches(&spec.id, |entry_switches| {
+                entry_switches.agents.remove(agent);
+                entry_switches.failed.remove(agent);
+                if !still_read {
+                    entry_switches.clients.remove(entry.file);
+                }
+            });
+            // The file goes first, so the agent's saved sign-in stops at once.
+            if let Err(error) = self.write(&spec.id, &spec).await {
+                tracing::warn!("agent files of {}: {error}", spec.id);
+            }
+            if !still_read
+                && let Some(client_ref) = switches.clients.get(entry.file)
+            {
+                self.client.delete_client(&token, workspace_id, &client_ref.client_id).await?;
+            }
+            self.changed();
+            return Ok(());
+        }
+        let result = self.refresh(&spec.id, true).await;
+        if let Err(error) = result {
+            let _ = self.update_switches(&spec.id, |entry_switches| {
+                entry_switches.failed.insert(agent.to_string(), format!("The file couldn't be written: {error}"));
+            });
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Whether Claude Code's switch is on, and since when: the drives' `claudeCode` field.
+    pub fn claude_code_since(&self, id: &str) -> Option<String> {
+        self.switches_of(id).agents.get("claude-code").cloned()
+    }
+
+    /// A one-time line for the Agents card.
+    pub fn set_notice(&self, id: &str, notice: Option<&str>) {
+        let _ = self.update_switches(id, |entry| entry.notice = notice.map(str::to_string));
+        self.changed();
+    }
+
+    /// "Not now" on a moved file: the card stops offering it.
+    pub fn dismiss_moved(&self, id: &str, path: &str) {
+        let _ = self.update_switches(id, |entry| entry.moved.retain(|moved| moved.path != path));
+        self.changed();
+    }
+
+    /// "Add to my instructions": a moved AGENTS.md or CLAUDE.md, added to the end of the person's
+    /// own instructions (`PUT …/instructions/personal`).
+    pub async fn add_moved_to_instructions(&self, user_id: &str, workspace_id: &str, path: &str) -> Result<(), ApiError> {
+        let invalid = |message: String| ApiError::Status { status: 400, code: "invalid".into(), message };
+        let spec = self.place_for(user_id, workspace_id).ok_or_else(|| invalid("This workspace isn't on this Mac.".into()))?;
+        let moved = self.switches_of(&spec.id).moved.into_iter().find(|moved| moved.path == path).ok_or_else(|| invalid(format!("No {path} of yours was moved here.")))?;
+        let text = std::fs::read_to_string(spec.root.join(&moved.to)).map_err(|_| invalid(format!("{} isn't there any more.", moved.to)))?;
+        let token = self.secrets.get(user_id).ok().flatten().ok_or(ApiError::Unauthorized)?;
+        let (current, version) = self.client.personal_instructions(&token, workspace_id).await?;
+        let joined = upgrade::with_old_file(&current, &text, path).map_err(invalid)?;
+        self.client.put_personal_instructions(&token, workspace_id, &joined, version).await?;
+        self.dismiss_moved(&spec.id, path);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, content: &str) -> ApiFile {
+        ApiFile { path: path.into(), content: content.into() }
+    }
+
+    #[test]
+    fn plans_the_apis_files_and_one_pointer_file_per_file_with_a_switch_on() {
+        let files = [file("AGENTS.md", "a"), file("CLAUDE.md", "c"), file(".otterflo/MAP.md", "m")];
+        let mut switches = Switches { slug: "acme".into(), ..Switches::default() };
+        let planned = plan(&files, &switches, "http://api.otterflo.localhost:4300", "w1");
+        assert_eq!(planned.iter().map(|file| (file.path.as_str(), file.kind)).collect::<Vec<_>>(), [("AGENTS.md", Kind::Agents), ("CLAUDE.md", Kind::Claude), (".otterflo/MAP.md", Kind::Map)]);
+
+        // Claude Code and VS Code both on: one .mcp.json. Codex on but its client not made yet: no file.
+        for agent in ["claude-code", "github-copilot", "codex"] {
+            switches.agents.insert(agent.into(), "2026-11-28T10:00:00Z".into());
+        }
+        switches.clients.insert(".mcp.json".into(), ClientRef { client_id: "c1".into(), callback_port: Some(47312), state: None });
+        let planned = plan(&files, &switches, "http://api.otterflo.localhost:4300", "w1");
+        let pointers: Vec<&Planned> = planned.iter().filter(|file| file.kind == Kind::Pointer).collect();
+        assert_eq!(pointers.len(), 1);
+        assert_eq!(pointers[0].path, ".mcp.json");
+        assert!(pointers[0].content.contains("\"url\": \"http://api.otterflo.localhost:4300/mcp/w/w1\""));
+        assert!(pointers[0].content.contains("\"clientId\": \"c1\""));
+    }
+
+    #[test]
+    fn puts_a_file_back_at_most_every_five_seconds_and_stops_after_ten_in_a_minute() {
+        let mut place = Place::default();
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let agents = ["AGENTS.md".to_string()];
+        assert_eq!(place.plan_restores(&agents, at(0)), (true, false));
+        assert_eq!(place.plan_restores(&agents, at(2)), (false, false), "within 5 seconds of the last");
+        for restore in 1..10 {
+            assert_eq!(place.plan_restores(&agents, at(restore * 5)), (true, false), "restore {restore}");
+        }
+        assert_eq!(place.plan_restores(&agents, at(50)), (false, true));
+        assert_eq!(place.problem.as_deref(), Some("Something keeps changing AGENTS.md on this Mac."));
+        assert_eq!(place.plan_restores(&agents, at(120)), (false, false), "stuck until the next rebuild");
+        // Another file is still put back, and one restored now and then never gets stuck.
+        let claude = [".codex/config.toml".to_string()];
+        for minute in 0..20 {
+            assert!(place.plan_restores(&claude, at(200 + minute * 30)).0);
+        }
+        assert!(!place.stuck.contains(&claude[0]));
+    }
+
+    #[test]
+    fn writes_a_drives_repo_folders_only_when_they_change() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_repos(dir.path(), vec!["/Development/web".into(), "/Development/api".into()]).unwrap());
+        assert!(!write_repos(dir.path(), vec!["/Development/api".into(), "/Development/web".into()]).unwrap());
+        let file: ReposFile = serde_json::from_slice(&std::fs::read(dir.path().join(REPOS_FILE)).unwrap()).unwrap();
+        assert_eq!(file, ReposFile { version: 1, repos: vec!["/Development/api".into(), "/Development/web".into()] });
+        assert!(write_repos(dir.path(), vec![]).unwrap());
+    }
+
+    #[test]
+    fn keeps_switches_in_their_file() {
+        let switches = Switches {
+            slug: "acme".into(),
+            agents: [("claude-code".to_string(), "2026-11-28T10:00:00Z".to_string())].into(),
+            clients: [(".mcp.json".to_string(), ClientRef { client_id: "c1".into(), callback_port: Some(47312), state: Some("waiting".into()) })].into(),
+            moved: vec![MovedFile { path: "AGENTS.md".into(), to: ".otterflo/your-files/AGENTS.md".into() }],
+            notice: Some(upgrade::UPGRADED.into()),
+            failed: BTreeMap::new(),
+        };
+        let file = SwitchFile { places: [("u1.w1".to_string(), switches.clone())].into() };
+        let back: SwitchFile = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
+        assert_eq!(back.places["u1.w1"], switches);
+    }
+}

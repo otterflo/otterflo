@@ -122,6 +122,8 @@ export type SettingsPage =
   | "runners"
   | "runners/new"
   | "agent-rules"
+  // Where runs go (contracts/run-locations.md): the person's run order, and the workspace's bounds.
+  | "runs"
   | "usage"
   | "budgets"
   // Settings › Otterflo Cloud and its Storage page (W126 to W135b; contracts/cloud-services.md).

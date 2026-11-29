@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { RunFallbackDto, RunLocationDto, RunWaitingDto } from '../../run-locations/dto/run-locations.dto.js';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import {
@@ -51,14 +52,21 @@ class RunUsageDto {
 
   @ApiProperty({ type: Number, nullable: true, example: 1.47, description: 'Null when the model has no price in the price table.' })
   costCents: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 240, description: "Seconds of Otterflo's standard sandbox (2 vCPUs, 2 GiB), for runs on its time; null elsewhere. Only where the server counts sandbox time (contracts/run-locations.md)." })
+  sandboxSeconds?: number | null;
 }
 
 class RunSandboxDto {
   @ApiProperty({
-    enum: [...SANDBOX_KINDS, 'mac'],
-    description: '`mac`: the person\'s own Mac (`where: "mac:<id>"`), with their own agent (Claude Code, Codex, Antigravity).',
+    enum: [...SANDBOX_KINDS, 'mac', 'server', 'machine'],
+    description:
+      '`mac`: the person\'s own Mac (`where: "mac:<id>"`), with their own agent (Claude Code, Codex, Antigravity). `machine`: the person\'s own cloud machine (`where: "machine"`), Claude Code on their own Claude plan.',
   })
-  kind: SandboxKind | 'mac';
+  kind: SandboxKind | 'mac' | 'server' | 'machine';
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'With `kind: "machine"`: the person\'s cloud machine.' })
+  machineId?: string;
 
   @ApiPropertyOptional({
     format: 'uuid',
@@ -152,6 +160,18 @@ export class RunDto {
       'and cost, but not its summary, error, files or events.',
   })
   contentHidden: boolean;
+
+  @ApiPropertyOptional({ type: RunLocationDto, nullable: true, description: 'Where the run is placed or ran (contracts/run-locations.md).' })
+  location?: RunLocationDto | null;
+
+  @ApiPropertyOptional({ type: RunFallbackDto, nullable: true })
+  fallback?: RunFallbackDto | null;
+
+  @ApiPropertyOptional({ type: Object, nullable: true, description: '`{ runId }` on a run a move started.' })
+  movedFrom?: { runId: string } | null;
+
+  @ApiPropertyOptional({ type: RunWaitingDto, nullable: true })
+  waiting?: RunWaitingDto | null;
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'The routine that started the run (contracts/routines.md), or null.' })
   routineId: string | null;

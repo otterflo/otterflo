@@ -37,6 +37,9 @@ export const RUN_EVENT_TYPES = [
   'run.finished',
   'run.failed',
   'run.stopped',
+  // The API's own, from placing (contracts/run-locations.md, "Fields and events").
+  'run.rerouted',
+  'run.waiting',
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 

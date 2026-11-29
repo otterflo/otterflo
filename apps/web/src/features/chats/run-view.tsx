@@ -32,6 +32,7 @@ import { ranFor, runnerEnding, runnerWait, type RunnerEnding } from "@/features/
 import { isMacRun, macPlanText } from "@/features/runners/macs";
 import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
 import { useMacRun } from "@/features/runners/use-mac-run";
+import { RunPlaceNoteView } from "@/features/run-locations/run-place-rows";
 import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
 import { ChatLine, ForChip, LineHeader } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
@@ -131,8 +132,13 @@ export function RunView({
 
   const loaded = run.lastSeq > 0;
   const stop = () => void store.stop(runId).catch((error: unknown) => toast.error("Couldn't stop the agent", { description: errorText(error) }));
+  // Where it ran when that isn't where it was sent, and who pays now; or what it waits for (contracts/run-locations.md).
+  const placeNote = (fields: NonNullable<RunState["run"]>) => (
+    <RunPlaceNoteView fields={fields} mine={forViewer} workspaceName={workspace.name} agentName={agentName} harness={fields.agent.harness} />
+  );
   const body = (
     <>
+      {run.run && !run.run.waiting ? placeNote(run.run) : null}
       {loaded
         ? run.blocks.map((block) => {
             if (block.kind === "steps") {
@@ -195,6 +201,8 @@ export function RunView({
           stopping={run.stopping}
           stopKeys={live ? "mod+." : undefined}
         />
+      ) : active && run.run?.waiting ? (
+        placeNote(run.run)
       ) : active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
         run.status === "queued" ? (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">

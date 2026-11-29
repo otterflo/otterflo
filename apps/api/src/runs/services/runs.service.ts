@@ -73,10 +73,17 @@ import {
   type RunStatus,
   type RunWhere,
   macIdOf,
+  serverIdOf,
   macModelFor,
+  isMachineWhere,
   runnerIdOf,
 } from '../lib/run-types.js';
+import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
+import { machineSecrets } from '../../machines/lib/machine-types.js';
+import { MachinesService } from '../../machines/services/machines.service.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
+import { type PlacementRecord, RunLocationsService } from '../../run-locations/services/run-locations.service.js';
+import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
 import { macAccountsOf, macPlanFor } from '../../runners/lib/runner-types.js';
 import { type SessionRef, SessionsService } from '../../sessions/services/sessions.service.js';
@@ -189,7 +196,7 @@ export type PreparedRun = Pick<
   | 'posts'
   | 'runnerId'
   | 'writeScope'
-> & { charge: RunCharge };
+> & { charge: RunCharge; placement?: PlacementRecord | null };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
 export type RunAccess = 'see' | 'events' | 'stop';
@@ -239,6 +246,8 @@ export interface RunContext {
   repos: RunContextExtras['repos'];
   /** The secrets the run may get, `[{ name, valueRef, ask, scope }]` (contracts/secrets.md), from RunContextParts; else []. */
   secrets: RunContextExtras['secrets'];
+  /** The person's cloud machine a run works on (`where: "machine"`, contracts/agent-runs.md, "Which runs"), or null. */
+  machine: { id: string } | null;
 }
 
 /** What became of a coding agent's approval that timed out: it expired, or the person answered just in time. */
@@ -298,6 +307,9 @@ export class RunsService {
     private readonly workspaceMaps: WorkspaceMapService,
     private readonly sessions: SessionsService,
     private readonly contextParts: RunContextParts,
+    private readonly runLocations: RunLocationsService,
+    private readonly sandboxTime: SandboxTimeService,
+    private readonly machines: MachinesService,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -333,15 +345,18 @@ export class RunsService {
   }
 
   /** Checks a run's input and fills in the workspace's defaults. Saves nothing. */
-  async prepare(input: StartRunInput): Promise<PreparedRun> {
-    const settings = await this.settings.resolved(input.workspaceId);
-    const agentId = input.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
+  async prepare(start: StartRunInput): Promise<PreparedRun> {
+    const settings = await this.settings.resolved(start.workspaceId);
+    const agentId = start.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
+    // `auto` walks the person's run order (or the workspace's otterfloStarts); `cloud` is these runners (contracts/run-locations.md).
+    const placed = await this.runLocations.place({ workspaceId: start.workspaceId, startedBy: start.startedBy, agentId, where: start.where, routine: !!start.routine });
+    const input: StartRunInput = { ...start, where: placed.where as RunWhere | null };
     // A run sent to a remote runner: only owners and admins may send one, and the runner must be
     // able to run it (contracts/remote-runners.md, "Where a run goes"). For a routine's firing, the
     // role is its owner's now.
     const runnerId = runnerIdOf(input.where);
     const runner = runnerId
-      ? await this.runnerTargets.runner(input.workspaceId, runnerId, (await this.access.membership(input.startedBy, input.workspaceId)).role)
+      ? await this.runnerTargets.runner(input.workspaceId, runnerId, (await this.access.membership(input.startedBy, input.workspaceId)).role, { chosenByWorkspace: placed.byWorkspace })
       : null;
     // A run sent to the starting person's own Mac (contracts/remote-runners.md, "A person's Mac"):
     // only their own task and chat runs, never a routine's, and only the agents a Mac runs, on
@@ -350,12 +365,19 @@ export class RunsService {
     const macId = macIdOf(input.where);
     if (macId) this.runnerTargets.requireTypedChat(agentId, { kind: input.kind, routine: !!input.routine, startedBy: input.startedBy });
     const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine }) : null;
+    // The person's own server (contracts/run-locations.md, "Two kinds"): as a Mac, their own task and chat runs on their own plan.
+    const serverId = serverIdOf(input.where);
+    const server = serverId ? await this.runnerTargets.server(input.workspaceId, serverId, input.startedBy, { routine: !!input.routine }) : null;
     const agent = mac
       ? await this.runnerTargets.requireMacAgent(mac, agentId, input.kind)
-      : runner
-        ? await this.runnerTargets.requireAgent(runner, agentId)
-        : await this.availability.find(agentId);
+      : server
+        ? await this.runnerTargets.requireServerAgent(server, agentId)
+        : runner
+          ? await this.runnerTargets.requireAgent(runner, agentId)
+          : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
+    // The person's own cloud machine (contracts/agent-runs.md, "Which runs"): checks 1 to 6, in order.
+    const machine = isMachineWhere(input.where) ? await this.machines.forRun(input.startedBy, input.workspaceId, agent, { routine: !!input.routine }) : null;
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
     if (agent.builtIn && input.where && !runner) {
@@ -381,24 +403,25 @@ export class RunsService {
       maxCostCents: clamp(cap.maxCostCents, 1, BUDGET_LIMITS.maxCostCents),
       maxMinutes: clamp(input.budget?.maxMinutes ?? settings.defaultBudget.maxMinutes, 1, BUDGET_LIMITS.maxMinutes),
     };
-    // A Mac's agent uses the model the person's own CLI picks (Claude Code, Codex).
-    const model = mac ? macModelFor(agent.harness) : input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    // A Mac's or a server's agent uses the model the person's own CLI picks (Claude Code, Codex), and so does a cloud machine's Claude Code.
+    const own = mac ?? server ?? machine;
+    const model = machine ? { ...machine.model } : own ? macModelFor(agent.harness) : input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
     // A remote runner calls models with its own keys only: never the workspace's, never the deployment's.
     if (runner) await this.runnerTargets.requireModel(runner, input.workspaceId, model, !!agent.personalSignIn);
     // The deployment's included models (contracts/agent-runs.md): for verified people only, and capped (contracts/spend.md).
-    const included = !mac && !agent.personalSignIn && (await this.providers.servesIncluded(input.workspaceId, model));
+    const included = !own && !agent.personalSignIn && (await this.providers.servesIncluded(input.workspaceId, model));
     if (included && !(await this.users.exists({ where: { id: input.startedBy.userId, emailVerified: true } }))) {
       throw emailUnverified("Verify your email address to use this deployment's included AI, or add your own model key in Settings.");
     }
     // Otterflo Cloud's models (contracts/cloud-services.md, "Models"): on this server's own runners
     // only, for verified people, and while the plan's allowance lasts and the cloud answers.
-    const onCloud = !included && !mac && !runner && !agent.personalSignIn && (await this.providers.servesCloud(input.workspaceId, model));
+    const onCloud = !included && !own && !runner && !agent.personalSignIn && (await this.providers.servesCloud(input.workspaceId, model));
     if (onCloud) {
       if (!(await this.users.exists({ where: { id: input.startedBy.userId, emailVerified: true } }))) throw emailUnverified(CLOUD_MODEL_MESSAGES.emailUnverified);
       await this.providers.cloud.checkStart();
     }
     // A Mac's run is the person's own Claude plan: it charges the workspace no money.
-    const charge = await this.chargeFor(input, !agent.personalSignIn && !mac, included);
+    const charge = await this.chargeFor(input, !agent.personalSignIn && !own, included);
     // A price for every model the run may call, and money left in each budget that charges it.
     const fast = included
       ? includedFastModel(this.providers.included!, model)
@@ -420,8 +443,12 @@ export class RunsService {
       // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
       sandbox: mac
         ? { kind: 'mac', runnerId: mac.id, name: mac.name, plan: macPlanFor(agent.harness, macAccountsOf(mac.serves)) ?? undefined }
-        : sandboxFor(agent, input.where),
-      runnerId: runner?.id ?? mac?.id ?? null,
+        : server
+          ? { kind: 'server', runnerId: server.id, name: server.name, plan: macPlanFor(agent.harness, macAccountsOf(server.serves)) ?? undefined }
+          : machine
+            ? { ...machine.sandbox, plan: 'Your Claude plan' }
+            : sandboxFor(agent, input.where),
+      runnerId: runner?.id ?? mac?.id ?? server?.id ?? null,
       instruction,
       startedBy: input.startedBy.userId,
       status: 'queued',
@@ -432,6 +459,7 @@ export class RunsService {
       posts: settings.agentPosts,
       writeScope: input.writeScope ?? null,
       charge,
+      placement: placed.placement,
     };
   }
 
@@ -452,11 +480,12 @@ export class RunsService {
 
   /** Saves a prepared run and who it charges, in `manager`'s transaction when given. Call `enqueue` after it commits. */
   async insert(prepared: PreparedRun, manager: EntityManager = this.dataSource.manager): Promise<Run> {
-    const { charge, ...row } = prepared;
+    const { charge, placement, ...row } = prepared;
     const run = await manager.save(manager.create(Run, row));
     await this.ledger.record(run.id, run.workspaceId, charge, run.budget.maxCostCents, manager);
     // The sandbox it works in: its chat's or task's session for its person (contracts/agent-runs.md, "Sessions").
     await this.sessions.attach(run, manager);
+    await this.runLocations.record(run, placement ?? null, manager);
     return run;
   }
 
@@ -468,6 +497,7 @@ export class RunsService {
     try {
       if (run.runnerId) await this.runners.inbox(run.runnerId, { type: 'run', runId: run.id });
       else await this.streams.enqueue(run.id);
+      await this.runLocations.announce(run.id);
     } catch (error) {
       this.logger.error(`Could not queue run ${run.id}: ${String(error)}`);
       await this.runs.update(
@@ -480,7 +510,8 @@ export class RunsService {
 
   async get(actor: Actor, runId: string): Promise<RunDto> {
     const { run, contentHidden, sharedChat, taskRun } = await this.findForActor(actor, runId);
-    const dto = toRunDto(run, await this.personName(run, actor), { contentHidden });
+    const dto: RunDto = { ...toRunDto(run, await this.personName(run, actor), { contentHidden }), ...(await this.runLocations.fieldsFor([run])).get(run.id) };
+    if (this.sandboxTime.on) dto.usage = { ...dto.usage, sandboxSeconds: run.runnerId ? null : ((await this.sandboxTime.runSeconds([run.id])).get(run.id) ?? 0) };
     if (taskRun) {
       // Its person sees it all; anyone else, nothing of what it said once it used someone's own account.
       if (run.startedBy === actor.userId) return dto;
@@ -631,8 +662,11 @@ export class RunsService {
     const names = new Map<string, string>([[actor.userId, displayName(actor)], ...users.map((user) => [user.id, displayName(user)] as [string, string])]);
     // Someone else's task runs that used someone's own account: no summary or error (contracts/plugins.md, "Task runs").
     const hidden = await taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, rows);
+    const placed = await this.runLocations.fieldsFor(rows);
+    const seconds = this.sandboxTime.on ? await this.sandboxTime.runSeconds(rows.map((row) => row.id)) : null;
     return rows.map((row) => {
-      const dto = toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId });
+      const dto = { ...placed.get(row.id), ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }) };
+      if (seconds) dto.usage = { ...dto.usage, sandboxSeconds: row.runnerId ? null : (seconds.get(row.id) ?? 0) };
       return hidden.has(row.id) ? { ...dto, summary: null, error: null } : dto;
     });
   }
@@ -676,10 +710,10 @@ export class RunsService {
    * Asks a run to stop. The person is recorded right away (`run.stopped`); the runner ends the
    * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once.
    */
-  async stop(actor: Actor, runId: string): Promise<void> {
+  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }): Promise<void> {
     const { run } = await this.findForActor(actor, runId, 'stop');
     if (!isActiveStatus(run.status)) return;
-    await this.requestStop(run, { userId: actor.userId, name: displayName(actor) });
+    await this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo);
   }
 
   /**
@@ -693,11 +727,11 @@ export class RunsService {
     return active.length;
   }
 
-  private async requestStop(run: Run, by: PersonRef): Promise<void> {
+  private async requestStop(run: Run, by: PersonRef, movedTo?: { where: string; name: string }): Promise<void> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
     // (it may be starting it now), the stop goes to the runner, which ends the run.
     const stoppedHere = run.status === 'queued' && (await this.stopQueued(run.id, by));
-    await this.streams.appendEvent(run.id, 'run.stopped', { by });
+    await this.streams.appendEvent(run.id, 'run.stopped', movedTo ? { by, reason: 'moved', movedTo } : { by });
     if (!stoppedHere) {
       await this.streams.stop(run.id);
       return;
@@ -753,14 +787,16 @@ export class RunsService {
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
     const personName = displayName(actor);
+    // A run on the person's cloud machine: Claude Code on their own plan, with no key, model route or money of Otterflo's.
+    const machineId = machineIdOf(run.sandbox);
     const [attached, history, model, rules, folder, fastModel, prices, spend, session] = await Promise.all([
       this.attachedPaths(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
-      // A remote runner gets no key: the saved one isn't even opened for it.
-      remote ? Promise.resolve(remoteModel(run.model)) : this.providers.credentialsFor(run.workspaceId, run.model),
+      // A remote runner gets no key: the saved one isn't even opened for it. Nor does a cloud machine's run.
+      remote || machineId ? Promise.resolve(remoteModel(run.model)) : this.providers.credentialsFor(run.workspaceId, run.model),
       this.rulesFor(run),
       run.kind === 'task' && run.taskId ? this.tasks.folderOf(run.workspaceId, run.taskId) : Promise.resolve(null),
-      this.settings.fastModel(run.workspaceId, run.model),
+      machineId ? Promise.resolve(run.model) : this.settings.fastModel(run.workspaceId, run.model),
       this.pricesFor(run.workspaceId, run.model),
       this.ledger.ofRun(run.id),
       // A remote runner keeps one sandbox per run: no session.
@@ -806,6 +842,7 @@ export class RunsService {
     // The run's own words, then Otterflo's: the attached files, and for a coding agent's run with
     // posts, that it posts (contracts/agent-runs.md, "Posts and the session").
     const parts = instructionParts(run, attached);
+    const extras = await this.contextParts.for(run, { remote });
     return {
       run: toRunDto(run, personName),
       instruction: instructionOf(parts),
@@ -827,7 +864,10 @@ export class RunsService {
       workspaceMap,
       session,
       // What other modules add: the GitHub module's repos.
-      ...(await this.contextParts.for(run, { remote })),
+      ...extras,
+      // A cloud machine's run: never a secret that would take Claude Code off the person's plan.
+      ...(machineId ? { secrets: machineSecrets(extras.secrets as Array<{ name: string }>), spend: null } : {}),
+      machine: machineId ? { id: machineId } : null,
     };
   }
 

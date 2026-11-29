@@ -39,6 +39,7 @@ import {
 import { commentTimeAfter } from '../lib/comment-time.js';
 import { namedTaskWorkspace, onlyWorkspace } from '../lib/task-workspace.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
+import { RunLocationsService } from '../../run-locations/services/run-locations.service.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
 import { basename, dirname, isTaskPath, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
@@ -225,6 +226,7 @@ export class TasksService {
     @InjectRepository(TaskComment) private readonly comments: Repository<TaskComment>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly searchIndex: SearchIndexService,
+    private readonly runLocations: RunLocationsService,
   ) {}
 
   // --- reading ---------------------------------------------------------------------------------
@@ -290,6 +292,8 @@ export class TasksService {
       // Someone else's run that used someone's own app account shows no summary or error (contracts/plugins.md, "Task runs").
       const ran = runs.map((found) => rowToRun(found));
       const hidden = await taskRunsHiddenFrom((sql, params) => this.comments.manager.query(sql, params), actor.userId, ran);
+      // Where each run is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md).
+      const placed = await this.runLocations.fieldsFor(ran);
       const items: ActivityItemDto[] = [
         ...versions.map((v) => ({
           type: 'version' as const,
@@ -303,7 +307,7 @@ export class TasksService {
         ...runs.map((found, index) => {
           const run = ran[index]!;
           const name = personName(found.person_name, found.person_email);
-          const dto = toRunDto(run, name);
+          const dto = { ...toRunDto(run, name), ...placed.get(run.id) };
           return {
             type: 'run' as const,
             at: new Date(run.createdAt),

@@ -22,6 +22,8 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
     /// Held until `stopFeed`: the core's relay has no other owner.
     private var listener: EngineFeedListener?
     private var lastNotifiedSeq = -1
+    private let reposLock = NSLock()
+    private var repoFolders: [String] = []
 
     public init(serverDirectory: URL, device: String) throws {
         self.serverDirectory = serverDirectory
@@ -134,12 +136,15 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         let parentPath = (node.path as NSString).deletingLastPathComponent
         let parentId = parentPath.isEmpty ? rootId : index.nodes.first { !$0.value.deleted && $0.value.path == parentPath }?.key
         let kind = EngineItem.Kind(rawValue: node.kind) ?? .file
+        let repos = reposLock.withLock { repoFolders }
         return EngineItem(
             id: id, parentId: parentId, name: (node.path as NSString).lastPathComponent, kind: kind,
             size: kind == .file ? node.size : nil, version: String(node.version),
             modified: node.modified > 0 ? Date(timeIntervalSince1970: node.modified) : nil,
             childCount: kind == .folder ? children(of: node.path, in: index).count : nil,
-            syncState: node.conflict == true ? .conflict : .upToDate, lastEditor: "Dev server"
+            syncState: node.conflict == true ? .conflict : .upToDate,
+            capabilities: parentId == rootId ? nil : RepoPlace.of(node.path, repos: repos).capabilities(kind: kind),
+            lastEditor: "Dev server"
         )
     }
 
@@ -318,6 +323,14 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
             let first = lastNotifiedSeq < 0
             lastNotifiedSeq = seq
             if !first { listener?.engineDidChange() }
+        }
+    }
+
+    public func setRepoFolders(_ paths: [String]) -> Bool {
+        let paths = Array(Set(paths.map { $0.lowercased() })).sorted()
+        return reposLock.withLock {
+            defer { repoFolders = paths }
+            return repoFolders != paths
         }
     }
 

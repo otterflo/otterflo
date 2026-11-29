@@ -21,6 +21,8 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 import { McpApprovalsService } from './services/mcp-approvals.service.js';
 import { McpController } from './controllers/mcp.controller.js';
 import { McpSessionsService } from './services/mcp-sessions.service.js';
+import { McpConnectionsService } from './services/mcp-connections.service.js';
+import { AgentFilesModule } from '../agent-files/agent-files.module.js';
 import { RunCallCache } from './services/run-call-cache.service.js';
 import { RunScopeService } from './services/run-scope.service.js';
 
@@ -30,9 +32,10 @@ import { RunScopeService } from './services/run-scope.service.js';
  * for a few seconds between its calls (RunCallCache); rule changes (ToolRulesModule) apply at once.
  */
 @Module({
-  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, GithubModule, DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule)],
+  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, GithubModule, DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule), forwardRef(() => AgentFilesModule)],
   controllers: [McpController],
-  providers: [McpSessionsService, McpApprovalsService, RunScopeService, RunCallCache],
+  // McpConnectionsService: OAuth access tokens (contracts/agents-anywhere.md, "Tokens"); approvals publish on AgentFilesModule's MeEventsHub.
+  providers: [McpSessionsService, McpApprovalsService, McpConnectionsService, RunScopeService, RunCallCache],
   // The plugins module holds write cards' calls with McpApprovalsService (contracts/plugins.md, "Waiting actions").
   exports: [McpApprovalsService],
 })

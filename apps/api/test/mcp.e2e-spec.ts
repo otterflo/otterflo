@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_SESSIONS } from '../src/mcp/services/mcp-sessions.service.js';
 import { MAX_READ_BYTES } from '../src/mcp/lib/workspace-files.js';
-import { startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, startTestApp, type TestApp } from './setup/test-app.js';
 
 type ToolResult = { isError?: boolean; content: Array<{ type: string; text: string }> };
 
@@ -26,6 +26,8 @@ describe('MCP server (e2e)', () => {
     workspaceId = (await t.createWorkspace(owner.agent, 'Agents')).id;
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201);
     key = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Claude Code' }).expect(201)).body.key;
+    // A key follows its person's rules, under which writes ask: Alex allows them here.
+    await allowKeyWrites(owner.agent, workspaceId);
 
     client = new Client({ name: 'claude-code', version: '2.1.0' });
     await client.connect(
@@ -106,6 +108,8 @@ describe('MCP server (e2e)', () => {
       // contracts/agents-anywhere.md, "Instructions": test/instructions.e2e-spec.ts covers these.
       'get_instructions',
       'update_instructions',
+      // contracts/agents-anywhere.md, "Waiting": a key's or a connection's, test/mcp-local-sessions.e2e-spec.ts covers it.
+      'check_approval',
     ]);
   });
 

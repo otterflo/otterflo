@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
 import { ChatMessage } from '../chats/entities/chat-message.entity.js';
 import { Chat } from '../chats/entities/chat.entity.js';
+import { RunLocationsModule } from '../run-locations/run-locations.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
@@ -50,6 +51,8 @@ import { RoutinesService } from './services/routines.service.js';
     RunsModule,
     // Runs on a remote runner: checked when a routine names one (contracts/remote-runners.md).
     RunnersModule,
+    // `auto`: the workspace's otterfloStarts (contracts/run-locations.md).
+    RunLocationsModule,
     TasksModule,
     SearchIndexModule,
     // Plugin triggers: Otterflo Cloud's events reader. App accounts and the connect service come

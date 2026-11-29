@@ -8,7 +8,9 @@ import type { RunFallback, RunLocation, RunWaiting } from '../lib/placement.js';
  * run that was placed by the walk, moved or rerouted; a run without one is where its `sandbox` says.
  */
 @Entity({ name: 'run_placements' })
-@Index(['workspaceId', 'userId'])
+@Index('idx_run_placements_workspace_id_user_id', ['workspaceId', 'userId'])
+// The sweep's and the Inbox's rows: runs still waiting (a partial index, made in the migration).
+@Index('idx_run_placements_waiting', { synchronize: false })
 export class RunPlacement {
   @PrimaryColumn({ type: 'uuid' })
   runId: string;

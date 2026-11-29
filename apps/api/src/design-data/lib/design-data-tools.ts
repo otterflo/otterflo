@@ -3,8 +3,8 @@
 // like any other: both are in the `design` group. No value ever reaches the model: binding answers
 // column names and a row count only. Framework-free.
 import { Logger } from '@nestjs/common';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { DesignOpError } from '@otterflo/design';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';

@@ -1,4 +1,5 @@
 // Remote runners (contracts/remote-runners.md): shapes, limits and messages. Framework-free.
+import type { MacPower, MacState, RunnerHealth } from './runner-heartbeat.js';
 
 /** What a runner said it can do in its last heartbeat. */
 export interface RunnerServes {
@@ -14,6 +15,17 @@ export interface RunnerServes {
   sandbox: boolean;
   /** Ids of the workspace's sources it has settings for. */
   sources: string[];
+  /** A Mac: `awake`, `sleeping` or `quitting` (contracts/run-locations.md, "When a place counts as away"). */
+  state?: MacState | null;
+  /** A Mac: its power, and whether it is keeping itself awake. */
+  power?: MacPower | null;
+  /** A Mac: the runs that changed files in a repo folder there. */
+  repoRuns?: string[];
+  /** A server, a team server: Docker, its runtime, the view, free space and images. */
+  health?: RunnerHealth | null;
+  /** It mounts the workspace view, and keeps sessions (stream 3). */
+  view?: boolean;
+  sessions?: boolean;
 }
 
 export const EMPTY_SERVES: RunnerServes = { agents: [], models: [], sandbox: false, sources: [] };
@@ -133,6 +145,21 @@ export function macHoldSeconds(harness: string | null | undefined, defaultSecond
 export const RUNNER_WHEN_AWAY = ['ask', 'wait'] as const;
 export type RunnerWhenAway = (typeof RUNNER_WHEN_AWAY)[number];
 export const DEFAULT_WHEN_AWAY: RunnerWhenAway = 'ask';
+
+/**
+ * A Mac's "Keep this Mac awake for runs" (contracts/run-locations.md, "Keeping a Mac awake"): while a
+ * run goes and it is plugged in (the default), while a run goes (on battery too, down to 20%),
+ * whenever it is plugged in, or never.
+ */
+export const RUNNER_KEEP_AWAKE = ['running_on_power', 'running', 'on_power', 'never'] as const;
+export type RunnerKeepAwake = (typeof RUNNER_KEEP_AWAKE)[number];
+export const DEFAULT_KEEP_AWAKE: RunnerKeepAwake = 'running_on_power';
+
+/** A runner's `keepAwake` as clients see it: a Mac's setting, the default on a Mac from before it, null for anything else. */
+export function keepAwakeOf(kind: 'workspace' | 'mac' | 'server', value: string | null | undefined): RunnerKeepAwake | null {
+  if (kind !== 'mac') return null;
+  return (RUNNER_KEEP_AWAKE as readonly string[]).includes(value ?? '') ? (value as RunnerKeepAwake) : DEFAULT_KEEP_AWAKE;
+}
 
 export const HEARTBEAT_SECONDS = 15;
 /** A runner with no heartbeat or poll for this long is offline. */

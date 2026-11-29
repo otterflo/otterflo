@@ -46,6 +46,11 @@
     claudeCode: (options) => call("claudeCode", options ?? null),
     connect: (workspaceId, options) => call("connect", workspaceId, options ?? null),
     disconnect: (workspaceId, options) => call("disconnect", workspaceId, options ?? null),
+    // Agents (contracts/agents-anywhere.md, "Connect, per agent")
+    agents: (workspaceId, options) => call("agents", workspaceId, options ?? null),
+    setAgentConnected: (workspaceId, agentId, on, options) => call("setAgentConnected", workspaceId, agentId, on, options ?? null),
+    addMovedToInstructions: (workspaceId, path, options) => call("addMovedToInstructions", workspaceId, path, options ?? null),
+    dismissMovedFile: (workspaceId, path, options) => call("dismissMovedFile", workspaceId, path, options ?? null),
     openIn: (workspaceId, app, options) => call("openIn", workspaceId, app ?? null, options ?? null),
     // This Mac
     syncStatus: () => call("syncStatus"),
@@ -54,6 +59,7 @@
     macRuns: (workspaceId, options) => call("macRuns", workspaceId, options ?? null),
     setMacRuns: (workspaceId, on, options) => call("setMacRuns", workspaceId, on, options ?? null),
     setWhenAway: (workspaceId, whenAway, options) => call("setWhenAway", workspaceId, whenAway, options ?? null),
+    setKeepAwake: (workspaceId, keepAwake, options) => call("setKeepAwake", workspaceId, keepAwake, options ?? null),
     installClaudeAdapter: (workspaceId, options) => call("installClaudeAdapter", workspaceId, options ?? null),
     installAdapter: (workspaceId, agent, options) => call("installAdapter", workspaceId, agent, options ?? null),
     // Antigravity on this Mac

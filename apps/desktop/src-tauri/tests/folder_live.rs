@@ -16,7 +16,8 @@ use base64::Engine as _;
 use otterflo_desktop::accounts::keychain::{MemoryStore, SecretStore};
 use otterflo_desktop::api::Api;
 use otterflo_desktop::drive_host::SyncState;
-use otterflo_desktop::folders::{FolderRecord, Folders, map_files};
+use otterflo_desktop::agent_files::{AgentFiles, generated, lock};
+use otterflo_desktop::folders::{FolderRecord, Folders};
 use serde_json::{Value, json};
 use sha2::Digest;
 
@@ -76,6 +77,14 @@ impl Person {
         let me: Value = person.http.get(format!("{}/v1/me", person.api)).header("cookie", &person.cookie).send().await.unwrap().json().await.unwrap();
         person.user_id = me["user"]["id"].as_str().unwrap().to_string();
         Some(person)
+    }
+
+    /// The app's clients for the person in their workspace, as the app reads them.
+    async fn agent_clients(&self, token: &str) -> Vec<Value> {
+        let address = format!("{}/v1/workspaces/{}/agent-clients", self.api, self.workspace_id);
+        let response = self.http.get(address).bearer_auth(token).send().await.unwrap();
+        assert!(response.status().is_success(), "GET agent-clients: {}", response.status());
+        response.json().await.unwrap()
     }
 
     async fn post(&self, path: &str, body: Value) -> Value {
@@ -171,13 +180,16 @@ async fn a_workspace_folder_in_the_app_syncs_with_the_dev_stack() {
     let root: PathBuf = home.join("Code/acme");
     let secrets = Arc::new(MemoryStore::default());
     secrets.set(&person.user_id, "test", &token).unwrap();
+    let api_url = url::Url::parse(&person.api).unwrap();
+    let agent_files = AgentFiles::new(&api_url, "Otterflo/0.0.1 (macOS; tests)", "Alex’s Mac", &home, &home.join("data"), secrets.clone()).unwrap();
     let folders = Folders::new(
         &home.join("data"),
         &home,
-        Api::new(url::Url::parse(&person.api).unwrap(), "Otterflo/0.0.1 (macOS; tests)").unwrap(),
+        Api::new(api_url, "Otterflo/0.0.1 (macOS; tests)").unwrap(),
         &person.api,
         "Alex’s Mac",
         secrets,
+        agent_files.clone(),
     );
     let id = format!("{}.{}", person.user_id, person.workspace_id);
     // Made when the person picks it (`setFolder`); a folder that isn't there never starts.
@@ -215,14 +227,47 @@ async fn a_workspace_folder_in_the_app_syncs_with_the_dev_stack() {
         )
         .unwrap();
 
-    // The team folders come down, and the map is written at the root for agents.
+    // The team folders come down, and the generated files are written at the root for agents,
+    // read only (contracts/agents-anywhere.md, "The generated files").
     assert!(eventually(30, || async { root.join("Marketing").is_dir() && root.join("Development").is_dir() }).await, "the team folders came down");
     assert!(
-        eventually(30, || async { std::fs::read_to_string(root.join("AGENTS.md")).is_ok_and(|text| text.contains("Workspace map")) }).await,
-        "the generated map"
+        eventually(30, || async { std::fs::read_to_string(root.join("AGENTS.md")).is_ok_and(|text| text.contains("## Your access")) }).await,
+        "the generated AGENTS.md"
     );
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
-    assert!(agents.starts_with(map_files::MARKER));
+    assert!(agents.starts_with(generated::MARKER));
+    assert!(lock::is_locked(&root.join("AGENTS.md")) && lock::is_locked(&root.join("CLAUDE.md")), "read only");
+    assert!(std::fs::write(root.join("AGENTS.md"), b"changed").is_err());
+    // Deleted anyway (the flag cleared first): put back within a few seconds.
+    lock::unlock(&root.join("AGENTS.md")).unwrap();
+    std::fs::remove_file(root.join("AGENTS.md")).unwrap();
+    assert!(eventually(30, || async { lock::is_locked(&root.join("AGENTS.md")) }).await, "restored");
+
+    // Connect, per agent: an app-made client and its pointer file, read only. Claude Code and
+    // VS Code share `.mcp.json`, and one client; off removes the file when no reader is left, and
+    // the client with it.
+    let (user, ws) = (person.user_id.as_str(), person.workspace_id.as_str());
+    agent_files.set_agent(user, ws, "acme", "codex", true).await.unwrap();
+    let codex = std::fs::read_to_string(root.join(".codex/config.toml")).unwrap();
+    assert!(codex.contains("[mcp_servers.otterflo]") && codex.contains(&format!("/mcp/w/{ws}")) && codex.contains("client_id = "), "{codex}");
+    assert!(lock::is_locked(&root.join(".codex/config.toml")));
+    agent_files.set_agent(user, ws, "acme", "claude-code", true).await.unwrap();
+    agent_files.set_agent(user, ws, "acme", "github-copilot", true).await.unwrap();
+    let mcp: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".mcp.json")).unwrap()).unwrap();
+    let client_id = mcp["mcpServers"]["otterflo"]["oauth"]["clientId"].as_str().unwrap().to_string();
+    let clients = person.agent_clients(&token).await;
+    assert_eq!(clients.len(), 2, "one client per pointer file: {clients:?}");
+    assert!(clients.iter().any(|client| client["clientId"] == json!(client_id)));
+    let view = serde_json::to_value(agent_files.agents(user, ws).await).unwrap();
+    let row = |id: &str| view["agents"].as_array().unwrap().iter().find(|row| row["id"] == json!(id)).cloned().unwrap();
+    assert_eq!((row("codex")["on"].clone(), row("codex")["state"].clone()), (json!(true), json!("waiting")));
+    agent_files.set_agent(user, ws, "acme", "claude-code", false).await.unwrap();
+    assert!(root.join(".mcp.json").is_file(), "VS Code still reads it");
+    agent_files.set_agent(user, ws, "acme", "github-copilot", false).await.unwrap();
+    agent_files.set_agent(user, ws, "acme", "codex", false).await.unwrap();
+    assert!(!root.join(".mcp.json").exists() && !root.join(".codex/config.toml").exists());
+    let clients = person.agent_clients(&token).await;
+    assert!(clients.is_empty(), "{clients:?}");
     assert!(agents.contains("This folder is the Acme workspace in Otterflo"));
     assert!(std::fs::read_to_string(root.join("CLAUDE.md")).unwrap().contains("@AGENTS.md"));
     assert!(root.join(".otterflo-sync/folder.json").is_file(), "it says whose folder it is");

@@ -9,13 +9,17 @@ import { RUN_EVENTS_STREAM } from '../../runs/lib/run-events.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { ClaimAnswer, CreatedRunnerDto, HeartbeatAnswer, HeartbeatDto, RunnerDto, UpdateRunnerDto } from '../dto/runners.dto.js';
 import { RunnerLease } from '../entities/runner-lease.entity.js';
+import { belowMinVersion, cleanHealth, cleanMacState, cleanPower, SERVER_HARNESSES, serverRemovedMessage } from '../lib/runner-heartbeat.js';
+import { RunnerReleasesService } from './runner-releases.service.js';
 import { Runner } from '../entities/runner.entity.js';
 import { hashToken, mintToken, RUN_LEASE_PREFIX, RUNNER_TOKEN_PREFIX } from '../lib/runner-tokens.js';
 import {
   claudeCodeOf,
   cleanList,
   cleanMacAccounts,
+  DEFAULT_KEEP_AWAKE,
   DEFAULT_WHEN_AWAY,
+  keepAwakeOf,
   HEARTBEAT_SECONDS,
   inboxKey,
   INBOX_MAX_LENGTH,
@@ -36,6 +40,7 @@ import {
   revokedRunMessage,
   RUNNER_RATE_LIMITS,
   type RunnerRateKind,
+  type RunnerServes,
   servesOf,
 } from '../lib/runner-types.js';
 
@@ -65,6 +70,11 @@ const ACTIVE = ['queued', 'running', 'waiting_approval'];
 const UUID_ITEM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID_ITEM = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
 
+/** A runner's kind: `runners.kind`, or for a row from before it a workspace runner without a person and a Mac with one. */
+export function kindOf(runner: Pick<Runner, 'kind' | 'personalUserId'>): 'workspace' | 'mac' | 'server' {
+  return runner.kind ?? (runner.personalUserId ? 'mac' : 'workspace');
+}
+
 /** Rows from `UPDATE … RETURNING`: node-postgres answers them as [rows, count]. */
 function returned<T>(result: unknown[]): T[] {
   return Array.isArray(result[0]) ? (result[0] as T[]) : (result as T[]);
@@ -88,6 +98,7 @@ export class RunnersService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly access: WorkspaceAccessService,
     private readonly redis: RedisService,
+    private readonly releases: RunnerReleasesService,
   ) {}
 
   // --- managing them -------------------------------------------------------------------------
@@ -139,11 +150,11 @@ export class RunnersService {
     if (actor.apiKey) throw forbidden(MACS_NEED_THE_APP);
     await this.access.membership(actor, workspaceId);
     const same: Array<{ id: string }> = await this.dataSource.query(
-      `SELECT "id" FROM "runners" WHERE "workspace_id" = $1 AND "personal_user_id" = $2 AND lower("name") = lower($3) AND "revoked_at" IS NULL`,
+      `SELECT "id" FROM "runners" WHERE "workspace_id" = $1 AND "personal_user_id" = $2 AND lower("name") = lower($3) AND "revoked_at" IS NULL AND COALESCE("kind", 'mac') = 'mac'`,
       [workspaceId, actor.userId, name],
     );
     for (const row of same) await this.turnOff(row.id, actor.userId);
-    const count = await this.runners.countBy({ workspaceId, personalUserId: actor.userId, revokedAt: IsNull() });
+    const count = await this.runners.count({ where: [{ workspaceId, personalUserId: actor.userId, revokedAt: IsNull(), kind: 'mac' }, { workspaceId, personalUserId: actor.userId, revokedAt: IsNull(), kind: IsNull() }] });
     if (count >= MAX_MACS) throw invalid(`You can have ${MAX_MACS} Macs in a workspace. Turn Run my tasks on this Mac off on one of them first.`);
     const minted = mintToken(RUNNER_TOKEN_PREFIX);
     const saved = await this.runners.save(
@@ -154,7 +165,9 @@ export class RunnersService {
         tokenStart: minted.start,
         createdBy: actor.userId,
         personalUserId: actor.userId,
+        kind: 'mac',
         whenAway: DEFAULT_WHEN_AWAY,
+        keepAwake: DEFAULT_KEEP_AWAKE,
         serves: {},
       }),
     );
@@ -168,9 +181,13 @@ export class RunnersService {
   /** Renames a runner, or sets a Mac's "If this Mac sleeps" (`whenAway`). */
   async update(actor: Actor, runnerId: string, body: UpdateRunnerDto): Promise<RunnerDto> {
     const runner = await this.managed(actor, runnerId);
-    if (body.name === undefined && body.whenAway === undefined) throw invalid('Send name or whenAway.');
-    if (body.whenAway !== undefined && !runner.personalUserId) throw invalid("whenAway is a Mac's setting: a workspace runner has none.");
-    const changes: Partial<Pick<Runner, 'name' | 'whenAway'>> = {};
+    if (body.name === undefined && body.whenAway === undefined && body.keepAwake === undefined && body.members === undefined) throw invalid('Send name, whenAway, keepAwake or members.');
+    if (body.keepAwake !== undefined && kindOf(runner) !== 'mac') throw invalid("keepAwake is a Mac's setting: this runner has none.");
+    if (body.whenAway !== undefined && kindOf(runner) !== 'mac') throw invalid("whenAway is a Mac's setting: a workspace runner has none.");
+    if (body.members !== undefined && kindOf(runner) !== 'workspace') throw invalid('members is a team server\'s setting.');
+    const changes: Partial<Pick<Runner, 'name' | 'whenAway' | 'keepAwake' | 'members'>> = {};
+    if (body.members !== undefined) changes.members = body.members;
+    if (body.keepAwake !== undefined) changes.keepAwake = body.keepAwake;
     if (body.name !== undefined) {
       if (body.name.toLowerCase() !== runner.name.toLowerCase()) await this.assertNameFree(runner.workspaceId, body.name, runner.id, runner.personalUserId);
       changes.name = body.name;
@@ -204,13 +221,13 @@ export class RunnersService {
 
   /** Turns a Mac off: its token stops working, a poll waiting on it answers 401, and its open runs end. */
   private async turnOff(runnerId: string, by: string): Promise<void> {
-    const rows = returned<{ name: string }>(
-      await this.dataSource.query(`UPDATE "runners" SET "revoked_at" = now(), "revoked_by" = $2 WHERE "id" = $1 AND "revoked_at" IS NULL RETURNING "name"`, [
+    const rows = returned<{ name: string; kind: string | null }>(
+      await this.dataSource.query(`UPDATE "runners" SET "revoked_at" = now(), "revoked_by" = $2 WHERE "id" = $1 AND "revoked_at" IS NULL RETURNING "name", "kind"`, [
         runnerId,
         by,
       ]),
     );
-    if (rows[0]) await this.endRunsOf(runnerId, macTurnedOffMessage(rows[0].name));
+    if (rows[0]) await this.endRunsOf(runnerId, rows[0].kind === 'server' ? serverRemovedMessage(rows[0].name) : macTurnedOffMessage(rows[0].name));
   }
 
   /** Wakes a revoked runner's poll (it answers 401) and ends its open runs with `message`. */
@@ -288,9 +305,15 @@ export class RunnersService {
         createdBy: row.createdBy ? { userId: row.createdBy, name: row.creator ? displayName(row.creator) : 'Former member' } : null,
         createdAt: row.createdAt,
         person: row.personalUserId ? { userId: row.personalUserId, name: row.person ? displayName(row.person) : 'Former member' } : null,
-        whenAway: row.personalUserId ? (row.whenAway ?? DEFAULT_WHEN_AWAY) : null,
+        whenAway: kindOf(row) === 'mac' ? (row.whenAway ?? DEFAULT_WHEN_AWAY) : null,
         accounts: row.personalUserId ? macAccountsOf(row.serves) : null,
         claudeCode: row.personalUserId ? claudeCodeOf(row.serves) : null,
+        kind: kindOf(row),
+        members: kindOf(row) === 'workspace' && row.members === true,
+        keepAwake: keepAwakeOf(kindOf(row), row.keepAwake),
+        needsUpdate: belowMinVersion(row.version, this.releases.known()?.minVersion),
+        health: kindOf(row) === 'mac' ? null : ((row.serves as RunnerServes | null)?.health ?? null) as Record<string, unknown> | null,
+        state: kindOf(row) === 'mac' ? ((row.serves as RunnerServes | null)?.state ?? null) : null,
       };
     });
   }
@@ -343,14 +366,32 @@ export class RunnersService {
   async heartbeat(runner: Runner, body: HeartbeatDto): Promise<HeartbeatAnswer> {
     const agents = cleanList(body.agents, 50, ID_ITEM);
     const macAgents = agents.filter((agent) => MAC_HARNESSES.includes(agent));
-    const serves = runner.personalUserId
-      ? { agents: macAgents, models: [], sandbox: false, sources: [], accounts: cleanMacAccounts(body.accounts, body.claudeCode, macAgents) }
-      : {
-          agents,
-          models: cleanList(body.models, 20, ID_ITEM),
-          sandbox: body.sandbox === true,
-          sources: cleanList(body.sources, 500, UUID_ITEM).map((id) => id.toLowerCase()),
-        };
+    const kind = kindOf(runner);
+    // A server keeps its person's sign-ins as their CLIs report them, and its health; no keys, no sources (contracts/run-locations.md, "Two kinds").
+    const serverAgents = agents.filter((agent) => SERVER_HARNESSES.includes(agent));
+    const serves =
+      kind === 'mac'
+        ? {
+            agents: macAgents,
+            models: [],
+            sandbox: false,
+            sources: [],
+            accounts: cleanMacAccounts(body.accounts, body.claudeCode, macAgents),
+            state: cleanMacState(body.state),
+            power: cleanPower(body.power),
+            repoRuns: cleanList(body.repoRuns, 100, UUID_ITEM).map((id) => id.toLowerCase()),
+          }
+        : kind === 'server'
+          ? { agents: serverAgents, models: [], sandbox: body.sandbox === true, sources: [], accounts: cleanMacAccounts(body.accounts, null, serverAgents), health: cleanHealth(body.health), view: body.view === true, sessions: body.sessions === true }
+          : {
+              agents,
+              models: cleanList(body.models, 20, ID_ITEM),
+              sandbox: body.sandbox === true,
+              sources: cleanList(body.sources, 500, UUID_ITEM).map((id) => id.toLowerCase()),
+              health: cleanHealth(body.health),
+              view: body.view === true,
+              sessions: body.sessions === true,
+            };
     await this.runners.update({ id: runner.id }, { lastSeenAt: () => 'now()', version: body.version || null, serves });
     const holds = cleanList(body.runs, 1_000, UUID_ITEM).map((id) => id.toLowerCase());
     const lost: Array<{ id: string }> = await this.dataSource.query(
@@ -363,7 +404,7 @@ export class RunnersService {
       this.logger.warn(`Run ${run.id}: the runner ${runner.id} no longer holds it`);
       await this.failRun(run.id, runner.personalUserId ? macLostRunMessage(runner.name) : lostRunMessage(runner.name));
     }
-    return { runner: { id: runner.id, name: runner.name, workspaceId: runner.workspaceId }, heartbeatSeconds: HEARTBEAT_SECONDS };
+    return { runner: { id: runner.id, name: runner.name, workspaceId: runner.workspaceId }, heartbeatSeconds: HEARTBEAT_SECONDS, ...(this.releases.known() ?? {}) };
   }
 
   /**
@@ -385,7 +426,10 @@ export class RunnersService {
       return true;
     });
     if (!claimed) {
-      const exists = await this.dataSource.query(`SELECT 1 FROM "runs" WHERE "id" = $1 AND "runner_id" = $2`, [runId, runner.id]);
+      const exists = await this.dataSource.query(
+        `SELECT 1 FROM "runs" r WHERE r."id" = $1 AND (r."runner_id" = $2 OR EXISTS (SELECT 1 FROM "run_placements" p WHERE p."run_id" = r."id" AND p."fallback"->'from'->>'where' LIKE '%:' || $2::text))`,
+        [runId, runner.id],
+      );
       if (!exists.length) throw missing;
       throw conflict('This run was claimed already, stopped or ended.');
     }
@@ -436,10 +480,16 @@ export class RunnersService {
     return this.runners.findOneBy({ id: runnerId, workspaceId, revokedAt: IsNull(), personalUserId: IsNull() });
   }
 
+  /** One of this person's own servers in the workspace that isn't removed, or null (contracts/run-locations.md, "Two kinds"). */
+  async serverOf(workspaceId: string, runnerId: string, userId: string): Promise<Runner | null> {
+    if (!isUuid(runnerId)) return null;
+    return this.runners.findOneBy({ id: runnerId, workspaceId, revokedAt: IsNull(), personalUserId: userId, kind: 'server' });
+  }
+
   /** One of this person's Macs in the workspace that isn't turned off, or null. Never a workspace runner. */
   async macOf(workspaceId: string, runnerId: string, userId: string): Promise<Runner | null> {
     if (!isUuid(runnerId)) return null;
-    return this.runners.findOneBy({ id: runnerId, workspaceId, revokedAt: IsNull(), personalUserId: userId });
+    return this.runners.findOne({ where: [{ id: runnerId, workspaceId, revokedAt: IsNull(), personalUserId: userId, kind: 'mac' }, { id: runnerId, workspaceId, revokedAt: IsNull(), personalUserId: userId, kind: IsNull() }] });
   }
 
   /** The runners of these ids, as sources show them. */

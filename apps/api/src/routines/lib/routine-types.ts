@@ -115,8 +115,11 @@ export interface RoutineAgent {
   id: string;
   name: string;
   model: RunModel;
-  /** A remote runner its runs go to, `runner:<id>` (contracts/remote-runners.md); absent: the deployment's runners. */
-  where?: `runner:${string}` | null;
+  /**
+   * A remote runner its runs go to, `runner:<id>` (contracts/remote-runners.md), or `auto`: where the
+   * workspace sends runs Otterflo starts, at each firing (contracts/run-locations.md). Absent: the deployment's runners.
+   */
+  where?: `runner:${string}` | 'auto' | null;
 }
 
 /** The budget as set: null fields take the workspace's default. */

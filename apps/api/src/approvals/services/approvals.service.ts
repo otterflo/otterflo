@@ -58,7 +58,8 @@ export class ApprovalsService {
     const at = 'COALESCE(a.decided_at, a.created_at)';
     const rows = this.approvals
       .createQueryBuilder('a')
-      .innerJoinAndSelect('a.run', 'run')
+      // A run's cards, and local sessions' (contracts/agents-anywhere.md, "Asking").
+      .leftJoinAndSelect('a.run', 'run')
       .where('a.workspace_id = :workspaceId AND a.requested_for = :userId', { workspaceId, userId: actor.userId })
       .orderBy(at, 'DESC')
       .addOrderBy('a.created_at', 'DESC')
@@ -68,7 +69,7 @@ export class ApprovalsService {
     if (statuses) rows.andWhere('a.status IN (:...statuses)', { statuses });
     if (query.since) rows.andWhere(`${at} >= :since`, { since: new Date(query.since) });
     const name = displayName(actor);
-    return (await rows.getMany()).filter((row) => row.run).map((row) => toApprovalDto(row, row.run!, name));
+    return (await rows.getMany()).filter((row) => row.run || !row.runId).map((row) => toApprovalDto(row, row.run ?? null, name));
   }
 
   /**
@@ -78,7 +79,7 @@ export class ApprovalsService {
   async decide(actor: Actor, approvalId: string, input: DecideApprovalDto): Promise<ApprovalDto> {
     const approval = isUuid(approvalId) ? await this.approvals.findOne({ where: { id: approvalId }, relations: { run: true } }) : null;
     // Someone else's approval is "not found": only the person the run acts for may know of it.
-    if (!approval?.run || approval.requestedFor !== actor.userId) throw notFound('Approval not found.');
+    if (!approval || (approval.runId && !approval.run) || approval.requestedFor !== actor.userId) throw notFound('Approval not found.');
     await this.access.membership(actor, approval.workspaceId).catch(() => {
       throw notFound('Approval not found.');
     });
@@ -126,9 +127,12 @@ export class ApprovalsService {
       await this.redis.client
         .publish(MCP_APPROVALS_CHANNEL, JSON.stringify({ approvalId: approval.id, status, decision: input.decision, message }))
         .catch((error: unknown) => this.logger.warn(`Could not announce the decision on approval ${approval.id}: ${String(error)}`));
-      await this.streams
-        .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message })
-        .catch((error: unknown) => this.logger.warn(`Could not record the decision on approval ${approval.id}: ${String(error)}`));
+      // A local session's card has no run: the held call or check_approval reads the answer.
+      if (approval.runId) {
+        await this.streams
+          .appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message })
+          .catch((error: unknown) => this.logger.warn(`Could not record the decision on approval ${approval.id}: ${String(error)}`));
+      }
       if (input.decision === 'always_allow') await this.toolRules.allowForPerson(approval.workspaceId, actor.userId, approval.tool);
       if (plugin && this.pluginDecisions.decided) {
         await this.pluginDecisions
@@ -139,7 +143,8 @@ export class ApprovalsService {
     }
 
     // The runner waits for `resume`. approval.resolved goes first, so it comes before whatever the
-    // agent does next in the run's events.
+    // agent does next in the run's events. Only runs' cards come from the runner.
+    if (!approval.runId) throw notFound('Approval not found.');
     try {
       await this.streams.appendEvent(approval.runId, 'approval.resolved', { approvalId: approval.id, decision: input.decision, by, message });
     } catch (error) {
@@ -183,7 +188,7 @@ export class ApprovalsService {
 
   private async view(approval: Approval, requestedForName: string): Promise<ApprovalDto> {
     const updated = await this.approvals.findOneByOrFail({ id: approval.id });
-    return toApprovalDto(updated, approval.run!, requestedForName);
+    return toApprovalDto(updated, approval.run ?? null, requestedForName);
   }
 
   private answered(status: ApprovalStatus): AppError {

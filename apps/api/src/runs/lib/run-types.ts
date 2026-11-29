@@ -23,14 +23,15 @@ export type SandboxKind = (typeof SANDBOX_KINDS)[number];
  * (contracts/remote-runners.md, "Where a run goes"), or the starting person's own Mac,
  * `mac:<runnerId>` ("A person's Mac").
  */
-export type RunWhere = SandboxKind | `runner:${string}` | `mac:${string}`;
-export const RUN_WHERE_PATTERN = /^(docker|runner|desktop|hosted|runner:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mac:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export type RunWhere = SandboxKind | `runner:${string}` | `mac:${string}` | `server:${string}` | 'auto' | 'cloud' | 'machine';
+export const RUN_WHERE_PATTERN = /^(docker|runner|desktop|hosted|auto|cloud|machine|server:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|runner:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mac:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const NAMED_RUNNER = /^runner:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const NAMED_MAC = /^mac:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const NAMED_SERVER = /^server:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 /** A `where` that names a remote runner, and nothing else. */
 export const REMOTE_RUNNER_WHERE = NAMED_RUNNER;
 /** A `where` that names a remote runner or a person's Mac: what chat messages and routines take (routines refuse a Mac with 403). */
-export const NAMED_WHERE = /^(runner|mac):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const NAMED_WHERE = /^(auto|cloud|machine|(runner|mac|server):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 /** The remote runner a `where` names, or null. */
 export function runnerIdOf(where: string | null | undefined): string | null {
@@ -44,10 +45,23 @@ export function macIdOf(where: string | null | undefined): string | null {
   return match ? match[1]!.toLowerCase() : null;
 }
 
+/** Whether a `where` is the starting person's own cloud machine (contracts/agent-runs.md, "A person's cloud machine"). */
+export function isMachineWhere(where: string | null | undefined): boolean {
+  return where?.toLowerCase() === 'machine';
+}
+
+/** The person's own server a `where` names (`server:<runnerId>`, contracts/run-locations.md), or null. */
+export function serverIdOf(where: string | null | undefined): string | null {
+  const match = where ? NAMED_SERVER.exec(where) : null;
+  return match ? match[1]!.toLowerCase() : null;
+}
+
 /** A run's `where` again, from its sandbox: what a carried-on run starts with. */
 export function whereOf(sandbox: RunSandbox | null | undefined): RunWhere | null {
   if (!sandbox) return null;
   if (sandbox.kind === 'mac') return sandbox.runnerId ? `mac:${sandbox.runnerId}` : null;
+  if (sandbox.kind === 'server') return sandbox.runnerId ? `server:${sandbox.runnerId}` : null;
+  if (sandbox.kind === 'machine') return 'machine';
   return sandbox.kind === 'runner' && sandbox.runnerId ? `runner:${sandbox.runnerId}` : sandbox.kind;
 }
 
@@ -103,13 +117,17 @@ export interface RunUsage {
   inputTokens: number;
   outputTokens: number;
   costCents: number | null;
+  /** Seconds of Otterflo's standard sandbox, for runs on its time (contracts/run-locations.md); with SANDBOX_TIME on only. */
+  sandboxSeconds?: number | null;
 }
 
 export interface RunSandbox {
   /** `mac`: the person's own Mac (`where: "mac:<id>"`), with their own agent and no sandbox. */
-  kind: SandboxKind | 'mac';
+  kind: SandboxKind | 'mac' | 'server' | 'machine';
   /** With `kind: "runner"` or `"mac"`: the remote runner or Mac the run was sent to (contracts/remote-runners.md). */
   runnerId?: string;
+  /** With `kind: "machine"`: the person's cloud machine (`where: "machine"`). */
+  machineId?: string;
   /** With `kind: "mac"`: the Mac's name when the run started ("on Alex's Mac"). */
   name?: string;
   /**

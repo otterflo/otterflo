@@ -286,6 +286,155 @@ describe('cloud machines (e2e)', () => {
     await controls();
   });
 
+  it("keeps a chat's session where its latest run went, and forgetting ends the machine's runs, then its sessions", async () => {
+    await alex.agent.post(`/v1/workspaces/${workspaceId}/model-providers`).send({ provider: 'anthropic', apiKey: 'sk-ant-test-0123456789' }).expect(201);
+    const chatId = (await alex.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body.id as string;
+    const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Draft the launch plan.', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    const cloud = (await alex.agent.get(`/v1/chats/${chatId}/session`).expect(200)).body.session;
+    expect(cloud.id).toEqual(expect.any(String));
+    // The run as the runs step will make it on the machine: its sandbox, going, and the machine's own session.
+    await t.db.query(`UPDATE runs SET sandbox = $2, status = 'running' WHERE id = $1`, [runId, JSON.stringify({ kind: 'machine', machineId })]);
+    const onMachine = (
+      await t.db.query(
+        `INSERT INTO agent_sessions (workspace_id, kind, key, chat_id, user_id, agent, state) VALUES ($1, 'chat', $2, $3, $4, '{"id":"claude-code","name":"Claude Code"}', 'ready') RETURNING id`,
+        [workspaceId, `machine:${machineId}:chat:${chatId}`, chatId, alex.userId],
+      )
+    ).rows[0].id as string;
+    expect((await alex.agent.get(`/v1/chats/${chatId}/session`).expect(200)).body.session.id).toBe(onMachine);
+    // Start fresh waits for the run, wherever it works.
+    await alex.agent.delete(`/v1/chats/${chatId}/session`).expect(409);
+
+    await alex.agent.delete(`/v1/machines/${machineId}`).expect(202);
+    expect(await controls()).toEqual([{ machineId, type: 'forget' }]);
+    const control = (await t.redis.xrange('otterflo:run-control', '-', '+')) as Array<[string, string[]]>;
+    expect(control.some(([, fields]) => fields.join(' ') === `runId ${runId} type stop`)).toBe(true);
+    // The run-events consumer stores it; on a busy test database that can take a few seconds.
+    const failed = await eventually(async () => {
+      const run = (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+      return run.status === 'failed' ? run : undefined;
+    }, 30_000);
+    expect(failed.error).toBe('Your cloud machine was forgotten, so this run ended.');
+    const ended = (await t.db.query(`SELECT end_reason FROM agent_sessions WHERE id = $1`, [onMachine])).rows[0];
+    expect(ended.end_reason).toBe('machine_gone');
+    expect(await t.redis.zscore('otterflo:sessions:ended', onMachine)).not.toBeNull();
+
+    // Start fresh then ends the session in Otterflo cloud too.
+    await alex.agent.delete(`/v1/chats/${chatId}/session`).expect(204);
+    expect((await t.db.query(`SELECT end_reason FROM agent_sessions WHERE id = $1`, [cloud.id])).rows[0].end_reason).toBe('start_fresh');
+    expect((await alex.agent.get(`/v1/chats/${chatId}/session`).expect(200)).body.session).toBeNull();
+
+    machineId = (await alex.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(201)).body.id;
+    await controls();
+  });
+
+  it("checks a run sent to the machine in the contract's order", async () => {
+    const { MachinesService } = await import('../src/machines/services/machines.service.js');
+    const machines = t.app.get(MachinesService);
+    const claude = { harness: 'claude-code', name: 'Claude Code' };
+    const person = { userId: alex.userId, apiKey: null, run: null };
+    const refusal = async (start: Promise<unknown>) => {
+      try {
+        await start;
+        return null;
+      } catch (error) {
+        const e = error as { getStatus(): number; code: string; message: string };
+        return { status: e.getStatus(), code: e.code, message: e.message };
+      }
+    };
+    expect(await refusal(machines.forRun(person, workspaceId, claude, { routine: true }))).toMatchObject({ status: 403, message: expect.stringContaining('Routines never run') });
+    expect(await refusal(machines.forRun({ ...person, apiKey: { id: 'k', name: 'Scripts', workspaceId } }, workspaceId, claude, { routine: false }))).toMatchObject({
+      status: 403,
+      message: 'Only you can send work to your cloud machine, from Otterflo itself: not with an API key, and not from an agent.',
+    });
+    expect(await refusal(machines.forRun(person, workspaceId, { harness: 'opencode', name: 'OpenCode' }, { routine: false }))).toMatchObject({
+      status: 400,
+      message: 'Only Claude Code runs on your cloud machine, with your own Claude plan. Pick Claude Code, or run OpenCode in Otterflo cloud.',
+    });
+    expect(await refusal(machines.forRun({ ...person, userId: sam.userId }, workspaceId, claude, { routine: false }))).toMatchObject({ status: 400, code: 'no_machine' });
+    await report(machineId, { state: 'ready', signIn: 'signed_out', account: null });
+    expect(await refusal(machines.forRun(person, workspaceId, claude, { routine: false }))).toMatchObject({ status: 400, code: 'machine_signed_out' });
+    await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max' } });
+    const allowed = await machines.forRun(person, workspaceId, claude, { routine: false });
+    expect(allowed.sandbox).toEqual({ kind: 'machine', machineId });
+    expect(allowed.model).toEqual({ provider: 'anthropic', id: 'default' });
+  });
+
+  it("never saves a routine that would run on someone's Claude plan", async () => {
+    const team = (await alex.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body.id as string;
+    const routine = await alex.agent.post(`/v1/workspaces/${workspaceId}/routines`).send({
+      name: 'Nightly',
+      folder: { teamId: team },
+      instruction: 'Tidy up.',
+      triggers: [{ kind: 'schedule', cron: '0 3 * * *', timeZone: 'UTC' }],
+      agent: { id: 'claude-code', where: 'machine' },
+    });
+    expect(routine.status, JSON.stringify(routine.body)).toBe(403);
+    expect(routine.body.error.message).toBe(
+      "Routines never run on someone's Claude plan. They run in Otterflo cloud on the workspace's keys, or on one of the workspace's runners.",
+    );
+  });
+
+  it("runs Claude Code on the person's own plan: the machine's sandbox and session, no key, no money, no plan-breaking secret", async () => {
+    // The machine signed in (the previous test), a chat, and a secret for chats. Names that would
+    // take Claude Code off the person's plan can't be saved at all (ANTHROPIC_, CLAUDE_ are reserved);
+    // the context leaves them out anyway (machineSecrets).
+    await alex.agent.post(`/v1/workspaces/${workspaceId}/secrets`).send({ name: 'DEPLOY_TOKEN', value: 'value-for-the-test', scope: { kind: 'workspace' }, uses: ['chats'] }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${workspaceId}/secrets`).send({ name: 'ANTHROPIC_API_KEY', value: 'value-for-the-test', scope: { kind: 'workspace' }, uses: ['chats'] }).expect(400);
+    const chatId = (await alex.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({}).expect(201)).body.id as string;
+    const send = (who: Person, agent: Json) => who.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Write the launch note.', agent });
+    const sent = await send(alex, { id: 'claude-code', where: 'machine' });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+    const runId = sent.body.runId as string;
+    const run = (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+    expect(run).toMatchObject({ sandbox: { kind: 'machine', machineId, plan: 'Your Claude plan' }, model: { provider: 'anthropic', id: 'default' } });
+    expect((await mine())!.runs).toEqual([runId]);
+
+    const context = (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
+    expect(context.machine).toEqual({ id: machineId });
+    expect(context.model).toMatchObject({ provider: 'anthropic', id: 'default', apiKey: null, baseUrl: null, providerId: null });
+    expect(context.fastModel).toEqual({ provider: 'anthropic', id: 'default' });
+    expect(context.spend).toBeNull();
+    expect(context.secrets.map((secret: Json) => secret.name)).toEqual(['DEPLOY_TOKEN']);
+    expect(context.session.key).toBe(`machine:${machineId}:chat:${chatId}`);
+    expect((await alex.agent.get(`/v1/chats/${chatId}/session`).expect(200)).body.session.id).toBe(context.session.id);
+
+    // The plan's limit, and its tokens at no cost.
+    await t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', 'run.started', 'data', '{}');
+    await t.redis.xadd(
+      'otterflo:run-events',
+      '*',
+      'runId',
+      runId,
+      'type',
+      'run.failed',
+      'data',
+      JSON.stringify({ error: "Your Claude plan's 5-hour limit ran out. It resets in 2 hours 10 minutes.", usage: { inputTokens: 1200, outputTokens: 300, costCents: 4.2 }, planLimit: { window: 'five_hour', resetsAt: '2026-11-28T15:40:00Z' } }),
+    );
+    const failed = await eventually(async () => {
+      const now = (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body;
+      return now.status === 'failed' ? now : undefined;
+    });
+    expect(failed.usage).toMatchObject({ inputTokens: 1200, outputTokens: 300, costCents: 0 });
+    const stored = (await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'run.failed'`, [runId])).rows[0].data;
+    expect(stored.planLimit).toEqual({ window: 'five_hour', resetsAt: '2026-11-28T15:40:00.000Z' });
+
+    // Refused: another agent, an API key, a signed-out machine, an off one, and a teammate without one.
+    expect((await send(alex, { id: 'opencode', where: 'machine' })).status).toBeGreaterThanOrEqual(400);
+    const key = (await alex.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Runs' }).expect(201)).body.key as string;
+    const byKey = await fetch(`${t.url}/v1/chats/${chatId}/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'Go.', agent: { id: 'claude-code', where: 'machine' } }),
+    });
+    expect(byKey.status).toBe(403);
+    await report(machineId, { state: 'ready', signIn: 'signed_out', account: null });
+    expect((await send(alex, { id: 'claude-code', where: 'machine' }).expect(400)).body.error.code).toBe('machine_signed_out');
+    await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max' } });
+    await t.db.query(`UPDATE machines SET off_since = now(), off_reason = 'workspace' WHERE id = $1`, [machineId]);
+    expect((await send(alex, { id: 'claude-code', where: 'machine' }).expect(409)).body.error.message).toMatch(/^Your cloud machine is off because/);
+    await t.db.query(`UPDATE machines SET off_since = NULL, off_reason = NULL WHERE id = $1`, [machineId]);
+  });
+
   it('forgets the machines of people who left at once', async () => {
     const { MachinesService } = await import('../src/machines/services/machines.service.js');
     const sams = (await sam.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(201)).body.id as string;

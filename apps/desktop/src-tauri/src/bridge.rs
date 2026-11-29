@@ -209,6 +209,24 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             json(())
         }
 
+        // Agents in the folder's root (contracts/agents-anywhere.md, "Connect, per agent"): the Agents card.
+        "agents" => json(state.agents(&arg::<String>(&args, 0, "workspaceId")?, options(&args, 1)?.user_id.as_deref()).await?),
+        "setAgentConnected" => {
+            let options = options(&args, 3)?;
+            let agent: String = arg(&args, 1, "agentId")?;
+            json(state.set_agent_connected(&arg::<String>(&args, 0, "workspaceId")?, &agent, arg(&args, 2, "on")?, options.user_id.as_deref()).await?)
+        }
+        "addMovedToInstructions" => {
+            let options = options(&args, 2)?;
+            let path: String = arg(&args, 1, "path")?;
+            json(state.add_moved_to_instructions(&arg::<String>(&args, 0, "workspaceId")?, &path, options.user_id.as_deref()).await?)
+        }
+        "dismissMovedFile" => {
+            let options = options(&args, 2)?;
+            let path: String = arg(&args, 1, "path")?;
+            json(state.dismiss_moved_file(&arg::<String>(&args, 0, "workspaceId")?, &path, options.user_id.as_deref()).await?)
+        }
+
         // This Mac
         "syncStatus" => json(state.sync_status().await?),
         "pauseSync" => {
@@ -227,6 +245,11 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             let options = options(&args, 2)?;
             let when_away: String = arg(&args, 1, "whenAway")?;
             json(app.state::<Arc<MacRuns>>().set_when_away(&arg::<String>(&args, 0, "workspaceId")?, &when_away, options.user_id.as_deref()).await?)
+        }
+        "setKeepAwake" => {
+            let options = options(&args, 2)?;
+            let keep_awake: String = arg(&args, 1, "keepAwake")?;
+            json(app.state::<Arc<MacRuns>>().set_keep_awake(&arg::<String>(&args, 0, "workspaceId")?, &keep_awake, options.user_id.as_deref()).await?)
         }
         "installClaudeAdapter" => {
             let options = options(&args, 1)?;

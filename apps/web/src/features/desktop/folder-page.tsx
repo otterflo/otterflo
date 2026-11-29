@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
@@ -39,6 +39,7 @@ import { DashedRing, Done, FinderFolder } from "./folder-glyphs";
 import { formatBytes } from "./format";
 import { LeaveOutDialog, type TeamLook } from "./leave-out-dialog";
 import { useClaudeCode, useDesktopDrives, useFolderBridge, useFolderPlan, useFolderStatus } from "./queries";
+import { AgentFilesProblem, CantSyncRows, ReadOnlyTag, useKeptAsideToasts } from "./agents-folder";
 
 /**
  * Settings › This Mac › Drives › a workspace: how it lives on this Mac. A drive in Finder or a
@@ -377,6 +378,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
   const options = { userId: drive.userId };
   const data = status.data;
   const root = data?.path ?? drive.path;
+  useKeptAsideToasts(data?.rows);
 
   const act = async (key: string, action: () => Promise<void>) => {
     setWorking(key);
@@ -487,6 +489,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
           Open in Terminal
         </Button>
       </div>
+      <AgentFilesProblem drive={drive} />
       <div role="table" aria-label={`In ${data?.displayPath ?? "the folder"}`} className="flex flex-col rounded-xl border border-border bg-background">
         <div role="row" className="flex h-8 shrink-0 items-center gap-3 rounded-t-xl border-b border-border bg-sidebar px-4 text-xs font-medium text-muted-foreground">
           <span role="columnheader" className="grow truncate">
@@ -514,101 +517,104 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
             // D26: a team folder that syncs has its own menu, with Leave out.
             const menu = row.kind === "team" && (state.kind === "ok" || state.kind === "syncing" || state.kind === "leaving");
             return (
-              <div
-                role="row"
-                key={row.path}
-                className={cn(
-                  "group/row flex h-[38px] shrink-0 items-center gap-3 border-b border-border pr-4 last:rounded-b-xl last:border-b-0",
-                  row.kind === "repo" && "bg-[#FBFAFF] dark:bg-tint/40",
-                  menu && "hover:bg-[#FAFAFB] dark:hover:bg-accent/40",
-                  justLeftOut === row.path && "bg-tint/50",
-                )}
-                style={{ paddingLeft: 16 + row.depth * 24 }}
-              >
-                <span role="cell" className="flex min-w-0 grow items-center gap-2">
-                  {look ? (
-                    <TeamSquare color={look.color} icon={look.icon} size={16} className={cn(state.kind === "leftOut" && "opacity-50")} />
-                  ) : row.kind === "repo" ? (
-                    <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
-                  ) : (
-                    <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <Fragment key={row.path}>
+                <div
+                  role="row"
+                  className={cn(
+                    "group/row flex h-[38px] shrink-0 items-center gap-3 border-b border-border pr-4 last:rounded-b-xl last:border-b-0",
+                    row.kind === "repo" && "bg-[#FBFAFF] dark:bg-tint/40",
+                    menu && "hover:bg-[#FAFAFB] dark:hover:bg-accent/40",
+                    justLeftOut === row.path && "bg-tint/50",
                   )}
-                  <span className={cn("truncate text-[13px] leading-[18px]", row.kind === "repo" && "font-medium", state.kind === "leftOut" && "text-muted-foreground")}>
-                    {row.name}
+                  style={{ paddingLeft: 16 + row.depth * 24 }}
+                >
+                  <span role="cell" className="flex min-w-0 grow items-center gap-2">
+                    {look ? (
+                      <TeamSquare color={look.color} icon={look.icon} size={16} className={cn(state.kind === "leftOut" && "opacity-50")} />
+                    ) : row.kind === "repo" ? (
+                      <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
+                    ) : (
+                      <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className={cn("truncate text-[13px] leading-[18px]", row.kind === "repo" && "font-medium", state.kind === "leftOut" && "text-muted-foreground")}>
+                      {row.name}
+                    </span>
+                    <ReadOnlyTag row={row} />
                   </span>
-                </span>
-                <span role="cell" className="flex w-[170px] shrink-0 items-center gap-1.5">
-                  {row.keptBy === "git" ? (
-                    <>
-                      <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0 text-primary" />
-                      <span className="truncate text-xs font-medium text-primary">{keptBy(row)}</span>
-                    </>
-                  ) : row.keptBy === "otterflo" ? (
-                    <>
-                      <HugeiconsIcon icon={RepeatIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
-                      <span className="truncate text-xs text-muted-foreground">{keptBy(row)}</span>
-                    </>
-                  ) : null}
-                </span>
-                <span role="cell" className={cn("flex w-[236px] shrink-0 items-center", state.kind === "cloning" ? "gap-2" : "gap-1.5")}>
-                  <RowStatus
-                    row={row}
-                    busy={busy}
-                    onPull={() => void act(row.path, () => bridge.pullRepo(drive.workspace.id, row.path, options))}
-                    onRetry={() => void act(row.path, () => bridge.cloneRepo(drive.workspace.id, row.path, options))}
-                    onReveal={path ? () => void act(row.path, () => bridge.revealInFinder(path)) : null}
-                    onAdd={() => void addBack(row)}
-                    onCancelLeaving={() => void cancelLeaving(row)}
-                  />
-                  {menu ? (
-                    <>
-                      <span className="grow" />
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`More for ${row.name}`}
-                              className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[popup-open]:bg-accent data-[popup-open]:opacity-100"
-                            />
-                          }
-                        >
-                          <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-[15px]" />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-[252px]">
-                          <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.revealInFinder(path))}>
-                            <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
-                            Show in Finder
-                          </DropdownMenuItem>
-                          <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.openTerminal(path))}>
-                            <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.5} />
-                            Open in Terminal
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          {state.kind === "leaving" ? (
-                            <>
-                              <DropdownMenuItem onClick={() => void cancelLeaving(row)}>
-                                <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.5} />
-                                Keep it on this Mac
-                              </DropdownMenuItem>
-                              <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It keeps syncing here, as before.</p>
-                            </>
-                          ) : (
-                            <>
-                              <DropdownMenuItem onClick={() => setLeavingOut(row)}>
-                                <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.5} />
-                                Leave out on this Mac…
-                              </DropdownMenuItem>
-                              <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It stays in Otterflo. Add it back anytime.</p>
-                            </>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </>
-                  ) : null}
-                </span>
-              </div>
+                  <span role="cell" className="flex w-[170px] shrink-0 items-center gap-1.5">
+                    {row.keptBy === "git" ? (
+                      <>
+                        <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0 text-primary" />
+                        <span className="truncate text-xs font-medium text-primary">{keptBy(row)}</span>
+                      </>
+                    ) : row.keptBy === "otterflo" ? (
+                      <>
+                        <HugeiconsIcon icon={RepeatIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
+                        <span className="truncate text-xs text-muted-foreground">{keptBy(row)}</span>
+                      </>
+                    ) : null}
+                  </span>
+                  <span role="cell" className={cn("flex w-[236px] shrink-0 items-center", state.kind === "cloning" ? "gap-2" : "gap-1.5")}>
+                    <RowStatus
+                      row={row}
+                      busy={busy}
+                      onPull={() => void act(row.path, () => bridge.pullRepo(drive.workspace.id, row.path, options))}
+                      onRetry={() => void act(row.path, () => bridge.cloneRepo(drive.workspace.id, row.path, options))}
+                      onReveal={path ? () => void act(row.path, () => bridge.revealInFinder(path)) : null}
+                      onAdd={() => void addBack(row)}
+                      onCancelLeaving={() => void cancelLeaving(row)}
+                    />
+                    {menu ? (
+                      <>
+                        <span className="grow" />
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`More for ${row.name}`}
+                                className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[popup-open]:bg-accent data-[popup-open]:opacity-100"
+                              />
+                            }
+                          >
+                            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-[15px]" />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-[252px]">
+                            <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.revealInFinder(path))}>
+                              <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
+                              Show in Finder
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={!path} onClick={() => path && void act(row.path, () => bridge.openTerminal(path))}>
+                              <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.5} />
+                              Open in Terminal
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            {state.kind === "leaving" ? (
+                              <>
+                                <DropdownMenuItem onClick={() => void cancelLeaving(row)}>
+                                  <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.5} />
+                                  Keep it on this Mac
+                                </DropdownMenuItem>
+                                <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It keeps syncing here, as before.</p>
+                              </>
+                            ) : (
+                              <>
+                                <DropdownMenuItem onClick={() => setLeavingOut(row)}>
+                                  <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.5} />
+                                  Leave out on this Mac…
+                                </DropdownMenuItem>
+                                <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It stays in Otterflo. Add it back anytime.</p>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </>
+                    ) : null}
+                  </span>
+                </div>
+                <CantSyncRows row={row} root={root} onReveal={(path) => void act(path, () => bridge.revealInFinder(path))} />
+              </Fragment>
             );
           })
         )}

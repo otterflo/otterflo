@@ -1,11 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, IsNull, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, Like, type Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
@@ -63,7 +64,7 @@ export class SessionsService {
    */
   async attach(run: Run, manager: EntityManager = this.dataSource.manager): Promise<string | null> {
     if (run.runnerId) return null;
-    const key = sessionKey(run);
+    const key = sessionKey({ ...run, machineId: machineIdOf(run.sandbox) });
     if (!key) return null;
     const found = run.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
     const folder = found ? { path: found.path, rootId: found.rootId } : null;
@@ -137,6 +138,16 @@ export class SessionsService {
     );
   }
 
+  /** Ends every live session on a person's cloud machine: it went (`machine_gone`). */
+  async endMachine(machineId: string): Promise<number> {
+    if (!isUuid(machineId)) return 0;
+    const live = await this.sessions.find({ where: { key: Like(`machine:${machineId.toLowerCase()}:%`), endedAt: IsNull() }, select: { id: true } });
+    return this.endAll(
+      live.map((session) => session.id),
+      'machine_gone',
+    );
+  }
+
   private async endAll(ids: string[], reason: SessionEndReason): Promise<number> {
     const ended: string[] = [];
     for (const id of ids) if (await this.end(id, reason, this.dataSource.manager, false)) ended.push(id);
@@ -204,39 +215,59 @@ export class SessionsService {
 
   // --- a person's own session ----------------------------------------------------------------
 
+  /** The caller's session in a chat, where their latest run there went (Otterflo cloud or their cloud machine). */
   async forChat(actor: Actor, chatId: string): Promise<SessionDto | null> {
-    const key = await this.chatKey(actor, chatId);
-    return this.liveDto(key);
+    const keys = await this.chatKeys(actor, chatId);
+    return this.liveDto(keys.latest);
   }
 
-  /** Start fresh in a chat: the caller's session ends, and its sandbox goes. */
+  /** Start fresh in a chat: the caller's sessions there end (in Otterflo cloud and on their machine), and their sandboxes go. */
   async dropChat(actor: Actor, chatId: string): Promise<void> {
-    await this.drop(await this.chatKey(actor, chatId));
+    await this.drop((await this.chatKeys(actor, chatId)).all);
   }
 
   async forTask(actor: Actor, taskId: string, workspaceId?: string): Promise<SessionDto | null> {
-    return this.liveDto(await this.taskKey(actor, taskId, workspaceId));
+    return this.liveDto((await this.taskKeys(actor, taskId, workspaceId)).latest);
   }
 
   async dropTask(actor: Actor, taskId: string, workspaceId?: string): Promise<void> {
-    await this.drop(await this.taskKey(actor, taskId, workspaceId));
+    await this.drop((await this.taskKeys(actor, taskId, workspaceId)).all);
   }
 
-  private async chatKey(actor: Actor, chatId: string): Promise<string> {
+  /**
+   * The caller's session keys in a chat: `latest`, where their latest run there went (Otterflo
+   * cloud, or their cloud machine); `all`, every live one of theirs there, for Start fresh.
+   */
+  private async chatKeys(actor: Actor, chatId: string): Promise<{ latest: string; all: string[] }> {
     const missing = notFound('Chat not found.');
     const found = await this.readers.find(chatId, actor.userId);
     if (!found?.access) throw missing;
     if (!(await this.access.isMember(found.chat.workspaceId, actor.userId))) throw missing;
-    return sessionKey({ kind: 'chat', workspaceId: found.chat.workspaceId, chatId: found.chat.id, taskId: null, startedBy: actor.userId })!;
+    const run = { kind: 'chat' as const, workspaceId: found.chat.workspaceId, chatId: found.chat.id, taskId: null, startedBy: actor.userId };
+    const latest = await this.runs.findOne({ where: { chatId: found.chat.id, startedBy: actor.userId }, order: { createdAt: 'DESC' }, select: { id: true, sandbox: true } });
+    return this.keysOf(run, latest?.sandbox ?? null, { chatId: found.chat.id });
   }
 
-  private async taskKey(actor: Actor, taskId: string, workspaceId?: string): Promise<string> {
+  private async taskKeys(actor: Actor, taskId: string, workspaceId?: string): Promise<{ latest: string; all: string[] }> {
     const workspace = namedTaskWorkspace(actor, workspaceId) ?? onlyWorkspace(await this.access.workspaceIdsOf(actor.userId, 2));
     if (!(await this.tasks.canSeeRuns(actor, workspace, taskId))) throw notFound('Task not found.');
     // The ID as runs spell it (`MKT-12`): what their sessions' keys were made with.
     const id = parseTaskId(taskId)?.id;
     if (!id) throw notFound('Task not found.');
-    return sessionKey({ kind: 'task', workspaceId: workspace, chatId: null, taskId: id, startedBy: actor.userId })!;
+    const run = { kind: 'task' as const, workspaceId: workspace, chatId: null, taskId: id, startedBy: actor.userId };
+    const latest = await this.runs.findOne({ where: { workspaceId: workspace, taskId: id, startedBy: actor.userId }, order: { createdAt: 'DESC' }, select: { id: true, sandbox: true } });
+    return this.keysOf(run, latest?.sandbox ?? null, { workspaceId: workspace, taskId: id });
+  }
+
+  private async keysOf(
+    run: { kind: 'chat' | 'task'; workspaceId: string; chatId: string | null; taskId: string | null; startedBy: string },
+    latestSandbox: unknown,
+    where: { chatId?: string; workspaceId?: string; taskId?: string },
+  ): Promise<{ latest: string; all: string[] }> {
+    const cloud = sessionKey(run)!;
+    const latest = sessionKey({ ...run, machineId: machineIdOf(latestSandbox) })!;
+    const onMachines = await this.sessions.find({ where: { ...where, kind: run.kind, userId: run.startedBy, key: Like('machine:%'), endedAt: IsNull() }, select: { key: true } });
+    return { latest, all: [...new Set([cloud, latest, ...onMachines.map((session) => session.key)])] };
   }
 
   private async liveDto(key: string): Promise<SessionDto | null> {
@@ -244,13 +275,13 @@ export class SessionsService {
     return session ? this.toDto(session) : null;
   }
 
-  private async drop(key: string): Promise<void> {
-    const session = await this.sessions.findOne({ where: { key, endedAt: IsNull() }, select: { id: true } });
-    if (!session) return;
-    if (await this.runs.exists({ where: { sessionId: session.id, status: In([...ACTIVE_RUN_STATUSES]) } })) {
+  private async drop(keys: string[]): Promise<void> {
+    const sessions = await this.sessions.find({ where: { key: In(keys), endedAt: IsNull() }, select: { id: true } });
+    if (!sessions.length) return;
+    if (await this.runs.exists({ where: { sessionId: In(sessions.map((session) => session.id)), status: In([...ACTIVE_RUN_STATUSES]) } })) {
       throw conflict('A run is still working in this session. Wait for it to finish, or stop it, then start fresh.');
     }
-    await this.end(session.id, 'start_fresh');
+    for (const session of sessions) await this.end(session.id, 'start_fresh');
   }
 
   async toDto(session: AgentSession): Promise<SessionDto> {

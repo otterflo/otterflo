@@ -6,9 +6,10 @@ import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { notFound, unauthorized, unavailable } from '../../common/lib/errors.js';
+import { AppError, notFound, unauthorized, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { BUSY_SECONDS, busyKey } from '../../run-locations/lib/runner-rows.js';
 import { entryFields, RUN_CONTROL_STREAM, type StreamEntry } from '../../runs/lib/run-events.js';
 import { deriveSourceKey, open, replyAad, requestAad, seal } from '../../sources/lib/envelope.js';
 import { sourceReplyKey, SOURCE_REPLY_TTL_SECONDS } from '../../sources/lib/source-channel.js';
@@ -23,6 +24,8 @@ import {
   pendingSourceKey,
   type RunnerControl,
 } from '../lib/runner-types.js';
+import { belowMinVersion, updateRequiredMessage } from '../lib/runner-heartbeat.js';
+import { RunnerReleasesService } from './runner-releases.service.js';
 import { RunnersService } from './runners.service.js';
 
 const STREAM_ID = /^\d{1,20}-\d{1,20}$/;
@@ -62,6 +65,7 @@ export class RunnerChannelService implements OnApplicationBootstrap, BeforeAppli
     private readonly runners: RunnersService,
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectEnv() env: Env,
+    private readonly releases: RunnerReleasesService,
   ) {
     this.key = env.AGENTS_SERVICE_TOKEN ? deriveSourceKey(env.AGENTS_SERVICE_TOKEN) : null;
   }
@@ -88,9 +92,15 @@ export class RunnerChannelService implements OnApplicationBootstrap, BeforeAppli
    */
   async work(runner: Runner, query: WorkQuery, signal?: AbortSignal): Promise<WorkAnswer> {
     await this.runners.touch(runner.id);
+    // A runner older than the release this server takes work from gets none, saying how to update ("Updates").
+    const minVersion = this.releases.known()?.minVersion ?? null;
+    if (belowMinVersion(runner.version, minVersion)) {
+      throw new AppError('upgrade_required', updateRequiredMessage(runner.name, runner.version!, minVersion!), 426, { version: runner.version, minVersion });
+    }
     const key = inboxKey(runner.id);
     const wait = Math.min(Math.max(Math.floor(query.wait ?? DEFAULT_WAIT_SECONDS), 0), MAX_WAIT_SECONDS);
     const withRuns = query.runs !== false;
+    if (!withRuns) void this.redis.client.set(busyKey(runner.id), '1', 'EX', BUSY_SECONDS).catch(() => undefined);
     let cursor = query.after && STREAM_ID.test(query.after) ? query.after : await this.tail(key);
     let entries = await this.read(key, cursor, 0);
     let runs = withRuns ? await this.queuedRuns(runner.id) : [];

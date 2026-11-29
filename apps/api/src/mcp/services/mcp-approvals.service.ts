@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
@@ -12,11 +12,61 @@ import { macHoldSeconds } from '../../runners/lib/runner-types.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { approvalDetails, approvalTitle, redactInput } from '../lib/approval-text.js';
+import { MeEventsHub } from '../../agent-files/services/me-events.hub.js';
+import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
+import { agentLabel, LOCAL_CARD_SECONDS, NOBODY_ANSWERING_SECONDS, PROGRESS_EVERY_MS, type TerminalDecision } from '../lib/local-session.js';
 
 /** How often a held call reads its approval, in case a decision message was lost. */
 const POLL_MS = 2_000;
 /** After this many approvals of a run time out, its calls that need one are refused at once. */
 export const MAX_EXPIRED_APPROVALS = 2;
+/**
+ * A local session (contracts/agents-anywhere.md, "Asking"): an agent signed in with OAuth, or a
+ * client with an API key, acting for its person outside any run.
+ */
+export interface LocalSession {
+  workspaceId: string;
+  /** The person: only they answer. */
+  userId: string;
+  personName: string;
+  connectionId: string | null;
+  apiKeyId: string | null;
+  /** "Claude Code on Alex's Mac", for the card. */
+  agent: { id: string | null; name: string; device: string | null };
+  /** How long a call is held for its card (`localHoldSeconds`). */
+  holdSeconds: number;
+}
+
+/** How a local session's held call ends. */
+export type LocalOutcome =
+  | { status: 'allowed'; approvalId: string }
+  | { status: 'denied'; approvalId: string; message: string | null }
+  | { status: 'waiting'; approvalId: string; expiresAt: Date }
+  | { status: 'expired'; approvalId: string }
+  /** Its call ran already: a card lets one call through. */
+  | { status: 'used'; approvalId: string }
+  | { status: 'gone' };
+
+/** A local card as check_approval reads it: the call it was made for, kept beside it. */
+export interface LocalCard {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  callDigest: string | null;
+  expiresAt: Date | null;
+}
+
+const sessionKey = (session: Pick<LocalSession, 'connectionId' | 'apiKeyId'>) =>
+  session.connectionId ? `connection:${session.connectionId}` : `key:${session.apiKeyId}`;
+const NOBODY_PREFIX = 'otterflo:mcp:nobody-answering:';
+/** A local card's call (its digest and arguments), for check_approval: never shown on the card. */
+const LOCAL_CALL_PREFIX = 'otterflo:mcp:local-call:';
+const EXPIRED_IN_A_ROW_PREFIX = 'otterflo:mcp:expired-in-a-row:';
+/** How often this instance ends local cards nobody answered. */
+const LOCAL_SWEEP_MS = 30_000;
+/** `RETURNING` rows from a `dataSource.query` UPDATE: Postgres answers `[rows, count]`. */
+const returned = <T>(result: unknown[]): T[] => (Array.isArray(result[0]) ? (result[0] as T[]) : (result as T[]));
+
 /** Redis keys saying an MCP server instance holds a plugin card's call (contracts/plugins.md, "Waiting actions"). */
 const PLUGIN_HELD_PREFIX = 'otterflo:plugins:held:';
 
@@ -70,12 +120,15 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   private readonly waiters = new Map<string, () => void>();
   private subscriber: Redis | null = null;
   private closing = false;
+  private sweep: NodeJS.Timeout | null = null;
   readonly timeoutSeconds: number;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly streams: RunStreamsService,
     private readonly redis: RedisService,
+    private readonly events: MeEventsHub,
+    private readonly toolRules: ToolRulesService,
     @InjectEnv() env: Env,
   ) {
     this.timeoutSeconds = env.MCP_APPROVAL_TIMEOUT_SECONDS;
@@ -96,10 +149,13 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
       // ioredis subscribes again when it reconnects; held calls read their approval meanwhile.
       this.logger.warn(`Could not subscribe to approval decisions yet: ${String(error)}`);
     });
+    this.sweep = setInterval(() => void this.expireLocalCards(), LOCAL_SWEEP_MS);
+    this.sweep.unref();
   }
 
   beforeApplicationShutdown(): void {
     this.closing = true;
+    if (this.sweep) clearInterval(this.sweep);
     for (const wake of this.waiters.values()) wake();
     this.subscriber?.disconnect();
   }
@@ -113,7 +169,14 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   }
 
   /** A call to a tool under Ask: null when it may run now, else the tool error the agent gets. */
-  async hold(input: { run: HeldRun; tool: string; args: Record<string, unknown>; signal: AbortSignal }): Promise<CallToolResult | null> {
+  async hold(input: {
+    run: HeldRun;
+    tool: string;
+    args: Record<string, unknown>;
+    signal: AbortSignal;
+    /** Called every 15 seconds while the call waits (a client that sent a `progressToken`). */
+    progress?: (elapsedSeconds: number) => Promise<void>;
+  }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
     if ((await this.expiredCount(run.id)) >= MAX_EXPIRED_APPROVALS) {
       return toolError(
@@ -133,6 +196,9 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
 
     let outcome: Outcome = { status: 'gone' };
     let held = false;
+    const started = Date.now();
+    const progress = input.progress;
+    const ticker = progress ? setInterval(() => void progress(Math.round((Date.now() - started) / 1000)).catch(() => undefined), PROGRESS_EVERY_MS) : null;
     try {
       await this.streams.appendEvent(run.id, 'approval.requested', {
         approval: {
@@ -160,6 +226,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
       this.logger.error(`Run ${run.id}: holding ${tool} for an approval failed: ${String(error)}`);
       return toolError('Otterflo could not ask for an approval just now. Try again in a moment.');
     } finally {
+      if (ticker) clearInterval(ticker);
       this.waiters.delete(approvalId);
       input.signal.removeEventListener('abort', onAbort);
       if (held) await this.streams.hold(run.id, approvalId, 'release').catch(() => undefined);
@@ -281,6 +348,174 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   /** Whether an MCP server instance holds a plugin card's call now. */
   async pluginCardHeld(approvalId: string): Promise<boolean> {
     return (await this.redis.client.exists(`${PLUGIN_HELD_PREFIX}${approvalId}`).catch(() => 0)) === 1;
+  }
+
+  // --- Local sessions (contracts/agents-anywhere.md, "Asking", "Waiting") -------------------------
+
+  /** Whether a session's asks answer at once: two of its cards expired in a row, within 15 minutes. */
+  async nobodyAnswering(session: Pick<LocalSession, 'connectionId' | 'apiKeyId'>): Promise<boolean> {
+    return (await this.redis.client.exists(`${NOBODY_PREFIX}${sessionKey(session)}`).catch(() => 0)) === 1;
+  }
+
+  /**
+   * A card for a local session's call, waiting 10 minutes in the person's Inbox and announced to
+   * their Otterflo app (`approval` on `GET /v1/me/events`). The call it lets through is kept beside
+   * it, unshown, so check_approval runs exactly that call.
+   */
+  async createLocalCard(session: LocalSession, tool: string, args: Record<string, unknown>, callDigest: string): Promise<{ approvalId: string; expiresAt: Date }> {
+    const approvalId = randomUUID();
+    const expiresAt = new Date(Date.now() + LOCAL_CARD_SECONDS * 1000);
+    await this.dataSource.query(
+      `INSERT INTO "approvals" ("id", "run_id", "connection_id", "api_key_id", "agent", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at")
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', 'mcp', $11)`,
+      [
+        approvalId,
+        session.connectionId,
+        session.apiKeyId,
+        JSON.stringify(session.agent),
+        session.workspaceId,
+        session.userId,
+        tool,
+        approvalTitle(tool, args),
+        approvalDetails(agentLabel(session.agent), tool, args),
+        JSON.stringify(redactInput(args)),
+        expiresAt,
+      ],
+    );
+    await this.redis.client.set(`${LOCAL_CALL_PREFIX}${approvalId}`, JSON.stringify({ digest: callDigest, args }), 'EX', LOCAL_CARD_SECONDS + 3600);
+    await this.events
+      .publish('approval', [{ userId: session.userId, data: { workspaceId: session.workspaceId, approvalId } }])
+      .catch((error: unknown) => this.logger.warn(`Could not announce approval ${approvalId}: ${String(error)}`));
+    return { approvalId, expiresAt };
+  }
+
+  /**
+   * Holds a local session's call for its card: until the person answers, the hold ends
+   * (`holdSeconds`, never past the card), or the agent hangs up. `progress` runs every 15 seconds
+   * meanwhile. check_approval holds an existing card the same way.
+   */
+  async holdLocal(input: {
+    session: LocalSession;
+    approvalId: string;
+    expiresAt: Date;
+    signal: AbortSignal;
+    progress?: (elapsedSeconds: number) => Promise<void>;
+  }): Promise<LocalOutcome> {
+    const { session, approvalId } = input;
+    const deadline = new Date(Math.min(Date.now() + session.holdSeconds * 1000, input.expiresAt.getTime()));
+    let wake: () => void = () => {};
+    const woken = new Promise<void>((resolve) => (wake = resolve));
+    this.waiters.set(approvalId, () => wake());
+    const onAbort = () => wake();
+    input.signal.addEventListener('abort', onAbort, { once: true });
+    const started = Date.now();
+    const progress = input.progress;
+    const ticker = progress ? setInterval(() => void progress(Math.round((Date.now() - started) / 1000)).catch(() => undefined), PROGRESS_EVERY_MS) : null;
+    try {
+      const outcome = await this.wait(approvalId, deadline, woken, input.signal);
+      if (outcome.status === 'gone') return { status: 'gone' };
+      if (outcome.status === 'expired') {
+        if (input.expiresAt.getTime() > Date.now()) return { status: 'waiting', approvalId, expiresAt: input.expiresAt };
+        await this.expireLocal(approvalId);
+        // A decision that landed at the last moment still counts.
+        const after = await this.read(approvalId);
+        return after && (after.status === 'allowed' || after.status === 'denied') ? this.settle(session, approvalId, after) : { status: 'expired', approvalId };
+      }
+      return this.settle(session, approvalId, outcome);
+    } finally {
+      if (ticker) clearInterval(ticker);
+      this.waiters.delete(approvalId);
+      input.signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /** A card of this session, with the call it was made for; null when it isn't one of theirs. */
+  async localCard(session: Pick<LocalSession, 'userId' | 'workspaceId' | 'connectionId' | 'apiKeyId'>, approvalId: string): Promise<LocalCard | null> {
+    if (!/^[0-9a-f-]{36}$/i.test(approvalId)) return null;
+    const rows = (await this.dataSource.query(
+      `SELECT "id", "tool", "expires_at", "connection_id", "api_key_id" FROM "approvals"
+       WHERE "id" = $1 AND "workspace_id" = $2 AND "requested_for" = $3 AND "run_id" IS NULL`,
+      [approvalId, session.workspaceId, session.userId],
+    )) as Array<{ id: string; tool: string; expires_at: Date | null; connection_id: string | null; api_key_id: string | null }>;
+    const row = rows[0];
+    // Another session's card, even the same person's: each agent waits on its own.
+    if (!row || row.connection_id !== session.connectionId || row.api_key_id !== session.apiKeyId) return null;
+    const call = await this.redis.client.get(`${LOCAL_CALL_PREFIX}${approvalId}`).catch(() => null);
+    const parsed = call ? (JSON.parse(call) as { digest?: string; args?: Record<string, unknown> }) : null;
+    return { id: row.id, tool: row.tool, args: parsed?.args ?? {}, callDigest: parsed?.digest ?? null, expiresAt: row.expires_at };
+  }
+
+  /**
+   * The person's answer from their agent's terminal (form elicitation, a 2026-07-28 client): the
+   * card answered as them, once. Always allow also allows the tool for them from now on.
+   */
+  async answerLocal(session: LocalSession, approvalId: string, answer: { decision: TerminalDecision; note: string | null }): Promise<LocalOutcome> {
+    const status = answer.decision === 'deny' ? 'denied' : 'allowed';
+    const updated = returned<{ tool: string }>(
+      (await this.dataSource.query(
+        `UPDATE "approvals" SET "status" = $2, "decision" = $3, "message" = $4, "decided_at" = now(), "decided_by" = $5
+         WHERE "id" = $1 AND "requested_for" = $5 AND "run_id" IS NULL AND "status" = 'pending' AND ("expires_at" IS NULL OR "expires_at" > now())
+         RETURNING "tool"`,
+        [approvalId, status, answer.decision, answer.note, session.userId],
+      )) as unknown[],
+    );
+    if (updated[0]) {
+      if (answer.decision === 'always_allow') await this.toolRules.allowForPerson(session.workspaceId, session.userId, updated[0].tool);
+      await this.redis.client.publish(MCP_APPROVALS_CHANNEL, JSON.stringify({ approvalId })).catch(() => undefined);
+      await this.events.publish('approval', [{ userId: session.userId, data: { workspaceId: session.workspaceId, approvalId } }]).catch(() => undefined);
+    }
+    const decided = await this.read(approvalId);
+    if (!decided || decided.status === 'expired' || decided.status === 'canceled') return { status: 'expired', approvalId };
+    return this.settle(session, approvalId, decided);
+  }
+
+  /** An answered card: allowed lets its call through once, denied says so; the session answers again. */
+  private async settle(session: Pick<LocalSession, 'connectionId' | 'apiKeyId'>, approvalId: string, outcome: Outcome): Promise<LocalOutcome> {
+    await this.redis.client.del(`${EXPIRED_IN_A_ROW_PREFIX}${sessionKey(session)}`).catch(() => undefined);
+    if (outcome.status === 'denied') return { status: 'denied', approvalId, message: outcome.message };
+    if (outcome.status !== 'allowed') return { status: 'expired', approvalId };
+    const used = returned<{ id: string }>(
+      (await this.dataSource.query(`UPDATE "approvals" SET "used_at" = now() WHERE "id" = $1 AND "used_at" IS NULL RETURNING "id"`, [approvalId])) as unknown[],
+    );
+    return used.length ? { status: 'allowed', approvalId } : { status: 'used', approvalId };
+  }
+
+  /** Ends a local card nobody answered, counting it for its session. */
+  private async expireLocal(approvalId: string): Promise<void> {
+    const updated = returned<{ connection_id: string | null; api_key_id: string | null }>(
+      (await this.dataSource.query(
+        `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now() WHERE "id" = $1 AND "status" = 'pending' AND "run_id" IS NULL
+         RETURNING "connection_id", "api_key_id"`,
+        [approvalId],
+      )) as unknown[],
+    );
+    for (const row of updated) await this.countExpired({ connectionId: row.connection_id, apiKeyId: row.api_key_id });
+  }
+
+  /** Two cards of one session expiring in a row make its next asks answer at once, for 15 minutes. */
+  private async countExpired(session: Pick<LocalSession, 'connectionId' | 'apiKeyId'>): Promise<void> {
+    const key = `${EXPIRED_IN_A_ROW_PREFIX}${sessionKey(session)}`;
+    const count = await this.redis.client.incr(key).catch(() => 0);
+    await this.redis.client.expire(key, 86_400).catch(() => undefined);
+    if (count >= MAX_EXPIRED_APPROVALS) {
+      await this.redis.client.set(`${NOBODY_PREFIX}${sessionKey(session)}`, '1', 'EX', NOBODY_ANSWERING_SECONDS).catch(() => undefined);
+      await this.redis.client.del(key).catch(() => undefined);
+    }
+  }
+
+  /** Ends local cards past their 10 minutes that no held call ended (the agent stopped waiting). */
+  private async expireLocalCards(): Promise<void> {
+    try {
+      const updated = returned<{ connection_id: string | null; api_key_id: string | null }>(
+        (await this.dataSource.query(
+          `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now()
+           WHERE "run_id" IS NULL AND "status" = 'pending' AND "expires_at" < now() RETURNING "connection_id", "api_key_id"`,
+        )) as unknown[],
+      );
+      for (const row of updated) await this.countExpired({ connectionId: row.connection_id, apiKeyId: row.api_key_id });
+    } catch (error) {
+      this.logger.warn(`Could not end local approval cards: ${String(error)}`);
+    }
   }
 
   /** Waits for a decision, the deadline, the run's end or the agent hanging up. */

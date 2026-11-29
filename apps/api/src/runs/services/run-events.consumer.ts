@@ -51,7 +51,9 @@ import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 import { rowToRun, toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunStorageService } from './run-storage.service.js';
-import { isActiveStatus, type PersonRef, type RunStatus } from '../lib/run-types.js';
+import { isActiveStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
+import { onMachine } from '../../machines/lib/anthropic-tokens.js';
+import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
 
 /** Only the API instance holding this Postgres advisory lock reads the stream ("ofre"). */
 const LEADER_LOCK = 0x6f66_7265;
@@ -620,11 +622,15 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
           data: { approvalId, status, decision: expired || waiting ? null : decision, by: expired || waiting ? null : cleanPerson(data.by), message },
         };
       }
+      // Placing's own events (contracts/run-locations.md, "Fields and events"): the API writes them as they are kept.
+      case 'run.rerouted':
+      case 'run.waiting':
+        return { data };
       case 'run.stopped': {
         await this.cancelApprovals(client, run.id);
         const by = cleanPerson(data.by);
         const changes: Record<string, ColumnValue> = isActiveStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
-        return { changes, data: { by } };
+        return { changes, data: data.reason === 'moved' ? { by, reason: 'moved', movedTo: data.movedTo } : { by } };
       }
       case 'run.finished': {
         await this.cancelApprovals(client, run.id);
@@ -632,7 +638,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A run someone stopped stays stopped, even when the agent finished as the stop came.
         const status: RunStatus = run.status === 'stopped' || data.status === 'stopped' ? 'stopped' : 'finished';
         const summary = cleanSummary(data.summary);
-        const usage = cleanUsage(data.usage);
+        const usage = planPaid(run, cleanUsage(data.usage));
         const changedFiles = cleanChangedFiles(data.changedFiles);
         const conflicts = cleanChangedFiles(data.conflicts);
         return {
@@ -650,7 +656,10 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A run someone stopped stays stopped; the error is kept.
         const changes: Record<string, ColumnValue> = { ...(run.status === 'stopped' ? {} : { status: 'failed' }), error, finished_at: NOW };
         const stored: Record<string, unknown> = { error };
-        if (data.usage) changes.usage = stored.usage = cleanUsage(data.usage);
+        if (data.usage) changes.usage = stored.usage = planPaid(run, cleanUsage(data.usage));
+        // A cloud machine's run that hit its Claude plan's limit: which window, and when it resets.
+        const planLimit = onMachine(run) ? cleanPlanLimit(data.planLimit) : null;
+        if (planLimit) stored.planLimit = planLimit;
         if (data.changedFiles) changes.changed_files = stored.changedFiles = cleanChangedFiles(data.changedFiles);
         if (data.conflicts) changes.conflicts = stored.conflicts = cleanChangedFiles(data.conflicts);
         const summary = data.summary ? cleanSummary(data.summary) : null;
@@ -1055,4 +1064,9 @@ function storedUse(used: StepUse): Record<string, unknown> {
   // The levels themselves are in `source_level_sets`; the event keeps their id.
   const sourceUses = used.sources.uses.map(({ sourceId, audienceId, levelsId }) => ({ sourceId, audienceId, levelsId }));
   return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}), ...unplaced };
+}
+
+/** A cloud machine's run is paid by the person's own Claude plan: its tokens count, its cost is 0. */
+function planPaid(run: Pick<Run, 'sandbox'>, usage: RunUsage): RunUsage {
+  return onMachine(run) ? { ...usage, costCents: 0 } : usage;
 }

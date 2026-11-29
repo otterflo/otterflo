@@ -3,8 +3,8 @@
 // cover it like every other tool. Only runs with posts get it: the server registers it when it
 // is given a toolset, which the MCP controller does for those runs' tokens alone.
 import { Logger } from '@nestjs/common';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';

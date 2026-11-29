@@ -2,7 +2,8 @@ import type { Run } from '../../runs/entities/run.entity.js';
 import type { ApprovalDto } from '../dto/approvals.dto.js';
 import type { Approval } from '../entities/approval.entity.js';
 
-export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatId' | 'taskId' | 'agent'>, requestedForName: string): ApprovalDto {
+/** A card for the API: a run's, with where the run came from, or a local session's, with its agent (`run` null). */
+export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatId' | 'taskId' | 'agent'> | null, requestedForName: string): ApprovalDto {
   return {
     id: approval.id,
     runId: approval.runId,
@@ -18,7 +19,8 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
     decidedAt: approval.decidedAt,
     expiresAt: approval.expiresAt ?? null,
     plugin: approval.plugin ?? null,
-    run: { kind: run.kind, chatId: run.chatId, taskId: run.taskId, agent: { id: run.agent.id, name: run.agent.name } },
+    run: run ? { kind: run.kind, chatId: run.chatId, taskId: run.taskId, agent: { id: run.agent.id, name: run.agent.name } } : null,
+    agent: run ? null : (approval.agent ?? null),
   };
 }
 
@@ -39,7 +41,10 @@ export function rowToApproval(row: Record<string, unknown>): Approval {
     usedAt: row.used_at ?? null,
     plugin: row.plugin ?? null,
     createdAt: row.created_at,
-    runId: row.run_id,
+    runId: row.run_id ?? null,
+    connectionId: row.connection_id ?? null,
+    apiKeyId: row.api_key_id ?? null,
+    agent: row.agent ?? null,
     workspaceId: row.workspace_id,
     requestedFor: row.requested_for,
     decidedBy: row.decided_by ?? null,

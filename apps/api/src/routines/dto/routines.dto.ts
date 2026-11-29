@@ -88,8 +88,8 @@ export class RoutineAgentInputDto {
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
   // `mac:<id>` passes here so the service can refuse it in plain words (403): routines never run on someone's Mac.
-  @Matches(NAMED_WHERE, { message: 'agent.where must be runner:<runnerId>' })
-  where?: `runner:${string}` | `mac:${string}` | null;
+  @Matches(NAMED_WHERE, { message: 'agent.where must be auto, cloud or runner:<runnerId>' })
+  where?: `runner:${string}` | `mac:${string}` | `server:${string}` | 'auto' | 'cloud' | null;
 }
 
 export class RoutineBudgetInputDto {

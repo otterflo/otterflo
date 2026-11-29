@@ -161,6 +161,16 @@ const pluginConnectedRoute = createRoute({
 
 // The tab app.otterflo.com sends back after linking the server or approving a service (W127,
 // contracts/cloud-services.md): it tells the tab that started it and closes itself.
+// `<WEB_URL>/runner` (contracts/run-locations.md): approving a server's sign-in code. Signed in; no workspace needed to look.
+const runnerCodeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/runner",
+  beforeLoad: async ({ context, location }) => {
+    if (!(await loadMe(context.queryClient))) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
+  },
+  component: lazyRouteComponent(() => import("@/features/run-locations/runner-code-page"), "RunnerCodeRoute"),
+});
+
 const linkDoneRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/link-done",
@@ -263,6 +273,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/components",
         component: lazyRouteComponent(() => import("./routes/dev/components"), "ComponentsGallery"),
       }),
+      // Run locations' screens in every state, for review (features/run-locations/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/run-locations",
+        component: lazyRouteComponent(() => import("@/features/run-locations/dev-gallery"), "RunLocationsGallery"),
+      }),
     ]
   : [];
 
@@ -280,6 +296,7 @@ const routeTree = rootRoute.addChildren([
   agentConsentRoute,
   pluginConnectedRoute,
   linkDoneRoute,
+  runnerCodeRoute,
   // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
   ...desktopRoutes(rootRoute),
   workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),

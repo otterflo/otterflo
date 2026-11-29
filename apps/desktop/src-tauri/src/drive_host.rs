@@ -99,6 +99,11 @@ pub trait DriveHost: Send + Sync {
     async fn item_path(&self, _domain_id: &str, _node_id: &str) -> anyhow::Result<Option<PathBuf>> {
         Ok(None)
     }
+    /// Asks a drive's extension to list its items again: its generated files or repo folders
+    /// changed (contracts/agents-anywhere.md, "Locking and restoring").
+    async fn signal_working_set(&self, _domain_id: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 /// The domain identifier of an account's workspace.

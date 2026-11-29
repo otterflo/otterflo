@@ -11,8 +11,11 @@ import type { Env } from '../../config/lib/env.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { BUILT_IN_AGENT_ID, turnedOffMessage } from '../../runs/lib/agents-catalog.js';
-import { macIdOf, runnerIdOf } from '../../runs/lib/run-types.js';
+import { isMachineWhere, macIdOf, runnerIdOf, serverIdOf } from '../../runs/lib/run-types.js';
 import { ROUTINES_NEVER_ON_A_MAC } from '../../runners/lib/runner-types.js';
+import { ROUTINES_NEVER_ON_A_PLAN } from '../../machines/lib/machine-types.js';
+import { ROUTINES_NEVER_ON_A_SERVER } from '../../runners/lib/runner-heartbeat.js';
+import { RunLocationSettingsService } from '../../run-locations/services/run-location-settings.service.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
 import { DEFAULT_RUN_MODE, type RunMode } from '../../runs/lib/run-types.js';
@@ -103,6 +106,7 @@ export class RoutinesService {
     private readonly runnerTargets: RunnerTargetsService,
     private readonly plugins: RoutinePluginsService,
     private readonly listening: RoutineListeningService,
+    private readonly runLocations: RunLocationSettingsService,
   ) {
     this.kek = deriveWebhookSecretKek(env.BETTER_AUTH_SECRET);
     this.publicUrl = env.API_PUBLIC_URL;
@@ -477,8 +481,14 @@ export class RoutinesService {
     const where = input?.where !== undefined ? input.where : (current?.where ?? null);
     // Only tasks and chats a person starts themselves run on their Mac (contracts/remote-runners.md, "A person's Mac").
     if (macIdOf(where)) throw forbidden(ROUTINES_NEVER_ON_A_MAC);
-    const runnerId = runnerIdOf(where);
-    const runner = runnerId ? await this.runnerTargets.runner(workspaceId, runnerId, role ?? 'member') : null;
+    if (isMachineWhere(where)) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
+    if (serverIdOf(where)) throw forbidden(ROUTINES_NEVER_ON_A_SERVER);
+    // `auto`: each firing goes where the workspace sends runs Otterflo starts (`otterfloStarts`,
+    // contracts/run-locations.md); it is checked now against that place. `cloud` is the deployment's runners.
+    const auto = where === 'auto';
+    const placedAt = auto ? (await this.runLocations.of(workspaceId)).otterfloStarts.where : where;
+    const runnerId = runnerIdOf(placedAt);
+    const runner = runnerId ? await this.runnerTargets.runner(workspaceId, runnerId, role ?? 'member', { chosenByWorkspace: auto }) : null;
     const agent = runner ? await this.runnerTargets.requireAgent(runner, id) : await this.availability.find(id);
     if (!agent) throw invalid(`There is no agent "${id}".`);
     if (agent.kind === 'mcp') throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Pick an agent that runs here.`);
@@ -490,7 +500,8 @@ export class RoutinesService {
         ? current.model
         : settings.defaultModel;
     if (runner) await this.runnerTargets.requireModel(runner, workspaceId, model, !!agent.personalSignIn);
-    return { id: agent.id, name: agent.name, model: { provider: model.provider, id: model.id }, ...(runner ? { where: `runner:${runner.id}` as const } : {}) };
+    const kept = auto ? { where: 'auto' as const } : runner ? { where: `runner:${runner.id}` as const } : {};
+    return { id: agent.id, name: agent.name, model: { provider: model.provider, id: model.id }, ...kept };
   }
 
   private modeFor(mode: RunMode, settings: ResolvedAgentSettings): RunMode {

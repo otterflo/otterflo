@@ -156,7 +156,8 @@ export function waitingSentence(waitFor: PlaceRef, reason: FallbackReason, offer
 
 /** The ask card: "Alex's MacBook Pro is asleep. Run this in Otterflo cloud on Acme's keys?" */
 export function askSentence(waitFor: PlaceRef, reason: FallbackReason, offer: { name: string; kind: Place['kind']; words: string }): string {
-  const at = offer.kind === 'cloud' ? `in ${offer.name}` : `on ${offer.name}`;
+  // "Run this in Otterflo cloud on Acme's keys?", and "Run this on Acme build box, on Acme's keys?"
+  const at = offer.kind === 'cloud' ? `in ${offer.name}` : `on ${offer.name},`;
   return `${waitFor.name} ${AWAY_WORDS[reason]}. Run this ${at} on ${offer.words}?`;
 }
 

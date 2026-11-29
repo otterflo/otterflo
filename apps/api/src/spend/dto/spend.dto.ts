@@ -193,6 +193,9 @@ class UsageTotalsDto {
 
   @ApiProperty({ description: 'Runs whose model had no price: their money is unknown, and they add 0 to costCents.' })
   unpricedRuns: number;
+
+  @ApiPropertyOptional({ description: "Seconds of Otterflo's standard sandbox the month used: only where the server counts sandbox time (contracts/run-locations.md)." })
+  sandboxSeconds?: number;
 }
 
 export class UsageGroupDto {
@@ -219,6 +222,9 @@ export class UsageGroupDto {
 
   @ApiProperty()
   runs: number;
+
+  @ApiPropertyOptional({ description: "Seconds of Otterflo's standard sandbox: only where the server counts sandbox time." })
+  sandboxSeconds?: number;
 }
 
 export class UsageRunDto {
@@ -274,6 +280,13 @@ export class UsageDto {
     description: 'Only while the deployment includes models: `{ allowanceCents, spentCents, heldCents }`, the workspace\'s included allowance for the month (contracts/spend.md, "Included AI").',
   })
   included?: { allowanceCents: number; spentCents: number; heldCents: number };
+
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      "Only where the server counts Otterflo's sandbox time: `{ includedSeconds, usedSeconds, overageSeconds }` for the month (contracts/run-locations.md, \"What people see\"). `includedSeconds` is null until billing says.",
+  })
+  sandbox?: { includedSeconds: number | null; usedSeconds: number; overageSeconds: number };
 
   @ApiProperty({ enum: ['workspace', 'own'], description: '`own`: a member sees only their own runs.' })
   scope: 'workspace' | 'own';

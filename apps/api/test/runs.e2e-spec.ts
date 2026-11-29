@@ -264,6 +264,8 @@ describe('agent runs (e2e)', () => {
         // Not a write to an app account (contracts/plugins.md, "Approval cards for writes").
         plugin: null,
         run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' } },
+        // A local session's card names its agent here instead (contracts/agents-anywhere.md, "Attribution").
+        agent: null,
       },
     ]);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/approvals`).expect(200)).body).toEqual([]);

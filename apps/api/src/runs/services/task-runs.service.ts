@@ -87,7 +87,7 @@ export class TaskRunsService implements OnModuleInit {
       throw invalid(`${agent.name} works over MCP, so Otterflo can't start it. Assign the task to ${agent.name} instead: it picks the task up with next_task.`);
     }
     // A run sent to a remote runner or the person's Mac needs the agent there, not on this server's runners: prepare checks it.
-    if (!agent.available && !runnerIdOf(input.where) && !macIdOf(input.where)) {
+    if (!agent.available && !runnerIdOf(input.where) && !macIdOf(input.where) && !/^(auto|server:)/i.test(input.where ?? '')) {
       throw invalid(
         `${agent.name} can't run tasks on this server yet. Pick another agent, or assign the task to ${agent.name} so it picks the task up over MCP.`,
       );

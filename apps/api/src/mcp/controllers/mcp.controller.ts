@@ -1,9 +1,22 @@
-import { Controller, Delete, Get, Post, Req, Res } from '@nestjs/common';
+import { Controller, Delete, Get, Logger, Post, Req, Res } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { createHmac } from 'node:crypto';
+import {
+  type AuthInfo,
+  type CallToolResult,
+  createMcpHandler,
+  createRequestStateCodec,
+  isLegacyRequest,
+  type McpServer,
+  type McpServerFactory,
+  WebStandardStreamableHTTPServerTransport,
+} from '@modelcontextprotocol/server';
 import type { Request, Response } from 'express';
 import { Public } from '../../auth/decorators/public.decorator.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { mcpResource, workspaceResource } from '../../agent-connections/lib/mcp-resources.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
 import { mcpCredentialFromHeaders } from '../../auth/lib/api-key-header.js';
 import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
 import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js';
@@ -15,7 +28,7 @@ import { DesignDataToolsService } from '../../design-data/services/design-data-t
 import { DesignScreenshotToolsService } from '../../design-export/services/design-screenshot-tools.service.js';
 import { DocumentToolsService } from '../../documents/services/document-tools.service.js';
 import { MemberActivityService } from '../../members/services/member-activity.service.js';
-import { AppError, forbidden, unauthorized } from '../../common/lib/errors.js';
+import { AppError, forbidden, notFound, unauthorized } from '../../common/lib/errors.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import type { SearchToolset } from '../../search/lib/mcp-tools.js';
 import { SearchToolsFactory } from '../../search/services/search-tools.js';
@@ -28,13 +41,31 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import type { WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
 import { WorkspaceMapToolsFactory } from '../../workspace-map/services/workspace-map-tools.js';
 import { agentFromClientInfo, type McpClientInfo } from '../lib/agent.js';
+import { looksLikeJwt } from '../lib/jwt.js';
+import { type CardState, LocalToolGate, localOffMessage, progressFor } from '../lib/local-gate.js';
+import {
+  bearerChallenge,
+  callDigest,
+  clientMetaOf,
+  deniedResult,
+  expiredResult,
+  LOCAL_CARD_SECONDS,
+  localHoldSeconds,
+  resourceMetadataUrl,
+  SIGN_IN_MESSAGE,
+  waitingResult,
+} from '../lib/local-session.js';
+import type { CheckApproval } from '../lib/mcp-server.js';
+import { McpConnectionsService, TokenRejected } from '../services/mcp-connections.service.js';
 import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
 import { normalizePath, ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
 import { offResult, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
 import { ScopedWorkspaceFiles, WorkspaceFiles } from '../lib/workspace-files.js';
-import { McpApprovalsService } from '../services/mcp-approvals.service.js';
+import { sendWebResponse, toWebRequest } from '../lib/web-http.js';
+import { streamsProgress } from '../lib/protocol.js';
+import { type LocalSession, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { type McpSession, McpSessionsService, SESSION_TTL_SECONDS } from '../services/mcp-sessions.service.js';
 import { RunCallCache } from '../services/run-call-cache.service.js';
 import { RunScopeService } from '../services/run-scope.service.js';
@@ -48,6 +79,7 @@ import { machineTokenRefusal } from '../../machines/lib/anthropic-tokens.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 
 const SESSION_HEADER = 'mcp-session-id';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Whether a request lists or calls tools, so the run's rules are needed (batches might). */
 function usesTools(body: unknown): boolean {
@@ -65,11 +97,29 @@ function calledTool(body: unknown): { id: unknown; name: string } | null {
 
 const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0', error: { code, message }, id: null });
 
+const logger = new Logger('McpController');
+
+/** What one request's server is built from: the controller's closures for this caller. */
+type BuildServer = (era: 'legacy' | 'modern') => McpServer;
+
+/**
+ * The 2026-07-28 handler (contracts/agents-anywhere.md, "Protocol versions"). Each request's server
+ * comes from the request itself (`authInfo.extra.build`), so it acts for that caller only. 2025-11-25
+ * requests are served beside it, statelessly (`serveLegacy`).
+ */
+const serverForRequest: McpServerFactory = (ctx) => {
+  const build = ctx.authInfo?.extra?.build as BuildServer | undefined;
+  if (!build) throw new Error('No server for this request.');
+  return build(ctx.era);
+};
+
 /**
  * The paths the MCP server answers on. `/mcp` is public. `/internal/mcp` is for the sandbox gateway
  * (and sandboxes of a runner on the host): public proxies never route `/internal`.
  */
 export const PUBLIC_MCP_PATH = 'mcp';
+/** A workspace's own address (contracts/agents-anywhere.md, "The server's addresses"): what pointer files name. */
+export const WORKSPACE_MCP_PATH = 'mcp/w/:workspaceId';
 export const INTERNAL_MCP_PATH = 'internal/mcp';
 /**
  * The relay path for remote runners' sandboxes (contracts/remote-runners.md): public, but a run token
@@ -119,8 +169,20 @@ function clientInfoOf(body: { params?: { clientInfo?: unknown } }): McpClientInf
  */
 @ApiExcludeController()
 @Public()
-@Controller([PUBLIC_MCP_PATH, INTERNAL_MCP_PATH, RUNNER_MCP_PATH])
+@Controller([PUBLIC_MCP_PATH, WORKSPACE_MCP_PATH, INTERNAL_MCP_PATH, RUNNER_MCP_PATH])
 export class McpController {
+  private readonly handler = createMcpHandler(serverForRequest, {
+    legacy: 'reject',
+    responseMode: 'auto',
+    onerror: (error) => logger.warn(`MCP: ${error.message}`),
+  });
+  /**
+   * A 2026-07-28 retry's `requestState`: the card and its call, signed (not encrypted: it carries no
+   * secret) under a key of its own derived from BETTER_AUTH_SECRET, and bound to the method and the
+   * session, valid for as long as the card.
+   */
+  private readonly cardStates;
+
   constructor(
     private readonly apiKeys: ApiKeyAuthService,
     private readonly access: WorkspaceAccessService,
@@ -147,7 +209,15 @@ export class McpController {
     private readonly documentTools: DocumentToolsService,
     private readonly pluginCalls: PluginCallsService,
     private readonly instructionTools: InstructionToolsService,
-  ) {}
+    private readonly connections: McpConnectionsService,
+    @InjectEnv() private readonly env: Env,
+  ) {
+    this.cardStates = createRequestStateCodec<CardState>({
+      key: createHmac('sha256', env.BETTER_AUTH_SECRET).update('otterflo:mcp:request-state').digest(),
+      ttlSeconds: LOCAL_CARD_SECONDS,
+      bind: (ctx) => `${ctx.mcpReq.method}\0${String((ctx.http?.authInfo?.extra as { sessionKey?: unknown } | undefined)?.sessionKey ?? '')}`,
+    });
+  }
 
   @Post()
   async post(@Req() req: Request, @Res() res: Response): Promise<void> {
@@ -174,8 +244,10 @@ export class McpController {
       }
     }
 
-    // A run token names its agent; an API key's agent is the MCP client.
-    const agent = actor.run?.agent ?? agentFromClientInfo(session?.client);
+    // A run token names its agent, and a connection its own; an API key's agent is the MCP client
+    // (2025-11-25: from `initialize`, kept in the session; 2026-07-28: from each request's `_meta`).
+    const meta = clientMetaOf(body);
+    const agent = actor.run?.agent ?? actor.connection?.agent ?? agentFromClientInfo(session?.client ?? meta.info);
     await this.noteUse(actor, agent);
     // A run token's run, as authenticate read it for this request; its team, rules and storage
     // access are kept for a few seconds (RunCallCache).
@@ -183,11 +255,15 @@ export class McpController {
     const run = runContext ? once(async () => runContext.record ?? (await this.scopes.activeRun(runContext.id))) : null;
     const team = once(async () => (run ? this.runCache.teamOf(await run()) : null));
     const hangUp = new AbortController();
-    const gate = run && usesTools(body) ? await this.gateFor(await run(), hangUp.signal) : undefined;
+    // A local session (a connection or a key, outside any run) follows its person's rules too.
+    const era = clientEra(req, body);
+    const local = !run && usesTools(body) ? await this.localFor(actor, agent, era, meta, hangUp.signal) : null;
+    const gate = run && usesTools(body) ? await this.gateFor(await run(), hangUp.signal) : (local?.gate ?? undefined);
     // An Off tool isn't listed; a call to one anyway gets a plain answer.
     const call = gate ? calledTool(body) : null;
     if (gate && call && gate.isOff(call.name)) {
-      res.status(200).json({ jsonrpc: '2.0', id: call.id ?? null, result: offResult(call.name) });
+      const result: CallToolResult = run ? offResult(call.name) : { isError: true, content: [{ type: 'text', text: localOffMessage(call.name) }] };
+      res.status(200).json({ jsonrpc: '2.0', id: call.id ?? null, result });
       return;
     }
     // A run on a person's cloud machine: a call whose arguments hold token-shaped text is refused
@@ -197,7 +273,9 @@ export class McpController {
       res.status(200).json(refused);
       return;
     }
-    const server = createMcpServer(
+    // post_message: listed only for a run token whose run has posts (contracts/agent-runs.md).
+    const posts = run && usesTools(body) && (await run()).posts ? () => this.postsFor(actor, agent, team, run) : undefined;
+    const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run),
       () => this.tasks(actor, agent, team),
       gate,
@@ -212,8 +290,7 @@ export class McpController {
         const scope = await team();
         return scope ? { id: scope.id, name: scope.name } : null;
       }),
-      // post_message: listed only for a run token whose run has posts (contracts/agent-runs.md).
-      run && usesTools(body) && (await run()).posts ? () => this.postsFor(actor, agent, team, run) : undefined,
+      posts,
       // The comment tools resolve paths and comments as the files tools do: a task run reaches its team only.
       () =>
         this.commentTools.for({
@@ -276,16 +353,85 @@ export class McpController {
         }),
       // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
       () => this.instructionTools.for({ actor, agent, run, team, signal: hangUp.signal }),
+      // check_approval and the 2026-07-28 retries' requestState, for local sessions.
+      local ? { checkApproval: local.checkApproval, requestState: { verify: this.cardStates.verify } } : undefined,
     );
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
       if (!res.writableFinished) hangUp.abort();
-      void transport.close();
-      void server.close();
     });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, body);
+    const request = toWebRequest(req, hangUp.signal);
+    const authInfo: AuthInfo = { token: '', clientId: '', scopes: [], extra: { build, sessionKey: actor.connection?.id ?? actor.apiKey?.id ?? '' } };
+    if (await isLegacyRequest(request, body)) {
+      await serveLegacy(res, request, body, authInfo, build('legacy'));
+      return;
+    }
+    await sendWebResponse(res, await this.handler.fetch(request, { authInfo, parsedBody: body }));
+  }
+
+  /**
+   * A local session's gate and check_approval (contracts/agents-anywhere.md, "A local session is the
+   * person's"): its person's rules with the connection's mode (a key's: Ask before changes), its
+   * cards held for as long as its client waits.
+   */
+  private async localFor(
+    actor: Actor,
+    agent: ActingAgent,
+    era: 'legacy' | 'modern',
+    meta: ReturnType<typeof clientMetaOf>,
+    signal: AbortSignal,
+  ): Promise<{ gate: LocalToolGate; checkApproval: CheckApproval }> {
+    const workspaceId = actor.apiKey!.workspaceId;
+    const connection = actor.connection ?? null;
+    const session: LocalSession = {
+      workspaceId,
+      userId: actor.userId,
+      personName: displayName(actor),
+      connectionId: connection?.id ?? null,
+      apiKeyId: connection ? null : actor.apiKey!.id,
+      agent: { id: agent.id, name: agent.name, device: connection?.device ?? null },
+      holdSeconds: localHoldSeconds(connection ? connection.agent.id : null, !connection, this.approvals.timeoutSeconds),
+    };
+    const rules = await this.runCache.rulesForPerson(workspaceId, actor.userId, connection?.mode ?? 'ask_before_changes');
+    // The card's page names the workspace by its address: read only for a client that opens links.
+    const slug =
+      era === 'modern' && meta.url
+        ? await this.access.membership(actor, workspaceId).then((membership) => membership.workspace.slug).catch(() => workspaceId)
+        : workspaceId;
+    const web = this.env.WEB_URL.replace(/\/+$/, '');
+    const gate = new LocalToolGate({
+      session,
+      rules,
+      approvals: this.approvals,
+      signal,
+      era,
+      client: era === 'modern' ? meta : { form: false, url: false },
+      codec: this.cardStates,
+      cardUrl: (approvalId) => `${web}/w/${slug}/approvals/${approvalId}`,
+    });
+    const checkApproval: CheckApproval = async (approvalId, runCall, ctx) => {
+      const card = await this.approvals.localCard(session, approvalId);
+      if (!card?.expiresAt) return { isError: true, content: [{ type: 'text', text: `There's no approval card ${approvalId} of yours to wait on here.` }] };
+      if (!card.callDigest || card.callDigest !== callDigest(card.tool, card.args)) {
+        return { isError: true, content: [{ type: 'text', text: `The call that card was for can't be run any more. Call ${card.tool} again to ask again.` }] };
+      }
+      const outcome = await this.approvals.holdLocal({ session, approvalId, expiresAt: card.expiresAt, signal, progress: progressFor(ctx, session.personName) });
+      switch (outcome.status) {
+        case 'allowed':
+          return (await runCall(card.tool, card.args)) as CallToolResult;
+        case 'used':
+          return { isError: true, content: [{ type: 'text', text: `That approval's ${card.tool} ran already: a card lets one call through.` }] };
+        case 'denied':
+          return deniedResult(card.tool, outcome.message);
+        case 'waiting':
+          return waitingResult({ approvalId, person: session.personName, tool: card.tool, expiresAt: outcome.expiresAt });
+        case 'gone':
+          return { isError: true, content: [{ type: 'text', text: 'The wait was ended before anyone answered.' }] };
+        default:
+          return expiredResult(card.tool);
+      }
+    };
+    return { gate, checkApproval };
   }
 
   /**
@@ -359,6 +505,11 @@ export class McpController {
    */
   private async noteUse(actor: Actor, agent: ActingAgent): Promise<void> {
     if (actor.run || !actor.apiKey) return;
+    // A connection's use is its own `last_used_at` (McpConnectionsService); its person is active.
+    if (actor.connection) {
+      await this.activity.touch(actor.apiKey.workspaceId, actor.userId);
+      return;
+    }
     await Promise.all([
       this.activity.touch(actor.apiKey.workspaceId, actor.userId),
       this.keyUsage.record(actor.apiKey.id, agent),
@@ -366,27 +517,60 @@ export class McpController {
   }
 
   /**
-   * The key's owner, still a member of the key's workspace. A run token's person comes with their
-   * membership, read with the run in the same request (RunTokensService); a key's is read here.
+   * Who calls (contracts/agents-anywhere.md, "The server's addresses"): a workspace API key's owner,
+   * an agent run (run token), or an agent signed in with OAuth (an access token for this address).
+   * Without a credential, or with a token that doesn't work, the public addresses answer `401`
+   * with where to sign in (`resource_metadata`), readable by browser-based clients.
    */
   private async authenticate(res: Response, req: Request): Promise<Actor> {
+    const internal = onInternalPath(req) || onRunnerPath(req);
+    const workspaceId = typeof req.params?.workspaceId === 'string' ? req.params.workspaceId : null;
+    if (workspaceId !== null && !UUID.test(workspaceId)) throw notFound('Not found.');
+    const challenge = (invalidToken: boolean) => {
+      if (internal) {
+        res.setHeader('WWW-Authenticate', `Bearer realm="otterflo"${invalidToken ? ', error="invalid_token"' : ''}`);
+        return;
+      }
+      res.setHeader('WWW-Authenticate', bearerChallenge(resourceMetadataUrl(this.env.API_PUBLIC_URL, workspaceId), invalidToken));
+      // Browser-based clients (the MCP Inspector) read the challenge too ("Decided", 11c).
+      if (!res.getHeader('Access-Control-Allow-Origin')) res.setHeader('Access-Control-Allow-Origin', '*');
+      const exposed = String(res.getHeader('Access-Control-Expose-Headers') ?? '');
+      if (!/www-authenticate/i.test(exposed)) res.setHeader('Access-Control-Expose-Headers', exposed ? `${exposed},WWW-Authenticate` : 'WWW-Authenticate');
+    };
+
     const key = mcpCredentialFromHeaders(req.headers);
     if (!key) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="otterflo"');
-      throw unauthorized('Send a workspace API key: Authorization: Bearer ofk_…');
+      const authorization = req.header('authorization') ?? '';
+      const bearer = /^bearer\s+/i.test(authorization) ? authorization.replace(/^bearer\s+/i, '').trim() : null;
+      if (!internal && bearer && looksLikeJwt(bearer)) {
+        const resource = { url: workspaceId ? workspaceResource(this.env.API_PUBLIC_URL, workspaceId) : mcpResource(this.env.API_PUBLIC_URL), workspaceId };
+        try {
+          return await this.connections.authenticate(bearer, resource);
+        } catch (error) {
+          if (error instanceof TokenRejected) {
+            challenge(true);
+            throw unauthorized(error.message);
+          }
+          throw error;
+        }
+      }
+      challenge(!!bearer);
+      throw unauthorized(internal ? 'Send a run token: Authorization: Bearer ofr_…' : SIGN_IN_MESSAGE);
     }
     let actor: Actor;
     try {
       actor = await this.apiKeys.authenticateMcp(key);
     } catch (error) {
-      if (error instanceof AppError && error.getStatus() === 401) {
-        res.setHeader('WWW-Authenticate', 'Bearer realm="otterflo", error="invalid_token"');
-      }
+      if (error instanceof AppError && error.getStatus() === 401) challenge(true);
       throw error;
     }
     await this.access.membership(actor, actor.apiKey!.workspaceId).catch(() => {
       throw forbidden("This API key's owner is no longer a member of its workspace.");
     });
+    // A workspace's address takes that workspace's keys only.
+    if (workspaceId && !actor.run && actor.apiKey!.workspaceId.toLowerCase() !== workspaceId.toLowerCase()) {
+      throw forbidden("This API key is for another workspace. Use that workspace's own address, or /mcp.");
+    }
     return actor;
   }
 
@@ -419,7 +603,11 @@ export class McpController {
     const onlyRoots = scope ? [scope.rootId] : undefined;
     const access = run
       ? await this.runCache.storageFor(await run(), actor, agent, onlyRoots)
-      : await this.storageAccess.issue(actor, actor.apiKey!.workspaceId, agent, onlyRoots ? { onlyRoots } : {});
+      : await this.storageAccess.issue(actor, actor.apiKey!.workspaceId, agent, {
+          ...(onlyRoots ? { onlyRoots } : {}),
+          // A connection's versions show "Claude Code on Alex's Mac" (contracts/agents-anywhere.md, "Attribution").
+          ...(actor.connection?.device ? { device: actor.connection.device } : {}),
+        });
     if (scope && !Object.keys(access.roots).length) {
       throw new ToolError(`${displayName(actor)} can no longer reach the ${scope.name} folder, so this run can't either.`);
     }
@@ -470,6 +658,21 @@ export class McpController {
 }
 
 /**
+ * A 2025-11-25 request, served statelessly on a fresh server: a JSON answer, or Server-Sent Events
+ * for a call that asked for progress (a held call sends it while it waits).
+ */
+async function serveLegacy(res: Response, request: globalThis.Request, body: unknown, authInfo: AuthInfo, server: McpServer): Promise<void> {
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !streamsProgress(body) });
+  try {
+    await server.connect(transport);
+    await sendWebResponse(res, await transport.handleRequest(request, { authInfo, parsedBody: body }));
+  } finally {
+    void transport.close();
+    void server.close();
+  }
+}
+
+/**
  * A run's sandbox reaches the MCP server only through the sandbox gateway, on the internal path.
  * A run token on the public `/mcp` (from a sandbox with the internet, say) gets 403.
  */
@@ -487,4 +690,16 @@ function sessionTtl(actor: Actor): number {
   if (!actor.run) return SESSION_TTL_SECONDS;
   const left = Math.ceil((actor.run.expiresAt.getTime() - Date.now()) / 1000);
   return Math.max(1, Math.min(SESSION_TTL_SECONDS, left));
+}
+
+/**
+ * Which protocol a request speaks: 2026-07-28 requests carry `MCP-Protocol-Version: 2026-07-28`
+ * and their client's `_meta`; anything else is 2025-11-25 or older.
+ */
+function clientEra(req: Request, body: unknown): 'legacy' | 'modern' {
+  const header = req.header('mcp-protocol-version') ?? '';
+  const meta = body && typeof body === 'object' && !Array.isArray(body) ? (body as { params?: { _meta?: Record<string, unknown> } }).params?._meta : undefined;
+  return header >= '2026-07-28' || (meta && typeof meta['io.modelcontextprotocol/protocolVersion'] === 'string' && String(meta['io.modelcontextprotocol/protocolVersion']) >= '2026-07-28')
+    ? 'modern'
+    : 'legacy';
 }

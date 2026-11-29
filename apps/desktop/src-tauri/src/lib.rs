@@ -5,6 +5,7 @@
 //! never start work in the person's Claude Code.
 
 pub mod accounts;
+pub mod agent_files;
 pub mod antigravity;
 pub mod api;
 pub mod bridge;
@@ -170,6 +171,8 @@ pub fn run() {
                 state.refresh_accounts(true).await;
                 // Workspace folders sync in the app itself.
                 state.start_folders().await;
+                // Key-based Claude Code connections become its switch (contracts/agents-anywhere.md, "Upgrading a folder").
+                state.upgrade_key_connections().await;
                 tray::keep_status(background.clone());
                 // Run my tasks on this Mac: its own task, so looking for Claude Code doesn't hold up the hook's socket.
                 let macs = background.state::<Arc<mac_runs::MacRuns>>().inner().clone();

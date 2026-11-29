@@ -3,13 +3,14 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, Not, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { AppError, conflict, forbidden, notFound, unavailable } from '../../common/lib/errors.js';
+import { AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
-import { AGENTS_AVAILABLE_KEY } from '../../runs/lib/run-events.js';
+import { AGENTS_AVAILABLE_KEY, RUN_CONTROL_STREAM, RUN_EVENTS_STREAM } from '../../runs/lib/run-events.js';
+import { SessionsService } from '../../sessions/services/sessions.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { MachineDto } from '../dto/machines.dto.js';
 import { Machine } from '../entities/machine.entity.js';
@@ -17,7 +18,14 @@ import {
   changesOf,
   CLAUDE_CODE_TURNED_OFF,
   CLAUDE_CODE_UNAVAILABLE,
+  ENDED_RUN,
   expiresAt,
+  MACHINE_MODEL,
+  MACHINES_ARE_STARTED_BY_PEOPLE,
+  MACHINE_SIGNED_OUT,
+  NO_MACHINE,
+  onlyClaudeCode,
+  ROUTINES_NEVER_ON_A_PLAN,
   MACHINE_CONTROL_STREAM,
   MACHINE_GONE,
   type MachineControl,
@@ -58,6 +66,7 @@ export class MachinesService {
     private readonly access: WorkspaceAccessService,
     private readonly agentSettings: AgentSettingsService,
     private readonly terminals: MachineTerminalsService,
+    private readonly sessions: SessionsService,
     @InjectEnv() private readonly env: Env,
   ) {
     this.terminals.setSignInReader(async (machineId) => {
@@ -227,6 +236,36 @@ export class MachinesService {
     else await this.terminals.reported(machine.id, report);
   }
 
+  /**
+   * Checks 1 to 6 of a run sent to the person's own cloud machine ("Which runs"), in order, before
+   * anything is saved: never a routine's, only from the person themselves signed in, a server that
+   * offers machines, Claude Code, their machine there that isn't gone or off, signed in. The
+   * workspace's switch for the agent and its `maxRunMode` stay the runs' own checks. Returns what
+   * the run is made with.
+   */
+  async forRun(
+    startedBy: Pick<Actor, 'userId' | 'apiKey' | 'run'>,
+    workspaceId: string,
+    agent: { harness?: string | null; name: string },
+    options: { routine: boolean },
+  ): Promise<{ machine: Machine; sandbox: { kind: 'machine'; machineId: string }; model: typeof MACHINE_MODEL }> {
+    if (options.routine) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
+    if (startedBy.apiKey || startedBy.run) throw forbidden(MACHINES_ARE_STARTED_BY_PEOPLE);
+    if (!this.env.MACHINES) throw new AppError('machines_off', MACHINES_OFF, 400);
+    if (agent.harness !== CLAUDE_CODE) throw invalid(onlyClaudeCode(agent.name));
+    const machine = await this.liveOf(workspaceId, startedBy.userId);
+    if (!machine) throw new AppError('no_machine', NO_MACHINE, 400);
+    const off = offNotice(machine);
+    if (off) throw conflict(off.message);
+    if (machine.signIn !== 'signed_in') throw new AppError('machine_signed_out', MACHINE_SIGNED_OUT, 400);
+    return { machine, sandbox: { kind: 'machine', machineId: machine.id }, model: MACHINE_MODEL };
+  }
+
+  /** A run on a machine started or ended: the machine counts as used now. */
+  async touch(machineId: string): Promise<void> {
+    if (isUuid(machineId)) await this.machines.update({ id: machineId, state: Not('gone') }, { lastUsedAt: new Date() });
+  }
+
   /** The person's machine in a workspace that isn't gone, for a run's start. */
   liveOf(workspaceId: string, userId: string): Promise<Machine | null> {
     if (!isUuid(workspaceId) || !isUuid(userId)) return Promise.resolve(null);
@@ -280,14 +319,32 @@ export class MachinesService {
 
   private async end(machine: Machine, reason: MachineEndReason): Promise<void> {
     const now = new Date();
-    await this.machines.update({ id: machine.id, state: Not('gone') }, { state: 'gone', endedAt: now, endReason: reason });
+    const ended = await this.machines.update({ id: machine.id, state: Not('gone') }, { state: 'gone', endedAt: now, endReason: reason });
     Object.assign(machine, { state: 'gone', endedAt: now, endReason: reason });
+    if (!ended.affected) return;
     this.terminals.machineGone(machine.id);
-    // Runs going on it end first ("Your cloud machine was forgotten, so this run ended.") once runs take `where: "machine"` (M2, the runs step).
+    // Its runs end first, then its sessions (its boxes go with the machine).
+    await this.endRunsOn(machine.id, ENDED_RUN[reason]);
+    await this.sessions.endMachine(machine.id);
     await this.control(machine.id, 'forget').catch((error: unknown) => {
       // The runner's sweep forgets it after the retention anyway; say so in the log.
       this.logger.warn(`Machine ${machine.id}: could not tell the runner to forget it: ${String(error)}`);
     });
+  }
+
+  /**
+   * Ends the runs going on a machine that goes: each fails with `message` in its own stream, so it
+   * is stored in order, and the runner holding it stops its agent.
+   */
+  private async endRunsOn(machineId: string, message: string): Promise<void> {
+    for (const runId of await this.runsOn(machineId)) {
+      try {
+        await this.redis.client.xadd(RUN_EVENTS_STREAM, 'MAXLEN', '~', 100_000, '*', 'runId', runId, 'type', 'run.failed', 'data', JSON.stringify({ error: message }));
+        await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', 100_000, '*', 'runId', runId, 'type', 'stop');
+      } catch (error) {
+        this.logger.warn(`Machine ${machineId}: could not end its run ${runId}: ${String(error)}`);
+      }
+    }
   }
 
   /** Whether a runner runs machines and can start Claude Code now (both in its last report). */

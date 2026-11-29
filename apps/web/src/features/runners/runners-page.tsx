@@ -26,6 +26,15 @@ import { ServesSummary } from "./runner-bits";
 import { RunnerMark } from "./runner-mark";
 import { activeRunsText, countText, presenceOf, statusLine, tokenPreview, versionText } from "./status";
 import { MAX_RUNNERS, type Runner } from "./types";
+import { UpdateBadge } from "@/features/run-locations/run-order-page";
+import { healthLine } from "@/features/run-locations/words";
+
+/** A server's health from its last heartbeat (contracts/run-locations.md, "Health"), or how to update it. */
+function RunnerHealthText({ runner }: { runner: Runner }) {
+  const health = healthLine(runner.health);
+  if (runner.needsUpdate) return <span className="truncate text-xs text-warning">Needs an update: run sudo otterflo-runner update there</span>;
+  return health ? <span className={cn("truncate text-xs", health.ok ? "text-muted-foreground" : "text-warning")}>{health.text}</span> : null;
+}
 
 /** How runners work, for the empty state's second button. */
 export const RUNNERS_DOCS_URL = "https://github.com/otterflo/otterflo/blob/main/contracts/remote-runners.md";
@@ -136,8 +145,13 @@ function RunnerRow({ runner, workspaceId, now }: { runner: Runner; workspaceId: 
       <span role="cell" className="flex min-w-0 items-center gap-3">
         <RunnerMark name={runner.name} presence={presence} size="lg" />
         <span className="flex min-w-0 flex-col gap-px">
-          <span className="truncate text-sm font-medium text-foreground">{runner.name}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-medium text-foreground">{runner.name}</span>
+            {runner.members ? <span className="flex h-[18px] shrink-0 items-center rounded-sm bg-muted px-1.5 text-2xs font-medium text-muted-foreground">Open to members</span> : null}
+            {runner.needsUpdate ? <UpdateBadge /> : null}
+          </span>
           <span className={cn("truncate text-xs", presence === "online" ? "text-success" : "text-muted-foreground")}>{statusLine(runner, now)}</span>
+          <RunnerHealthText runner={runner} />
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span className="truncate font-mono text-2xs">{tokenPreview(runner.tokenStart)}</span>
             <span aria-hidden>·</span>

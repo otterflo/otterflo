@@ -38,6 +38,8 @@ import { ClaudeCodeMark, useClaudeCodeActions } from "./claude-code-actions";
 import { folderStrip, folderTarget } from "./folder";
 import { FinderFolder } from "./folder-glyphs";
 import { driveFor, formatBytes, shortDate, syncLine } from "./format";
+import { AgentsCard } from "./agents-card";
+import { desktopAgents } from "./agents-model";
 import { MacRunsCard } from "./mac-runs-card";
 import { useBridge, useDesktopDrives, useFolderStatus, useMacRuns, useSyncStatus } from "./queries";
 
@@ -112,7 +114,8 @@ export function ThisMacPage() {
           />
         )}
 
-        {drive?.on ? (
+        {/* An app with the Agents card shows Claude Code there, one place per agent. */}
+        {drive?.on && !desktopAgents() ? (
           <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3.5">
             <ClaudeCodeMark size={22} />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -155,6 +158,8 @@ export function ThisMacPage() {
             )}
           </div>
         ) : null}
+
+        {drive?.on ? <AgentsCard workspaceId={workspace.id} userId={me.user.id} displayRoot={drive.displayPath} /> : null}
 
         {drive?.on && macRuns.data ? <MacRunsCard macRuns={macRuns.data} workspaceId={workspace.id} userId={me.user.id} device={device} /> : null}
 

@@ -44,6 +44,9 @@ import { modeAllowed, pickerAgents, RUN_MODES, runModeHints, runModeLabels, type
 import { useRunners } from "@/features/runners/api";
 import { runnerIdOf, settleWhere, whereOptions, type WhereOption } from "@/features/runners/where";
 import { showsWhere, WhereSelect } from "@/features/runners/where-picker";
+import { settlePlace, showsPlaces, type PlaceChoices, type PlaceWhere } from "@/features/run-locations/choices";
+import { PlaceSelect } from "@/features/run-locations/place-picker";
+import { usePlaceChoices } from "@/features/run-locations/use-place-choices";
 import { pickerQueries, projectsQuery } from "@/features/tasks/queries";
 import { Breadcrumb, EmptyState, PageHeader, useTaskTeams, type TaskTeam } from "@/features/tasks/task-bits";
 import { errorText, routineQuery, routinesApi, useStoreRoutine } from "./api";
@@ -182,19 +185,29 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
     const model = agent?.models.find((choice) => choice.key === draft.modelKey);
     return whereOptions(remote.runners, { agent: agent?.entry, model: model ? { provider: model.provider, id: model.id } : null, providers: providers.data });
   }, [remote.runners, agent, draft.modelKey, providers.data]);
+  // Run locations (contracts/run-locations.md, "The run picker"): Automatic, which is where the
+  // workspace sends runs Otterflo starts, Otterflo cloud and the team servers. They replace the
+  // runners above when the server lists places; what the routine keeps is the place settled here.
+  const routinePlaces = usePlaceChoices(workspace.id, draft.agentId, { routine: true });
+  const placeChoices = routinePlaces.choices;
+  const routinePlace = placeChoices ? settlePlace(placeChoices, draft.where ?? "cloud") : null;
+  const withPlace = (current: RoutineDraft): RoutineDraft =>
+    routinePlace ? { ...current, where: routinePlace === "cloud" ? null : (routinePlace as `runner:${string}` | "auto") } : current;
   // An owner or admin made a member keeps their routine on its runner, but its firings fail to start
   // (only owners and admins send runs to a runner): saving moves it to Otterflo cloud.
-  const leavesRunner = !remote.allowed && Boolean(routine?.agent.where);
+  const leavesRunner = !remote.allowed && Boolean(routine?.agent.where) && routine?.agent.where !== "auto";
   useEffect(() => {
     if (leavesRunner) setDraft((current) => (current.where ? { ...current, where: null } : current));
   }, [leavesRunner]);
   /** A new agent or model keeps the routine's runner while it can take the run, else the first place that can. */
-  const placeFor = (patch: Partial<RoutineDraft>): `runner:${string}` | null => {
+  const placeFor = (patch: Partial<RoutineDraft>): RoutineDraft["where"] => {
+    // With places, the pick stays and is settled against the new agent's places.
+    if (placeChoices) return draft.where;
     const next = runners.find((entry) => entry.id === (patch.agentId ?? draft.agentId));
     const key = patch.modelKey !== undefined ? patch.modelKey : draft.modelKey;
     const model = next?.models.find((choice) => choice.key === key);
     const options = whereOptions(remote.runners, { agent: next?.entry, model: model ? { provider: model.provider, id: model.id } : null, providers: providers.data });
-    const settled = settleWhere(options, draft.where ?? "cloud", { loaded: remote.loaded });
+    const settled = settleWhere(options, draft.where === "auto" ? "cloud" : (draft.where ?? "cloud"), { loaded: remote.loaded });
     return runnerIdOf(settled) ? (settled as `runner:${string}`) : null;
   };
 
@@ -231,14 +244,14 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
     try {
       let saved: Routine;
       if (routine) {
-        const input = updateInput(draft, routine);
+        const input = updateInput(withPlace(draft), routine);
         if (Object.keys(input).length === 0) {
           back();
           return;
         }
         saved = await routinesApi.update(routine.id, input);
       } else {
-        saved = await routinesApi.create(workspace.id, createInput(draft));
+        saved = await routinesApi.create(workspace.id, createInput(withPlace(draft)));
       }
       if (saved.webhookSecret) shownSecrets.put(saved.id, saved.webhookSecret);
       store(saved);
@@ -352,7 +365,19 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                 agent={agent}
                 onChange={(patch) => set({ ...patch, where: placeFor(patch) })}
               />
-              {showsWhere(places) ? <RunsOn places={places} where={draft.where} onChange={(where) => set({ where })} /> : null}
+              {placeChoices && routinePlace ? (
+                showsPlaces(placeChoices) ? (
+                  <RunsOnPlace
+                    choices={placeChoices}
+                    value={routinePlace}
+                    onChange={(where) => set({ where: where === "cloud" ? null : (where as `runner:${string}` | "auto") })}
+                    workspaceName={workspace.name}
+                    harness={draft.agentId}
+                  />
+                ) : null
+              ) : routinePlaces.loaded && showsWhere(places) ? (
+                <RunsOn places={places} where={draft.where === "auto" ? null : draft.where} onChange={(where) => set({ where })} />
+              ) : null}
               {leavesRunner ? (
                 <p className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground">
                   <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
@@ -730,9 +755,51 @@ function RunsOn({
   onChange: (where: `runner:${string}` | null) => void;
 }) {
   return (
+    <RunsOnFrame>
+      <WhereSelect options={places} value={where ?? "cloud"} onChange={(next) => onChange(runnerIdOf(next) ? (next as `runner:${string}`) : null)} />
+    </RunsOnFrame>
+  );
+}
+
+/**
+ * Runs on with run locations (contracts/run-locations.md): Automatic, where the workspace sends
+ * runs Otterflo starts ("otterfloStarts"), then Otterflo cloud and the team servers, never a
+ * person's own Mac or server.
+ */
+function RunsOnPlace({
+  choices,
+  value,
+  onChange,
+  workspaceName,
+  harness,
+}: {
+  choices: PlaceChoices;
+  value: PlaceWhere;
+  onChange: (where: PlaceWhere) => void;
+  workspaceName: string;
+  harness: string | null;
+}) {
+  const names = choices.order.map((place) => place.name);
+  return (
+    <RunsOnFrame>
+      <PlaceSelect
+        places={choices.places}
+        order={choices.order}
+        value={value}
+        onChange={onChange}
+        workspaceName={workspaceName}
+        harness={harness}
+        automaticNote={names.length ? `Where Otterflo's own runs go: ${names.join(", then ")}` : "Where Otterflo's own runs go"}
+      />
+    </RunsOnFrame>
+  );
+}
+
+function RunsOnFrame({ children }: { children: ReactNode }) {
+  return (
     <div className="flex flex-col gap-1.5 pt-2">
       <span className="text-xs font-medium text-muted-foreground">Runs on</span>
-      <WhereSelect options={places} value={where ?? "cloud"} onChange={(next) => onChange(runnerIdOf(next) ? (next as `runner:${string}`) : null)} />
+      {children}
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
         Kept with the routine and used by every firing

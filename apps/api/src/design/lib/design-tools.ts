@@ -3,8 +3,8 @@
 // them like any other. Each call tells the design's activity stream: `started`, then `done` or
 // `failed`, and `design.changed` after a write. Framework-free.
 import { Logger } from '@nestjs/common';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { DesignOpError, type DesignOp, isArtboardId, TEMPLATES } from '@otterflo/design';
 import { z } from 'zod';
 import { AppError } from '../../common/lib/errors.js';

@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, eventually, startTestApp, takeBackKeyWrites, type TestApp } from './setup/test-app.js';
 import { E2E_REDIS_URL } from './setup/test-env.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -730,6 +730,10 @@ describe('routines (e2e)', () => {
 
   describe('MCP tools', () => {
     it('lists, creates and updates routines with an API key, as its owner', async () => {
+      // A key follows its person's rules, under which routine changes ask: allowed for this test only.
+      const routineTools = ['create_routine', 'update_routine'];
+      await allowKeyWrites(alex.agent, ws, routineTools);
+      await allowKeyWrites(casey.agent, ws, routineTools);
       const client = await connect(alex.key, '/mcp');
       const names = (await client.listTools()).tools.map((tool) => tool.name);
       expect(names).toEqual(expect.arrayContaining(['list_routines', 'create_routine', 'update_routine']));
@@ -756,6 +760,8 @@ describe('routines (e2e)', () => {
       expect(theirs.isError).toBe(true);
       expect(theirs.content[0]!.text).toMatch(/^Only Alex Morgan, whose routine this is/);
       await alex.agent.delete(`/v1/routines/${routine.id}`).expect(204);
+      await takeBackKeyWrites(alex.agent, ws, routineTools);
+      await takeBackKeyWrites(casey.agent, ws, routineTools);
     });
 
     it("lets a person's run make one that acts for them, and refuses a run a routine started", async () => {
