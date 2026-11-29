@@ -1,6 +1,7 @@
 //! "Run my tasks on this Mac" (contracts/desktop.md; the API side is contracts/remote-runners.md,
 //! "A person's Mac"): tasks and chats a person starts themselves, and sends to this Mac, run here
-//! with their own signed-in agent (Claude Code or Codex), in the workspace's folder or drive.
+//! with their own signed-in agent (Claude Code, Codex, or Antigravity for chats they type), in the
+//! workspace's folder or drive.
 //!
 //! The rule above everything else: only runs the person starts themselves come here. The API
 //! sends this Mac's token nothing else, and the app takes only what its token is sent. Otterflo
@@ -44,7 +45,7 @@ pub use self::agents::CLAUDE_PARENT_SESSION_VARS as PARENT_SESSION_VARS;
 use self::client::{AccountReport, ClaudeCodeReport, Client, ClientError, Heartbeat};
 use self::events::{LeasePoster, Outbox};
 use self::limits::{PlanLimit, Seen, Usage, WindowView};
-use self::run::{RunHandle, RunIo, RunSpec, StopReason};
+use self::run::{AgentCommand, RunHandle, RunIo, RunSpec, StopReason};
 use self::signal::Signal;
 use self::store::{MacRecord, Store, WhenAway};
 use crate::accounts::keychain::SecretStore;
@@ -89,6 +90,8 @@ pub trait Host: Send + Sync {
     /// One agent, looked for again: its CLI, its adapter and its sign-in. With `probe`, Codex's
     /// account probe runs too (its plan, email and windows, in `usage`).
     async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo;
+    /// Opens a link in the person's browser (Google's sign-in page for Antigravity).
+    fn open_link(&self, url: &str);
 }
 
 // Views -------------------------------------------------------------------------------------------
@@ -132,6 +135,41 @@ pub struct AgentView {
     pub limits: Vec<WindowView>,
     /// Installing its adapter (`installAdapter`).
     pub install: InstallView,
+    /// Antigravity's own state for this account (only on its entry).
+    pub antigravity: Option<AntigravityView>,
+}
+
+/// Antigravity on D19's card, for one Otterflo account.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityView {
+    /// The person turned it on (after the notice) for this account on this Mac.
+    pub enabled: bool,
+    /// The person's own `agy`, when they named one.
+    pub own: Option<String>,
+    pub sign_in: SignInView,
+}
+
+/// Signing in to Antigravity: `signedOut`, `starting`, `waitingForCode`, `verifying`,
+/// `signedIn` or `failed`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInView {
+    pub state: &'static str,
+    /// Google's sign-in page while waiting for the code (opened in the browser already).
+    pub url: Option<String>,
+    pub message: Option<String>,
+    /// When it signed in (RFC 3339).
+    pub at: Option<String>,
+}
+
+/// A sign-in under way, per Otterflo account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SigningIn {
+    Starting,
+    Waiting(String),
+    Verifying,
+    Failed(String),
 }
 
 /// Install on D19's card.
@@ -146,6 +184,8 @@ pub struct InstallView {
     pub version: String,
     /// The app's folder has an older copy, which isn't used: Install updates it.
     pub update: bool,
+    /// How much of the download is done, 0 to 100, while Antigravity's `agy` downloads.
+    pub progress: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,9 +266,16 @@ pub struct MacRuns {
     limits: Mutex<BTreeMap<Harness, Seen>>,
     /// The app's data folder: Install's folders and the account probe's are in it.
     data_dir: PathBuf,
-    /// What Install installs, for each agent.
+    /// What Install installs, for each agent with an npm adapter.
     pins: BTreeMap<Harness, Pinned>,
     installing: Mutex<BTreeMap<Harness, Installing>>,
+    /// Antigravity: the pinned `agy`, the download's progress, what the app keeps per account,
+    /// and the sign-ins under way (each an `agy acp --login` waiting for the person's code).
+    agy_pin: crate::antigravity::install::Pin,
+    agy_progress: Mutex<Option<u8>>,
+    agy: Mutex<crate::antigravity::Settings>,
+    signing_in: Mutex<HashMap<String, SigningIn>>,
+    logins: tokio::sync::Mutex<HashMap<String, crate::antigravity::auth::Login>>,
     /// When Codex was last asked about its account and limits, and whether it is being asked now.
     last_probe: Mutex<Option<Instant>>,
     probing: AtomicBool,
@@ -252,8 +299,13 @@ impl MacRuns {
             messages: Mutex::new(HashMap::new()),
             limits: Mutex::new(BTreeMap::new()),
             data_dir: data_dir.to_path_buf(),
-            pins: Harness::ALL.into_iter().map(|harness| (harness, Pinned::of(harness))).collect(),
+            pins: Harness::ALL.into_iter().filter_map(|harness| Pinned::of(harness).map(|pinned| (harness, pinned))).collect(),
             installing: Mutex::new(BTreeMap::new()),
+            agy_pin: crate::antigravity::install::Pin::app(),
+            agy_progress: Mutex::new(None),
+            agy: Mutex::new(crate::antigravity::Settings::load(data_dir)),
+            signing_in: Mutex::new(HashMap::new()),
+            logins: tokio::sync::Mutex::new(HashMap::new()),
             last_probe: Mutex::new(None),
             probing: AtomicBool::new(false),
         }))
@@ -282,6 +334,8 @@ impl MacRuns {
             return;
         }
         let records = self.store.lock().unwrap().macs.clone();
+        // No `agy` runs yet: what processes left behind goes.
+        crate::antigravity::browser::sweep(&crate::antigravity::browser::base_dir());
         self.refresh_agents(!records.is_empty()).await;
         for record in records {
             match self.tokens.get(&record.key()) {
@@ -426,7 +480,8 @@ impl MacRuns {
             (Some(_), Some(Link::Offline), _) => "offline",
             (Some(_), _, _) => "connecting",
         };
-        let agents: Vec<AgentView> = Harness::ALL.into_iter().map(|harness| self.agent_view(harness)).collect();
+        let user = user_of(key);
+        let agents: Vec<AgentView> = Harness::ALL.into_iter().map(|harness| self.agent_view(harness, user)).collect();
         let claude = &agents[0];
         let claude_code = ClaudeView {
             installed: claude.installed,
@@ -450,23 +505,47 @@ impl MacRuns {
         }
     }
 
-    fn agent_view(&self, harness: Harness) -> AgentView {
+    fn agent_view(&self, harness: Harness, user: &str) -> AgentView {
         let agent = self.agent_now(harness);
         let limits = self.limits.lock().unwrap().get(&harness).map(|seen| seen.views(unix_now())).unwrap_or_default();
+        let antigravity = (harness == Harness::Antigravity).then(|| self.antigravity_view(user));
+        let signed_in = antigravity.as_ref().is_some_and(|view| view.sign_in.state == "signedIn");
         AgentView {
             id: harness.id(),
             name: harness.name(),
             installed: agent.cli.is_some(),
             version: agent.version.clone(),
             adapter: agent.adapter.is_some(),
-            ready: agent.ready(),
+            ready: self.ready_for(&agent, user),
             plan: agent.plan.clone(),
             email: agent.email.clone(),
-            method: agent.method.clone(),
+            method: if harness == Harness::Antigravity { signed_in.then(|| crate::antigravity::SIGN_IN_METHOD.to_string()) } else { agent.method.clone() },
             note: agent.note.clone(),
             limits,
             install: self.install_view(harness),
+            antigravity,
         }
+    }
+
+    /// Whether this Mac runs an agent for an account: its CLI and adapter are here, and for
+    /// Antigravity the account turned it on and signed in.
+    fn ready_for(&self, agent: &AgentInfo, user: &str) -> bool {
+        agent.ready() && (agent.harness != Harness::Antigravity || self.agy.lock().unwrap().ready(user))
+    }
+
+    fn antigravity_view(&self, user: &str) -> AntigravityView {
+        let settings = self.agy.lock().unwrap().clone();
+        let account = settings.account(user);
+        let signing = self.signing_in.lock().unwrap().get(user).cloned();
+        let sign_in = match (signing, &account.signed_in_at) {
+            (Some(SigningIn::Starting), _) => SignInView { state: "starting", url: None, message: None, at: None },
+            (Some(SigningIn::Waiting(url)), _) => SignInView { state: "waitingForCode", url: Some(url), message: None, at: None },
+            (Some(SigningIn::Verifying), _) => SignInView { state: "verifying", url: None, message: None, at: None },
+            (Some(SigningIn::Failed(message)), _) => SignInView { state: "failed", url: None, message: Some(message), at: None },
+            (None, Some(at)) => SignInView { state: "signedIn", url: None, message: None, at: Some(at.clone()) },
+            (None, None) => SignInView { state: "signedOut", url: None, message: None, at: None },
+        };
+        AntigravityView { enabled: account.enabled, own: settings.own.clone(), sign_in }
     }
 
     fn install_view(&self, harness: Harness) -> InstallView {
@@ -475,8 +554,13 @@ impl MacRuns {
             Some(Installing::Now) => ("installing", None),
             Some(Installing::Failed(message)) => ("failed", Some(message.clone())),
         };
+        if harness == Harness::Antigravity {
+            let progress = if state == "installing" { *self.agy_progress.lock().unwrap() } else { None };
+            let update = crate::antigravity::install::outdated(&self.data_dir, &self.agy_pin);
+            return InstallView { state, message, version: self.agy_pin.version.clone(), update, progress };
+        }
         let pinned = &self.pins[&harness];
-        InstallView { state, message, version: pinned.version.clone(), update: adapter_install::outdated(&pinned.folder(&self.data_dir), pinned) }
+        InstallView { state, message, version: pinned.version.clone(), update: adapter_install::outdated(&pinned.folder(&self.data_dir), pinned), progress: None }
     }
 
     /// `installClaudeAdapter(workspaceId)`: `installAdapter(workspaceId, "claude-code")`.
@@ -506,8 +590,12 @@ impl MacRuns {
             Some(path) => path,
             None => crate::claude_code::detect::shell_path_or_default().await,
         };
-        let pinned = &self.pins[&harness];
-        let result = adapter_install::install(&pinned.folder(&self.data_dir), pinned, &path_var, &[]).await;
+        let result = if harness == Harness::Antigravity {
+            self.install_agy(&path_var).await
+        } else {
+            let pinned = &self.pins[&harness];
+            adapter_install::install(&pinned.folder(&self.data_dir), pinned, &path_var, &[]).await
+        };
         self.installing.lock().unwrap().insert(
             harness,
             match &result {
@@ -521,6 +609,194 @@ impl MacRuns {
             Ok(_) => Ok(self.view_of(&key)),
             Err(error) => Err(BridgeError::new(error.code, error.message)),
         }
+    }
+
+    // Antigravity (src/antigravity) ---------------------------------------------------------------
+
+    fn save_agy(&self) {
+        let settings = self.agy.lock().unwrap().clone();
+        if let Err(error) = settings.save(&self.data_dir) {
+            tracing::warn!("antigravity/accounts.json: {error}");
+        }
+    }
+
+    /// How the app starts `agy` for an account: its `agy`, the account's own profile, the app's
+    /// temporary folder for it, and the login shell's `PATH`.
+    fn agy_launch(&self, user: &str) -> BridgeResult<crate::antigravity::auth::Launch> {
+        let agent = self.agent_now(Harness::Antigravity);
+        let agy = agent.cli.clone().ok_or_else(|| BridgeError::new("not_installed", "Install Antigravity first."))?;
+        Ok(crate::antigravity::auth::Launch {
+            agy,
+            profile: crate::antigravity::Profile::of(&self.data_dir, user),
+            base: crate::antigravity::browser::base_dir(),
+            path_var: agent.path_var.clone(),
+        })
+    }
+
+    /// Install for Antigravity: Google's pinned `agy`, downloaded and checked, its progress on the card.
+    async fn install_agy(&self, path_var: &str) -> Result<PathBuf, adapter_install::InstallError> {
+        let pin = self.agy_pin.clone();
+        let target = pin
+            .target()
+            .cloned()
+            .ok_or_else(|| adapter_install::InstallError { code: "install_failed", message: "Google makes no agy for this Mac.".into() })?;
+        *self.agy_progress.lock().unwrap() = Some(0);
+        let host = self.host().cloned();
+        let progress = |percent: u8| {
+            *self.agy_progress.lock().unwrap() = Some(percent);
+            if let Some(host) = &host {
+                host.changed();
+            }
+        };
+        let base = crate::antigravity::browser::base_dir();
+        let result = crate::antigravity::install::install(&self.data_dir, &pin, &target, &base, Some(path_var), &progress).await;
+        *self.agy_progress.lock().unwrap() = None;
+        result.map_err(|error| adapter_install::InstallError { code: error.code, message: error.message })
+    }
+
+    /// A run's command: `agy acp … --process-per-session` in the account's profile.
+    fn antigravity_command(&self, agent: &AgentInfo, profile: &crate::antigravity::Profile) -> Option<AgentCommand> {
+        let agy = agent.cli.as_ref()?;
+        profile.prepare().ok()?;
+        let base = crate::antigravity::browser::base_dir();
+        let helper = crate::antigravity::browser::helper(&base).ok()?;
+        let tmp = crate::antigravity::browser::run_dir(&base).ok()?;
+        let mut command = crate::antigravity::run_command(agy, profile, &helper, &tmp, agent.path_var.as_deref());
+        command.temp = Some(tmp);
+        Some(command)
+    }
+
+    /// A run found the account's profile signed out: the card says so, and the heartbeat stops
+    /// listing Antigravity for it.
+    fn antigravity_signed_out(&self, user: &str) {
+        let changed = match self.agy.lock().unwrap().accounts.get_mut(user) {
+            Some(account) if account.signed_in_at.is_some() => {
+                account.signed_in_at = None;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.save_agy();
+            self.changed();
+        }
+    }
+
+    /// `setAntigravity(workspaceId, on)`: on is the person's OK to the notice, for this account.
+    pub async fn set_antigravity(&self, workspace_id: &str, on: bool, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let (key, owner) = self.key_for(workspace_id, user_id)?;
+        self.agy.lock().unwrap().accounts.entry(owner).or_default().enabled = on;
+        self.save_agy();
+        self.changed();
+        Ok(self.view_of(&key))
+    }
+
+    /// `signInAntigravity(workspaceId)`: starts `agy acp --login` in the account's profile and
+    /// opens Google's sign-in page in the person's browser. Only the person's click starts it.
+    pub async fn sign_in_antigravity(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let (key, owner) = self.key_for(workspace_id, user_id)?;
+        if !self.agy.lock().unwrap().account(&owner).enabled {
+            return Err(BridgeError::new("invalid", "Turn on Antigravity first."));
+        }
+        let launch = self.agy_launch(&owner)?;
+        // One sign-in at a time for an account: a new one ends the last.
+        let old = self.logins.lock().await.remove(&owner);
+        if let Some(old) = old {
+            old.cancel().await;
+        }
+        self.signing_in.lock().unwrap().insert(owner.clone(), SigningIn::Starting);
+        self.changed();
+        match crate::antigravity::auth::start_login(&launch).await {
+            Ok(login) => {
+                let url = login.url.clone();
+                if let Some(host) = self.host() {
+                    host.open_link(&url);
+                }
+                self.logins.lock().await.insert(owner.clone(), login);
+                self.signing_in.lock().unwrap().insert(owner, SigningIn::Waiting(url));
+                self.changed();
+                Ok(self.view_of(&key))
+            }
+            Err(error) => {
+                self.signing_in.lock().unwrap().insert(owner, SigningIn::Failed(error.message.clone()));
+                self.changed();
+                Err(BridgeError::new("sign_in_failed", error.message))
+            }
+        }
+    }
+
+    /// `sendAntigravityCode(workspaceId, code)`: the code Google showed goes to `agy`, which signs
+    /// in; then a fresh `agy acp` checks it.
+    pub async fn send_antigravity_code(&self, workspace_id: &str, code: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let (key, owner) = self.key_for(workspace_id, user_id)?;
+        let login = self.logins.lock().await.remove(&owner).ok_or_else(|| BridgeError::new("invalid", "Start signing in first."))?;
+        self.signing_in.lock().unwrap().insert(owner.clone(), SigningIn::Verifying);
+        self.changed();
+        let result = async {
+            login.finish(code).await?;
+            let launch = self.agy_launch(&owner).map_err(|error| crate::antigravity::auth::AuthError { code: "sign_in_failed", message: error.message })?;
+            crate::antigravity::auth::check(&launch).await
+        }
+        .await;
+        match result {
+            Ok(version) => {
+                {
+                    let mut settings = self.agy.lock().unwrap();
+                    let account = settings.accounts.entry(owner.clone()).or_default();
+                    account.signed_in_at = Some(crate::claude_code::now_rfc3339());
+                    account.version = version.or(account.version.take());
+                }
+                self.save_agy();
+                self.signing_in.lock().unwrap().remove(&owner);
+                self.refresh_agents(false).await;
+                self.changed();
+                Ok(self.view_of(&key))
+            }
+            Err(error) => {
+                let message = if error.code == "signed_out" { "Google didn't finish signing in to Antigravity. Start sign-in again.".to_string() } else { error.message };
+                self.signing_in.lock().unwrap().insert(owner, SigningIn::Failed(message.clone()));
+                self.changed();
+                Err(BridgeError::new(if error.code == "invalid" { "invalid" } else { "sign_in_failed" }, message))
+            }
+        }
+    }
+
+    /// `cancelAntigravitySignIn(workspaceId)`.
+    pub async fn cancel_antigravity_sign_in(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let (key, owner) = self.key_for(workspace_id, user_id)?;
+        let login = self.logins.lock().await.remove(&owner);
+        if let Some(login) = login {
+            login.cancel().await;
+        }
+        self.signing_in.lock().unwrap().remove(&owner);
+        self.changed();
+        Ok(self.view_of(&key))
+    }
+
+    /// `signOutAntigravity(workspaceId)`: ACP `logout` in the account's profile, which `agy`
+    /// carries out itself.
+    pub async fn sign_out_antigravity(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let (key, owner) = self.key_for(workspace_id, user_id)?;
+        let launch = self.agy_launch(&owner)?;
+        crate::antigravity::auth::sign_out(&launch).await.map_err(|error| BridgeError::new("failed", error.message))?;
+        self.antigravity_signed_out(&owner);
+        self.changed();
+        Ok(self.view_of(&key))
+    }
+
+    /// `setAntigravityPath(workspaceId, path)`: the person's own `agy` instead of the app's copy;
+    /// None goes back to the app's.
+    pub async fn set_antigravity_path(&self, workspace_id: &str, path: Option<&str>, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let (key, _) = self.key_for(workspace_id, user_id)?;
+        let own = match path.map(str::trim).filter(|path| !path.is_empty()) {
+            Some(path) => Some(crate::antigravity::own_agy(path).map_err(|message| BridgeError::new("invalid", message))?.display().to_string()),
+            None => None,
+        };
+        self.agy.lock().unwrap().own = own;
+        self.save_agy();
+        self.refresh_agents(false).await;
+        self.changed();
+        Ok(self.view_of(&key))
     }
 
     /// `setMacRuns(workspaceId, on)`.
@@ -537,10 +813,15 @@ impl MacRuns {
         if host.root(owner, workspace_id).await.is_none() {
             return Err(BridgeError::new("not_a_drive", "Turn this workspace on as a drive or a folder on this Mac first."));
         }
-        // At least one agent ready: its CLI and its adapter both found.
+        // At least one agent ready: its CLI and its adapter both found (and Antigravity turned on
+        // and signed in for this account).
         let agents = self.refresh_agents(true).await;
-        if !agents.values().any(AgentInfo::ready) {
-            return Err(match Harness::ALL.into_iter().find(|harness| agents.get(harness).is_some_and(|agent| agent.cli.is_some())) {
+        if !agents.values().any(|agent| self.ready_for(agent, owner)) {
+            let antigravity = agents.get(&Harness::Antigravity).is_some_and(|agent| agent.cli.is_some()) && self.agy.lock().unwrap().account(owner).enabled;
+            if antigravity && !agents.iter().any(|(harness, agent)| *harness != Harness::Antigravity && agent.cli.is_some()) {
+                return Err(BridgeError::new("adapter_not_found", "Antigravity isn't signed in yet. Sign in, then turn this on."));
+            }
+            return Err(match Harness::ALL.into_iter().filter(|harness| *harness != Harness::Antigravity).find(|harness| agents.get(harness).is_some_and(|agent| agent.cli.is_some())) {
                 Some(harness) => {
                     BridgeError::new("adapter_not_found", format!("{}'s ACP adapter isn't installed. Install it, then turn this on.", harness.name()))
                 }
@@ -745,7 +1026,8 @@ impl MacRuns {
     /// Claude Code's alone under its older name, for an API from before 2026-11-28.
     pub fn heartbeat_body(&self, key: &str) -> Heartbeat {
         let agents = self.agents_now();
-        let ready: Vec<&AgentInfo> = Harness::ALL.iter().filter_map(|harness| agents.get(harness)).filter(|agent| agent.ready()).collect();
+        let user = user_of(key);
+        let ready: Vec<&AgentInfo> = Harness::ALL.iter().filter_map(|harness| agents.get(harness)).filter(|agent| self.ready_for(agent, user)).collect();
         let claude = agents.get(&Harness::ClaudeCode).cloned().unwrap_or_else(|| AgentInfo::none(Harness::ClaudeCode));
         Heartbeat {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -754,7 +1036,8 @@ impl MacRuns {
             accounts: ready
                 .iter()
                 .map(|agent| {
-                    let report = AccountReport { version: agent.version.clone(), plan: agent.plan.clone(), email: agent.email.clone(), method: agent.method.clone() };
+                    let method = if agent.harness == Harness::Antigravity { Some(crate::antigravity::SIGN_IN_METHOD.to_string()) } else { agent.method.clone() };
+                    let report = AccountReport { version: agent.version.clone(), plan: agent.plan.clone(), email: agent.email.clone(), method };
                     (agent.harness.id().to_string(), report)
                 })
                 .collect(),
@@ -915,11 +1198,35 @@ impl MacRuns {
             Some(record) => host.root(&record.user_id, &record.workspace_id).await,
             None => None,
         };
-        // The run's own agent: the person's Claude Code or Codex, as found here.
+        // The run's own agent: the person's Claude Code or Codex, or Antigravity in the account's
+        // own profile, as found here.
         let harness = spec.harness;
         let agent = self.agent_now(harness);
-        let io: Arc<dyn RunIo> = Arc::new(LeaseIo { client: self.client.clone(), lease, run_id, host, macs: self.clone(), harness });
-        run::execute(spec, root, agent.command(), outbox, handle, io).await;
+        let user = record.as_ref().map(|record| record.user_id.clone()).unwrap_or_default();
+        let profile = (harness == Harness::Antigravity).then(|| crate::antigravity::Profile::of(&self.data_dir, &user));
+        let command = match (&profile, harness) {
+            (Some(profile), Harness::Antigravity) => {
+                // Chats the person types only: the API refuses anything else, and so does the app.
+                let chat = spec.run.get("kind").and_then(Value::as_str) == Some("chat");
+                if !chat || !self.ready_for(&agent, &user) {
+                    outbox.push("run.started", json!({ "run": spec.run }));
+                    let why = if !chat {
+                        "Antigravity runs on your Mac only for chats you type yourself.".to_string()
+                    } else if agent.ready() {
+                        harness.not_signed_in(&self.device)
+                    } else {
+                        harness.no_adapter(&self.device)
+                    };
+                    outbox.push("run.failed", json!({ "error": why, "usage": { "inputTokens": 0, "outputTokens": 0, "costCents": 0 }, "changedFiles": [], "conflicts": [] }));
+                    let _ = outbox.flush(Duration::from_secs(60)).await;
+                    return outbox.close();
+                }
+                self.antigravity_command(&agent, profile)
+            }
+            _ => agent.command(),
+        };
+        let io: Arc<dyn RunIo> = Arc::new(LeaseIo { client: self.client.clone(), lease, run_id, host, macs: self.clone(), harness, profile, user });
+        run::execute(spec, root, command, outbox, handle, io).await;
     }
 
     /// A window a run's adapter reported (Claude Code's `usage_update`, or the error of a prompt
@@ -956,6 +1263,9 @@ struct LeaseIo {
     macs: Arc<MacRuns>,
     /// The run's agent: whose edits these are, and whose plan.
     harness: Harness,
+    /// Antigravity's profile for the run's account: its session log is read for a refused turn.
+    profile: Option<crate::antigravity::Profile>,
+    user: String,
 }
 
 #[async_trait]
@@ -982,9 +1292,30 @@ impl RunIo for LeaseIo {
     async fn usage_now(&self) -> Option<Usage> {
         match self.harness {
             Harness::Codex => self.macs.probe_codex().await,
-            Harness::ClaudeCode => None,
+            Harness::ClaudeCode | Harness::Antigravity => None,
         }
     }
+
+    async fn turn_start(&self, session_id: &str) -> i64 {
+        let log = self.profile.as_ref().and_then(|profile| crate::antigravity::history::log_of(&profile.app_data(), session_id));
+        crate::antigravity::history::last_step(log.as_deref()).await
+    }
+
+    async fn turn_error(&self, session_id: &str, after: i64) -> Option<String> {
+        let log = crate::antigravity::history::log_of(&self.profile.as_ref()?.app_data(), session_id)?;
+        crate::antigravity::history::turn_error(&log, after).await
+    }
+
+    fn signed_out(&self) {
+        if self.harness == Harness::Antigravity {
+            self.macs.antigravity_signed_out(&self.user);
+        }
+    }
+}
+
+/// The account of a Mac's key, `<userId>.<workspaceId>` (workspace ids have no dots).
+fn user_of(key: &str) -> &str {
+    key.rsplit_once('.').map(|(user, _)| user).unwrap_or(key)
 }
 
 fn unix_now() -> i64 {
@@ -1042,14 +1373,19 @@ impl Host for AppHost {
         self.0.state::<crate::state::AppState>().notify(crate::state::Change::MacRuns);
     }
 
+    fn open_link(&self, url: &str) {
+        if let Err(error) = crate::windows::open_external(url) {
+            tracing::warn!("Couldn't open Google's sign-in page: {error}");
+        }
+    }
+
     async fn shell_path(&self) -> String {
         crate::claude_code::detect::shell_path_or_default().await
     }
 
     async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo {
         use crate::claude_code::{account, detect};
-        let pinned = Pinned::of(harness);
-        let own = adapter_install::installed(&pinned.folder(&self.data_dir()), &pinned);
+        let own = Pinned::of(harness).and_then(|pinned| adapter_install::installed(&pinned.folder(&self.data_dir()), &pinned));
         match harness {
             Harness::ClaudeCode => {
                 let claude = detect::find_in(Some(path_var), &detect::usual_places(&self.home()), detect::executable);
@@ -1095,7 +1431,39 @@ impl Host for AppHost {
                     ..AgentInfo::none(harness)
                 }
             }
+            Harness::Antigravity => antigravity_info(&self.data_dir(), path_var),
         }
+    }
+}
+
+/// Antigravity's `agy` on this Mac: the debug builds' stand-in (`OTTERFLO_ANTIGRAVITY_ACP`), else
+/// the person's own `agy` when they named one, else the copy Install put in the app's folder. It is
+/// its own ACP agent, so it is both the CLI and the adapter.
+pub fn antigravity_info(data_dir: &Path, path_var: &str) -> AgentInfo {
+    let pin = crate::antigravity::install::Pin::app();
+    let settings = crate::antigravity::Settings::load(data_dir);
+    #[cfg(debug_assertions)]
+    let stand_in = std::env::var(Harness::Antigravity.override_var()).ok().map(PathBuf::from).filter(|path| path.is_absolute() && path.is_file());
+    #[cfg(not(debug_assertions))]
+    let stand_in: Option<PathBuf> = None;
+    let own = settings.own.as_deref().and_then(|path| crate::antigravity::own_agy(path).ok());
+    let installed = crate::antigravity::install::installed(data_dir, &pin);
+    let (agy, version) = match (stand_in, own, installed) {
+        (Some(agy), _, _) => (Some(agy), Some(pin.version.clone())),
+        (None, Some(agy), _) => {
+            let said = settings.accounts.values().filter_map(|account| account.version.clone()).next();
+            (Some(agy), said)
+        }
+        (None, None, Some(agy)) => (Some(agy), Some(pin.version.clone())),
+        _ => (None, None),
+    };
+    AgentInfo {
+        note: crate::antigravity::version_note(version.as_deref(), &pin.version),
+        cli: agy.clone(),
+        version,
+        adapter: agy,
+        path_var: Some(path_var.to_string()),
+        ..AgentInfo::none(Harness::Antigravity)
     }
 }
 
@@ -1124,10 +1492,11 @@ mod tests {
         probe: Mutex<Option<Usage>>,
         account: Mutex<Option<(String, String)>>,
         probes: Mutex<u32>,
+        opened: Mutex<Vec<String>>,
     }
 
     fn fake(root: Option<PathBuf>, agents: Vec<AgentInfo>, session: Option<String>) -> Arc<Fake> {
-        Arc::new(Fake { root, agents, session, probe: Mutex::new(None), account: Mutex::new(None), probes: Mutex::new(0) })
+        Arc::new(Fake { root, agents, session, probe: Mutex::new(None), account: Mutex::new(None), probes: Mutex::new(0), opened: Mutex::new(Vec::new()) })
     }
 
     #[async_trait]
@@ -1145,6 +1514,9 @@ mod tests {
         fn changed(&self) {}
         async fn shell_path(&self) -> String {
             "/usr/bin:/bin".into()
+        }
+        fn open_link(&self, url: &str) {
+            self.opened.lock().unwrap().push(url.to_string());
         }
         async fn agent(&self, harness: Harness, _path_var: &str, probe: bool) -> AgentInfo {
             let mut found = self.agents.iter().find(|agent| agent.harness == harness).cloned().unwrap_or_else(|| AgentInfo::none(harness));
@@ -1208,6 +1580,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lists_antigravity_only_for_an_account_that_turned_it_on_and_signed_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = crate::antigravity::Settings::default();
+        settings.accounts.insert("u1".into(), crate::antigravity::Account { enabled: true, signed_in_at: Some("2026-11-28T15:00:00Z".into()), version: Some("1.5.14".into()) });
+        settings.accounts.insert("u2".into(), crate::antigravity::Account { enabled: true, signed_in_at: None, version: None });
+        settings.save(dir.path()).unwrap();
+        let agy = AgentInfo { cli: Some("/data/antigravity/versions/1.5.14/agy".into()), adapter: Some("/data/antigravity/versions/1.5.14/agy".into()), version: Some("1.5.14".into()), ..AgentInfo::none(Harness::Antigravity) };
+        let macs = manager(dir.path());
+        macs.start(fake(Some(dir.path().to_path_buf()), vec![agy], Some("ofd_x".into()))).await;
+        let alex = macs.heartbeat_body("u1.w1");
+        assert_eq!(alex.agents, vec!["antigravity".to_string()]);
+        assert_eq!(alex.accounts["antigravity"], AccountReport { version: Some("1.5.14".into()), plan: None, email: None, method: Some("oauth-personal".into()) });
+        // Another account on this Mac hasn't signed in: its Mac lists nothing.
+        assert!(macs.heartbeat_body("u2.w1").agents.is_empty());
+        let view = macs.view("w1", Some("u1")).unwrap();
+        let entry = &view.agents[2];
+        assert_eq!((entry.id, entry.ready, entry.method.as_deref()), ("antigravity", true, Some("oauth-personal")));
+        let state = entry.antigravity.as_ref().unwrap();
+        assert!(state.enabled);
+        assert_eq!((state.sign_in.state, state.sign_in.at.as_deref()), ("signedIn", Some("2026-11-28T15:00:00Z")));
+        assert_eq!(entry.install.version, crate::antigravity::install::Pin::app().version);
+        assert!(view.agents[0].antigravity.is_none());
+        let sam = macs.view("w1", Some("u2")).unwrap();
+        assert_eq!((sam.agents[2].ready, sam.agents[2].antigravity.as_ref().unwrap().sign_in.state), (false, "signedOut"));
+        // Turning it off (the switch) stops listing it, and keeps the sign-in.
+        macs.set_antigravity("w1", false, Some("u1")).await.unwrap();
+        assert!(macs.heartbeat_body("u1.w1").agents.is_empty());
+        assert!(crate::antigravity::Settings::load(dir.path()).account("u1").signed_in_at.is_some());
+        // Turning on Run my tasks on this Mac with only an Antigravity that isn't signed in says so.
+        let refused = macs.set("w1", true, Some("u2")).await.unwrap_err();
+        assert_eq!((refused.code, refused.message.as_str()), ("adapter_not_found", "Antigravity isn't signed in yet. Sign in, then turn this on."));
+    }
+
+    #[tokio::test]
     async fn reports_each_agent_in_the_heartbeat_only_with_its_adapter() {
         let dir = tempfile::tempdir().unwrap();
         let macs = manager(dir.path());
@@ -1242,14 +1648,15 @@ mod tests {
                 plan: Some("Max".into()),
                 email: Some("alex@acme.example".into()),
                 limits: Vec::new(),
-                install: InstallView { state: "idle", message: None, version: Pinned::app().version, update: false },
+                install: InstallView { state: "idle", message: None, version: Pinned::app().version, update: false, progress: None },
             }
         );
         assert_eq!(view.agents.iter().map(|agent| (agent.id, agent.ready, agent.plan.as_deref())).collect::<Vec<_>>(), [
             ("claude-code", true, Some("Max")),
-            ("codex", true, Some("Plus"))
+            ("codex", true, Some("Plus")),
+            ("antigravity", false, None)
         ]);
-        assert_eq!(view.agents[1].install, InstallView { state: "idle", message: None, version: "2.9.0".into(), update: false });
+        assert_eq!(view.agents[1].install, InstallView { state: "idle", message: None, version: "2.9.0".into(), update: false, progress: None });
         let command = claude.command().unwrap();
         assert_eq!(command.program, PathBuf::from("/c/claude-agent-acp"));
         // Only the person's own claude, the app as the entrypoint, and their PATH: no key, base URL or model.
@@ -1298,6 +1705,8 @@ mod tests {
                     }
                     assert!(!set.contains_key("CODEX_CONFIG") && !set.contains_key("INITIAL_AGENT_MODE") && !set.contains_key("MODEL_PROVIDER"));
                 }
+                // Its command is `antigravity::run_command`, tested there.
+                Harness::Antigravity => unreachable!(),
             }
         }
     }

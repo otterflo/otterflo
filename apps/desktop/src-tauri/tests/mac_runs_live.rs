@@ -283,8 +283,11 @@ impl Host for TestHost {
                 method: Some("chatgpt".into()),
                 ..AgentInfo::none(harness)
             },
+            // Not on this Mac: the live check runs Claude Code and Codex.
+            Harness::Antigravity => AgentInfo::none(harness),
         }
     }
+    fn open_link(&self, _url: &str) {}
 }
 
 async fn eventually<T, F, Fut>(seconds: u64, mut check: F) -> Option<T>

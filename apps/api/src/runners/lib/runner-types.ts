@@ -28,11 +28,11 @@ export interface MacClaudeCode {
 
 /** What a Mac said about one agent's account (its own CLI's report): never a credential. */
 export interface MacAccount extends MacClaudeCode {
-  /** How its CLI says it is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`. */
+  /** How its CLI says it is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`, Antigravity's `oauth-personal`. */
   method: string | null;
 }
 
-/** A Mac's agents' accounts, by harness (`claude-code`, `codex`). */
+/** A Mac's agents' accounts, by harness (`claude-code`, `codex`, `antigravity`). */
 export type MacAccounts = Record<string, MacAccount>;
 
 /**
@@ -46,13 +46,43 @@ export interface MacAgent {
   model: { provider: string; id: string };
   /** What clients show instead of a cost. */
   plan: string;
-  /** The kinds of runs it takes on a Mac. */
+  /**
+   * What clients show instead of `plan` when the Mac's last heartbeat says the agent is signed in
+   * this way (`accounts[harness].method`): Codex on the person's own OpenAI API key.
+   */
+  planByMethod?: Readonly<Record<string, string>>;
+  /** The kinds of runs it takes on a Mac. Without `task`: only chats the person types themselves. */
   kinds: readonly ('task' | 'chat')[];
+  /**
+   * At most this many seconds the MCP server holds its run's tool call under Ask: its own MCP
+   * client gives up on a call sooner than MCP_APPROVAL_TIMEOUT_SECONDS (Antigravity: 3 minutes).
+   */
+  mcpHoldSeconds?: number;
+  /** `false`: Otterflo cloud never runs it on the person's sign-in, so its waiting run never finishes there. */
+  cloud?: false;
 }
 
 export const MAC_AGENTS: readonly MacAgent[] = [
   { harness: 'claude-code', name: 'Claude Code', model: { provider: 'anthropic', id: 'default' }, plan: 'Your Claude plan', kinds: ['task', 'chat'] },
-  { harness: 'codex', name: 'Codex', model: { provider: 'openai', id: 'default' }, plan: 'Your ChatGPT plan', kinds: ['task', 'chat'] },
+  {
+    harness: 'codex',
+    name: 'Codex',
+    model: { provider: 'openai', id: 'default' },
+    plan: 'Your ChatGPT plan',
+    planByMethod: { apiKey: 'Your OpenAI API key' },
+    kinds: ['task', 'chat'],
+  },
+  // Google's `agy acp`, on the person's own Google sign-in (added 2026-11-28, stream AG): chats they
+  // type only. `agy` gives an MCP tool call 3 minutes, so a call under Ask is held 150 seconds.
+  {
+    harness: 'antigravity',
+    name: 'Antigravity',
+    model: { provider: 'google', id: 'default' },
+    plan: 'Your Google plan',
+    kinds: ['chat'],
+    mcpHoldSeconds: 150,
+    cloud: false,
+  },
 ];
 
 /** The harnesses a Mac runs. */
@@ -63,10 +93,40 @@ export function macAgentOf(harness: string | null | undefined): MacAgent | undef
   return MAC_AGENTS.find((agent) => agent.harness === harness);
 }
 
-/** "Claude Code or Codex": the agents a Mac runs, for a refusal. */
+/** Whether a Mac agent runs only for chats the person types themselves (Antigravity). */
+export function macChatsOnly(agent: MacAgent): boolean {
+  return !agent.kinds.includes('task');
+}
+
+/** A start a chats-only Mac agent refuses: a task run, a routine's, or one made with an API key or by an agent. */
+export const macChatsOnlyMessage = (agentName: string) => `${agentName} runs on your Mac only for chats you type yourself.`;
+
+/** "Claude Code, Codex or Antigravity": the agents a Mac runs, for a refusal. */
 export function macAgentNames(): string {
   const names = MAC_AGENTS.map((agent) => agent.name);
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : (names[0] ?? '');
+}
+
+/**
+ * The words a Mac's run shows instead of a cost, fixed at its start: the agent's `planByMethod`
+ * for the sign-in method the Mac's last heartbeat reports for it, else its `plan`. Null for a
+ * harness a Mac doesn't run.
+ */
+export function macPlanFor(harness: string | null | undefined, accounts: MacAccounts | null | undefined): string | null {
+  const agent = macAgentOf(harness);
+  if (!agent) return null;
+  const method = accounts && harness && Object.hasOwn(accounts, harness) ? accounts[harness]?.method : null;
+  const byMethod = agent.planByMethod;
+  return method && byMethod && Object.hasOwn(byMethod, method) ? byMethod[method]! : agent.plan;
+}
+
+/**
+ * How long the MCP server holds a run's tool call under Ask, in seconds: `defaultSeconds`
+ * (MCP_APPROVAL_TIMEOUT_SECONDS), or the agent's `mcpHoldSeconds` when that is shorter.
+ */
+export function macHoldSeconds(harness: string | null | undefined, defaultSeconds: number): number {
+  const most = macAgentOf(harness)?.mcpHoldSeconds;
+  return most && most > 0 ? Math.min(most, defaultSeconds) : defaultSeconds;
 }
 
 /** A Mac's "If this Mac sleeps" (D19): offer "Finish in Otterflo cloud", or only wait. */

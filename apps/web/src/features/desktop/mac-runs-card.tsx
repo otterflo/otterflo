@@ -7,9 +7,13 @@ import { Switch } from "@otterflo/ui/components/switch";
 import { Alert02Icon, Download04Icon, HugeiconsIcon, LaptopProgrammingIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
+import { AntigravitySetupRow, type AntigravityActions } from "./antigravity-row";
 import { desktopMacRuns, type MacRuns, type WhenAway } from "./bridge";
 import {
   adapterOffers,
+  ANTIGRAVITY_ID,
+  antigravityCodeProblem,
+  antigravityRow,
   macRunsDescription,
   macRunsProblem,
   planSections,
@@ -22,13 +26,15 @@ import { desktopKeys } from "./queries";
 
 /*
  * D19: "Run my tasks on this Mac" on Settings › This Mac. Tasks and chats the person starts can
- * run here, with their own agent on their own plan: Claude Code or Codex (contracts/desktop.md,
- * "Run my tasks on this Mac"). Only they can send work here; routines and teammates' requests
- * never come.
+ * run here, with their own agent on their own plan: Claude Code or Codex, and Antigravity for
+ * chats they type (contracts/desktop.md, "Run my tasks on this Mac"). Only they can send work
+ * here; routines and teammates' requests never come.
  *
  * Install puts an agent's ACP adapter in the app's own folder when it isn't on this Mac, one row
- * per agent. The plan's windows show as each agent reported them (Claude Code in runs here, Codex
- * when the app asks it), never asked of Anthropic or OpenAI by Otterflo.
+ * per agent. Antigravity's row turns it on after a notice, installs the pinned `agy` and signs in
+ * with Google (antigravity-row.tsx). The plan's windows show as each agent reported them (Claude
+ * Code in runs here, Codex when the app asks it, Antigravity's quota once it is reached), never
+ * asked of Anthropic, OpenAI or Google by Otterflo.
  */
 
 /** An agent's mark, its own tile. */
@@ -53,8 +59,10 @@ export function MacRunsCard({
   const [failure, setFailure] = useState<unknown>(null);
   const key = desktopKeys.macRuns(userId, workspaceId);
   const offers = adapterOffers(macRuns);
-  const installing = offers.some((offer) => offer.installing);
-  const problem = macRunsProblem(macRuns, failure) ?? offers.find((offer) => offer.problem)?.problem ?? null;
+  const antigravity = antigravityRow(macRuns);
+  const marks = offers.length + (antigravity ? 1 : 0) > 1;
+  const installing = offers.some((offer) => offer.installing) || (antigravity?.step === "install" && antigravity.installing);
+  const problem = macRunsProblem(macRuns, failure) ?? offers.find((offer) => offer.problem)?.problem ?? antigravity?.problem ?? null;
   const runsWith = runsWithLines(macRuns);
   const plans = planSections(macRuns);
 
@@ -65,6 +73,8 @@ export function MacRunsCard({
       queryClient.setQueryData(key, await call());
     } catch (error) {
       setFailure(error);
+      // The app may have moved on (a sign-in it marked failed): read the card again.
+      void queryClient.invalidateQueries({ queryKey: key });
     } finally {
       setBusy(false);
     }
@@ -75,6 +85,8 @@ export function MacRunsCard({
     if (!bridge || !canInstall(agent)) return;
     setBusy(true);
     setFailure(null);
+    // The call ends when the install does: read the card soon, so it shows the download going on.
+    const soon = setTimeout(() => void queryClient.invalidateQueries({ queryKey: key }), 400);
     try {
       const installed = bridge.installAdapter
         ? await bridge.installAdapter(workspaceId, agent, { userId })
@@ -84,10 +96,31 @@ export function MacRunsCard({
       // The card's install line says why (the app keeps it).
       void queryClient.invalidateQueries({ queryKey: key });
     } finally {
+      clearTimeout(soon);
       setBusy(false);
     }
   };
   const setWhenAway = (whenAway: WhenAway) => bridge && void act(() => bridge.setWhenAway(workspaceId, whenAway, { userId }));
+
+  // Antigravity: each call is there only in an app that has it.
+  const options = { userId };
+  const antigravityActions: AntigravityActions = {
+    turnOn: bridge?.setAntigravity ? () => act(() => bridge.setAntigravity!(workspaceId, true, options)) : undefined,
+    install: canInstall(ANTIGRAVITY_ID) ? () => install(ANTIGRAVITY_ID) : undefined,
+    signIn: bridge?.signInAntigravity ? () => act(() => bridge.signInAntigravity!(workspaceId, options)) : undefined,
+    sendCode: bridge?.sendAntigravityCode
+      ? (code: string) =>
+          act(() =>
+            bridge.sendAntigravityCode!(workspaceId, code, options).catch((error: unknown) => {
+              // Not a code: the card's own words; else the app's.
+              throw new Error(antigravityCodeProblem(error));
+            }),
+          )
+      : undefined,
+    cancelSignIn: bridge?.cancelAntigravitySignIn ? () => act(() => bridge.cancelAntigravitySignIn!(workspaceId, options)) : undefined,
+  };
+  const turnOffAntigravity = bridge?.setAntigravity ? () => void act(() => bridge.setAntigravity!(workspaceId, false, options)) : undefined;
+  const signOutAntigravity = bridge?.signOutAntigravity ? () => void act(() => bridge.signOutAntigravity!(workspaceId, options)) : undefined;
 
   return (
     <div className={cn("flex flex-col rounded-lg bg-background", macRuns.on ? "border-[1.5px] border-primary" : "border border-border")}>
@@ -113,7 +146,7 @@ export function MacRunsCard({
         <div key={offer.agent} className="flex items-center gap-3 border-t border-border py-3 pr-4 pl-[58px]">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
-              {offers.length > 1 ? <AgentMark id={offer.agent} size={14} /> : null}
+              {marks ? <AgentMark id={offer.agent} size={14} /> : null}
               {offer.title}
             </span>
             <span className="text-xs text-muted-foreground">{offer.detail}</span>
@@ -133,6 +166,7 @@ export function MacRunsCard({
           </Button>
         </div>
       ))}
+      {antigravity ? <AntigravitySetupRow key={antigravity.step} row={antigravity} mark={marks} busy={busy} actions={antigravityActions} /> : null}
       {macRuns.on ? (
         <div className="flex flex-wrap gap-7 border-t border-border pt-3 pr-4 pb-3.5 pl-[58px]">
           <div className="flex flex-col gap-[5px]">
@@ -151,6 +185,21 @@ export function MacRunsCard({
                   {line.text}
                 </span>
                 {line.note ? <span className="max-w-[260px] pl-[21px] text-xs text-muted-foreground">{line.note}</span> : null}
+                {line.quota ? <span className="pl-[21px] text-xs font-medium text-warning">{line.quota}</span> : null}
+                {line.id === ANTIGRAVITY_ID && (signOutAntigravity || turnOffAntigravity) ? (
+                  <span className="flex items-center gap-2.5 pl-[21px]">
+                    {signOutAntigravity ? (
+                      <Button variant="link" size="sm" disabled={busy} onClick={signOutAntigravity} className="h-auto px-0 font-normal text-muted-foreground hover:text-foreground">
+                        Sign out
+                      </Button>
+                    ) : null}
+                    {turnOffAntigravity ? (
+                      <Button variant="link" size="sm" disabled={busy} onClick={turnOffAntigravity} className="h-auto px-0 font-normal text-muted-foreground hover:text-foreground">
+                        Turn off
+                      </Button>
+                    ) : null}
+                  </span>
+                ) : null}
               </span>
             ))}
           </div>

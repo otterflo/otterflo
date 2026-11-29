@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { desktopMacRuns, readChange, type MacAgentStatus, type MacRuns } from "../bridge";
+import { desktopMacRuns, readChange, type AntigravitySignIn, type MacAgentStatus, type MacRuns } from "../bridge";
 import {
   ADAPTER_MISSING,
   adapterOffer,
   adapterOffers,
+  ANTIGRAVITY_NOT_A_CODE,
+  ANTIGRAVITY_NOTICE,
+  antigravityCodeProblem,
+  antigravityRow,
   macAgents,
+  macRunsBusy,
   macRunsDescription,
   macRunsProblem,
   macRunsWith,
@@ -12,6 +17,7 @@ import {
   planWindowLabel,
   planWindows,
   planWindowText,
+  quotaText,
   resetsText,
   runsWithLines,
   WHEN_AWAY_OPTIONS,
@@ -141,12 +147,14 @@ describe("Run my tasks on this Mac (D19)", () => {
       // Nothing found yet: what the card is for.
       expect(macRunsDescription("Alex’s Mac", { ...MAC_RUNS, agents: [{ ...claude, installed: false }, { ...codex, installed: false }] })).toContain("Claude Code or Codex");
       expect(runsWithLines(both)).toEqual([
-        { id: "claude-code", name: "Claude Code", text: "Your Claude Code · Max plan", note: null },
-        { id: "codex", name: "Codex", text: "Your Codex · Plus plan", note: null },
+        { id: "claude-code", name: "Claude Code", text: "Your Claude Code · Max plan", note: null, quota: null },
+        { id: "codex", name: "Codex", text: "Your Codex · Plus plan", note: null, quota: null },
       ]);
       // The person's own key, and a Codex older than its adapter expects.
       const note = "Codex 0.153.4 is older than 0.171.0, which its adapter is built for. Update Codex if runs fail.";
-      expect(runsWithLines({ agents: [{ ...codex, plan: null, method: "apiKey", note }] })).toEqual([{ id: "codex", name: "Codex", text: "Your Codex · OpenAI API key", note }]);
+      expect(runsWithLines({ agents: [{ ...codex, plan: null, method: "apiKey", note }] })).toEqual([
+        { id: "codex", name: "Codex", text: "Your Codex · OpenAI API key", note, quota: null },
+      ]);
       // Only agents ready here.
       expect(runsWithLines({ agents: [claude, { ...codex, adapter: false, ready: false }] }).map((line) => line.id)).toEqual(["claude-code"]);
     });
@@ -196,6 +204,146 @@ describe("Run my tasks on this Mac (D19)", () => {
       expect(older.map((agent) => [agent.id, agent.ready, agent.plan])).toEqual([["claude-code", true, "max"]]);
       expect(runsWithLines(MAC_RUNS).map((line) => line.text)).toEqual(["Your Claude Code · Max plan"]);
       expect(macRunsDescription("Alex’s Mac", MAC_RUNS)).toBe("Tasks you start can run here with your own Claude Code. Pick “Alex’s Mac” when you start one.");
+    });
+  });
+
+  describe("with Antigravity", () => {
+    const zone = "America/Los_Angeles";
+    const now = new Date("2026-11-28T18:00:00Z"); // 10:00 AM there
+    const install = (extra: Partial<MacAgentStatus["install"]> = {}) => ({ state: "idle" as const, message: null, version: "1.5.14", update: false, progress: null, ...extra });
+    const signedOut: AntigravitySignIn = { state: "signedOut", url: null, message: null, at: null };
+    const off: MacAgentStatus = {
+      id: "antigravity",
+      name: "Antigravity",
+      installed: false,
+      version: null,
+      adapter: false,
+      ready: false,
+      plan: null,
+      email: null,
+      method: null,
+      note: null,
+      limits: [],
+      install: install(),
+      antigravity: { enabled: false, own: null, signIn: signedOut },
+    };
+    const on = (extra: Partial<MacAgentStatus> = {}, signIn: Partial<AntigravitySignIn> = {}): MacAgentStatus => ({
+      ...off,
+      ...extra,
+      antigravity: { enabled: true, own: null, signIn: { ...signedOut, ...signIn } },
+    });
+    const installed = { installed: true, adapter: true, version: "1.5.14" };
+    const signedIn: MacAgentStatus = { ...on(installed, { state: "signedIn", at: "2026-11-28T17:00:00Z" }), ready: true, method: "oauth-personal" };
+    const claude: MacAgentStatus = {
+      id: "claude-code",
+      name: "Claude Code",
+      installed: true,
+      version: "2.1.323",
+      adapter: true,
+      ready: true,
+      plan: "max",
+      email: "alex@acme.example",
+      method: "claude.ai",
+      note: null,
+      limits: [],
+      install: { state: "idle", message: null, version: "0.109.1", update: false },
+    };
+    const card = (antigravity: MacAgentStatus) => ({ ...MAC_RUNS, agents: [claude, antigravity] });
+
+    it("offers it off first, and says what turning it on means", () => {
+      expect(antigravityRow(card(off))).toEqual({
+        step: "off",
+        title: "Antigravity",
+        detail: "Use Google’s Antigravity on your own Google plan, for chats you type yourself.",
+        problem: null,
+      });
+      expect(ANTIGRAVITY_NOTICE).toBe(
+        "Google’s terms don’t support third-party apps like Otterflo on personal Google plans. Google may suspend an account it thinks breaks them, and the Google account is yours.",
+      );
+      // An app without Antigravity, or one that sends no setup for it: no row.
+      expect(antigravityRow(MAC_RUNS)).toBeNull();
+      expect(antigravityRow(card({ ...off, antigravity: null }))).toBeNull();
+      // It never gets an adapter's Install row.
+      expect(adapterOffers(card(off))).toEqual([]);
+    });
+
+    it("installs the pinned agy, with the download's percent", () => {
+      expect(antigravityRow(card(on()))).toEqual({
+        step: "install",
+        title: "Antigravity isn’t installed",
+        detail: "Otterflo downloads Google’s agy 1.5.14 and checks it before use. It updates only with Otterflo.",
+        action: "Install",
+        installing: false,
+        problem: null,
+      });
+      const downloading = antigravityRow(card(on({ install: install({ state: "installing", progress: 42.4 }) })));
+      expect(downloading).toMatchObject({ detail: "Downloading agy 1.5.14 from Google… 42%", installing: true });
+      expect(antigravityRow(card(on({ install: install({ state: "installing" }) })))?.detail).toBe("Downloading agy 1.5.14 from Google…");
+      const failed = antigravityRow(card(on({ install: install({ state: "failed", message: "The download didn’t match its checksum." }) })));
+      expect(failed).toMatchObject({ action: "Try again", problem: "The download didn’t match its checksum." });
+      expect(antigravityRow(card(on({ install: install({ state: "failed" }) })))?.problem).toBe("Antigravity couldn’t be installed.");
+      expect(antigravityRow(card(on({ install: install({ update: true }) })))).toMatchObject({ title: "Antigravity needs an update", action: "Update" });
+      expect(macRunsBusy(card(on({ install: install({ state: "installing" }) })))).toBe(true);
+      expect(macRunsBusy(card(on()))).toBe(false);
+    });
+
+    it("signs in with Google, then takes the code Google shows", () => {
+      expect(antigravityRow(card(on(installed)))).toEqual({
+        step: "signIn",
+        state: "signedOut",
+        title: "Sign in to Antigravity",
+        detail: "With your Google account, in a profile of Otterflo’s own on this Mac. Otterflo never sees your Google login.",
+        action: "Sign in with Google",
+        busy: false,
+        code: false,
+        url: null,
+        problem: null,
+      });
+      expect(antigravityRow(card(on(installed, { state: "starting" })))).toMatchObject({ busy: true, code: false });
+      const waiting = antigravityRow(card(on(installed, { state: "waitingForCode", url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=x" })));
+      expect(waiting).toMatchObject({
+        state: "waitingForCode",
+        detail: "Google’s sign-in opened in your browser. When it shows a code, paste it here.",
+        busy: false,
+        code: true,
+        url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=x",
+      });
+      // Only a web page is linked.
+      expect(antigravityRow(card(on(installed, { state: "waitingForCode", url: "javascript:alert(1)" })))).toMatchObject({ url: null });
+      expect(antigravityRow(card(on(installed, { state: "verifying" })))).toMatchObject({ busy: true, code: true });
+      expect(macRunsBusy(card(on(installed, { state: "verifying" })))).toBe(true);
+      const failed = antigravityRow(card(on(installed, { state: "failed", message: "Google didn’t accept that code. Sign in again." })));
+      expect(failed).toMatchObject({ action: "Try again", code: false, problem: "Google didn’t accept that code. Sign in again." });
+      expect(antigravityRow(card(on(installed, { state: "failed" })))).toMatchObject({ problem: "Signing in to Antigravity didn’t work." });
+      // Not a code: the card's words; anything else, the app's.
+      expect(antigravityCodeProblem(refusal("invalid", "bad code"))).toBe(ANTIGRAVITY_NOT_A_CODE);
+      expect(antigravityCodeProblem(refusal("sign_in_failed", "Google said the code expired. Sign in again."))).toBe("Google said the code expired. Sign in again.");
+      expect(macRunsProblem(MAC_RUNS, refusal("not_installed", "no agy"))).toBe("Antigravity isn’t installed on this Mac yet. Install it, then sign in.");
+    });
+
+    it("is a Runs with line once signed in, chats only, with its quota until it resets", () => {
+      expect(antigravityRow(card(signedIn))).toBeNull();
+      expect(runsWithLines(card(signedIn), now)).toEqual([
+        { id: "claude-code", name: "Claude Code", text: "Your Claude Code · Max plan", note: null, quota: null },
+        { id: "antigravity", name: "Antigravity", text: "Your Antigravity · Google plan · Chats you type only", note: null, quota: null },
+      ]);
+      const quota = { window: "quota" as const, percent: null, status: "rejected" as const, resetsAt: "2026-11-28T23:40:00Z" };
+      expect(quotaText({ name: "Antigravity", limits: [quota] }, now, zone)).toBe("Antigravity quota reached · resets 3:40 PM");
+      expect(quotaText({ name: "Antigravity", limits: [quota] }, new Date("2026-11-29T00:00:00Z"), zone)).toBeNull();
+      expect(runsWithLines(card({ ...signedIn, limits: [quota] }), now)[1]?.quota).toMatch(/^Antigravity quota reached · resets /);
+      // Its quota isn't one of the plan's windows.
+      expect(planSections(card({ ...signedIn, limits: [quota] }), now)).toEqual([]);
+    });
+
+    it("names Antigravity where the card lists agents, once it is on and installed", () => {
+      expect(macRunsDescription("Alex’s MacBook Pro", card(signedIn))).toBe(
+        "Tasks you start can run here with your own Claude Code or Antigravity. Pick “Alex’s MacBook Pro” when you start one.",
+      );
+      expect(macRunsDescription("Alex’s Mac", card(off))).toBe("Tasks you start can run here with your own Claude Code. Pick “Alex’s Mac” when you start one.");
+      // Nothing found yet: every agent this app lists.
+      expect(macRunsDescription("Alex’s Mac", { ...MAC_RUNS, agents: [{ ...claude, installed: false }, { ...claude, id: "codex", name: "Codex", installed: false }, off] })).toContain(
+        "your own Claude Code, Codex or Antigravity.",
+      );
     });
   });
 

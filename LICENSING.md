@@ -20,7 +20,7 @@ Code that runs on people's machines and is meant to be embedded in other softwar
 
 ## Software Otterflo installs
 
-Otterflo never bundles or redistributes third-party coding agents. Where it needs one, it installs it on the machine that runs it, from npm, pinned by Otterflo's own lockfiles (`sandbox/claude-code/` and `sandbox/codex/`: names, versions, npm URLs and integrity hashes, no package's bytes). Those packages keep their own licenses:
+Otterflo never bundles or redistributes third-party coding agents. Where it needs one, it installs it on the machine that runs it, from npm, pinned by Otterflo's own lockfiles (`sandbox/claude-code/` and `sandbox/codex/`: names, versions, npm URLs and integrity hashes, no package's bytes), or, for Antigravity, from Google's own storage, pinned by its version and hashes. Those packages keep their own licenses:
 
 | What | License | Where Otterflo installs it |
 |---|---|---|
@@ -30,6 +30,7 @@ Otterflo never bundles or redistributes third-party coding agents. Where it need
 | `@agentclientprotocol/codex-acp`, Codex's ACP adapter, with its dependencies (MIT, ISC and BSD-3-Clause) | Apache-2.0 (the Agent Client Protocol project) | On a person's Mac when they press Install in the desktop app (`contracts/desktop.md`, "Installing the adapter") |
 | `@openai/codex`'s launcher script, which the adapter depends on | Apache-2.0 (OpenAI) | With the adapter, without its platform packages (`--omit=optional`): it never runs |
 | Codex | Apache-2.0 (OpenAI) | Never on a person's Mac: the desktop app runs the person's own, unmodified `codex` (`CODEX_PATH`). In the Docker image you build on your own machine (`make sandbox-image-codex`), never published |
+| Antigravity CLI (`agy`), Google's | Proprietary (Google's Antigravity terms, antigravity.google/terms) | On a person's Mac when they turn Antigravity on and press Install in the desktop app: Google's own archive from Google's storage, pinned by version and hash (`apps/desktop/src-tauri/src/antigravity/pin.json`; no byte of it in Otterflo), unmodified, into the app's folder (`contracts/desktop.md`, "Antigravity") |
 
 ## Trademarks
 

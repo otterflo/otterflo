@@ -8,6 +8,7 @@ import type { DataSource } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { macHoldSeconds } from '../../runners/lib/runner-types.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { approvalDetails, approvalTitle, redactInput } from '../lib/approval-text.js';
@@ -26,6 +27,8 @@ export interface HeldRun {
   /** The person the run acts for: only they answer. */
   startedBy: string;
   agentName: string;
+  /** The run's agent's harness: an Antigravity run's calls are held for less (`macHoldSeconds`). */
+  harness?: string;
 }
 
 type Outcome =
@@ -57,8 +60,9 @@ export function duration(seconds: number): string {
 /**
  * Tool calls the MCP server holds for an approval. A run token's call to a tool under Ask gets an
  * approval card for the person the run acts for, and waits until they answer, the run ends, the
- * agent hangs up, or MCP_APPROVAL_TIMEOUT_SECONDS pass. Decisions come over Redis pub/sub from
- * whichever API instance took them; the held call also reads the approval every few seconds.
+ * agent hangs up, or MCP_APPROVAL_TIMEOUT_SECONDS pass (less for some agents: `holdSeconds`).
+ * Decisions come over Redis pub/sub from whichever API instance took them; the held call also
+ * reads the approval every few seconds.
  */
 @Injectable()
 export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -100,6 +104,14 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     this.subscriber?.disconnect();
   }
 
+  /**
+   * How long a run's call is held, in seconds: MCP_APPROVAL_TIMEOUT_SECONDS, or less for an agent
+   * whose own MCP client gives up sooner (Antigravity: 150, `agy` waits 3 minutes).
+   */
+  holdSeconds(run: Pick<HeldRun, 'harness'>): number {
+    return macHoldSeconds(run.harness, this.timeoutSeconds);
+  }
+
   /** A call to a tool under Ask: null when it may run now, else the tool error the agent gets. */
   async hold(input: { run: HeldRun; tool: string; args: Record<string, unknown>; signal: AbortSignal }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
@@ -111,7 +123,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     }
 
     const approvalId = randomUUID();
-    const expiresAt = new Date(Date.now() + this.timeoutSeconds * 1000);
+    const seconds = this.holdSeconds(run);
+    const expiresAt = new Date(Date.now() + seconds * 1000);
     let wake: () => void = () => {};
     const woken = new Promise<void>((resolve) => (wake = resolve));
     this.waiters.set(approvalId, () => wake());
@@ -167,7 +180,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
         return toolError(`The run ended before anyone answered, so ${tool} did not run.`, 'canceled');
       default:
         return toolError(
-          `Nobody answered the approval for ${tool} within ${duration(this.timeoutSeconds)}, so it did not run. ` +
+          `Nobody answered the approval for ${tool} within ${duration(seconds)}, so it did not run. ` +
             "Don't wait for it: carry on without it, or say what you need in your last message.",
           'expired',
         );
@@ -177,9 +190,10 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   /**
    * A write to an app account under Ask (contracts/plugins.md, "Approval cards for writes"): its
    * card carries `plugin` (the preview) and expires at `expiresAt` (24 hours), while the call is
-   * held for MCP_APPROVAL_TIMEOUT_SECONDS only. Unanswered by then, the card stays pending as a
-   * waiting action (`plugin.waiting`), the run goes on, and the call answers `waiting`. A Redis key
-   * says the card is held, so a decision made meanwhile is left to the holder.
+   * held for MCP_APPROVAL_TIMEOUT_SECONDS only (less for some agents: `holdSeconds`). Unanswered
+   * by then, the card stays pending as a waiting action (`plugin.waiting`), the run goes on, and
+   * the call answers `waiting`. A Redis key says the card is held, so a decision made meanwhile
+   * is left to the holder.
    */
   async holdPluginCard(input: {
     run: HeldRun;
@@ -191,7 +205,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   }): Promise<{ status: 'allowed' | 'waiting'; approvalId: string } | { status: 'refused'; approvalId: string | null; result: CallToolResult }> {
     const { run } = input;
     const approvalId = randomUUID();
-    const deadline = new Date(Date.now() + this.timeoutSeconds * 1000);
+    const seconds = this.holdSeconds(run);
+    const deadline = new Date(Date.now() + seconds * 1000);
     let wake: () => void = () => {};
     const woken = new Promise<void>((resolve) => (wake = resolve));
     this.waiters.set(approvalId, () => wake());
@@ -200,7 +215,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     const heldKey = `${PLUGIN_HELD_PREFIX}${approvalId}`;
     let held = false;
     try {
-      await this.redis.client.set(heldKey, '1', 'EX', this.timeoutSeconds + 60).catch(() => undefined);
+      await this.redis.client.set(heldKey, '1', 'EX', seconds + 60).catch(() => undefined);
       await input.onCard(approvalId);
       await this.streams.appendEvent(run.id, 'approval.requested', {
         approval: {

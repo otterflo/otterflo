@@ -59,7 +59,7 @@ export function ThisMacPage() {
   const status = sync.data?.find((item) => item.driveId === drive?.id);
   const paused = status?.state === "paused";
   const device = claude.status.data?.device ?? "This Mac";
-  // D19: tasks and chats the person starts can run here with their own Claude Code.
+  // D19: tasks and chats the person starts can run here with their own Claude Code or Codex (and chats with Antigravity).
   const macRuns = useMacRuns(workspace.id, me.user.id);
 
   const pause = () => {
@@ -369,7 +369,7 @@ function FolderCard({
   );
 }
 
-/** Runs Otterflo starts use the workspace's provider key, never the person's Claude Code (D16, D19). */
+/** Runs Otterflo starts use the workspace's provider key, never the person's Claude Code, Codex or Antigravity (D16, D19). */
 function RunsOtterfloStarts({ workspaceId, planTip }: { workspaceId: string; planTip: boolean }) {
   const providers = useQuery(modelProvidersQuery(workspaceId));
   const anthropic = providers.data?.find((provider) => provider.provider === "anthropic" && !provider.included);
@@ -380,7 +380,8 @@ function RunsOtterfloStarts({ workspaceId, planTip }: { workspaceId: string; pla
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-sm font-semibold">Runs Otterflo starts</span>
           <span className="text-xs text-muted-foreground">
-            Routines, teammates’ requests and anything sent to Otterflo cloud use the workspace’s API key, never your Claude Code.
+            Routines, teammates’ requests and anything sent to Otterflo cloud use the workspace’s API key, never your Claude Code, Codex or
+            Antigravity.
           </span>
         </div>
       </div>

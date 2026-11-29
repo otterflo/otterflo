@@ -259,7 +259,7 @@ export class McpController {
           held: run
             ? async () => {
                 const record = await run();
-                return { id: record.id, workspaceId: record.workspaceId, startedBy: record.startedBy, agentName: record.agent.name };
+                return { id: record.id, workspaceId: record.workspaceId, startedBy: record.startedBy, agentName: record.agent.name, harness: record.agent.harness };
               }
             : null,
           signal: hangUp.signal,
@@ -311,7 +311,7 @@ export class McpController {
   /** The rules of a run token's run, as they are now, for every tool call in this request. */
   private async gateFor(run: Run, signal: AbortSignal): Promise<ToolGate> {
     return new RunToolGate({
-      run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name },
+      run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
       rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
       signal,

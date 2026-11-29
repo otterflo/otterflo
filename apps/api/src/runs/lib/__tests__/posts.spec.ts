@@ -1,6 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { cleanPost, finalAnswerText, instructionWithPosting, MAX_POST_ATTACHMENTS, MAX_POST_CHARS, postingInstruction, runSummaryLine } from '../posts.js';
+import {
+  cleanPost,
+  finalAnswerText,
+  instructionOf,
+  instructionParts,
+  instructionWithPosting,
+  MAX_POST_ATTACHMENTS,
+  MAX_POST_CHARS,
+  postingInstruction,
+  postingNote,
+  runSummaryLine,
+} from '../posts.js';
 
 const delta = (seq: number, text: string) => ({ seq, type: 'message.delta', data: { text } });
 const completed = (seq: number, text: string) => ({ seq, type: 'message.completed', data: { text, messageId: null } });
@@ -46,6 +57,32 @@ describe('posts', () => {
     expect(instructionWithPosting({ ...coding, kind: 'task' }, 'Do MKT-1.')).toContain('comment on the task');
     expect(instructionWithPosting({ ...coding, posts: false }, 'Tidy the notes.')).toBe('Tidy the notes.');
     expect(instructionWithPosting({ ...coding, agent: { harness: 'otterflo' } }, 'Tidy the notes.')).toBe('Tidy the notes.');
+  });
+
+  it("splits a run's instruction into the person's words and Otterflo's notes, which join into the instruction as before", () => {
+    const coding = { posts: true, kind: 'chat' as const, agent: { harness: 'antigravity' }, instruction: 'Why do the checkout tests flake?' };
+    const attached = ['/Engineering/flaky.md', '/General/notes.md'];
+    // The instruction as the context gave it before the parts: the attached line, then the posting note.
+    const before = (run: typeof coding, paths: string[]) =>
+      instructionWithPosting(run, paths.length ? `${run.instruction}\n\nAttached: ${paths.join(', ')}` : run.instruction);
+
+    expect(instructionParts(coding, attached)).toEqual({
+      text: 'Why do the checkout tests flake?',
+      notes: ['Attached: /Engineering/flaky.md, /General/notes.md', postingInstruction('chat')],
+    });
+    expect(instructionParts(coding, [])).toEqual({ text: coding.instruction, notes: [postingInstruction('chat')] });
+    expect(instructionParts({ ...coding, posts: false }, attached).notes).toEqual(['Attached: /Engineering/flaky.md, /General/notes.md']);
+    expect(instructionParts({ ...coding, agent: { harness: 'otterflo' } }, []).notes).toEqual([]);
+    expect(postingNote({ ...coding, kind: 'task' })).toBe(postingInstruction('task'));
+    expect(postingNote({ ...coding, posts: false })).toBeNull();
+
+    for (const run of [coding, { ...coding, posts: false }, { ...coding, kind: 'task' as const }, { ...coding, agent: { harness: 'otterflo' } }]) {
+      for (const paths of [[], attached]) {
+        const parts = instructionParts(run as typeof coding, paths);
+        expect(instructionOf(parts)).toBe(before(run as typeof coding, paths));
+        expect([parts.text, ...parts.notes].join('\n\n')).toBe(instructionOf(parts));
+      }
+    }
   });
 
   it("sums up an earlier run for the next run's history", () => {

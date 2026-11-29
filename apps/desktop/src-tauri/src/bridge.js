@@ -56,6 +56,13 @@
     setWhenAway: (workspaceId, whenAway, options) => call("setWhenAway", workspaceId, whenAway, options ?? null),
     installClaudeAdapter: (workspaceId, options) => call("installClaudeAdapter", workspaceId, options ?? null),
     installAdapter: (workspaceId, agent, options) => call("installAdapter", workspaceId, agent, options ?? null),
+    // Antigravity on this Mac
+    setAntigravity: (workspaceId, on, options) => call("setAntigravity", workspaceId, on, options ?? null),
+    signInAntigravity: (workspaceId, options) => call("signInAntigravity", workspaceId, options ?? null),
+    sendAntigravityCode: (workspaceId, code, options) => call("sendAntigravityCode", workspaceId, code, options ?? null),
+    cancelAntigravitySignIn: (workspaceId, options) => call("cancelAntigravitySignIn", workspaceId, options ?? null),
+    signOutAntigravity: (workspaceId, options) => call("signOutAntigravity", workspaceId, options ?? null),
+    setAntigravityPath: (workspaceId, path, options) => call("setAntigravityPath", workspaceId, path ?? null, options ?? null),
   });
 
   // The menu bar extra's own actions: not part of the bridge.

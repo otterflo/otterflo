@@ -173,6 +173,26 @@ fn codex_mcp_tool(call: &Value) -> Option<ToolRef> {
     None
 }
 
+/// Antigravity's MCP tool call: titled `Run mcp_<server>_<tool>?` (or `Running mcp_<server>_<tool>`),
+/// or its proxy for tools its context left out, `MCP Tool <tool>` with `rawInput: { ServerName,
+/// ToolName, Arguments }` (agy 1.5). Otterflo's own server is named `otterflo`, so
+/// `mcp_otterflo_<tool>` is one of its tools.
+fn antigravity_mcp_tool(call: &Value) -> Option<ToolRef> {
+    let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    if let (Some(server), Some(tool)) = (text(&input, "ServerName"), text(&input, "ToolName")) {
+        return Some(ToolRef::new(&tool, &tool, &server));
+    }
+    let title = text(call, "title")?;
+    let named = title.strip_prefix("Run ").or_else(|| title.strip_prefix("Running ")).unwrap_or(&title).trim_end_matches('?').trim();
+    let rest = named.strip_prefix("mcp_")?;
+    let own = format!("{OTTERFLO_SERVER}_");
+    if let Some(tool) = rest.strip_prefix(&own).filter(|tool| !tool.is_empty()) {
+        return Some(ToolRef::new(tool, tool, OTTERFLO_SERVER));
+    }
+    let (server, tool) = rest.split_once('_').filter(|(server, tool)| !server.is_empty() && !tool.is_empty())?;
+    Some(ToolRef::new(tool, tool, server))
+}
+
 /// Which tool an ACP tool call is.
 pub fn tool_ref(call: &Value) -> ToolRef {
     let name = text(call, "name");
@@ -181,6 +201,9 @@ pub fn tool_ref(call: &Value) -> ToolRef {
     }
     if let Some(codex) = codex_mcp_tool(call) {
         return codex;
+    }
+    if let Some(antigravity) = antigravity_mcp_tool(call) {
+        return antigravity;
     }
     // Codex's web search: a `search` call with its query and action, not a search of the files.
     if text(call, "kind").as_deref() == Some("search")
@@ -339,6 +362,12 @@ pub fn safe_input(input: &Value) -> Value {
     safe(input, 0)
 }
 
+/// The option of exactly that kind, or None: Antigravity's `allow_always` is remembered in the
+/// person's own `agy`, so it is never picked for `allow_once` (nor `reject_always`).
+pub fn pick_exact(options: &[Value], kind: &str) -> Option<String> {
+    options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some(kind)).and_then(|option| text(option, "optionId"))
+}
+
 /// The option of a kind, falling back from `allow_always` to `allow_once` and back.
 pub fn pick_option(options: &[Value], kind: &str) -> Option<String> {
     let order: &[&str] = match kind {
@@ -447,6 +476,26 @@ mod tests {
         assert_eq!(tool_ref(&json!({ "kind": "search", "rawInput": { "pattern": "TODO" } })).rule_key, "grep");
         // Plan mode's "Implement this plan?" is the agent's own.
         assert!(is_internal(&json!({ "kind": "switch_mode", "title": "Implement this plan?" })));
+    }
+
+    #[test]
+    fn reads_antigravitys_mcp_calls_and_never_picks_its_allow_always() {
+        let own = tool_ref(&json!({ "toolCallId": "c1", "kind": "execute", "title": "Run mcp_otterflo_post_message?" }));
+        assert_eq!((own.server.as_str(), own.name.as_str()), ("otterflo", "post_message"));
+        assert_eq!(rule_for(&own, &rules(json!({ "*": "off" }))), Rule::Allowed);
+        let proxied = tool_ref(&json!({ "kind": "execute", "title": "MCP Tool search_files", "rawInput": { "ServerName": "otterflo", "ToolName": "search_files", "Arguments": {} } }));
+        assert_eq!((proxied.server.as_str(), proxied.name.as_str()), ("otterflo", "search_files"));
+        let other = tool_ref(&json!({ "kind": "execute", "title": "Running mcp_github_create_issue" }));
+        assert_eq!((other.server.as_str(), other.name.as_str()), ("github", "create_issue"));
+        // agy's own tools keep their kinds.
+        assert_eq!(tool_ref(&json!({ "kind": "execute", "title": "run_command", "rawInput": { "CommandLine": "ls" } })).rule_key, "shell");
+        assert_eq!(tool_ref(&json!({ "kind": "edit", "title": "Run edit_file?" })).rule_key, "edit");
+        let options = vec![
+            json!({ "optionId": "remember-this-command", "kind": "allow_always" }),
+            json!({ "optionId": "stop-this-command", "kind": "reject_once" }),
+        ];
+        assert_eq!(pick_exact(&options, "allow_once"), None);
+        assert_eq!(pick_exact(&options, "reject_once").as_deref(), Some("stop-this-command"));
     }
 
     #[test]

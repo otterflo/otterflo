@@ -14,11 +14,13 @@ import { isActiveStatus, type RunModel } from '../../runs/lib/run-types.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { macAgentOf } from '../../runners/lib/runner-types.js';
 import {
   carryOnNote,
   CLAUDE_CODE_PROVIDER,
   cloudModel,
   FROM_OTTERFLO_ITSELF,
+  macOnlyAgent,
   noCloudAgent,
   noCloudModel,
   NOT_WAITING_FOR_A_MAC,
@@ -31,7 +33,8 @@ const STOP_WAIT_MS = 10_000;
 /**
  * "Finish in Otterflo cloud" (W119; contracts/remote-runners.md, "When the Mac is away"): a run
  * waiting for its person's Mac stops, and a new run carries it on in Otterflo cloud, on the
- * workspace's keys. Only for the run's own person, and only when the cloud can run its agent.
+ * workspace's keys. Only for the run's own person, only when the cloud can run its agent, and
+ * never for an agent that runs only on the Mac (Antigravity).
  */
 @Injectable()
 export class FinishInCloudService {
@@ -51,6 +54,8 @@ export class FinishInCloudService {
     if (run.startedBy !== actor.userId) throw forbidden(ONLY_THE_PERSON_MOVES_IT);
     if (run.sandbox?.kind !== 'mac' || run.finishedAt || !isActiveStatus(run.status)) throw conflict(NOT_WAITING_FOR_A_MAC);
     const macName = run.sandbox.name || 'your Mac';
+    // An agent Otterflo cloud never runs on the person's sign-in (Antigravity), whatever the registry says.
+    if (macAgentOf(run.agent.harness)?.cloud === false) throw invalid(macOnlyAgent(run.agent.name, macName));
     // Checked before anything changes: when the cloud can't run it, the run keeps waiting.
     const model = await this.cloudModelFor(run, macName);
     await this.runs.stop(actor, run.id);

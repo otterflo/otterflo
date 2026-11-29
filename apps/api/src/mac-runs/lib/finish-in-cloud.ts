@@ -43,3 +43,5 @@ export const noCloudModel = (macName: string, agentName = 'Claude Code', provide
 };
 export const noCloudAgent = (agentName: string, macName: string) =>
   `${agentName} can't start in Otterflo cloud right now, so the run keeps waiting for ${macName}.`;
+/** An agent Otterflo cloud never runs on the person's sign-in (its Mac row's `cloud: false`: Antigravity). */
+export const macOnlyAgent = (agentName: string, macName: string) => `${agentName} runs only on your Mac, so the run keeps waiting for ${macName}.`;

@@ -119,7 +119,8 @@ export function ChatPanel({
   // The person's own Macs (W119): Claude Code can answer there, on their own plan.
   const { macs, loaded: macsLoaded } = useMyMacs(workspaceId);
   // An agent only a runner has (Claude Code on someone's Mac) can answer too, on that runner.
-  const canStart = useCallback((candidate: AgentEntry) => canStartSomewhere(candidate, runners, macs), [runners, macs]);
+  // A chat message the person types: Antigravity takes their Mac for it too.
+  const canStart = useCallback((candidate: AgentEntry) => canStartSomewhere(candidate, runners, macs, "chat"), [runners, macs]);
 
   // The agent and model: picked here, else the chat's, else the last one used, else the default.
   const agents = useMemo(() => chatAgents(agentList.data), [agentList.data]);
@@ -138,7 +139,7 @@ export function ChatPanel({
   // Where the message's run goes (W102): the place picked last, while it can take this agent and model.
   const [wantedWhere, setWantedWhere] = useStoredState<string>(`otterflo.chats.where.${workspaceId}`, "cloud", isString);
   const whereChoices = useMemo(
-    () => whereOptions(runners, { agent, model: model?.model, providers: providers.data }, macs),
+    () => whereOptions(runners, { agent, model: model?.model, providers: providers.data, kind: "chat" }, macs),
     [runners, agent, model, providers.data, macs],
   );
   const runPlace: Where = settleWhere(whereChoices, asWhere(wantedWhere), { loaded: runnersLoaded && macsLoaded });

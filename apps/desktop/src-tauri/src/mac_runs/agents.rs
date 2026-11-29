@@ -4,8 +4,10 @@
 //! here: the CLI and adapter names, the adapter's command and environment, the mode a run asks
 //! for, and the words a run says when the agent isn't signed in or its plan ran out.
 //!
-//! One more agent (Antigravity is next) is one more [`Harness`], its finding code (like
-//! src/codex), and its rows below; the switch, the channel, a run and D19's card take it as they are.
+//! One more agent is one more [`Harness`], its finding code (like src/codex), and its rows below;
+//! the switch, the channel, a run and D19's card take it as they are. Antigravity (src/antigravity)
+//! is the third: Google's own `agy acp`, installed and signed in by the app in a profile per
+//! Otterflo account, for chats the person types only.
 
 use std::path::PathBuf;
 
@@ -24,6 +26,10 @@ pub enum Harness {
     /// The person's own Codex, through `codex-acp`.
     #[serde(rename = "codex")]
     Codex,
+    /// Google's own `agy acp` (it is its own ACP agent), on the person's Google plan, in the
+    /// profile of their Otterflo account: for chats they type only.
+    #[serde(rename = "antigravity")]
+    Antigravity,
 }
 
 /// What a parent Claude Code session exports to the programs it starts. When the app (or `pnpm
@@ -121,13 +127,14 @@ pub const ENTRYPOINT: &str = "otterflo";
 
 impl Harness {
     /// Every agent a Mac runs, in D19's order.
-    pub const ALL: [Harness; 2] = [Harness::ClaudeCode, Harness::Codex];
+    pub const ALL: [Harness; 3] = [Harness::ClaudeCode, Harness::Codex, Harness::Antigravity];
 
     /// The harness id, as the API and the heartbeat name it.
     pub fn id(self) -> &'static str {
         match self {
             Harness::ClaudeCode => "claude-code",
             Harness::Codex => "codex",
+            Harness::Antigravity => "antigravity",
         }
     }
 
@@ -140,6 +147,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => "Claude Code",
             Harness::Codex => "Codex",
+            Harness::Antigravity => "Antigravity",
         }
     }
 
@@ -148,6 +156,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => "claude",
             Harness::Codex => "codex",
+            Harness::Antigravity => "agy",
         }
     }
 
@@ -156,6 +165,8 @@ impl Harness {
         match self {
             Harness::ClaudeCode => "claude-agent-acp",
             Harness::Codex => "codex-acp",
+            // `agy acp` is its own ACP agent.
+            Harness::Antigravity => "agy",
         }
     }
 
@@ -164,6 +175,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => "Claude",
             Harness::Codex => "ChatGPT",
+            Harness::Antigravity => "Google",
         }
     }
 
@@ -172,6 +184,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => "OTTERFLO_CLAUDE_ACP",
             Harness::Codex => "OTTERFLO_CODEX_ACP",
+            Harness::Antigravity => "OTTERFLO_ANTIGRAVITY_ACP",
         }
     }
 
@@ -180,6 +193,8 @@ impl Harness {
         match self {
             Harness::ClaudeCode => &CLAUDE_TAKEN_OUT,
             Harness::Codex => &CODEX_TAKEN_OUT,
+            // Its whole environment is a clean one of its own (`antigravity::environment`).
+            Harness::Antigravity => &[],
         }
     }
 
@@ -188,11 +203,17 @@ impl Harness {
         match self {
             Harness::ClaudeCode => format!("Claude Code on {device} isn't signed in. Run claude there and sign in, then start the run again."),
             Harness::Codex => format!("Codex on {device} isn't signed in. Run codex login there, then start the run again."),
+            Harness::Antigravity => {
+                format!("Antigravity on {device} isn't signed in. Sign in to it in the Otterflo app there (Settings › This Mac), then start the run again.")
+            }
         }
     }
 
     /// The `run.failed` reason when the adapter isn't on this Mac.
     pub fn no_adapter(self, device: &str) -> String {
+        if self == Harness::Antigravity {
+            return format!("Antigravity (agy) isn't set up on {device}. Install it and sign in in the Otterflo app there (Settings › This Mac), then start the run again.");
+        }
         format!(
             "{}'s ACP adapter ({}) isn't installed on {device}. Install it in the Otterflo app there (Settings › This Mac), then start the run again.",
             self.name(),
@@ -205,7 +226,8 @@ impl Harness {
     /// Allowed, else `read-only`, as the runner's `codex_mode` picks it.
     pub fn mode(self, rules: &Rules) -> &'static str {
         match self {
-            Harness::ClaudeCode => "default",
+            // Antigravity's `default` asks before edits and commands, as Claude Code's does.
+            Harness::ClaudeCode | Harness::Antigravity => "default",
             Harness::Codex => {
                 let sandbox = |name: &str| ToolRef { rule_key: name.into(), name: name.into(), server: "sandbox".into() };
                 let all = ["shell", "edit", "webfetch"].iter().all(|name| super::rules::rule_for(&sandbox(name), rules) == Rule::Allowed);
@@ -220,7 +242,8 @@ impl Harness {
     pub fn prompt(self, text: &str) -> serde_json::Value {
         let block = |text: &str| serde_json::json!({ "type": "text", "text": text });
         match self {
-            Harness::Codex if text.trim_start().starts_with('/') => serde_json::json!([block("\n"), block(text)]),
+            // `agy` has commands too (`/logout` signs the profile out): the same guard.
+            Harness::Codex | Harness::Antigravity if text.trim_start().starts_with('/') => serde_json::json!([block("\n"), block(text)]),
             _ => serde_json::json!([block(text)]),
         }
     }
@@ -263,18 +286,23 @@ impl AgentInfo {
     /// Claude Code's entrypoint, and without the variables this agent takes out. Nothing else.
     pub fn command(&self) -> Option<AgentCommand> {
         let (cli, adapter) = (self.cli.as_ref()?, self.adapter.as_ref()?);
+        // Antigravity's command names its account's profile: `antigravity::run_command`.
+        if self.harness == Harness::Antigravity {
+            return None;
+        }
         let mut env = match self.harness {
             Harness::ClaudeCode => vec![
                 ("CLAUDE_CODE_EXECUTABLE".to_string(), cli.display().to_string()),
                 ("CLAUDE_CODE_ENTRYPOINT".to_string(), ENTRYPOINT.to_string()),
             ],
             Harness::Codex => vec![("CODEX_PATH".to_string(), cli.display().to_string())],
+            Harness::Antigravity => Vec::new(),
         };
         if let Some(path) = &self.path_var {
             env.push(("PATH".to_string(), path.clone()));
         }
         let remove = self.harness.taken_out().iter().map(|name| name.to_string()).collect();
-        Some(AgentCommand { program: adapter.clone(), env, remove, inherit: None })
+        Some(AgentCommand { program: adapter.clone(), args: Vec::new(), env, remove, inherit: None, clear: false, temp: None })
     }
 }
 
@@ -286,7 +314,11 @@ mod tests {
 
     #[test]
     fn names_each_agent_as_the_api_and_the_card_do() {
-        assert_eq!(Harness::ALL.map(Harness::id), ["claude-code", "codex"]);
+        assert_eq!(Harness::ALL.map(Harness::id), ["claude-code", "codex", "antigravity"]);
+        assert_eq!(Harness::parse("antigravity"), Some(Harness::Antigravity));
+        assert_eq!((Harness::Antigravity.cli(), Harness::Antigravity.plan_owner(), Harness::Antigravity.mode(&Rules::from_context(&json!({ "*": "allowed" })))), ("agy", "Google", "default"));
+        assert_eq!(Harness::Antigravity.prompt("/logout"), json!([{ "type": "text", "text": "\n" }, { "type": "text", "text": "/logout" }]));
+        assert!(Harness::Antigravity.not_signed_in("Alex’s Mac").starts_with("Antigravity on Alex’s Mac isn't signed in."));
         assert_eq!(Harness::parse("codex"), Some(Harness::Codex));
         assert_eq!(Harness::parse("opencode"), None);
         assert_eq!(serde_json::to_value(Harness::ClaudeCode).unwrap(), json!("claude-code"));

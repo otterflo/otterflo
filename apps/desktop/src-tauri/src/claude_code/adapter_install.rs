@@ -81,11 +81,13 @@ impl Pinned {
         Self::from_files_for(CODEX_PACKAGE, Harness::Codex.adapter(), Harness::Codex.adapter(), "Codex's ACP adapter", CODEX_PACKAGE_JSON, CODEX_PACKAGE_LOCK, MIN_NODE)
     }
 
-    /// This app's pin of an agent's adapter.
-    pub fn of(harness: Harness) -> Self {
+    /// This app's pin of an agent's npm adapter. None for Antigravity: `agy acp` is its own ACP
+    /// agent, and Install downloads Google's pinned `agy` instead (src/antigravity/install.rs).
+    pub fn of(harness: Harness) -> Option<Self> {
         match harness {
-            Harness::ClaudeCode => Self::app(),
-            Harness::Codex => Self::codex(),
+            Harness::ClaudeCode => Some(Self::app()),
+            Harness::Codex => Some(Self::codex()),
+            Harness::Antigravity => None,
         }
     }
 
@@ -385,7 +387,8 @@ mod tests {
             }
         }
         assert_eq!(lock["packages"]["node_modules/@openai/codex"]["bin"]["codex"], "bin/codex.js");
-        assert_eq!(Pinned::of(Harness::Codex), pinned);
+        assert_eq!(Pinned::of(Harness::Codex).as_ref(), Some(&pinned));
+        assert_eq!(Pinned::of(Harness::Antigravity), None);
         assert_eq!(pinned.folder(Path::new("/data")), PathBuf::from("/data/codex-acp"));
         assert_eq!(pinned.bin(Path::new("/data/codex-acp")), PathBuf::from("/data/codex-acp/node_modules/.bin/codex-acp"));
     }

@@ -237,6 +237,33 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             let agent: String = arg(&args, 1, "agent")?;
             json(app.state::<Arc<MacRuns>>().install_agent_adapter(&arg::<String>(&args, 0, "workspaceId")?, &agent, options.user_id.as_deref()).await?)
         }
+        // Antigravity on this Mac (src/antigravity): its switch, sign-in and own `agy`.
+        "setAntigravity" => {
+            let options = options(&args, 2)?;
+            json(app.state::<Arc<MacRuns>>().set_antigravity(&arg::<String>(&args, 0, "workspaceId")?, arg(&args, 1, "on")?, options.user_id.as_deref()).await?)
+        }
+        "signInAntigravity" => {
+            let options = options(&args, 1)?;
+            json(app.state::<Arc<MacRuns>>().sign_in_antigravity(&arg::<String>(&args, 0, "workspaceId")?, options.user_id.as_deref()).await?)
+        }
+        "sendAntigravityCode" => {
+            let options = options(&args, 2)?;
+            let code: String = arg(&args, 1, "code")?;
+            json(app.state::<Arc<MacRuns>>().send_antigravity_code(&arg::<String>(&args, 0, "workspaceId")?, &code, options.user_id.as_deref()).await?)
+        }
+        "cancelAntigravitySignIn" => {
+            let options = options(&args, 1)?;
+            json(app.state::<Arc<MacRuns>>().cancel_antigravity_sign_in(&arg::<String>(&args, 0, "workspaceId")?, options.user_id.as_deref()).await?)
+        }
+        "signOutAntigravity" => {
+            let options = options(&args, 1)?;
+            json(app.state::<Arc<MacRuns>>().sign_out_antigravity(&arg::<String>(&args, 0, "workspaceId")?, options.user_id.as_deref()).await?)
+        }
+        "setAntigravityPath" => {
+            let options = options(&args, 2)?;
+            let path: Option<String> = arg(&args, 1, "path")?;
+            json(app.state::<Arc<MacRuns>>().set_antigravity_path(&arg::<String>(&args, 0, "workspaceId")?, path.as_deref(), options.user_id.as_deref()).await?)
+        }
 
         // The menu bar extra's own actions (window.otterfloDesktopShell, src/bridge.js).
         "shell.openWindow" => {

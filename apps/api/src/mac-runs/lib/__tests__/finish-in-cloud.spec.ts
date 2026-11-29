@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carryOnNote, cloudModel, noCloudModel } from '../finish-in-cloud.js';
+import { carryOnNote, cloudModel, macOnlyAgent, noCloudModel } from '../finish-in-cloud.js';
 
 const opus = { provider: 'anthropic', id: 'claude-opus-5-5' };
 const sonnet = { provider: 'anthropic', id: 'claude-sonnet-5-5' };
@@ -31,5 +31,9 @@ describe('Finish in Otterflo cloud', () => {
     expect(noCloudModel("Alex's Mac", 'Codex', 'openai')).toBe(
       "Codex needs an OpenAI model in Otterflo cloud, and this workspace has none, so the run keeps waiting for Alex's Mac. An owner or admin can add an OpenAI key under model providers.",
     );
+  });
+
+  it('says an agent that runs only on the Mac keeps waiting for it', () => {
+    expect(macOnlyAgent('Antigravity', "Alex's Mac")).toBe("Antigravity runs only on your Mac, so the run keeps waiting for Alex's Mac.");
   });
 });

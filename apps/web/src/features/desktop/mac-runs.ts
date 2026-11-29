@@ -1,12 +1,26 @@
-import { MAC_AGENTS, runsWithText } from "@/features/runners/macs";
-import { bridgeErrorCode, bridgeErrorMessage, type AdapterInstall, type MacAgentStatus, type MacRuns, type PlanWindow, type WhenAway } from "./bridge";
+import { macAgentOf, runsWithText } from "@/features/runners/macs";
+import {
+  bridgeErrorCode,
+  bridgeErrorMessage,
+  type AdapterInstall,
+  type AntigravitySignIn,
+  type MacAgentStatus,
+  type MacRuns,
+  type PlanWindow,
+  type WhenAway,
+} from "./bridge";
 
 /*
  * D19, "Run my tasks on this Mac", in words: what the card says, its "If this Mac sleeps" choices,
  * and the one line it shows when the app can't turn it on. With more than one agent (2026-11-28:
- * Claude Code and Codex), each has its own Install row, "Runs with" line and plan windows. Plain
- * functions, tested on their own (__tests__/mac-runs.test.ts).
+ * Claude Code and Codex), each has its own Install row, "Runs with" line and plan windows.
+ * Antigravity (Google's `agy`, for chats the person types) has a row of its own instead: turn it
+ * on after the notice, install the pinned `agy`, sign in with Google. Plain functions, tested on
+ * their own (__tests__/mac-runs.test.ts).
  */
+
+/** Antigravity's id: its harness. */
+export const ANTIGRAVITY_ID = "antigravity";
 
 /**
  * The agents on the card, in its order. An app from before 2026-11-28 sends only `claudeCode`:
@@ -34,7 +48,7 @@ export function macAgents(macRuns: Partial<Pick<MacRuns, "claudeCode" | "agents"
   ];
 }
 
-/** "Claude Code", "Claude Code or Codex": the agents found here, else every agent a Mac runs. */
+/** "Claude Code", "Claude Code or Codex", "Claude Code, Codex or Antigravity". */
 function agentNames(agents: readonly { name: string }[]): string {
   const names = agents.map((agent) => agent.name);
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : (names[0] ?? "");
@@ -51,14 +65,15 @@ export function whenAwayLabel(value: WhenAway | null | undefined): string {
 }
 
 /**
- * The line under the title: "Tasks you start can run here with your own Claude Code or Codex.
- * Pick “Alex’s Mac” when you start one." It names the agents found here (all of them when none
- * is, so the card says what it is for; Claude Code alone for an app from before 2026-11-28).
+ * The line under the title: "Tasks you start can run here with your own Claude Code, Codex or
+ * Antigravity. Pick “Alex’s Mac” when you start one." It names the agents found here (Antigravity
+ * once it is turned on and installed), else every agent this app lists, so the card says what it
+ * is for (Claude Code alone for an app from before 2026-11-28).
  */
 export function macRunsDescription(name: string, macRuns?: Partial<Pick<MacRuns, "claudeCode" | "agents">> | null): string {
   const agents = macRuns?.agents?.length ? macRuns.agents : null;
-  const found = agents?.filter((agent) => agent.installed) ?? [];
-  const named = agents ? agentNames(found.length ? found : MAC_AGENTS) : "Claude Code";
+  const found = agents?.filter((agent) => agent.installed && (agent.id !== ANTIGRAVITY_ID || agent.antigravity?.enabled)) ?? [];
+  const named = agents ? agentNames(found.length ? found : agents) : "Claude Code";
   return `Tasks you start can run here with your own ${named}. Pick “${name}” when you start one.`;
 }
 
@@ -71,16 +86,24 @@ export function macRunsWith(macRuns: Pick<MacRuns, "claudeCode"> | null | undefi
 export interface RunsWithLine {
   id: string;
   name: string;
-  /** "Your Codex · Plus plan", "Your Codex · OpenAI API key". */
+  /** "Your Codex · Plus plan", "Your Codex · OpenAI API key", "Your Antigravity · Google plan · Chats you type only". */
   text: string;
   note: string | null;
+  /** "Antigravity quota reached · resets 3:40 PM", in the warning color, until it resets. */
+  quota: string | null;
 }
 
 /** "Runs with", one line per agent ready here (Claude Code first). */
-export function runsWithLines(macRuns: Partial<Pick<MacRuns, "claudeCode" | "agents">> | null | undefined): RunsWithLine[] {
+export function runsWithLines(macRuns: Partial<Pick<MacRuns, "claudeCode" | "agents">> | null | undefined, now: Date = new Date()): RunsWithLine[] {
   return macAgents(macRuns)
     .filter((agent) => agent.ready)
-    .map((agent) => ({ id: agent.id, name: agent.name, text: runsWithText(agent.plan, agent.name, agent.method), note: agent.note?.trim() || null }));
+    .map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      text: runsWithText(agent.plan, agent.name, agent.method, agent.id),
+      note: agent.note?.trim() || null,
+      quota: quotaText(agent, now),
+    }));
 }
 
 /** The adapter's install line, for an app without Install (contracts/desktop.md, "The bridge"). */
@@ -103,6 +126,8 @@ export function macRunsProblem(
         return "Neither Claude Code nor Codex is installed on this Mac.";
       case "claude_not_found":
         return "Claude Code isn’t installed on this Mac.";
+      case "not_installed":
+        return "Antigravity isn’t installed on this Mac yet. Install it, then sign in.";
       case "not_a_drive":
         return "Turn this workspace on as a drive or a folder first.";
       default:
@@ -136,9 +161,10 @@ export function adapterOffer(macRuns: Pick<MacRuns, "claudeCode"> | null | undef
   return offerFor({ id: "claude-code", name: "Claude Code", installed: claude.installed, adapter: claude.adapter, install: claude.install });
 }
 
-/** Install on D19's card, one row per agent found here without its adapter, in the card's order. */
+/** Install on D19's card, one row per agent found here without its adapter, in the card's order. Antigravity has its own row. */
 export function adapterOffers(macRuns: Partial<Pick<MacRuns, "claudeCode" | "agents">> | null | undefined): AdapterOffer[] {
   return macAgents(macRuns)
+    .filter((agent) => agent.id !== ANTIGRAVITY_ID)
     .map((agent) => offerFor(agent))
     .filter((offer): offer is AdapterOffer => offer !== null);
 }
@@ -220,15 +246,117 @@ export interface PlanSection {
   windows: PlanWindow[];
 }
 
-/** Each agent's windows, in the card's order, for the agents ready here that reported some. */
+/**
+ * Each agent's windows, in the card's order, for the agents ready here that reported some.
+ * Antigravity's quota isn't a window here: it is a line under its "Runs with" (`quotaText`).
+ */
 export function planSections(macRuns: Partial<Pick<MacRuns, "claudeCode" | "agents">> | null | undefined, now: Date = new Date()): PlanSection[] {
   return macAgents(macRuns)
     .filter((agent) => agent.ready)
     .map((agent) => ({
       id: agent.id,
-      title: agent.id === "codex" ? "Your ChatGPT plan" : "Your Claude plan",
+      title: macAgentOf(agent.id)?.planText ?? "Your Claude plan",
       hint: agent.id === "codex" ? "As Codex reported it to this app" : "As Claude Code reported it in the last run here",
       windows: shownWindows(agent.limits ?? [], now),
     }))
     .filter((section) => section.windows.length > 0);
+}
+
+/** "Antigravity quota reached · resets 3:40 PM": while the agent's `quota` window holds; null otherwise. */
+export function quotaText(agent: Pick<MacAgentStatus, "name" | "limits">, now: Date = new Date(), timeZone?: string): string | null {
+  const quota = (agent.limits ?? []).find((window) => window.window === "quota" && Date.parse(window.resetsAt) > now.getTime());
+  if (!quota) return null;
+  return `${agent.name} quota reached · ${resetsText(quota.resetsAt, now, timeZone)}`;
+}
+
+/** What the person is told before Antigravity turns on for this account on this Mac (D19's Antigravity row). */
+export const ANTIGRAVITY_NOTICE =
+  "Google’s terms don’t support third-party apps like Otterflo on personal Google plans. Google may suspend an account it thinks breaks them, and the Google account is yours.";
+
+/** A code the app refused as not a code (`invalid`). */
+export const ANTIGRAVITY_NOT_A_CODE = "That doesn’t look like Google’s code. Copy the whole code, then paste it here again.";
+
+/**
+ * D19's Antigravity row, the step the person is at: turn it on (after the notice), install the
+ * pinned `agy`, or sign in with Google. Once signed in it has no row: it is a "Runs with" line.
+ */
+export type AntigravityRow =
+  | { step: "off"; title: string; detail: string; problem: null }
+  | {
+      step: "install";
+      title: string;
+      detail: string;
+      action: "Install" | "Update" | "Try again";
+      installing: boolean;
+      /** Why the last install didn't work, for the card's alert line. */
+      problem: string | null;
+    }
+  | {
+      step: "signIn";
+      state: Exclude<AntigravitySignIn["state"], "signedIn">;
+      title: string;
+      detail: string;
+      action: "Sign in with Google" | "Try again";
+      /** Starting, or checking the code: the button is busy. */
+      busy: boolean;
+      /** While waiting for the code: the code field, and "Open the page again". */
+      code: boolean;
+      /** Google's sign-in page (https only), for "Open the page again". */
+      url: string | null;
+      problem: string | null;
+    };
+
+/** Antigravity's row on D19's card, or null: the app doesn't offer Antigravity, or it is signed in. */
+export function antigravityRow(macRuns: Partial<Pick<MacRuns, "claudeCode" | "agents">> | null | undefined): AntigravityRow | null {
+  const agent = macAgents(macRuns).find((candidate) => candidate.id === ANTIGRAVITY_ID);
+  const setup = agent?.antigravity;
+  if (!agent || !setup) return null;
+  if (!setup.enabled) {
+    return { step: "off", title: agent.name, detail: "Use Google’s Antigravity on your own Google plan, for chats you type yourself.", problem: null };
+  }
+  if (!agent.installed) {
+    const install = agent.install as AdapterInstall | undefined;
+    const installing = install?.state === "installing";
+    const failed = install?.state === "failed";
+    const version = install?.version ? `agy ${install.version}` : "agy";
+    const progress = installing && typeof install?.progress === "number" ? ` ${Math.round(Math.min(100, Math.max(0, install.progress)))}%` : "";
+    return {
+      step: "install",
+      title: install?.update ? `${agent.name} needs an update` : `${agent.name} isn’t installed`,
+      detail: installing
+        ? `Downloading ${version} from Google…${progress}`
+        : `Otterflo downloads Google’s ${version} and checks it before use. It updates only with Otterflo.`,
+      action: failed ? "Try again" : install?.update ? "Update" : "Install",
+      installing,
+      problem: failed ? install?.message?.trim() || `${agent.name} couldn’t be installed.` : null,
+    };
+  }
+  const signIn = setup.signIn;
+  if (signIn.state === "signedIn") return null;
+  const code = signIn.state === "waitingForCode" || signIn.state === "verifying";
+  return {
+    step: "signIn",
+    state: signIn.state,
+    title: `Sign in to ${agent.name}`,
+    detail: code
+      ? "Google’s sign-in opened in your browser. When it shows a code, paste it here."
+      : "With your Google account, in a profile of Otterflo’s own on this Mac. Otterflo never sees your Google login.",
+    action: signIn.state === "failed" ? "Try again" : "Sign in with Google",
+    busy: signIn.state === "starting" || signIn.state === "verifying",
+    code,
+    url: code && signIn.url && /^https:\/\//i.test(signIn.url) ? signIn.url : null,
+    problem: signIn.state === "failed" ? signIn.message?.trim() || `Signing in to ${agent.name} didn’t work.` : null,
+  };
+}
+
+/** Why the code wasn't taken: not a code (`invalid`), else the app's own words (`sign_in_failed`). */
+export function antigravityCodeProblem(error: unknown): string {
+  return bridgeErrorCode(error) === "invalid" ? ANTIGRAVITY_NOT_A_CODE : bridgeErrorMessage(error, "Signing in to Antigravity didn’t work. Try again.");
+}
+
+/** Whether the card is waiting on the app (an install, or Antigravity's sign-in): it reads the card again sooner. */
+export function macRunsBusy(macRuns: Partial<Pick<MacRuns, "claudeCode" | "agents">> | null | undefined): boolean {
+  return macAgents(macRuns).some(
+    (agent) => agent.install?.state === "installing" || agent.antigravity?.signIn.state === "starting" || agent.antigravity?.signIn.state === "verifying",
+  );
 }

@@ -19,6 +19,7 @@ import {
   type MacRuns,
   type OtterfloDesktop,
 } from "./bridge";
+import { macRunsBusy } from "./mac-runs";
 
 export const desktopKeys = {
   all: ["desktop"] as const,
@@ -113,8 +114,9 @@ export function useMacRuns(workspaceId: string, userId: string) {
   return useQuery<MacRuns | null>({
     queryKey: desktopKeys.macRuns(userId, workspaceId),
     queryFn: () => (bridge ? bridge.macRuns(workspaceId, { userId }) : Promise.resolve(null)),
-    // Online and offline move on their own; the app also says when.
-    refetchInterval: 15_000,
+    // Online and offline move on their own; the app also says when. While an install or
+    // Antigravity's sign-in goes on, every second: the download's percent moves.
+    refetchInterval: (query) => (macRunsBusy(query.state.data) ? 1_000 : 15_000),
   });
 }
 

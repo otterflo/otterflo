@@ -2,6 +2,9 @@
 // test plays the Otterflo app on a Mac over HTTP with its personal runner token: only its person's
 // own task and chat runs reach it, never a routine's and never anyone else's; its runs charge no
 // money; they wait for an asleep Mac up to a day; and "Finish in Otterflo cloud" carries one on.
+// Antigravity (2026-11-28, stream AG) takes only chats the person types, and never finishes in the cloud.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
@@ -16,6 +19,7 @@ const AVAILABLE = 'otterflo:agents:available';
 const ONLY_YOUR_OWN_MAC = 'You can send work only to your own Mac.';
 const ROUTINES_NEVER = "Routines never run on someone's Mac. They run in Otterflo cloud or on one of the workspace's runners.";
 const NOT_BY_KEYS = 'Only you can send work to your Mac, from Otterflo itself: not with an API key, and not from an agent.';
+const ONLY_TYPED_CHATS = 'Antigravity runs on your Mac only for chats you type yourself.';
 const CLAUDE = { version: '2.1.323', plan: 'max', email: 'casey@acme.example' };
 
 describe("a person's Mac (e2e)", () => {
@@ -179,7 +183,7 @@ describe("a person's Mac (e2e)", () => {
         .send({ content: 'Find why checkout tests flake and fix it', agent: { id: 'claude-code', where: `mac:${mac.id}` } })
         .expect(201)
     ).body as Json;
-    expect((await run(sent.runId)).sandbox).toEqual({ kind: 'mac', runnerId: mac.id, name: "Casey's Mac" });
+    expect((await run(sent.runId)).sandbox).toEqual({ kind: 'mac', runnerId: mac.id, name: "Casey's Mac", plan: 'Your Claude plan' });
     expect(await runItems(mac.token)).toContain(sent.runId);
     await casey.agent.post(`/v1/runs/${sent.runId}/stop`).expect(202);
   });
@@ -207,9 +211,9 @@ describe("a person's Mac (e2e)", () => {
     const keyed = await call(key, 'POST', `/v1/tasks/${task}/runs?workspaceId=${ws}`, { agent: 'claude-code', where: `mac:${mac.id}` });
     expect(keyed).toMatchObject({ status: 403, body: { error: { message: NOT_BY_KEYS } } });
 
-    // Only the agents a Mac runs: Claude Code and Codex.
+    // Only the agents a Mac runs: Claude Code, Codex and Antigravity.
     const others = (agent: string) =>
-      `Only agents you've set up on your Mac run there, on your own plan: Claude Code or Codex. Pick one of them, or run ${agent} in Otterflo cloud.`;
+      `Only agents you've set up on your Mac run there, on your own plan: Claude Code, Codex or Antigravity. Pick one of them, or run ${agent} in Otterflo cloud.`;
     expect(await refused(casey, { agent: 'opencode' }, 400)).toBe(others('OpenCode'));
     expect(await refused(casey, { agent: 'otterflo' }, 400)).toBe(others('Otterflo'));
     // Codex, while the app there found only Claude Code.
@@ -272,7 +276,11 @@ describe("a person's Mac (e2e)", () => {
     // A Codex task run: the person's own Codex picks the model, and it charges nothing.
     const task = await newTask(casey, 'Fix the flaky checkout test');
     const started = (await startOnMac(casey, task, mac.id, { agent: 'codex', model: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(201)).body as Json;
-    expect(started).toMatchObject({ sandbox: { kind: 'mac', runnerId: mac.id }, model: { provider: 'openai', id: 'default' }, agent: { id: 'codex', harness: 'codex' } });
+    expect(started).toMatchObject({
+      sandbox: { kind: 'mac', runnerId: mac.id, plan: 'Your ChatGPT plan' },
+      model: { provider: 'openai', id: 'default' },
+      agent: { id: 'codex', harness: 'codex' },
+    });
     const lease = (await call(mac.token, 'POST', `/v1/runner/runs/${started.id}/claim`)).body.lease as string;
     const context = (await call(lease, 'GET', `/v1/runner/runs/${started.id}/context`)).body;
     expect(context.run.agent).toMatchObject({ id: 'codex', harness: 'codex' });
@@ -297,6 +305,122 @@ describe("a person's Mac (e2e)", () => {
       "The Otterflo app on Casey's MacBook Pro didn't find Codex and its ACP adapter. Set them up there, then try again.",
     );
     for (const runId of [started.id, sent.runId]) await casey.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+  });
+
+  it("runs the person's own Antigravity on a Mac for chats they type only, on their Google plan, and never in the cloud", async () => {
+    const mac = await newMac(casey, "Casey's iMac");
+    // The app found all three; Codex signed in with Casey's own OpenAI API key, Antigravity with Google.
+    const accounts = {
+      'claude-code': { version: '2.1.323', plan: 'Max', email: 'casey@acme.example', method: 'claude.ai' },
+      codex: { version: '0.171.0', plan: null, email: null, method: 'apiKey' },
+      antigravity: { version: '1.4.2', plan: null, email: null, method: 'oauth-personal', token: 'ya29.never-kept' },
+    };
+    expect((await heartbeat(mac.token, { agents: ['claude-code', 'codex', 'antigravity'], accounts })).status).toBe(200);
+    const listed = ((await casey.agent.get(`/v1/workspaces/${ws}/runners/mine`).expect(200)).body as Json[]).find((runner) => runner.id === mac.id)!;
+    expect(listed.serves.agents).toEqual(['claude-code', 'codex', 'antigravity']);
+    expect(listed.accounts.antigravity).toEqual({ version: '1.4.2', plan: null, email: null, method: 'oauth-personal' });
+    expect(JSON.stringify(listed)).not.toContain('ya29');
+
+    // A chat Casey types: it runs there, on Casey's Google plan, with the model Antigravity picks.
+    const chat = (await casey.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Antigravity on my Mac' }).expect(201)).body.id as string;
+    const content = 'Why do the checkout tests flake?';
+    const sent = (await casey.agent.post(`/v1/chats/${chat}/messages`).send({ content, agent: { id: 'antigravity', where: `mac:${mac.id}` } }).expect(201)).body as Json;
+    const started = await run(sent.runId);
+    expect(started).toMatchObject({
+      kind: 'chat',
+      agent: { id: 'antigravity', name: 'Antigravity', harness: 'antigravity' },
+      model: { provider: 'google', id: 'default' },
+      sandbox: { kind: 'mac', runnerId: mac.id, name: "Casey's iMac", plan: 'Your Google plan' },
+    });
+    expect(await runItems(mac.token)).toContain(sent.runId);
+    const lease = (await call(mac.token, 'POST', `/v1/runner/runs/${sent.runId}/claim`)).body.lease as string;
+    const context = (await call(lease, 'GET', `/v1/runner/runs/${sent.runId}/context`)).body;
+    expect(context.run.agent).toMatchObject({ id: 'antigravity', harness: 'antigravity' });
+    expect(context.model).toMatchObject({ provider: 'google', id: 'default', apiKey: null, baseUrl: null });
+    // The person's words apart from Otterflo's own notes, which join into the instruction as before.
+    expect(context.instructionParts.text).toBe(content);
+    expect(context.instructionParts.notes).toEqual(expect.any(Array));
+    expect(context.instruction).toBe([context.instructionParts.text, ...context.instructionParts.notes].join('\n\n'));
+    expect(context.approvalTimeoutSeconds).toBe(300);
+
+    // Its agent's tool call under Ask is held 150 seconds, not 5 minutes: agy gives a call 3 minutes.
+    expect((await call(lease, 'POST', `/v1/runner/runs/${sent.runId}/events`, { events: [{ seq: 1, type: 'run.started', data: {} }] })).status).toBe(202);
+    const client = new Client({ name: 'antigravity-client', version: '1' });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${t.url}/v1/runner/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${context.mcp.token}`, 'otterflo-run-lease': lease } },
+      }),
+    );
+    try {
+      const held = client.callTool({ name: 'write_file', arguments: { path: '/General/antigravity.md', content: 'x' } });
+      const card = (await eventually(async () =>
+        ((await casey.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === sent.runId && one.expiresAt),
+      )) as Json;
+      const seconds = (Date.parse(card.expiresAt) - Date.parse(card.createdAt)) / 1000;
+      expect(seconds).toBeGreaterThan(145);
+      expect(seconds).toBeLessThan(152);
+      await casey.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
+      expect(((await held) as Json).isError).toBe(true);
+    } finally {
+      await client.close().catch(() => undefined);
+    }
+
+    // It runs only on the Mac: it never finishes in Otterflo cloud, whatever the cloud can run.
+    expect((await casey.agent.post(`/v1/runs/${sent.runId}/finish-in-cloud`).expect(400)).body.error.message).toBe(
+      "Antigravity runs only on your Mac, so the run keeps waiting for Casey's iMac.",
+    );
+    expect((await run(sent.runId)).finishedAt).toBeNull();
+    await casey.agent.post(`/v1/runs/${sent.runId}/stop`).expect(202);
+
+    // A task run, even on a Mac that has it: 400, before anything about the Mac. Someone else's
+    // start hears the same, since it says nothing about Macs; their chat is still "only your own".
+    const task = await newTask(casey, 'Not for Antigravity');
+    expect((await startOnMac(casey, task, mac.id, { agent: 'antigravity' }).expect(400)).body.error.message).toBe(ONLY_TYPED_CHATS);
+    expect((await startOnMac(alex, task, mac.id, { agent: 'antigravity' }).expect(400)).body.error.message).toBe(ONLY_TYPED_CHATS);
+    const alexChat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Not yours either' }).expect(201)).body.id as string;
+    const notYours = await alex.agent.post(`/v1/chats/${alexChat}/messages`).send({ content: 'Hi', agent: { id: 'antigravity', where: `mac:${mac.id}` } }).expect(403);
+    expect(notYours.body.error.message).toBe(ONLY_YOUR_OWN_MAC);
+
+    // With an API key, a task or a chat message: 400, the same sentence, and the message isn't kept.
+    const key = await apiKey(casey);
+    expect(await call(key, 'POST', `/v1/tasks/${task}/runs?workspaceId=${ws}`, { agent: 'antigravity', where: `mac:${mac.id}` })).toMatchObject({
+      status: 400,
+      body: { error: { message: ONLY_TYPED_CHATS } },
+    });
+    expect(await call(key, 'POST', `/v1/chats/${chat}/messages`, { content: 'From a script', agent: { id: 'antigravity', where: `mac:${mac.id}` } })).toMatchObject({
+      status: 400,
+      body: { error: { message: ONLY_TYPED_CHATS } },
+    });
+    expect(((await casey.agent.get(`/v1/chats/${chat}/messages`).expect(200)).body as Json[]).map((message) => message.content)).toEqual([content]);
+    expect((await t.db.query(`SELECT count(*)::int AS n FROM runs WHERE workspace_id = $1 AND task_id = $2`, [ws, task])).rows[0].n).toBe(0);
+
+    // A routine stored with Antigravity on the Mac fails to start at each firing, in the same words.
+    await t.redis.hset(AVAILABLE, 'claude-code|e2e-worker', String(Date.now() + 60_000), 'sandbox:docker|e2e-worker', String(Date.now() + 60_000));
+    const routine = (
+      await casey.agent
+        .post(`/v1/workspaces/${ws}/routines`)
+        .send({
+          name: `Morning ${randomUUID().slice(0, 6)}`,
+          folder: { teamId: engineering.id },
+          instruction: 'Sum up the flaky tests.',
+          agent: { id: 'claude-code' },
+          action: { kind: 'chat' },
+          triggers: [{ kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC' }],
+        })
+        .expect(201)
+    ).body as Json;
+    await t.db.query(
+      `UPDATE routines SET agent = agent || jsonb_build_object('id', 'antigravity', 'name', 'Antigravity', 'where', $2::text) WHERE id = $1`,
+      [routine.id, `mac:${mac.id}`],
+    );
+    expect((await casey.agent.post(`/v1/routines/${routine.id}/run`).expect(202)).body).toMatchObject({ status: 'failed_to_start', error: ONLY_TYPED_CHATS, run: null });
+    await t.redis.del(AVAILABLE);
+
+    // Codex on Casey's own OpenAI API key: its runs say so instead of the ChatGPT plan.
+    const codex = (await startOnMac(casey, await newTask(casey, 'On my own key'), mac.id, { agent: 'codex' }).expect(201)).body as Json;
+    expect(codex.sandbox).toEqual({ kind: 'mac', runnerId: mac.id, name: "Casey's iMac", plan: 'Your OpenAI API key' });
+    expect((await run(codex.id)).sandbox.plan).toBe('Your OpenAI API key');
+    await casey.agent.post(`/v1/runs/${codex.id}/stop`).expect(202);
   });
 
   it('keeps runs waiting for an asleep Mac up to a day, then ends them in its own words', async () => {

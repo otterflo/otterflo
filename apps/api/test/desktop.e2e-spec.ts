@@ -235,6 +235,9 @@ describe('Desktop sign-in (e2e)', () => {
     // A Codex run's edits on this Mac (2026-11-28): Codex on the device.
     const codex = await mint({ bearer: token }, { agent: 'codex', device: DEVICE }).expect(200);
     expect(claimsOf(codex.body.token)).toMatchObject({ act: { type: 'agent', id: 'codex', name: 'Codex' }, dev: DEVICE });
+    // An Antigravity chat run's edits on this Mac (2026-11-28, stream AG): Antigravity on the device.
+    const antigravity = await mint({ bearer: token }, { agent: 'antigravity', device: DEVICE }).expect(200);
+    expect(claimsOf(antigravity.body.token)).toMatchObject({ act: { type: 'agent', id: 'antigravity', name: 'Antigravity' }, dev: DEVICE });
     // The device alone: the person on the device. No labels: as before.
     const deviceOnly = claimsOf((await mint({ bearer: token }, { device: DEVICE }).expect(200)).body.token);
     expect(deviceOnly.dev).toBe(DEVICE);
@@ -250,10 +253,11 @@ describe('Desktop sign-in (e2e)', () => {
       expect((await mint({ browser: true }, body).expect(400)).body.error.code).toBe('invalid');
       expect((await mint({ bearer: key.body.key }, body).expect(400)).body.error.code).toBe('invalid');
     }
-    // Labels that don't fit, even from the app: only Claude Code and Codex, and a device name that fits.
+    // Labels that don't fit, even from the app: only Claude Code, Codex and Antigravity, and a device name that fits.
     for (const body of [
       { agent: 'opencode' },
       { agent: 'Codex' },
+      { agent: 'constructor' },
       { agent: 'api-key' },
       { agent: '' },
       { device: '' },

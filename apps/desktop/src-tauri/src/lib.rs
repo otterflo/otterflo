@@ -5,6 +5,7 @@
 //! never start work in the person's Claude Code.
 
 pub mod accounts;
+pub mod antigravity;
 pub mod api;
 pub mod bridge;
 pub mod claude_code;

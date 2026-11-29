@@ -49,7 +49,7 @@ import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
 import { RunEvent } from '../entities/run-event.entity.js';
-import { instructionWithPosting, runSummaryLine } from '../lib/posts.js';
+import { type InstructionParts, instructionOf, instructionParts, runSummaryLine } from '../lib/posts.js';
 import { Run, type RunWriteScope } from '../entities/run.entity.js';
 import type { StoredRunEvent } from '../lib/run-events.js';
 import { REPLAY_PAGE } from '../lib/run-events.stream.js';
@@ -78,6 +78,7 @@ import {
 } from '../lib/run-types.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
+import { macAccountsOf, macPlanFor } from '../../runners/lib/runner-types.js';
 import { type SessionRef, SessionsService } from '../../sessions/services/sessions.service.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { WorkspaceMapService } from '../../workspace-map/services/workspace-map.service.js';
@@ -204,6 +205,12 @@ export interface HistoryMessage {
 export interface RunContext {
   run: RunDto;
   instruction: string;
+  /**
+   * `instruction` in parts: `text`, the run's own instruction (the person's words), and `notes`,
+   * Otterflo's own lines in order (the attached files, then the posting note). `instruction` is
+   * `[text, ...notes].join("\n\n")`.
+   */
+  instructionParts: InstructionParts;
   history: HistoryMessage[];
   /** `prices`: the workspace's prices for the provider's models the runner's table doesn't have. */
   model: ModelCredentials & { prices: CustomPrice[] };
@@ -337,8 +344,11 @@ export class RunsService {
       ? await this.runnerTargets.runner(input.workspaceId, runnerId, (await this.access.membership(input.startedBy, input.workspaceId)).role)
       : null;
     // A run sent to the starting person's own Mac (contracts/remote-runners.md, "A person's Mac"):
-    // only their own task and chat runs, never a routine's, and only Claude Code, on their own plan.
+    // only their own task and chat runs, never a routine's, and only the agents a Mac runs, on
+    // their own plan. An agent for chats they type only (Antigravity) refuses any other start
+    // first, before any Mac is looked up.
     const macId = macIdOf(input.where);
+    if (macId) this.runnerTargets.requireTypedChat(agentId, { kind: input.kind, routine: !!input.routine, startedBy: input.startedBy });
     const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine }) : null;
     const agent = mac
       ? await this.runnerTargets.requireMacAgent(mac, agentId, input.kind)
@@ -407,7 +417,10 @@ export class RunsService {
       model,
       budget,
       mode,
-      sandbox: mac ? { kind: 'mac', runnerId: mac.id, name: mac.name } : sandboxFor(agent, input.where),
+      // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
+      sandbox: mac
+        ? { kind: 'mac', runnerId: mac.id, name: mac.name, plan: macPlanFor(agent.harness, macAccountsOf(mac.serves)) ?? undefined }
+        : sandboxFor(agent, input.where),
       runnerId: runner?.id ?? mac?.id ?? null,
       instruction,
       startedBy: input.startedBy.userId,
@@ -740,8 +753,8 @@ export class RunsService {
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
     const personName = displayName(actor);
-    const [instruction, history, model, rules, folder, fastModel, prices, spend, session] = await Promise.all([
-      this.instructionFor(run, actor),
+    const [attached, history, model, rules, folder, fastModel, prices, spend, session] = await Promise.all([
+      this.attachedPaths(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
       // A remote runner gets no key: the saved one isn't even opened for it.
       remote ? Promise.resolve(remoteModel(run.model)) : this.providers.credentialsFor(run.workspaceId, run.model),
@@ -790,10 +803,13 @@ export class RunsService {
       agent: { id: run.agent.id, name: run.agent.name },
       ttlSeconds,
     });
+    // The run's own words, then Otterflo's: the attached files, and for a coding agent's run with
+    // posts, that it posts (contracts/agent-runs.md, "Posts and the session").
+    const parts = instructionParts(run, attached);
     return {
       run: toRunDto(run, personName),
-      // A coding agent's run with posts is told to post (contracts/agent-runs.md, "Posts and the session").
-      instruction: instructionWithPosting(run, instruction),
+      instruction: instructionOf(parts),
+      instructionParts: parts,
       history,
       model: { ...runModel, prices },
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
@@ -872,12 +888,12 @@ export class RunsService {
     return rows[0]?.count ?? 0;
   }
 
-  /** The run's instruction, with the paths of files attached to the chat message. */
-  private async instructionFor(run: Run, actor: Actor): Promise<string> {
-    if (!run.messageId) return run.instruction;
+  /** The paths of the files attached to the run's chat message, that the run's person can still open. */
+  private async attachedPaths(run: Run, actor: Actor): Promise<string[]> {
+    if (!run.messageId) return [];
     const message = await this.messages.findOneBy({ id: run.messageId });
     const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
-    if (!nodeIds.length) return run.instruction;
+    if (!nodeIds.length) return [];
     try {
       const { token } = await this.storageAccess.issue(actor, run.workspaceId);
       const paths = await Promise.all(
@@ -888,11 +904,10 @@ export class RunsService {
           ),
         ),
       );
-      const found = paths.filter((path): path is string => !!path);
-      return found.length ? `${run.instruction}\n\nAttached: ${found.join(', ')}` : run.instruction;
+      return paths.filter((path): path is string => !!path);
     } catch (error) {
       this.logger.warn(`Could not look up the attachments of run ${run.id}: ${String(error)}`);
-      return run.instruction;
+      return [];
     }
   }
 

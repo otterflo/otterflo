@@ -41,8 +41,8 @@ export interface Runner {
   /** A Mac's Claude Code, as its last heartbeat said: version, plan and email. Null for a workspace runner. */
   claudeCode?: RunnerClaudeCode | null;
   /**
-   * A Mac's agents' accounts, by harness (`claude-code`, `codex`), as each agent's own CLI
-   * reports them. Null for a workspace runner; servers before 2026-11-28 leave it out.
+   * A Mac's agents' accounts, by harness (`claude-code`, `codex`, `antigravity`), as each
+   * agent's own CLI reports them. Null for a workspace runner; servers before 2026-11-28 leave it out.
    */
   accounts?: Record<string, RunnerAccount> | null;
 }
@@ -60,7 +60,7 @@ export interface RunnerClaudeCode {
 
 /** One agent's account on a Mac (its CLI's report): never a token. */
 export interface RunnerAccount extends RunnerClaudeCode {
-  /** How its CLI says it is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`. */
+  /** How its CLI says it is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`, Antigravity's `oauth-personal`. */
   method: string | null;
 }
 

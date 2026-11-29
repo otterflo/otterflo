@@ -22,6 +22,7 @@ describe("a person's Mac as where a run goes", () => {
 
   it('carries a Mac run on to the same Mac', () => {
     expect(whereOf({ kind: 'mac', runnerId: MAC, name: "Alex's Mac" })).toBe(`mac:${MAC}`);
+    expect(whereOf({ kind: 'mac', runnerId: MAC, name: "Alex's Mac", plan: 'Your Google plan' })).toBe(`mac:${MAC}`);
     expect(whereOf({ kind: 'mac' })).toBeNull();
     expect(MAC_MODEL).toEqual({ provider: 'anthropic', id: 'default' });
   });
@@ -29,6 +30,7 @@ describe("a person's Mac as where a run goes", () => {
   it("records each Mac agent's model as its own CLI's default", () => {
     expect(macModelFor('claude-code')).toEqual({ provider: 'anthropic', id: 'default' });
     expect(macModelFor('codex')).toEqual({ provider: 'openai', id: 'default' });
+    expect(macModelFor('antigravity')).toEqual({ provider: 'google', id: 'default' });
     expect(macModelFor(undefined)).toEqual(MAC_MODEL);
   });
 });

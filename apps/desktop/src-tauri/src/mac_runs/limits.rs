@@ -38,7 +38,8 @@ use super::acp::AcpError;
 pub const META_KEY: &str = "_claude/rateLimit";
 
 /// The windows D19's card shows, in its order (and any `<n>_hour` of Codex's after them).
-pub const SHOWN: [&str; 5] = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "monthly"];
+/// `quota` is Antigravity's: its quota ran out in a run here, until it resets.
+pub const SHOWN: [&str; 6] = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "monthly", "quota"];
 
 /// `codexErrorInfo` of a turn that ended at one of the ChatGPT plan's limits.
 pub const CODEX_USAGE_LIMIT: &str = "usageLimitExceeded";

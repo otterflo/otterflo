@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::oneshot;
 
-use super::acp::{AUTH_REQUIRED, AcpError, Connection, Handler, METHOD_NOT_FOUND, PROTOCOL_VERSION};
+use super::acp::{ANTIGRAVITY_PROTOCOL_VERSION, AUTH_REQUIRED, AcpError, Connection, Handler, METHOD_NOT_FOUND, PROTOCOL_VERSION};
 use super::agents::Harness;
 use super::events::Outbox;
 use super::limits::{self, PlanLimit, Usage};
@@ -188,12 +188,25 @@ pub trait RunIo: Send + Sync {
     async fn usage_now(&self) -> Option<Usage> {
         None
     }
+    /// Antigravity: the last step of the session's own log before a prompt (`history::last_step`).
+    async fn turn_start(&self, _session_id: &str) -> i64 {
+        -1
+    }
+    /// Antigravity: the error the session's log ends the turn with, after `after`, when there is one.
+    async fn turn_error(&self, _session_id: &str, _after: i64) -> Option<String> {
+        None
+    }
+    /// Antigravity found its profile signed out: the card says so.
+    fn signed_out(&self) {}
 }
 
 /// How to start an agent's ACP adapter here (`AgentInfo::command`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentCommand {
     pub program: PathBuf,
+    /// Its arguments: Antigravity's `acp --gemini-dir <profile> --app-data-dir antigravity-acp
+    /// --process-per-session`; none for the adapters.
+    pub args: Vec<String>,
     /// Added to the app's own environment: the login shell's `PATH` and the person's own CLI
     /// (`CLAUDE_CODE_EXECUTABLE` with `CLAUDE_CODE_ENTRYPOINT=otterflo`, or `CODEX_PATH`). Nothing else.
     pub env: Vec<(String, String)>,
@@ -203,15 +216,23 @@ pub struct AgentCommand {
     /// The environment it starts from instead of the app's own: tests give one that holds a
     /// parent session's variables, to see them taken out. None in the app.
     pub inherit: Option<Vec<(String, String)>>,
+    /// `env` is its whole environment, not an addition to the app's (Antigravity's clean one).
+    pub clear: bool,
+    /// A temporary folder of the process's own, removed once it ends.
+    pub temp: Option<PathBuf>,
 }
 
 /// The adapter's process: in the run's folder, with the app's environment less `remove`, plus
 /// `env`, in its own process group (ended with it), and its stdio piped.
 pub fn adapter_command(agent: &AgentCommand, folder: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(&agent.program);
+    command.args(&agent.args);
     command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).process_group(0);
     if let Some(parent) = &agent.inherit {
         command.env_clear().envs(parent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+    }
+    if agent.clear {
+        command.env_clear();
     }
     for name in &agent.remove {
         command.env_remove(name);
@@ -232,6 +253,11 @@ pub struct RunSpec {
     pub person: String,
     pub device: String,
     pub instruction: String,
+    /// The person's own words (`instructionParts.text`), and Otterflo's own lines (attached
+    /// files, posting), apart: an Antigravity run prompts with the words only, and sends the lines
+    /// as `systemPrompt.append`. None from an API before 2026-11-28.
+    pub text: Option<String>,
+    pub notes: Vec<String>,
     /// A task run's workspace folder (`/Development/web`); None for a chat run.
     pub folder: Option<String>,
     pub rules: Rules,
@@ -251,7 +277,7 @@ impl RunSpec {
             None => Harness::ClaudeCode,
             Some(id) => Harness::parse(&id).ok_or_else(|| {
                 let name = text("/run/agent/name").unwrap_or(id);
-                format!("{device} runs only Claude Code and Codex, not {name}.")
+                format!("{device} runs only Claude Code, Codex and Antigravity, not {name}.")
             })?,
         };
         Ok(Self {
@@ -259,6 +285,12 @@ impl RunSpec {
             person: text("/person/userId").or_else(|| text("/run/startedBy/userId")).unwrap_or_default(),
             device: device.to_string(),
             instruction: text("/instruction").unwrap_or_default(),
+            text: text("/instructionParts/text"),
+            notes: context
+                .pointer("/instructionParts/notes")
+                .and_then(Value::as_array)
+                .map(|notes| notes.iter().filter_map(Value::as_str).map(str::trim).filter(|note| !note.is_empty()).map(str::to_string).collect())
+                .unwrap_or_default(),
             folder: text("/folder").filter(|folder| folder.starts_with('/')),
             rules: Rules::from_context(context.get("rules").unwrap_or(&Value::Null)),
             approval_seconds: context
@@ -359,6 +391,9 @@ pub struct Session {
     /// Permission requests are answered one at a time, so Always allow answers the next ones.
     queue: tokio::sync::Mutex<()>,
     prompting: AtomicBool,
+    /// Antigravity asked to sign in (its link on its output): the run ends saying it isn't signed in.
+    asked_sign_in: AtomicBool,
+    connection: std::sync::OnceLock<Arc<Connection>>,
 }
 
 /// How Claude Code's part ended.
@@ -381,7 +416,20 @@ impl Session {
             state: Mutex::new(SessionState::default()),
             queue: tokio::sync::Mutex::new(()),
             prompting: AtomicBool::new(false),
+            asked_sign_in: AtomicBool::new(false),
+            connection: std::sync::OnceLock::new(),
         })
+    }
+
+    /// A line the agent wrote besides ACP (its standard output or error). Antigravity's sign-in
+    /// link there means the profile isn't signed in: a run never signs in, so it ends now.
+    pub fn saw_line(&self, line: &str) {
+        if self.spec.harness == Harness::Antigravity && crate::antigravity::browser::sign_in_url(line).is_some() {
+            self.asked_sign_in.store(true, Ordering::SeqCst);
+            if let Some(connection) = self.connection.get() {
+                connection.close("Antigravity asked to sign in.");
+            }
+        }
     }
 
     pub fn changed_files(&self) -> Vec<String> {
@@ -591,6 +639,45 @@ impl Session {
         limits::ran_out_message(hit, last.as_ref(), &self.spec.device, &chrono::Local::now())
     }
 
+    /// Antigravity's turn, once its prompt answered: a refusal is the quota (Google's words in the
+    /// session log say when it resets), and an `end_turn` whose log ends on an error is what Google
+    /// turned down. None when the turn ended as usual.
+    async fn antigravity_turn(&self, session_id: &str, before: i64, stop_reason: &str) -> Option<Outcome> {
+        let said = self.io.turn_error(session_id, before).await;
+        let now = unix_seconds();
+        let ran_out = "The Google plan's Antigravity quota ran out";
+        if stop_reason == "refusal" {
+            let refused = said.as_deref().and_then(|text| crate::antigravity::history::refused(text, now));
+            let resets_at = refused.and_then(|refused| refused.resets_at);
+            self.close_steps(ran_out);
+            self.note_quota(resets_at);
+            return Some(Outcome::Failed(crate::antigravity::history::quota_message(&self.spec.device, resets_at, &chrono::Local::now())));
+        }
+        let said = said?;
+        self.close_steps("Did not finish");
+        Some(Outcome::Failed(match crate::antigravity::history::refused(&said, now) {
+            Some(refused) => self.antigravity_refused(&refused),
+            None => crate::antigravity::history::error_message(&self.spec.device, &said),
+        }))
+    }
+
+    /// The reason for a turn Google refused: the quota, or a 429 that may be it.
+    fn antigravity_refused(&self, refused: &crate::antigravity::history::Refused) -> String {
+        let now = chrono::Local::now();
+        if refused.quota {
+            self.note_quota(refused.resets_at);
+            return crate::antigravity::history::quota_message(&self.spec.device, refused.resets_at, &now);
+        }
+        crate::antigravity::history::exhausted_message(&self.spec.device, refused.resets_at, &now)
+    }
+
+    /// D19's quota line, until the quota resets (only when Google said when).
+    fn note_quota(&self, resets_at: Option<i64>) {
+        if let Some(at) = resets_at {
+            self.io.plan_limit(&PlanLimit { window: Some("quota".into()), status: Some("rejected".into()), resets_at: Some(at), percent: None });
+        }
+    }
+
     fn deny(&self, state: &mut SessionState, id: &str, denial: Denial) {
         let summary = if denial.expired {
             "Nobody answered in time".to_string()
@@ -674,11 +761,23 @@ impl Session {
             return canceled;
         }
         let options: Vec<Value> = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
-        let choose = |kind: &str| match rules::pick_option(&options, kind) {
+        let antigravity = self.spec.harness == Harness::Antigravity;
+        // Antigravity's "allow always" is remembered in the person's own agy: never chosen.
+        let pick = |kind: &str| if antigravity { rules::pick_exact(&options, kind) } else { rules::pick_option(&options, kind) };
+        let choose = |kind: &str| match pick(kind) {
             Some(option) => json!({ "outcome": { "outcome": "selected", "optionId": option } }),
             None => json!({ "outcome": { "outcome": "cancelled" } }),
         };
         let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
+        // Antigravity's questions for the person (`interaction_…`) come as permission requests:
+        // Otterflo never answers for them, so the person answers in their next message.
+        if antigravity && call.get("toolCallId").and_then(Value::as_str).is_some_and(|id| id.starts_with("interaction_")) {
+            let mut state = self.state.lock().unwrap();
+            let id = self.track(&mut state, &call);
+            self.start_step(&mut state, &id);
+            self.finish_step(&mut state, &id, "denied", "Antigravity asked a question: answer it in your next message.");
+            return canceled;
+        }
         let (id, tool, step_call, title, internal) = {
             let mut state = self.state.lock().unwrap();
             let id = self.track(&mut state, &call);
@@ -749,6 +848,10 @@ impl Handler for Session {
             _ => {}
         }
     }
+
+    fn text_line(&self, line: &str) {
+        self.saw_line(line);
+    }
 }
 
 fn follow_up(denials: &[Denial]) -> String {
@@ -780,6 +883,14 @@ pub fn usage_of(result: &Value) -> (u64, u64) {
     let usage = result.get("usage").or_else(|| result.pointer("/_meta/usage")).unwrap_or(&Value::Null);
     let number = |keys: &[&str]| keys.iter().find_map(|key| usage.get(*key).and_then(Value::as_u64)).unwrap_or(0);
     (number(&["inputTokens", "input_tokens"]), number(&["outputTokens", "output_tokens"]))
+}
+
+/// Antigravity's counts: its `inputTokens` leave out cached reads (`cachedReadTokens`), and its
+/// `outputTokens` hold the thinking already.
+pub fn antigravity_usage_of(result: &Value) -> (u64, u64) {
+    let (input, output) = usage_of(result);
+    let cached = result.pointer("/usage/cachedReadTokens").and_then(Value::as_u64).unwrap_or(0);
+    (input + cached, output)
 }
 
 fn signed_out(error: &AcpError) -> bool {
@@ -814,6 +925,17 @@ pub async fn drive(session: &Arc<Session>, connection: &Arc<Connection>) -> Outc
                         return Outcome::Failed(session.codex_limit_failure(said).await);
                     }
                 }
+                Harness::Antigravity => {
+                    if session.asked_sign_in.load(Ordering::SeqCst) || crate::antigravity::auth::signed_out_error(&error) {
+                        session.io.signed_out();
+                        session.close_steps("Not signed in");
+                        return Outcome::Failed(harness.not_signed_in(&session.spec.device));
+                    }
+                    if let Some(refused) = crate::antigravity::history::refused(&error_text(&error), unix_seconds()) {
+                        session.close_steps(&ran_out);
+                        return Outcome::Failed(session.antigravity_refused(&refused));
+                    }
+                }
             }
             if signed_out(&error) {
                 return Outcome::Failed(harness.not_signed_in(&session.spec.device));
@@ -835,18 +957,23 @@ fn error_text(error: &AcpError) -> String {
 }
 
 async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Result<Outcome, AcpError> {
-    let init = connection
-        .request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-                "clientInfo": { "name": "otterflo-desktop", "title": "Otterflo", "version": env!("CARGO_PKG_VERSION") },
-            }),
-        )
-        .await?;
+    let harness = session.spec.harness;
+    let params = match harness {
+        // Otterflo's own name, said honestly (Google's maintainers ask for accurate clientInfo).
+        Harness::Antigravity => crate::antigravity::auth::initialize_params(),
+        _ => json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+            "clientInfo": { "name": "otterflo-desktop", "title": "Otterflo", "version": env!("CARGO_PKG_VERSION") },
+        }),
+    };
+    let init = connection.request("initialize", params).await?;
     let version = init.get("protocolVersion").and_then(Value::as_u64).unwrap_or(0);
-    if version != PROTOCOL_VERSION {
+    // Antigravity answers version 2 in version 1's shape (`agentInfo`, `agentCapabilities`, no
+    // `info`), and speaks version 1 after it: it is spoken to as version 1.
+    let v1_shape = init.get("agentCapabilities").is_some() && init.get("info").is_none();
+    let spoken = version == PROTOCOL_VERSION || (harness == Harness::Antigravity && version == ANTIGRAVITY_PROTOCOL_VERSION && v1_shape);
+    if !spoken {
         return Err(AcpError::internal(format!("its ACP adapter speaks ACP version {version}; Otterflo speaks version {PROTOCOL_VERSION}.")));
     }
     if !init.pointer("/agentCapabilities/mcpCapabilities/http").and_then(Value::as_bool).unwrap_or(false) {
@@ -861,7 +988,21 @@ async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Resul
             { "name": "Otterflo-Run-Lease", "value": session.spec.lease },
         ],
     }]);
-    let created = connection.request("session/new", json!({ "cwd": session.folder, "mcpServers": servers })).await?;
+    let mut params = json!({ "cwd": session.folder, "mcpServers": servers });
+    // Otterflo's own lines go only where Antigravity takes a client's instructions, and only when
+    // it says it does; never in the person's prompt, never replacing its own.
+    let appends = init.pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append").and_then(Value::as_bool) == Some(true);
+    if harness == Harness::Antigravity && appends && !session.spec.notes.is_empty() {
+        params["_meta"] = json!({ "antigravity": { "systemPrompt": { "append": session.spec.notes.join("\n\n") } } });
+    }
+    let created = match connection.request("session/new", params.clone()).await {
+        // The profile's own stored sign-in, loaded on request; a sign-in link instead ends the run.
+        Err(error) if harness == Harness::Antigravity && error.code == AUTH_REQUIRED && !session.asked_sign_in.load(Ordering::SeqCst) => {
+            connection.request("authenticate", json!({ "methodId": crate::antigravity::SIGN_IN_METHOD })).await?;
+            connection.request("session/new", params).await?
+        }
+        other => other?,
+    };
     let session_id = created
         .get("sessionId")
         .and_then(Value::as_str)
@@ -933,20 +1074,26 @@ fn offers_mode(values: &Value, mode: &str) -> bool {
 }
 
 async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &str) -> Result<Outcome, AcpError> {
-    let mut text = session.spec.instruction.clone();
+    let antigravity = session.spec.harness == Harness::Antigravity;
+    // Antigravity hears the person's own words only; Otterflo's lines went with the session.
+    let mut text = match (&session.spec.text, antigravity) {
+        (Some(words), true) => words.clone(),
+        _ => session.spec.instruction.clone(),
+    };
     let mut turn = 0;
     loop {
         if session.handle.stop.is_set() {
             session.close_steps("Stopped");
             return Ok(Outcome::Stopped);
         }
+        let before = if antigravity { session.io.turn_start(session_id).await } else { -1 };
         session.prompting.store(true, Ordering::SeqCst);
         let prompt = session.spec.harness.prompt(&text);
         let answer = connection.request("session/prompt", json!({ "sessionId": session_id, "prompt": prompt })).await;
         session.prompting.store(false, Ordering::SeqCst);
         let result = answer?;
         {
-            let (input, output) = usage_of(&result);
+            let (input, output) = if antigravity { antigravity_usage_of(&result) } else { usage_of(&result) };
             let mut state = session.state.lock().unwrap();
             state.input_tokens += input;
             state.output_tokens += output;
@@ -956,10 +1103,14 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
             return Ok(Outcome::Stopped);
         }
         let stop_reason = result.get("stopReason").and_then(Value::as_str).unwrap_or_default().to_string();
+        if antigravity && let Some(outcome) = session.antigravity_turn(session_id, before, &stop_reason).await {
+            return Ok(outcome);
+        }
         let denials = std::mem::take(&mut session.state.lock().unwrap().denials);
         // ACP can't carry a reason with a denial: the person's words go in the next prompt.
         let told = denials.iter().any(|d| (d.by_person && d.message.is_some()) || d.expired);
-        if !denials.is_empty() && (stop_reason == "cancelled" || told) && turn < MAX_FOLLOW_UPS {
+        // Otterflo never writes Antigravity a prompt of its own: a denial ends its turn.
+        if !antigravity && !denials.is_empty() && (stop_reason == "cancelled" || told) && turn < MAX_FOLLOW_UPS {
             text = follow_up(&denials);
             session.complete_message();
             session.state.lock().unwrap().text.clear();
@@ -1052,8 +1203,8 @@ pub async fn execute(
         fail(format!("{}'s ACP adapter didn't start on {device}.", harness.name()));
         return finish(&outbox, &handle).await;
     };
-    let kept = keep_stderr(stderr);
     let session = Session::new(spec, folder, roots, outbox.clone(), handle.clone(), io);
+    let kept = keep_stderr(stderr, Some(session.clone()));
     let mut outcome = run_over(&session, stdout, stdin).await;
     // What the adapter wrote before it died says more than "the connection closed".
     if let Outcome::Failed(error) = &outcome
@@ -1065,6 +1216,9 @@ pub async fn execute(
         }
     }
     end_process(&mut child).await;
+    if let Some(temp) = &agent.temp {
+        let _ = std::fs::remove_dir_all(temp);
+    }
     match handle.reason() {
         Some(StopReason::Off) => outbox.close(),
         Some(StopReason::Quit) => {
@@ -1091,6 +1245,7 @@ where
 {
     let handler: Arc<dyn Handler> = session.clone();
     let connection = Connection::start(reader, writer, handler);
+    let _ = session.connection.set(connection.clone());
     let outcome = drive(session, &connection).await;
     connection.close("The run ended.");
     outcome
@@ -1108,14 +1263,26 @@ async fn finish(outbox: &Outbox, handle: &RunHandle) {
     handle.done.fire();
 }
 
-fn keep_stderr(mut stderr: impl AsyncRead + Unpin + Send + 'static) -> Arc<Mutex<String>> {
+fn keep_stderr(mut stderr: impl AsyncRead + Unpin + Send + 'static, session: Option<Arc<Session>>) -> Arc<Mutex<String>> {
     let kept = Arc::new(Mutex::new(String::new()));
     let keep = kept.clone();
     tokio::spawn(async move {
         let mut buffer = [0u8; 4096];
+        // The session hears each whole line (Antigravity's `BROWSER` helper writes its link here).
+        let mut line = Vec::new();
         while let Ok(read) = stderr.read(&mut buffer).await {
             if read == 0 {
                 break;
+            }
+            if let Some(session) = &session {
+                for byte in &buffer[..read] {
+                    if *byte == b'\n' {
+                        session.saw_line(&String::from_utf8_lossy(&line));
+                        line.clear();
+                    } else if line.len() < 64 * 1024 {
+                        line.push(*byte);
+                    }
+                }
             }
             let mut kept = keep.lock().unwrap();
             kept.push_str(&String::from_utf8_lossy(&buffer[..read]));
@@ -1165,6 +1332,10 @@ pub fn uuid() -> String {
     format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
 }
 
+fn unix_seconds() -> i64 {
+    (chrono_now() / 1000) as i64
+}
+
 fn chrono_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -1197,6 +1368,9 @@ pub mod tests {
         /// What the agent's CLI says when asked about its limits (Codex's probe), and how often.
         pub usage: StdMutex<Option<Usage>>,
         pub usage_asked: StdMutex<u32>,
+        /// Antigravity: what its session log ends a turn with, and how often a sign-out was noted.
+        pub turn_error: StdMutex<Option<String>>,
+        pub signed_out: StdMutex<u32>,
     }
 
     #[async_trait]
@@ -1214,6 +1388,16 @@ pub mod tests {
         async fn usage_now(&self) -> Option<Usage> {
             *self.usage_asked.lock().unwrap() += 1;
             self.usage.lock().unwrap().clone()
+        }
+        async fn turn_start(&self, _session_id: &str) -> i64 {
+            7
+        }
+        async fn turn_error(&self, _session_id: &str, after: i64) -> Option<String> {
+            assert_eq!(after, 7, "only the turn's own steps");
+            self.turn_error.lock().unwrap().clone()
+        }
+        fn signed_out(&self) {
+            *self.signed_out.lock().unwrap() += 1;
         }
     }
 
@@ -1322,6 +1506,239 @@ pub mod tests {
             }
         }
         by_seq.into_values().collect()
+    }
+
+    /// An Antigravity chat run's spec: the person's words, and Otterflo's lines apart.
+    fn antigravity_spec(rules: Value) -> RunSpec {
+        let mut context = json!({
+            "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "chat", "status": "queued", "agent": { "id": "antigravity", "name": "Antigravity", "harness": "antigravity" } },
+            "person": { "userId": "u1", "name": "Alex Morgan" },
+            "instruction": "Fix the typo in the notes\n\nAttached: /Development/notes.md\n\nPeople see only what you post.",
+            "instructionParts": { "text": "Fix the typo in the notes", "notes": ["Attached: /Development/notes.md", "People see only what you post."] },
+            "folder": "/Development",
+            "rules": rules,
+            "approvalTimeoutSeconds": 30.0,
+            "mcp": { "url": "http://api.otterflo.localhost:4300/v1/runner/mcp", "token": "ofr_run", "expiresAt": "x" },
+        });
+        context["run"]["kind"] = json!("chat");
+        RunSpec::from_context(&context, "ofrl_lease", "Alex’s Mac").unwrap()
+    }
+
+    impl Fake {
+        /// Answers Antigravity's initialize (version 2, in version 1's shape), session/new and its
+        /// mode; returns session/new's params and the first prompt.
+        async fn open_antigravity(&mut self, appends: bool) -> (Value, Value) {
+            let init = self.next().await;
+            assert_eq!(init["method"], "initialize");
+            assert_eq!(init["params"]["protocolVersion"], 1);
+            assert_eq!((init["params"]["clientInfo"]["name"].as_str(), init["params"]["clientInfo"]["title"].as_str()), (Some("otterflo"), Some("Otterflo")));
+            let meta = if appends { json!({ "antigravity": { "systemPrompt": { "append": true } } }) } else { json!({}) };
+            self.answer(
+                &init["id"],
+                json!({
+                    "protocolVersion": 2,
+                    "agentCapabilities": { "loadSession": true, "mcpCapabilities": { "http": true, "sse": true }, "auth": { "logout": {} }, "_meta": meta },
+                    "authMethods": [{ "id": "oauth-personal", "name": "Log in with Google" }],
+                    "agentInfo": { "name": "Antigravity ACP Server", "title": "Google Antigravity", "version": "1.5.14" },
+                }),
+            )
+            .await;
+            let new = self.next().await;
+            assert_eq!(new["method"], "session/new");
+            self.answer(
+                &new["id"],
+                json!({ "sessionId": "s1", "configOptions": [{ "id": "mode", "category": "mode", "type": "select", "currentValue": "auto_edit", "options": [{ "value": "default" }, { "value": "auto_edit" }, { "value": "yolo" }] }] }),
+            )
+            .await;
+            let mode = self.next().await;
+            assert_eq!((mode["method"].as_str(), mode["params"]["configId"].as_str(), mode["params"]["value"].as_str()), (Some("session/set_config_option"), Some("mode"), Some("default")));
+            self.answer(&mode["id"], json!({})).await;
+            let prompt = self.next().await;
+            assert_eq!(prompt["method"], "session/prompt");
+            (new["params"].clone(), prompt)
+        }
+
+        async fn ask(&mut self, id: u64, call: Value) -> Value {
+            let options = json!([
+                { "optionId": "remember-this", "name": "Allow Always (risky)", "kind": "allow_always" },
+                { "optionId": "run-this-time", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "stop-this", "name": "Deny", "kind": "reject_once" },
+            ]);
+            self.send(json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } })).await;
+            loop {
+                let answer = self.next().await;
+                if answer["id"] == id && answer.get("result").is_some() {
+                    return answer["result"]["outcome"].clone();
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn runs_antigravity_on_the_persons_words_with_otterflos_lines_appended_and_never_always_allows() {
+        let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({ "edit": "allowed" })));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let (new, prompt) = fake.open_antigravity(true).await;
+        assert_eq!(new["_meta"]["antigravity"]["systemPrompt"]["append"], "Attached: /Development/notes.md\n\nPeople see only what you post.");
+        assert_eq!(new["mcpServers"][0]["name"], "otterflo");
+        assert_eq!(new["mcpServers"][0]["headers"][1]["name"], "Otterflo-Run-Lease");
+        // The person's own words, and nothing of Otterflo's.
+        assert_eq!(prompt["params"]["prompt"], json!([{ "type": "text", "text": "Fix the typo in the notes" }]));
+        // Otterflo's own MCP tool: allowed once, with no card; never "allow always".
+        let own = fake.ask(900, json!({ "toolCallId": "m1", "kind": "execute", "title": "Run mcp_otterflo_post_message?", "status": "pending" })).await;
+        assert_eq!(own, json!({ "outcome": "selected", "optionId": "run-this-time" }));
+        // An edit, allowed by the rules: its diff's file is recorded as Antigravity's.
+        let notes = h.root.path().join("Development/notes.md");
+        std::fs::write(&notes, "teh notes").unwrap();
+        let path = notes.canonicalize().unwrap().display().to_string();
+        let edit = json!({ "sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Run edit_file?", "kind": "edit", "status": "pending",
+            "content": [{ "type": "diff", "path": path, "oldText": "teh", "newText": "the" }], "locations": [{ "path": path, "line": 1 }],
+            "rawInput": { "TargetContent": "teh", "ReplacementContent": "the", "TargetFile": path } });
+        fake.update(edit.clone()).await;
+        let mut call = edit.clone();
+        call.as_object_mut().unwrap().remove("sessionUpdate");
+        assert_eq!(fake.ask(901, call).await["optionId"], "run-this-time");
+        fake.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed", "rawOutput": "Tool execution" })).await;
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Fixed it." } })).await;
+        fake.update(json!({ "sessionUpdate": "usage_update", "used": 9000, "size": 1048576 })).await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn", "usage": { "inputTokens": 40, "outputTokens": 3, "totalTokens": 54, "cachedReadTokens": 11 } })).await;
+        assert_eq!(running.await.unwrap(), Outcome::Finished("Fixed it.".into()));
+        assert_eq!(h.session.usage(), json!({ "inputTokens": 51, "outputTokens": 3, "costCents": 0 }));
+        assert_eq!(h.session.changed_files(), vec!["/Development/notes.md".to_string()]);
+        assert!(events(&h.recorded).iter().all(|(kind, _)| kind != "approval.requested"));
+    }
+
+    #[tokio::test]
+    async fn sends_none_of_otterflos_lines_when_antigravity_doesnt_take_them() {
+        let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let (new, prompt) = fake.open_antigravity(false).await;
+        assert!(new.get("_meta").is_none());
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "Fix the typo in the notes");
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert_eq!(running.await.unwrap(), Outcome::Finished("Antigravity finished.".into()));
+    }
+
+    #[tokio::test]
+    async fn a_denial_ends_antigravitys_turn_and_otterflo_never_writes_it_a_prompt() {
+        let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let (_, prompt) = fake.open_antigravity(true).await;
+        let command = json!({ "toolCallId": "c1", "kind": "execute", "title": "run_command", "status": "pending", "rawInput": { "CommandLine": "rm -rf build", "Cwd": "/x" } });
+        let asked = {
+            let recorded = h.recorded.clone();
+            let handle = h.handle.clone();
+            tokio::spawn(async move {
+                let card = card(&recorded, 0).await;
+                handle.control(&json!({ "type": "resume", "approvalId": card["id"], "decision": "deny", "message": "Not the build folder" }));
+            })
+        };
+        assert_eq!(fake.ask(902, command).await, json!({ "outcome": "selected", "optionId": "stop-this" }));
+        asked.await.unwrap();
+        // A question for the person is never answered for them.
+        let question = fake.ask(903, json!({ "toolCallId": "interaction_1", "title": "Which file?", "kind": "other" })).await;
+        assert_eq!(question, json!({ "outcome": "cancelled" }));
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert!(matches!(running.await.unwrap(), Outcome::Finished(_)));
+        assert_eq!(fake.seen.iter().filter(|message| message["method"] == "session/prompt").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn ends_an_antigravity_run_at_its_quota_saying_when_it_resets() {
+        let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
+        *h.io.turn_error.lock().unwrap() = Some("RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.".into());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let (_, prompt) = fake.open_antigravity(true).await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "refusal" })).await;
+        let Outcome::Failed(why) = running.await.unwrap() else { panic!("not failed") };
+        assert!(why.starts_with("You've reached your Antigravity quota for this period on Alex’s Mac. It resets "), "{why}");
+        let quota = h.io.limits.lock().unwrap().clone();
+        assert_eq!(quota.len(), 1);
+        assert_eq!((quota[0].window.as_deref(), quota[0].status.as_deref()), (Some("quota"), Some("rejected")));
+        assert!(quota[0].resets_at.unwrap() > unix_seconds() + 200);
+    }
+
+    #[tokio::test]
+    async fn words_a_429_that_antigravity_ends_as_a_usual_turn_honestly() {
+        let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
+        *h.io.turn_error.lock().unwrap() = Some("Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:RATE_LIMIT_EXCEEDED]]".into());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let (_, prompt) = fake.open_antigravity(true).await;
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Usage Limit Reached" } })).await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert_eq!(
+            running.await.unwrap(),
+            Outcome::Failed("Google stopped this run on Alex’s Mac with a usage limit (429 RESOURCE_EXHAUSTED). It may be your Antigravity quota, or Google may have refused this use. Wait a while, then start the run again.".into())
+        );
+        assert!(h.io.limits.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ends_an_antigravity_run_that_would_need_a_sign_in_and_never_signs_in() {
+        let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({})));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let init = fake.next().await;
+        fake.answer(&init["id"], json!({ "protocolVersion": 2, "agentCapabilities": { "mcpCapabilities": { "http": true } }, "agentInfo": { "version": "1.5.14" } })).await;
+        let new = fake.next().await;
+        fake.send(json!({ "jsonrpc": "2.0", "id": new["id"], "error": { "code": -32000, "message": "Authentication required" } })).await;
+        // The profile's own sign-in is asked for once; agy prints a sign-in link instead.
+        let auth = fake.next().await;
+        assert_eq!((auth["method"].as_str(), auth["params"]["methodId"].as_str()), (Some("authenticate"), Some("oauth-personal")));
+        fake.out.write_all(b"Open the following link to authenticate the ACP server: https://accounts.google.com/o/oauth2/v2/auth?state=x\n").await.unwrap();
+        assert_eq!(running.await.unwrap(), Outcome::Failed(crate::mac_runs::Harness::Antigravity.not_signed_in("Alex’s Mac")));
+        assert_eq!(*h.io.signed_out.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn starts_agy_in_the_accounts_profile_with_a_clean_environment_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let agy = crate::antigravity::auth::tests::fake_agy(dir.path(), "1.5.14");
+        let profile = crate::antigravity::Profile::of(&dir.path().join("data"), "u1");
+        profile.prepare().unwrap();
+        std::fs::write(profile.dir.join("signed-in"), "").unwrap();
+        let base = dir.path().join("tmp/otterflo-agy");
+        let helper = crate::antigravity::browser::helper(&base).unwrap();
+        let tmp = crate::antigravity::browser::run_dir(&base).unwrap();
+        let mut command = crate::antigravity::run_command(&agy, &profile, &helper, &tmp, Some("/usr/bin:/bin"));
+        // The app's own environment, as a test can't change it: a key and a parent session in it.
+        let app = [("HOME", "/Users/alex"), ("GEMINI_API_KEY", "AIza-secret"), ("GOOGLE_CLOUD_PROJECT", "acme"), ("CLAUDECODE", "1"), ("PATH", "/nowhere")];
+        command.env = crate::antigravity::environment(app.iter().map(|(a, b)| (a.to_string(), b.to_string())), &profile, &helper, &tmp, Some("/usr/bin:/bin"));
+        command.temp = Some(tmp.clone());
+        let root = dir.path().join("Code/acme");
+        std::fs::create_dir_all(root.join("Development")).unwrap();
+        let recorded = Arc::new(Recorded::default());
+        let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
+        let handle = RunHandle::new("11111111-1111-4111-8111-111111111111", "u1.w1");
+        let io = Arc::new(FakeIo::default());
+        tokio::time::timeout(Duration::from_secs(20), execute(antigravity_spec(json!({})), Some(root), Some(command), outbox, handle.clone(), io)).await.unwrap();
+        let (kind, data) = events(&recorded).last().cloned().unwrap();
+        assert_eq!((kind.as_str(), data["status"].as_str(), data["summary"].as_str()), ("run.finished", Some("finished"), Some("Done here.")));
+        assert_eq!(data["usage"], json!({ "inputTokens": 51, "outputTokens": 3, "costCents": 0 }));
+        let args = std::fs::read_to_string(profile.dir.join("args.txt")).unwrap();
+        assert_eq!(args.trim(), format!("acp --gemini-dir {} --app-data-dir antigravity-acp --process-per-session", profile.dir.display()));
+        let env = std::fs::read_to_string(profile.dir.join("env.txt")).unwrap();
+        for line in [
+            format!("GEMINI_HOME={}", profile.dir.display()),
+            "AGY_ACP_FORCE_FILE_STORAGE=1".into(),
+            "AGY_CLI_DISABLE_AUTO_UPDATE=true".into(),
+            "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 0".into(),
+            format!("BROWSER={}", helper.display()),
+            "PATH=/usr/bin:/bin".into(),
+            "HOME=/Users/alex".into(),
+        ] {
+            assert!(env.lines().any(|seen| seen == line), "{line} in {env}");
+        }
+        assert!(!env.contains("secret") && !env.contains("GOOGLE_CLOUD_PROJECT") && !env.contains("CLAUDECODE"), "{env}");
+        let sent: Value = serde_json::from_str(std::fs::read_to_string(profile.dir.join("prompt.json")).unwrap().trim()).unwrap();
+        assert_eq!(sent["params"]["prompt"], json!([{ "type": "text", "text": "Fix the typo in the notes" }]));
+        // The process's own temporary folder is gone with it.
+        assert!(!tmp.exists());
     }
 
     #[tokio::test]

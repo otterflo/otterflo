@@ -54,7 +54,10 @@ class RunUsageDto {
 }
 
 class RunSandboxDto {
-  @ApiProperty({ enum: [...SANDBOX_KINDS, 'mac'], description: '`mac`: the person\'s own Mac (`where: "mac:<id>"`), with their own Claude Code.' })
+  @ApiProperty({
+    enum: [...SANDBOX_KINDS, 'mac'],
+    description: '`mac`: the person\'s own Mac (`where: "mac:<id>"`), with their own agent (Claude Code, Codex, Antigravity).',
+  })
   kind: SandboxKind | 'mac';
 
   @ApiPropertyOptional({
@@ -65,6 +68,14 @@ class RunSandboxDto {
 
   @ApiPropertyOptional({ example: "Alex's MacBook Pro", description: 'With `kind: "mac"`: the Mac\'s name when the run started.' })
   name?: string;
+
+  @ApiPropertyOptional({
+    example: 'Your Claude plan',
+    description:
+      'With `kind: "mac"`: what clients show instead of a cost, fixed at start: "Your Claude plan", "Your ChatGPT plan", "Your OpenAI API key" ' +
+      '(Codex signed in with the person\'s own OpenAI API key) or "Your Google plan". Absent on a Mac run started before 2026-11-28.',
+  })
+  plan?: string;
 }
 
 export class PersonRefDto {

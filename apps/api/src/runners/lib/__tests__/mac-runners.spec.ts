@@ -8,7 +8,11 @@ import {
   macAgentNames,
   macAgentOf,
   macAwayMessage,
+  macChatsOnly,
+  macChatsOnlyMessage,
+  macHoldSeconds,
   macLostRunMessage,
+  macPlanFor,
   macTurnedOffMessage,
   ROUTINES_NEVER_ON_A_MAC,
 } from '../runner-types.js';
@@ -35,15 +39,49 @@ describe("a Mac's Claude Code, as its heartbeat reports it", () => {
 });
 
 describe("the agents a Mac runs, and their accounts", () => {
-  it('runs Claude Code and Codex, each on its own plan, tasks and chats', () => {
-    expect(MAC_AGENTS.map((agent) => [agent.harness, agent.model.provider, agent.plan])).toEqual([
-      ['claude-code', 'anthropic', 'Your Claude plan'],
-      ['codex', 'openai', 'Your ChatGPT plan'],
+  it('runs Claude Code and Codex for tasks and chats, and Antigravity for chats only, each on its own plan', () => {
+    expect(MAC_AGENTS.map((agent) => [agent.harness, agent.name, agent.model.provider, agent.model.id, agent.plan, agent.kinds])).toEqual([
+      ['claude-code', 'Claude Code', 'anthropic', 'default', 'Your Claude plan', ['task', 'chat']],
+      ['codex', 'Codex', 'openai', 'default', 'Your ChatGPT plan', ['task', 'chat']],
+      ['antigravity', 'Antigravity', 'google', 'default', 'Your Google plan', ['chat']],
     ]);
     expect(macAgentOf('codex')?.kinds).toEqual(['task', 'chat']);
     expect(macAgentOf('opencode')).toBeUndefined();
     expect(macAgentOf(null)).toBeUndefined();
-    expect(macAgentNames()).toBe('Claude Code or Codex');
+    expect(macAgentNames()).toBe('Claude Code, Codex or Antigravity');
+    expect(MAC_AGENTS.filter(macChatsOnly).map((agent) => agent.harness)).toEqual(['antigravity']);
+    expect(macChatsOnlyMessage('Antigravity')).toBe('Antigravity runs on your Mac only for chats you type yourself.');
+    // Otterflo cloud never runs Antigravity on the person's sign-in; the others it may.
+    expect(MAC_AGENTS.filter((agent) => agent.cloud === false).map((agent) => agent.harness)).toEqual(['antigravity']);
+  });
+
+  it("shows the plan the Mac's last heartbeat has the agent signed in on: Codex on the person's own OpenAI API key", () => {
+    const codex = (method: string | null) => ({ codex: { version: '0.171.0', plan: null, email: null, method } });
+    expect(macPlanFor('codex', codex('apiKey'))).toBe('Your OpenAI API key');
+    expect(macPlanFor('codex', codex('chatgpt'))).toBe('Your ChatGPT plan');
+    expect(macPlanFor('codex', codex(null))).toBe('Your ChatGPT plan');
+    expect(macPlanFor('codex', {})).toBe('Your ChatGPT plan');
+    expect(macPlanFor('codex', null)).toBe('Your ChatGPT plan');
+    // Only the agent's own account counts, and only its own methods: never an object's built-ins.
+    expect(macPlanFor('claude-code', codex('apiKey'))).toBe('Your Claude plan');
+    expect(macPlanFor('codex', codex('constructor'))).toBe('Your ChatGPT plan');
+    expect(macPlanFor('antigravity', { antigravity: { version: '1.0.0', plan: null, email: null, method: 'oauth-personal' } })).toBe('Your Google plan');
+    expect(macPlanFor('opencode', codex('apiKey'))).toBeNull();
+  });
+
+  it("holds an Antigravity run's MCP call under Ask at most 150 seconds, others as long as the server says", () => {
+    expect(macHoldSeconds('antigravity', 300)).toBe(150);
+    expect(macHoldSeconds('antigravity', 540)).toBe(150);
+    expect(macHoldSeconds('antigravity', 60)).toBe(60);
+    for (const harness of ['claude-code', 'codex', 'otterflo', 'opencode', undefined, null]) expect(macHoldSeconds(harness, 300)).toBe(300);
+  });
+
+  it("keeps Antigravity's account as its Mac reports it: a version and its Google sign-in, no plan and no email", () => {
+    const sent = { antigravity: { version: '1.4.2', plan: null, email: null, method: 'oauth-personal', token: 'ya29.secret' } };
+    expect(cleanMacAccounts(sent, null, ['claude-code', 'antigravity'])).toEqual({
+      antigravity: { version: '1.4.2', plan: null, email: null, method: 'oauth-personal' },
+    });
+    expect(cleanMacAccounts(sent, null, ['claude-code'])).toEqual({});
   });
 
   it("keeps each listed agent's version, plan, email and sign-in method, and nothing else", () => {

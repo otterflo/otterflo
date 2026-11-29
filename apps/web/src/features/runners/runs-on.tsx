@@ -10,7 +10,8 @@ import type { WhereOption } from "./where";
  * "Runs on: Otterflo cloud | Alex's Mac" (W119): a two-way segmented control in the chat
  * composer's agent menu and the task's Start menu, the account line under the Mac, the line an
  * asleep Mac gets, the "on Alex's Mac" chip teammates see on its runs, and the card of a run that
- * waits for the Mac. Only Claude Code and Codex are offered a Mac (features/runners/macs.ts).
+ * waits for the Mac. Only Claude Code, Codex and Antigravity are offered a Mac, Antigravity for
+ * chats only: a task's control shows its Mac off, with the API's sentence (features/runners/macs.ts).
  */
 
 /** Whether W119's control applies: the person's Macs are the only places besides the cloud. */

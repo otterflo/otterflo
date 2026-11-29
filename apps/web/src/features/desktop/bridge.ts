@@ -239,7 +239,8 @@ export type MacRunsState = "off" | "connecting" | "online" | "offline" | "error"
 
 /**
  * "Run my tasks on this Mac" for one account's workspace (D19; contracts/desktop.md, "Run my
- * tasks on this Mac"): tasks and chats the person starts run here with their own Claude Code or Codex.
+ * tasks on this Mac"): tasks and chats the person starts run here with their own Claude Code or
+ * Codex, and chats they type with their own Antigravity.
  */
 export interface MacRuns {
   on: boolean;
@@ -267,7 +268,7 @@ export interface MacRuns {
     /** Installing the adapter (`installClaudeAdapter`). Apps from before 2026-11-28 don't send it. */
     install?: AdapterInstall;
   };
-  /** Every agent a Mac runs, in the card's order (Claude Code, then Codex). Apps from before 2026-11-28 don't send it. */
+  /** Every agent a Mac runs, in the card's order (Claude Code, Codex, then Antigravity). Apps from before 2026-11-28 don't send it. */
   agents?: MacAgentStatus[];
   /** Runs going on here for this workspace. */
   runs: number;
@@ -275,33 +276,58 @@ export interface MacRuns {
 
 /** One agent on D19's card: the person's own CLI and its ACP adapter, as the app found them. */
 export interface MacAgentStatus {
-  /** The harness: `claude-code`, `codex`. */
+  /** The harness: `claude-code`, `codex`, `antigravity`. */
   id: string;
-  /** "Claude Code", "Codex". */
+  /** "Claude Code", "Codex", "Antigravity". */
   name: string;
-  /** Its CLI was found. */
+  /** Its CLI was found (Antigravity: `agy`, the app's pinned copy or the person's own path). */
   installed: boolean;
+  /** "1.5.14". */
   version: string | null;
-  /** Its ACP adapter was found. */
+  /** Its ACP adapter was found (Antigravity: `agy` is found, as `installed`). */
   adapter: boolean;
-  /** Both: runs here can use it. */
+  /** Runs here can use it: what the heartbeat lists. Antigravity: turned on, installed and signed in. */
   ready: boolean;
-  /** "Max", "Plus", as its CLI says; null for a key, or signed out. */
+  /** "Max", "Plus", as its CLI says; null for a key, or signed out, and for Antigravity. */
   plan: string | null;
   email: string | null;
-  /** How its CLI is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`. */
+  /** How its CLI is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`, Antigravity's `oauth-personal` (null signed out). */
   method: string | null;
   /** A line for the card, such as a CLI older than its adapter expects. */
   note: string | null;
-  /** Its plan's windows, each until it resets. */
+  /** Its plan's windows, each until it resets. Antigravity, after a quota hit: one `quota` window until it resets. */
   limits: PlanWindow[];
   install: AdapterInstall;
+  /** Antigravity's own entry only (absent or null on the others): turned on here, the person's own `agy`, and its sign-in. */
+  antigravity?: AntigravitySetup | null;
+}
+
+/** Antigravity on this Mac for this account (D19's Antigravity row; the person's Google sign-in in a profile of the app's own). */
+export interface AntigravitySetup {
+  /** The person turned Antigravity on for this account on this Mac, after the notice. */
+  enabled: boolean;
+  /** The person's own `agy` path, when they set one instead of the app's copy. */
+  own: string | null;
+  signIn: AntigravitySignIn;
+}
+
+export interface AntigravitySignIn {
+  state: "signedOut" | "starting" | "waitingForCode" | "verifying" | "signedIn" | "failed";
+  /** Google's sign-in page while waiting for the code (the app already opened it in the browser). */
+  url: string | null;
+  /** Why, for `failed`. */
+  message: string | null;
+  /** RFC 3339, when signed in. */
+  at: string | null;
 }
 
 /** One of the person's plan windows, as the agent reported it (contracts/desktop.md, "Plan limits", "Codex's limits"). */
 export interface PlanWindow {
-  /** `five_hour` (and Codex's `<n>_hour`) is the session; `monthly` Codex's month; the others are weekly. */
-  window: "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "monthly" | `${number}_hour`;
+  /**
+   * `five_hour` (and Codex's `<n>_hour`) is the session; `monthly` Codex's month; the `seven_day`
+   * ones are weekly; `quota` is Antigravity's quota, reached (percent null, status `rejected`).
+   */
+  window: "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "monthly" | "quota" | `${number}_hour`;
   /** 0 to 100, when the adapter said. */
   percent: number | null;
   status: "allowed" | "allowed_warning" | "rejected" | null;
@@ -314,10 +340,12 @@ export interface AdapterInstall {
   state: "idle" | "installing" | "failed";
   /** Why, for `failed`. */
   message: string | null;
-  /** The adapter's version Install installs: "0.109.1". */
+  /** The adapter's version Install installs: "0.109.1" (Antigravity: the pinned `agy`, "1.5.14"). */
   version: string;
   /** The app's folder has an older copy, which isn't used. */
   update: boolean;
+  /** 0 to 100 while a download goes on (Antigravity's `agy`); null otherwise, and for the other agents. */
+  progress?: number | null;
 }
 
 /** Run my tasks on this Mac on the bridge (D19). Apps from before it don't have these. */
@@ -332,8 +360,25 @@ export interface DesktopMacRuns {
    * 2026-11-28 don't have it.
    */
   installClaudeAdapter?(workspaceId: string, options?: AccountOption): Promise<MacRuns>;
-  /** The same for any agent's adapter (`"claude-code"`, `"codex"`). Apps from before 2026-11-28 don't have it. */
+  /**
+   * The same for any agent's adapter (`"claude-code"`, `"codex"`), and for `"antigravity"`: it
+   * downloads and checks the pinned `agy`. Refusals also `invalid`. Apps from before 2026-11-28 don't have it.
+   */
   installAdapter?(workspaceId: string, agent: string, options?: AccountOption): Promise<MacRuns>;
+  /*
+   * Antigravity (D19's Antigravity row). Each resolves with `macRuns`; apps without Antigravity
+   * don't have them.
+   */
+  /** `on`: the person's OK to the notice. Off stops listing it in the heartbeat; it doesn't sign out. */
+  setAntigravity?(workspaceId: string, on: boolean, options?: AccountOption): Promise<MacRuns>;
+  /** Starts Google's sign-in and opens it in the browser: `signIn.state` `waitingForCode`, with `url`. Refusals: `not_installed`, `sign_in_failed`. */
+  signInAntigravity?(workspaceId: string, options?: AccountOption): Promise<MacRuns>;
+  /** The code Google showed: `signedIn`. Refusals: `invalid` (not a code), `sign_in_failed` (with its message). */
+  sendAntigravityCode?(workspaceId: string, code: string, options?: AccountOption): Promise<MacRuns>;
+  cancelAntigravitySignIn?(workspaceId: string, options?: AccountOption): Promise<MacRuns>;
+  signOutAntigravity?(workspaceId: string, options?: AccountOption): Promise<MacRuns>;
+  /** The person's own `agy` instead of the app's copy, or `null` for the app's again. Refusal: `invalid`. */
+  setAntigravityPath?(workspaceId: string, path: string | null, options?: AccountOption): Promise<MacRuns>;
 }
 
 /** The menu bar extra's own actions (not part of the bridge). */

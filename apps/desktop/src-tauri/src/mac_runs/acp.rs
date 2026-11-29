@@ -16,6 +16,9 @@ use tokio::sync::{mpsc, oneshot};
 use super::signal::Signal;
 
 pub const PROTOCOL_VERSION: u64 = 1;
+/// What Antigravity answers `initialize` with, in ACP version 1's shape all the same
+/// (`agentInfo`, `agentCapabilities`): it is spoken to as version 1.
+pub const ANTIGRAVITY_PROTOCOL_VERSION: u64 = 2;
 /// The longest line read from the agent: a longer one is dropped.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 pub const METHOD_NOT_FOUND: i64 = -32601;
@@ -48,6 +51,8 @@ impl AcpError {
 pub trait Handler: Send + Sync {
     async fn request(&self, method: &str, params: Value) -> Result<Value, AcpError>;
     fn notification(&self, method: &str, params: Value);
+    /// A line on the agent's output that isn't JSON: `agy` prints its sign-in link that way.
+    fn text_line(&self, _line: &str) {}
 }
 
 type Pending = Mutex<HashMap<u64, oneshot::Sender<Result<Value, AcpError>>>>;
@@ -173,6 +178,7 @@ impl Connection {
         }
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             tracing::debug!("ACP: a line that is not JSON");
+            handler.text_line(line);
             return;
         };
         let method = message.get("method").and_then(Value::as_str).map(str::to_string);

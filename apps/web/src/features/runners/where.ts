@@ -1,5 +1,5 @@
 import { agentDisplayName, canStartAgent, unavailableText, type AgentEntry } from "@/lib/agents";
-import { macIdOf, macReason, macWhere, runsOnMac } from "./macs";
+import { macIdOf, macReason, macWhere, runsOnMac, type MacRunKind } from "./macs";
 import { presenceOf, providerLabel } from "./status";
 import type { Runner, RunnerPresence, Where } from "./types";
 
@@ -30,8 +30,8 @@ export function asWhere(value: string | null | undefined): Where {
 
 /** Why a place can't take this run: a few words beside it, and the whole reason. */
 export interface WhereReason {
-  /** What to change: connect it, put the agent there, pick another model, or wake the Mac. */
-  kind: "never" | "agent" | "model" | "cloud" | "away";
+  /** What to change: connect it, put the agent there, pick another model, wake the Mac, or start it from a chat. */
+  kind: "never" | "agent" | "model" | "cloud" | "away" | "chats";
   short: string;
   full: string;
 }
@@ -52,6 +52,11 @@ export interface WhereContext {
   agent: WhereAgent | null | undefined;
   model: WhereModel | null | undefined;
   providers: WhereProviders | null | undefined;
+  /**
+   * A task's run, or a chat message the person types: an agent for chats only (Antigravity)
+   * takes a Mac for a chat alone. A task's when not said.
+   */
+  kind?: MacRunKind;
 }
 
 /** Whether a runner can run an agent: it connected, its image is there, and the registry verified it. */
@@ -118,7 +123,7 @@ export function cloudReason(agent: WhereAgent | null | undefined): WhereReason |
 
 export interface WhereOption {
   where: Where;
-  /** `mac`: the person's own Mac (W119), for Claude Code or Codex on their own plan. */
+  /** `mac`: the person's own Mac (W119), for Claude Code, Codex or Antigravity on their own plan. */
   kind: "cloud" | "runner" | "mac";
   /** A Mac's: the run's agent, whose account the line under the control names. */
   agentId?: string | null;
@@ -133,8 +138,8 @@ export interface WhereOption {
 
 /**
  * The places a run can go: Otterflo cloud first, then the person's own Macs when the agent runs
- * on a Mac (W119: Claude Code and Codex, the person's own), then each runner the person may use,
- * by name.
+ * on a Mac (W119: Claude Code, Codex and Antigravity, the person's own; Antigravity's Mac is
+ * refused for a task, saying why), then each runner the person may use, by name.
  */
 export function whereOptions(runners: readonly Runner[], context: WhereContext, macs: readonly Runner[] = []): WhereOption[] {
   const cloud: WhereOption = { where: CLOUD, kind: "cloud", name: "Otterflo cloud", runner: null, presence: null, reason: cloudReason(context.agent) };
@@ -151,7 +156,7 @@ export function whereOptions(runners: readonly Runner[], context: WhereContext, 
         name: mac.name,
         runner: mac,
         presence: presenceOf(mac),
-        reason: macReason(mac, context.agent),
+        reason: macReason(mac, context.agent, context.kind),
       }),
     ),
     ...sorted.map(
@@ -180,10 +185,13 @@ export function settleWhere(options: readonly WhereOption[], wanted: Where | nul
   return options.find((option) => !option.reason)?.where ?? (picked ? picked.where : CLOUD);
 }
 
-/** Whether an agent can start somewhere the person may send it: Otterflo cloud, one of their runners, or their Mac. */
-export function canStartSomewhere(agent: WhereAgent, runners: readonly Runner[], macs: readonly Runner[] = []): boolean {
+/**
+ * Whether an agent can start somewhere the person may send it: Otterflo cloud, one of their
+ * runners, or their Mac, for this kind of run (a task's when not said).
+ */
+export function canStartSomewhere(agent: WhereAgent, runners: readonly Runner[], macs: readonly Runner[] = [], kind: MacRunKind = "task"): boolean {
   if (canStartAgent(agent) || runners.some((runner) => runnerRunsAgent(runner, agent))) return true;
-  return runsOnMac(agent) && agent.enabled && macs.some((mac) => macReason(mac, agent) === null);
+  return runsOnMac(agent) && agent.enabled && macs.some((mac) => macReason(mac, agent, kind) === null);
 }
 
 /**

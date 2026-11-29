@@ -148,8 +148,9 @@ export const AGENTS = Object.freeze(
       // Its ACP offers a Google sign-in (`oauth-personal`, `oauth-business`) and keys too:
       // `gemini-api-key` (GEMINI_API_KEY) and `agent-platform` (Google Cloud credentials)
       // (antigravity.google/docs/cli/reference). Google's FAQ says wrapping `agy` in third-party
-      // apps isn't supported on consumer plans. The model proxy doesn't serve Google to coding
-      // agents yet, so no workspace key serves it here.
+      // apps isn't supported on consumer plans. On a person's own Mac it runs for chats they type,
+      // Google's own `agy` in a profile of the app's own (contracts/desktop.md, "Antigravity"). The
+      // model proxy doesn't serve Google to coding agents yet, so no workspace key serves it here.
       modelProviders: [],
       // Unverified (closed source; third-party logs): "antigravity-client", the IDE and the CLI alike.
       mcpClientNames: ['antigravity-client'],

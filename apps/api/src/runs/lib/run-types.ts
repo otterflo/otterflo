@@ -59,7 +59,8 @@ export const MAC_MODEL: RunModel = { provider: 'anthropic', id: 'default' };
 
 /**
  * The model a Mac's run records for its agent's harness: `{ provider: "openai", id: "default" }`
- * for Codex. The person's own CLI picks the real one.
+ * for Codex, `{ provider: "google", id: "default" }` for Antigravity. The person's own CLI picks
+ * the real one.
  */
 export function macModelFor(harness: string | null | undefined): RunModel {
   const agent = macAgentOf(harness);
@@ -105,12 +106,17 @@ export interface RunUsage {
 }
 
 export interface RunSandbox {
-  /** `mac`: the person's own Mac (`where: "mac:<id>"`), with their own Claude Code and no sandbox. */
+  /** `mac`: the person's own Mac (`where: "mac:<id>"`), with their own agent and no sandbox. */
   kind: SandboxKind | 'mac';
   /** With `kind: "runner"` or `"mac"`: the remote runner or Mac the run was sent to (contracts/remote-runners.md). */
   runnerId?: string;
   /** With `kind: "mac"`: the Mac's name when the run started ("on Alex's Mac"). */
   name?: string;
+  /**
+   * With `kind: "mac"`: what clients show instead of a cost, fixed at start ("Your Claude plan",
+   * "Your OpenAI API key"). Absent on a Mac run started before 2026-11-28.
+   */
+  plan?: string;
 }
 
 /** One file a run changed, as counted once the run ended (`Run.fileChanges`). */

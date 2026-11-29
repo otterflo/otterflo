@@ -472,7 +472,8 @@ function AgentOption({ agent, selected, onPick }: { agent: PickerAgent; selected
   return (
     <Tooltip>
       <TooltipTrigger render={button} />
-      <TooltipContent>{agent.reason.full}</TooltipContent>
+      {/* The reason is a sentence: it wraps instead of running out of the tooltip. */}
+      <TooltipContent className="h-auto max-w-72 py-1.5 whitespace-normal">{agent.reason.full}</TooltipContent>
     </Tooltip>
   );
 }

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import type { AgentDefinition } from '@otterflo/agent-registry';
+import { type AgentDefinition, findAgent } from '@otterflo/agent-registry';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { forbidden, invalid } from '../../common/lib/errors.js';
 import { type ModelProviderKind, PROVIDER_LABELS } from '../../model-providers/lib/model-catalog.js';
@@ -12,6 +12,8 @@ import type { Actor } from '../../auth/lib/actor.js';
 import {
   macAgentNames,
   macAgentOf,
+  macChatsOnly,
+  macChatsOnlyMessage,
   MAC_HARNESSES,
   MACS_ARE_STARTED_BY_PEOPLE,
   ONLY_YOUR_OWN_MAC,
@@ -24,6 +26,28 @@ import { RunnersService } from './runners.service.js';
 export const RUNNERS_ARE_FOR_ADMINS = 'Only owners and admins can send runs to a runner.';
 
 const label = (provider: string) => PROVIDER_LABELS[provider as ModelProviderKind] ?? provider;
+
+/** A start sent to a Mac, as the chats-only check reads it. */
+export interface MacStart {
+  kind: 'task' | 'chat';
+  /** A routine's run. */
+  routine: boolean;
+  startedBy: Pick<Actor, 'apiKey' | 'run'>;
+}
+
+/**
+ * Why an agent a Mac runs only for chats the person types themselves (Antigravity) refuses this
+ * start: a task run, a routine's run, or a start made with an API key or by an agent's run token.
+ * Null for any other agent, and for a chat the person sends signed in. From the agent id alone
+ * (the registry's harness, then its Mac row): no Mac is looked up.
+ */
+export function typedChatRefusal(agentId: string, start: MacStart): string | null {
+  const agent = findAgent(agentId);
+  const macAgent = macAgentOf(agent?.harness);
+  if (!agent || !macAgent || !macChatsOnly(macAgent)) return null;
+  const typed = start.kind === 'chat' && !start.routine && !start.startedBy.apiKey && !start.startedBy.run;
+  return typed ? null : macChatsOnlyMessage(agent.name);
+}
 
 /**
  * Whether a run can go to a named remote runner (contracts/remote-runners.md, "Where a run goes"):
@@ -68,6 +92,16 @@ export class RunnerTargetsService {
   }
 
   /**
+   * `400` for a start an agent for chats the person types only (Antigravity) refuses
+   * (`typedChatRefusal`). Checked first for `mac:<id>`, before `mac`'s checks: it looks up no
+   * Mac, so it tells nothing about anyone's Macs.
+   */
+  requireTypedChat(agentId: string, start: MacStart): void {
+    const refusal = typedChatRefusal(agentId, start);
+    if (refusal) throw invalid(refusal);
+  }
+
+  /**
    * The person's own Mac a run names (`mac:<id>`, contracts/remote-runners.md, "A person's Mac"):
    * never for a routine's run (403), only from the person themselves, signed in (an API key or an
    * agent's run token acting for them is 403), only one of their own Macs in the workspace (403 for
@@ -83,10 +117,10 @@ export class RunnerTargetsService {
   }
 
   /**
-   * A Mac runs the agents of MAC_AGENTS, each the person's own (Claude Code, Codex): 400 for any
-   * other, for a kind of run the agent doesn't take there, and while the app there didn't find the
-   * agent and its ACP adapter. Whether the server's own runners can run it, or the registry has
-   * it verified for the cloud, doesn't matter here.
+   * A Mac runs the agents of MAC_AGENTS, each the person's own (Claude Code, Codex, Antigravity):
+   * 400 for any other, for a kind of run the agent doesn't take there, and while the app there
+   * didn't find the agent and its ACP adapter. Whether the server's own runners can run it, or the
+   * registry has it verified for the cloud, doesn't matter here.
    */
   async requireMacAgent(mac: Runner, agentId: string, kind: 'task' | 'chat' = 'task'): Promise<AgentDefinition> {
     const agent = this.availability.agentsFor({ harnesses: new Set(MAC_HARNESSES) }).find((entry) => entry.id === agentId);
@@ -95,7 +129,7 @@ export class RunnerTargetsService {
     if (!macAgent) {
       throw invalid(`Only agents you've set up on your Mac run there, on your own plan: ${macAgentNames()}. Pick one of them, or run ${agent.name} in Otterflo cloud.`);
     }
-    if (!macAgent.kinds.includes(kind)) throw invalid(`${agent.name} runs on your Mac only for chats you type yourself.`);
+    if (!macAgent.kinds.includes(kind)) throw invalid(macChatsOnlyMessage(agent.name));
     if (!servesOf(mac.serves).agents.includes(macAgent.harness)) {
       throw invalid(`The Otterflo app on ${mac.name} didn't find ${agent.name} and its ACP adapter. Set them up there, then try again.`);
     }

@@ -4,15 +4,19 @@ import type { Runner } from "../types";
 import {
   asleepText,
   canFinishInCloud,
+  chatsOnlyReason,
+  chatsOnlyText,
   cloudCostText,
   isMacRun,
   macAccountLine,
   macAccountOf,
   macIdOf,
   macOfRun,
+  macPlanText,
   macReason,
   macWait,
   macWhere,
+  MAC_AGENTS,
   planCostText,
   planName,
   runsOnMac,
@@ -40,6 +44,8 @@ const CLAUDE_CODE = agent("claude-code", { name: "Claude Code", models: [{ id: "
 const OPENCODE = agent("opencode", { name: "OpenCode" });
 // Codex isn't verified in Otterflo cloud yet: unavailable there, and still runs on a Mac.
 const CODEX = agent("codex", { name: "Codex", available: false, unavailableReason: "unverified", modelProviders: ["openai"] });
+// Antigravity is never run in Otterflo cloud on a personal sign-in: on a Mac, for chats only.
+const ANTIGRAVITY = agent("antigravity", { name: "Antigravity", available: false, unavailableReason: "unverified", personalSignIn: true, modelProviders: [] });
 
 const mac = (overrides: Partial<Runner> = {}): Runner => ({
   id: "mac-1",
@@ -170,6 +176,64 @@ describe("where a run on a Mac goes", () => {
   });
 });
 
+describe("Antigravity on a Mac, for chats only", () => {
+  const withAgy = mac({
+    name: "Alex’s MacBook Pro",
+    serves: { agents: ["claude-code", "antigravity"], models: [], sandbox: false, sources: [] },
+    accounts: {
+      "claude-code": { version: "2.1.323", plan: "Max", email: "alex@acme.example", method: "claude.ai" },
+      antigravity: { version: "1.5.14", plan: null, email: null, method: "oauth-personal" },
+    },
+  });
+
+  it("is one of the agents a Mac runs, on the person's Google plan", () => {
+    expect(MAC_AGENTS.find((entry) => entry.id === "antigravity")).toMatchObject({ name: "Antigravity", planText: "Your Google plan", chatsOnly: true });
+    expect(runsOnMac(ANTIGRAVITY)).toBe(true);
+    expect(planCostText("antigravity")).toBe("Your Google plan");
+  });
+
+  it("offers the person's Mac in a chat once its heartbeat lists Antigravity, signed in", () => {
+    const options = whereOptions([], { ...CONTEXT, agent: ANTIGRAVITY, kind: "chat" }, [withAgy]);
+    expect(options.map((option) => [option.kind, option.agentId ?? null, option.reason?.kind ?? null])).toEqual([
+      ["cloud", null, "cloud"],
+      ["mac", "antigravity", null],
+    ]);
+    expect(settleWhere(options, "cloud")).toBe("mac:mac-1");
+    expect(canStartSomewhere(ANTIGRAVITY, [], [withAgy], "chat")).toBe(true);
+    expect(macAccountLine(macAccountOf(withAgy, "antigravity"), "antigravity")).toBe("Your own Antigravity · Signed in");
+    // Not listed there: the API's own words.
+    expect(whereOptions([], { ...CONTEXT, agent: ANTIGRAVITY, kind: "chat" }, [mac()])[1]!.reason?.full).toBe(
+      "The Otterflo app on Alex’s Mac didn't find Antigravity and its ACP adapter. Set them up there, then try again.",
+    );
+  });
+
+  it("isn't offered for a task: the Mac is off, with the API's sentence", () => {
+    const [, onMac] = whereOptions([], { ...CONTEXT, agent: ANTIGRAVITY, kind: "task" }, [withAgy]);
+    expect(onMac?.reason).toEqual({ kind: "chats", short: "Chats only", full: "Antigravity runs on your Mac only for chats you type yourself." });
+    // A task's when the kind isn't said, as the API refuses any start but a chat the person types.
+    expect(whereOptions([], { ...CONTEXT, agent: ANTIGRAVITY }, [withAgy])[1]?.reason?.kind).toBe("chats");
+    expect(canStartSomewhere(ANTIGRAVITY, [], [withAgy])).toBe(false);
+    expect(macReason(withAgy, ANTIGRAVITY, "task")?.full).toBe(chatsOnlyText("Antigravity"));
+    // The same sentence for the task picker's Antigravity, Mac or not; nothing for the others.
+    expect(chatsOnlyReason(ANTIGRAVITY, "task")?.full).toBe("Antigravity runs on your Mac only for chats you type yourself.");
+    expect(chatsOnlyReason(ANTIGRAVITY, "chat")).toBeNull();
+    expect(chatsOnlyReason(CODEX, "task")).toBeNull();
+    // Claude Code and Codex take tasks there as before.
+    expect(macReason(withAgy, CLAUDE_CODE, "task")).toBeNull();
+  });
+
+  it("never finishes in Otterflo cloud", () => {
+    const base = { viewerId: "alex", startedBy: "alex", mac: { whenAway: "ask" as const } };
+    const cloudAgent = { available: true, enabled: true, models: [{ provider: "google", id: "gemini-3-pro" }] };
+    expect(canFinishInCloud({ ...base, cloudAgent, agentId: "antigravity" })).toBe(false);
+    expect(canFinishInCloud({ ...base, cloudAgent, agentId: "claude-code" })).toBe(true);
+  });
+
+  it("writes D19's Runs with for it", () => {
+    expect(runsWithText(null, "Antigravity", "oauth-personal", "antigravity")).toBe("Your Antigravity · Google plan · Chats you type only");
+  });
+});
+
 describe("a Mac's Claude Code in words", () => {
   it("names the plan with a capital", () => {
     expect(planName("max")).toBe("Max");
@@ -194,6 +258,13 @@ describe("a Mac's Claude Code in words", () => {
 
 describe("a run on a Mac", () => {
   const run = { sandbox: { kind: "mac", runnerId: "mac-1", name: "Alex’s Mac" } };
+
+  it("shows the plan words the API fixed at its start, else its agent's", () => {
+    expect(macPlanText({ sandbox: { ...run.sandbox, plan: "Your OpenAI API key" }, agent: { id: "codex" } })).toBe("Your OpenAI API key");
+    expect(macPlanText({ sandbox: run.sandbox, agent: { id: "codex" } })).toBe("Your ChatGPT plan");
+    expect(macPlanText({ sandbox: { ...run.sandbox, plan: " " }, agent: { id: "antigravity" } })).toBe("Your Google plan");
+    expect(macPlanText({ sandbox: run.sandbox, agent: null })).toBe("Your Claude plan");
+  });
 
   it("is told apart from other runs, with the Mac's name", () => {
     expect(isMacRun(run)).toBe(true);

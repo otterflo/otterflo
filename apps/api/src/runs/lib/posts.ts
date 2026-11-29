@@ -97,13 +97,45 @@ export function runSummaryLine(agentName: string, summary: string | null, change
 /** The changed files a summary in the history names, at most. */
 const SUMMARY_PATHS = 20;
 
+type PostingRun = { posts: boolean; kind: 'chat' | 'task'; agent: { harness: string } };
+
+/**
+ * What a coding agent's run with posts is told after its instruction (the built-in agent's prompt
+ * says it itself). Null for any other run.
+ */
+export function postingNote(run: PostingRun): string | null {
+  if (!run.posts || run.agent.harness === BUILT_IN_HARNESS) return null;
+  return postingInstruction(run.kind);
+}
+
 /**
  * A run's instruction as its agent gets it: a coding agent's run with posts is told to post
  * (the built-in agent's prompt says it itself).
  */
-export function instructionWithPosting(run: { posts: boolean; kind: 'chat' | 'task'; agent: { harness: string } }, instruction: string): string {
-  if (!run.posts || run.agent.harness === BUILT_IN_HARNESS) return instruction;
-  return `${instruction}\n\n${postingInstruction(run.kind)}`;
+export function instructionWithPosting(run: PostingRun, instruction: string): string {
+  const note = postingNote(run);
+  return note ? `${instruction}\n\n${note}` : instruction;
+}
+
+/**
+ * A run's instruction in parts (the run context's `instructionParts`): `text`, the run's own
+ * instruction (`run.instruction`), and `notes`, Otterflo's own lines in order: the files attached
+ * to its chat message, then the posting note. `instructionOf` joins them into `instruction`.
+ */
+export interface InstructionParts {
+  text: string;
+  notes: string[];
+}
+
+/** The parts of a run's instruction, with the paths of the files attached to its chat message. */
+export function instructionParts(run: PostingRun & { instruction: string }, attachedPaths: readonly string[]): InstructionParts {
+  const notes = [attachedPaths.length ? `Attached: ${attachedPaths.join(', ')}` : null, postingNote(run)];
+  return { text: run.instruction, notes: notes.filter((note): note is string => note !== null) };
+}
+
+/** The instruction an agent gets: the run's own, then each note, a blank line apart. */
+export function instructionOf(parts: InstructionParts): string {
+  return [parts.text, ...parts.notes].join('\n\n');
 }
 
 /** The built-in agent's harness, which posts from its own prompt. */

@@ -11,7 +11,7 @@ import {
   type UnavailableText,
 } from "@/lib/agents";
 import type { Runner } from "@/features/runners/types";
-import { macIdOf, runsOnMac } from "@/features/runners/macs";
+import { chatsOnlyReason, macIdOf, runsOnMac } from "@/features/runners/macs";
 import { asWhere, canStartSomewhere, runnerIdOf, settleWhere, whereOptions, type WhereOption, type WhereProviders } from "@/features/runners/where";
 import { dollars, modelLabel } from "./format";
 import type { RunMode, StartRunInput } from "./types";
@@ -160,7 +160,8 @@ export function pickerAgents(
       kind: isBuiltInAgent(agent) ? "builtin" : agent.kind,
       logo: agent.logo,
       available: startable,
-      reason: mcp || startable ? null : unavailableText(agent),
+      // Antigravity runs on a Mac only for chats the person types: the API's sentence says so.
+      reason: mcp || startable ? null : (chatsOnlyReason(agent, "task") ?? unavailableText(agent)),
       more: index >= shown,
       models: mcp ? [] : modelChoices(agent.models ?? [], defaults),
       entry: agent,

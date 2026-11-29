@@ -52,8 +52,8 @@ export interface StorageTokenLabels {
 
 /**
  * The agent and device a storage token is labeled with. Only a session made by desktop sign-in
- * may ask for labels (`400` otherwise); `agent` may only be `claude-code` or `codex`. A label grants nothing:
- * the token's roots stay the person's.
+ * may ask for labels (`400` otherwise); `agent` may only be `claude-code`, `codex` or
+ * `antigravity`. A label grants nothing: the token's roots stay the person's.
  */
 export function storageTokenLabels(actor: Actor, labels: StorageTokenLabels | undefined): { agent?: ActingAgent; device?: string } {
   const asked = labels ?? {};
@@ -63,7 +63,8 @@ export function storageTokenLabels(actor: Actor, labels: StorageTokenLabels | un
   }
   const result: { agent?: ActingAgent; device?: string } = {};
   if (asked.agent !== undefined) {
-    const agent = LABEL_AGENTS[asked.agent];
+    // Own keys only: "constructor" isn't an agent.
+    const agent = Object.hasOwn(LABEL_AGENTS, asked.agent) ? LABEL_AGENTS[asked.agent] : undefined;
     if (!agent) throw invalid(`agent must be one of: ${Object.keys(LABEL_AGENTS).join(', ')}.`);
     result.agent = agent;
   }
