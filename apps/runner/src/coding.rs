@@ -585,10 +585,6 @@ impl Coding {
         self.view.is_some()
             && ctx.is_coding()
             && (self.storage_url.is_some() || ctx.storage_url.is_some())
-            // A remote runner's chat runs get no storage token from the API yet, so on a
-            // server only task runs mount the view (contracts/run-locations.md, "The
-            // workspace's files there": the wider tokens).
-            && (self.host_view.is_none() || ctx.folder.is_some())
     }
 
     /// Ends a run that can't start because its context can't be read: its person left the
@@ -2589,6 +2585,44 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             Ended::Failed("This task works on acme/app, and this runner can't check repos out (its git proxy is off).".into())
         );
         assert!(setup.harness.seen.lock().unwrap().is_none());
+    }
+
+    /// A server's view on its host (contracts/run-locations.md, "The workspace's files there"):
+    /// chat runs mount it as task runs do, now that a `view: true` runner's chat runs get storage
+    /// tokens; a run with no storage service to read still copies nothing in.
+    #[tokio::test]
+    async fn on_a_server_chat_runs_mount_the_view_as_task_runs_do() {
+        let setup = setup(Box::new(|_run, _callbacks, _stop| {
+            Box::pin(async { unreachable!("no harness run") })
+        }))
+        .await;
+        let proxy = Arc::new(
+            crate::storage_proxy::StorageProxy::start(crate::storage_proxy::StorageProxyOptions {
+                host: "127.0.0.1".into(),
+                port: 0,
+                public_url: "http://127.0.0.1:4312/".into(),
+            })
+            .await
+            .unwrap(),
+        );
+        let coding = Coding {
+            view: Some(proxy.clone()),
+            host_view: Some(Arc::new(crate::host_view::HostViews {
+                helper: "/run/otterflo-view-helper/helper.sock".into(),
+                layout: crate::view_helper::Layout::for_data_dir(std::path::Path::new(
+                    "/var/lib/otterflo-runner",
+                )),
+                proxy,
+            })),
+            ..setup.coding
+        };
+        let task = context("x", (500.0, 30.0), 300.0);
+        assert!(coding.mounts_view(&task));
+        let mut chat: RunContext = (*task).clone();
+        chat.folder = None;
+        assert!(coding.mounts_view(&chat), "a chat run on a server");
+        chat.storage_url = None;
+        assert!(!coding.mounts_view(&chat), "no storage service to read");
     }
 
     /// A person's or a team's own server (contracts/run-locations.md, "Repos on a server"): no

@@ -12,7 +12,8 @@
 //!   bind-mounts the key's folder with `rslave`. A stand-in daemon (bindfs, the kernel path the
 //!   spikes used; `otterflo-fuse` itself is tested in its crate and on E2B) shows the files; when
 //!   it dies the agent gets `ENOTCONN`, once unmounted `EACCES`, and a daemon started again is seen
-//!   without a new sandbox. Under `runc` and `runsc`.
+//!   without a new sandbox. A task run's daemon writes only in its folder; a chat run's (its key a
+//!   session's) gets the whole tree and no write folder. Under `runc` and `runsc`.
 //! - **Repos** (contracts/run-locations.md, "Repos on a server"): a task's checkout in a sandbox
 //!   on its own `internal` network, through the runner's registry proxy (one more name, by
 //!   `CONNECT`) to the deployment's git proxy behind TLS (socat, with a test CA the image trusts),
@@ -200,6 +201,7 @@ const STAND_IN: &str = r#"#!/bin/sh
 op=$1; shift
 case "$op" in
 mount)
+  all="$*"
   uid=1000 gid=1000 control=""
   while [ $# -gt 1 ]; do
     case "$1" in
@@ -212,6 +214,7 @@ mount)
   done
   mnt=$1
   echo "$mnt" > "$(dirname "$control")/mnt"
+  echo "$all" > "$(dirname "$control")/args"
   bindfs -o allow_other --force-user="$uid" --force-group="$gid" "$FIXTURE" "$mnt" || exit 1
   echo '{"mounted":"'"$mnt"'","ms":1}'
   ;;
@@ -336,7 +339,7 @@ async fn a_view_on_the_host_reaches_the_sandbox_and_fails_closed_when_it_dies() 
             uid: 65534,
             gid: 65534,
             hide: vec![],
-            write_under: None,
+            write_under: Some("/Marketing".into()),
             holes: vec![],
         };
         let answer = ask(Request::Mount {
@@ -345,6 +348,18 @@ async fn a_view_on_the_host_reaches_the_sandbox_and_fails_closed_when_it_dies() 
         })
         .await;
         assert!(answer.ok, "{answer:?}");
+        let args = |key: &str| {
+            std::fs::read_to_string(layout.of(key).daemon.join("args")).unwrap_or_default()
+        };
+        let daemon = layout.of(&key).daemon;
+        assert!(
+            args(&key).contains("--write-under /Marketing"),
+            "args {:?}; {}: {}; log: {}",
+            args(&key),
+            daemon.display(),
+            sh_on_host(&format!("ls -la {} 2>&1 || true", daemon.display())),
+            std::fs::read_to_string(daemon.join("daemon.log")).unwrap_or_default()
+        );
         let seen = look().await;
         println!("SERVER {runtime}: the daemon started after the sandbox: {seen}");
         assert_eq!(seen, "hello from the view", "{runtime}");
@@ -372,7 +387,7 @@ async fn a_view_on_the_host_reaches_the_sandbox_and_fails_closed_when_it_dies() 
         // Started again: seen in the same sandbox.
         let answer = ask(Request::Mount {
             key: key.clone(),
-            mount,
+            mount: mount.clone(),
         })
         .await;
         assert!(answer.ok, "{answer:?}");
@@ -383,6 +398,51 @@ async fn a_view_on_the_host_reaches_the_sandbox_and_fails_closed_when_it_dies() 
         let answer = ask(Request::Remove { key: key.clone() }).await;
         assert!(answer.ok, "{answer:?}");
         assert!(!layout.of(&key).root.exists());
+
+        // A chat run on a server (its storage tokens are a `view: true` runner's): the whole tree
+        // at the top of the mount, where the agent works, and no write folder for the daemon.
+        let chat = format!(
+            "5f0c3a1e-0000-4000-8000-0000000000c{}",
+            if runtime == "runc" { 1 } else { 2 }
+        );
+        let answer = ask(Request::Prepare { key: chat.clone() }).await;
+        assert!(answer.ok, "{answer:?}");
+        let sandbox = provider(runtime, None)
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::None),
+                binds: vec![BindMount {
+                    source: layout.of(&chat).root.to_string_lossy().into_owned(),
+                    target: "/view".into(),
+                    read_only: false,
+                }],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let answer = ask(Request::Mount {
+            key: chat.clone(),
+            mount: MountArgs {
+                write_under: None,
+                ..mount.clone()
+            },
+        })
+        .await;
+        assert!(answer.ok, "{answer:?}");
+        assert!(!args(&chat).contains("--write-under"), "{}", args(&chat));
+        let workdir = otterflo_runner::host_view::workdir_for(None);
+        let top = run(
+            sandbox.as_ref(),
+            &format!("cd {workdir} && ls && cat Marketing/brief.md"),
+        )
+        .await;
+        println!(
+            "SERVER {runtime}: a chat run's view, at {workdir}: {}",
+            top.replace('\n', " | ")
+        );
+        assert_eq!(top, "Marketing\nhello from the view", "{runtime}");
+        sandbox.stop().await.unwrap();
+        let answer = ask(Request::Remove { key: chat.clone() }).await;
+        assert!(answer.ok, "{answer:?}");
     }
     served.abort();
     let _ = std::process::Command::new("umount")

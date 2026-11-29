@@ -469,6 +469,9 @@ impl Helper {
                 .folder(path, owner, mode)
                 .map_err(|e| format!("{} couldn't be made ({e})", path.display()))
         };
+        // The daemon passes through the parents, whatever umask made them first: root's, `0711`.
+        make(&self.layout.state, (0, 0), 0o711)?;
+        make(&self.layout.run, (0, 0), 0o711)?;
         make(&paths.root, (0, 0), 0o755)?;
         // Unmounted, the agent gets EACCES here, never an empty folder.
         if !self.system.is_mount_point(&paths.mnt) {
@@ -1023,6 +1026,9 @@ pub(crate) mod tests {
             at(&format!("/var/lib/otterflo-view/{KEY}/repos")),
             ((997, 997), 0o700)
         );
+        // Their parents, whatever umask made them: the daemon passes through.
+        assert_eq!(at("/var/lib/otterflo-view"), ((0, 0), 0o711));
+        assert_eq!(at("/run/otterflo-view"), ((0, 0), 0o711));
     }
 
     #[tokio::test]
