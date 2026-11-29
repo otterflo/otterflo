@@ -22,11 +22,14 @@ import {
   MACHINE_GONE,
   type MachineControl,
   type MachineEndReason,
+  type MachineOffReason,
   type MachineReport,
   type MachineSignIn,
   MACHINES_OFF,
   MACHINES_REPORT,
   maySignIn,
+  offNotice,
+  offStep,
   ONLY_YOU,
   RUNS_GOING,
   SIGNED_IN,
@@ -104,6 +107,8 @@ export class MachinesService {
   async signIn(actor: Actor, machineId: string): Promise<{ terminal: { id: string; expiresAt: Date } }> {
     const machine = await this.own(actor, machineId);
     if (machine.state === 'gone') throw conflict(MACHINE_GONE);
+    const off = offNotice(machine);
+    if (off) throw conflict(off.message);
     const open = this.terminals.openOf(machine.id);
     if (open) throw new AppError('terminal_open', TERMINAL_OPEN, 409, { terminalId: open.id });
     if (!maySignIn(machine)) throw new AppError('signed_in', SIGNED_IN, 409);
@@ -167,30 +172,46 @@ export class MachinesService {
   }
 
   /**
-   * Forgets, with a sign-out first, the machines Otterflo no longer offers their person: they left
-   * the workspace (`access_lost`), the workspace turned Claude Code off, or the server stopped
-   * offering machines (`turned_off`). Every minute, on one API instance at a time.
+   * Every minute, on one API instance at a time ("Turned off"):
+   * - forgets, with a sign-out first, the machines of people who left their workspace (`access_lost`);
+   * - turns off the machines of a workspace that turned Claude Code off, or of a server that stopped
+   *   offering machines: they pause and take no runs, and their person sees when they go;
+   * - turns them back on as they were when that ends, and forgets those still off after 7 days
+   *   (`turned_off`).
+   * An accidental change of a setting never wipes anyone's sign-in at once.
    */
-  async sweep(): Promise<{ accessLost: number; turnedOff: number }> {
+  async sweep(now = new Date()): Promise<{ accessLost: number; turnedOff: number; turnedOn: number; forgotten: number }> {
     const left: Array<{ id: string }> = await this.dataSource.query(
       `SELECT "m"."id" FROM "machines" "m" LEFT JOIN "workspace_members" "wm" ON "wm"."workspace_id" = "m"."workspace_id" AND "wm"."user_id" = "m"."user_id"
        WHERE "m"."state" <> 'gone' AND "wm"."user_id" IS NULL`,
     );
     for (const { id } of left) await this.forgetFor(id, 'access_lost');
-    const live = await this.machines.find({ where: { state: Not('gone') }, select: { id: true, workspaceId: true } });
-    let turnedOff = 0;
-    const off = new Map<string, boolean>();
+    const gone = new Set(left.map((row) => row.id));
+    const live = await this.machines.find({ where: { state: Not('gone') }, select: { id: true, workspaceId: true, offSince: true, offReason: true } });
+    const counts = { accessLost: left.length, turnedOff: 0, turnedOn: 0, forgotten: 0 };
+    const offIn = new Map<string, MachineOffReason | null>();
     for (const machine of live) {
-      if (left.some((gone) => gone.id === machine.id)) continue;
-      if (!off.has(machine.workspaceId)) {
-        off.set(machine.workspaceId, !this.env.MACHINES || (await this.agentSettings.disabledAgents(machine.workspaceId)).includes(CLAUDE_CODE));
-      }
-      if (off.get(machine.workspaceId)) {
+      if (gone.has(machine.id)) continue;
+      if (!offIn.has(machine.workspaceId)) offIn.set(machine.workspaceId, await this.offReasonOf(machine.workspaceId));
+      const step = offStep(machine, offIn.get(machine.workspaceId) ?? null, now.getTime());
+      if (step.kind === 'off') {
+        if (!machine.offSince) counts.turnedOff += 1;
+        await this.machines.update({ id: machine.id, state: Not('gone') }, { offSince: machine.offSince ?? now, offReason: step.reason });
+      } else if (step.kind === 'on') {
+        counts.turnedOn += 1;
+        await this.machines.update({ id: machine.id }, { offSince: null, offReason: null });
+      } else if (step.kind === 'forget') {
+        counts.forgotten += 1;
         await this.forgetFor(machine.id, 'turned_off');
-        turnedOff += 1;
       }
     }
-    return { accessLost: left.length, turnedOff };
+    return counts;
+  }
+
+  /** Why a workspace's machines are off now: the server's `MACHINES`, then the workspace's Claude Code switch. */
+  private async offReasonOf(workspaceId: string): Promise<MachineOffReason | null> {
+    if (!this.env.MACHINES) return 'server';
+    return (await this.agentSettings.disabledAgents(workspaceId)).includes(CLAUDE_CODE) ? 'workspace' : null;
   }
 
   /** `POST /internal/machines/:machineId/state`: what the runner says became of the machine. */
@@ -235,6 +256,7 @@ export class MachinesService {
       lastUsedAt: machine.lastUsedAt,
       expiresAt: expiresAt(machine, this.env.MACHINE_RETENTION_DAYS),
       createdAt: machine.createdAt,
+      off: machine.state === 'gone' ? null : offNotice(machine),
       endedAt: machine.endedAt,
       endReason: machine.endReason,
     };

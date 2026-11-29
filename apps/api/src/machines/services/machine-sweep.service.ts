@@ -12,8 +12,9 @@ const SWEEP_LOCK_MS = 50_000;
 const missingTable = (error: unknown) => (error as { driverError?: { code?: string }; code?: string })?.driverError?.code === '42P01';
 
 /**
- * Forgets the machines of people who left their workspace, and of workspaces or a server that
- * turned them off (`MachinesService.sweep`), every minute, on one API instance at a time.
+ * Forgets the machines of people who left their workspace, and turns off, back on or, after 7
+ * days off, forgets those of workspaces or a server that turned them off (`MachinesService.sweep`),
+ * every minute, on one API instance at a time.
  */
 @Injectable()
 export class MachineSweepService implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -47,7 +48,7 @@ export class MachineSweepService implements OnApplicationBootstrap, BeforeApplic
   }
 
   /** Sweeps unless another instance is: null then (or while Redis is away). */
-  async runIfFree(): Promise<{ accessLost: number; turnedOff: number } | null> {
+  async runIfFree(): Promise<{ accessLost: number; turnedOff: number; turnedOn: number; forgotten: number } | null> {
     let taken: string | null;
     try {
       taken = await this.redis.client.set(SWEEP_LOCK_KEY, this.instance, 'PX', SWEEP_LOCK_MS, 'NX');
@@ -56,8 +57,10 @@ export class MachineSweepService implements OnApplicationBootstrap, BeforeApplic
     }
     if (taken !== 'OK') return null;
     const forgotten = await this.machines.sweep();
-    if (forgotten.accessLost || forgotten.turnedOff) {
-      this.logger.log(`Machines sweep: forgot ${forgotten.accessLost} whose person left the workspace, ${forgotten.turnedOff} turned off.`);
+    if (Object.values(forgotten).some(Boolean)) {
+      this.logger.log(
+        `Machines sweep: forgot ${forgotten.accessLost} whose person left the workspace and ${forgotten.forgotten} off for 7 days; turned ${forgotten.turnedOff} off and ${forgotten.turnedOn} back on.`,
+      );
     }
     return forgotten;
   }

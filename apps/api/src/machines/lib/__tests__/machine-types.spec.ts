@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, cleanAccount, expiresAt, inputLines, maySignIn, RENEW_MS } from '../machine-types.js';
+import { changesOf, cleanAccount, expiresAt, inputLines, maySignIn, OFF_GRACE_MS, offNotice, offStep, RENEW_MS } from '../machine-types.js';
 
 const DAY = 24 * 3_600_000;
 
@@ -75,5 +75,38 @@ describe("the terminal's input, as the runner reads it", () => {
     expect(inputLines({ data: 'abc#123\r' })).toEqual([JSON.stringify({ data: Buffer.from('abc#123\r').toString('base64') })]);
     expect(inputLines({ cols: 120, rows: 40 })).toEqual(['{"cols":120,"rows":40}']);
     expect(inputLines({ data: '' })).toEqual([]);
+  });
+});
+
+describe('a machine turned off', () => {
+  const since = new Date('2026-11-28T12:00:00Z');
+  const now = since.getTime();
+
+  it('goes off when the server or the workspace turns machines off, and back on as it was', () => {
+    const on = { offReason: null, offSince: null };
+    expect(offStep(on, null, now)).toEqual({ kind: 'none' });
+    expect(offStep(on, 'workspace', now)).toEqual({ kind: 'off', reason: 'workspace' });
+    expect(offStep({ offReason: 'workspace', offSince: since }, null, now + DAY)).toEqual({ kind: 'on' });
+  });
+
+  it('is forgotten only after 7 days still off, whichever turned it off', () => {
+    const off = { offReason: 'workspace' as const, offSince: since };
+    expect(offStep(off, 'workspace', now + OFF_GRACE_MS - 1)).toEqual({ kind: 'none' });
+    // The server turned off too: the notice says so, and the clock runs on from the first day.
+    expect(offStep(off, 'server', now + DAY)).toEqual({ kind: 'off', reason: 'server' });
+    expect(offStep(off, 'server', now + OFF_GRACE_MS)).toEqual({ kind: 'forget' });
+  });
+
+  it('tells its person why, and the day it is deleted', () => {
+    expect(offNotice({ offReason: 'workspace', offSince: since })).toEqual({
+      reason: 'workspace',
+      since,
+      deletesAt: new Date(now + OFF_GRACE_MS),
+      message: "Your cloud machine is off because this workspace turned Claude Code off. It's deleted on December 5, 2026 unless it's turned back on.",
+    });
+    expect(offNotice({ offReason: 'server', offSince: since })!.message).toBe(
+      "Your cloud machine is off because this server stopped offering cloud machines. It's deleted on December 5, 2026 unless it's turned back on.",
+    );
+    expect(offNotice({ offReason: null, offSince: null })).toBeNull();
   });
 });

@@ -103,6 +103,9 @@ describe('MCP server (e2e)', () => {
       'describe_plugin_api',
       'get_plugin_result',
       'run_plugin_api',
+      // contracts/agents-anywhere.md, "Instructions": test/instructions.e2e-spec.ts covers these.
+      'get_instructions',
+      'update_instructions',
     ]);
   });
 

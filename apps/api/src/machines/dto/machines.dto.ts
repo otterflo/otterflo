@@ -1,6 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
-import { MACHINE_END_REASONS, MACHINE_STATES, type MachineEndReason, type MachineSignIn, type MachineState } from '../lib/machine-types.js';
+import {
+  MACHINE_END_REASONS,
+  MACHINE_OFF_REASONS,
+  MACHINE_STATES,
+  type MachineEndReason,
+  type MachineOffReason,
+  type MachineSignIn,
+  type MachineState,
+} from '../lib/machine-types.js';
 
 class MachinePersonDto {
   @ApiProperty({ format: 'uuid' })
@@ -22,6 +30,20 @@ class MachineAccountDto {
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true, description: "The latest date Claude Code expects its sign-in to end, or null when it doesn't say." })
   loginExpiresAt: string | null;
+}
+
+class MachineOffDto {
+  @ApiProperty({ enum: MACHINE_OFF_REASONS, description: '`server`: this server stopped offering cloud machines; `workspace`: the workspace turned Claude Code off.' })
+  reason: MachineOffReason;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  since: Date;
+
+  @ApiProperty({ type: String, format: 'date-time', description: 'It is deleted then, with a sign-out first, unless it is turned back on.' })
+  deletesAt: Date;
+
+  @ApiProperty({ example: "Your cloud machine is off because this workspace turned Claude Code off. It's deleted on December 5, 2026 unless it's turned back on." })
+  message: string;
 }
 
 /** A person's cloud machine (contracts/agent-runs.md, "Machine"). */
@@ -58,6 +80,9 @@ export class MachineDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
+
+  @ApiProperty({ type: MachineOffDto, nullable: true, description: 'While the server or the workspace turned machines off: it is paused, takes no runs, and is deleted after 7 days still off.' })
+  off: MachineOffDto | null;
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   endedAt: Date | null;

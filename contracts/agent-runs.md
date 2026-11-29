@@ -740,7 +740,8 @@ Anthropic's terms for hosting Claude Code are at code.claude.com/docs/en/legal-a
 | `runs` | Its runs going now (`[runId]`) |
 | `lastUsedAt` | When a run or a sign-in last started or ended in it |
 | `expiresAt` | `lastUsedAt` plus `MACHINE_RETENTION_DAYS` ("Retention"), or null once it is `gone` |
-| `createdAt`, `endedAt`, `endReason` | `endReason`: `forgotten`, `expired`, `sandbox_lost`, `access_lost` (its person left the workspace), `turned_off` (the workspace turned Claude Code off, or the server stopped offering machines), or null while it lasts |
+| `off` | `{ reason, since, deletesAt, message }` while the server or the workspace turned machines off ("Turned off"), or null |
+| `createdAt`, `endedAt`, `endReason` | `endReason`: `forgotten`, `expired`, `sandbox_lost`, `access_lost` (its person left the workspace), `turned_off` (still off 7 days after the workspace turned Claude Code off or the server stopped offering machines, "Turned off"), or null while it lasts |
 
 The E2B sandbox's id, its access tokens and its traffic token stay in the runner's memory and records: the API never stores or returns them.
 
@@ -833,7 +834,17 @@ During a run, the adapter's own reports say the same (`_auth/status_update`, `{ 
 
 - **Sign out** (`POST …/sign-out`) runs Claude Code's `claude auth logout` in the machine: Claude Code removes its sign-in and revokes it with Anthropic. The machine, its boxes and their files stay; the next run asks to sign in again.
 - **Forget this machine** (`DELETE /v1/machines/:machineId`) ends its runs ("Your cloud machine was forgotten, so this run ended."), closes its terminal, runs `claude auth logout` in it (at most 15 seconds; a machine that can't be woken skips it), then deletes the sandbox at E2B: its disk, its memory, its boxes, what was installed in them and Claude Code's sign-in go with it. Its sessions end (`machine_gone`), and it is `gone` (`forgotten`). The confirmation says what goes.
-- Otterflo forgets a machine the same way, sign-out first, when its person leaves the workspace (`access_lost`), when the workspace turns Claude Code off or the server stops offering machines (`turned_off`), and after `MACHINE_RETENTION_DAYS` unused (`expired`).
+- Otterflo forgets a machine the same way, sign-out first, when its person leaves the workspace (`access_lost`, at once) and after `MACHINE_RETENTION_DAYS` unused (`expired`).
+
+### Turned off
+
+**Decided 2026-11-28 (the lead): a change of a setting never wipes anyone's sign-in at once.** When the server stops offering machines (`MACHINES` off) or the workspace turns Claude Code off, each machine there is **off**, not forgotten:
+
+- **Off:** it pauses (the runner's idle pause; runs already going end as they would) and takes no runs and no sign-in (`409`, with the notice below). Sign out and Forget this machine still work.
+- **The notice:** the machine's `off` reads `{ reason, since, deletesAt, message }`, `reason` `server` or `workspace`, and its person sees the message on the machine's card: "Your cloud machine is off because this workspace turned Claude Code off. It's deleted on December 5, 2026 unless it's turned back on." (or "…because this server stopped offering cloud machines…"). The day is in UTC.
+- **Back on within 7 days:** the machine is as it was, its boxes and its Claude sign-in included; `off` is null again.
+- **Still off after 7 days** (from the first day it went off, whichever reason holds then): forgotten, sign-out first, `turned_off`.
+- The API's sweep decides it every minute, on one instance at a time, after it forgets the machines of people who left.
 
 ### Network
 
@@ -866,7 +877,7 @@ A machine runs on `internal` unless a run on it may use the web (as "A coding ag
 2. Started by the person themselves, signed in: a start with an API key, or by an agent's run token acting for them (an MCP tool), is `403`, "Only you can send work to your cloud machine, from Otterflo itself: not with an API key, and not from an agent."
 3. The server offers machines (`MACHINES=on`): otherwise `400` `machines_off`.
 4. The agent is Claude Code (harness `claude-code`): otherwise `400`, "Only Claude Code runs on your cloud machine, with your own Claude plan. Pick Claude Code, or run <agent> in Otterflo cloud." A workspace that turned Claude Code off refuses it as everywhere.
-5. The person has a machine in the run's workspace that isn't `gone`: otherwise `400` `no_machine`, "Set up your cloud machine and sign in to Claude first."
+5. The person has a machine in the run's workspace that isn't `gone`: otherwise `400` `no_machine`, "Set up your cloud machine and sign in to Claude first." A machine that is off ("Turned off") refuses it: `409`, with its notice.
 6. Its last probe says `signed_in`: otherwise `400` `machine_signed_out`, "Sign in to Claude in your cloud machine first." The runner checks again when the run starts.
 7. The workspace's `maxRunMode` caps the mode, as for every run (`403`).
 
@@ -928,14 +939,14 @@ As "A coding agent's run", with these differences:
 |---|---|---|
 | **M0** | Proven on E2B before anything is built: boxes, the view in a box, the adapter signed out, the sign-in terminal, the network change, pause and resume; the hardening spike; the founder's real sign-in (`apps/runner/tests/e2b_machine.rs`) | Done 2026-11-28 |
 | **M1: the runner** | `apps/runner/src/machines.rs` (records, the machine's lifecycle, sweeps, the control stream, the account probe, a run's machine), `machine_box.rs` (boxes, the command namespace and its wrapper, the box as a sandbox), `machine_terminal.rs` (the sign-in terminal and its relay), `machine_network.rs` (Anthropic's hosts, pins, the run's network). Small edits beside them: the template (`bubblewrap`, tag `start-2`), `agents.rs` (the environment and settings of "A run on the machine"), `sandbox.rs` and `e2b.rs` (pseudo-terminals, the network change, machines' create settings, pins), and routing in `harness.rs`, `coding.rs`, `acp.rs`, `protocol.rs`, `config.rs`, `runner.rs`, `api.rs` and `secrets.rs`. Hardening's runner side: commands kept from the sign-in, and token-shaped text masked in the run's events, kept out of save-back and refused in pushes | Built 2026-11-28, not committed; run on E2B by `apps/runner/scripts/e2b-machine.sh m1`: the machine's create settings, boxes and their command namespaces, the view in a box, a signed-out run, Claude Code through the runner's settings and wrapper, save-back's refusal, the sign-in terminal through a fake API instance, the sweep's pause and a wake, and forgetting |
-| **M2: the API** | The `machines` module and its endpoints, `POST /internal/machines/:machineId/state`, the terminal's relay (the API's side), `where: "machine"` and its checks, sessions' machine keys, routines' refusal, `planLimit`; hardening's API side: token-shaped text refused by `write_file` and the other MCP tools that write, posts and plugin calls, and left out of MCP results the API keeps | Building: the `machines` module (endpoints, internal state, the relay, the sweep for `access_lost` and `turned_off`, migration `1795913900100-Machines`) and the token-shaped refusal of MCP calls are built and tested (`apps/api/test/machines.e2e-spec.ts`); `where: "machine"`, sessions' keys, routines' refusal, `planLimit` and ending a forgotten machine's runs wait for the runs step |
+| **M2: the API** | The `machines` module and its endpoints, `POST /internal/machines/:machineId/state`, the terminal's relay (the API's side), `where: "machine"` and its checks, sessions' machine keys, routines' refusal, `planLimit`; hardening's API side: token-shaped text refused by `write_file` and the other MCP tools that write, posts and plugin calls, and left out of MCP results the API keeps | Building: the `machines` module (endpoints, internal state, the relay, the sweep for `access_lost` and the 7 days off of "Turned off", migrations `1795913900100-Machines` and `1795913900200-MachineOff`) and the token-shaped refusal of MCP calls are built and tested (`apps/api/test/machines.e2e-spec.ts`); `where: "machine"`, sessions' keys, routines' refusal, `planLimit` and ending a forgotten machine's runs wait for the runs step |
 | **M3: the web app** | The machine's card, the sign-in terminal, the picker's rows, "Your Claude plan" on runs | After M2 |
 
 ### Settings
 
 | Variable | Default | Where |
 |---|---|---|
-| `MACHINES` | `off` | API and runner: `on` offers cloud machines (the API's `MACHINES=true`). Needs an E2B runner (`SANDBOX_PROVIDER=e2b`) with `REGISTRY_PROXY_PUBLIC_URL` ("Claude Code at sandbox start"). The runner reports `sandbox:machines|<runner>` in `otterflo:agents:available` beside `claude-code|<runner>`, and the API sets a machine up only while one does (`claude_code_unavailable` otherwise). Turned off on the API, it forgets every machine (`turned_off`) |
+| `MACHINES` | `off` | API and runner: `on` offers cloud machines (the API's `MACHINES=true`). Needs an E2B runner (`SANDBOX_PROVIDER=e2b`) with `REGISTRY_PROXY_PUBLIC_URL` ("Claude Code at sandbox start"). The runner reports `sandbox:machines|<runner>` in `otterflo:agents:available` beside `claude-code|<runner>`, and the API sets a machine up only while one does (`claude_code_unavailable` otherwise). Turned off on the API, every machine is off for 7 days, then forgotten ("Turned off") |
 | `API_INSTANCE_URL` | `API_INTERNAL_URL` | API: this instance as the runner reaches it, the `apiInstance` of its terminals. A terminal lives in the memory of the instance that opened it: with several instances, each sets its own, and a person's terminal requests reach the instance that opened it (sticky by machine) |
 | `MACHINE_IDLE_SECONDS` | `120` | Runner |
 | `MACHINE_RETENTION_DAYS` | `30` | API and runner: set it the same in both |

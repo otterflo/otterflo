@@ -12,6 +12,16 @@ export type MachineSignIn = (typeof MACHINE_SIGN_INS)[number] | 'signing_in';
 export const MACHINE_END_REASONS = ['forgotten', 'expired', 'sandbox_lost', 'access_lost', 'turned_off'] as const;
 export type MachineEndReason = (typeof MACHINE_END_REASONS)[number];
 
+/**
+ * Why a machine is off ("Turned off"): the server stopped offering machines (`MACHINES` off), or
+ * the workspace turned Claude Code off. An off machine pauses and takes no runs; after
+ * OFF_GRACE_MS still off it is forgotten (`turned_off`), and turned back on before then it is as
+ * it was.
+ */
+export const MACHINE_OFF_REASONS = ['server', 'workspace'] as const;
+export type MachineOffReason = (typeof MACHINE_OFF_REASONS)[number];
+export const OFF_GRACE_MS = 7 * 24 * 60 * 60_000;
+
 /** API to runner: ids only, never a terminal's bytes (contracts/agent-runs.md, "Runner protocol for machines"). */
 export const MACHINE_CONTROL_STREAM = 'otterflo:machine-control';
 export type MachineControl = 'create' | 'terminal.open' | 'terminal.close' | 'sign-out' | 'forget';
@@ -42,6 +52,10 @@ export const RUNS_GOING = 'Runs are going on your cloud machine. Sign out once t
 export const MACHINE_GONE = 'Your cloud machine is gone. Set it up again and sign in to Claude.';
 export const TERMINAL_ENDED = 'This sign-in ended. Start a new one.';
 export const TERMINAL_DIDNT_START = "Your cloud machine didn't start its sign-in. Try again.";
+const OFF_BECAUSE: Record<MachineOffReason, string> = {
+  server: 'this server stopped offering cloud machines',
+  workspace: 'this workspace turned Claude Code off',
+};
 
 /** What the account probe keeps (contracts/agent-runs.md, "The account"). Never a token. */
 export interface MachineAccount {
@@ -147,4 +161,40 @@ export function inputLines(input: { data?: string; cols?: number; rows?: number 
   if (typeof input.data === 'string' && input.data.length) lines.push(JSON.stringify({ data: Buffer.from(input.data, 'utf8').toString('base64') }));
   if (typeof input.cols === 'number' && typeof input.rows === 'number') lines.push(JSON.stringify({ cols: input.cols, rows: input.rows }));
   return lines;
+}
+
+/** What the machine's card says while it is off, and when it goes. */
+export interface MachineOff {
+  reason: MachineOffReason;
+  since: Date;
+  deletesAt: Date;
+  message: string;
+}
+
+/** "December 5, 2026", in UTC: the day an off machine is deleted. */
+export function dayOf(date: Date): string {
+  return date.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+/** The notice of an off machine, or null while it is on. */
+export function offNotice(machine: { offReason: MachineOffReason | null; offSince: Date | null }): MachineOff | null {
+  if (!machine.offReason || !machine.offSince) return null;
+  const deletesAt = new Date(machine.offSince.getTime() + OFF_GRACE_MS);
+  return {
+    reason: machine.offReason,
+    since: machine.offSince,
+    deletesAt,
+    message: `Your cloud machine is off because ${OFF_BECAUSE[machine.offReason]}. It's deleted on ${dayOf(deletesAt)} unless it's turned back on.`,
+  };
+}
+
+/** What the sweep does to a live machine, given why it should be off now (null: it should be on). */
+export type OffStep = { kind: 'none' } | { kind: 'off'; reason: MachineOffReason } | { kind: 'on' } | { kind: 'forget' };
+
+export function offStep(machine: { offReason: MachineOffReason | null; offSince: Date | null }, offNow: MachineOffReason | null, now = Date.now()): OffStep {
+  if (!offNow) return machine.offSince ? { kind: 'on' } : { kind: 'none' };
+  if (!machine.offSince) return { kind: 'off', reason: offNow };
+  if (now - machine.offSince.getTime() >= OFF_GRACE_MS) return { kind: 'forget' };
+  // Still off, maybe for the other reason now: the notice says the current one, the clock runs on.
+  return machine.offReason === offNow ? { kind: 'none' } : { kind: 'off', reason: offNow };
 }

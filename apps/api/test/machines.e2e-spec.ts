@@ -171,6 +171,7 @@ describe('cloud machines (e2e)', () => {
       lastUsedAt: expect.any(String),
       expiresAt: expect.any(String),
       createdAt: expect.any(String),
+      off: null,
       endedAt: null,
       endReason: null,
     });
@@ -285,24 +286,52 @@ describe('cloud machines (e2e)', () => {
     await controls();
   });
 
-  it('forgets the machines of people who left, and of a workspace that turned Claude Code off', async () => {
+  it('forgets the machines of people who left at once', async () => {
     const { MachinesService } = await import('../src/machines/services/machines.service.js');
     const sams = (await sam.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(201)).body.id as string;
     await controls();
     await t.db.query(`DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, sam.userId]);
-    expect(await t.app.get(MachinesService).sweep()).toEqual({ accessLost: 1, turnedOff: 0 });
-    expect(await controls()).toEqual([{ machineId: sams, type: 'forget' }]);
+    // Counts take in what other runs of this suite left in the shared database too.
+    expect((await t.app.get(MachinesService).sweep()).accessLost).toBeGreaterThanOrEqual(1);
+    expect(await controls()).toContainEqual({ machineId: sams, type: 'forget' });
     expect((await t.db.query(`SELECT state, end_reason FROM machines WHERE id = $1`, [sams])).rows[0]).toEqual({ state: 'gone', end_reason: 'access_lost' });
+  });
+
+  it('turns machines off for 7 days when the workspace turns Claude Code off, and back on as they were', async () => {
+    const { MachinesService } = await import('../src/machines/services/machines.service.js');
+    const sweep = () => t.app.get(MachinesService).sweep();
+    await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max' } });
 
     await alex.agent.patch(`/v1/workspaces/${workspaceId}/agents/claude-code`).send({ enabled: false }).expect(200);
-    const refused = await alex.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(200);
-    expect(refused.body.id).toBe(machineId);
-    expect(await t.app.get(MachinesService).sweep()).toEqual({ accessLost: 0, turnedOff: 1 });
-    expect(await controls()).toEqual([{ machineId, type: 'forget' }]);
+    expect((await sweep()).turnedOff).toBeGreaterThanOrEqual(1);
+    expect(await controls()).toEqual([]);
+    const off = (await mine())!;
+    expect(off).toMatchObject({ id: machineId, state: 'ready', signIn: 'signed_in', off: { reason: 'workspace', since: expect.any(String), deletesAt: expect.any(String) } });
+    expect(Date.parse(off.off.deletesAt) - Date.parse(off.off.since)).toBe(7 * 24 * 3_600_000);
+    expect(off.off.message).toMatch(/^Your cloud machine is off because this workspace turned Claude Code off\. It's deleted on [A-Z][a-z]+ \d{1,2}, \d{4} unless it's turned back on\.$/);
+    const refused = await alex.agent.post(`/v1/machines/${machineId}/sign-in`).expect(409);
+    expect(refused.body.error.message).toBe(off.off.message);
+    // A new one can't be set up while it is off; the one there is answered.
+    expect((await alex.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(200)).body.id).toBe(machineId);
+    const since = (await t.db.query(`SELECT off_since FROM machines WHERE id = $1`, [machineId])).rows[0].off_since as Date;
+    await sweep();
+    expect((await t.db.query(`SELECT off_since FROM machines WHERE id = $1`, [machineId])).rows[0].off_since).toEqual(since);
+
+    // Turned back on within the 7 days: as it was, sign-in and all.
+    await alex.agent.patch(`/v1/workspaces/${workspaceId}/agents/claude-code`).send({ enabled: true }).expect(200);
+    expect((await sweep()).turnedOn).toBeGreaterThanOrEqual(1);
+    expect(await mine()).toMatchObject({ id: machineId, state: 'ready', signIn: 'signed_in', off: null, endReason: null });
+
+    // Off again, and still off 7 days later: forgotten, with the runner's sign-out first.
+    await alex.agent.patch(`/v1/workspaces/${workspaceId}/agents/claude-code`).send({ enabled: false }).expect(200);
+    expect((await sweep()).turnedOff).toBeGreaterThanOrEqual(1);
+    await t.db.query(`UPDATE machines SET off_since = now() - interval '7 days 1 minute' WHERE id = $1`, [machineId]);
+    expect((await sweep()).forgotten).toBeGreaterThanOrEqual(1);
+    expect(await controls()).toContainEqual({ machineId, type: 'forget' });
+    expect((await t.db.query(`SELECT state, end_reason FROM machines WHERE id = $1`, [machineId])).rows[0]).toEqual({ state: 'gone', end_reason: 'turned_off' });
     expect(await mine()).toBeNull();
-    const off = await alex.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(400);
-    expect(off.body.error).toMatchObject({ code: 'claude_code_unavailable', message: 'This workspace turned Claude Code off.' });
-    expect(await t.app.get(MachinesService).sweep()).toEqual({ accessLost: 0, turnedOff: 0 });
+    const closed = await alex.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(400);
+    expect(closed.body.error).toMatchObject({ code: 'claude_code_unavailable', message: 'This workspace turned Claude Code off.' });
     await runnerReports(false);
   });
 });

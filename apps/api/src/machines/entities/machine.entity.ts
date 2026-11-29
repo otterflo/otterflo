@@ -3,10 +3,12 @@ import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import {
   MACHINE_END_REASONS,
+  MACHINE_OFF_REASONS,
   MACHINE_SIGN_INS,
   MACHINE_STATES,
   type MachineAccount,
   type MachineEndReason,
+  type MachineOffReason,
   type MachineState,
 } from '../lib/machine-types.js';
 
@@ -22,6 +24,7 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
 @Check(`"state" IN (${list(MACHINE_STATES)})`)
 @Check(`"sign_in" IN (${list(MACHINE_SIGN_INS)})`)
 @Check(`"end_reason" IS NULL OR "end_reason" IN (${list(MACHINE_END_REASONS)})`)
+@Check(`"off_reason" IS NULL OR "off_reason" IN (${list(MACHINE_OFF_REASONS)})`)
 export class Machine {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -63,6 +66,13 @@ export class Machine {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
+
+  /** Since when it is off (the server or the workspace turned machines off), or null while on. */
+  @Column({ type: 'timestamptz', nullable: true })
+  offSince: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  offReason: MachineOffReason | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   endedAt: Date | null;

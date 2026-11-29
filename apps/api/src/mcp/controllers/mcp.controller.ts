@@ -43,6 +43,8 @@ import { RunnersService } from '../../runners/services/runners.service.js';
 import { guardRepoFolders } from '../../github/lib/repo-folder-guard.js';
 import { RepoMountsService } from '../../github/services/repo-mounts.service.js';
 import { PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
+import { InstructionToolsService } from '../../instructions/services/instruction-tools.service.js';
+import { machineTokenRefusal } from '../../machines/lib/anthropic-tokens.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 
 const SESSION_HEADER = 'mcp-session-id';
@@ -144,6 +146,7 @@ export class McpController {
     private readonly repoMounts: RepoMountsService,
     private readonly documentTools: DocumentToolsService,
     private readonly pluginCalls: PluginCallsService,
+    private readonly instructionTools: InstructionToolsService,
   ) {}
 
   @Post()
@@ -185,6 +188,13 @@ export class McpController {
     const call = gate ? calledTool(body) : null;
     if (gate && call && gate.isOff(call.name)) {
       res.status(200).json({ jsonrpc: '2.0', id: call.id ?? null, result: offResult(call.name) });
+      return;
+    }
+    // A run on a person's cloud machine: a call whose arguments hold token-shaped text is refused
+    // (contracts/agent-runs.md, "A person's cloud machine", Hardening).
+    const refused = run && usesTools(body) ? machineTokenRefusal(await run(), body) : null;
+    if (refused) {
+      res.status(200).json(refused);
       return;
     }
     const server = createMcpServer(
@@ -264,6 +274,8 @@ export class McpController {
             : null,
           signal: hangUp.signal,
         }),
+      // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
+      () => this.instructionTools.for({ actor, agent, run, team, signal: hangUp.signal }),
     );
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
