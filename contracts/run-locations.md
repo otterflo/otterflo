@@ -1,16 +1,40 @@
 # Run locations
 
-**Status: Proposed 2026-11-28 (stream RL: contract and research only, nothing built).** The founder's direction, 2026-11-28: "I want to support on my Mac, any server if they want to run it on their own servers, or on a sandbox we provide." A run goes to one of three locations: the person's laptop, a server (the person's own or a team's), or Otterflo's sandboxes. Each person sets an order. A run whose first location is asleep or offline goes to the next one, and it never moves from the person's plan to someone's money unless they allowed that beforehand.
+**Status: Proposed 2026-11-28 (stream RL: contract and research only, nothing built). The founder answered its questions the same day ("Decided"), and stream 0's spikes ran the same day ("What the spikes found"). It stays Proposed until the last two checks report: self-hosted E2B on a KVM host, and one real sign-in in a profile.** The founder's direction, 2026-11-28: "I want to support on my Mac, any server if they want to run it on their own servers, or on a sandbox we provide." A run goes to one of three locations: the person's laptop, a server (the person's own or a team's), or Otterflo's sandboxes. Each person sets an order. A run whose first location is asleep or offline goes to the next one, and it never moves from the person's plan to someone's money unless they allowed that beforehand.
 
 It builds on remote runners and a person's Mac (`contracts/remote-runners.md`), runs, sessions, E2B and a person's cloud machine (`contracts/agent-runs.md`), Run my tasks on this Mac (`contracts/desktop.md`), the workspace view (`contracts/workspace-view.md`), the generated files and one MCP server everywhere (`contracts/agents-anywhere.md`), spend (`contracts/spend.md`) and Otterflo Cloud's billing hooks (`contracts/cloud-services.md`). Those contracts have one-line pointers here until this is built.
 
 The rules above everything else:
 
-1. **Only runs a person starts themselves use their own plan** (Claude, ChatGPT, Google), and only at a location that is theirs: their Mac, their own server, their cloud machine. Routines, teammates' runs, and starts made with an API key or by an agent over MCP use API keys, on a team's server or in Otterflo cloud.
+1. **Only runs a person starts themselves use their own plan** (Claude, ChatGPT, Google), and only through a sign-in that is theirs alone: on their Mac, their own server, their cloud machine, or their own profile on a team's server ("Profiles on a team server"). One login never serves anyone else's runs. Routines, teammates' runs, and starts made with an API key or by an agent over MCP use API keys, on a team's server or in Otterflo cloud.
 2. **Who pays never changes silently.** Every location says whether a run there uses the person's plan or API keys, and whether it uses a computer the person or team runs or Otterflo's sandbox time ("Billing of a location"). A fallback that would start costing money happens only when the person allowed it beforehand; otherwise the run waits, and the person can move it with one tap.
 3. **Otterflo never touches a plan's sign-in,** wherever it lives. The agent's own CLI signs in through its maker's own flow, on the machine it runs on, and Otterflo keeps only the method, email and plan it reports.
 4. **A run that moved says so:** in the run, its chat or task, and, when someone has to decide, the Inbox.
 5. **Admins set the bounds:** which locations people may use, whether fallbacks may spend the workspace's money, and where Otterflo's own runs go.
+
+## Decided (2026-11-28)
+
+The founder answered the open questions on the decisions page. Each is applied below.
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Moving a working run when its place goes away | **Move after 2 minutes**; a Mac run with repo changes asks first |
+| 2 | Fallbacks that cost | **Wait by default** |
+| 3 | A busy Mac | **Waits** |
+| 4 | Rerouting before a run starts | **Only Automatic reroutes** |
+| 5 | Fallbacks onto the workspace's keys | **Admins can block them** (`keysFallback`) |
+| 6 | gVisor | **Yes:** the default on team servers (a security change, approved) |
+| 7 | The view's daemon on the server's host, and wider storage tokens for remote runners | **Yes** (security changes, approved) |
+| 8 | Sandboxes on personal servers reach the agents' own hosts through the runner | **Yes** (a security change, approved) |
+| 9 | Personal-plan agents on team servers | **Allowed, per person** (not refused): each teammate signs in their own account in a profile of their own, used by their own runs only ("Profiles on a team server"). The lead is confirming the shape with the founder; until then, this is the design. One login serving everyone's runs stays out: a reserved setting, off and unbuilt ("One shared login") |
+| 10 | The public device-code route and the `/runner` page | **Yes** (a security change, approved) |
+| 11 | Signing in on a personal server | **At the server's own terminal first** |
+| 12 | Repos and secrets on servers | **In v1** ("Repos on a server", "Secrets on a server") |
+| 13 | Keeping a Mac awake | **While runs go and it is plugged in** |
+| 14 | Sandbox time | **One standard unit** |
+| 15 | E2B's written consent for resale | **Later:** a step before pricing, not before building |
+| 16 | Self-hosted E2B | **Documented for KVM hosts only** |
+| 17 | Antigravity | **Mac only** |
 
 ## The three locations
 
@@ -18,7 +42,7 @@ The rules above everything else:
 |---|---|---|---|---|---|
 | **Your laptop** | Your Mac | `mac:<id>` | Its person | Claude Code and Codex; Antigravity for chats the person types | Built (`contracts/remote-runners.md`, "A person's Mac") |
 | **A server** | Your server | `server:<id>` (new) | Its person | Claude Code and Codex, signed in on that server | New ("A personal or team server") |
-| | A team's server | `runner:<id>` | The workspace | What its images hold, on its own keys | Built as remote runners; extended below |
+| | A team's server | `runner:<id>` | The workspace | What its images hold, on its own keys; Claude Code and Codex on a teammate's own plan through their own profile | Built as remote runners; extended below |
 | **Otterflo's sandboxes** | Otterflo cloud | `cloud` (new: the deployment's own runners; `docker` and `hosted` keep meaning the same) | The deployment | Every verified agent | Built |
 | | Your cloud machine | `machine` | Its person | Claude Code | Proposed (stream CP, `contracts/agent-runs.md`, "A person's cloud machine") |
 
@@ -32,7 +56,7 @@ The API computes these two fields for every place. Clients never set them.
 
 | Field | Value | Where |
 |---|---|---|
-| `billing.model` | `plan` | The person's own plan pays the model: their Mac, their server, their cloud machine |
+| `billing.model` | `plan` | The person's own plan pays the model: their Mac, their server, their cloud machine, or their own profile on a team's server. A team's server is `plan` for a person and an agent they have a signed-in profile for there, and `keys` for everything else, so a place's billing is computed for the agent and the person asking (`GET …/places?agent=`) |
 | | `keys` | API keys pay it: in Otterflo cloud, the workspace's providers, Otterflo Cloud models or included models; on a team's server, that server's own keys |
 | `billing.compute` | `own` | A computer the person or the team runs: their Mac, their server, a team's server, a self-hosted server's own runners |
 | | `otterflo` | Otterflo's sandbox time: hosted Otterflo's runners (E2B) and cloud machines, counted against the plan's included time, then overage ("Otterflo's sandboxes") |
@@ -120,7 +144,7 @@ The where picker (W102, W119) gains rows, built in code to match its neighbors:
 | Otterflo cloud | No server runner reports the agent (`available: false`) |
 
 - **Not taken.** A run queued for a Mac or a server that hasn't claimed it within `CLAIM_WITHIN_SECONDS` (default 30) while the place is away counts as not taken.
-- **Busy isn't away.** A place that is online but full (it polls with `runs=0`) gets no fallback: the run waits for a free slot (open question 3).
+- **Busy isn't away.** A place that is online but full (it polls with `runs=0`) gets no fallback: the run waits for a free slot (decided).
 - **Not ready.** A place whose agent can't sign in there (`signed_out`), or that lacks the agent, is skipped like an away place, with its reason.
 
 ### Placing a run
@@ -247,11 +271,11 @@ When a place goes away while one of its runs is working, the run waits as today:
 | Row | `runners.kind = 'server'`, with `personal_user_id` | `runners.kind = 'workspace'`: today's runner |
 | Who approves its sign-in code | Any member, for themselves, while `allow.server` is on | Owners and admins |
 | Who sends runs to it | Its person: task and chat runs they start themselves, signed in | Owners and admins by name. Routines and API-key starts through `otterfloStarts`. Members, when it's open to them (`members: true`) |
-| Agents | Claude Code and Codex, signed in on it ("Plan sign-ins") | The agents whose images it has, on its own keys. Never an agent with `personalSignIn` (open question 9) |
-| Models and money | The person's plan. No model proxy, no budgets, no slices; `costCents` is stored as 0 | Its own keys. Budgets and slices apply |
-| Sign-ins | The person's own, in volumes on that server that only their sandboxes mount | None, ever |
+| Agents | Claude Code and Codex, signed in on it ("Plan sign-ins") | The agents whose images it has, on its own keys. Claude Code and Codex on a teammate's own plan, through that teammate's own profile ("Profiles on a team server") |
+| Models and money | The person's plan. No model proxy, no budgets, no slices; `costCents` is stored as 0 | Its own keys, with budgets and slices; a run through someone's profile is their plan, as on their own server |
+| Sign-ins | The person's own, in a profile on that server that only their sandboxes mount | One profile per teammate who signs in, each used by that person's own runs only. Never one login for everyone ("One shared login") |
 | Data sources | None | As today |
-| Repos, secrets | Not in v1 (open question 12) | Not in v1 (open question 12) |
+| Repos, secrets | In v1 ("Repos on a server", "Secrets on a server") | In v1, the same |
 | Away | Its runs wait up to a day, and the person's order decides | Its runs fail after 10 minutes, as today, unless `otterfloStarts.then` sends them on |
 | Listed | `GET /v1/workspaces/:id/runners/mine`, beside the person's Macs | `GET /v1/workspaces/:id/runners` |
 
@@ -276,7 +300,7 @@ On a self-hosted server it is `<WEB_URL>/install/runner`. `GET /install/runner` 
    Being in the `docker` group is root on that host, which the script says, as `docs/development.md` does for the Docker socket.
 4. **Signs the runner in with a code** (next section).
 5. **Starts the service:** it writes and starts `otterflo-runner.service` (systemd, `Restart=always`, with `NoNewPrivileges` and `ProtectSystem=strict` except its data folder) and `otterflo-runner-update.timer`.
-6. **Pulls the sandbox images** for its agents. Otterflo publishes them without Claude Code or Codex inside: those install at sandbox start from Otterflo's pinned lockfiles, as on E2B (`contracts/agent-runs.md`, "Claude Code at sandbox start").
+6. **Pulls the sandbox images** for its agents. Otterflo publishes them without Claude Code or Codex inside: those install once per pinned version into a read-only tools volume on the server ("Plan sign-ins inside its sandboxes", step 2), from Otterflo's lockfiles, as E2B sandboxes install them at start (`contracts/agent-runs.md`, "Claude Code at sandbox start").
 7. **Says what's next:** "alex-server is connected to Acme as your server. Sign in to Claude Code on it: `sudo otterflo-runner sign-in claude`."
 
 Without systemd, or for a team that wants a container, `docker run … otterflo-runner remote` works as today, with the workspace view off (copy). A Mac as a team server stays the desktop app's "Run agents on this Mac" row (Docker Desktop, copy). A personal server on macOS is not in v1.
@@ -315,7 +339,7 @@ The backends looked at (2026-11-28, public sources):
 | Backend | Isolation | Needs | License and state | Fit |
 |---|---|---|---|---|
 | **Docker (runc)**, today's provider | Namespaces, `cap_drop: ALL`, `no-new-privileges`, read-only root, tmpfs, a network per run | Docker Engine | Apache-2.0 | Works now. The default |
-| **Docker with gVisor** (`runsc`) | A user-space kernel between the agent and the host's kernel | One package (`apt install runsc`, registered as a Docker runtime). No KVM: its default platform, systrap, runs on any VPS ([install](https://gvisor.dev/docs/user_guide/install/), [platforms](https://gvisor.dev/docs/architecture_guide/platforms/)) | Apache-2.0, released 2026-11-23 | Recommended hardening, on any VPS. Costs: slower system calls and small-file I/O ([performance](https://gvisor.dev/docs/architecture_guide/performance/)), and tens of MB more memory a sandbox. `docker pause` and host bind mounts through it are to be confirmed (spike 1) |
+| **Docker with gVisor** (`runsc`) | A user-space kernel between the agent and the host's kernel | One package (`apt install runsc`, or the release tarball with its `gvisor-bin` folder, registered as a Docker runtime). No KVM: its default platform, systrap, runs on any VPS ([install](https://gvisor.dev/docs/user_guide/install/), [platforms](https://gvisor.dev/docs/architecture_guide/platforms/)) | Apache-2.0; release-20261116.0 tested | The default on team servers (decided). Today's flags, per-run internal networks, `docker pause`, stdio and bind mounts all work; network aliases don't resolve, so names are pinned; small-file work is several times slower ("What the spikes found"). Required for profiles: CP's hardening works only under it |
 | **Self-hosted E2B** ("E2B Embed", [e2b-dev/runtime](https://github.com/e2b-dev/runtime/blob/main/embed/README.md)) | Firecracker microVMs, paused with memory | Linux with `/dev/kvm` (bare metal, or nested virtualization: [AWS](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nested-virtualization.html), GCP's `--enable-nested-virtualization`; not on Hetzner Cloud, for example), Docker 27, about 12 GiB of memory, one host by design ([compose](https://github.com/e2b-dev/runtime/blob/main/embed/compose/README.md)) | Apache-2.0; Embed since 2026-09-14 | Same API as E2B Cloud, so the runner's E2B provider works with two addresses (`E2B_API_URL`, and `E2B_SANDBOX_URL` with E2B's sandbox headers, since Embed has no wildcard domain: [reference](https://github.com/e2b-dev/runtime/blob/main/embed/docs/REFERENCE.md)). For teams with KVM hosts. Later |
 | Kata Containers 4.x | A VM per container | KVM. Docker through its containerd shim; its installers aim at Kubernetes ([releases](https://github.com/kata-containers/kata-containers/releases)) | Apache-2.0 | Teams on Kubernetes with bare metal. Not one command |
 | microsandbox | libkrun microVMs | KVM on Linux; Apple Silicon on macOS ([repo](https://github.com/superradcompany/microsandbox)) | Apache-2.0; 0.8.x, beta, breaking changes | Watch: one command, real VMs, and it runs on Macs too |
@@ -326,7 +350,7 @@ The backends looked at (2026-11-28, public sources):
 **Order:**
 
 1. Docker as today, with what's missing above.
-2. gVisor as a setting (`SANDBOX_RUNTIME=runsc`): the default on team servers where the script can install it, and offered on personal servers.
+2. gVisor as a setting (`SANDBOX_RUNTIME=runsc`): the default on team servers, and required for profiles there; offered on personal servers, and the default on one where plan sign-ins are used, since CP's hardening needs it. Under `runsc` the runner pins its proxies' names in each sandbox's `/etc/hosts` (`extra_hosts`, with their addresses on the run's network), because Docker's embedded DNS doesn't answer through gVisor's network stack.
 3. Self-hosted E2B on KVM hosts, as a team server's backend.
 4. Watch microsandbox (which could also bring sandboxes to Macs) and Kata for teams on Kubernetes.
 
@@ -334,14 +358,15 @@ The provider interface (`apps/runner/src/sandbox.rs`) already covers all of them
 
 ### The workspace's files there
 
-**The workspace view, run on the host.** In Docker, the view's daemon can't run inside a sandbox: Docker sandboxes get no devices and no capabilities. So on a server, the runner runs `otterflo-fuse mount` on the host, as `otterflo-view`, one daemon per session. It mounts at `/var/lib/otterflo-runner/views/<sessionId>/mnt`, and the session's container bind-mounts that folder at `/workspace` (with `rslave` propagation, so a daemon started again is seen).
+**The workspace view, run on the host.** In Docker, the view's daemon can't run inside a sandbox: Docker sandboxes get no devices and no capabilities. So on a server, the runner runs `otterflo-fuse mount` on the host, as `otterflo-view`, one daemon per session. It mounts at `/var/lib/otterflo-runner/views/<sessionId>/mnt`, and the session's container bind-mounts the session's folder (`…/views/<sessionId>`) with `rslave` propagation, so a daemon started again is seen there without a new container. `views` is its own shared mount, as `rslave` needs.
 
+- **The mount point is `0700`, owned by `otterflo-view`.** While the daemon is alive, the view's own modes apply (`allow_other`). When it dies, the agent gets `ENOTCONN`, and once it is unmounted, `EACCES`: never an empty folder it could take for a workspace whose files were deleted. The runner's liveness check stops the run either way (`contracts/workspace-view.md`, "A run with the view", step 4).
 - The container still gets no device and no capability.
 - The token file, the control socket, the chunk cache and the draft live on the host, outside the sandbox, which is stricter than inside an E2B VM.
 - Write scope, read reporting, revocation every 20 seconds and save-back work as `contracts/workspace-view.md` "Runs" has them. The holes (repo folders) and virtual files (`agentFiles`) are set by the runner.
 - **Copy mode** stays for hosts without FUSE (`fuse3` and `user_allow_other`), for the container install, and for Docker Desktop.
 
-A remote runner reports `view: true` in its heartbeat when it mounts the view. **Its storage tokens then grow** to those of a server runner (`contracts/access-token.md`, "Run tokens"): every root the run's person can open, narrowed for a task run to what its whole team can open, and for an already shared chat to what every reader can open; writes only in a task run's folder. Chat runs get tokens too. Today a remote runner gets a task's share root only, and nothing for a chat. This is a security change (open question 7).
+A remote runner reports `view: true` in its heartbeat when it mounts the view. **Its storage tokens then grow** to those of a server runner (`contracts/access-token.md`, "Run tokens"): every root the run's person can open, narrowed for a task run to what its whole team can open, and for an already shared chat to what every reader can open; writes only in a task run's folder. Chat runs get tokens too. Today a remote runner gets a task's share root only, and nothing for a chat. A security change, approved by the founder on 2026-11-28.
 
 **A full copy of the person's files on the server** (the desktop's mirror, run headless) is not in v1. It would be a personal server's "Keep a copy here" later, for speed. A team server never gets one: a mirror can't narrow per run.
 
@@ -358,18 +383,62 @@ Remote runners keep one sandbox per run today. A server gets sessions as server 
 
 ### Plan sign-ins inside its sandboxes
 
-Personal servers only. Anthropic's terms ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)) allow "an end user … signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". They also say "developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow". OpenAI's terms say "You may not share your account credentials or make your account available to anyone else" ([terms of use](https://openai.com/policies/terms-of-use/)). A server the person owns, running only their own runs, is the same case as their Mac, and closer to it than a cloud machine.
+On a personal server, and in each teammate's own profile on a team server ("Profiles on a team server"). Anthropic's terms ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)) allow "an end user … signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". They also say "developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow", and they don't allow routing "requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users". OpenAI's terms say "You may not share your account credentials or make your account available to anyone else" ([terms of use](https://openai.com/policies/terms-of-use/)). A sign-in that is one person's alone, used only by runs that person starts, is the same case as their Mac.
 
-1. **Signing in happens on the server, at its own terminal:**
-   - `sudo otterflo-runner sign-in claude` asks the running service, over its local socket (`/run/otterflo-runner/control.sock`, `0600`), to start a sign-in sandbox for Claude Code with the person's sign-in volume. It then attaches the person's terminal to `claude auth login --claudeai` in it. Claude Code prints its link. The person opens it in their own browser, signs in at claude.ai and pastes the code.
-   - `sudo otterflo-runner sign-in codex` runs `codex login --device-auth`. Device codes must be turned on in the person's ChatGPT security settings ([auth](https://learn.chatgpt.com/docs/auth)).
-   - **Nothing of a sign-in passes through Otterflo's API.** A sign-in from the web, over stream CP's relayed terminal, is later.
-2. **The sign-in persists on that server only,** in a Docker volume per agent (`otterflo-signin-claude-code`, `otterflo-signin-codex`). Only this person's sandboxes mount it, each session keeping its own conversations (Claude Code's `~/.claude/projects`), as CP's boxes do (spike 3 settles the mounts). The runner never reads or writes a file in it. A sandbox's file calls refuse those paths, as a cloud machine's do.
-3. **The account probe** is the CLI's own: `claude auth status`, and Codex's `account/read`. It keeps the method, email and plan, and the heartbeat's `accounts` carries them as a Mac's does. Never a token.
-4. **Unmodified and unchanged.** The CLI is installed from npm at sandbox start, pinned by Otterflo's lockfile. The agent's environment is a cloud machine's (stream CP, "A run on the machine", step 4): never an API key, base URL, `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_CONFIG_DIR`, and never `CODEX_API_KEY` or `OPENAI_API_KEY`. Stream CP's hardening applies as shared code: commands can't reach the sign-in, and token-shaped text is refused at Otterflo's doors.
-5. **The network.** On an `internal` Docker network, a sandbox reaches the agent's own hosts through the runner's registry proxy, as `CONNECT` tunnels to those names on port 443, never decrypted. For Claude Code: `api.anthropic.com`, `claude.ai` and `platform.claude.com`. For Codex: OpenAI's sign-in and API hosts, which spike 3 confirms. The agent gets `HTTPS_PROXY`, and its model calls never touch the model proxy. This is a security change (open question 8).
-6. **Sign out** (`sudo otterflo-runner sign-out claude`) runs the CLI's own logout. Removing the server (`DELETE /v1/runners/:id`, or `otterflo-runner logout`) signs out first, then deletes the volumes.
-7. **Never** a teammate's run, a routine's, an API key's or an agent's on these sign-ins. A team server never has sign-in volumes: the runner refuses them in workspace mode. Antigravity never runs on a server: the founder's rule keeps it on the person's own Mac.
+**A profile** is one person's sign-ins on one server. A personal server has one, its person's. A team server has one for each teammate who signs in there.
+
+| | |
+|---|---|
+| Its user | A host user id of its own, from a range the install script reserves (`PROFILE_UID_BASE`, default 200000, one id per profile). Never the runner's id, never another profile's, never reused while its folders exist |
+| Its folders | `/var/lib/otterflo-runner/profiles/<profileId>/` (`0700`, owned by that id; the `profiles` folder is `0711` root's): `claude-code/` and `codex/`, the CLIs' own config folders, and `sessions/<sessionId>/`, each session's own conversations (Claude Code's `~/.claude/projects`) |
+| Its sandboxes | Every sandbox of that person's plan runs runs as the profile's id, with its agent's folder mounted at the CLI's own config place and the session's folder over `~/.claude/projects`, and nothing of any other profile |
+| What reads it | Only the CLI, in that person's sandboxes. The runner's own user can't (another id, `0700`), and its code never reads or writes a file there; a sandbox's file calls refuse those paths, as a cloud machine's do |
+
+1. **Signing in is the person's own:**
+   - **On a personal server, at the server's own terminal** (decided): `sudo otterflo-runner sign-in claude` asks the running service, over its local socket (`/run/otterflo-runner/control.sock`, `0600`), to start a sign-in sandbox in the profile, and attaches the terminal to `claude auth login --claudeai` in it. Claude Code prints its link; the person opens it in their own browser, signs in at claude.ai and pastes the code. `sudo otterflo-runner sign-in codex` runs `codex login --device-auth` (device codes must be on in the person's ChatGPT security settings: [auth](https://learn.chatgpt.com/docs/auth)). Nothing of it passes through Otterflo's API.
+   - **On a team server, from the web,** because teammates have no shell there, and a sign-in must never pass through someone else's terminal: the code a person pastes would be on another person's screen. Stream CP's relayed terminal ("Signing in", `contracts/agent-runs.md`) is extended to remote runners ("Profiles on a team server").
+2. **The CLI is pinned and unmodified.** Docker sandboxes can't run the runner's own commands as root, so instead of installing at each sandbox's start, as on E2B, the runner installs each pinned version once per server: into a volume of its own (`otterflo-tools-claude-code-<version>`, `npm ci` from Otterflo's lockfile in a helper container, through the registry proxy). It mounts that volume read only in sandboxes. It is installed on that server as npm would install it there; nothing is redistributed.
+3. **The account probe** is the CLI's own: `claude auth status`, and Codex's `account/read`. It keeps the method, email and plan, which go in the heartbeat's `accounts` (a personal server) or the profile's row (a team server). Never a token.
+4. **The agent's environment** is a cloud machine's (stream CP, "A run on the machine", step 4): never an API key, base URL, `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_CONFIG_DIR`, and never `CODEX_API_KEY` or `OPENAI_API_KEY`. Secrets with those names are left out.
+5. **Hardening, as CP's, needs gVisor.** Stream CP's code runs every command Claude Code runs in a namespace where the config folder is empty and only the command's own processes exist, and refuses token-shaped text at Otterflo's doors. Under `runsc` that works with today's flags; under `runc`, Docker's seccomp profile refuses the user namespace it needs, and loosening seccomp and `/proc`'s masked paths for it is not an option ("What the spikes found"). So **profiles on a team server need `runsc`**, and a personal server with plan sign-ins defaults to it. A personal server on `runc` still runs its person's plan runs, without the hardening, and says so: "Commands Claude Code runs here can read its sign-in. Turn on gVisor to keep them from it."
+6. **The network** (decided): on an `internal` Docker network, a sandbox reaches the agent's own hosts through the runner's registry proxy, as `CONNECT` tunnels to those names on port 443, never decrypted. For Claude Code: `api.anthropic.com`, `claude.ai` and `platform.claude.com`. For Codex: OpenAI's sign-in and API hosts, to be listed when its sign-in is tried for real (unverified). The agent gets `HTTPS_PROXY`, and its model calls never touch the model proxy.
+7. **Sign out** runs the CLI's own logout (`sudo otterflo-runner sign-out claude`, or Sign out on the profile's row). Forgetting a profile, removing the server (`DELETE /v1/runners/:id`, or `otterflo-runner logout`), or the person leaving the workspace signs out first, then deletes the profile's folders.
+8. **Never** a routine's run, a teammate's, an API key's or an agent's on a profile. A run mounts only the profile of the person it acts for, and only for a run that person started themselves. Antigravity never runs on a server: the founder's rule keeps it on the person's own Mac.
+
+### Profiles on a team server
+
+Decided 2026-11-28 ("Allow it"), in this shape until the lead confirms it with the founder: **each teammate signs in their own account, in a profile of their own, used by their own runs only.**
+
+| Method and path | Who | Body | Returns |
+|---|---|---|---|
+| `GET /v1/runners/:runnerId/profiles/mine` | Any member who may send runs to that server | | `200 { profile }`, or `null`: `{ id, agents: [{ harness, signIn, account: { method, email, plan } }], lastUsedAt, createdAt }` |
+| `POST /v1/runners/:runnerId/profiles/mine` | The same, while the server has `profiles: true` | | `201` Profile; `200` with the one the caller has |
+| `POST /v1/runners/:runnerId/profiles/mine/sign-in` | Its person | `{ agent: "claude-code" \| "codex" }` | `201 { terminal: { id, expiresAt } }`: the relayed sign-in terminal. `409` while one is open, or when that agent is signed in already |
+| `POST /v1/runners/:runnerId/profiles/mine/sign-out` | Its person | `{ agent }` | `202` |
+| `DELETE /v1/runners/:runnerId/profiles/mine` | Its person | | `202`: Forget my profile here. Runs going on it end first |
+| `GET /v1/runners/:runnerId/profiles` | Owners and admins | | `200 [{ person: { userId, name }, agents: [{ harness, signIn }], lastUsedAt }]`: that profiles exist and whether they are signed in. Never an email or a plan: those are the person's own |
+| `DELETE /v1/runners/:runnerId/profiles/:profileId` | Owners and admins | | `202`: removes someone's profile, signing it out first. The person is told |
+
+All of them need a signed-in person in a browser or desktop session. An API key or a run token gets `403`.
+
+- **The server's switch:** `profiles` on a team server (owners and admins; default `true`). It needs `runsc`: on `runc` the server reports `profiles: false`, and turning it on is `400`, "Profiles need gVisor on Acme build box. Run `sudo otterflo-runner runtime runsc` there."
+- **Signing in from the web.** The profile's row (Settings › Runners, the server, "Your plan here") opens CP's relayed terminal, which now reaches remote runners too:
+  - the API puts `{ type: "terminal.open", profileId, agent, terminalId }` in the runner's work poll (ids only);
+  - the runner starts a sign-in sandbox in the profile, running only `claude auth login --claudeai` (or `codex login --device-auth`), in a pseudo-terminal;
+  - it connects back for the two streams at `/v1/runner/terminals/:terminalId` (the runner token, that terminal only).
+  The bytes stay in memory, as CP's do: never in an event, a log or a store. The terminal closes after 10 minutes, when the person closes it, or when the command exits.
+- **Which runs use it:** the person's own task and chat runs that they start themselves, signed in, with Claude Code or Codex, on that server, when their profile has that agent signed in. Those runs are `billing.model: plan`: no money, `costCents` 0, "Your Claude plan". Everything else on the server (routines, teammates' runs for others, API keys, agents over MCP, and the person's own runs with other agents) uses the server's keys.
+- **What keeps one person's sign-in from another's runs** (each checked in stream 0, "What the spikes found"):
+  1. separate profile user ids and `0700` folders, so even a profile mounted by mistake into someone else's sandbox can't be read;
+  2. a sandbox per session, each with its own process namespace, so no other person's process, environment or memory is visible;
+  3. a network per run, so sandboxes can't reach each other;
+  4. gVisor, between the sandbox and the host's kernel, which is shared by every profile;
+  5. CP's hardening inside each sandbox, so even the person's own agent's commands can't read their sign-in.
+- **A profile ends** when its person forgets it, an owner or admin removes it, the person leaves the workspace or can no longer send runs to that server, the server turns `profiles` off or is removed, or after `PROFILE_RETENTION_DAYS` (default 30) unused. It signs out first, then its folders are deleted.
+
+### One shared login (reserved; off; not built)
+
+`PLAN_SHARED_LOGIN` is reserved for one login on a team server serving everyone's runs. **It is off, and nothing reads it.** The runner refuses to start with any value but `off`: "PLAN_SHARED_LOGIN is reserved and not built." It would make one person's plan answer other people's requests, which the terms quoted above don't allow ("route requests through … plan credentials on behalf of their users"; "make your account available to anyone else"). Building it needs the founder's yes and counsel's. It is named here so the switch, if it ever exists, is one clearly marked setting and nothing else.
 
 ### What differs from a cloud machine
 
@@ -377,13 +446,39 @@ Personal servers only. Anthropic's terms ([legal and compliance](https://code.cl
 |---|---|---|
 | Hardware and its bill | The person's | Otterflo's E2B, counted as the workspace's sandbox time |
 | Who hosts Claude Code | The person, on their own computer | Otterflo ("where a platform hosts Claude Code") |
-| Signing in | At the server's own terminal; nothing passes through Otterflo | A terminal relayed through Otterflo, kept only in memory |
-| A conversation's box | A container per session, sharing the person's sign-in volume | A namespace box in one VM |
+| Signing in | A personal server: at its own terminal, nothing through Otterflo. A team server's profile: the relayed terminal, kept only in memory | A terminal relayed through Otterflo, kept only in memory |
+| A conversation's box | A container per session, running as the person's profile id and mounting only their profile | A namespace box in one VM |
 | Agents | Claude Code and Codex | Claude Code |
 | The agent's own hosts | Through the runner's tunnels (`CONNECT`, never decrypted) | E2B's `allowOut` by name, pinned |
-| Kept for | Until the person signs out or removes the server | 30 days unused |
+| Kept for | A personal server: until the person signs out or removes it. A team server's profile: 30 days unused | 30 days unused |
 | Runner | The person's own, untrusted, with run leases | Otterflo's server runners |
 | Files | The view on the host, bind-mounted (or a copy) | The view inside each box |
+
+### Repos on a server
+
+Decided for v1. A task run on a server works on a checkout of its folder's repos, as in Otterflo cloud (`contracts/github.md`, "Checkouts"), **through the deployment's own git proxy**, as E2B sandboxes reach it. No GitHub token or upstream header ever reaches the server.
+
+- **The context's `repos`** stops being `[]` for remote runners. Each repo comes with the git proxy's public address (`GIT_PROXY_PUBLIC_URL`) and the run's `ofg_` token for it. The server's runner clones and fetches through that address, and its sandbox reaches it through the runner's registry proxy as a `CONNECT` tunnel (one more allowed name).
+- **Every rule stays in the trusted proxy:** fetches from its mirror, pushes to the run's branch only, each push a `git_push` approval, the lease on what the branch was, and the end of run's commit and push (`contracts/agent-runs.md`, "Git proxy"). A server can't skip an approval: it never holds anything that could push.
+- **The proxy takes tokens for remote runs too.** Today it takes a token only for a run active in its own runner. It now also asks the API whether the run is active and held by a remote runner's lease (`GET /internal/runs/:runId/github/remote`, cached for a minute).
+- **Without `GIT_PROXY_PUBLIC_URL`** (a self-hosted server that never set it), servers' runs keep `repos: []`, and a task with repos is refused there: "alex-server can't check repos out: this Otterflo server's git proxy has no public address." Hosted Otterflo has the address already, for E2B.
+- **Pull requests** open through the API at the run's end, as for any run.
+- **Not on servers in v1:** dependency caches. A run installs its repos' dependencies itself, and the session keeps them for its next run.
+- **A Mac is unchanged:** a workspace folder's repos are the person's own git clones.
+
+### Secrets on a server
+
+Decided for v1. A server's runs get secrets as cloud runs do (`contracts/secrets.md`): the same scopes, `uses`, ask cards, masking and audit.
+
+- **The route:** `POST /v1/runner/runs/:runId/secrets`, with the run's lease, mirrors `/internal/runs/:runId/secrets`. It gives the values for that run alone, right before its sandbox starts, and records each one as a use.
+- **Whoever controls a server's host can read its runs' secrets.** A value in a sandbox's environment is readable from the host. So owners choose where secrets may go: the workspace setting `secretsOnServers` (owners only):
+  - `team` (the default): team servers, which the workspace's owners and admins install;
+  - `all`: personal servers too;
+  - `none`.
+- **A secret that may not go to the run's server** is left out and named in the instruction, as other refusals are: "Not given: STRIPE_SECRET_KEY (Acme doesn't send secrets to personal servers)."
+- **Masked twice.** The server's runner masks values as every runner does. The API masks the events it takes from a remote runner again, with the values it sent that run, because a remote runner isn't trusted to.
+- **Never a model or plan credential.** Secrets named `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY` or `OPENAI_API_KEY` are left out of a plan run, as on a cloud machine.
+- **A Mac still gets none.** Secrets reach sandboxes only, and a Mac run has none.
 
 ### Updates
 
@@ -408,7 +503,9 @@ Personal servers only. Anthropic's terms ([legal and compliance](https://code.cl
 A team server keeps today's checks (`contracts/remote-runners.md`, "Where a run goes"), plus:
 
 - **`members`:** a member may name it when it is open to them.
-- **No `personalSignIn` agents.** An agent with `personalSignIn` is `400` there: "<agent> works only with its own sign-in, which would be shared by everyone's runs on Acme build box. Run it on your own Mac or server." Today such an agent passes the model check there (open question 9).
+- **A plan run goes through the starting person's own profile.** Claude Code or Codex, started by the person themselves (signed in, not an API key or an agent), uses their profile on that server when it has that agent signed in. Otherwise it runs on the server's keys, as today.
+- **Agents that work only with their own sign-in** (`personalSignIn`: Cursor, Kiro, …) aren't in profiles in v1. They are `400` on a team server: "<agent> works only with its own sign-in, which can't be shared on Acme build box. Run it on your own Mac." Today such an agent passes the model check there, so one sign-in on the machine could serve everyone's runs.
+- **A routine's run, a teammate's run for someone else, an API key's or an agent's start** never uses a profile, whoever's it is.
 
 A personal server's checks are in "Two kinds".
 
@@ -460,7 +557,7 @@ Otterflo provides two places: Otterflo cloud (hosted Otterflo's runners, on E2B)
 |---|---|
 | A run's session sandbox in Otterflo cloud, from its making or waking to its pause or removal | Paused sandboxes and machines (`paused_gib_hours`) |
 | A cloud machine while it runs: its runs, and its sign-in terminals | The warm pool, which is Otterflo's own choice |
-| | Dependency caches' builds (open question 14) |
+| | Dependency caches' builds |
 | | Anything on a Mac, a person's server, a team's server or a self-hosted server's own runners |
 
 **The unit is `sandbox_seconds`** of a standard sandbox: 2 vCPUs and 2 GiB. A bigger one counts in proportion, by the larger of `vcpus / 2` and `memoryGiB / 2`. Raw `vcpu_seconds` and `memory_gib_seconds` are recorded beside it.
@@ -502,7 +599,11 @@ New rows in the billing hooks' usage records: `{ id, instanceId, workspaceId, se
 | `SANDBOX_RUNTIME` | `runc` | Runner | `runc` or `runsc`: the Docker runtime its sandboxes use. `runsc` must be a registered Docker runtime, else the runner says so and refuses to start sandboxes |
 | `WORKSPACE_VIEW` | `fuse` on a remote runner where the host has FUSE, else `copy` | Runner | On Docker, `fuse` now means the view runs on the host ("The workspace's files there") |
 | `RUNNER_AUTO_UPDATE` | `on` | Runner | |
-| `RUNNER_DATA_DIR` | `/var/lib/otterflo-runner` when installed by the script, else `~/.otterflo-runner` | Runner | Its token, `runs.json`, `sessions.json`, `sources.json` |
+| `RUNNER_DATA_DIR` | `/var/lib/otterflo-runner` when installed by the script, else `~/.otterflo-runner` | Runner | Its token, `runs.json`, `sessions.json`, `sources.json`, and `profiles/` |
+| `PROFILE_UID_BASE` | `200000` | Runner | The first host user id for profiles; the script reserves the range |
+| `PROFILE_RETENTION_DAYS` | `30` | API and runner | How long a team server's profile lasts unused: set it the same in both |
+| `PLAN_SHARED_LOGIN` | `off` | Runner | **Reserved, not built** ("One shared login"): any other value stops the runner from starting |
+| `GIT_PROXY_PUBLIC_URL` | | API and server runners | Now also how servers' runs reach repos ("Repos on a server"); without it they get none |
 
 ## Guards
 
@@ -513,11 +614,17 @@ New rows in the billing hooks' usage records: `{ id, instanceId, workspaceId, se
 | A rerouted run is withdrawn from its old place before it is queued at the new one; a late claim answers `409` | `RunLocationsService.reroute`, `RunnersService.claim` |
 | Only the run's person moves it, signed in | `RunsController.move` |
 | Device codes: stored as SHA-256, 10 minutes, once; approved only in a browser session; a team server's only by owners and admins; rate limited | `RunnerCodesService` |
-| A personal server takes only its person's own task and chat runs; a team server never takes a `personalSignIn` agent, and never mounts a sign-in volume | `RunnerTargetsService.server`, the runner's workspace mode |
-| The runner never reads or writes a sign-in volume's files, and refuses them in a sandbox's file calls | the runner's plan sign-ins |
+| A personal server takes only its person's own task and chat runs; a team server takes a `personalSignIn` agent only through the starting person's own profile (none in v1 but Claude Code and Codex) | `RunnerTargetsService.server`, `RunnerTargetsService.runner` |
+| The runner never reads or writes a profile's files (another user id, `0700`), and refuses them in a sandbox's file calls | the runner's profiles |
 | A remote runner's storage tokens grow to the person's narrowed roots only while it reports `view: true`, and a session's token reaches its folder only | `RunStorageService`, the session token route |
 | Sessions on a runner are its own: state, tokens and ends for another runner's sessions answer `404` | `RunnerSessionsController` |
 | Usage records of sandbox time are written once per sandbox and minute | `ref` |
+| A sandbox mounts only the profile of the person its run acts for, and only for a run that person started themselves; it runs as that profile's own user id | the runner's profiles, `RunnerTargetsService` |
+| Profiles on a team server need `runsc`, and every plan run's commands run under CP's hardening there | the runner's profiles |
+| An admin sees that a profile exists and whether it is signed in, never its email or plan | `ProfilesService` |
+| `PLAN_SHARED_LOGIN` is anything but `off`: the runner doesn't start | the runner's settings |
+| Servers' runs reach repos only through the deployment's git proxy, which takes a remote run's token only while the API says a lease holds that run | `git_proxy.rs`, `GET /internal/runs/:runId/github/remote` |
+| Secrets go to a server only as `secretsOnServers` allows, and the API masks a remote runner's events again with the values it sent | `RunSecretsService`, `remote-events.ts` |
 
 ## Screens
 
@@ -534,12 +641,14 @@ Built in code, matching their neighbors (the founder, 2026-11-28), with screensh
 | The code page | `<WEB_URL>/runner` | Enter the code, what asked, pick workspace and kind, approved, denied, expired, a team server for a member (not allowed) |
 | Keep awake | D19's card, the desktop app | The four values, and the line about closing the lid |
 | Sandbox time | Settings › Billing and Usage | Under 80%, 80%, used up with overage off, in overage |
+| Your plan on a team server | Settings › Runners, the server's row (members it's open to), "Your plan here" | No profile, signing in (the relayed terminal), signed in with the plan, signed out, forgotten; profiles off (gVisor missing); owners' and admins' list of profiles, with Remove |
+| Secrets on servers | Settings › Secrets (owners) | Team servers only, every server, none; a run told a secret wasn't given |
 
 ## What changes elsewhere
 
 | Contract | Change |
 |---|---|
-| `contracts/remote-runners.md` | `runners.kind` (`workspace`, `mac`, `server`); `server:<id>` and its checks; device codes; heartbeat `state`, `power`, `repoRuns`, `health`, `view`, `sessions`; sessions on remote runners and their routes; the view's tokens; a team server's `members`; `personalSignIn` refused on team servers; a Mac's `whenAway` becomes the person's run order, and `keepAwake` joins it; `move` generalizes `finish-in-cloud`; "A default runner for a workspace or a team" (Later) becomes `otterfloStarts` and `defaultOrder` |
+| `contracts/remote-runners.md` | `runners.kind` (`workspace`, `mac`, `server`); `server:<id>` and its checks; device codes; heartbeat `state`, `power`, `repoRuns`, `health`, `view`, `sessions`; sessions on remote runners and their routes; the view's tokens; a team server's `members` and `profiles`; profiles (per-person plan sign-ins) and their routes, with CP's relayed terminal reaching remote runners (`terminal.open` poll items, `/v1/runner/terminals/:id`); `personalSignIn` agents outside profiles refused on team servers; repos and secrets for remote runners; a Mac's `whenAway` becomes the person's run order, and `keepAwake` joins it; `move` generalizes `finish-in-cloud`; "A default runner for a workspace or a team" (Later) becomes `otterfloStarts` and `defaultOrder` |
 | `contracts/agent-runs.md` | Run: `location`, `fallback`, `movedFrom`, `waiting`, `sandbox.kind: "server"`, `usage.sandboxSeconds`; `where: "auto"` and `cloud`; events `run.rerouted` and `run.waiting`, and `run.stopped`'s `moved`; session keys per place, `session.missed`, `GET …/sessions`; "Sessions": remote runners get them |
 | `contracts/desktop.md` | Keep this Mac awake; `sleeping` and `quitting` heartbeats; stopping agents on sleep, checking on wake; `history` and sessions per chat on Mac runs; D19's "If this Mac sleeps" moves to the run order (the card keeps a shortcut) |
 | `contracts/workspace-view.md` | "Runs": on a server's Docker, the daemon runs on the host and the folder is bind-mounted |
@@ -547,74 +656,151 @@ Built in code, matching their neighbors (the founder, 2026-11-28), with screensh
 | `contracts/spend.md` | Fallback runs are charged as any run at their place; Usage gains sandbox time |
 | `contracts/cloud-services.md` | The `sandboxes` meters; later, a fifth service for linked servers |
 | `contracts/routines.md` | `agent.where: "auto"` |
+| `contracts/secrets.md` | Remote runners' runs get secrets (today "not in v1"), by `secretsOnServers`, masked again by the API |
+| `contracts/github.md` | Remote runners' runs get checkouts through the deployment's git proxy (today `repos: []`) |
 | `contracts/web-addresses.md` | `/runner`, `/w/{ws}/settings/runs`, `/install/runner` |
 | `docs/architecture.md` | "Where a run goes": the order and the fallback |
+
+## What the spikes found (2026-11-28)
+
+Stream 0, with no product code. A Linux server was stood in for by an E2B sandbox: 2 vCPUs, 2 GiB, Debian 13, no KVM, the way most rented servers are. It ran Docker 26.1.5 from Debian and gVisor release-20261116.0 on its default platform, systrap. The Mac check ran on a Mac, plugged in. No real sign-in and no model call.
+
+**gVisor (spike 1).**
+
+| Check | `runc` | `runsc` |
+|---|---|---|
+| Today's flags: `cap_drop: ALL`, `no-new-privileges`, read-only root, tmpfs, a pid and memory limit, a non-root user | Work | Work (`CapEff` 0, `NoNewPrivs` 1) |
+| A per-run internal network | No internet; a peer by name | No internet; a peer by address and by a name in `/etc/hosts`, but **not by a network alias**: Docker's embedded DNS doesn't answer through gVisor's network stack, so the runner pins its proxies' names ("Sandboxes on a server") |
+| `docker pause`, then unpause | 24 ms and 24 ms; the same process, its memory kept | 30 ms and 28 ms; the same |
+| stdio over `docker exec -i`, as ACP uses it | Works | Works |
+| A host bind mount, both ways, and the host's edits seen at once | Yes | Yes |
+| An idle sandbox's memory | 0.3 MiB in its cgroup | 9 MiB in its cgroup, and about 30 MB of gVisor's processes on the host |
+
+Timings, the median of two rounds, each in a fresh sandbox with its work in tmpfs:
+
+| Work | `runc` | `runsc` | Ratio |
+|---|---|---|---|
+| Write 5,000 small files | 45 ms | 312 ms | 7× |
+| Read them back | 74 ms | 1,019 ms | 14× |
+| `tar` them | 82 ms | 408 ms | 5× |
+| `npm install` of three packages (1,968 files) | 8.3 s | 14.3 s | 1.7× |
+| `git clone --depth 1` of a small repo | 196 ms | 687 ms | 3.5× |
+| `git status` there | 9 ms | 116 ms | 13× |
+| `cargo build` of a new crate | 331 ms | 779 ms | 2.4× |
+| A CPU-bound Node loop | 3.1 s | 4.0 s | 1.3× (noisy) |
+| `tsc --version` | 172 ms | 373 ms | 2.2× |
+
+So work that is mostly computing is close to native, and work with many small files (installs, git, builds) is two to fourteen times slower. A typical install takes 1.7 times as long.
+
+**The view on the host (spike 2).** bindfs stood in for `otterflo-fuse`: the same kernel path, mounted on the host by `otterflo-view` with `allow_other`.
+
+- **Reads and writes work** through a host FUSE mount bind-mounted into the sandbox, under both runtimes. A `runc` sandbox has no `/dev/fuse` and no capability. A `runsc` sandbox shows gVisor's own `/dev/fuse`, which the agent can't mount with, since it has no capability.
+- **A mount made again** after the sandbox started is seen in it, with `rslave` and `views` as a shared mount, under both runtimes.
+- **A killed daemon** gives `ENOTCONN`. Once it is unmounted, the agent gets `EACCES` with a `0700` mount point owned by `otterflo-view`. Before that fix it saw an empty folder.
+- **Not covered:** `otterflo-fuse`'s own draft, save-back and revocation, which don't change. Stream 3 runs its tests on a host mount.
+
+**Profiles (spike 3).** A scripted stand-in for the CLI wrote a credentials file and held a token in its environment, as a signed-in CLI does. Alex and Sam each had a profile with its own user id.
+
+| Check | `runc` | `runsc` |
+|---|---|---|
+| From Sam's sandbox: Alex's token in any file it can read, or any environment it can see | None | None |
+| The processes it can see | Its own only | Its own only |
+| Alex's profile mounted into Sam's sandbox by mistake, each profile with its own id | `EACCES` | `EACCES` |
+| The same mistake with one id for everyone (as runs use today: 1000) | **Read** | **Read** |
+| A command Alex's own agent runs, plain | Reads the file and the CLI's environment | The same |
+| The same in `bwrap`, the config folder masked, a PID namespace of its own (CP's hardening) | **Refused:** Docker's seccomp profile blocks the user namespace. With seccomp unconfined, `/proc` still can't be mounted, because of Docker's masked paths | **Works:** the folder is empty, it sees 5 processes, no token |
+
+So each profile needs its own user id, and `runsc` for the hardening.
+
+**Not checked:** a real Claude Code or Codex sign-in (the founder's, by hand), and the CLIs through the tunnels.
+
+**Keeping a Mac awake (spike 5).** A scratch crate in the desktop crate's style, with no dependencies.
+
+- **No privileges needed.** `IOPMAssertionCreateWithDescription` (`PreventUserIdleSystemSleep`, a name, a reason, a timeout and `TimeoutActionRelease`) takes 0.6 to 0.8 ms.
+- **People can see it.** `pmset -g assertions` lists it by name, under the app's process. A release removes it.
+- **The timeout is a backstop:** a 2-second timeout dropped it without a release.
+- **The power source** (`IOPSGetProvidingPowerSourceType`, "AC Power") reads without privileges.
+- **Not checked:** sleep and wake, which would have put this Mac to sleep, and how soon the last heartbeat lands after `willSleep`. Stream 6 measures both on a test Mac.
+
+**Self-hosted E2B (spike 4), desk only: no KVM here.** From Embed's own docs ([compose](https://github.com/e2b-dev/runtime/blob/main/embed/compose/README.md), [reference](https://github.com/e2b-dev/runtime/blob/main/embed/docs/REFERENCE.md)):
+
+- one Linux host with `/dev/kvm`, about 12 GiB of memory, `HUGEPAGES` sized for the sandboxes;
+- plain HTTP;
+- 12 ports on every interface, 9 of which must not be reachable, among them `5008`, an unauthenticated control API that makes and kills sandboxes;
+- by default 10 sandboxes at once and a 1-hour lifetime, raised in its Postgres;
+- running sandboxes end when its orchestrator restarts;
+- envd answers at `:3002`, by the `E2b-Sandbox-Id` and `E2b-Sandbox-Port` headers;
+- sandboxes go out through the orchestrator's firewall proxy.
+
+**Unverified:** whether a sandbox can reach the host's own addresses, `5008` among them. That is the first check on a KVM host, before stream 11 documents it.
 
 ## Building it
 
 Each stream owns its files and keeps edits to shared ones small. Sizes: S about a day, M two or three, L about a week, XL more.
 
-| # | Stream | Owns | Size | After |
-|---|---|---|---|---|
-| 0 | **Spikes** (no product code; a scratch branch) | | M | |
-| 1 | **Placement (API):** run orders, the workspace's settings, `auto` and `cloud`, placing, the reroute sweep, `move`, `location`, `fallback`, `waiting`, the two events, the Inbox kind, `runners.kind` | `apps/api/src/run-locations/**` (new module); one call each in `src/runs/services/runs.service.ts` (`prepare`) and `src/routines/services/routines.service.ts` (`agentFor`), both hot spots; `src/runners/services/runner-sweeps.service.ts`; a migration | L | |
-| 2 | **Servers (API):** `server:<id>` and its checks, device codes, the release route, the install script route, heartbeat fields, `members`, `personalSignIn` on team servers | `apps/api/src/runner-codes/**` (new), `src/runners/**` (shared with MX's Mac code: `lib/runner-types.ts` gains the kind), a migration | L | |
-| 3 | **Sessions and the view on remote runners (runner and API):** `sessions.json`, the session routes and poll items, the host view, the widened tokens, `SANDBOX_RUNTIME` | `apps/runner/src/remote/sessions.rs` and `apps/runner/src/host_view.rs` (new); small edits to `docker.rs` (runtime, bind mount), `sessions.rs` (a store seam), `remote/mod.rs`, `config.rs` (hot spots); `apps/api/src/runners/controllers/runner-sessions.controller.ts` (new); `src/runs/services/run-storage.service.ts` | XL | 0 (spikes 1, 2) |
-| 4 | **Plan sign-ins on personal servers (runner):** sign-in volumes, the local `sign-in` and `sign-out`, the probes, the agents' tunnels, the CLIs at sandbox start on Docker, the hardening shared with CP | `apps/runner/src/plan_signin/**` (new); small edits to `registry_proxy.rs` and `agent_install.rs` | L | 3; CP's hardening code |
-| 5 | **Install, login, updates, doctor:** the script, `login` with a code, systemd units, signed releases and published images, `update`, `doctor` | `apps/runner/src/cli/**` (new), `scripts/install-runner.sh` (new), a release workflow (new) | L | 2 |
-| 6 | **Desktop:** keep awake, the sleep and wake handling, `repoRuns`, `history` and sessions per chat | `apps/desktop/src-tauri/src/mac_runs/power.rs` (new); small edits to `mac_runs/mod.rs`, `client.rs` and `run.rs` (MX's files) | M | 1 (the heartbeat fields); MX's agents |
-| 7 | **Sandbox time:** the runner's records, the checks at placement and wake, run usage, the Usage fields; the meters in the `otterflo-cloud` repository | `apps/api/src/sandbox-time/**` (new), `apps/runner/src/sandbox_time.rs` (new), one hook in `sessions.rs` and one in CP's machine code | M | 1; CP's machines; the cloud's billing |
-| 8 | **Web:** the screens above | `apps/web/src/features/run-locations/**` (new), `features/runners/**` (shared), a line each in `router.tsx` and `settings-layout.tsx` | L | 1, 2 |
-| 9 | **Self-hosted E2B as a team server's backend:** `SANDBOX_PROVIDER=e2b` in remote mode, `E2B_SANDBOX_URL` made a supported setting, the proxies' addresses for self-hosters, templates on Embed | `apps/runner/src/remote/mod.rs`, small edits to `e2b.rs`; `docs/self-hosting/sandboxes.md` (new) | M | 3, spike 4 |
-| 10 | **Integration and live checks** (PINT): e2e for placing, rerouting, moving, device codes and server runs with the scripted adapters; `make smoke`; live sign-ins on a real server only with the founder's yes | `apps/api/test/run-locations*.e2e-spec.ts` (new) | M | all |
+**Two builders are in the tree now:** the Antigravity builder, in `apps/api/src/runners/**`, `apps/api/src/runs/**`, the desktop's `mac_runs/*` and the web's `features/desktop` and `features/runners`; and a sample-name sweep across the repo. A stream's new files can start now. Its lines in their files wait until they are done ("Start now" below).
 
-**In parallel:** 1 and 2 right away; 3 after the spikes; then 4, 5 and 8; 6 beside 1; 7 once CP's machines land; 9 last.
+| # | Stream | Owns | Size | After | Start now |
+|---|---|---|---|---|---|
+| 0 | **Spikes** | Scratch only | M | | Done but 4 and one real sign-in |
+| 1 | **Placement (API):** run orders, the workspace's settings, `auto` and `cloud`, placing, the reroute sweep, `move`, `location`, `fallback`, `waiting`, the two events, the Inbox kind, `runners.kind` | `apps/api/src/run-locations/**` (new module); one call each in `src/runs/services/runs.service.ts` (`prepare`) and `src/routines/services/routines.service.ts` (`agentFor`); `src/runners/services/runner-sweeps.service.ts`; a migration | L | | The module, its DTOs and tests; the hooks wait |
+| 2 | **Servers (API):** `server:<id>` and its checks, device codes, the release and install-script routes, heartbeat fields, `members` | `apps/api/src/runner-codes/**` (new); `src/runners/**` (`lib/runner-types.ts` gains the kind); a migration | L | | Device codes (`runner-codes`); the rest waits |
+| 3 | **Sessions and the view on remote runners (runner and API):** `sessions.json`, the session routes and poll items, the host view (`0700` mount point, `rslave`, shared `views`), the widened tokens, `SANDBOX_RUNTIME` and name pinning under `runsc` | `apps/runner/src/remote/sessions.rs`, `apps/runner/src/host_view.rs` (new); small edits to `docker.rs` (runtime, bind mount, `extra_hosts` under `runsc`), `sessions.rs` (a store seam), `remote/mod.rs`, `config.rs`; `apps/api/src/runners/controllers/runner-sessions.controller.ts` (new); `src/runs/services/run-storage.service.ts` | XL | | The runner side |
+| 4 | **Profiles and plan sign-ins (runner):** profile ids and folders, the tools volume per CLI version, the local `sign-in` and `sign-out`, the probes, the agents' tunnels, CP's hardening under `runsc`, `PLAN_SHARED_LOGIN` refused | `apps/runner/src/profiles/**` (new); small edits to `registry_proxy.rs` and `agent_install.rs` | L | 3's seams; CP's hardening code | Folders, ids, tools volume, the CLI's local sign-in |
+| 5 | **Profiles (API) and the relayed terminal on remote runners:** the profile routes, the owners' list, `profiles` on team servers, `terminal.open` poll items and `/v1/runner/terminals/:id`, retention | `apps/api/src/runner-profiles/**` (new); CP's terminal relay (shared with CP); a migration | L | 2; CP's relay (M1) | The module |
+| 6 | **Install, login, updates, doctor:** the script, `login` with a code, systemd units, signed releases and published images, `update`, `doctor` | `apps/runner/src/cli/**` (new), `scripts/install-runner.sh` (new), a release workflow (new) | L | 2's routes (as contracted) | Yes |
+| 7 | **Repos on a server:** `repos` in remote runners' contexts, the remote runner's clone through `GIT_PROXY_PUBLIC_URL`, the git proxy taking remote runs' tokens, `GET /internal/runs/:runId/github/remote` | `apps/runner/src/git_proxy.rs` (a check), `remote/mod.rs` (checkouts); `apps/api/src/github/**` (one route); the context in `src/runs` | L | 3 | The runner's clone path |
+| 8 | **Secrets on a server:** `POST /v1/runner/runs/:runId/secrets`, `secretsOnServers`, the API's second masking | `apps/api/src/secrets/**` (the setting and the route's service); `src/runners/controllers` (one route); `src/runs/lib/remote-events.ts` (masking) | M | 3 | The setting |
+| 9 | **Desktop:** keep awake (spike 5's code), the sleep and wake handling, `repoRuns`, `history` and sessions per chat | `apps/desktop/src-tauri/src/mac_runs/power.rs` (new); small edits to `mac_runs/mod.rs`, `client.rs` and `run.rs` | M | 1 (the heartbeat fields) | `power.rs` with its tests; the hooks wait |
+| 10 | **Sandbox time:** the runner's records, the checks at placement and wake, run usage, the Usage fields; the meters in the `otterflo-cloud` repository | `apps/api/src/sandbox-time/**` (new), `apps/runner/src/sandbox_time.rs` (new), one hook in `sessions.rs` and one in CP's machine code | M | 1; CP's machines; the cloud's billing | The records and their tests |
+| 11 | **Self-hosted E2B as a team server's backend:** `SANDBOX_PROVIDER=e2b` in remote mode, `E2B_SANDBOX_URL` made a supported setting, the proxies' addresses for self-hosters, templates on Embed, the firewall rules its docs ask for | `apps/runner/src/remote/mod.rs`, small edits to `e2b.rs`; `docs/self-hosting/sandboxes.md` (new) | M | 3, spike 4 | No |
+| 12 | **Web:** the screens above | `apps/web/src/features/run-locations/**` (new), `features/runners/**` (shared), a line each in `router.tsx` and `settings-layout.tsx` | L | 1, 2, 5 | `features/run-locations` |
+| 13 | **Integration and live checks** (PINT): e2e for placing, rerouting, moving, device codes, profiles, repos and secrets on servers, with the scripted adapters; `make smoke`; one real sign-in in a profile with the founder | `apps/api/test/run-locations*.e2e-spec.ts` (new) | M | all | No |
 
-**The spikes (0):**
+**First:**
 
-1. **gVisor:** Docker with `runsc` running today's sandbox: `cap_drop`, read-only root, tmpfs, a network per run, `docker pause` and unpause, ACP over stdio, the registry proxy, and `npm ci`, `git clone` and `cargo build` timed against runc.
-2. **The view on the host:** `otterflo-fuse` mounted on the host and bind-mounted into runc and runsc containers. Check reads, writes to the draft, save-back, revocation, the daemon started again (`rslave`), and what a container sees when the daemon dies.
-3. **Plan sign-ins in Docker:** where Claude Code and Codex keep their sign-in on Linux, the volume's mounts with a per-session `~/.claude/projects`, both CLIs through the `CONNECT` tunnels, and OpenAI's hosts. No real sign-in without the founder's yes: the files' places and the tunnels are checked with signed-out CLIs.
-4. **Self-hosted E2B:** Embed on a KVM host, with the runner pointed at it (`E2B_API_URL`, `E2B_SANDBOX_URL`). Check that its sandboxes reach the runner's proxies, pause and resume, and the templates' builds.
-5. **The Mac:** the assertion, `willSleep` and `didWake` in a scratch build of the app. Measure how long after `willSleep` the last heartbeat lands.
+- **Right away,** none of it in the busy builders' files: 3's runner side, 4, 6, 9's `power.rs`, the new modules of 1 and 2 (device codes), 10's records and 12's new folder.
+- **Once the Antigravity builder is done** with `runners/**` and `runs/**`: the hooks of 1, 2, 3 (API), 7 and 8.
+- **Last:** 5 (after CP's relay), 11 (after spike 4) and 13.
 
 **What depends on the other builders:**
 
-- **CP:** the cloud machine as a place (`machine`, `plan` and `otterflo`); moving onto it (CP's "Not in v1" lists Finish in Otterflo cloud onto the machine); the hardening that streams 4 and 7 share; machine time for stream 7.
-- **MX:** which agents a Mac runs decides which can fall back where. Stream 6 edits `mac_runs`, which MX owns. D19's "If this Mac sleeps" row becomes a shortcut to the run order.
+- **CP:**
+  - the cloud machine as a place (`machine`, `plan` and `otterflo`), and moving onto it (CP's "Not in v1" lists Finish in Otterflo cloud onto the machine);
+  - the hardening, shared by streams 4 and 10;
+  - the relayed terminal, which stream 5 extends to remote runners;
+  - machine time, for stream 10.
+- **MX and the Antigravity builder:** which agents a Mac runs decides which can fall back where. Stream 9 edits `mac_runs`. D19's "If this Mac sleeps" row becomes a shortcut to the run order.
 - **SEAM:** `agentFiles` and one `otterflo` MCP server reach every place, a server's host view included (SEAM's stream 10 for the runner). SEAM's "Handing a session over" sketch matches `move` with a handoff note. A local session in the person's own terminal is not a place: nothing here routes it.
-- **PINT:** stream 10.
+- **PINT:** stream 13.
 
-**Tests.** Unit tests beside each file (`__tests__`; Rust in-file and in `tests/`). The e2e tests use the scripted adapters and fake models, with the runner played over HTTP as `remote-runners.e2e-spec.ts` does. The desktop's power code is tested behind a trait with a fake clock and fake sleep notices. No paid model or API calls, and no real Claude or ChatGPT sign-in.
+**Tests.** Unit tests beside each file (`__tests__`; Rust in-file and in `tests/`). The e2e tests use the scripted adapters and fake models, with the runner played over HTTP as `remote-runners.e2e-spec.ts` does. Profiles' tests use a scripted CLI that writes a fake credential, as spike 3's did, under both runtimes. The desktop's power code is tested behind a trait with a fake clock and fake sleep notices, and live as spike 5 was. No paid model or API calls, and no real Claude or ChatGPT sign-in.
 
 ## Open questions for the founder
 
-Each with my recommendation.
+The 2026-11-28 answers are in "Decided". New with them, each with my recommendation:
 
-1. **Mid-run moves by default** (`whenAway: move` after 2 minutes, except a Mac run with repo changes, which asks). **Recommended:** yes. It is the automatic fallback you asked for, and the repo exception keeps unpushed work from forking.
-2. **Fallbacks that cost wait by default** (`whenItCosts: wait`), with "Ask me" and "Go ahead within my budget" one setting away. **Recommended:** yes: never a surprise bill.
-3. **A busy Mac** (online, every slot taken) waits instead of falling back. **Recommended:** yes for v1. A "When busy, use the next place" switch can come later.
-4. **Places picked by name don't reroute before they start;** only Automatic does. **Recommended:** yes. A person who picked their Mac meant it.
-5. **The admin's `keysFallback`,** default `within_budget`, with `never` for workspaces that want plan runs never to touch their keys. **Recommended:** yes.
-6. **gVisor:** the default on team servers where the script can install it, offered on personal servers, and `runc` otherwise. This changes the sandboxes' runtime, so it needs your yes. **Recommended:** yes.
-7. **The view on servers:** the daemon on the host, bind-mounted, with no device or capability in the container, and remote runners' storage tokens grown to the person's narrowed roots while they mount the view. Two security changes. **Recommended:** yes. Without them, server runs see only a task's folder and chats see nothing.
-8. **The agents' own hosts through the runner's tunnels** for plan runs on personal servers (Anthropic's three hosts; OpenAI's to confirm). A network change for those sandboxes only. **Recommended:** yes.
-9. **`personalSignIn` agents refused on team servers.** Today such an agent passes the model check there, so whoever signed in on that machine would serve everyone's runs. **Recommended:** yes: it closes an account-sharing gap.
-10. **Device codes for runners:** a new sign-in route without a session, rate limited, and the `/runner` page. A security change. **Recommended:** yes, with the page showing what asked and the warning.
-11. **Sign-ins on a personal server at its own terminal first;** a web sign-in over CP's relayed terminal later. **Recommended:** yes. Nothing of the sign-in passes through Otterflo.
-12. **Repos and secrets on servers.** Not in v1. Next would be checkouts through a git relay with tokens for one run (never a GitHub token on the server), and secrets only on team servers an owner marks trusted. **Recommended:** repos next, after stream 3; secrets later.
-13. **"Keep this Mac awake for runs"** defaults to while runs go on power. Never `pmset` and never root. **Recommended:** yes.
-14. **Sandbox time:** one unit (a 2 vCPU, 2 GiB sandbox-second); paused time, the warm pool and dependency-cache builds not counted against plans; running runs finish when the time runs out. **Recommended:** yes.
-15. **E2B's written consent.** E2B's terms ask for it before reselling its service, or offering it to third parties. Get it before overage is sold, and before linked servers get Otterflo's sandboxes. **Recommended:** ask E2B now; it gates stream 7's overage and the later `sandboxes` service.
-16. **Self-hosted E2B** is documented for teams with KVM hosts (stream 9), not the one-command path. **Recommended:** yes. Most rented VPSes have no KVM.
-17. **Antigravity stays on the Mac** (your earlier rule), even on a person's own server. **Recommended:** yes.
+1. **Confirm the profile shape** ("Profiles on a team server"): one profile per teammate, its own user id and folders, used only by runs that person starts. **Recommended:** yes, as written.
+2. **Profiles need gVisor.** A team server on `runc` offers no profiles: its hardening can't work there, and loosening Docker's seccomp for it is no. **Recommended:** yes.
+3. **A personal server on `runc`** still runs its person's plan runs, without the hardening, with a notice; gVisor is its default. **Recommended:** yes. It is their own machine, as their Mac is.
+4. **Team servers' profiles sign in from the web,** over CP's relayed terminal reaching remote runners (a new path: the runner connects back with its token, for one terminal, bytes only in memory). A security change. **Recommended:** yes. A teammate has no shell there, and no one else's terminal may carry their sign-in.
+5. **Admins see that a profile exists and whether it is signed in, and can remove it, but never see its email or plan.** **Recommended:** yes.
+6. **Profiles last 30 days unused.** **Recommended:** yes, as cloud machines do.
+7. **Secrets on servers default to team servers only** (`secretsOnServers: team`), since whoever controls a host can read its runs' secrets. **Recommended:** yes.
+8. **Repos on servers go through the deployment's own git proxy,** so push rules and approvals stay with a runner Otterflo trusts, and no server ever holds a credential that could push. It needs `GIT_PROXY_PUBLIC_URL` on self-hosted servers. **Recommended:** yes.
+9. **The CLIs install once per version per server,** into a read-only tools volume, rather than in each sandbox. The same reasoning as installing at sandbox start on E2B: npm installs it on the operator's own machine, and Otterflo redistributes nothing. **Recommended:** yes. Counsel's question about Claude Code covers it too.
+10. **Self-hosted E2B:** before stream 11 documents it, check on a KVM host that sandboxes can't reach the host's unauthenticated control port. **Recommended:** yes, a hard gate.
+
+**Before pricing** (decided as later): E2B's written consent for resale, before overage is sold and before linked servers get Otterflo's sandboxes.
 
 ## Not in v1
 
 - Laptops other than Macs; a personal server on macOS.
 - A headless full copy of the person's files on their server ("Keep a copy here").
-- Signing in to a server's agents from the web.
-- Repos, secrets and data sources on personal servers; repos and secrets on team servers.
+- Signing in to a personal server's agents from the web (a team server's profiles do).
+- Data sources on personal servers; dependency caches on servers.
+- Agents that work only with their own sign-in (Cursor, Kiro, …) in profiles.
+- One shared login on a team server (`PLAN_SHARED_LOGIN`: reserved, off).
 - Linked self-hosted servers using Otterflo's sandboxes (a fifth Otterflo Cloud service, `sandboxes`: an E2B-compatible gateway at `cloud.otterflo.com` holding Otterflo's E2B key, with the server's own runner in charge).
 - Sandboxes on a Mac itself (microsandbox, or Apple's virtualization).
 - Self-hosted E2B on more than one host; Kata and Kubernetes for team servers.

@@ -328,7 +328,7 @@ The Guards table above has them; in short:
 
 ## Later
 
-- A default runner for a workspace or a team (Paper first). Proposed 2026-11-28 (`contracts/run-locations.md`): a person's run order with fallbacks (`where: "auto"`), the workspace's `otterfloStarts` and `defaultOrder`, a person's own server (`runners.kind`, `server:<id>`, a sign-in code), sessions and the workspace view on remote runners, and `move` for any place.
+- A default runner for a workspace or a team (Paper first). Proposed 2026-11-28 (`contracts/run-locations.md`): a person's run order with fallbacks (`where: "auto"`), the workspace's `otterfloStarts` and `defaultOrder`, a person's own server (`runners.kind`, `server:<id>`, a sign-in code), sessions and the workspace view on remote runners, repos and secrets on servers, each teammate's own profile for their plan on a team server, and `move` for any place.
 - Server runners on the same HTTP calls, so no runner needs a token that opens every run.
 - Reattaching to a sandbox after a restart, which needs an agent connection that outlives the runner's process.
 - Both connections in one process (a runner that serves its deployment and a cloud workspace).
