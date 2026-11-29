@@ -9,6 +9,7 @@ import type { SandboxMeter, SandboxRecordDimensions } from '../lib/sandbox-time.
 @Entity({ name: 'sandbox_usage_records' })
 @Index('uq_sandbox_usage_records_meter_ref', ['meter', 'ref'], { unique: true })
 @Index('idx_sandbox_usage_records_workspace_id_at', ['workspaceId', 'at'])
+@Index('idx_sandbox_usage_records_unsent', ['at'], { where: '"sent_at" IS NULL' })
 @Index(['runId'])
 export class SandboxUsageRecord {
   @PrimaryGeneratedColumn('uuid')
@@ -45,7 +46,7 @@ export class SandboxUsageRecord {
   @Column({ type: 'text' })
   ref: string;
 
-  /** When it went to billing, once a forwarder sends it (contracts gap: the cloud's records route). */
+  /** When Otterflo Cloud took it (`POST /v1/instance/usage/sandboxes`, SandboxTimeReporter), or null while it waits. */
   @Column({ type: 'timestamptz', nullable: true })
   sentAt: Date | null;
 

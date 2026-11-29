@@ -529,7 +529,7 @@ The cloud repo's billing owns plans, their limits and what they cost. This contr
 - **Git traffic:** free, metered only ("GitHub").
 - **Storage:** tiers with overage in credits ("Storage").
 - **Plugin calls:** priced later, with the cloud's prices; until then in the plan.
-- **Sandbox time:** proposed 2026-11-28 (`contracts/run-locations.md`, "Otterflo's sandboxes"): a `sandboxes` service's meters for hosted runs and cloud machines, included time then overage, checked when a run is placed and when a sandbox wakes.
+- **Sandbox time:** proposed 2026-11-28 (`contracts/run-locations.md`, "Otterflo's sandboxes"): a `sandboxes` service's meters for hosted runs and cloud machines, included time then overage, checked when a run is placed and when a sandbox wakes. **As built (2026-11-28, no prices):** `POST /v1/instance/usage/sandboxes` on any key or hosted's service token, `{ records: [{ workspaceId, meter, quantity, dimensions, at, ref }] }` (1 to 500; the four `sandboxes` meters; `dimensions` flat: `kind`, `vcpus`, `memoryMb`, `provider`, `region`, `sessionId`, `machineId`, `runId`, `userId`; `at` at most 5 minutes ahead and 400 days back) → `200 { accepted, duplicates }`, each stored once per (meter, `ref`) on the instance that sent it. The API's `SandboxTimeReporter` sends the oldest unsent records every minute (one API instance at a time) and marks them sent once answered; a refused record is left out and logged; an unreachable cloud keeps them. `usage.limit` for `sandboxes` names the hosted workspace whose plan it is, with `overage`, `capReached` and `includedSeconds`, at 80%, 100% and when extra time's cap is reached. The account pages' usage gains `sandboxes: { sandboxSeconds }` and its limit.
 
 ### The Inbox at a plan limit
 

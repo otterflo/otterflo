@@ -358,4 +358,28 @@ describe('Otterflo Cloud, for real: the link, the connect service, events, stora
       expect((await fetch(`${given.upstreamUrl}/info/refs?service=git-upload-pack`)).status).toBe(401);
     });
   });
+  describe("Otterflo's sandbox time", () => {
+    it("reports the runners' minutes on the server's key, and the cloud counts a batch sent twice once", async () => {
+      const { SandboxTimeService } = await import('../../src/sandbox-time/services/sandbox-time.service.js');
+      const { SandboxTimeReporter } = await import('../../src/sandbox-time/services/sandbox-time-reporter.service.js');
+      process.env.SANDBOX_TIME = 'on';
+      try {
+        await t.db.query(`UPDATE sandbox_usage_records SET sent_at = now() WHERE sent_at IS NULL`);
+        const minute = Math.floor(Date.now() / 60_000) - 1;
+        const ref = `csbx_${randomBytes(4).toString('hex')}:${minute}`;
+        const recorded = await t.app.get(SandboxTimeService).record({
+          records: [{ ref, workspaceId: ws, kind: 'run', size: { vcpus: 2, memoryMb: 2048 }, provider: 'e2b', region: 'us-east-1', seconds: 60, at: new Date(minute * 60_000).toISOString() }],
+        } as never);
+        expect(recorded).toEqual({ accepted: 3, duplicates: 0 });
+        const reporter = t.app.get(SandboxTimeReporter);
+        expect(await reporter.flush()).toEqual({ sent: 3, duplicates: 0, refused: 0 });
+        // The answer lost on the way: sent again, stored once.
+        await t.db.query(`UPDATE sandbox_usage_records SET sent_at = NULL WHERE ref = $1`, [ref]);
+        expect(await reporter.flush()).toEqual({ sent: 3, duplicates: 3, refused: 0 });
+        expect((await t.db.query(`SELECT count(*)::int AS n FROM sandbox_usage_records WHERE ref = $1 AND sent_at IS NULL`, [ref])).rows[0].n).toBe(0);
+      } finally {
+        delete process.env.SANDBOX_TIME;
+      }
+    });
+  });
 });
