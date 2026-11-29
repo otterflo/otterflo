@@ -19,6 +19,7 @@ pub mod folders;
 pub use otterflo_hook as hook_protocol;
 pub mod hook_socket;
 pub mod mac_runs;
+pub mod power;
 pub mod random;
 pub mod state;
 pub mod tray;

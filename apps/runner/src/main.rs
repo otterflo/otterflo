@@ -27,6 +27,9 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = otterflo_runner::cli::dispatch(&args, &runtime) {
+        std::process::exit(code);
+    }
     if args.first().map(String::as_str) == Some("sources") {
         let config =
             SourcesConfig::from_vars(&std::env::vars().collect()).map_err(anyhow::Error::msg)?;
@@ -37,7 +40,8 @@ fn main() -> anyhow::Result<()> {
         return runtime.block_on(otterflo_runner::e2b_templates::main(&args[1..]));
     }
     if args.first().map(String::as_str) == Some("remote") {
-        let config = Config::remote_from_env().map_err(anyhow::Error::msg)?;
+        let vars = otterflo_runner::cli::remote_vars(std::env::vars().collect())?;
+        let config = Config::remote_from_vars(&vars).map_err(anyhow::Error::msg)?;
         return runtime.block_on(remote(config));
     }
     let config = Config::from_env().map_err(anyhow::Error::msg)?;

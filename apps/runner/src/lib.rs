@@ -6,6 +6,7 @@ pub mod agent_install;
 pub mod agents;
 pub mod api;
 pub mod backend;
+pub mod cli;
 pub mod coding;
 pub mod config;
 pub mod dep_cache;
