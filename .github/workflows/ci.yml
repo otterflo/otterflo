@@ -1,0 +1,249 @@
+# Every push to main and every PR: spelling and the release key's two copies, type checks and unit tests in every package,
+# the Rust workspace's tests (the runner, storage and the crates) against Postgres, Redis and a local S3, the API's
+# end-to-end suites, and a build of each production image. AGENTS.md, "Checks", runs the same locally.
+#
+# Release Please's own PRs skip it: they only bump the version and CHANGELOG.md, and the code was checked when it merged.
+# Its PRs are opened with the default token, which starts no workflows, so they'd wait forever on a required check
+# without the RELEASE_PLEASE_TOKEN secret (release.yml). A skipped job counts as passed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  # The Docker images' Node (.docker/Dockerfile).
+  NODE_VERSION: 26.13.1
+
+jobs:
+  checks:
+    name: Spelling, types and unit tests
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Spelling
+        run: scripts/check-spelling.pl
+
+      # apps/runner/release-key.pub and the install script's RELEASE_KEY= line are the same key (or both empty).
+      - name: Release key
+        run: apps/runner/scripts/release-build.sh check
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          # The pnpm store is cached below: setup-node looks for pnpm before it's installed.
+          package-manager-cache: false
+
+      # pnpm at the version package.json's packageManager names (Node 26 ships no Corepack), as the Dockerfile installs
+      # it. Its install script puts pnpm's native binary in place: allowed by name, as npm asks.
+      - name: pnpm
+        run: >-
+          npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier
+          "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          && echo "STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      # minimumReleaseAge (pnpm-workspace.yaml) is checked against the lockfile here too.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # turbo builds what each package depends on first (@otterflo/design's dist).
+      - name: Type checks
+        run: pnpm turbo run check-types
+
+      # The API's, the web app's, the built-in agent's, the design renderer's (faked browser) and @otterflo/design's.
+      - name: Unit tests
+        run: pnpm turbo run test
+
+  rust:
+    name: Rust tests
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      # The dev stack's Postgres and Redis (.docker/docker-compose.dev.yml). The storage tests make a database each.
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: otterflo
+          POSTGRES_PASSWORD: otterflo
+          POSTGRES_DB: otterflo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U otterflo -d otterflo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8.10.3-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://otterflo:otterflo@localhost:5432/otterflo
+      REDIS_URL: redis://localhost:6379
+      # The storage tests' versitygw (apps/storage/tests/backends.rs), with the dev stack's local-only keys.
+      OTTERFLO_TEST_S3_ENDPOINT: http://127.0.0.1:4371
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The dev stack's `objects` (a local S3, its root key for this job only). A step, not a service: the image needs a
+      # command.
+      - name: Local S3
+        run: >-
+          docker run -d --name objects -p 127.0.0.1:4371:7070
+          -e ROOT_ACCESS_KEY_ID=otterflo -e ROOT_SECRET_ACCESS_KEY=local-only-objects-secret
+          --entrypoint sh versity/versitygw:v1.11.0
+          -c "mkdir -p /data/otterflo-dev && exec versitygw --port :7070 posix /data"
+          && for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:4371 && break; sleep 1; done
+
+      # The version rust-toolchain.toml names, with its components.
+      - name: Toolchain
+        run: >-
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          --profile minimal --component rustfmt,clippy
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      # What `make test` runs. The opt-in suites (real sandboxes, FUSE mounts, E2B, live buckets) stay off: they need
+      # their own switches (AGENTS.md, "Checks").
+      - name: Tests
+        run: cargo test --workspace --locked
+
+  api-e2e:
+    name: API end-to-end tests
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: otterflo
+          POSTGRES_PASSWORD: otterflo
+          POSTGRES_DB: otterflo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U otterflo -d otterflo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8.10.3-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # The suites make and migrate their own database (test/setup/global-setup.ts) and use Redis database 15.
+      E2E_ADMIN_DATABASE_URL: postgres://otterflo:otterflo@localhost:5432/postgres
+      E2E_REDIS_URL: redis://localhost:6379/15
+      # The fake Otterflo Cloud and the fake mail client, the Docker stack's defaults: no test calls Otterflo Cloud or a
+      # mail server.
+      OTTERFLO_CLOUD: fake
+      IMAP_PLUGIN: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: pnpm
+        run: >-
+          npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier
+          "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          && echo "STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The API imports @otterflo/design's dist.
+      - name: Build what the API imports
+        run: pnpm turbo run build --filter=@otterflo/design
+
+      - name: End-to-end tests
+        run: pnpm --filter @otterflo/api test:e2e
+
+  images:
+    name: Image ${{ matrix.image }}
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    # arm64, as Otterflo's host runs: a native runner, no emulation. ARM64_RUNNER (a repository variable) names another
+    # one, such as a larger runner.
+    runs-on: ${{ vars.ARM64_RUNNER || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [api, migrate, storage, runner, web, design-renderer]
+        include:
+          # The production targets of .docker/Dockerfile, by name; the design renderer has a Dockerfile of its own.
+          - dockerfile: .docker/Dockerfile
+          - image: design-renderer
+            dockerfile: apps/design-renderer/Dockerfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # A check that each image builds. Nothing is pushed: Otterflo's deploy builds the images of the tag it pins and
+      # pushes them.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.image != 'design-renderer' && matrix.image || '' }}
+          platforms: linux/arm64
+          push: false
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max

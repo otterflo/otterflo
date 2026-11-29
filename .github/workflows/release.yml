@@ -1,0 +1,84 @@
+name: Release
+
+# Releases (Release Please, release-please-config.json):
+#   1. Merged PRs land on main. Their titles (squash commits) say what changed: feat: ..., fix: ...
+#   2. This workflow keeps a release PR open with the next version and its CHANGELOG.md.
+#   3. Merging the release PR tags vX.Y.Z and creates the GitHub release; the runner's builds for Linux x86_64 and arm64
+#      are attached to it (apps/runner/scripts/release-build.sh). Otterflo Cloud's deploy pins the tag and ships it.
+# Only feat, fix and deps (and breaking changes, `feat!:`) start a release PR; everything else (chore, docs, refactor,
+# perf, ...) rides along with the next one.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    name: Release PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          # A PR opened with the default token doesn't trigger other workflows, so CI won't run on the release PR. If
+          # branch protection requires CI there, add a fine-grained token (contents + pull requests: write) as the secret
+          # RELEASE_PLEASE_TOKEN.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  runner:
+    name: Runner build (${{ matrix.arch }})
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 45
+    permissions:
+      # To attach the builds to the release.
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runs-on: ubuntu-24.04
+          # A native arm64 runner; ARM64_RUNNER (a repository variable) names another one.
+          - arch: arm64
+            runs-on: ${{ vars.ARM64_RUNNER || 'ubuntu-24.04-arm' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
+
+      # In Debian 12 (rust-toolchain.toml's Rust), so the binaries need glibc 2.36 or later: Debian 12 and 13, Ubuntu
+      # 24.04 and later. The release key comes from apps/runner/release-key.pub; until it exists the build is unsigned
+      # (the script warns).
+      - name: Build
+        env:
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: >-
+          docker run --rm -v "$PWD:/work" -w /work -e VERSION
+          "rust:$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)-bookworm"
+          sh -c 'git config --global --add safe.directory /work && apps/runner/scripts/release-build.sh build "$VERSION" dist'
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
