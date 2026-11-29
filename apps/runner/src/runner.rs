@@ -2,6 +2,12 @@
 //! consumer group, follows `otterflo:run-control` (stops, approval answers, the MCP server's
 //! holds), writes events to `otterflo:run-events`, and tells the API which agents it can run.
 //! The built-in agent runs as its own sandbox image, like any coding agent.
+//!
+//! **Draining** (contracts/agent-runs.md, "Draining a runner"): on SIGTERM, or while
+//! `otterflo-runner drain` asks it to, the runner claims no new run, lets the runs at work finish
+//! (up to `RUNNER_DRAIN_SECONDS` for a SIGTERM), pauses its sessions' sandboxes once none is in
+//! use, and says so in `otterflo:runner:draining`. Runs queued meanwhile wait in the stream for
+//! the next process with its name.
 
 use crate::acp::AcpHarness;
 use crate::agents;
@@ -49,6 +55,16 @@ const AVAILABILITY_TTL_MS: i64 = 90_000;
 /// Entries a dead consumer read but never acknowledged are taken over after this long.
 const CLAIM_IDLE_MS: usize = 60_000;
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(15);
+/// How long a SIGTERM's drain waits for the runs at work, when `RUNNER_DRAIN_SECONDS` doesn't say.
+pub const DRAIN_WAIT: Duration = Duration::from_secs(30 * 60);
+/// Runners draining: runner → `{ since, runs, waiting, drained }` (`DrainState`), for the deploy
+/// and `otterflo-runner drain --wait`.
+pub const DRAINING_KEY: &str = "otterflo:runner:draining";
+/// Set by `otterflo-runner drain` for a runner by name: it drains while the key lasts, and claims
+/// runs again once it is gone (`--cancel`, or its time ran out).
+pub const DRAIN_REQUEST_PREFIX: &str = "otterflo:runner:drain:";
+/// How often a runner looks for a drain request, and says how its drain goes.
+const DRAIN_CHECK: Duration = Duration::from_secs(2);
 /// How long a new process waits for the last one with its name to finish stopping.
 const STOPPING_WAIT: Duration = Duration::from_secs(30);
 
@@ -112,6 +128,82 @@ pub struct Runner {
     shutdown: CancellationToken,
     tasks: TaskTracker,
     loops: TaskTracker,
+    drain: DrainFlags,
+    /// Runs claimed whose work hasn't started yet: a drain waits for them too.
+    starting: std::sync::atomic::AtomicUsize,
+}
+
+/// Why and since when the runner drains.
+#[derive(Default)]
+struct DrainFlags {
+    /// It claims no new run.
+    on: AtomicBool,
+    /// A SIGTERM's drain: no request's end takes it back.
+    for_stop: AtomicBool,
+    /// When it started draining, in ms.
+    since: std::sync::atomic::AtomicI64,
+    /// Its sessions were paused in this drain.
+    paused: AtomicBool,
+    /// A drain was taken back: the runs stream's reader first reads again what it left
+    /// unacknowledged while draining.
+    reread: AtomicBool,
+}
+
+/// What a draining runner says of itself in `otterflo:runner:draining`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrainState {
+    /// Since when, in ms.
+    pub since: i64,
+    /// Runs at work here, those waiting for a person included.
+    pub runs: usize,
+    /// Of them, those waiting for a person.
+    pub waiting: usize,
+    /// No run at work, and its sessions' sandboxes paused: it can stop without ending anything.
+    pub drained: bool,
+    /// SIGTERM: it stops once drained (or its time is up). Otherwise `otterflo-runner drain`
+    /// asked, and it stays until it is stopped or the request ends.
+    pub stopping: bool,
+}
+
+/// A run between the stream and its segment: counted by `at_work` while it lives.
+struct Starting(Arc<Runner>);
+
+impl Starting {
+    fn new(runner: Arc<Runner>) -> Starting {
+        runner.starting.fetch_add(1, Ordering::SeqCst);
+        Starting(runner)
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        self.0.starting.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How a drain ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drained {
+    /// No run at work: nothing ends with the process.
+    Idle,
+    /// Its time was up with this many runs at work: stopping ends them.
+    TimedOut(usize),
+}
+
+/// `RUNNER_DRAIN_SECONDS` (0 to 86400), or `DRAIN_WAIT`.
+pub fn drain_wait_from(value: Option<&str>) -> Result<Duration, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(DRAIN_WAIT),
+        Some(value) => value
+            .parse::<u64>()
+            .ok()
+            .filter(|seconds| *seconds <= 86_400)
+            .map(Duration::from_secs)
+            .ok_or_else(|| {
+                "RUNNER_DRAIN_SECONDS: must be a whole number of seconds from 0 to 86400".into()
+            }),
+    }
 }
 
 fn now_ms() -> i64 {
@@ -445,7 +537,166 @@ impl Runner {
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
             loops: TaskTracker::new(),
+            drain: DrainFlags::default(),
+            starting: std::sync::atomic::AtomicUsize::new(0),
         }))
+    }
+
+    /// Its runs' work: agents, sandboxes and proxies (tests give it scripted agents).
+    pub fn coding(&self) -> &Arc<Coding> {
+        &self.coding
+    }
+
+    /// This runner's name in the consumer group (`RUNNER_CONSUMER`).
+    pub fn consumer(&self) -> &str {
+        &self.config.consumer
+    }
+
+    /// Whether it drains now: it claims no new run.
+    pub fn is_draining(&self) -> bool {
+        self.drain.on.load(Ordering::SeqCst)
+    }
+
+    /// Drains before it stops (SIGTERM): claims no new run, waits up to `limit` for the runs at
+    /// work, and pauses its sessions' sandboxes once none is in use. Nothing takes it back. Call
+    /// `stop` after it: it ends what is still at work.
+    pub async fn drain(self: &Arc<Self>, limit: Duration) -> Drained {
+        self.drain.for_stop.store(true, Ordering::SeqCst);
+        self.begin_drain("it is stopping");
+        let started = tokio::time::Instant::now();
+        let mut told = tokio::time::Instant::now();
+        loop {
+            let (runs, waiting) = self.at_work();
+            if runs == 0 {
+                self.settle_drain().await;
+                tracing::info!(
+                    "Runner {} is drained: no run at work; it stops",
+                    self.config.consumer
+                );
+                return Drained::Idle;
+            }
+            if started.elapsed() >= limit {
+                tracing::warn!(
+                    "Runner {}: {runs} run(s) still at work after {} s of draining; stopping ends them",
+                    self.config.consumer,
+                    limit.as_secs()
+                );
+                return Drained::TimedOut(runs);
+            }
+            if told.elapsed() >= Duration::from_secs(30) {
+                told = tokio::time::Instant::now();
+                tracing::info!(
+                    "Runner {} drains: {runs} run(s) at work ({waiting} waiting for a person)",
+                    self.config.consumer
+                );
+            }
+            self.mark_drain(runs, waiting).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// Runs here now, and of them those waiting for a person.
+    fn at_work(&self) -> (usize, usize) {
+        let active = self.active.lock().unwrap();
+        let waiting = active.values().filter(|segment| segment.waiting()).count();
+        (active.len() + self.starting.load(Ordering::SeqCst), waiting)
+    }
+
+    fn begin_drain(&self, why: &str) {
+        if self.drain.on.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.drain.since.store(now_ms(), Ordering::SeqCst);
+        self.drain.paused.store(false, Ordering::SeqCst);
+        let (runs, waiting) = self.at_work();
+        tracing::info!(
+            "Runner {} drains ({why}): it claims no new run; {runs} run(s) at work ({waiting} waiting for a person)",
+            self.config.consumer
+        );
+    }
+
+    /// A drain `otterflo-runner drain` asked for ended: it claims runs again.
+    async fn end_drain(&self) {
+        if self.drain.for_stop.load(Ordering::SeqCst)
+            || !self.drain.on.swap(false, Ordering::SeqCst)
+        {
+            return;
+        }
+        self.drain.reread.store(true, Ordering::SeqCst);
+        let mut redis = self.redis.clone();
+        let _: redis::RedisResult<i64> = redis::cmd("HDEL")
+            .arg(DRAINING_KEY)
+            .arg(&self.config.consumer)
+            .query_async(&mut redis)
+            .await;
+        tracing::info!(
+            "Runner {}: the drain was taken back; it claims runs again",
+            self.config.consumer
+        );
+    }
+
+    /// No run at work: pauses its sessions' sandboxes (once a drain), and says it is drained.
+    async fn settle_drain(&self) {
+        if !self.drain.paused.swap(true, Ordering::SeqCst)
+            && let Some(sessions) = &self.coding.sessions
+        {
+            let paused = sessions.pause_all().await;
+            if paused > 0 {
+                tracing::info!(
+                    "Runner {}: paused {paused} session sandbox(es) for its next process",
+                    self.config.consumer
+                );
+            }
+        }
+        self.mark_drain(0, 0).await;
+    }
+
+    /// Writes how its drain goes to `otterflo:runner:draining`.
+    async fn mark_drain(&self, runs: usize, waiting: usize) {
+        let state = DrainState {
+            since: self.drain.since.load(Ordering::SeqCst),
+            runs,
+            waiting,
+            drained: runs == 0 && self.drain.paused.load(Ordering::SeqCst),
+            stopping: self.drain.for_stop.load(Ordering::SeqCst),
+        };
+        let mut redis = self.redis.clone();
+        let written: redis::RedisResult<i64> = redis::cmd("HSET")
+            .arg(DRAINING_KEY)
+            .arg(&self.config.consumer)
+            .arg(serde_json::to_string(&state).unwrap_or_default())
+            .query_async(&mut redis)
+            .await;
+        if let Err(error) = written {
+            tracing::warn!("Could not say how the drain goes: {error}");
+        }
+    }
+
+    /// Follows `otterflo-runner drain`'s request for this runner: drains while it lasts, and
+    /// says how the drain goes.
+    async fn drain_requests(&self) {
+        let key = format!("{DRAIN_REQUEST_PREFIX}{}", self.config.consumer);
+        let mut redis = self.redis.clone();
+        let asked: redis::RedisResult<i64> =
+            redis::cmd("EXISTS").arg(&key).query_async(&mut redis).await;
+        let asked = match asked {
+            Ok(found) => found == 1,
+            // Redis is out of reach: nothing changes until it answers.
+            Err(_) => return,
+        };
+        if asked {
+            self.begin_drain("otterflo-runner drain asked");
+        } else if self.is_draining() {
+            self.end_drain().await;
+        }
+        if self.is_draining() && !self.drain.for_stop.load(Ordering::SeqCst) {
+            let (runs, waiting) = self.at_work();
+            if runs == 0 {
+                self.settle_drain().await;
+            } else {
+                self.mark_drain(runs, waiting).await;
+            }
+        }
     }
 
     /// The git proxy's mirrors, which also serve the API's mirror reads (`git_reads.rs`).
@@ -496,7 +747,17 @@ impl Runner {
 
         let me = self.clone();
         self.loops.spawn(async move {
-            me.every(SESSION_SWEEP, |me| async move { me.sweep_sessions().await })
+            // A draining runner makes no warm sandbox; its drain pauses the sessions it has.
+            me.every(SESSION_SWEEP, |me| async move {
+                if !me.is_draining() {
+                    me.sweep_sessions().await
+                }
+            })
+            .await
+        });
+        let me = self.clone();
+        self.loops.spawn(async move {
+            me.every(DRAIN_CHECK, |me| async move { me.drain_requests().await })
                 .await
         });
         // Cloud machines: their sweep, and the API's control stream for them.
@@ -647,6 +908,12 @@ impl Runner {
         self.loops.close();
         let _ = tokio::time::timeout(Duration::from_secs(5), self.loops.wait()).await;
         let _ = self.store.withdraw(&self.config.consumer).await;
+        let mut redis = self.redis.clone();
+        let _: redis::RedisResult<i64> = redis::cmd("HDEL")
+            .arg(DRAINING_KEY)
+            .arg(&self.config.consumer)
+            .query_async(&mut redis)
+            .await;
         marking.abort();
         let _ = self.store.set_stopping(&self.config.consumer, false).await;
         self.coding.proxy.stop();
@@ -711,6 +978,15 @@ impl Runner {
         let mut connection: Option<MultiplexedConnection> = None;
         while !self.shutdown.is_cancelled() {
             let runs = stream == RUNS_STREAM;
+            // Draining: runs queued now wait in the stream for the next process (or another runner).
+            if runs && self.is_draining() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+            // A drain taken back: the runs it read and left unacknowledged come first.
+            if runs && self.drain.reread.swap(false, Ordering::SeqCst) {
+                from = "0";
+            }
             if runs && self.busy() >= self.config.concurrency {
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 continue;
@@ -816,6 +1092,8 @@ impl Runner {
         let Some(run_id) = parse_run_entry(&fields(entry)) else {
             return self.ack(RUNS_STREAM, &entry.id).await;
         };
+        // Counted as at work from here until its segment is tracked, so a drain waits for it.
+        let starting = Starting::new(self.clone());
         let ctx = match self.api.context(&run_id).await {
             Ok(ctx) => ctx,
             // The run is gone.
@@ -843,6 +1121,11 @@ impl Runner {
         // Ended or stopped runs need nothing.
         if ctx.run.status != "queued" {
             return self.ack(RUNS_STREAM, &entry.id).await;
+        }
+        // A drain began while its context was read: unacknowledged, the entry is this runner's
+        // next process's first read.
+        if self.is_draining() {
+            return;
         }
         match self.store.claim(&run_id, &self.config.consumer).await {
             Ok(true) => {}
@@ -873,6 +1156,7 @@ impl Runner {
                 let me = me.clone();
                 move |segment: Arc<Segment>| {
                     me.active.lock().unwrap().insert(id, segment);
+                    drop(starting);
                 }
             };
             me.coding.run(ctx, me.approvals.clone(), track).await;

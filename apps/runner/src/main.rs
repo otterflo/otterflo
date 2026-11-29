@@ -4,6 +4,10 @@
 //! a customer's machine, dialing out to the API with a runner token (contracts/remote-runners.md).
 //! `otterflo-runner e2b-templates` prints the agents' E2B templates, and builds them with
 //! `--build`. README.md has the setup.
+//!
+//! In server mode SIGTERM drains first (runner.rs, "Draining"): no new run, the runs at work
+//! finish (up to `RUNNER_DRAIN_SECONDS`, 30 minutes when unset), then it stops. SIGINT, or a
+//! second signal, stops at once, ending the runs at work.
 
 use otterflo_runner::config::Config;
 use otterflo_runner::git_reads::GitReadWorker;
@@ -45,6 +49,10 @@ fn main() -> anyhow::Result<()> {
         return runtime.block_on(remote(config));
     }
     let config = Config::from_env().map_err(anyhow::Error::msg)?;
+    let drain_wait = otterflo_runner::runner::drain_wait_from(
+        std::env::var("RUNNER_DRAIN_SECONDS").ok().as_deref(),
+    )
+    .map_err(anyhow::Error::msg)?;
     let sources = SourcesConfig::from_runner(&config);
     let (redis_url, service_token, consumer) = (
         config.redis_url.clone(),
@@ -66,7 +74,16 @@ fn main() -> anyhow::Result<()> {
             }
             None => None,
         };
-        shutdown_signal().await;
+        if shutdown_signal().await == Stop::Terminate {
+            tracing::info!(
+                "SIGTERM: the runner drains (up to {} s), then stops",
+                drain_wait.as_secs()
+            );
+            tokio::select! {
+                _ = runner.drain(drain_wait) => {}
+                _ = shutdown_signal() => tracing::warn!("A second signal: stopping now"),
+            }
+        }
         tracing::info!("Stopping the runner");
         if let Some(worker) = &git_reads {
             worker.stop().await;
@@ -96,7 +113,16 @@ async fn remote(config: Config) -> anyhow::Result<()> {
     }
 }
 
-async fn shutdown_signal() {
+/// Which signal asked the runner to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// SIGINT (Ctrl-C): at once.
+    Interrupt,
+    /// SIGTERM (`docker stop`, systemd): a server runner drains first.
+    Terminate,
+}
+
+async fn shutdown_signal() -> Stop {
     let interrupt = tokio::signal::ctrl_c();
     #[cfg(unix)]
     {
@@ -104,10 +130,13 @@ async fn shutdown_signal() {
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
                 .expect("a SIGTERM handler");
         tokio::select! {
-            _ = interrupt => {}
-            _ = terminate.recv() => {}
+            _ = interrupt => Stop::Interrupt,
+            _ = terminate.recv() => Stop::Terminate,
         }
     }
     #[cfg(not(unix))]
-    let _ = interrupt.await;
+    {
+        let _ = interrupt.await;
+        Stop::Interrupt
+    }
 }

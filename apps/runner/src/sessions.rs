@@ -1019,38 +1019,73 @@ impl Sessions {
             }
             let idle = now - record.last_used_at >= millis(self.settings.idle);
             if idle && record.state != SessionState::Paused && self.provider.capabilities().pause {
-                let paused = match self.handle(&record).await {
-                    Ok(sandbox) => match sandbox.pause().await {
-                        Ok(()) => Ok(sandbox.memory_bytes().await),
-                        Err(error) => Err(error),
-                    },
-                    Err(error) => Err(error),
-                };
-                match paused {
-                    Ok(memory) => {
-                        record.state = SessionState::Paused;
-                        record.memory_bytes = memory;
-                        let _ = self.store.put(&record).await;
-                        self.report(&record, SessionState::Paused, None).await;
-                    }
-                    Err(error) if error.code == ErrorCode::NotFound => {
-                        tracing::info!("Session {}: its sandbox is gone", record.session_id);
-                        self.forget(&record).await;
-                        self.report(&record, SessionState::Gone, Some(SANDBOX_LOST))
-                            .await;
-                    }
-                    Err(error) => tracing::warn!(
-                        "Session {}: could not pause its sandbox: {}",
-                        record.session_id,
-                        error.message
-                    ),
-                }
+                self.pause(&mut record).await;
             }
         }
         // Ended sessions no runner held: nothing is left to remove.
         let _ = self.store.forget_ended_before(now - ttl).await;
         self.enforce_cap().await;
         self.fill_warm(targets, now).await;
+    }
+
+    /// Pauses a session's sandbox, and says so. True when it paused.
+    async fn pause(&self, record: &mut SessionRecord) -> bool {
+        let paused = match self.handle(record).await {
+            Ok(sandbox) => match sandbox.pause().await {
+                Ok(()) => Ok(sandbox.memory_bytes().await),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+        match paused {
+            Ok(memory) => {
+                record.state = SessionState::Paused;
+                record.memory_bytes = memory;
+                let _ = self.store.put(record).await;
+                self.report(record, SessionState::Paused, None).await;
+                true
+            }
+            Err(error) if error.code == ErrorCode::NotFound => {
+                tracing::info!("Session {}: its sandbox is gone", record.session_id);
+                self.forget(record).await;
+                self.report(record, SessionState::Gone, Some(SANDBOX_LOST))
+                    .await;
+                false
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "Session {}: could not pause its sandbox: {}",
+                    record.session_id,
+                    error.message
+                );
+                false
+            }
+        }
+    }
+
+    /// Pauses every sandbox of this runner's sessions that no run is using, idle or not: a
+    /// draining runner's, so they outlive its process (runner.rs, "Draining"). How many it paused.
+    pub async fn pause_all(&self) -> usize {
+        if !self.provider.capabilities().pause {
+            return 0;
+        }
+        let Ok(records) = self.store.list().await else {
+            return 0;
+        };
+        let mut paused = 0;
+        for mut record in records {
+            if record.owner != self.owner || record.state == SessionState::Paused {
+                continue;
+            }
+            let lock = self.lock_for(&record.key);
+            let Ok(_held) = lock.try_lock() else {
+                continue;
+            };
+            if self.pause(&mut record).await {
+                paused += 1;
+            }
+        }
+        paused
     }
 
     /// The paused cap (contracts/agent-runs.md, "Paused cap"): while this runner holds more

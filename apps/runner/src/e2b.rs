@@ -332,6 +332,11 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
+    /// The HTTP status, for callers outside this module.
+    pub(crate) fn status_code(&self) -> u16 {
+        self.status.as_u16()
+    }
+
     pub(crate) fn ok(&self) -> bool {
         self.status.is_success()
     }

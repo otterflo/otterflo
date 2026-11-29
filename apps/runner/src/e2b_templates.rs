@@ -1,5 +1,6 @@
 //! The agents' E2B templates (contracts/agent-runs.md, "E2B sandboxes", "Templates"), and
-//! `otterflo-runner e2b-templates`, which prints them and builds them.
+//! `otterflo-runner e2b-templates`, which prints them, builds them, and with `--prune` removes
+//! the tags of old releases (each agent's newest few stay, and the one this runner starts from).
 //!
 //! E2B builds a template from steps (`RUN`, `COPY`, `ENV`, `USER`, `WORKDIR`) and has no build
 //! stages, so each template here lists the same steps as its Dockerfile's stages:
@@ -778,22 +779,182 @@ pub fn default_repo() -> PathBuf {
 }
 
 const USAGE: &str = "Usage: otterflo-runner e2b-templates [--build <agent>...] [--repo <path>] [--max-memory-mb <n>]
+       otterflo-runner e2b-templates --prune [--keep <n>] [--dry-run]
 
 Prints the agents' E2B templates. --build builds the ones named (opencode, claude-code, otterflo)
 on E2B, with E2B_API_KEY and E2B_API_URL from the environment. Nothing is published: templates
-are private to the E2B team.";
+are private to the E2B team.
+
+--prune removes each agent's template tags but its newest <n> (2 by default) and the tag this
+runner starts sandboxes from, which always stays. --dry-run says what it would remove.";
+
+/// Tags kept per agent by `--prune` when `--keep` doesn't say.
+pub const PRUNE_KEEP: usize = 2;
+
+/// What `--prune` did to one agent's template.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pruned {
+    /// The template's name, such as `otterflo-opencode`.
+    pub name: String,
+    pub kept: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// The tags `prune` keeps: the one this runner starts from, E2B's `default`, and the newest
+/// `keep` of the rest (by when each was assigned). The others go.
+pub fn tags_to_remove(tags: &[(String, String)], current: &str, keep: usize) -> Vec<String> {
+    let mut by_age: Vec<&(String, String)> = tags.iter().collect();
+    // RFC 3339 times of one zone sort as text; newest first.
+    by_age.sort_by(|a, b| b.1.cmp(&a.1));
+    // The current tag is one of those kept, when E2B has it.
+    let others = if tags.iter().any(|(tag, _)| tag == current) {
+        keep.saturating_sub(1)
+    } else {
+        keep
+    };
+    let mut kept = 0;
+    let mut removed = Vec::new();
+    for (tag, _) in by_age {
+        if tag == current || tag == "default" {
+            continue;
+        }
+        if kept < others {
+            kept += 1;
+        } else {
+            removed.push(tag.clone());
+        }
+    }
+    removed
+}
+
+/// Removes old tags of each agent's template on E2B (see `tags_to_remove`). A template E2B
+/// doesn't have is skipped. `dry_run`: nothing is removed.
+pub async fn prune(
+    settings: &E2bSettings,
+    definitions: &[Definition],
+    keep: usize,
+    dry_run: bool,
+) -> Result<Vec<Pruned>, String> {
+    let api = Api::new(&settings.api_url, &settings.api_key).map_err(|e| e.to_string())?;
+    let mut done = Vec::new();
+    for definition in definitions {
+        let what = "a template's tags";
+        let answer = api
+            .send(Call::new(
+                Method::GET,
+                format!("/templates/aliases/{}", definition.name),
+                what,
+            ))
+            .await
+            .map_err(|e| e.message)?;
+        let template_id = match answer.status_code() {
+            200 => answer.json::<Value>(what).map_err(|e| e.message)?["templateID"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            403 | 404 => continue,
+            _ => return Err(answer.error(what).message),
+        };
+        if template_id.is_empty() {
+            continue;
+        }
+        let answer = api
+            .send(Call::new(
+                Method::GET,
+                format!("/templates/{template_id}/tags"),
+                what,
+            ))
+            .await
+            .map_err(|e| e.message)?;
+        if !answer.ok() {
+            return Err(answer.error(what).message);
+        }
+        let listed: Vec<Value> = answer.json(what).map_err(|e| e.message)?;
+        let tags: Vec<(String, String)> = listed
+            .iter()
+            .filter_map(|tag| {
+                Some((
+                    tag["tag"].as_str()?.to_string(),
+                    tag["createdAt"].as_str().unwrap_or_default().to_string(),
+                ))
+            })
+            .collect();
+        let removed = tags_to_remove(&tags, definition.version, keep);
+        if !removed.is_empty() && !dry_run {
+            let what = "removing old template tags";
+            let answer = api
+                .send(
+                    Call::new(Method::DELETE, "/templates/tags", what)
+                        .body(json!({ "name": definition.name, "tags": removed })),
+                )
+                .await
+                .map_err(|e| e.message)?;
+            if !answer.ok() {
+                return Err(answer.error(what).message);
+            }
+        }
+        let mut kept: Vec<String> = tags
+            .iter()
+            .map(|(tag, _)| tag.clone())
+            .filter(|tag| !removed.contains(tag))
+            .collect();
+        kept.sort();
+        done.push(Pruned {
+            name: definition.name.to_string(),
+            kept,
+            removed,
+        });
+    }
+    Ok(done)
+}
+
+/// E2B's address and this team's key, from `E2B_API_URL` and `E2B_API_KEY`.
+fn settings_from_env() -> anyhow::Result<E2bSettings> {
+    let api_key = std::env::var("E2B_API_KEY")
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "E2B_API_KEY is not set, so nothing was done (apps/runner/README.md, \"E2B\")."
+            )
+        })?;
+    let mut settings = E2bSettings::new(api_key);
+    if let Some(url) = std::env::var("E2B_API_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+    {
+        settings.api_url = url.trim_end_matches('/').to_string();
+    }
+    Ok(settings)
+}
 
 /// `otterflo-runner e2b-templates …`.
 pub async fn main(args: &[String]) -> anyhow::Result<()> {
     let mut build_ids: Option<Vec<String>> = None;
     let mut repo = default_repo();
     let mut max_memory_mb = None;
+    let mut prune_keep: Option<usize> = None;
+    let mut dry_run = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--build" => {
                 build_ids.get_or_insert_with(Vec::new);
             }
+            "--prune" => {
+                prune_keep.get_or_insert(PRUNE_KEEP);
+            }
+            "--keep" => {
+                prune_keep = Some(
+                    rest.next()
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .filter(|n| (1..=50).contains(n))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("--keep takes a number from 1 to 50.\n\n{USAGE}")
+                        })?,
+                );
+            }
+            "--dry-run" => dry_run = true,
             "--repo" => {
                 repo = PathBuf::from(rest.next().ok_or_else(|| anyhow::anyhow!(USAGE))?);
             }
@@ -815,6 +976,29 @@ pub async fn main(args: &[String]) -> anyhow::Result<()> {
         }
     }
     let definitions = definitions();
+    if let Some(keep) = prune_keep {
+        if build_ids.is_some() {
+            anyhow::bail!("--prune and --build don't go together.\n\n{USAGE}");
+        }
+        let settings = settings_from_env()?;
+        for pruned in prune(&settings, &definitions, keep, dry_run)
+            .await
+            .map_err(anyhow::Error::msg)?
+        {
+            println!(
+                "{}: {} {}; kept {}",
+                pruned.name,
+                if dry_run { "would remove" } else { "removed" },
+                if pruned.removed.is_empty() {
+                    "no tag".to_string()
+                } else {
+                    pruned.removed.join(", ")
+                },
+                pruned.kept.join(", ")
+            );
+        }
+        return Ok(());
+    }
     let Some(ids) = build_ids else {
         for definition in &definitions {
             println!("{}", describe(definition));
@@ -825,21 +1009,7 @@ pub async fn main(args: &[String]) -> anyhow::Result<()> {
     if ids.is_empty() {
         anyhow::bail!("Name the templates to build: opencode, claude-code or otterflo.\n\n{USAGE}");
     }
-    let api_key = std::env::var("E2B_API_KEY")
-        .ok()
-        .filter(|key| !key.trim().is_empty())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "E2B_API_KEY is not set, so nothing was built (apps/runner/README.md, \"E2B\")."
-            )
-        })?;
-    let mut settings = E2bSettings::new(api_key);
-    if let Some(url) = std::env::var("E2B_API_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-    {
-        settings.api_url = url.trim_end_matches('/').to_string();
-    }
+    let settings = settings_from_env()?;
     for id in &ids {
         let definition = definitions
             .iter()
@@ -878,6 +1048,7 @@ pub async fn main(args: &[String]) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::e2b::testing::FakeE2b;
+    use std::sync::Arc;
 
     #[test]
     fn gives_each_templates_environment_for_its_sandboxes() {
@@ -1334,6 +1505,92 @@ mod tests {
         .unwrap();
         assert_eq!(e2b.with(|s| s.uploads.len()), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prunes_all_but_the_newest_tags_and_never_the_one_it_starts_from() {
+        let tags = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(t, at)| (t.to_string(), at.to_string()))
+                .collect()
+        };
+        let listed = tags(&[
+            ("2.1.0", "2026-10-01T10:00:00Z"),
+            ("2.3.2", "2026-11-20T10:00:00Z"),
+            ("default", "2026-11-20T10:00:00Z"),
+            ("2.2.0", "2026-11-01T10:00:00Z"),
+            ("2.3.1", "2026-11-10T10:00:00Z"),
+        ]);
+        // Keep 2: the current one and the newest other; E2B's `default` always stays.
+        assert_eq!(tags_to_remove(&listed, "2.3.2", 2), ["2.2.0", "2.1.0"]);
+        assert_eq!(
+            tags_to_remove(&listed, "2.3.2", 1),
+            ["2.3.1", "2.2.0", "2.1.0"]
+        );
+        // A runner still on an older release keeps its own tag, whatever its age.
+        assert_eq!(tags_to_remove(&listed, "2.1.0", 2), ["2.3.1", "2.2.0"]);
+        assert!(tags_to_remove(&listed, "2.3.2", 10).is_empty());
+        // Not built yet: the newest 2 others stay.
+        assert_eq!(tags_to_remove(&listed, "2.4.0", 2), ["2.2.0", "2.1.0"]);
+    }
+
+    #[tokio::test]
+    async fn prune_lists_each_templates_tags_and_removes_the_old_ones() {
+        use axum::routing::get;
+        let removed: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+        let app = axum::Router::new()
+            .route(
+                "/templates/aliases/{alias}",
+                get(|axum::extract::Path(alias): axum::extract::Path<String>| async move {
+                    if alias == "otterflo-opencode" {
+                        (axum::http::StatusCode::OK, json!({ "templateID": "tpl-opencode" }).to_string())
+                    } else {
+                        (axum::http::StatusCode::NOT_FOUND, json!({ "code": 404, "message": "not found" }).to_string())
+                    }
+                }),
+            )
+            .route(
+                "/templates/{id}/tags",
+                get(|| async {
+                    json!([
+                        { "tag": "1.0.0", "buildID": "b1", "createdAt": "2026-10-01T10:00:00Z" },
+                        { "tag": "1.1.0", "buildID": "b2", "createdAt": "2026-11-01T10:00:00Z" },
+                        { "tag": OPENCODE_VERSION, "buildID": "b3", "createdAt": "2026-11-20T10:00:00Z" },
+                    ])
+                    .to_string()
+                }),
+            )
+            .route(
+                "/templates/tags",
+                axum::routing::delete({
+                    let removed = removed.clone();
+                    move |body: String| {
+                        let removed = removed.clone();
+                        async move {
+                            removed.lock().unwrap().push(serde_json::from_str(&body).unwrap());
+                            axum::http::StatusCode::NO_CONTENT
+                        }
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut settings = E2bSettings::new("e2b_test");
+        settings.api_url = url;
+        let all = definitions();
+        // A dry run removes nothing.
+        let dry = prune(&settings, &all, 2, true).await.unwrap();
+        assert!(removed.lock().unwrap().is_empty());
+        assert_eq!(dry.len(), 1, "templates E2B doesn't have are skipped");
+        assert_eq!(dry[0].removed, ["1.0.0"]);
+        let done = prune(&settings, &all, 2, false).await.unwrap();
+        assert_eq!(done[0].name, "otterflo-opencode");
+        assert_eq!(done[0].kept.len(), 2);
+        assert_eq!(
+            *removed.lock().unwrap(),
+            [json!({ "name": "otterflo-opencode", "tags": ["1.0.0"] })]
+        );
     }
 
     #[test]

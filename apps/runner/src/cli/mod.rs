@@ -7,6 +7,7 @@
 //! - [`logout`]: removes the runner from Otterflo (`DELETE /v1/runner/me`), then its token here.
 //! - [`update`]: swaps in a newer release once its signature and SHA-256 check out.
 //! - [`doctor`]: says, in plain English, what the runner is missing and how to fix it.
+//! - [`drain`]: asks a server runner (Otterflo's own) to drain before it is stopped.
 //! - [`layout`]: where an installed runner keeps things, and its settings file.
 //! - [`release`]: the release the API names, and its checks.
 //!
@@ -14,6 +15,7 @@
 //! download. No telemetry.
 
 pub mod doctor;
+pub mod drain;
 pub mod layout;
 pub mod login;
 pub mod logout;
@@ -37,6 +39,7 @@ Usage: otterflo-runner <command>
   logout    Remove this runner from Otterflo, and its token from this machine
   update    Update to the release this runner's Otterflo server names
   doctor    Check what this runner needs, and say how to fix what's missing
+  drain     Ask a server runner to drain before it is stopped (REDIS_URL, RUNNER_CONSUMER)
   version   Print the version";
 
 /// The commands' HTTP client: HTTPS (or plain HTTP to a development API), 30 seconds a call.
@@ -169,6 +172,20 @@ pub fn dispatch(args: &[String], runtime: &tokio::runtime::Runtime) -> Option<i3
             println!("{USAGE}");
             0
         }
+        "drain" => match drain::Options::parse(rest, &|name| std::env::var(name).ok()) {
+            Ok(None) => {
+                println!("{}", drain::USAGE);
+                0
+            }
+            Ok(Some(options)) => {
+                let mut out = std::io::stdout();
+                match runtime.block_on(drain::drain(&options, &mut out)) {
+                    Ok(code) => code,
+                    Err(error) => fail(error),
+                }
+            }
+            Err(error) => fail(error),
+        },
         "login" => {
             let settings = layout::Settings::load();
             match login::Options::parse(rest, &settings) {
