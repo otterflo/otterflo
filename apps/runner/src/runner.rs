@@ -972,6 +972,9 @@ impl Runner {
             .collect();
         if self.provider.is_some() && self.docker_up.load(Ordering::SeqCst) {
             mine.push(SANDBOX_REPORT.into());
+            if crate::machines::service().is_some() && mine.iter().any(|id| id == "claude-code") {
+                mine.push(crate::protocol::MACHINES_REPORT.into());
+            }
         }
         let mut redis = self.redis.clone();
         let reported: HashMap<String, String> = match redis::cmd("HGETALL")
@@ -1012,7 +1015,7 @@ impl Runner {
         let fields: Vec<String> = OFFERED
             .iter()
             .copied()
-            .chain([SANDBOX_REPORT])
+            .chain([SANDBOX_REPORT, crate::protocol::MACHINES_REPORT])
             .map(|id| format!("{id}|{}", self.config.consumer))
             .collect();
         let mut redis = self.redis.clone();

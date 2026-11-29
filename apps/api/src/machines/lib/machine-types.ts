@@ -1,0 +1,150 @@
+// A person's cloud machine (contracts/agent-runs.md, "A person's cloud machine"): Claude Code on
+// the person's own Claude plan, in an E2B sandbox of their own where they signed in to Claude
+// themselves. The runner holds the sandbox; the API keeps what the person sees.
+
+export const MACHINE_STATES = ['creating', 'ready', 'paused', 'resuming', 'gone'] as const;
+export type MachineState = (typeof MACHINE_STATES)[number];
+
+/** What the database keeps; `signing_in` is shown while a sign-in terminal is open. */
+export const MACHINE_SIGN_INS = ['signed_out', 'signed_in'] as const;
+export type MachineSignIn = (typeof MACHINE_SIGN_INS)[number] | 'signing_in';
+
+export const MACHINE_END_REASONS = ['forgotten', 'expired', 'sandbox_lost', 'access_lost', 'turned_off'] as const;
+export type MachineEndReason = (typeof MACHINE_END_REASONS)[number];
+
+/** API to runner: ids only, never a terminal's bytes (contracts/agent-runs.md, "Runner protocol for machines"). */
+export const MACHINE_CONTROL_STREAM = 'otterflo:machine-control';
+export type MachineControl = 'create' | 'terminal.open' | 'terminal.close' | 'sign-out' | 'forget';
+
+/** In `otterflo:agents:available`, beside a runner's `claude-code|<runner>`: it runs machines. */
+export const MACHINES_REPORT = 'sandbox:machines';
+
+/** A sign-in terminal closes after this long. */
+export const TERMINAL_MS = 10 * 60_000;
+/** A terminal the runner hasn't opened in this long ends, saying so. */
+export const TERMINAL_START_MS = 2 * 60_000;
+/** After the terminal's command exits, how long the API waits for the runner's account probe. */
+export const TERMINAL_PROBE_MS = 20_000;
+/** Keystrokes in one request. */
+export const MAX_INPUT_BYTES = 4096;
+/** Output kept for a person's stream that hasn't connected yet: the prompt, not a session's worth. */
+export const EARLY_OUTPUT_BYTES = 64 * 1024;
+/** Sign in again is open from this long before the sign-in ends. */
+export const RENEW_MS = 3 * 24 * 60 * 60_000;
+
+export const ONLY_YOU = 'Only you can set up your cloud machine, from Otterflo itself.';
+export const MACHINES_OFF = "This server doesn't offer cloud machines.";
+export const CLAUDE_CODE_UNAVAILABLE = "Claude Code can't run in a cloud machine on this server right now.";
+export const CLAUDE_CODE_TURNED_OFF = 'This workspace turned Claude Code off.';
+export const SIGNED_IN = "You're signed in to Claude already. Sign out first to use another account.";
+export const TERMINAL_OPEN = 'A sign-in is open already. Close it first, or finish it.';
+export const RUNS_GOING = 'Runs are going on your cloud machine. Sign out once they end.';
+export const MACHINE_GONE = 'Your cloud machine is gone. Set it up again and sign in to Claude.';
+export const TERMINAL_ENDED = 'This sign-in ended. Start a new one.';
+export const TERMINAL_DIDNT_START = "Your cloud machine didn't start its sign-in. Try again.";
+
+/** What the account probe keeps (contracts/agent-runs.md, "The account"). Never a token. */
+export interface MachineAccount {
+  method: string | null;
+  email: string | null;
+  plan: string | null;
+  loginExpiresAt: string | null;
+}
+
+const METHOD = /^[A-Za-z0-9 ._-]{1,40}$/;
+const PLAN = /^[A-Za-z0-9 ._-]{1,40}$/;
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,189}$/;
+const VERSION = /^[\w.+-]{1,40}$/;
+
+const text = (value: unknown, pattern: RegExp): string | null => (typeof value === 'string' && pattern.test(value) ? value : null);
+
+/** The four kept things of a reported account, each dropped when it isn't what it should be. */
+export function cleanAccount(raw: unknown): MachineAccount | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const account = raw as Record<string, unknown>;
+  const expires = typeof account.loginExpiresAt === 'string' ? new Date(account.loginExpiresAt) : null;
+  return {
+    method: text(account.method, METHOD),
+    email: text(account.email, EMAIL),
+    plan: text(account.plan, PLAN),
+    loginExpiresAt: expires && !Number.isNaN(expires.getTime()) ? expires.toISOString() : null,
+  };
+}
+
+export function cleanVersion(raw: unknown): string | null {
+  return text(raw, VERSION);
+}
+
+export function isMachineState(value: unknown): value is MachineState {
+  return typeof value === 'string' && (MACHINE_STATES as readonly string[]).includes(value);
+}
+
+export function isEndReason(value: unknown): value is MachineEndReason {
+  return typeof value === 'string' && (MACHINE_END_REASONS as readonly string[]).includes(value);
+}
+
+/** When Otterflo forgets the machine: its last use plus the retention, or null once it is gone. */
+export function expiresAt(machine: { state: MachineState; lastUsedAt: Date }, retentionDays: number): Date | null {
+  if (machine.state === 'gone') return null;
+  return new Date(machine.lastUsedAt.getTime() + retentionDays * 24 * 60 * 60_000);
+}
+
+/** Whether Sign in to Claude may start now: signed out, or signed in within 3 days of the sign-in's end. */
+export function maySignIn(machine: { signIn: MachineSignIn; account: MachineAccount | null }, now = Date.now()): boolean {
+  if (machine.signIn !== 'signed_in') return true;
+  const ends = machine.account?.loginExpiresAt ? new Date(machine.account.loginExpiresAt).getTime() : null;
+  return ends !== null && ends - now <= RENEW_MS;
+}
+
+/** What the runner said became of the machine (`POST /internal/machines/:machineId/state`). */
+export interface MachineReport {
+  state?: string;
+  signIn?: string;
+  account?: unknown;
+  claudeCodeVersion?: unknown;
+  reason?: string;
+  /** A sign-in terminal that didn't open, and why, in the person's words. */
+  terminal?: string;
+  error?: string;
+}
+
+export interface MachineChanges {
+  state?: MachineState;
+  signIn?: 'signed_out' | 'signed_in';
+  account?: MachineAccount | null;
+  claudeCodeVersion?: string | null;
+  lastUsedAt?: Date;
+  endedAt?: Date;
+  endReason?: MachineEndReason;
+}
+
+/**
+ * The changes a report makes. A gone machine stays gone; `gone` comes with its reason (a lost
+ * sandbox when the runner names none). A probe (`ready` with a sign-in) counts as a use.
+ */
+export function changesOf(machine: { state: MachineState }, report: MachineReport, now = new Date()): MachineChanges | null {
+  if (machine.state === 'gone') return null;
+  const changes: MachineChanges = {};
+  if (isMachineState(report.state)) {
+    changes.state = report.state;
+    if (report.state === 'gone') {
+      changes.endedAt = now;
+      changes.endReason = isEndReason(report.reason) ? report.reason : 'sandbox_lost';
+    }
+  }
+  if (report.signIn === 'signed_in' || report.signIn === 'signed_out') {
+    changes.signIn = report.signIn;
+    changes.account = report.signIn === 'signed_in' ? cleanAccount(report.account) : null;
+  }
+  if (report.claudeCodeVersion !== undefined) changes.claudeCodeVersion = cleanVersion(report.claudeCodeVersion);
+  if (report.state === 'ready' && report.signIn) changes.lastUsedAt = now;
+  return changes;
+}
+
+/** The terminal's keystrokes and size as the runner reads them: one line each (`GET …/input`). */
+export function inputLines(input: { data?: string; cols?: number; rows?: number }): string[] {
+  const lines: string[] = [];
+  if (typeof input.data === 'string' && input.data.length) lines.push(JSON.stringify({ data: Buffer.from(input.data, 'utf8').toString('base64') }));
+  if (typeof input.cols === 'number' && typeof input.rows === 'number') lines.push(JSON.stringify({ cols: input.cols, rows: input.rows }));
+  return lines;
+}

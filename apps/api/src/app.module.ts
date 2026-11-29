@@ -30,6 +30,7 @@ import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { MacRunsModule } from './mac-runs/mac-runs.module.js';
+import { MachinesModule } from './machines/machines.module.js';
 import { RunLocationsModule } from './run-locations/run-locations.module.js';
 import { RunMovesModule } from './run-locations/moves/run-moves.module.js';
 import { RunnerCodesModule } from './runner-codes/runner-codes.module.js';
@@ -121,6 +122,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     RunMovesModule,
     RunnerCodesModule,
     SandboxTimeModule,
+    // A person's cloud machine: Claude Code on their own Claude plan, its sign-in and its relay (contracts/agent-runs.md).
+    MachinesModule,
     // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
     RoutinesModule,
     // GitHub: repos mounted in the tree, task runs' branches and pull requests, webhooks (contracts/github.md).

@@ -1,0 +1,23 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
+import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { MachinesInternalController } from './controllers/machines-internal.controller.js';
+import { MachinesController } from './controllers/machines.controller.js';
+import { Machine } from './entities/machine.entity.js';
+import { MachineSweepService } from './services/machine-sweep.service.js';
+import { MachineTerminalsService } from './services/machine-terminals.service.js';
+import { MachinesService } from './services/machines.service.js';
+
+/**
+ * People's cloud machines (contracts/agent-runs.md, "A person's cloud machine"): the machine
+ * each person sets up and signs in to Claude in, its sign-in terminal's relay, and what the runner
+ * reports of it. Runs reach a machine through MachinesService, never the other way round.
+ */
+@Module({
+  imports: [TypeOrmModule.forFeature([Machine]), WorkspacesModule, AgentSettingsModule],
+  controllers: [MachinesController, MachinesInternalController],
+  providers: [MachinesService, MachineTerminalsService, MachineSweepService],
+  exports: [MachinesService],
+})
+export class MachinesModule {}

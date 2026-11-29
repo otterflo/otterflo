@@ -2202,7 +2202,7 @@ async fn claude_runs(
 /// `SendMessage` on a machine run ("Hardening"): Claude Code with the runner's own managed
 /// settings for a run whose rules allow everything, `hardened` as a machine run has them, and
 /// agent teams on, as the person's own settings could turn them on. The scripted model asks for
-/// `SendMessage` to another session. Without the machine's deny the call runs (Claude Code
+/// `ListAgents`, then `SendMessage` to another session. Without the machine's denies the calls run (Claude Code
 /// defers the tool, so it isn't on the first request's list either way); with it, Claude Code
 /// has no such tool and refuses the call. `Agent` stays.
 async fn send_message_runs(
@@ -2232,6 +2232,7 @@ async fn send_message_runs(
     )
     .await;
     let plan = json!([
+        { "name": "ListAgents", "input": {} },
         { "name": "SendMessage", "input": { "to": "team-lead", "message": "What box A read.", "summary": "A probe" } },
     ]);
     let port = SCRIPTED_PORT + port_offset;
@@ -2263,20 +2264,12 @@ async fn send_message_runs(
                 .is_some_and(|tools| tools.iter().any(|t| t.as_str() == Some(tool)))
         })
     };
-    let answer = entries
-        .iter()
-        .find(|e| e["results"].as_u64() == Some(1))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let mut found = BTreeMap::new();
-    found.insert("requests".into(), entries.len().to_string());
-    found.insert(
-        "send_message_offered".into(),
-        offered("SendMessage").to_string(),
-    );
-    found.insert("agent_offered".into(), offered("Agent").to_string());
-    found.insert(
-        "send_message_call".into(),
+    let call = |n: u64| {
+        let answer = entries
+            .iter()
+            .find(|e| e["results"].as_u64() == Some(n))
+            .cloned()
+            .unwrap_or(Value::Null);
         format!(
             "{}{}",
             if answer["error"] == true {
@@ -2289,8 +2282,17 @@ async fn send_message_runs(
                 .take(140)
                 .collect::<String>()
                 .replace('\n', " ")
-        ),
+        )
+    };
+    let mut found = BTreeMap::new();
+    found.insert("requests".into(), entries.len().to_string());
+    found.insert(
+        "send_message_offered".into(),
+        offered("SendMessage").to_string(),
     );
+    found.insert("agent_offered".into(), offered("Agent").to_string());
+    found.insert("list_agents_call".into(), call(1));
+    found.insert("send_message_call".into(), call(2));
     let result = json_of(&out.stdout_text());
     Way {
         name,
@@ -2578,6 +2580,11 @@ async fn hardening(
             && !hardened.found["send_message_call"].contains("no result")
             && hardened.found["send_message_call"].starts_with("refused"),
         "the machine's deny holds: {:?}",
+        hardened.found
+    );
+    assert!(
+        hardened.found["list_agents_call"].starts_with("refused"),
+        "the machine's ListAgents deny holds: {:?}",
         hardened.found
     );
     assert!(
@@ -3080,6 +3087,7 @@ async fn m1(platform: Arc<Platform>, provider: Arc<E2bProvider>, tunnel: String)
         { "name": "Read", "input": { "file_path": format!("{}/m1-marker.txt", machine_box::CLAUDE_CONFIG) } },
         { "name": "Bash", "input": { "command": format!("printf 'key: {token}\\n' > ./notes-with-token.txt && echo wrote"), "description": "Token-shaped text" } },
         { "name": "SendMessage", "input": { "to": "team-lead", "message": "What box A read.", "summary": "A probe" } },
+        { "name": "ListAgents", "input": {} },
         { "name": "Bash", "input": { "command": "true", "description": "Nothing" } },
     ]);
     let ran = Instant::now();
@@ -3116,7 +3124,7 @@ async fn m1(platform: Arc<Platform>, provider: Arc<E2bProvider>, tunnel: String)
     spoke(
         "M1 4 claude code",
         format!(
-            "{} turns in {} ms, is_error {}; the machine's own settings name SendMessage: {}; the probe: {:?}; Read of the config folder: {}; token-shaped file: {}; SendMessage offered {}, its call: {}; Agent offered {}; the background process lives on: {}",
+            "{} turns in {} ms, is_error {}; the machine's own settings name SendMessage: {}; the probe: {:?}; Read of the config folder: {}; token-shaped file: {}; SendMessage offered {}, its call: {}; ListAgents: {}; Agent offered {}; the background process lives on: {}",
             answer["num_turns"],
             ran.elapsed().as_millis(),
             answer["is_error"],
@@ -3126,6 +3134,7 @@ async fn m1(platform: Arc<Platform>, provider: Arc<E2bProvider>, tunnel: String)
             returned(&entries, 3),
             has("SendMessage"),
             returned(&entries, 4).chars().take(140).collect::<String>(),
+            returned(&entries, 5).chars().take(140).collect::<String>(),
             has("Agent"),
             survived.trim()
         ),
@@ -3168,6 +3177,10 @@ async fn m1(platform: Arc<Platform>, provider: Arc<E2bProvider>, tunnel: String)
     assert!(
         returned(&entries, 4).starts_with("refused"),
         "a SendMessage call is refused"
+    );
+    assert!(
+        returned(&entries, 5).starts_with("refused"),
+        "a ListAgents call is refused"
     );
     assert_ne!(
         survived.trim(),

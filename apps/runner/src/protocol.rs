@@ -21,6 +21,9 @@ pub const RUNNER_CONTROL_CHANNEL: &str = "otterflo:runner:control";
 pub const AGENTS_AVAILABLE_KEY: &str = "otterflo:agents:available";
 /// In that hash, `sandbox:docker|<runner>` says the runner can start sandboxes now.
 pub const SANDBOX_REPORT: &str = "sandbox:docker";
+/// In the same report, while this runner runs people's cloud machines (`MACHINES=on` on E2B)
+/// and can start Claude Code (contracts/agent-runs.md, "A person's cloud machine").
+pub const MACHINES_REPORT: &str = "sandbox:machines";
 /// The built-in agent's harness: its own sandbox image, speaking ACP.
 pub const BUILT_IN_HARNESS: &str = "otterflo";
 

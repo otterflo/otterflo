@@ -83,6 +83,18 @@ export const envSchema = z
      */
     SESSION_TTL_HOURS: z.coerce.number().min(0.01).max(24 * 30).default(24),
     /**
+     * People's cloud machines (contracts/agent-runs.md, "A person's cloud machine"): Claude Code on a
+     * person's own Claude plan, in an E2B sandbox of their own. Needs an E2B runner with MACHINES=on.
+     */
+    MACHINES: flag(false),
+    /** A machine unused this many days is forgotten, with a sign-out first. Set it the same as the runner's. */
+    MACHINE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+    /**
+     * This API instance as the runner reaches it, for the sign-in terminals it holds (each runner
+     * connects to the instance holding the person's stream). Defaults to API_INTERNAL_URL.
+     */
+    API_INSTANCE_URL: httpUrl.optional(),
+    /**
      * Scheduled routine firings start up to this many seconds after their slot, a fixed delay per
      * routine (contracts/routines.md, "Schedule"), so firings at :00 don't all start at once. 0: none.
      */

@@ -1,0 +1,299 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { type DataSource, Not, type Repository } from 'typeorm';
+import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
+import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { AppError, conflict, forbidden, notFound, unavailable } from '../../common/lib/errors.js';
+import { isUuid } from '../../common/lib/ids.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
+import { RedisService } from '../../redis/services/redis.service.js';
+import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
+import { AGENTS_AVAILABLE_KEY } from '../../runs/lib/run-events.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import type { MachineDto } from '../dto/machines.dto.js';
+import { Machine } from '../entities/machine.entity.js';
+import {
+  changesOf,
+  CLAUDE_CODE_TURNED_OFF,
+  CLAUDE_CODE_UNAVAILABLE,
+  expiresAt,
+  MACHINE_CONTROL_STREAM,
+  MACHINE_GONE,
+  type MachineControl,
+  type MachineEndReason,
+  type MachineReport,
+  type MachineSignIn,
+  MACHINES_OFF,
+  MACHINES_REPORT,
+  maySignIn,
+  ONLY_YOU,
+  RUNS_GOING,
+  SIGNED_IN,
+  TERMINAL_ENDED,
+  TERMINAL_OPEN,
+} from '../lib/machine-types.js';
+import { MachineTerminalsService } from './machine-terminals.service.js';
+
+const CLAUDE_CODE = 'claude-code';
+const MAX_STREAM_LENGTH = 10_000;
+
+/**
+ * People's cloud machines (contracts/agent-runs.md, "A person's cloud machine"): one per person per
+ * workspace, seen and used by that person only, from Otterflo itself (never with an API key or by
+ * an agent). The runner holds each machine; this service keeps what the person sees, tells the
+ * runner what to do on `otterflo:machine-control` (ids only), and relays the sign-in terminal.
+ */
+@Injectable()
+export class MachinesService {
+  private readonly logger = new Logger(MachinesService.name);
+
+  constructor(
+    @InjectRepository(Machine) private readonly machines: Repository<Machine>,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly redis: RedisService,
+    private readonly access: WorkspaceAccessService,
+    private readonly agentSettings: AgentSettingsService,
+    private readonly terminals: MachineTerminalsService,
+    @InjectEnv() private readonly env: Env,
+  ) {
+    this.terminals.setSignInReader(async (machineId) => {
+      const machine = await this.machines.findOne({ where: { id: machineId } });
+      return machine?.signIn ?? 'signed_out';
+    });
+  }
+
+  /** `GET /v1/workspaces/:id/machines/mine`: the caller's machine there that isn't gone, or null. */
+  async mine(actor: Actor, workspaceId: string): Promise<MachineDto | null> {
+    this.requirePerson(actor);
+    await this.access.membership(actor, workspaceId);
+    const machine = await this.liveOf(workspaceId, actor.userId);
+    return machine ? this.toDto(machine, displayName(actor)) : null;
+  }
+
+  /** `POST /v1/workspaces/:id/machines/mine`: sets the caller's machine up, or answers the one they have. */
+  async createMine(actor: Actor, workspaceId: string): Promise<{ machine: MachineDto; created: boolean }> {
+    this.requirePerson(actor);
+    await this.access.membership(actor, workspaceId);
+    const known = await this.liveOf(workspaceId, actor.userId);
+    if (known) return { machine: await this.toDto(known, displayName(actor)), created: false };
+    if (!this.env.MACHINES) throw new AppError('machines_off', MACHINES_OFF, 400);
+    if ((await this.agentSettings.disabledAgents(workspaceId)).includes(CLAUDE_CODE)) {
+      throw new AppError('claude_code_unavailable', CLAUDE_CODE_TURNED_OFF, 400);
+    }
+    if (!(await this.runnersTakeMachines())) throw new AppError('claude_code_unavailable', CLAUDE_CODE_UNAVAILABLE, 400);
+    let machine: Machine;
+    try {
+      machine = await this.machines.save(this.machines.create({ workspaceId, userId: actor.userId, state: 'creating', signIn: 'signed_out' }));
+    } catch (error) {
+      // Two at once: the other one won.
+      const other = (error as { code?: string }).code === '23505' ? await this.liveOf(workspaceId, actor.userId) : null;
+      if (other) return { machine: await this.toDto(other, displayName(actor)), created: false };
+      throw error;
+    }
+    try {
+      await this.control(machine.id, 'create');
+    } catch (error) {
+      await this.machines.delete({ id: machine.id });
+      throw error;
+    }
+    return { machine: await this.toDto(machine, displayName(actor)), created: true };
+  }
+
+  /** `POST /v1/machines/:machineId/sign-in`: Claude Code's own sign-in, in a terminal, for 10 minutes. */
+  async signIn(actor: Actor, machineId: string): Promise<{ terminal: { id: string; expiresAt: Date } }> {
+    const machine = await this.own(actor, machineId);
+    if (machine.state === 'gone') throw conflict(MACHINE_GONE);
+    const open = this.terminals.openOf(machine.id);
+    if (open) throw new AppError('terminal_open', TERMINAL_OPEN, 409, { terminalId: open.id });
+    if (!maySignIn(machine)) throw new AppError('signed_in', SIGNED_IN, 409);
+    const terminal = this.terminals.open(machine.id, actor.userId);
+    try {
+      await this.control(machine.id, 'terminal.open', { terminalId: terminal.id, apiInstance: this.apiInstance() });
+    } catch (error) {
+      this.terminals.closeByPerson(terminal.id);
+      throw error;
+    }
+    await this.machines.update({ id: machine.id }, { lastUsedAt: new Date() });
+    return { terminal };
+  }
+
+  /** The person's own open terminal on their machine, for its stream, keystrokes and close: 404 otherwise. */
+  async terminalOf(actor: Actor, machineId: string, terminalId: string): Promise<{ id: string; ended: boolean }> {
+    const machine = await this.own(actor, machineId);
+    const terminal = isUuid(terminalId) ? this.terminals.find(machine.id, terminalId, actor.userId) : null;
+    if (!terminal) throw notFound('Sign-in not found.');
+    return terminal;
+  }
+
+  /** `POST …/terminals/:terminalId/input`: `409` once it ended. */
+  async input(actor: Actor, machineId: string, terminalId: string, input: { data?: string; cols?: number; rows?: number }): Promise<void> {
+    const terminal = await this.terminalOf(actor, machineId, terminalId);
+    if (terminal.ended || !this.terminals.input(terminal.id, input)) throw conflict(TERMINAL_ENDED);
+  }
+
+  /** `DELETE …/terminals/:terminalId`: the sign-in stops, as Ctrl-C would. */
+  async closeTerminal(actor: Actor, machineId: string, terminalId: string): Promise<void> {
+    const terminal = await this.terminalOf(actor, machineId, terminalId);
+    if (terminal.ended) return;
+    this.terminals.closeByPerson(terminal.id);
+    // The input stream carries the close; the control stream too, for a runner that lost it.
+    await this.control(machineId, 'terminal.close', { terminalId: terminal.id }).catch(() => undefined);
+  }
+
+  /** `POST /v1/machines/:machineId/sign-out`: Claude Code's own `claude auth logout` in the machine. */
+  async signOut(actor: Actor, machineId: string): Promise<MachineDto> {
+    const machine = await this.own(actor, machineId);
+    if (machine.state === 'gone') throw conflict(MACHINE_GONE);
+    if ((await this.runsOn(machine.id)).length) throw conflict(RUNS_GOING);
+    await this.control(machine.id, 'sign-out');
+    return this.toDto(machine, displayName(actor));
+  }
+
+  /** `DELETE /v1/machines/:machineId`: Forget this machine. The runner signs it out, then deletes it. */
+  async forget(actor: Actor, machineId: string): Promise<MachineDto> {
+    const machine = await this.own(actor, machineId);
+    if (machine.state !== 'gone') await this.end(machine, 'forgotten');
+    return this.toDto(machine, displayName(actor));
+  }
+
+  /**
+   * Forgets a machine for a reason of Otterflo's own: its person left the workspace
+   * (`access_lost`), or the workspace or the server turned machines off (`turned_off`).
+   */
+  async forgetFor(machineId: string, reason: Exclude<MachineEndReason, 'forgotten' | 'sandbox_lost'>): Promise<void> {
+    const machine = await this.machines.findOne({ where: { id: machineId } });
+    if (machine && machine.state !== 'gone') await this.end(machine, reason);
+  }
+
+  /**
+   * Forgets, with a sign-out first, the machines Otterflo no longer offers their person: they left
+   * the workspace (`access_lost`), the workspace turned Claude Code off, or the server stopped
+   * offering machines (`turned_off`). Every minute, on one API instance at a time.
+   */
+  async sweep(): Promise<{ accessLost: number; turnedOff: number }> {
+    const left: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT "m"."id" FROM "machines" "m" LEFT JOIN "workspace_members" "wm" ON "wm"."workspace_id" = "m"."workspace_id" AND "wm"."user_id" = "m"."user_id"
+       WHERE "m"."state" <> 'gone' AND "wm"."user_id" IS NULL`,
+    );
+    for (const { id } of left) await this.forgetFor(id, 'access_lost');
+    const live = await this.machines.find({ where: { state: Not('gone') }, select: { id: true, workspaceId: true } });
+    let turnedOff = 0;
+    const off = new Map<string, boolean>();
+    for (const machine of live) {
+      if (left.some((gone) => gone.id === machine.id)) continue;
+      if (!off.has(machine.workspaceId)) {
+        off.set(machine.workspaceId, !this.env.MACHINES || (await this.agentSettings.disabledAgents(machine.workspaceId)).includes(CLAUDE_CODE));
+      }
+      if (off.get(machine.workspaceId)) {
+        await this.forgetFor(machine.id, 'turned_off');
+        turnedOff += 1;
+      }
+    }
+    return { accessLost: left.length, turnedOff };
+  }
+
+  /** `POST /internal/machines/:machineId/state`: what the runner says became of the machine. */
+  async report(machineId: string, report: MachineReport): Promise<void> {
+    const machine = isUuid(machineId) ? await this.machines.findOne({ where: { id: machineId } }) : null;
+    if (!machine) throw notFound('Machine not found.');
+    const changes = changesOf(machine, report);
+    if (changes && Object.keys(changes).length) {
+      // A gone machine stays gone, also against a report that crossed its end.
+      await this.machines.update({ id: machine.id, state: Not('gone') }, changes);
+    }
+    if (changes?.state === 'gone') this.terminals.machineGone(machine.id);
+    else await this.terminals.reported(machine.id, report);
+  }
+
+  /** The person's machine in a workspace that isn't gone, for a run's start. */
+  liveOf(workspaceId: string, userId: string): Promise<Machine | null> {
+    if (!isUuid(workspaceId) || !isUuid(userId)) return Promise.resolve(null);
+    return this.machines.findOne({ where: { workspaceId, userId, state: Not('gone') } });
+  }
+
+  /** The runs going on a machine now. */
+  async runsOn(machineId: string): Promise<string[]> {
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT "id" FROM "runs" WHERE "sandbox" ->> 'kind' = 'machine' AND "sandbox" ->> 'machineId' = $1 AND "status" = ANY($2) ORDER BY "created_at"`,
+      [machineId, [...ACTIVE_RUN_STATUSES]],
+    );
+    return rows.map((row) => row.id);
+  }
+
+  async toDto(machine: Machine, name: string): Promise<MachineDto> {
+    const signIn: MachineSignIn = machine.state !== 'gone' && this.terminals.openOf(machine.id) ? 'signing_in' : machine.signIn;
+    return {
+      id: machine.id,
+      workspaceId: machine.workspaceId,
+      person: { userId: machine.userId, name },
+      state: machine.state,
+      signIn,
+      account: machine.signIn === 'signed_in' ? machine.account : null,
+      claudeCodeVersion: machine.claudeCodeVersion,
+      runs: machine.state === 'gone' ? [] : await this.runsOn(machine.id),
+      lastUsedAt: machine.lastUsedAt,
+      expiresAt: expiresAt(machine, this.env.MACHINE_RETENTION_DAYS),
+      createdAt: machine.createdAt,
+      endedAt: machine.endedAt,
+      endReason: machine.endReason,
+    };
+  }
+
+  /** Signed in, from Otterflo itself: never an API key or an agent's run token. */
+  private requirePerson(actor: Actor): void {
+    if (actor.apiKey || actor.run) throw forbidden(ONLY_YOU);
+  }
+
+  /** The caller's own machine, in a workspace they are still in: 404 for anyone else's. */
+  private async own(actor: Actor, machineId: string): Promise<Machine> {
+    this.requirePerson(actor);
+    const machine = isUuid(machineId) ? await this.machines.findOne({ where: { id: machineId } }) : null;
+    if (!machine || machine.userId !== actor.userId) throw notFound('Machine not found.');
+    await this.access.membership(actor, machine.workspaceId).catch(() => {
+      throw notFound('Machine not found.');
+    });
+    return machine;
+  }
+
+  private async end(machine: Machine, reason: MachineEndReason): Promise<void> {
+    const now = new Date();
+    await this.machines.update({ id: machine.id, state: Not('gone') }, { state: 'gone', endedAt: now, endReason: reason });
+    Object.assign(machine, { state: 'gone', endedAt: now, endReason: reason });
+    this.terminals.machineGone(machine.id);
+    // Runs going on it end first ("Your cloud machine was forgotten, so this run ended.") once runs take `where: "machine"` (M2, the runs step).
+    await this.control(machine.id, 'forget').catch((error: unknown) => {
+      // The runner's sweep forgets it after the retention anyway; say so in the log.
+      this.logger.warn(`Machine ${machine.id}: could not tell the runner to forget it: ${String(error)}`);
+    });
+  }
+
+  /** Whether a runner runs machines and can start Claude Code now (both in its last report). */
+  private async runnersTakeMachines(): Promise<boolean> {
+    try {
+      const reported = await this.redis.client.hgetall(AGENTS_AVAILABLE_KEY);
+      const now = Date.now();
+      const live = (field: string) => Number(reported[field]) > now;
+      return Object.keys(reported).some((field) => {
+        const [what, runner] = field.split('|');
+        return what === MACHINES_REPORT && !!runner && live(field) && live(`${CLAUDE_CODE}|${runner}`);
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  /** The address the runner reaches this instance at, for the terminals it holds. */
+  private apiInstance(): string {
+    return this.env.API_INSTANCE_URL ?? this.env.API_INTERNAL_URL ?? this.env.API_PUBLIC_URL;
+  }
+
+  private async control(machineId: string, type: MachineControl, extra: Record<string, string> = {}): Promise<void> {
+    const fields = Object.entries({ machineId, type, ...extra }).flat();
+    try {
+      await this.redis.client.xadd(MACHINE_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', ...fields);
+    } catch {
+      throw unavailable("Your cloud machine can't be reached right now. Try again in a moment.");
+    }
+  }
+}

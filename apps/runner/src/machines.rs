@@ -656,8 +656,9 @@ pub fn finish_env(run_id: &str, env: &mut BTreeMap<String, String>) {
 }
 
 /// A machine run's managed settings (`agents.rs`): the run's rules, plus Claude Code's own file
-/// tools kept from the config folder, and cross-session messages off, which could carry one
-/// conversation into another box ("Hardening"). Its own subagents (`Agent`, `Workflow`) stay
+/// tools kept from the config folder, and cross-session messages off (`SendMessage`, and
+/// `ListAgents`, which finds the person's other sessions), which could carry one conversation
+/// into another box ("Hardening"). Its own subagents (`Agent`, `Workflow`) stay
 /// on, on the person's plan, also once runs on the workspace's keys deny them
 /// (contracts/agent-swarms.md).
 pub fn harden_settings(settings: &mut Value) {
@@ -670,6 +671,7 @@ pub fn harden_settings(settings: &mut Value) {
             format!("Read(/{}/**)", machine_box::CLAUDE_CONFIG),
             format!("Edit(/{}/**)", machine_box::CLAUDE_CONFIG),
             "SendMessage".to_string(),
+            "ListAgents".to_string(),
         ] {
             if !deny
                 .iter()
@@ -1896,6 +1898,7 @@ mod tests {
             "Read(//var/lib/otterflo-claude/**)",
             "Edit(//var/lib/otterflo-claude/**)",
             "SendMessage",
+            "ListAgents",
         ] {
             assert_eq!(
                 deny.iter().filter(|r| **r == rule).count(),
