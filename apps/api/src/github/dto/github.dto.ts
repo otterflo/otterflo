@@ -276,6 +276,9 @@ export class RemoteGitRunDto {
   @ApiProperty({ format: 'uuid', description: 'The remote runner a lease of which holds the run.' })
   runnerId: string;
 
+  @ApiProperty({ format: 'uuid', description: "The run's workspace: a server keeps its repos' mirrors per workspace." })
+  workspaceId: string;
+
   @ApiProperty({ example: { id: 'claude-code', name: 'Claude Code' } })
   agent: { id: string; name: string };
 

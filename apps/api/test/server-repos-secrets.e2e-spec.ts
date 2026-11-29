@@ -90,7 +90,7 @@ describe('repos and secrets on a server (e2e)', () => {
     const remote = await fetch(`${t.url}/internal/runs/${runId}/github/remote`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
     expect(remote.status).toBe(200);
     const taken = (await remote.json()) as Json;
-    expect(taken).toMatchObject({ runId, runnerId: runner.id, agent: { name: 'OpenCode' }, person: { userId: alex.userId, name: 'Alex Morgan' }, gitPush: null });
+    expect(taken).toMatchObject({ runId, runnerId: runner.id, workspaceId: ws, agent: { name: 'OpenCode' }, person: { userId: alex.userId, name: 'Alex Morgan' }, gitPush: null });
     expect(taken.repos[0].gitToken).toBe(context.body.repos[0].gitToken);
     expect((await fetch(`${t.url}/internal/runs/${runId}/github/remote`, { headers: { authorization: `Bearer ${lease}` } })).status).toBe(401);
     expect((await fetch(`${t.url}/internal/runs/${randomUUID()}/github/remote`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).status).toBe(404);

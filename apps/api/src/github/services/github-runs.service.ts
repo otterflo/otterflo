@@ -131,6 +131,7 @@ export class GithubRunsService implements OnModuleInit {
     return {
       runId: run.id,
       runnerId: run.runnerId,
+      workspaceId: run.workspaceId,
       agent: { id: run.agent.id, name: run.agent.name },
       person: { userId: run.startedBy, name: person },
       gitPush: rules.git_push ?? rules['*'] ?? null,
