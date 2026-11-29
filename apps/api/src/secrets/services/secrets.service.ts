@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -69,6 +70,7 @@ export class SecretsService {
     @InjectRepository(Secret) private readonly secrets: Repository<Secret>,
     private readonly access: WorkspaceAccessService,
     @InjectEnv() env: Env,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {
     this.kek = deriveSecretKek(env.BETTER_AUTH_SECRET);
   }
@@ -109,6 +111,7 @@ export class SecretsService {
       throw await this.taken(error, name, scope);
     }
     this.logger.log(`Secret ${id} (${name}) added to workspace ${workspaceId}`);
+    await this.agentFiles.touch(workspaceId, 'everyone', 'secret_added');
     return this.one(workspaceId, id);
   }
 
@@ -139,6 +142,7 @@ export class SecretsService {
       throw await this.taken(error, name, scope);
     }
     this.logger.log(`Secret ${row.id} (${name}) changed in workspace ${workspaceId}${input.value !== undefined ? ': new value' : ''}`);
+    await this.agentFiles.touch(workspaceId, 'everyone', 'secret_changed');
     return this.one(workspaceId, row.id);
   }
 
@@ -147,6 +151,7 @@ export class SecretsService {
     const row = await this.find(workspaceId, secretId);
     await this.secrets.delete({ id: row.id, workspaceId });
     this.logger.log(`Secret ${row.id} (${row.name}) deleted from workspace ${workspaceId}`);
+    await this.agentFiles.touch(workspaceId, 'everyone', 'secret_removed');
   }
 
   /** The audit trail of one secret: the runs that got it, newest first. */

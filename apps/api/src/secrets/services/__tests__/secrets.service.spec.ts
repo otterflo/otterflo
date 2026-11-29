@@ -1,6 +1,7 @@
 // SecretsService with fakes for the database: values go in sealed and never come back out.
 import { describe, expect, it } from 'vitest';
 import type { DataSource, Repository } from 'typeorm';
+import type { AgentFilesNotifier } from '../../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../../auth/lib/actor.js';
 import type { Env } from '../../../config/lib/env.js';
 import type { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
@@ -60,13 +61,16 @@ function setup(role: 'owner' | 'member' = 'owner') {
       return { role };
     },
   } as unknown as WorkspaceAccessService;
-  const service = new SecretsService(db, secrets, access, { BETTER_AUTH_SECRET: AUTH_SECRET } as Env);
-  return { service, stored };
+  // Who a secret's change touches: everyone's generated AGENTS.md names the secrets (contracts/agents-anywhere.md).
+  const touches: unknown[][] = [];
+  const agentFiles = { touch: async (...args: unknown[]) => void touches.push(args) } as unknown as AgentFilesNotifier;
+  const service = new SecretsService(db, secrets, access, { BETTER_AUTH_SECRET: AUTH_SECRET } as Env, agentFiles);
+  return { service, stored, touches };
 }
 
 describe('SecretsService', () => {
   it('seals the value it saves, and returns the secret without it', async () => {
-    const { service, stored } = setup();
+    const { service, stored, touches } = setup();
     const created = await service.create(alex, WORKSPACE, {
       name: 'STRIPE_SECRET_KEY',
       value: `${VALUE}\n`,
@@ -92,6 +96,7 @@ describe('SecretsService', () => {
     expect(stored[0]!.valueSealed).not.toContain(VALUE);
     expect(openSecretValue(stored[0]!.valueSealed!, deriveSecretKek(AUTH_SECRET), stored[0]!.id!)).toBe(VALUE);
     expect(stored[0]!.scopeKey).toBe('workspace');
+    expect(touches).toEqual([[WORKSPACE, 'everyone', 'secret_added']]);
   });
 
   it('opens a row for a run, and says null for a value sealed with another secret', async () => {
@@ -99,18 +104,19 @@ describe('SecretsService', () => {
     await service.create(alex, WORKSPACE, { name: 'SENDGRID_API_KEY', value: VALUE, scope: { kind: 'workspace' }, uses: ['chats'] });
     const [row] = await service.rows(WORKSPACE);
     expect(service.open(row!)).toBe(VALUE);
-    const other = new SecretsService({} as DataSource, {} as Repository<Secret>, {} as WorkspaceAccessService, { BETTER_AUTH_SECRET: 'another-secret' } as Env);
+    const other = new SecretsService({} as DataSource, {} as Repository<Secret>, {} as WorkspaceAccessService, { BETTER_AUTH_SECRET: 'another-secret' } as Env, {} as AgentFilesNotifier);
     expect(other.open({ id: stored[0]!.id!, valueSealed: stored[0]!.valueSealed! })).toBeNull();
   });
 
   it('refuses names, values and uses the rules refuse, before anything is stored', async () => {
-    const { service, stored } = setup();
+    const { service, stored, touches } = setup();
     const base = { name: 'STRIPE_SECRET_KEY', value: VALUE, scope: { kind: 'workspace' as const }, uses: ['chats' as const] };
     await expect(service.create(alex, WORKSPACE, { ...base, name: 'stripe-key' })).rejects.toMatchObject({ status: 400, code: 'invalid' });
     await expect(service.create(alex, WORKSPACE, { ...base, name: 'ANTHROPIC_API_KEY' })).rejects.toMatchObject({ status: 400 });
     await expect(service.create(alex, WORKSPACE, { ...base, value: 'short' })).rejects.toMatchObject({ status: 400 });
     await expect(service.create(alex, WORKSPACE, { ...base, uses: [] })).rejects.toMatchObject({ status: 400 });
     expect(stored).toEqual([]);
+    expect(touches).toEqual([]);
   });
 
   it('lets only owners and admins add one', async () => {

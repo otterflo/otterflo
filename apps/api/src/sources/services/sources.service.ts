@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -96,6 +97,7 @@ export class SourcesService {
     private readonly runners: RunnersService,
     private readonly notices: SourceNoticesService,
     @InjectEnv() env: Env,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {
     this.kek = deriveSourcePasswordKek(env.BETTER_AUTH_SECRET);
   }
@@ -205,6 +207,7 @@ export class SourcesService {
       createdBy: actor.userId,
     });
     const saved = await this.sources.save(row);
+    await this.agentFiles.touch(workspaceId, { teams: [saved.teamId] }, 'source_added');
     saved.creator = { id: actor.userId, name: actor.name, email: actor.email } as Source['creator'];
     saved.runner = runner ?? undefined;
     return this.toDto(saved, viewer);
@@ -217,6 +220,7 @@ export class SourcesService {
 
   async update(actor: Actor, sourceId: string, input: UpdateSourceDto): Promise<SourceDto> {
     const { source, viewer } = await this.managed(actor, sourceId);
+    const teamBefore = source.teamId;
     let retest = false;
     if (input.name !== undefined && input.name.toLowerCase() !== source.name.toLowerCase()) {
       await this.assertNameFree(source.workspaceId, input.name, source.id);
@@ -286,12 +290,14 @@ export class SourcesService {
       source.checkedAt = null;
     }
     const saved = await this.sources.save(source);
+    await this.agentFiles.touch(source.workspaceId, { teams: [teamBefore, saved.teamId] }, 'source_changed');
     return this.toDto(saved, viewer);
   }
 
   async remove(actor: Actor, sourceId: string): Promise<void> {
     const { source } = await this.managed(actor, sourceId);
     await this.sources.delete({ id: source.id });
+    await this.agentFiles.touch(source.workspaceId, { teams: [source.teamId] }, 'source_removed');
   }
 
   /** Tests the connection and introspects the schemas through a runner. */
@@ -374,13 +380,15 @@ export class SourcesService {
    * locked row and returns the new rules (or throws). Returns the row with them.
    */
   async changeRules(sourceId: string, change: (row: Source) => SourceRules): Promise<Source> {
-    return this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       const row = await this.lockedSource(manager, sourceId);
       if (!row) throw notFound('Source not found.');
       row.rules = change(row);
       await manager.update(Source, { id: sourceId }, { rules: row.rules });
       return row;
     });
+    await this.agentFiles.touch(saved.workspaceId, { teams: [saved.teamId] }, 'source_rules');
+    return saved;
   }
 
   /**
@@ -522,6 +530,7 @@ export class SourcesService {
     source.audiences = next;
     source.rules = rules;
     await this.sources.save(source);
+    await this.agentFiles.touch(source.workspaceId, { teams: [source.teamId] }, 'source_rules');
     return next.map(toAudienceDto);
   }
 

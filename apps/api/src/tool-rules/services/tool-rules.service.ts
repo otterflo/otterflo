@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, IsNull, type Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { invalid, notFound } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -47,6 +48,7 @@ export class ToolRulesService {
     @InjectRepository(ToolRule) private readonly rules: Repository<ToolRule>,
     private readonly access: WorkspaceAccessService,
     private readonly changes: RuleChangesService,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   /** The rules runs for `userId` follow in a workspace (contracts/agent-runs.md, context `rules`). */
@@ -126,6 +128,7 @@ export class ToolRulesService {
     const result = await this.rules.delete({ workspaceId, tool, userId: personal ? actor.userId : IsNull() });
     if (!result.affected) throw notFound('No rule for that tool.');
     this.changes.changed(workspaceId);
+    await this.agentFiles.touch(workspaceId, personal ? [actor.userId] : 'everyone', 'tool_rules');
   }
 
   private async upsert(workspaceId: string, userId: string | null, tool: string, rule: ToolRuleValue): Promise<ToolRule> {
@@ -138,6 +141,7 @@ export class ToolRulesService {
       [workspaceId, userId, tool, rule],
     )) as Array<{ id: string }>;
     this.changes.changed(workspaceId);
+    await this.agentFiles.touch(workspaceId, userId ? [userId] : 'everyone', 'tool_rules');
     return this.rules.findOneByOrFail({ id: rows[0]!.id });
   }
 }

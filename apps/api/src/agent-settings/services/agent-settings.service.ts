@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { IncludedModels } from '../../model-providers/lib/included-models.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden, invalid } from '../../common/lib/errors.js';
 import { SMALL_MODELS, type ModelProviderKind } from '../../model-providers/lib/model-catalog.js';
@@ -56,6 +57,7 @@ export class AgentSettingsService {
     private readonly access: WorkspaceAccessService,
     private readonly availability: AgentAvailabilityService,
     private readonly ruleChanges: RuleChangesService,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   async get(actor: Actor, workspaceId: string): Promise<AgentSettingsDto> {
@@ -90,6 +92,7 @@ export class AgentSettingsService {
     await this.settings.save(current);
     // The highest run mode caps every run's rules.
     this.ruleChanges.changed(workspaceId);
+    await this.agentFiles.touch(workspaceId, 'everyone', 'agent_settings');
     return this.toDto(await this.resolved(workspaceId));
   }
 

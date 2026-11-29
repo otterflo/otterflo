@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
@@ -179,6 +180,7 @@ export class PluginAccountsService {
     @InjectDataSource() private readonly db: DataSource,
     private readonly access: WorkspaceAccessService,
     private readonly connect: ConnectService,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   // --- reading ----------------------------------------------------------------------------------
@@ -456,6 +458,7 @@ export class PluginAccountsService {
       await manager.query(`UPDATE "plugin_accounts" SET "rules" = $2, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [account.id, JSON.stringify(rules), actor.userId]);
       if (usedBy) await this.replaceUsedBy(manager, account.id, usedBy);
     });
+    await this.agentFiles.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', 'plugin_changed');
     return this.get(actor, account.id);
   }
 
@@ -541,6 +544,7 @@ export class PluginAccountsService {
     }
     await this.cancelWaiting(account.id, 'The account was disconnected, so this no longer applies.');
     await this.db.query(`DELETE FROM "plugin_accounts" WHERE "id" = $1`, [account.id]);
+    await this.agentFiles.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', 'plugin_disconnected');
     return { pausedRoutines };
   }
 
@@ -562,6 +566,7 @@ export class PluginAccountsService {
   async markDisconnected(account: AccountRow, message: string): Promise<void> {
     if (account.status === 'disconnected') return;
     await this.setStatus(account.id, 'disconnected', message);
+    await this.agentFiles.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', 'plugin_disconnected');
     await this.cancelWaiting(account.id, 'The account was disconnected, so this no longer applies.');
     await this.pauseRoutinesUsing(account);
   }

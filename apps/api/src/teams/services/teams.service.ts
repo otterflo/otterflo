@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, QueryFailedError, type Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
@@ -52,6 +53,7 @@ export class TeamsService {
     @InjectRepository(Team) private readonly teams: Repository<Team>,
     private readonly access: WorkspaceAccessService,
     private readonly storage: StorageInternalClient,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   async list(actor: Actor, workspaceId: string): Promise<TeamDto[]> {
@@ -101,6 +103,7 @@ export class TeamsService {
         throw error;
       }
     }
+    await this.agentFiles.touch(workspaceId, { teams: [teamId] }, 'team_created');
     return this.view(workspaceId, teamId, actor.userId);
   }
 
@@ -138,6 +141,7 @@ export class TeamsService {
       if (isUniqueViolation(error)) throw conflict(`A team named "${input.name}" already exists.`);
       throw error;
     }
+    await this.agentFiles.touch(workspaceId, { teams: [team.id] }, 'team_changed');
     return this.view(workspaceId, team.id, actor.userId);
   }
 
@@ -150,6 +154,7 @@ export class TeamsService {
     // Everyone is already in General.
     if (team.isGeneral) return;
     await this.dataSource.transaction((tx) => this.addMemberRow(tx, team.id, userId));
+    await this.agentFiles.touch(workspaceId, [userId], 'team_member_added');
   }
 
   async removeMember(actor: Actor, workspaceId: string, teamId: string, userId: string): Promise<void> {
@@ -161,6 +166,7 @@ export class TeamsService {
       await tx.delete(TeamMember, { teamId: team.id, userId });
       await this.syncMemberCount(tx, team.id);
     });
+    await this.agentFiles.touch(workspaceId, [userId], 'team_member_removed');
   }
 
   /** The share roots a person reaches as a member: General plus each team they belong to. */

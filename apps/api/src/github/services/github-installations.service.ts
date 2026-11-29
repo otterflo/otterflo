@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -53,6 +54,7 @@ export class GithubInstallationsService {
     private readonly access: WorkspaceAccessService,
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
     @InjectEnv() private readonly env: Env,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   /** The provider can serve workspaces now (the cloud provider: while the server is linked with `github` on). */
@@ -214,6 +216,7 @@ export class GithubInstallationsService {
         },
         ['workspaceId'],
       );
+      await this.agentFiles.touch(state.workspaceId, 'everyone', 'github_linked');
       return back('github=connected');
     } catch (error) {
       await release();
@@ -230,6 +233,7 @@ export class GithubInstallationsService {
     await this.access.requireAdmin(actor, workspaceId, 'disconnect GitHub');
     const installation = await this.forWorkspace(workspaceId);
     await this.installations.delete({ workspaceId });
+    await this.agentFiles.touch(workspaceId, 'everyone', 'github_removed');
     // Through Otterflo Cloud: the installation is free for another workspace. GitHub keeps the App installed.
     if (installation && this.provider.forget) {
       await this.provider.forget(linkOf(installation)).catch((error: unknown) => {

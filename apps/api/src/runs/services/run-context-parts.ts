@@ -7,9 +7,11 @@ export interface RunContextExtras {
   repos: unknown[];
   /** The secrets the run may get, by reference, never their values (contracts/secrets.md, "API to runner"). */
   secrets: unknown[];
+  /** The generated AGENTS.md and CLAUDE.md for the run's person and reach (contracts/agents-anywhere.md, "In a run"), or null. */
+  agentFiles: { files: Array<{ path: string; content: string }>; generation: number } | null;
 }
 
-export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [] };
+export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null };
 
 type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K]>;
 
@@ -28,7 +30,7 @@ export class RunContextParts {
 
   async for(run: Run, options: { remote: boolean }): Promise<RunContextExtras> {
     const extras: RunContextExtras = { ...NO_EXTRAS };
-    for (const [key, part] of this.parts) extras[key] = await part(run, options);
+    for (const [key, part] of this.parts) (extras as Record<keyof RunContextExtras, unknown>)[key] = await part(run, options);
     return extras;
   }
 }

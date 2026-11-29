@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, QueryFailedError, type Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
@@ -58,6 +59,7 @@ export class RepoMountsService {
     private readonly storageInternal: StorageInternalClient,
     private readonly tasks: TasksService,
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   // --- reading ---------------------------------------------------------------------------------
@@ -248,6 +250,7 @@ export class RepoMountsService {
       }
       throw error;
     }
+    await this.agentFiles.touch(workspaceId, { teams: [team.id] }, 'repo_mounted');
     const loaded = await this.mounts.findOneOrFail({ where: { id: saved.id }, relations: { creator: true } });
     return this.toDto(loaded, viewer.teams, installation)!;
   }
@@ -339,5 +342,6 @@ export class RepoMountsService {
     // Storage lets writes in again first: a mount whose folder stays marked would lock it for good.
     if (mount.nodeId) await this.storageInternal.unmarkRepoFolder(mount.workspaceId, mount.nodeId);
     await this.mounts.delete({ id: mount.id });
+    await this.agentFiles.touch(mount.workspaceId, { teams: [mount.teamId] }, 'repo_unmounted');
   }
 }

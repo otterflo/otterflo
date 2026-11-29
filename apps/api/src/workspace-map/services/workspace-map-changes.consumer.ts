@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import { CHANGES_STREAM, parseChangeEntry, type StreamEntry } from '../../activity/lib/change-events.js';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { WorkspaceMapCache } from './workspace-map-cache.service.js';
 
@@ -32,6 +33,7 @@ export class WorkspaceMapChangesConsumer implements OnApplicationBootstrap, Befo
   constructor(
     private readonly redisService: RedisService,
     private readonly cache: WorkspaceMapCache,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -118,6 +120,8 @@ export class WorkspaceMapChangesConsumer implements OnApplicationBootstrap, Befo
       if (event) workspaces.add(event.workspaceId.toLowerCase());
     }
     await this.cache.changed(workspaces);
+    // A team folder's top AGENTS.md is its team's instructions (contracts/agents-anywhere.md).
+    await this.agentFiles.teamNotesChanged(entries);
     await this.redis!.xack(CHANGES_STREAM, WORKSPACE_MAP_GROUP, ...entries.map(([id]) => id));
     return entries.length;
   }

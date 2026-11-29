@@ -1,0 +1,152 @@
+import { createHash } from 'node:crypto';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
+import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { forbidden, invalid } from '../../common/lib/errors.js';
+import { normalizeDevice } from '../../desktop/lib/desktop-sign-in.js';
+import type { Run } from '../../runs/entities/run.entity.js';
+import { RunContextParts } from '../../runs/services/run-context-parts.js';
+import { RunStorageService } from '../../runs/services/run-storage.service.js';
+import { RunsService } from '../../runs/services/runs.service.js';
+import { TasksService } from '../../tasks/services/tasks.service.js';
+import { renderMap } from '../../workspace-map/lib/render.js';
+import { TOP } from '../../workspace-map/lib/view.js';
+import { personIntro, WorkspaceMapService } from '../../workspace-map/services/workspace-map.service.js';
+import { primaryRole, WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import { type AgentFile, compileAgentFiles } from '../lib/compile.js';
+import { type InstructionSet, NO_INSTRUCTIONS } from '../lib/instructions.js';
+import { renderYourAccess } from '../lib/your-access.js';
+import { AccessFactsService, type FactsPerson } from './access-facts.service.js';
+import { AgentFilesNotifier } from './agent-files-notifier.service.js';
+import { InstructionLayers } from './instruction-layers.service.js';
+
+export type AgentFilesTarget = 'folder' | 'drive';
+
+/** `GET /v1/workspaces/:id/agent-files`. */
+export interface AgentFilesAnswer {
+  generation: number;
+  builtAt: string;
+  files: AgentFile[];
+}
+
+/** A run context's `agentFiles` (contracts/agents-anywhere.md, "In a run"). */
+export interface RunAgentFiles {
+  files: AgentFile[];
+  generation: number;
+}
+
+/** The ETag of an answer: the person's generation, and a hash of the files, which the map changes too. */
+export function etagOf(answer: Pick<AgentFilesAnswer, 'generation' | 'files'>): string {
+  const hash = createHash('sha256');
+  for (const file of answer.files) hash.update(file.path).update('\0').update(file.content).update('\0');
+  return `"${answer.generation}-${hash.digest('hex').slice(0, 16)}"`;
+}
+
+/**
+ * The generated files (contracts/agents-anywhere.md, "The generated files"): AGENTS.md with Your
+ * access, the instruction layers and the map, CLAUDE.md, and .otterflo/MAP.md when needed, for a
+ * person's folder or drive over REST and, by the same code, for a run's sandbox in its context.
+ */
+@Injectable()
+export class AgentFilesService implements OnModuleInit {
+  private readonly logger = new Logger(AgentFilesService.name);
+
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    private readonly access: WorkspaceAccessService,
+    private readonly facts: AccessFactsService,
+    private readonly maps: WorkspaceMapService,
+    private readonly layers: InstructionLayers,
+    private readonly notifier: AgentFilesNotifier,
+    private readonly contextParts: RunContextParts,
+    private readonly runs: RunsService,
+    private readonly runStorage: RunStorageService,
+    private readonly tasks: TasksService,
+  ) {}
+
+  onModuleInit(): void {
+    this.contextParts.set('agentFiles', (run, options) => this.forRun(run, options));
+  }
+
+  /** A person's files: what they can open, as their session shows it (a desktop session, or a browser's preview). */
+  async forPerson(actor: Actor, workspaceId: string, query: { target?: AgentFilesTarget; device?: string }): Promise<AgentFilesAnswer> {
+    if (actor.apiKey || actor.run) throw forbidden('Your agent files are read signed in, from the Otterflo app or a browser: not with an API key.');
+    const { workspace, role } = await this.access.membership(actor, workspaceId);
+    const device = query.device === undefined ? (actor.desktop?.device ?? null) : normalizeDevice(query.device);
+    if (device === null && query.device !== undefined) throw invalid('A device name is 1 to 64 characters, with no control characters.');
+    const person: FactsPerson = { workspaceId: workspace.id, workspaceName: workspace.name, userId: actor.userId, personName: displayName(actor), role };
+    // Storage being down is a 503: the app keeps the files it has.
+    const [gathered, view, generation] = await Promise.all([
+      this.facts.ofPerson(person),
+      this.maps.viewFor(workspace.id, actor.userId),
+      this.notifier.generation(workspace.id, actor.userId),
+    ]);
+    const instructions = await this.layers.for({ workspaceId: workspace.id, userId: actor.userId, teams: gathered.instructionTeams });
+    const files = compileAgentFiles({
+      workspaceName: workspace.name,
+      for: { kind: 'device', personName: person.personName, device, target: query.target ?? 'folder' },
+      access: renderYourAccess(gathered.facts),
+      instructions,
+      map: renderMap(view, TOP, { intro: [personIntro(workspace.name, person.personName, view.map.builtAt)] }),
+    });
+    return { generation, builtAt: new Date().toISOString(), files };
+  }
+
+  /**
+   * A run's files, for its person and reach: a task run's is what everyone in its team can open, a
+   * shared chat's what every reader can. Null when its person left, or a task run has no folder.
+   * It never fails the run.
+   */
+  async forRun(run: Run, options: { remote: boolean }): Promise<RunAgentFiles | null> {
+    try {
+      const rows: Array<{ name: string; email: string; role: string; workspace: string }> = await this.db.query(
+        `SELECT u."name", u."email", m."role", w."name" AS "workspace"
+         FROM "workspace_members" m JOIN "users" u ON u."id" = m."user_id" JOIN "workspaces" w ON w."id" = m."workspace_id"
+         WHERE m."workspace_id" = $1 AND m."user_id" = $2`,
+        [run.workspaceId, run.startedBy],
+      );
+      const row = rows[0];
+      if (!row) return null;
+      const person: FactsPerson = { workspaceId: run.workspaceId, workspaceName: row.workspace, userId: run.startedBy, personName: displayName(row), role: primaryRole(row.role) };
+      const folder = run.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
+      if (run.kind === 'task' && !folder) return null;
+      const taskFolder = folder ? { path: folder.path, rootId: folder.rootId } : null;
+      const [narrowing, rules, generation] = await Promise.all([
+        this.runStorage.narrowingFor(run, taskFolder ?? undefined),
+        this.runs.rulesFor(run),
+        this.notifier.generation(run.workspaceId, run.startedBy),
+      ]);
+      const gathered = await this.facts.ofRun(person, { run, folder: taskFolder, narrowing, rules, remote: options.remote });
+      const [instructions, map] = await Promise.all([
+        this.layers.for({ workspaceId: run.workspaceId, userId: run.startedBy, teams: gathered.instructionTeams }).catch((error: unknown): InstructionSet => {
+          this.logger.warn(`Run ${run.id}: its instructions couldn't be read: ${error instanceof Error ? error.message : String(error)}`);
+          return NO_INSTRUCTIONS;
+        }),
+        // The same map as the context's `workspaceMap`; null when it can't be built.
+        this.maps.forRun({
+          runId: run.id,
+          workspaceId: run.workspaceId,
+          workspaceName: row.workspace,
+          userId: run.startedBy,
+          personName: person.personName,
+          kind: run.kind,
+          chatId: run.chatId ?? null,
+          folder: taskFolder,
+          coding: run.agent.harness !== 'otterflo',
+        }),
+      ]);
+      const files = compileAgentFiles({
+        workspaceName: row.workspace,
+        for: { kind: 'run', personName: person.personName, agentName: run.agent.name, run: run.kind, folder: taskFolder?.path ?? null },
+        access: renderYourAccess(gathered.facts),
+        instructions,
+        map,
+      });
+      return { files, generation };
+    } catch (error) {
+      this.logger.warn(`Agent files for run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  }
+}

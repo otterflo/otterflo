@@ -20,5 +20,7 @@ import { SecretsService } from './services/secrets.service.js';
   imports: [TypeOrmModule.forFeature([Secret, SecretUseEntry, Run]), WorkspacesModule, RunsModule, TasksModule],
   controllers: [SecretsController, SecretsInternalController],
   providers: [SecretsService, SecretRunsService],
+  // The generated AGENTS.md names the secrets a person's runs, or a run, may get (AgentFilesModule).
+  exports: [SecretsService, SecretRunsService],
 })
 export class SecretsModule {}

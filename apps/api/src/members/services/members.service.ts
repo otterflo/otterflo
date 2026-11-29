@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { keyWorkspaceId } from '../../api-keys/services/api-keys.service.js';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { MemberActivityService } from './member-activity.service.js';
 import { forbidden, lastOwner, notFound } from '../../common/lib/errors.js';
@@ -52,6 +53,7 @@ export class MembersService {
     private readonly access: WorkspaceAccessService,
     private readonly runs: RunsService,
     private readonly activity: MemberActivityService,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {}
 
   /** The workspace's members, oldest membership first. */
@@ -64,7 +66,8 @@ export class MembersService {
     // The stored id, whatever the path's letter case: it keys the lock.
     const workspaceId = (await this.access.membership(actor, id)).workspace.id;
     if (actor.apiKey) throw forbidden('Roles are changed by a signed-in person, not an API key.');
-    return this.dataSource.transaction(async (tx) => {
+    // Their generated files say their role (contracts/agents-anywhere.md, "Keeping them current").
+    return this.agentFiles.after(this.dataSource.transaction(async (tx) => {
       await lockMembers(tx, workspaceId);
       const caller = await this.membershipOf(tx, workspaceId, actor.userId);
       if (!caller) throw notFound('Workspace not found.');
@@ -86,7 +89,7 @@ export class MembersService {
       const viewer = { userId: caller.userId, role: target.userId === caller.userId ? role : caller.role };
       const [member] = await this.views(tx, workspaceId, viewer, target.userId);
       return member!;
-    });
+    }), workspaceId, [userId], 'member_role');
   }
 
   /**
@@ -123,6 +126,7 @@ export class MembersService {
     });
 
     this.activity.forget(workspaceId, removedId);
+    await this.agentFiles.touch(workspaceId, [removedId], 'member_removed');
     try {
       await this.runs.stopStartedBy(workspaceId, removedId, { userId: actor.userId, name: displayName(actor) });
     } catch (error) {
