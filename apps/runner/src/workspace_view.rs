@@ -102,6 +102,9 @@ pub struct ViewRun {
     pub write_under: Option<String>,
     /// Where `view.roots` goes: the run's segment.
     pub callbacks: Arc<dyn Callbacks>,
+    /// A server's views, on its host (`host_view.rs`). None: the daemon runs in the sandbox
+    /// (E2B).
+    pub host: Option<Arc<crate::host_view::HostViews>>,
 }
 
 static VIEWS: LazyLock<Mutex<HashMap<String, ViewRun>>> = LazyLock::new(Default::default);
@@ -293,6 +296,159 @@ fn said(result: &ExecResult) -> String {
     tail.trim().to_string()
 }
 
+/// Where a run's view daemon runs, and what the runner does there: in an E2B sandbox, as root
+/// in it ([`InSandbox`]); on a server, on its host through the view helper
+/// (`host_view::HostPlace`).
+#[async_trait::async_trait]
+pub trait ViewPlace: Send + Sync {
+    /// One control request (`otterflo-fuse <op> --control …`), and its JSON answer.
+    async fn control(&self, args: &[&str], timeout: Duration) -> Result<serde_json::Value, String>;
+    /// The daemon's user and folders, before a new daemon mounts. Err says what is missing.
+    async fn setup(&self) -> Result<(), String>;
+    /// The daemon's token file (`{ token }`, or empty: not signed in).
+    async fn write_token(&self, token: Option<&str>) -> Result<(), String>;
+    /// The view's virtual files; the ones not given are removed.
+    async fn write_map(&self, files: Vec<(&'static str, String)>) -> Result<(), String>;
+    /// The run's repo folders: made, a dependency cache's files taken in by a new daemon
+    /// (`fresh`), or given to the daemon already mounted.
+    async fn holes(
+        &self,
+        holes: &[(String, String)],
+        fresh: bool,
+        run_id: &str,
+    ) -> Result<(), String>;
+    /// Starts the daemon with the spec, and waits until it mounted.
+    async fn start(&self, spec: &MountSpec) -> Result<(), String>;
+}
+
+/// The daemon in the run's own sandbox, as root there (E2B).
+pub struct InSandbox(pub Arc<dyn Sandbox>);
+
+#[async_trait::async_trait]
+impl ViewPlace for InSandbox {
+    async fn control(&self, args: &[&str], timeout: Duration) -> Result<serde_json::Value, String> {
+        control(self.0.as_ref(), args, timeout).await
+    }
+
+    async fn setup(&self) -> Result<(), String> {
+        let setup = self
+            .0
+            .exec_root(
+                &command(&["sh", "-c", &setup_script()]),
+                root_options(Duration::from_secs(60), None),
+            )
+            .await
+            .map_err(|e| e.message)?;
+        if setup.exit_code == NO_FUSE_EXIT {
+            return Err(format!(
+                "This sandbox can't mount the workspace view: its template has no FUSE ({}). WORKSPACE_VIEW=fuse needs a template with it (contracts/workspace-view.md, \"Runs\").",
+                said(&setup)
+            ));
+        }
+        if setup.exit_code != 0 {
+            return Err(format!(
+                "The workspace view could not be set up: {}",
+                said(&setup)
+            ));
+        }
+        Ok(())
+    }
+
+    async fn write_token(&self, token: Option<&str>) -> Result<(), String> {
+        write_token(self.0.as_ref(), token).await
+    }
+
+    async fn write_map(&self, files: Vec<(&'static str, String)>) -> Result<(), String> {
+        write_map(self.0.as_ref(), files).await
+    }
+
+    async fn holes(
+        &self,
+        holes: &[(String, String)],
+        fresh: bool,
+        run_id: &str,
+    ) -> Result<(), String> {
+        let sandbox = self.0.as_ref();
+        if holes.is_empty() {
+            return Ok(());
+        }
+        let mut make = command(&[
+            "install", "-d", "-o", VIEW_USER, "-g", VIEW_USER, "-m", "0700",
+        ]);
+        make.extend(holes.iter().map(|(_, dir)| dir.clone()));
+        sandbox
+            .exec_root(&make, root_options(CONTROL_TIMEOUT, None))
+            .await
+            .map_err(|e| e.message)?;
+        if fresh {
+            // A dependency cache's files, which the mount would cover (contracts/workspace-view.md,
+            // "Repo folders").
+            let mut adopt = command(&["sh", "-c", &adopt_script(), "sh"]);
+            for (path, dir) in holes {
+                adopt.extend([path.clone(), dir.clone()]);
+            }
+            match sandbox
+                .exec_root(&adopt, root_options(Duration::from_secs(300), None))
+                .await
+            {
+                Ok(done) => {
+                    for line in done
+                        .stdout_text()
+                        .lines()
+                        .filter(|l| l.starts_with("adopted "))
+                    {
+                        tracing::info!("Run {run_id}: the workspace view {line}");
+                    }
+                }
+                Err(error) => tracing::warn!(
+                    "Run {run_id}: a dependency cache's files could not be moved into the view's repo folders: {}",
+                    error.message
+                ),
+            }
+            return Ok(());
+        }
+        // The session's daemon: its new repos become holes; those it has stay.
+        for (path, dir) in holes {
+            let answer = control(sandbox, &["hole", path, dir], CONTROL_TIMEOUT).await?;
+            if let Some(error) = answer.get("error").and_then(|e| e.as_str())
+                && !error.contains("exists")
+            {
+                return Err(format!(
+                    "The repo folder {path} could not be set up: {error}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    async fn start(&self, spec: &MountSpec) -> Result<(), String> {
+        let mut start = command(&["sh", "-c", &start_script(), "sh"]);
+        start.extend(mount_command(spec));
+        let started = self
+            .0
+            .exec_root(
+                &start,
+                root_options(Duration::from_secs(MOUNT_WAIT_SECONDS as u64 + 15), None),
+            )
+            .await
+            .map_err(|e| e.message)?;
+        if started.exit_code != 0 {
+            return Err(format!(
+                "The workspace view did not mount: {}",
+                said(&started)
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The answer a control request printed: its last JSON line.
+pub fn control_answer(text: &str) -> Option<serde_json::Value> {
+    text.lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+}
+
 /// Writes the daemon's token file (`{ token }`, or empty: not signed in).
 async fn write_token(sandbox: &dyn Sandbox, view_token: Option<&str>) -> Result<(), String> {
     let body = match view_token {
@@ -318,10 +474,23 @@ async fn write_token(sandbox: &dyn Sandbox, view_token: Option<&str>) -> Result<
     Ok(())
 }
 
-/// Writes the run's workspace map as the view's virtual files, or removes them without one.
-async fn write_map(sandbox: &dyn Sandbox, map: Option<&str>) -> Result<(), String> {
-    let files = match map {
-        Some(map) => vec![
+/// The view's virtual AGENTS.md and CLAUDE.md for a run: its generated files
+/// (contracts/agents-anywhere.md, "In a run"), else, from an API before them, the workspace map;
+/// none when the context's `agentFiles` is null. `.otterflo/MAP.md` can't be one: virtual files
+/// are the view's root's only.
+pub fn virtual_files(run: &HarnessRun) -> Vec<(&'static str, String)> {
+    match (&run.agent_files, &run.workspace_map) {
+        (Some(Some(files)), _) => ["AGENTS.md", "CLAUDE.md"]
+            .into_iter()
+            .filter_map(|name| {
+                files
+                    .files
+                    .iter()
+                    .find(|file| file.path.trim_start_matches('/') == name)
+                    .map(|file| (name, file.content.clone()))
+            })
+            .collect(),
+        (None, Some(map)) => vec![
             ("AGENTS.md", format!("{GENERATED_MARKER}\n{map}")),
             (
                 "CLAUDE.md",
@@ -330,21 +499,26 @@ async fn write_map(sandbox: &dyn Sandbox, map: Option<&str>) -> Result<(), Strin
                 ),
             ),
         ],
-        None => Vec::new(),
-    };
-    if files.is_empty() {
+        _ => Vec::new(),
+    }
+}
+
+/// Writes the view's virtual files, and removes the ones the run has none of.
+async fn write_map(
+    sandbox: &dyn Sandbox,
+    files: Vec<(&'static str, String)>,
+) -> Result<(), String> {
+    let gone: Vec<String> = ["AGENTS.md", "CLAUDE.md"]
+        .into_iter()
+        .filter(|name| !files.iter().any(|(written, _)| written == name))
+        .map(|name| format!("{MAP_DIR}/{name}"))
+        .collect();
+    if !gone.is_empty() {
+        let mut rm = command(&["rm", "-f"]);
+        rm.extend(gone);
         let _ = sandbox
-            .exec_root(
-                &command(&[
-                    "rm",
-                    "-f",
-                    &format!("{MAP_DIR}/AGENTS.md"),
-                    &format!("{MAP_DIR}/CLAUDE.md"),
-                ]),
-                root_options(CONTROL_TIMEOUT, None),
-            )
+            .exec_root(&rm, root_options(CONTROL_TIMEOUT, None))
             .await;
-        return Ok(());
     }
     let script = replace_script(&format!("root:{VIEW_USER}"), "0640");
     for (name, text) in files {
@@ -379,11 +553,7 @@ async fn control(
         .exec_root(&cmd, root_options(timeout, None))
         .await
         .map_err(|e| e.message)?;
-    let text = result.stdout_text();
-    let answer = text
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok());
+    let answer = control_answer(&result.stdout_text());
     match answer {
         Some(answer) => Ok(answer),
         None => Err(format!(
@@ -464,6 +634,8 @@ pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackErr
 /// A run's mounted view.
 pub struct Mounted {
     sandbox: Arc<dyn Sandbox>,
+    /// Where its daemon runs.
+    place: Arc<dyn ViewPlace>,
     run: ViewRun,
     /// The roots already sent for this run.
     reported: Mutex<BTreeSet<String>>,
@@ -490,7 +662,7 @@ impl Mounted {
     /// Err: it didn't answer (counted; `MISSES` in a row and it counts as dead).
     pub async fn report(&self) -> Result<(), String> {
         let _one = self.asking.lock().await;
-        match control(self.sandbox.as_ref(), &["roots"], CONTROL_TIMEOUT).await {
+        match self.place.control(&["roots"], CONTROL_TIMEOUT).await {
             Ok(answer) if answer.get("roots").is_some() => {
                 self.misses.store(0, Ordering::SeqCst);
                 let roots: Vec<String> = answer["roots"]
@@ -547,7 +719,7 @@ impl Mounted {
                 partial: SaveResult::default(),
             });
         }
-        match control(self.sandbox.as_ref(), &["save-back"], SAVE_TIMEOUT).await {
+        match self.place.control(&["save-back"], SAVE_TIMEOUT).await {
             Ok(answer) => save_result(&answer),
             Err(error) => Err(SaveBackError {
                 message: format!("The workspace view could not save the files: {error}."),
@@ -561,7 +733,7 @@ impl Mounted {
     pub async fn close(&self) {
         self.loops.cancel();
         self.run.proxy.close(&self.run.run_id);
-        if let Err(error) = write_token(self.sandbox.as_ref(), None).await {
+        if let Err(error) = self.place.write_token(None).await {
             tracing::warn!(
                 "Run {}: the workspace view's token file could not be emptied: {error}",
                 self.run.run_id
@@ -629,23 +801,36 @@ fn holes_of(run_id: &str, folder: Option<&str>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Mounts the run's view in its sandbox (or finds the session's daemon mounted already), with
-/// the run's token, map and repo holes, and starts its loops. Err says, plainly, why the run
-/// can't have its view.
+/// The key a run's view goes by on a server: its session's, else its own.
+pub fn key_of(run: &HarnessRun) -> String {
+    run.session
+        .as_ref()
+        .map(|session| session.reference.id.clone())
+        .unwrap_or_else(|| run.run_id.clone())
+}
+
+/// Mounts the run's view in its sandbox, or on a server's host (or finds the session's daemon
+/// mounted already), with the run's token, map and repo holes, and starts its loops. Err says,
+/// plainly, why the run can't have its view.
 pub async fn mount(
     sandbox: Arc<dyn Sandbox>,
     view: ViewRun,
     harness: &str,
     run: &HarnessRun,
 ) -> Result<Arc<Mounted>, String> {
+    let place: Arc<dyn ViewPlace> = match &view.host {
+        Some(host) => Arc::new(host.place(&key_of(run))),
+        None => Arc::new(InSandbox(sandbox.clone())),
+    };
     view.proxy
         .open(&view.run_id, &view.workspace_id, &view.storage_url);
-    if let Err(error) = prepare(sandbox.as_ref(), &view, harness, run).await {
+    if let Err(error) = prepare(place.as_ref(), sandbox.as_ref(), &view, harness, run).await {
         view.proxy.close(&view.run_id);
         return Err(error);
     }
     let mounted = Arc::new(Mounted {
         sandbox,
+        place,
         run: view,
         reported: Mutex::new(BTreeSet::new()),
         misses: AtomicU32::new(0),
@@ -659,6 +844,7 @@ pub async fn mount(
 
 /// The view token, the daemon (started, or the session's), the map and the holes.
 async fn prepare(
+    place: &dyn ViewPlace,
     sandbox: &dyn Sandbox,
     view: &ViewRun,
     harness: &str,
@@ -670,82 +856,18 @@ async fn prepare(
             return Err(format!("The run can't open the workspace: {why}"));
         }
     };
-    let alive = control(sandbox, &["status"], CONTROL_TIMEOUT)
+    let alive = place
+        .control(&["status"], CONTROL_TIMEOUT)
         .await
         .is_ok_and(|answer| answer.get("error").is_none());
     let holes = holes_of(&view.run_id, view.write_under.as_deref());
     if !alive {
-        let setup = sandbox
-            .exec_root(
-                &command(&["sh", "-c", &setup_script()]),
-                root_options(Duration::from_secs(60), None),
-            )
-            .await
-            .map_err(|e| e.message)?;
-        if setup.exit_code == NO_FUSE_EXIT {
-            return Err(format!(
-                "This sandbox can't mount the workspace view: its template has no FUSE ({}). WORKSPACE_VIEW=fuse needs a template with it (contracts/workspace-view.md, \"Runs\").",
-                said(&setup)
-            ));
-        }
-        if setup.exit_code != 0 {
-            return Err(format!(
-                "The workspace view could not be set up: {}",
-                said(&setup)
-            ));
-        }
+        place.setup().await?;
     }
-    write_token(sandbox, Some(&token)).await?;
-    write_map(sandbox, run.workspace_map.as_deref()).await?;
-    if !holes.is_empty() {
-        let mut make = command(&[
-            "install", "-d", "-o", VIEW_USER, "-g", VIEW_USER, "-m", "0700",
-        ]);
-        make.extend(holes.iter().map(|(_, dir)| dir.clone()));
-        sandbox
-            .exec_root(&make, root_options(CONTROL_TIMEOUT, None))
-            .await
-            .map_err(|e| e.message)?;
-    }
-    if !alive && !holes.is_empty() {
-        // A dependency cache's files, which the mount would cover (contracts/workspace-view.md,
-        // "Repo folders").
-        let mut adopt = command(&["sh", "-c", &adopt_script(), "sh"]);
-        for (path, dir) in &holes {
-            adopt.extend([path.clone(), dir.clone()]);
-        }
-        match sandbox
-            .exec_root(&adopt, root_options(Duration::from_secs(300), None))
-            .await
-        {
-            Ok(done) => {
-                for line in done
-                    .stdout_text()
-                    .lines()
-                    .filter(|l| l.starts_with("adopted "))
-                {
-                    tracing::info!("Run {}: the workspace view {line}", view.run_id);
-                }
-            }
-            Err(error) => tracing::warn!(
-                "Run {}: a dependency cache's files could not be moved into the view's repo folders: {}",
-                view.run_id,
-                error.message
-            ),
-        }
-    }
+    place.write_token(Some(&token)).await?;
+    place.write_map(virtual_files(run)).await?;
+    place.holes(&holes, !alive, &view.run_id).await?;
     if alive {
-        // The session's daemon: its new repos become holes; those it has stay.
-        for (path, dir) in &holes {
-            let answer = control(sandbox, &["hole", path, dir], CONTROL_TIMEOUT).await?;
-            if let Some(error) = answer.get("error").and_then(|e| e.as_str())
-                && !error.contains("exists")
-            {
-                return Err(format!(
-                    "The repo folder {path} could not be set up: {error}"
-                ));
-            }
-        }
         return Ok(());
     }
     let (uid, gid) = agent_ids(sandbox).await?;
@@ -762,21 +884,7 @@ async fn prepare(
         holes,
         write_under: view.write_under.clone(),
     };
-    let mut start = command(&["sh", "-c", &start_script(), "sh"]);
-    start.extend(mount_command(&spec));
-    let started = sandbox
-        .exec_root(
-            &start,
-            root_options(Duration::from_secs(MOUNT_WAIT_SECONDS as u64 + 15), None),
-        )
-        .await
-        .map_err(|e| e.message)?;
-    if started.exit_code != 0 {
-        return Err(format!(
-            "The workspace view did not mount: {}",
-            said(&started)
-        ));
-    }
+    place.start(&spec).await?;
     tracing::info!("Run {}: the workspace view is mounted", view.run_id);
     Ok(())
 }
@@ -810,7 +918,7 @@ fn spawn_loops(mounted: &Arc<Mounted>) {
                     match run.proxy.renew(run.api.as_ref(), &run.run_id).await {
                         Renewed::Token(token) => {
                             if !stop.is_cancelled()
-                                && let Err(error) = write_token(mounted.sandbox.as_ref(), Some(&token)).await
+                                && let Err(error) = mounted.place.write_token(Some(&token)).await
                             {
                                 tracing::warn!("Run {}: {error}", run.run_id);
                             }
@@ -820,7 +928,7 @@ fn spawn_loops(mounted: &Arc<Mounted>) {
                                 "Run {}: its access to the workspace ended ({why}); the view refuses everything now",
                                 run.run_id
                             );
-                            let _ = write_token(mounted.sandbox.as_ref(), None).await;
+                            let _ = mounted.place.write_token(None).await;
                             renewing = false;
                         }
                         Renewed::Unreachable(why) => {
@@ -1059,6 +1167,7 @@ pub(crate) mod tests {
             storage_url: "http://storage:4303".into(),
             write_under: folder.map(str::to_string),
             callbacks: heard,
+            host: None,
         }
     }
 
@@ -1071,6 +1180,50 @@ pub(crate) mod tests {
         run.workdir = workdir_for(folder);
         run.workspace_map = map.map(str::to_string);
         run
+    }
+
+    #[test]
+    fn the_views_virtual_files_are_the_runs_own_else_the_map() {
+        let mut run = harness_run(Some("/Engineering"), Some("# Map\n"));
+        let last_lines = |files: Vec<(&'static str, String)>| {
+            files
+                .into_iter()
+                .map(|(name, text)| (name, text.lines().last().unwrap_or("").to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            last_lines(virtual_files(&run)),
+            vec![
+                ("AGENTS.md", "# Map".to_string()),
+                ("CLAUDE.md", "@AGENTS.md".to_string())
+            ]
+        );
+        run.agent_files = Some(Some(crate::protocol::AgentFiles {
+            generation: 1,
+            files: vec![
+                crate::protocol::AgentFile {
+                    path: "AGENTS.md".into(),
+                    content: "# For this run".into(),
+                },
+                crate::protocol::AgentFile {
+                    path: "CLAUDE.md".into(),
+                    content: "@AGENTS.md".into(),
+                },
+                crate::protocol::AgentFile {
+                    path: ".otterflo/MAP.md".into(),
+                    content: "# Map".into(),
+                },
+            ],
+        }));
+        assert_eq!(
+            virtual_files(&run),
+            vec![
+                ("AGENTS.md", "# For this run".to_string()),
+                ("CLAUDE.md", "@AGENTS.md".to_string())
+            ]
+        );
+        run.agent_files = Some(None);
+        assert!(virtual_files(&run).is_empty());
     }
 
     fn token_roots(file: &[u8]) -> Value {

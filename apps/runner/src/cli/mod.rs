@@ -224,6 +224,12 @@ pub fn dispatch(args: &[String], runtime: &tokio::runtime::Runtime) -> Option<i3
                 Err(error) => fail(error),
             }
         }
+        // The workspace view's root helper on a server (view_helper.rs), run by its own unit.
+        #[cfg(unix)]
+        "view-helper" => match runtime.block_on(crate::view_helper::main(rest)) {
+            Ok(()) => 0,
+            Err(error) => fail(format!("The view helper stopped: {error}")),
+        },
         "doctor" => {
             if rest.iter().any(|arg| arg == "-h" || arg == "--help") {
                 println!("{}", doctor::USAGE);

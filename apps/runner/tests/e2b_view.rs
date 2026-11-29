@@ -510,6 +510,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
             storage_url: storage_url.clone(),
             write_under: Some(folder.clone()),
             callbacks: heard.clone(),
+            host: None,
         };
         let harness_run = HarnessRun {
             run_id: run_id.clone(),
@@ -534,6 +535,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
             labels: BTreeMap::new(),
             run_file: None,
             workspace_map: Some(format!("# Acme\n\n- {folder}: where this task's run works\n")),
+            agent_files: None,
             session: None,
         };
         let mounting = Instant::now();

@@ -45,6 +45,12 @@ pub struct Config {
     pub mcp_gateway: Option<String>,
     /// This runner's container, which each sandbox network gets as the model proxy's host.
     pub runner_container: String,
+    /// `SANDBOX_RUNNER_ON_HOST`: the runner runs on the host, not in a container (a server the
+    /// install script set up), so with a network per sandbox there is nothing to attach: each
+    /// sandbox reaches it at its network's gateway (`host_reach.rs`).
+    pub on_host: bool,
+    /// `SANDBOX_RUNTIME`: `runc` (Docker's default) or `runsc` (gVisor).
+    pub runtime: String,
     pub subnets: String,
     /// The most a sandbox may reach: true lets runs whose webfetch rule is Allowed reach the internet.
     pub egress: bool,
@@ -241,6 +247,23 @@ impl Config {
         } else {
             url("SANDBOX_MCP_URL", None, &mut problems)
         };
+        let on_host = flag("SANDBOX_RUNNER_ON_HOST", false, &mut problems);
+        if on_host && !remote {
+            problems.push("SANDBOX_RUNNER_ON_HOST: for a remote runner on a server (otterflo-runner remote); a server runner runs in its container".into());
+        }
+        let runtime = match var("SANDBOX_RUNTIME").map(|v| v.to_lowercase()).as_deref() {
+            None | Some("runc") => "runc".to_string(),
+            Some("runsc") if wants_e2b => {
+                problems
+                    .push("SANDBOX_RUNTIME: runsc is for Docker sandboxes; E2B's are VMs".into());
+                "runc".into()
+            }
+            Some("runsc") => "runsc".to_string(),
+            Some(_) => {
+                problems.push("SANDBOX_RUNTIME: must be runc or runsc (gVisor)".into());
+                "runc".into()
+            }
+        };
         if per_run && !remote && !wants_e2b {
             if mcp_gateway.is_none() {
                 problems.push("SANDBOX_MCP_GATEWAY: name the MCP gateway's container, with SANDBOX_NETWORK=per-run".into());
@@ -404,6 +427,8 @@ impl Config {
             per_run,
             mcp_gateway,
             runner_container,
+            on_host,
+            runtime,
             subnets: var("SANDBOX_SUBNETS")
                 .unwrap_or_else(|| crate::docker::DEFAULT_RUN_SUBNETS.into()),
             egress: flag("SANDBOX_EGRESS", false, &mut problems),
@@ -651,6 +676,48 @@ mod tests {
         ("MODEL_PROXY_URL", "http://models.otterflo.internal:4310"),
         ("RUNNER_DATA_DIR", "/var/lib/otterflo-runner"),
     ];
+
+    #[test]
+    fn reads_the_runtime_and_whether_the_runner_is_on_the_host() {
+        let remote = |extra: &[(&str, &str)]| {
+            let mut all = REMOTE.to_vec();
+            all.extend_from_slice(extra);
+            Config::remote_from_vars(&vars(&all))
+        };
+        let config = remote(&[]).unwrap();
+        assert_eq!((config.runtime.as_str(), config.on_host), ("runc", false));
+        let config = remote(&[
+            ("SANDBOX_RUNTIME", "runsc"),
+            ("SANDBOX_RUNNER_ON_HOST", "true"),
+        ])
+        .unwrap();
+        assert_eq!((config.runtime.as_str(), config.on_host), ("runsc", true));
+        let error = remote(&[("SANDBOX_RUNTIME", "kata")]).err().unwrap();
+        assert!(
+            error.contains("SANDBOX_RUNTIME: must be runc or runsc"),
+            "{error}"
+        );
+        let error = remote(&[("SANDBOX_RUNNER_ON_HOST", "maybe")])
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("SANDBOX_RUNNER_ON_HOST: must be true or false"),
+            "{error}"
+        );
+        // A server runner runs in its container.
+        let error = Config::from_vars(&vars(&[
+            ("AGENTS_SERVICE_TOKEN", "local-only-agents-service-token"),
+            ("REDIS_URL", "redis://redis:6379"),
+            ("MODEL_PROXY_URL", "http://models.otterflo.internal:4310"),
+            ("SANDBOX_RUNNER_ON_HOST", "true"),
+        ]))
+        .err()
+        .unwrap();
+        assert!(
+            error.contains("SANDBOX_RUNNER_ON_HOST: for a remote runner"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn reads_a_remote_runner_without_the_service_token_or_redis() {

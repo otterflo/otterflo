@@ -52,6 +52,11 @@ pub struct Heartbeat {
     pub sources: Vec<String>,
     /// Runs it holds: working on them, or on its record.
     pub runs: Vec<String>,
+    /// It keeps a conversation's sandbox between runs (contracts/run-locations.md, "Sessions on
+    /// a server"), so the API sends its runs a `session`.
+    pub sessions: bool,
+    /// It mounts the workspace view on its host ("The workspace's files there").
+    pub view: bool,
 }
 
 /// `GET /v1/runner/work`'s answer.
@@ -70,6 +75,11 @@ pub enum WorkItem {
     /// A source request, without its connection: the runner fills it in.
     Source(Value),
     Control(Control),
+    /// The API ended a session of this runner's: its sandbox goes.
+    EndSession {
+        id: String,
+        reason: Option<String>,
+    },
     /// A kind this runner doesn't know: newer APIs may send more.
     Unknown,
 }
@@ -83,6 +93,21 @@ impl WorkItem {
             },
             Some("source") => match item.get("request") {
                 Some(request) if request.is_object() => WorkItem::Source(request.clone()),
+                _ => WorkItem::Unknown,
+            },
+            Some("session") => match (
+                item.pointer("/session/id").and_then(Value::as_str),
+                item.pointer("/session/action").and_then(Value::as_str),
+            ) {
+                (Some(id), Some("end")) if !id.is_empty() && id.len() <= 64 => {
+                    WorkItem::EndSession {
+                        id: id.to_string(),
+                        reason: item
+                            .pointer("/session/reason")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    }
+                }
                 _ => WorkItem::Unknown,
             },
             Some("control") => item
@@ -229,6 +254,44 @@ impl Channel {
             .filter(|lease| lease.starts_with("ofrl_"))
             .map(str::to_string)
             .ok_or_else(|| unreadable("a claim"))
+    }
+
+    /// Says what became of a session's sandbox (`POST /v1/runner/sessions/:sessionId/state`,
+    /// the body of `/internal/sessions/:sessionId/state`). Tried once: the next report says it
+    /// again.
+    pub async fn session_state(
+        &self,
+        session_id: &str,
+        state: &str,
+        sandbox_id: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "state": state, "sandboxId": sandbox_id, "reason": reason });
+        self.send(
+            reqwest::Method::POST,
+            &format!("/v1/runner/sessions/{}/state", urlencode(session_id)),
+            Some(&body),
+            Duration::from_secs(15),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// A storage token for a session's folder, to save an evicted sandbox
+    /// (`POST /v1/runner/sessions/:sessionId/storage-token`).
+    pub async fn session_storage_token(&self, session_id: &str) -> Result<StorageToken, ApiError> {
+        let bytes = self
+            .send(
+                reqwest::Method::POST,
+                &format!(
+                    "/v1/runner/sessions/{}/storage-token",
+                    urlencode(session_id)
+                ),
+                None,
+                Duration::from_secs(15),
+            )
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|_| unreadable("a storage token"))
     }
 
     /// Answers a source request.
@@ -543,6 +606,28 @@ mod tests {
         assert_eq!(
             WorkItem::parse(&json!({ "type": "run", "runId": RUN })),
             WorkItem::Run(RUN.into())
+        );
+        // A session the API ended (contracts/run-locations.md, "Sessions on a server").
+        assert_eq!(
+            WorkItem::parse(
+                &json!({ "type": "session", "session": { "id": RUN, "action": "end", "reason": "expired" } })
+            ),
+            WorkItem::EndSession {
+                id: RUN.into(),
+                reason: Some("expired".into())
+            }
+        );
+        assert_eq!(
+            WorkItem::parse(
+                &json!({ "type": "session", "session": { "id": RUN, "action": "pause" } })
+            ),
+            WorkItem::Unknown
+        );
+        assert_eq!(
+            WorkItem::parse(
+                &json!({ "type": "session", "session": { "id": "x".repeat(65), "action": "end" } })
+            ),
+            WorkItem::Unknown
         );
         assert_eq!(
             WorkItem::parse(&json!({ "type": "run", "runId": "../other" })),

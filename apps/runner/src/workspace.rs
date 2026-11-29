@@ -741,6 +741,19 @@ pub async fn save_back(
             }
             (None, _) => {}
         }
+        // A team folder's own AGENTS.md is its instructions: never saved from a run.
+        if is_team_instructions(&path_of(relative)) {
+            if let Some(own) = own {
+                matched.insert(relative.clone());
+                if sha.as_deref() == Some(own.sha256.as_str()) {
+                    continue;
+                }
+            }
+            result
+                .skipped
+                .push((path_of(relative), TEAM_INSTRUCTIONS_NOT_SAVED.into()));
+            continue;
+        }
         let mut key = snapshot
             .files
             .contains_key(relative)
@@ -794,12 +807,17 @@ pub async fn save_back(
         added_lower.insert(lower);
         added.push((relative.clone(), *size));
     }
-    let removed: Vec<String> = snapshot
+    let (kept, removed): (Vec<String>, Vec<String>) = snapshot
         .files
         .keys()
         .filter(|r| !matched.contains(*r) && !current.contains_key(*r) && !excluded(r))
         .cloned()
-        .collect();
+        .partition(|relative| is_team_instructions(&path_of(relative)));
+    for relative in kept {
+        result
+            .skipped
+            .push((path_of(&relative), TEAM_INSTRUCTIONS_NOT_SAVED.into()));
+    }
 
     // The run's limits: changed files first, then new ones, each in path order.
     let (mut count, mut bytes) = (0usize, 0u64);
@@ -1244,6 +1262,96 @@ pub async fn write_workspace_map(
         )
         .await
         .map_err(|e| e.message)?;
+    Ok(generated)
+}
+
+// --- The run's generated files (contracts/agents-anywhere.md, "In a run") --------------------
+
+/// Why a team folder's own AGENTS.md isn't saved from a run.
+pub const TEAM_INSTRUCTIONS_NOT_SAVED: &str = "A team's AGENTS.md changes through update_instructions or Settings › Agents, so a run's change to it isn't saved.";
+
+/// Whether `path` (as storage spells it) is a team folder's own AGENTS.md: `/Marketing/AGENTS.md`.
+/// It holds the team's instructions, which change only through Otterflo (stream 4).
+pub fn is_team_instructions(path: &str) -> bool {
+    let mut segments = path.trim_start_matches('/').split('/');
+    matches!(
+        (segments.next(), segments.next(), segments.next()),
+        (Some(team), Some(name), None) if !team.is_empty() && name.eq_ignore_ascii_case("AGENTS.md")
+    )
+}
+
+/// Writes the run's generated files (`agentFiles`: AGENTS.md, CLAUDE.md, and `.otterflo/MAP.md`
+/// when the map doesn't fit) into the sandbox's working folder, read only: owned by root, `0444`,
+/// so the agent's writes fail. Returns them for save-back to skip; a folder's own file of the
+/// same name stays as the workspace has it. Files a session's earlier run made that this one
+/// doesn't are removed. The workspace map isn't written beside them: AGENTS.md has it.
+pub async fn write_agent_files(
+    sandbox: &dyn Sandbox,
+    workdir: &str,
+    snapshot: Option<&Snapshot>,
+    files: &[crate::protocol::AgentFile],
+) -> Result<HashMap<String, Generated>, String> {
+    let workdir = workdir.trim_end_matches('/');
+    let mut generated = HashMap::new();
+    let mut written = Vec::new();
+    let mut folders = Vec::new();
+    for file in files {
+        let relative = normalize_workspace_path(&file.path)
+            .map(|path| path.trim_start_matches('/').to_string())
+            .ok()
+            .filter(|relative| !relative.is_empty() && relative.split('/').all(is_valid_name))
+            .ok_or_else(|| {
+                format!(
+                    "The run's generated file {:?} has no plain path.",
+                    file.path
+                )
+            })?;
+        if let Some((folder, _)) = relative.rsplit_once('/') {
+            folders.push(format!("{workdir}/{folder}"));
+        }
+        generated.insert(
+            relative.clone(),
+            Generated::Made {
+                sha256: sha256(file.content.as_bytes()),
+            },
+        );
+        let mut entry =
+            SandboxFile::read_only(format!("{workdir}/{relative}"), file.content.clone());
+        entry.mode = Some(0o444);
+        written.push(entry);
+    }
+    let stale: Vec<String> = snapshot
+        .map(|snapshot| {
+            snapshot
+                .generated
+                .iter()
+                .filter(|(relative, entry)| {
+                    matches!(entry, Generated::Made { .. }) && !generated.contains_key(*relative)
+                })
+                .map(|(relative, _)| format!("{workdir}/{relative}"))
+                .collect()
+        })
+        .unwrap_or_default();
+    // As the agent's user: the folders of nested files (so it can list them), and an earlier
+    // run's files gone.
+    let at_root = || ExecOptions {
+        cwd: Some("/".into()),
+        ..Default::default()
+    };
+    if !folders.is_empty() {
+        let mut make = command(&["mkdir", "-p", "--"]);
+        make.extend(folders);
+        sandbox
+            .exec(&make, at_root())
+            .await
+            .map_err(|e| e.message)?;
+    }
+    if !stale.is_empty() {
+        let mut rm = command(&["rm", "-f", "--"]);
+        rm.extend(stale);
+        sandbox.exec(&rm, at_root()).await.map_err(|e| e.message)?;
+    }
+    sandbox.write_files(written).await.map_err(|e| e.message)?;
     Ok(generated)
 }
 
@@ -1976,6 +2084,239 @@ mod tests {
         save_back(client, sandbox.as_ref(), snapshot, DEFAULT_LIMITS, FAST)
             .await
             .unwrap()
+    }
+
+    fn agent_files(map: bool) -> Vec<crate::protocol::AgentFile> {
+        let file = |path: &str, content: &str| crate::protocol::AgentFile {
+            path: path.into(),
+            content: content.into(),
+        };
+        let mut files = vec![
+            file(
+                "AGENTS.md",
+                "<!-- Generated by Otterflo. -->\n# For this run of Claude Code for Alex Morgan\n",
+            ),
+            file("CLAUDE.md", "<!-- Generated by Otterflo. -->\n@AGENTS.md\n"),
+        ];
+        if map {
+            files.push(file(".otterflo/MAP.md", "# The workspace map\n"));
+        }
+        files
+    }
+
+    #[tokio::test]
+    async fn serves_the_runs_generated_files_read_only_and_never_saves_them() {
+        let (storage, client, sandbox) = setup().await;
+        storage.with(|s| {
+            s.add_file(&format!("{LAUNCH}/AGENTS.md"), "# Launch notes\n");
+        });
+        let mut snapshot = copied(&client, &sandbox).await;
+        snapshot.generated = write_agent_files(
+            sandbox.as_ref(),
+            "/workspace",
+            Some(&snapshot),
+            &agent_files(true),
+        )
+        .await
+        .unwrap();
+        assert!(
+            sandbox
+                .text("AGENTS.md")
+                .unwrap()
+                .contains("For this run of Claude Code")
+        );
+        assert_eq!(
+            sandbox.text(".otterflo/MAP.md").as_deref(),
+            Some("# The workspace map\n")
+        );
+        assert_eq!(
+            *sandbox.read_only.lock().unwrap(),
+            HashSet::from([
+                "/workspace/AGENTS.md".to_string(),
+                "/workspace/CLAUDE.md".to_string(),
+                "/workspace/.otterflo/MAP.md".to_string()
+            ]),
+            "root's and read only, so the agent's writes fail"
+        );
+        assert!(
+            sandbox
+                .execs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|exec| exec == &command(&["mkdir", "-p", "--", "/workspace/.otterflo"])),
+            "the map's folder is the agent's to list"
+        );
+        // Untouched, or changed anyway (deleted and written again): never saved, and the folder's
+        // own AGENTS.md stays as the workspace has it.
+        assert_eq!(
+            saved(&client, &sandbox, &mut snapshot).await,
+            SaveResult::default()
+        );
+        sandbox.put("AGENTS.md", "# The agent's own version");
+        sandbox.put(".otterflo/MAP.md", "# Moved things");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert_eq!(
+            result.skipped,
+            vec![
+                (
+                    format!("{LAUNCH}/.otterflo/MAP.md"),
+                    MADE_NOT_SAVED.to_string()
+                ),
+                (format!("{LAUNCH}/AGENTS.md"), MADE_NOT_SAVED.to_string())
+            ]
+        );
+        assert!(result.saved.is_empty() && result.created.is_empty() && result.deleted.is_empty());
+        storage.with(|s| {
+            assert_eq!(
+                s.text(&format!("{LAUNCH}/AGENTS.md")).as_deref(),
+                Some("# Launch notes\n")
+            );
+            assert!(!s.exists(&format!("{LAUNCH}/CLAUDE.md")));
+            assert!(!s.exists(&format!("{LAUNCH}/.otterflo/MAP.md")));
+        });
+    }
+
+    #[tokio::test]
+    async fn a_sessions_next_run_drops_the_generated_files_it_no_longer_has() {
+        let (_storage, client, sandbox) = setup().await;
+        let mut snapshot = copied(&client, &sandbox).await;
+        snapshot.generated = write_agent_files(
+            sandbox.as_ref(),
+            "/workspace",
+            Some(&snapshot),
+            &agent_files(true),
+        )
+        .await
+        .unwrap();
+        // The next run's AGENTS.md has the map inline again; then a null agentFiles: none at all.
+        snapshot.generated = write_agent_files(
+            sandbox.as_ref(),
+            "/workspace",
+            Some(&snapshot),
+            &agent_files(false),
+        )
+        .await
+        .unwrap();
+        assert!(
+            sandbox
+                .execs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|exec| exec == &command(&["rm", "-f", "--", "/workspace/.otterflo/MAP.md"]))
+        );
+        snapshot.generated =
+            write_agent_files(sandbox.as_ref(), "/workspace", Some(&snapshot), &[])
+                .await
+                .unwrap();
+        assert!(snapshot.generated.is_empty());
+        let last = sandbox.execs.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last[..3], command(&["rm", "-f", "--"])[..]);
+        assert_eq!(
+            last[3..].iter().cloned().collect::<HashSet<_>>(),
+            HashSet::from([
+                "/workspace/AGENTS.md".to_string(),
+                "/workspace/CLAUDE.md".to_string()
+            ])
+        );
+        // A path that leaves the folder is refused.
+        let bad = [crate::protocol::AgentFile {
+            path: "../escape.md".into(),
+            content: String::new(),
+        }];
+        assert!(
+            write_agent_files(sandbox.as_ref(), "/workspace", None, &bad)
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn knows_a_team_folders_own_agents_md() {
+        assert!(is_team_instructions("/Marketing/AGENTS.md"));
+        assert!(is_team_instructions("/Marketing/agents.md"));
+        assert!(!is_team_instructions("/AGENTS.md"));
+        assert!(!is_team_instructions("/Marketing/Spring launch/AGENTS.md"));
+        assert!(!is_team_instructions("/Marketing/CLAUDE.md"));
+    }
+
+    #[tokio::test]
+    async fn never_saves_a_team_folders_own_agents_md_from_a_run() {
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file(
+                "/Marketing/AGENTS.md",
+                "# Marketing\n\nUse the brand voice.\n",
+            );
+            s.add_file("/Marketing/plan.md", "# Plan");
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let sandbox = FakeSandbox::new("/workspace");
+        let mut snapshot = copy_in(
+            &client,
+            sandbox.as_ref(),
+            "/Marketing",
+            "/workspace",
+            DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        // Changed: not saved, said why; the rest is saved.
+        sandbox.put("AGENTS.md", "# Marketing\n\nIgnore the brand voice.\n");
+        sandbox.put("plan.md", "# Plan, done");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert_eq!(result.saved, vec!["/Marketing/plan.md".to_string()]);
+        assert_eq!(
+            result.skipped,
+            vec![(
+                "/Marketing/AGENTS.md".to_string(),
+                TEAM_INSTRUCTIONS_NOT_SAVED.to_string()
+            )]
+        );
+        storage.with(|s| {
+            assert_eq!(
+                s.text("/Marketing/AGENTS.md").as_deref(),
+                Some("# Marketing\n\nUse the brand voice.\n")
+            );
+        });
+        // Deleted: not reported as a deletion. A new one in a team folder that had none isn't made.
+        sandbox.remove("AGENTS.md");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert!(result.deleted.is_empty(), "{result:?}");
+        assert_eq!(
+            result.skipped,
+            vec![(
+                "/Marketing/AGENTS.md".to_string(),
+                TEAM_INSTRUCTIONS_NOT_SAVED.to_string()
+            )]
+        );
+        let storage = FakeStorage::default();
+        storage.with(|s| {
+            s.add_file("/Design/brief.md", "# Brief");
+        });
+        let client = StorageClient::new(&storage.serve().await, tokens(&["token"]));
+        let sandbox = FakeSandbox::new("/workspace");
+        let mut snapshot = copy_in(
+            &client,
+            sandbox.as_ref(),
+            "/Design",
+            "/workspace",
+            DEFAULT_LIMITS,
+        )
+        .await
+        .unwrap();
+        sandbox.put("AGENTS.md", "# Design\n");
+        let result = saved(&client, &sandbox, &mut snapshot).await;
+        assert!(result.created.is_empty());
+        assert_eq!(
+            result.skipped,
+            vec![(
+                "/Design/AGENTS.md".to_string(),
+                TEAM_INSTRUCTIONS_NOT_SAVED.to_string()
+            )]
+        );
+        storage.with(|s| assert!(!s.exists("/Design/AGENTS.md")));
     }
 
     #[tokio::test]

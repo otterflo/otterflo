@@ -20,6 +20,8 @@ pub const ENV_FILE: &str = "/etc/otterflo-runner/env";
 pub const INSTALLED_DATA_DIR: &str = "/var/lib/otterflo-runner";
 pub const SERVICE: &str = "otterflo-runner.service";
 pub const UPDATE_TIMER: &str = "otterflo-runner-update.timer";
+/// The workspace view's root helper on a server (`view_helper.rs`).
+pub const VIEW_HELPER: &str = "otterflo-view-helper.service";
 /// The service's user, in the `docker` group.
 pub const RUNNER_USER: &str = "otterflo-runner";
 /// The workspace view's daemon on the host.

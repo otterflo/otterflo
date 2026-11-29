@@ -179,13 +179,33 @@ pub async fn update(
         .unwrap_or("otterflo-runner");
     let new = dir.join(format!(".{name}.new"));
     release::download(&client, asset, &new).await?;
+    // A release's build is the runner alone, or a .tar.gz with the view's daemon beside it.
+    let fuse = match unpack(&new, dir) {
+        Ok(fuse) => fuse,
+        Err(error) => {
+            let _ = std::fs::remove_file(&new);
+            return Err(error);
+        }
+    };
     if let Err(error) = says_version(&new, &release.version) {
         let _ = std::fs::remove_file(&new);
+        if let Some(fuse) = &fuse {
+            let _ = std::fs::remove_file(fuse);
+        }
         return Err(error);
     }
     if let Err(error) = swap(&options.binary, &new) {
         let _ = std::fs::remove_file(&new);
         return Err(error);
+    }
+    if let Some(fuse) = fuse
+        && let Err(error) = swap(&dir.join(FUSE_BINARY), &fuse)
+    {
+        let _ = std::fs::remove_file(&fuse);
+        let _ = writeln!(
+            out,
+            "The workspace view's daemon wasn't updated ({error}); runs on this server copy their folders in until it is."
+        );
     }
     let _ = writeln!(
         out,
@@ -222,6 +242,77 @@ async fn wait_until_idle(options: &Options, out: &mut (dyn Write + Send)) -> boo
         }
         tokio::time::sleep(options.idle_every).await;
     }
+}
+
+/// The workspace view's daemon, shipped beside the runner (contracts/run-locations.md,
+/// "Install").
+pub const FUSE_BINARY: &str = "otterflo-fuse";
+
+/// A release's build as downloaded at `file`: the runner itself, or a `.tar.gz` holding
+/// `otterflo-runner` and `otterflo-fuse` and nothing else. For an archive, the runner takes
+/// `file`'s place and the daemon goes beside it (`.otterflo-fuse.new` in `dir`), which is
+/// returned. Nothing of an archive with other entries, links or folders is kept.
+pub fn unpack(file: &Path, dir: &Path) -> Result<Option<PathBuf>, String> {
+    let head = std::fs::read(file)
+        .map(|bytes| bytes.into_iter().take(2).collect::<Vec<u8>>())
+        .map_err(|e| format!("{} can't be read ({e}).", file.display()))?;
+    if head != [0x1f, 0x8b] {
+        return Ok(None);
+    }
+    let tar = |args: &[&str]| {
+        std::process::Command::new("tar")
+            .args(args)
+            .output()
+            .map_err(|e| format!("tar didn't run ({e})."))
+    };
+    let listed = tar(&["-tvzf", &file.to_string_lossy()])?;
+    if !listed.status.success() {
+        return Err("The release's archive can't be read. Nothing was installed.".into());
+    }
+    let mut names = Vec::new();
+    for line in String::from_utf8_lossy(&listed.stdout).lines() {
+        let name = line.split_whitespace().last().unwrap_or("");
+        let name = name.strip_prefix("./").unwrap_or(name);
+        if !line.starts_with('-') || !["otterflo-runner", FUSE_BINARY].contains(&name) {
+            return Err(format!(
+                "The release's archive holds {name:?}, not just otterflo-runner and otterflo-fuse. Nothing was installed."
+            ));
+        }
+        names.push(name.to_string());
+    }
+    if !names.iter().any(|name| name == "otterflo-runner") {
+        return Err("The release's archive has no otterflo-runner. Nothing was installed.".into());
+    }
+    let out = dir.join(".otterflo-release.new");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir(&out).map_err(|e| format!("{} couldn't be made ({e}).", out.display()))?;
+    let extracted = tar(&[
+        "-xzf",
+        &file.to_string_lossy(),
+        "-C",
+        &out.to_string_lossy(),
+        "--no-same-owner",
+        "--no-same-permissions",
+    ])?;
+    let done = (|| {
+        if !extracted.status.success() {
+            return Err(
+                "The release's archive couldn't be unpacked. Nothing was installed.".to_string(),
+            );
+        }
+        std::fs::rename(out.join("otterflo-runner"), file)
+            .map_err(|e| format!("The runner couldn't be taken out of the archive ({e})."))?;
+        if names.iter().any(|name| name == FUSE_BINARY) {
+            let fuse = dir.join(format!(".{FUSE_BINARY}.new"));
+            std::fs::rename(out.join(FUSE_BINARY), &fuse).map_err(|e| {
+                format!("otterflo-fuse couldn't be taken out of the archive ({e}).")
+            })?;
+            return Ok(Some(fuse));
+        }
+        Ok(None)
+    })();
+    let _ = std::fs::remove_dir_all(&out);
+    done
 }
 
 /// The new binary has to run here and name the release's version.
@@ -549,6 +640,98 @@ mod tests {
             update(&at.options, Some(&public_key()), &mut Vec::new()).await,
             Ok(Outcome::Off)
         );
+        std::fs::remove_dir_all(&at.dir).unwrap();
+    }
+
+    /// A release archive made with the system's tar, as the release build makes it.
+    fn archive(dir: &Path, files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let src = dir.join("archive-src");
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(&src).unwrap();
+        for (name, bytes) in files {
+            std::fs::write(src.join(name), bytes).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(src.join(name), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+        }
+        let out = dir.join("release.tar.gz");
+        let mut args = vec![
+            "-czf".to_string(),
+            out.to_string_lossy().into_owned(),
+            "-C".into(),
+            src.to_string_lossy().into_owned(),
+        ];
+        args.extend(files.iter().map(|(name, _)| name.to_string()));
+        assert!(
+            std::process::Command::new("tar")
+                .args(&args)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bytes = std::fs::read(&out).unwrap();
+        std::fs::remove_dir_all(&src).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        bytes
+    }
+
+    #[tokio::test]
+    async fn a_release_archive_brings_the_views_daemon_beside_the_runner() {
+        let api = FakeApi::start().await;
+        let at = installed(&api, "archive");
+        std::fs::write(at.dir.join("bin/otterflo-fuse"), b"the old daemon").unwrap();
+        let bytes = archive(
+            &at.dir,
+            &[
+                ("otterflo-runner", new_runner("99.0.0")),
+                (
+                    "otterflo-fuse",
+                    b"#!/bin/sh\necho the new daemon\n".to_vec(),
+                ),
+            ],
+        );
+        publish(&api, &release(&api, "99.0.0", bytes, true));
+        let outcome = update(&at.options, Some(&public_key()), &mut Vec::new())
+            .await
+            .unwrap();
+        assert!(matches!(outcome, Outcome::Updated { .. }), "{outcome:?}");
+        assert_eq!(
+            std::fs::read(&at.options.binary).unwrap(),
+            new_runner("99.0.0")
+        );
+        assert_eq!(
+            std::fs::read(at.dir.join("bin/otterflo-fuse")).unwrap(),
+            b"#!/bin/sh\necho the new daemon\n"
+        );
+        assert_eq!(
+            std::fs::read(at.dir.join("bin/otterflo-fuse.previous")).unwrap(),
+            b"the old daemon"
+        );
+        // An archive with anything else in it installs nothing.
+        let at = installed(&api, "archive-bad");
+        let bytes = archive(
+            &at.dir,
+            &[
+                ("otterflo-runner", new_runner("99.0.0")),
+                ("install.sh", b"echo owned".to_vec()),
+            ],
+        );
+        publish(&api, &release(&api, "99.0.0", bytes, true));
+        let error = update(&at.options, Some(&public_key()), &mut Vec::new())
+            .await
+            .unwrap_err();
+        assert!(
+            error.contains("not just otterflo-runner and otterflo-fuse"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read(&at.options.binary).unwrap(),
+            b"the old runner"
+        );
+        assert!(!at.dir.join("bin/install.sh").exists());
         std::fs::remove_dir_all(&at.dir).unwrap();
     }
 

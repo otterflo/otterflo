@@ -535,6 +535,9 @@ pub struct Coding {
     /// The storage proxy, with `WORKSPACE_VIEW=fuse` on E2B: coding agents' runs get the
     /// workspace view instead of a copy (contracts/workspace-view.md, "Runs"). None: they copy.
     pub view: Option<Arc<crate::storage_proxy::StorageProxy>>,
+    /// A server's views on its host (`host_view.rs`): with `view`, the daemon runs on the host
+    /// and the sandbox bind-mounts it. None: it runs in the sandbox (E2B).
+    pub host_view: Option<Arc<crate::host_view::HostViews>>,
     /// The registry proxy: coding agents' sandboxes on `internal` install packages through it
     /// (contracts/agent-runs.md, "Registry proxy"). None: they reach no registry.
     pub registry: Option<Arc<crate::registry_proxy::RegistryProxy>>,
@@ -578,6 +581,10 @@ impl Coding {
         self.view.is_some()
             && ctx.is_coding()
             && (self.storage_url.is_some() || ctx.storage_url.is_some())
+            // A remote runner's chat runs get no storage token from the API yet, so on a
+            // server only task runs mount the view (contracts/run-locations.md, "The
+            // workspace's files there": the wider tokens).
+            && (self.host_view.is_none() || ctx.folder.is_some())
     }
 
     /// Ends a run that can't start because its context can't be read: its person left the
@@ -806,6 +813,7 @@ impl Coding {
                     storage_url: storage_url.clone(),
                     write_under: ctx.folder.clone(),
                     callbacks: segment.clone(),
+                    host: self.host_view.clone(),
                 });
                 true
             }
@@ -823,6 +831,8 @@ impl Coding {
             ),
             workdir: if built_in {
                 crate::agents::BUILT_IN_HOME.into()
+            } else if view && self.host_view.is_some() {
+                crate::host_view::workdir_for(ctx.folder.as_deref())
             } else if view {
                 crate::workspace_view::workdir_for(ctx.folder.as_deref())
             } else {
@@ -871,6 +881,11 @@ impl Coding {
                 None
             } else {
                 ctx.workspace_map.clone()
+            },
+            agent_files: if built_in {
+                None
+            } else {
+                ctx.agent_files.clone()
             },
             // A machine's run works in its conversation's box there, not a session's sandbox.
             session: match (&self.sessions, &ctx.session) {
@@ -1787,6 +1802,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             sessions: None,
             git: None,
             view: None,
+            host_view: None,
             registry: None,
         };
         Setup {

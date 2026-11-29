@@ -88,6 +88,18 @@ pub struct CreateOptions {
     /// Named volumes to mount: dependency caches (`dep_cache.rs`). Docker mounts them, one at a
     /// writable folder's path in place of its tmpfs; E2B has no volumes and leaves them out.
     pub volumes: Vec<VolumeMount>,
+    /// Host folders to mount, with `rslave` propagation: a server's workspace view
+    /// (`host_view.rs`). Docker only; E2B leaves them out.
+    pub binds: Vec<BindMount>,
+}
+
+/// A host folder a Docker sandbox mounts. Mounts made later under it on the host reach the
+/// sandbox (`rslave`), so a view's daemon started again is seen without a new sandbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BindMount {
+    pub source: String,
+    pub target: String,
+    pub read_only: bool,
 }
 
 /// A named volume a sandbox mounts, which outlives it (contracts/agent-runs.md, "Dependency

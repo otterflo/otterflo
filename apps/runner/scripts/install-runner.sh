@@ -5,13 +5,16 @@
 #   curl -fsSL https://app.otterflo.com/install/runner | sh
 #
 # 1. Checks the machine: Linux on x86_64 or arm64, systemd, Docker Engine 24 or later.
-# 2. Downloads otterflo-runner from the release the Otterflo server names, and checks its SHA-256
-#    and its signature against Otterflo's release key, which is in this script.
+# 2. Downloads otterflo-runner (and otterflo-fuse, the workspace view's daemon, when the release's
+#    build is a .tar.gz of both) from the release the Otterflo server names, and checks its
+#    SHA-256 and its signature against Otterflo's release key, which is in this script.
 # 3. Makes its users (otterflo-runner, in the docker group; otterflo-view, for the workspace view)
 #    and folders, and reserves host user ids for profiles.
 # 4. Signs the runner in with a code you approve in a browser signed in to Otterflo.
 # 5. Offers fuse3 (the workspace view) and gVisor (stronger isolation; preselected on a team
-#    server), then starts otterflo-runner.service and its daily update check.
+#    server), then starts otterflo-runner.service (a network per sandbox, reached at each
+#    network's gateway), otterflo-view-helper.service (the view's root part) and the daily
+#    update check.
 #
 # It sends nothing but what it needs: the release, its download, the sign-in code and, when you
 # take them, the packages it offers. No telemetry. Run it again to repair or upgrade an install.
@@ -41,6 +44,7 @@ GVISOR_SHA512_X86_64="c87d792d5842efb70c38ee822124cfe0821a547715e7abcf3f2b14997c
 GVISOR_SHA512_AARCH64="a64ce2d5ba6825a0a6459ee6a9ce40164749c2d276a945b885673988c4e545e66b2f4ef3a08e068a26cca676061c8c5e8ba982156feb786f0eab995f5b8b854d"
 
 BINARY=/usr/local/bin/otterflo-runner
+FUSE_BINARY=/usr/local/bin/otterflo-fuse
 DATA_DIR=/var/lib/otterflo-runner
 ETC_DIR=/etc/otterflo-runner
 ENV_FILE=$ETC_DIR/env
@@ -269,16 +273,39 @@ install_binary() {
 		return
 	fi
 	say "Downloading otterflo-runner $VERSION for $ARCH…"
-	curl -fsSL --proto '=https,http' "$ASSET_URL" -o "$tmp/otterflo-runner" || die "the download at $ASSET_URL failed."
-	got=$(sha256_of "$tmp/otterflo-runner")
+	curl -fsSL --proto '=https,http' "$ASSET_URL" -o "$tmp/release" || die "the download at $ASSET_URL failed."
+	got=$(sha256_of "$tmp/release")
 	[ "$got" = "$ASSET_SHA256" ] || die "the download's SHA-256 is $got, not the release's $ASSET_SHA256."
+	# The build is the runner alone, or a .tar.gz with the workspace view's daemon beside it.
+	if [ "$(head -c 2 "$tmp/release" | od -An -tx1 | tr -d ' \n')" = 1f8b ]; then
+		mkdir -p "$tmp/unpacked"
+		tar -tvzf "$tmp/release" >"$tmp/listing" 2>/dev/null || die "the release's archive can't be read."
+		while read -r line; do
+			entry=${line##* }
+			entry=${entry#./}
+			case "$line" in -*) ;; *) die "the release's archive holds $entry, which isn't a plain file." ;; esac
+			case "$entry" in otterflo-runner | otterflo-fuse) ;; *) die "the release's archive holds $entry, not just otterflo-runner and otterflo-fuse." ;; esac
+		done <"$tmp/listing"
+		tar -xzf "$tmp/release" -C "$tmp/unpacked" --no-same-owner --no-same-permissions || die "the release's archive couldn't be unpacked."
+		[ -f "$tmp/unpacked/otterflo-runner" ] || die "the release's archive has no otterflo-runner."
+		mv "$tmp/unpacked/otterflo-runner" "$tmp/otterflo-runner"
+		[ -f "$tmp/unpacked/otterflo-fuse" ] && mv "$tmp/unpacked/otterflo-fuse" "$tmp/otterflo-fuse"
+	else
+		mv "$tmp/release" "$tmp/otterflo-runner"
+	fi
 	chmod 755 "$tmp/otterflo-runner"
 	[ "$("$tmp/otterflo-runner" version 2>/dev/null)" = "otterflo-runner $VERSION" ] ||
 		die "the downloaded runner doesn't run here, or isn't $VERSION."
 	as_root install -d -m 755 "$(dirname "$BINARY")"
 	as_root install -m 755 -o root -g root "$tmp/otterflo-runner" "$BINARY.new"
 	as_root mv -f "$BINARY.new" "$BINARY"
-	say "Installed $BINARY ($VERSION, SHA-256 checked)."
+	if [ -f "$tmp/otterflo-fuse" ]; then
+		as_root install -m 755 -o root -g root "$tmp/otterflo-fuse" "$FUSE_BINARY.new"
+		as_root mv -f "$FUSE_BINARY.new" "$FUSE_BINARY"
+		say "Installed $BINARY and $FUSE_BINARY ($VERSION, SHA-256 checked)."
+	else
+		say "Installed $BINARY ($VERSION, SHA-256 checked)."
+	fi
 }
 
 # 3. Users and folders -------------------------------------------------------------------------
@@ -325,9 +352,10 @@ make_users_and_folders() {
 		as_root useradd --system --user-group --home-dir / --no-create-home --shell "$shell" "$VIEW_USER"
 	fi
 	reserve_profile_ids
-	as_root install -d -m 700 -o "$RUNNER_USER" -g "$RUNNER_USER" "$DATA_DIR"
+	# 0711: otterflo-view passes through to its mount points under views/, and lists nothing.
+	as_root install -d -m 711 -o "$RUNNER_USER" -g "$RUNNER_USER" "$DATA_DIR"
 	as_root chown "$RUNNER_USER:$RUNNER_USER" "$DATA_DIR"
-	as_root chmod 700 "$DATA_DIR"
+	as_root chmod 711 "$DATA_DIR"
 	as_root install -d -m 711 -o root -g root "$DATA_DIR/profiles"
 	as_root install -d -m 755 -o root -g root "$ETC_DIR"
 	if ! as_root test -f "$ENV_FILE"; then
@@ -342,13 +370,18 @@ SETTINGS
 	env_set RUNNER_DATA_DIR "$DATA_DIR"
 	env_set PROFILE_UID_BASE "$PROFILE_UID_BASE"
 	env_has RUNNER_AUTO_UPDATE || env_set RUNNER_AUTO_UPDATE on
-	if ! env_has MODEL_PROXY_URL; then
-		# The model proxy listens on Docker's bridge, where sandboxes reach it, and nowhere else.
-		bridge=$(as_root docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null || true)
-		[ -n "$bridge" ] || bridge=172.17.0.1
-		env_set MODEL_PROXY_HOST "$bridge"
-		env_set MODEL_PROXY_URL "http://$bridge:4310"
-	fi
+	# A network per sandbox, and the runner on the host: each sandbox reaches it at its own
+	# network's gateway, by the proxies' name, through a relay there; the proxies listen on
+	# loopback only (contracts/run-locations.md, "Sandboxes on a server").
+	proxy_url=$(as_root sh -c 'sed -n "s/^MODEL_PROXY_URL=//p" "$1"' sh "$ENV_FILE")
+	case "$proxy_url" in
+	'' | http://[0-9]*)
+		env_set SANDBOX_NETWORK per-run
+		env_set SANDBOX_RUNNER_ON_HOST true
+		env_set MODEL_PROXY_HOST 127.0.0.1
+		env_set MODEL_PROXY_URL http://models.otterflo.internal:4310
+		;;
+	esac
 	say "Users $RUNNER_USER (in the docker group, which is root on this host) and $VIEW_USER; data in $DATA_DIR; settings in $ENV_FILE; user ids from $PROFILE_UID_BASE kept for profiles."
 }
 
@@ -396,7 +429,16 @@ offer_fuse() {
 			fi
 		fi
 		[ -e /dev/fuse ] || say "fuse3 is here, but /dev/fuse isn't: runs copy their files in and out until it is."
-		say "The workspace view can mount here (fuse3, user_allow_other)."
+	fi
+	# The view runs on the host, started by its root helper: with FUSE, user_allow_other and
+	# otterflo-fuse, runs mount it; otherwise they copy their files in and out.
+	if command -v fusermount3 >/dev/null 2>&1 && [ -e /dev/fuse ] && [ -x "$FUSE_BINARY" ] &&
+		as_root grep -q '^user_allow_other' /etc/fuse.conf; then
+		env_has WORKSPACE_VIEW || env_set WORKSPACE_VIEW fuse
+		say "The workspace view mounts on this host (fuse3, user_allow_other, otterflo-fuse)."
+	else
+		env_has WORKSPACE_VIEW || env_set WORKSPACE_VIEW copy
+		[ -x "$FUSE_BINARY" ] || say "This release has no otterflo-fuse: runs copy their files in and out."
 	fi
 }
 
@@ -450,8 +492,8 @@ write_units() {
 # Installed by Otterflo's install script (apps/runner/scripts/install-runner.sh).
 [Unit]
 Description=Otterflo runner
-After=network-online.target docker.service
-Wants=network-online.target docker.service
+After=network-online.target docker.service otterflo-view-helper.service
+Wants=network-online.target docker.service otterflo-view-helper.service
 
 [Service]
 Type=simple
@@ -466,11 +508,33 @@ RestartSec=5
 TimeoutStopSec=60
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=$DATA_DIR
+ReadWritePaths=$DATA_DIR -/run/otterflo-view
 ProtectHome=yes
 PrivateTmp=yes
 RuntimeDirectory=otterflo-runner
 RuntimeDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	# The workspace view's root helper: the daemons run on the host as otterflo-view, which the
+	# runner's own service (NoNewPrivileges) can't start. No namespacing here: its mounts must be
+	# the host's, for Docker to bind them into sandboxes. Its daemons outlive a restart of it.
+	as_root sh -c 'cat >"$1"' sh "$UNIT_DIR/otterflo-view-helper.service" <<EOF
+# Installed by Otterflo's install script (apps/runner/scripts/install-runner.sh).
+[Unit]
+Description=Otterflo runner's workspace view helper
+After=local-fs.target
+Before=otterflo-runner.service
+
+[Service]
+Type=simple
+ExecStart=$BINARY view-helper --data-dir $DATA_DIR
+Restart=always
+RestartSec=2
+KillMode=process
+RuntimeDirectory=otterflo-view-helper
+RuntimeDirectoryPreserve=yes
 
 [Install]
 WantedBy=multi-user.target
@@ -501,10 +565,11 @@ Persistent=true
 WantedBy=timers.target
 EOF
 	as_root systemctl daemon-reload
-	as_root systemctl enable --quiet otterflo-runner.service otterflo-runner-update.timer
+	as_root systemctl enable --quiet otterflo-view-helper.service otterflo-runner.service otterflo-runner-update.timer
+	as_root systemctl restart otterflo-view-helper.service
 	as_root systemctl restart otterflo-runner.service
 	as_root systemctl start otterflo-runner-update.timer
-	say "Started otterflo-runner.service and its daily update check (otterflo-runner-update.timer)."
+	say "Started otterflo-runner.service, its workspace view helper and its daily update check (otterflo-runner-update.timer)."
 }
 
 main() {

@@ -480,13 +480,26 @@ impl Doctor {
         if view_user.is_none() {
             missing.push(format!("the {} user", layout::VIEW_USER));
         }
+        if !self.on_path(crate::cli::update::FUSE_BINARY) {
+            missing.push("otterflo-fuse, the view's daemon".into());
+        }
+        // The daemon runs on the host, started by the view's root helper (view_helper.rs).
+        if setting == Some("fuse")
+            && self.on_path("systemctl")
+            && !self
+                .machine
+                .output("systemctl", &["is-active", layout::VIEW_HELPER])
+                .is_some_and(|out| out.trim() == "active")
+        {
+            missing.push(format!("{} running", layout::VIEW_HELPER));
+        }
         if missing.is_empty() {
             return Check::ok(format!(
-                "The workspace view can mount here: FUSE, user_allow_other and the {} user.",
+                "The workspace view can mount here: FUSE, user_allow_other, otterflo-fuse and the {} user.",
                 layout::VIEW_USER
             ));
         }
-        let fix = "Install fuse3 (`sudo apt install fuse3`), add `user_allow_other` to /etc/fuse.conf, and run the install script again to make the otterflo-view user.";
+        let fix = "Install fuse3 (`sudo apt install fuse3`), add `user_allow_other` to /etc/fuse.conf, and run the install script again: it installs otterflo-fuse, the otterflo-view user and otterflo-view-helper.service.";
         let says = format!("Missing for the workspace view: {}.", missing.join(", "));
         if setting == Some("fuse") {
             Check::fail(format!("{says} WORKSPACE_VIEW=fuse can't work here."), fix)
@@ -867,6 +880,7 @@ mod tests {
             };
             file("/dev/fuse", "", 0o666, 0);
             file("/usr/bin/fusermount3", "", 0o4755, 0);
+            file("/usr/bin/otterflo-fuse", "", 0o755, 0);
             file("/usr/bin/systemctl", "", 0o755, 0);
             file("/etc/fuse.conf", "# comment\nuser_allow_other\n", 0o644, 0);
             file(
@@ -906,6 +920,10 @@ mod tests {
                     ),
                     (
                         "systemctl is-active otterflo-runner-update.timer".into(),
+                        "active\n".into(),
+                    ),
+                    (
+                        "systemctl is-active otterflo-view-helper.service".into(),
                         "active\n".into(),
                     ),
                 ])),

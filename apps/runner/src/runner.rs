@@ -169,6 +169,20 @@ pub fn apply_control(
     }
 }
 
+/// How a runner on the host is reached from each sandbox network: the model proxy's name (which
+/// also serves the MCP relay) on the network's gateway, relayed to the proxy on the host's
+/// loopback (`host_reach.rs`).
+fn host_reach(config: &Config) -> crate::docker::HostReach {
+    let to = match config.proxy_host.parse::<std::net::IpAddr>() {
+        Ok(ip) if !ip.is_unspecified() => ip,
+        _ => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    };
+    crate::docker::HostReach {
+        names: Config::host_of(&config.proxy_url).into_iter().collect(),
+        relays: Arc::new(crate::host_reach::Relays::new(vec![config.proxy_port], to)),
+    }
+}
+
 /// The Docker provider for this runner's sandboxes, or None when Docker can't be used. With a
 /// network per sandbox, a server runner attaches the MCP gateway and itself to each network; a
 /// remote runner attaches only itself, since its model proxy also relays MCP.
@@ -196,13 +210,15 @@ pub fn docker_provider(config: &Config) -> Option<Arc<DockerProvider>> {
                 ]
             };
             let run_networks = config.per_run.then(|| RunNetworks {
-                attach,
+                attach: if config.on_host { Vec::new() } else { attach },
                 subnets: config.subnets.clone(),
+                host: config.on_host.then(|| host_reach(config)),
             });
             let options = ProviderOptions {
                 egress_network: config.egress_network.clone(),
                 run_networks,
                 extra_hosts: config.extra_hosts.clone(),
+                runtime: Some(config.runtime.clone()),
                 ..Default::default()
             };
             Some(Arc::new(DockerProvider::new(Arc::new(engine), options)))
@@ -394,6 +410,7 @@ impl Runner {
             // The git proxy for task runs' repos (contracts/agent-runs.md, "Git proxy").
             git,
             view,
+            host_view: None,
             registry,
         });
         let images = parse_images(

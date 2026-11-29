@@ -161,6 +161,30 @@ pub struct WorkspaceRef {
     pub name: String,
 }
 
+/// A run's generated files (`agentFiles`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct AgentFiles {
+    pub files: Vec<AgentFile>,
+    #[serde(default)]
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct AgentFile {
+    /// Relative to the run's folder: `AGENTS.md`, `CLAUDE.md`, `.otterflo/MAP.md`.
+    pub path: String,
+    pub content: String,
+}
+
+/// A field that is there, null or not: `Some(None)` for null, while a missing one stays `None`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 /// `GET /internal/runs/:runId/context`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -196,6 +220,12 @@ pub struct RunContext {
     /// The inline workspace map for the run's person (contracts/workspace-map.md), or null.
     #[serde(default)]
     pub workspace_map: Option<String>,
+    /// The run's generated files (contracts/agents-anywhere.md, "In a run"): `AGENTS.md`,
+    /// `CLAUDE.md` and, past their size, `.otterflo/MAP.md`, served read only at the run's folder.
+    /// `None`: an API from before them, so the workspace map is served as before. `Some(None)`:
+    /// null, so nothing is.
+    #[serde(default, deserialize_with = "present")]
+    pub agent_files: Option<Option<AgentFiles>>,
     /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
     /// paused between runs. None: a sandbox of its own, as a run without a session.
     #[serde(default)]
@@ -501,6 +531,44 @@ mod tests {
         // A context from before budgets: no spend terms, no prices.
         assert_eq!(context.spend, None);
         assert!(context.model.prices.is_empty());
+    }
+
+    #[test]
+    fn tells_agent_files_from_null_from_an_api_before_them() {
+        let mut body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+        });
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .agent_files,
+            None
+        );
+        body["agentFiles"] = serde_json::Value::Null;
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .agent_files,
+            Some(None)
+        );
+        body["agentFiles"] = serde_json::json!({ "generation": 7, "files": [{ "path": "AGENTS.md", "content": "# Acme" }] });
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .agent_files,
+            Some(Some(AgentFiles {
+                generation: 7,
+                files: vec![AgentFile {
+                    path: "AGENTS.md".into(),
+                    content: "# Acme".into()
+                }]
+            }))
+        );
     }
 
     #[test]

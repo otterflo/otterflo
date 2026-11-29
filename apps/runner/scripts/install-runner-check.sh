@@ -55,8 +55,8 @@ $compose exec -T storage sh -c '
 	mkdir -p "$d"
 	[ -f "$d/test-release-key.pem" ] || openssl genpkey -algorithm ed25519 -out "$d/test-release-key.pem"
 	openssl pkey -in "$d/test-release-key.pem" -pubout -outform DER | tail -c 32 | base64 -w0 >"$d/test-release-key.pub"
-	OTTERFLO_RELEASE_KEY=$(cat "$d/test-release-key.pub") CARGO_TARGET_DIR="$d" cargo build -q -p otterflo-runner'
-for file in debug/otterflo-runner test-release-key.pem test-release-key.pub; do
+	OTTERFLO_RELEASE_KEY=$(cat "$d/test-release-key.pub") CARGO_TARGET_DIR="$d" cargo build -q -p otterflo-runner -p otterflo-fuse'
+for file in debug/otterflo-runner debug/otterflo-fuse test-release-key.pem test-release-key.pub; do
 	$compose cp "storage:/repo/target/install-check/$file" "$work/$(basename "$file")" >/dev/null 2>&1
 done
 
@@ -80,13 +80,15 @@ pass "systemd and Docker $(inside "docker version --format '{{.Server.Version}}'
 
 check "the script passes shellcheck" 'shellcheck -s sh /scripts/install-runner.sh'
 urls=$(grep -o 'https\{0,1\}://[A-Za-z0-9][^ "]*' "$here/install-runner.sh" | sed 's/[)\\.,]*$//' | sort -u | tr '\n' ' ')
-expected='https://api.otterflo.com https://app.otterflo.com/install/runner https://docs.docker.com/engine/install/ https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/$GVISOR_ARCH '
-if [ "$urls" = "$expected" ]; then pass "the script names no address but the API's, gVisor's release and Docker's docs"; else fail "addresses in the script: $urls"; fi
+expected='http://models.otterflo.internal:4310 https://api.otterflo.com https://app.otterflo.com/install/runner https://docs.docker.com/engine/install/ https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/$GVISOR_ARCH '
+if [ "$urls" = "$expected" ]; then pass "the script names no address but the API's, gVisor's release, Docker's docs and the proxies' name inside sandboxes"; else fail "addresses in the script: $urls"; fi
 
 inside '
 	mkdir -p /srv/fake/assets
 	cp /work/test-release-key.pub /srv/fake/release-key.pub
 	cp /work/otterflo-runner /srv/fake/real-runner && chmod 755 /srv/fake/real-runner
+	mkdir -p /srv/fake/build && cp /work/otterflo-runner /work/otterflo-fuse /srv/fake/build/ && chmod 755 /srv/fake/build/*
+	tar -czf /srv/fake/release.tar.gz -C /srv/fake/build otterflo-runner otterflo-fuse
 	echo workspace >/srv/fake/kind'
 docker exec -d "$name" python3 /scripts/install-runner-fake-api.py --dir /srv/fake --script /scripts/install-runner.sh --port 8080
 inside "for i in \$(seq 30); do curl -fs $api/health >/dev/null && exit 0; sleep 0.2; done; exit 1"
@@ -110,7 +112,8 @@ publish() {
 }
 
 version=$(inside '/work/otterflo-runner version' | cut -d' ' -f2)
-publish "$version" /work/otterflo-runner
+# The first release is a .tar.gz of the runner and the view's daemon, as the release build makes it.
+publish "$version" /srv/fake/release.tar.gz
 
 say "A team server's install: curl $api/install/runner | sh"
 if docker exec -e OTTERFLO_YES=1 "$name" sh -c "curl -fsSL $api/install/runner | sh" >"$work/install.log" 2>&1; then
@@ -126,11 +129,14 @@ if log "acme-build is connected to Acme as a team server."; then pass "it said w
 if log "Release $version is signed with Otterflo's release key."; then pass "it checked the release's signature"; else fail "it checked the release's signature"; fi
 if grep -q "$token" "$work/install.log"; then fail "it printed the token"; else pass "it never printed the token"; fi
 check "the binary is root's, 0755, and says its version" "[ \"\$(stat -c '%a %U:%G' /usr/local/bin/otterflo-runner)\" = '755 root:root' ] && [ \"\$(otterflo-runner version)\" = 'otterflo-runner $version' ]"
-check "the data folder is otterflo-runner's, 0700" "[ \"\$(stat -c '%a %U:%G' /var/lib/otterflo-runner)\" = '700 otterflo-runner:otterflo-runner' ]"
+check "the data folder is otterflo-runner's, 0711 (otterflo-view passes through to its mount points)" "[ \"\$(stat -c '%a %U:%G' /var/lib/otterflo-runner)\" = '711 otterflo-runner:otterflo-runner' ]"
+check "otterflo-fuse came with the runner from the release's archive" "[ \"\$(stat -c '%a %U:%G' /usr/local/bin/otterflo-fuse)\" = '755 root:root' ] && cmp -s /usr/local/bin/otterflo-fuse /work/otterflo-fuse"
+check "sandboxes get a network each and reach the runner on the host; the proxies listen on loopback; the view mounts" "grep -qx 'SANDBOX_NETWORK=per-run' /etc/otterflo-runner/env && grep -qx 'SANDBOX_RUNNER_ON_HOST=true' /etc/otterflo-runner/env && grep -qx 'MODEL_PROXY_HOST=127.0.0.1' /etc/otterflo-runner/env && grep -qx 'MODEL_PROXY_URL=http://models.otterflo.internal:4310' /etc/otterflo-runner/env && grep -qx 'WORKSPACE_VIEW=fuse' /etc/otterflo-runner/env"
+check "the view helper runs as root, its socket the runner's group's, and views is a shared mount" "systemctl is-active -q otterflo-view-helper && [ \"\$(stat -c '%a %U:%G' /run/otterflo-view-helper/helper.sock)\" = '660 root:otterflo-runner' ] && findmnt -no PROPAGATION /var/lib/otterflo-runner/views | grep -q shared"
 check "the token is otterflo-runner's, 0600" "[ \"\$(stat -c '%a %U:%G' /var/lib/otterflo-runner/token)\" = '600 otterflo-runner:otterflo-runner' ] && [ \"\$(cat /var/lib/otterflo-runner/token)\" = '$token' ]"
 check "runner.json is otterflo-runner's, 0600, and says a team server" "[ \"\$(stat -c '%a %U:%G' /var/lib/otterflo-runner/runner.json)\" = '600 otterflo-runner:otterflo-runner' ] && grep -q '\"kind\": \"workspace\"' /var/lib/otterflo-runner/runner.json"
 check "profiles/ is root's, 0711" "[ \"\$(stat -c '%a %U:%G' /var/lib/otterflo-runner/profiles)\" = '711 root:root' ]"
-check "the settings are root's, 0600, with the API, the data folder, gVisor and the profiles' ids" "[ \"\$(stat -c '%a %U:%G' /etc/otterflo-runner/env)\" = '600 root:root' ] && grep -qx 'OTTERFLO_API_URL=$api' /etc/otterflo-runner/env && grep -qx 'RUNNER_DATA_DIR=/var/lib/otterflo-runner' /etc/otterflo-runner/env && grep -qx 'SANDBOX_RUNTIME=runsc' /etc/otterflo-runner/env && grep -qx 'PROFILE_UID_BASE=200000' /etc/otterflo-runner/env && grep -q '^MODEL_PROXY_URL=http://' /etc/otterflo-runner/env"
+check "the settings are root's, 0600, with the API, the data folder, gVisor and the profiles' ids" "[ \"\$(stat -c '%a %U:%G' /etc/otterflo-runner/env)\" = '600 root:root' ] && grep -qx 'OTTERFLO_API_URL=$api' /etc/otterflo-runner/env && grep -qx 'RUNNER_DATA_DIR=/var/lib/otterflo-runner' /etc/otterflo-runner/env && grep -qx 'SANDBOX_RUNTIME=runsc' /etc/otterflo-runner/env && grep -qx 'PROFILE_UID_BASE=200000' /etc/otterflo-runner/env"
 check "otterflo-runner is a system user in the docker group, and otterflo-view a system user" "id -nG otterflo-runner | grep -qw docker && [ \$(id -u otterflo-runner) -lt 1000 ] && id otterflo-view"
 check "user ids 200000 to 265535 are reserved for profiles" "grep -qx 'otterflo-runner:200000:65536' /etc/subuid && grep -qx 'otterflo-runner:200000:65536' /etc/subgid"
 check "fuse3 is installed, with user_allow_other" "command -v fusermount3 && grep -qx 'user_allow_other' /etc/fuse.conf"
@@ -148,6 +154,7 @@ else
 	fail "the service heartbeats"
 	inside 'journalctl -u otterflo-runner --no-pager -n 30' | sed 's/^/    | /'
 fi
+check "its heartbeat says it keeps sessions and mounts the view on its host" "python3 -c \"import json, sys; h = json.load(open('/srv/fake/heartbeat.json')); sys.exit(0 if h.get('sessions') is True and h.get('view') is True else 1)\""
 calls=$(inside "python3 -c \"
 import json
 seen = sorted({(l['method'], l['path'], l['token']) for l in map(json.loads, open('/srv/fake/requests.log'))})
@@ -158,7 +165,7 @@ if [ "$calls" = "$expected" ]; then pass "only the calls it needs reached the AP
 say "otterflo-runner doctor"
 inside 'otterflo-runner doctor' >"$work/doctor.log" 2>&1 || true
 sed 's/^/    | /' "$work/doctor.log"
-for line in "acme-build, a team server in Acme" "Docker Engine" "Sandboxes run under gVisor (runsc version release-20261116.0)." "The workspace view can mount here" "The API at $api answers" "The API takes this runner's token: acme-build, a team server in Acme." "The service is running, and its daily update check is on." "This is the latest runner, $version."; do
+for line in "acme-build, a team server in Acme" "Docker Engine" "Sandboxes run under gVisor (runsc version release-20261116.0)." "The workspace view can mount here: FUSE, user_allow_other, otterflo-fuse and the otterflo-view user." "The API at $api answers" "The API takes this runner's token: acme-build, a team server in Acme." "The service is running, and its daily update check is on." "This is the latest runner, $version."; do
 	if grep -qF "$line" "$work/doctor.log"; then pass "doctor: $line"; else fail "doctor: $line"; fi
 done
 
@@ -224,7 +231,7 @@ fi
 say "otterflo-runner logout"
 if inside 'otterflo-runner logout' >"$work/logout.log" 2>&1 &&
 	grep -q "Removed acme-build, your server in Acme from Otterflo." "$work/logout.log" &&
-	grep -q "Stopped and turned off otterflo-runner.service and otterflo-runner-update.timer." "$work/logout.log"; then
+	grep -q "Stopped and turned off otterflo-runner.service, otterflo-runner-update.timer and otterflo-view-helper.service." "$work/logout.log"; then
 	pass "logout removes the runner from Otterflo and stops its service: $(tr '\n' ' ' <"$work/logout.log")"
 else
 	fail "logout: $(tr '\n' ' ' <"$work/logout.log")"

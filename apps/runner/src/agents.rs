@@ -526,6 +526,7 @@ pub(crate) mod tests {
             labels: BTreeMap::new(),
             run_file: None,
             workspace_map: None,
+            agent_files: None,
             session: None,
         }
     }

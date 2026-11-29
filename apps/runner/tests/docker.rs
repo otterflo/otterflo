@@ -152,6 +152,7 @@ async fn a_runs_sandbox_reaches_the_gateway_by_name_and_nothing_else() {
         Some(RunNetworks {
             attach: vec![(gateway.clone(), "mcp.otterflo.internal".into())],
             subnets: "10.213.0.0/16".into(),
+            host: None,
         }),
     );
     let labels = BTreeMap::from([(
@@ -248,6 +249,7 @@ async fn the_sweep_removes_what_a_runner_left_behind_networks_too() {
         Some(RunNetworks {
             attach: vec![(gateway.clone(), "mcp.otterflo.internal".into())],
             subnets: "10.213.0.0/16".into(),
+            host: None,
         }),
     );
     let runner = format!("runner-test-{}", std::process::id());
@@ -288,6 +290,7 @@ async fn pauses_a_sessions_sandbox_and_wakes_it_with_its_files_and_processes() {
         Some(RunNetworks {
             attach: vec![(gateway.clone(), "mcp.otterflo.internal".into())],
             subnets: "10.213.0.0/16".into(),
+            host: None,
         }),
     );
     assert!(provider.capabilities().pause && provider.capabilities().memory_snapshot);
@@ -769,6 +772,120 @@ async fn stops_what_the_agent_left_running_before_save_back_reads_the_files() {
     sandbox.stop().await.unwrap();
 }
 
+/// Storage that must never be called: every token request fails, so any save fails the save-back.
+struct NoStorage;
+
+#[async_trait::async_trait]
+impl otterflo_runner::storage::Tokens for NoStorage {
+    async fn token(&self) -> Result<String, String> {
+        Err("this test's storage takes no calls".into())
+    }
+}
+
+/// The run's generated files (contracts/agents-anywhere.md, "In a run") in a real sandbox, as its
+/// image's user: readable, not writable, and never saved back, even after the agent deletes one
+/// and writes its own. Needs the OpenCode image (make sandbox-image), for its user and GNU tools.
+#[tokio::test]
+async fn the_runs_agents_md_is_read_only_for_the_agent_and_never_saved_back() {
+    if !enabled() {
+        return;
+    }
+    let engine = engine();
+    if !engine.image_exists(SANDBOX_IMAGE).await.unwrap_or(false) {
+        eprintln!("Skipped: build {SANDBOX_IMAGE} first (make sandbox-image)");
+        return;
+    }
+    let provider = DockerProvider::new(
+        engine.clone(),
+        ProviderOptions {
+            name_prefix: "otterflo-runner-test-".into(),
+            egress_network: "otterflo-runner-test-egress".into(),
+            ..Default::default()
+        },
+    );
+    let sandbox = provider
+        .create(CreateOptions {
+            image: SANDBOX_IMAGE.into(),
+            network: Some(SandboxNetwork::None),
+            workdir: Some("/workspace".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let checked = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(async {
+        let file = |path: &str, content: &str| otterflo_runner::protocol::AgentFile {
+            path: path.into(),
+            content: content.into(),
+        };
+        let files = [
+            file("AGENTS.md", "# For this run of OpenCode for Alex Morgan\n"),
+            file("CLAUDE.md", "@AGENTS.md\n"),
+            file(".otterflo/MAP.md", "# The workspace map\n"),
+        ];
+        let generated = otterflo_runner::workspace::write_agent_files(sandbox.as_ref(), "/workspace", None, &files)
+            .await
+            .unwrap();
+        let run = |script: &str| {
+            let sandbox = sandbox.clone();
+            let script = script.to_string();
+            async move { sandbox.exec(&command(&["sh", "-c", &script]), ExecOptions::default()).await.unwrap() }
+        };
+        // The agent's user reads them, and can't write, append to or truncate them.
+        let me = run("id -u").await.stdout_text().trim().to_string();
+        assert_ne!(me, "0", "the image's own user, not root");
+        assert_eq!(run("cat /workspace/AGENTS.md").await.stdout_text(), "# For this run of OpenCode for Alex Morgan\n");
+        for write in [
+            "echo mine > /workspace/AGENTS.md",
+            "echo more >> /workspace/AGENTS.md",
+            ": > /workspace/CLAUDE.md",
+            "echo moved > /workspace/.otterflo/MAP.md",
+            "chmod 644 /workspace/AGENTS.md",
+        ] {
+            let tried = run(write).await;
+            assert_ne!(tried.exit_code, 0, "{write} should fail: {tried:?}");
+        }
+        let modes = run("stat -c '%a %u %n' /workspace/AGENTS.md /workspace/CLAUDE.md /workspace/.otterflo/MAP.md").await.stdout_text();
+        assert_eq!(
+            modes.lines().collect::<Vec<_>>(),
+            ["444 0 /workspace/AGENTS.md", "444 0 /workspace/CLAUDE.md", "444 0 /workspace/.otterflo/MAP.md"],
+            "root's, 0444"
+        );
+        assert_eq!(run("cat /workspace/AGENTS.md").await.stdout_text(), "# For this run of OpenCode for Alex Morgan\n");
+        // Its folder is the agent's, so it can delete one and write its own: save-back still
+        // never saves it, and never calls storage for it.
+        assert_eq!(run("rm -f /workspace/AGENTS.md && echo mine > /workspace/AGENTS.md").await.exit_code, 0);
+        let mut snapshot = otterflo_runner::workspace::Snapshot {
+            folder: "/Marketing/Spring launch".into(),
+            workdir: "/workspace".into(),
+            generated,
+            ..Default::default()
+        };
+        let storage = otterflo_runner::storage::StorageClient::new("http://127.0.0.1:9", Arc::new(NoStorage));
+        let result = otterflo_runner::workspace::save_back(
+            &storage,
+            sandbox.as_ref(),
+            &mut snapshot,
+            otterflo_runner::workspace::DEFAULT_LIMITS,
+            otterflo_runner::workspace::Retry { attempts: 1, delay: Duration::from_millis(1) },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("save-back tried storage: {}", error.message));
+        assert!(result.saved.is_empty() && result.created.is_empty(), "{result:?}");
+        assert_eq!(
+            result.skipped,
+            vec![(
+                "/Marketing/Spring launch/AGENTS.md".to_string(),
+                otterflo_runner::workspace::MADE_NOT_SAVED.to_string()
+            )]
+        );
+    }))
+    .await;
+    sandbox.stop().await.unwrap();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 fn request(id: u64, method: &str, params: serde_json::Value) -> String {
     serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
         .to_string()
@@ -840,6 +957,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
             })
         }),
         workspace_map: None,
+        agent_files: None,
         session: None,
     };
     sandbox
@@ -974,6 +1092,7 @@ async fn installs_through_the_registry_proxy_and_reaches_nothing_else() {
                     "registry.otterflo.internal".into(),
                 )],
                 subnets: "10.214.0.0/16".into(),
+                host: None,
             }),
             disk: Some(Disk::default()),
             ..Default::default()
@@ -1109,6 +1228,7 @@ async fn installs_claude_code_at_start_through_the_registry_proxy() {
                     "registry.otterflo.internal".into(),
                 )],
                 subnets: "10.215.0.0/16".into(),
+                host: None,
             }),
             disk: Some(Disk::default()),
             ..Default::default()
@@ -1321,6 +1441,7 @@ async fn installs_through_tls_in_front_of_the_registry_proxy() {
             run_networks: Some(RunNetworks {
                 attach: vec![(front.clone(), FRONT_HOST.into())],
                 subnets: "10.215.0.0/16".into(),
+                host: None,
             }),
             disk: Some(Disk::default()),
             ..Default::default()

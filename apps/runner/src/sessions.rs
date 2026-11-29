@@ -481,6 +481,9 @@ pub struct SessionSpec {
     pub labels: BTreeMap<String, String>,
     /// The run mounts the workspace view: a sandbox made the other way is replaced.
     pub view: bool,
+    /// Host folders its sandbox mounts: a server's view (`host_view.rs`). A warm sandbox, made
+    /// without them, never serves it.
+    pub binds: Vec<crate::sandbox::BindMount>,
 }
 
 /// A run's session, as its harness sees it (`HarnessRun::session`).
@@ -720,7 +723,7 @@ impl Sessions {
 
         // A run with a dependency cache starts from it, which a warm sandbox doesn't hold
         // (contracts/agent-runs.md, "Dependency caches"). The record keeps the agent's image.
-        let warm = if crate::dep_cache::starts_from_cache(run_id) {
+        let warm = if crate::dep_cache::starts_from_cache(run_id) || !spec.binds.is_empty() {
             None
         } else {
             self.claim_warm(spec).await
@@ -738,6 +741,7 @@ impl Sessions {
                         network: Some(spec.network),
                         workdir: Some(spec.workdir.clone()),
                         labels,
+                        binds: spec.binds.clone(),
                         ..Default::default()
                     },
                 )
@@ -1638,6 +1642,7 @@ pub mod tests {
             storage_url: None,
             labels: BTreeMap::from([("dev.otterflo.runner".to_string(), "runner-a".to_string())]),
             view: false,
+            binds: Vec::new(),
         }
     }
 
@@ -2345,6 +2350,7 @@ pub mod tests {
                 retry: workspace::DEFAULT_RETRY,
             }),
             workspace_map: Some(map.into()),
+            agent_files: None,
             session: Some(RunSession::new(
                 reference("s-1", "task:w:ENG-1:u-1"),
                 sessions.clone(),

@@ -66,6 +66,10 @@ pub struct HarnessRun {
     /// The inline workspace map (contracts/workspace-map.md), written into the workdir after the
     /// folder is copied in. None for the built-in agent, which has it in its run file.
     pub workspace_map: Option<String>,
+    /// The run's generated files (contracts/agents-anywhere.md, "In a run"), read only at the
+    /// workdir, or the view's virtual files. `None`: an API from before them (the map is served);
+    /// `Some(None)`: none (nothing is). None for the built-in agent.
+    pub agent_files: Option<Option<crate::protocol::AgentFiles>>,
     /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
     /// woken for the run and kept after it. None: a sandbox of its own, removed at the end.
     pub session: Option<crate::sessions::RunSession>,
@@ -241,9 +245,18 @@ pub async fn run_in_sandbox(
         .files
         .as_ref()
         .and_then(|_| crate::workspace_view::of_run(&run.run_id));
-    let sandbox_workdir = match &view {
-        Some(_) => crate::workspace_view::MOUNTPOINT.to_string(),
-        None => run.workdir.clone(),
+    // On a server the daemon runs on the host: the sandbox bind-mounts the view's folder at
+    // /view and keeps its own /workspace for scratch (host_view.rs).
+    let host_view = view.as_ref().and_then(|view| view.host.clone());
+    let view_key = crate::workspace_view::key_of(run);
+    let binds: Vec<crate::sandbox::BindMount> = host_view
+        .iter()
+        .map(|host| host.bind_for(&view_key))
+        .collect();
+    let sandbox_workdir = match (&view, &host_view) {
+        (Some(_), Some(_)) => crate::coding::SANDBOX_WORKDIR.to_string(),
+        (Some(_), None) => crate::workspace_view::MOUNTPOINT.to_string(),
+        (None, _) => run.workdir.clone(),
     };
     // A session's sandbox is labeled with its session, not with the run that made it.
     let mut lease: Option<Lease> = None;
@@ -261,6 +274,7 @@ pub async fn run_in_sandbox(
             storage_url: run.files.as_ref().map(|files| files.storage_url.clone()),
             labels: labels.clone(),
             view: view.is_some(),
+            binds: binds.clone(),
         };
         match session.sessions.acquire(session, &spec, &run.run_id).await {
             Ok(held) => lease = held,
@@ -297,6 +311,7 @@ pub async fn run_in_sandbox(
                     network: Some(run.network),
                     workdir: Some(sandbox_workdir.clone()),
                     labels,
+                    binds: binds.clone(),
                     ..Default::default()
                 },
             )
@@ -370,16 +385,32 @@ pub async fn run_in_sandbox(
             }
             storage = Some(client);
         }
-        // The view has the map as its virtual files already.
-        if let Some(map) = run.workspace_map.as_ref().filter(|_| mounted.is_none()) {
-            let generated = workspace::write_workspace_map(
-                sandbox.as_ref(),
-                &run.workdir,
-                snapshot.as_ref(),
-                map,
-            )
-            .await?;
-            if let Some(snapshot) = &mut snapshot {
+        // The run's generated files, else (from an older API) the map. The view has them as its
+        // virtual files already.
+        if mounted.is_none() {
+            let generated = match (&run.agent_files, &run.workspace_map) {
+                // Null: none, and a session's earlier run's go.
+                (Some(files), _) => Some(
+                    workspace::write_agent_files(
+                        sandbox.as_ref(),
+                        &run.workdir,
+                        snapshot.as_ref(),
+                        files.as_ref().map_or(&[][..], |files| &files.files),
+                    )
+                    .await?,
+                ),
+                (None, Some(map)) => Some(
+                    workspace::write_workspace_map(
+                        sandbox.as_ref(),
+                        &run.workdir,
+                        snapshot.as_ref(),
+                        map,
+                    )
+                    .await?,
+                ),
+                _ => None,
+            };
+            if let (Some(generated), Some(snapshot)) = (generated, &mut snapshot) {
                 snapshot.generated = generated;
             }
         }
@@ -515,6 +546,7 @@ pub async fn run_in_sandbox(
             );
         }
         let (kept, run_id) = (sandbox.clone(), run.run_id.clone());
+        let (host_view, key) = (host_view.clone(), view_key.clone());
         tokio::spawn(async move {
             tokio::time::sleep(KEEP_FAILED_SANDBOX).await;
             if let Err(error) = kept.stop().await {
@@ -523,13 +555,23 @@ pub async fn run_in_sandbox(
                     error.message
                 );
             }
+            // Its view's draft held what couldn't be saved: it goes with the sandbox.
+            if let Some(host) = host_view {
+                host.remove(&key).await;
+            }
         });
-    } else if let Err(error) = sandbox.stop().await {
-        tracing::warn!(
-            "Run {}: could not remove the sandbox: {}",
-            run.run_id,
-            error.message
-        );
+    } else {
+        if let Err(error) = sandbox.stop().await {
+            tracing::warn!(
+                "Run {}: could not remove the sandbox: {}",
+                run.run_id,
+                error.message
+            );
+        }
+        // A run's own view on a server goes with its sandbox; a session's stays for its next run.
+        if let Some(host) = &host_view {
+            host.remove(&view_key).await;
+        }
     }
     result
 }
@@ -559,6 +601,7 @@ mod tests {
             labels: BTreeMap::from([("dev.otterflo.runner".to_string(), "runner-a".to_string())]),
             run_file: None,
             workspace_map: None,
+            agent_files: None,
             session: None,
         }
     }
@@ -665,6 +708,155 @@ mod tests {
             Some("runner-a")
         );
         assert!(sandbox.is_stopped());
+    }
+
+    /// A server's view: its sandbox mounts the key's folder at /view and keeps /workspace for
+    /// its own disk; a session's sandbox too, by the session's key.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_servers_view_is_bind_mounted_into_the_runs_sandbox() {
+        use crate::workspace_view::tests::{Heard, TokenApi, proxy, view_run};
+        let dir =
+            std::env::temp_dir().join(format!("otterflo-harness-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Arc::new(crate::host_view::HostViews {
+            // No helper answers: the mount fails after the sandbox is made, which is all this
+            // checks.
+            helper: dir.join("no-helper.sock"),
+            layout: crate::view_helper::Layout::for_data_dir(&dir),
+            proxy: proxy().await,
+        });
+        let storage = FakeStorage::default();
+        let url = storage.serve().await;
+        let mut run = run(Some(HarnessFiles {
+            storage_url: url,
+            folder: "/Marketing".into(),
+            tokens: tokens(&["storage-token"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        }));
+        run.run_id = "run-host-view".into();
+        run.workdir = crate::host_view::workdir_for(Some("/Marketing"));
+        let mut view = view_run(
+            host.proxy.clone(),
+            TokenApi::new(),
+            Arc::new(Heard::default()),
+            Some("/Marketing"),
+        );
+        view.run_id = run.run_id.clone();
+        view.host = Some(host.clone());
+        crate::workspace_view::register(view);
+        let provider = FakeProvider::default();
+        let _ = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run,
+            &CancellationToken::new(),
+            || Ok(()),
+            Box::new(|_| Box::pin(async { Err("not reached".to_string()) })),
+        )
+        .await;
+        crate::workspace_view::forget(&run.run_id);
+        let created = provider.created.lock().unwrap();
+        let (options, _) = &created[0];
+        assert_eq!(
+            options.workdir.as_deref(),
+            Some("/workspace"),
+            "its own disk, not the view"
+        );
+        assert_eq!(
+            options.binds,
+            vec![crate::sandbox::BindMount {
+                source: dir
+                    .join("views/run-host-view")
+                    .to_string_lossy()
+                    .into_owned(),
+                target: "/view".into(),
+                read_only: false,
+            }]
+        );
+        assert_eq!(run.workdir, "/view/mnt/Marketing");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn serves_the_runs_generated_files_instead_of_the_map_and_nothing_for_null() {
+        let storage = FakeStorage::default();
+        storage.with(|s| s.add_file("/Engineering/api/README.md", "# API"));
+        let url = storage.serve().await;
+        let provider = FakeProvider::default();
+        let mut run = run(Some(HarnessFiles {
+            storage_url: url,
+            folder: "/Engineering/api".into(),
+            tokens: tokens(&["storage-token"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        }));
+        run.workspace_map = Some("# Workspace map\n".into());
+        run.agent_files = Some(Some(crate::protocol::AgentFiles {
+            generation: 3,
+            files: vec![
+                crate::protocol::AgentFile {
+                    path: "AGENTS.md".into(),
+                    content: "# For this run of OpenCode\n".into(),
+                },
+                crate::protocol::AgentFile {
+                    path: "CLAUDE.md".into(),
+                    content: "@AGENTS.md\n".into(),
+                },
+            ],
+        }));
+        for (files, agents) in [
+            (
+                run.agent_files.clone(),
+                Some("# For this run of OpenCode\n"),
+            ),
+            (Some(None), None),
+        ] {
+            let mut run = run.clone();
+            run.agent_files = files;
+            let result = run_in_sandbox(
+                &provider,
+                "otterflo-sandbox:test",
+                "opencode",
+                &run,
+                &CancellationToken::new(),
+                || Ok(()),
+                Box::new(move |sandbox| {
+                    Box::pin(async move {
+                        let read = sandbox
+                            .read_file("AGENTS.md", 1 << 20)
+                            .await
+                            .ok()
+                            .map(|bytes| String::from_utf8(bytes).unwrap());
+                        assert_eq!(read.as_deref(), agents, "the run's own, never the map");
+                        // The agent changes it anyway: it isn't saved.
+                        let _ = sandbox
+                            .write_files(vec![crate::sandbox::SandboxFile::new(
+                                "AGENTS.md",
+                                "# Mine",
+                            )])
+                            .await;
+                        Ok(Outcome {
+                            status: Status::Finished,
+                            summary: "Done.".into(),
+                            notes: Vec::new(),
+                        })
+                    })
+                }),
+            )
+            .await;
+            assert_eq!(result.status, Status::Finished);
+            storage.with(|s| assert!(!s.exists("/Engineering/api/CLAUDE.md")));
+            if agents.is_some() {
+                assert!(
+                    result.changed_files.is_empty(),
+                    "{:?}",
+                    result.changed_files
+                );
+                storage.with(|s| assert!(!s.exists("/Engineering/api/AGENTS.md")));
+            }
+        }
     }
 
     #[tokio::test]

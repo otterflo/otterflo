@@ -1219,6 +1219,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
         storage_url: storage_url.clone(),
         write_under: Some(folder.clone()),
         callbacks: Arc::new(Heard::default()),
+        host: None,
     };
     let harness_run = HarnessRun {
         run_id: run_id.clone(),
@@ -1248,6 +1249,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
         workspace_map: Some(format!(
             "# Acme\n\n- {folder}: where this task's run works\n"
         )),
+        agent_files: None,
         session: None,
     };
     let mounting = Instant::now();

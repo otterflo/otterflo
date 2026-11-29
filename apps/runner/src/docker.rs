@@ -49,6 +49,8 @@ pub struct NetworkSpec {
     pub name: String,
     pub internal: bool,
     pub subnet: Option<String>,
+    /// The host's address on it, for a runner on the host to be reached at (`host_reach.rs`).
+    pub gateway: Option<String>,
     pub labels: BTreeMap<String, String>,
     /// Traffic between the containers on it.
     pub icc: bool,
@@ -87,6 +89,10 @@ pub struct ContainerSpec {
     pub mounts: Vec<DiskMount>,
     /// Named volumes, which outlive the container: dependency caches (`dep_cache.rs`).
     pub volumes: Vec<crate::sandbox::VolumeMount>,
+    /// Host folders, such as a server's workspace view (`host_view.rs`).
+    pub binds: Vec<crate::sandbox::BindMount>,
+    /// Docker's runtime: None for its default (runc), `runsc` for gVisor.
+    pub runtime: Option<String>,
 }
 
 /// A folder the sandbox may write to: a tmpfs volume of its own, removed with the sandbox, so
@@ -291,6 +297,22 @@ pub trait Engine: Send + Sync {
     async fn remove_volume(&self, _name: &str) -> Result<bool, SandboxError> {
         Ok(false)
     }
+    /// The runtimes Docker has registered (`runc`, `runsc`, …). None: it didn't say.
+    async fn runtimes(&self) -> Result<Option<Vec<String>>, SandboxError> {
+        Ok(None)
+    }
+    /// A network's gateway, the host's address on it. None: no such network, or no gateway.
+    async fn network_gateway(&self, _name: &str) -> Result<Option<String>, SandboxError> {
+        Ok(None)
+    }
+    /// A container's address on a network. None: it isn't on it.
+    async fn endpoint_ip(
+        &self,
+        _network: &str,
+        _container: &str,
+    ) -> Result<Option<String>, SandboxError> {
+        Ok(None)
+    }
 }
 
 // --- The provider ------------------------------------------------------------------------------
@@ -303,7 +325,26 @@ pub struct RunNetworks {
     pub attach: Vec<(String, String)>,
     /// Where each network's /28 comes from.
     pub subnets: String,
+    /// A runner on the host (`SANDBOX_RUNNER_ON_HOST`): nothing to attach; each network's
+    /// gateway is the runner, under its proxies' names, through a relay (`host_reach.rs`).
+    pub host: Option<HostReach>,
 }
+
+/// How sandboxes reach a runner on the host: its proxies' names, pinned to their network's
+/// gateway, and the relays there.
+#[derive(Clone, Debug)]
+pub struct HostReach {
+    pub names: Vec<String>,
+    pub relays: Arc<crate::host_reach::Relays>,
+}
+
+impl PartialEq for HostReach {
+    fn eq(&self, other: &Self) -> bool {
+        self.names == other.names && Arc::ptr_eq(&self.relays, &other.relays)
+    }
+}
+
+impl Eq for HostReach {}
 
 #[derive(Clone, Debug)]
 pub struct ProviderOptions {
@@ -326,6 +367,11 @@ pub struct ProviderOptions {
     pub init: bool,
     /// The writable folders and their sizes. None: the image's files stay writable, unbounded.
     pub disk: Option<Disk>,
+    /// `SANDBOX_RUNTIME`: None (or `runc`) for Docker's default, `runsc` for gVisor. Under
+    /// `runsc` Docker's embedded DNS doesn't answer, so the names a sandbox reaches on its own
+    /// network are pinned in its `/etc/hosts` (contracts/run-locations.md, "Sandboxes on a
+    /// server").
+    pub runtime: Option<String>,
 }
 
 impl Default for ProviderOptions {
@@ -342,6 +388,7 @@ impl Default for ProviderOptions {
             command: None,
             init: false,
             disk: Some(Disk::default()),
+            runtime: None,
         }
     }
 }
@@ -350,6 +397,8 @@ pub struct DockerProvider {
     pub engine: Arc<dyn Engine>,
     options: ProviderOptions,
     egress_ready: AsyncMutex<bool>,
+    /// The runtime was found registered with Docker.
+    runtime_ready: AsyncMutex<bool>,
 }
 
 fn label_filters(labels: &BTreeMap<String, String>) -> Vec<String> {
@@ -373,7 +422,57 @@ impl DockerProvider {
             engine,
             options,
             egress_ready: AsyncMutex::new(false),
+            runtime_ready: AsyncMutex::new(false),
         }
+    }
+
+    /// The runtime its sandboxes use, other than Docker's default.
+    pub fn runtime(&self) -> Option<&str> {
+        self.options
+            .runtime
+            .as_deref()
+            .filter(|runtime| *runtime != "runc")
+    }
+
+    /// `SANDBOX_RUNTIME` must be registered with Docker, or no sandbox starts (contracts/
+    /// run-locations.md, "Settings").
+    async fn ensure_runtime(&self) -> Result<(), SandboxError> {
+        let Some(runtime) = self.runtime() else {
+            return Ok(());
+        };
+        let mut ready = self.runtime_ready.lock().await;
+        if *ready {
+            return Ok(());
+        }
+        if let Some(runtimes) = self.engine.runtimes().await?
+            && !runtimes.iter().any(|known| known == runtime)
+        {
+            return Err(SandboxError::new(
+                ErrorCode::DockerError,
+                format!(
+                    "SANDBOX_RUNTIME is {runtime}, but Docker at {} has no {runtime} runtime, so no sandbox starts. Install gVisor and register it (`sudo runsc install`, then `sudo systemctl reload docker`), or set SANDBOX_RUNTIME=runc.",
+                    self.engine.address()
+                ),
+            ));
+        }
+        *ready = true;
+        Ok(())
+    }
+
+    fn relays(&self) -> Option<Arc<crate::host_reach::Relays>> {
+        self.options
+            .run_networks
+            .as_ref()
+            .and_then(|r| r.host.as_ref())
+            .map(|host| host.relays.clone())
+    }
+
+    /// Removes a sandbox's own network, and the relay a runner on the host had on it.
+    async fn drop_network(&self, name: &str) -> Result<(), SandboxError> {
+        if let Some(host) = self.options.run_networks.as_ref().and_then(|r| r.host.as_ref()) {
+            host.relays.close(name);
+        }
+        remove_network(self.engine.as_ref(), name).await
     }
 
     pub fn run_networks(&self) -> Option<&RunNetworks> {
@@ -451,7 +550,7 @@ impl DockerProvider {
             if let Some((network, _)) = kept_until(&found.name)
                 && self.options.run_networks.is_some()
             {
-                let _ = remove_network(self.engine.as_ref(), &network).await;
+                let _ = self.drop_network(&network).await;
             }
         }
         Ok(removed)
@@ -485,7 +584,7 @@ impl DockerProvider {
                     && !kept_networks.contains(&network.name)
                     && chosen(&network)
                 {
-                    let _ = remove_network(self.engine.as_ref(), &network.name).await;
+                    let _ = self.drop_network(&network.name).await;
                 }
             }
         }
@@ -514,6 +613,7 @@ impl DockerProvider {
                     name: name.clone(),
                     internal: false,
                     subnet: None,
+                    gateway: None,
                     labels: BTreeMap::from([(SANDBOX_LABEL.to_string(), "1".to_string())]),
                     icc: false,
                 };
@@ -533,28 +633,34 @@ impl DockerProvider {
         Ok(name)
     }
 
-    /// Makes a sandbox's own network and attaches the gateway and the runner to it.
+    /// Makes a sandbox's own network and attaches the gateway and the runner to it, or, for a
+    /// runner on the host, opens its relay on the network's gateway. Returns the `/etc/hosts`
+    /// lines the sandbox needs: a host runner's names on the gateway, and under `runsc` the
+    /// attached containers' names on their addresses.
     async fn create_run_network(
         &self,
         name: &str,
         labels: &BTreeMap<String, String>,
         run_networks: &RunNetworks,
-    ) -> Result<(), SandboxError> {
+    ) -> Result<Vec<String>, SandboxError> {
         let pool = SubnetPool::parse(&run_networks.subnets)?;
         let mut labels = labels.clone();
         labels.insert(RUN_NETWORK_LABEL.into(), "1".into());
-        let mut created = false;
+        let mut created = None;
         for _ in 0..SUBNET_ATTEMPTS {
+            let subnet = pool.pick();
+            let gateway = crate::host_reach::gateway_of(&subnet).map(|ip| ip.to_string());
             let spec = NetworkSpec {
                 name: name.into(),
                 internal: true,
-                subnet: Some(pool.pick()),
+                gateway: gateway.clone(),
+                subnet: Some(subnet),
                 labels: labels.clone(),
                 icc: true,
             };
             match self.engine.create_network(&spec).await? {
                 NetworkCreated::Created => {
-                    created = true;
+                    created = Some(gateway);
                     break;
                 }
                 // Another network has that subnet: try another one.
@@ -567,7 +673,7 @@ impl DockerProvider {
                 }
             }
         }
-        if !created {
+        let Some(gateway) = created else {
             return Err(SandboxError::new(
                 ErrorCode::NoNetwork,
                 format!(
@@ -575,7 +681,28 @@ impl DockerProvider {
                     run_networks.subnets
                 ),
             ));
+        };
+        if let Some(host) = &run_networks.host {
+            let ip = gateway.as_deref().and_then(|g| g.parse::<std::net::IpAddr>().ok());
+            let opened = match ip {
+                Some(ip) => host.relays.open(name, ip).await.map_err(|e| e.to_string()),
+                None => Err("its gateway is not known".to_string()),
+            };
+            if let Err(why) = opened {
+                let _ = remove_network(self.engine.as_ref(), name).await;
+                return Err(SandboxError::new(
+                    ErrorCode::NoNetwork,
+                    format!("Sandboxes can't reach this runner on its host: {why}."),
+                ));
+            }
+            let gateway = gateway.unwrap_or_default();
+            return Ok(host
+                .names
+                .iter()
+                .map(|name| format!("{name}:{gateway}"))
+                .collect());
         }
+        let mut pinned = Vec::new();
         for (container, alias) in &run_networks.attach {
             let why = match self.engine.connect(name, container, Some(alias)).await {
                 Ok(Connected::Yes) => continue,
@@ -591,7 +718,16 @@ impl DockerProvider {
                 ),
             ));
         }
-        Ok(())
+        // Under gVisor, Docker's embedded DNS doesn't answer: the names go in /etc/hosts.
+        if self.runtime() == Some("runsc") {
+            for (container, alias) in &run_networks.attach {
+                match self.engine.endpoint_ip(name, container).await? {
+                    Some(ip) if !alias.is_empty() => pinned.push(format!("{alias}:{ip}")),
+                    _ => {}
+                }
+            }
+        }
+        Ok(pinned)
     }
 }
 
@@ -641,15 +777,18 @@ impl SandboxProvider for DockerProvider {
         labels.insert(SANDBOX_LABEL.into(), "1".into());
 
         self.ensure_image(&image).await?;
+        self.ensure_runtime().await?;
         let egress = if network == SandboxNetwork::Egress {
             Some(self.ensure_egress_network().await?)
         } else {
             None
         };
         // The sandbox's own network, named like the sandbox, with the gateway and the runner on it.
+        let mut pinned = Vec::new();
         let run_network = match (&run_networks, network) {
             (Some(run_networks), SandboxNetwork::Internal | SandboxNetwork::Egress) => {
-                self.create_run_network(&name, &labels, run_networks)
+                pinned = self
+                    .create_run_network(&name, &labels, run_networks)
                     .await?;
                 Some(name.clone())
             }
@@ -681,7 +820,12 @@ impl SandboxProvider for DockerProvider {
             extra_hosts: if network == SandboxNetwork::None {
                 Vec::new()
             } else {
-                self.options.extra_hosts.clone()
+                self.options
+                    .extra_hosts
+                    .iter()
+                    .cloned()
+                    .chain(pinned)
+                    .collect()
             },
             memory,
             nano_cpus: (limits.cpus * 1e9).round() as i64,
@@ -699,6 +843,8 @@ impl SandboxProvider for DockerProvider {
                 .filter(|mount| !options.volumes.iter().any(|v| v.target == mount.target))
                 .collect(),
             volumes: options.volumes.clone(),
+            binds: options.binds.clone(),
+            runtime: self.runtime().map(str::to_string),
         };
         let writable: Vec<String> = spec
             .mounts
@@ -713,7 +859,7 @@ impl SandboxProvider for DockerProvider {
             .collect();
         let remove_run_network = || async {
             if let Some(run_network) = &run_network {
-                let _ = remove_network(self.engine.as_ref(), run_network).await;
+                let _ = self.drop_network(run_network).await;
             }
         };
         let container = match self.engine.create_container(&name, &spec).await {
@@ -749,6 +895,7 @@ impl SandboxProvider for DockerProvider {
                 name: name.clone(),
                 workdir: workdir.unwrap_or_else(|| "/".into()),
                 run_network: run_network.clone(),
+                relays: self.relays(),
                 max_output_bytes: self.options.max_output_bytes,
                 owner: std::sync::Mutex::new((0, 0)),
                 stopped: AtomicBool::new(false),
@@ -796,7 +943,7 @@ impl SandboxProvider for DockerProvider {
             _ => {
                 let _ = self.engine.remove_container(&info.id).await;
                 if let Some(network) = &run_network {
-                    let _ = remove_network(self.engine.as_ref(), network).await;
+                    let _ = self.drop_network(network).await;
                 }
                 return Err(gone());
             }
@@ -817,12 +964,31 @@ impl SandboxProvider for DockerProvider {
             .into_iter()
             .map(|mount| mount.target)
             .collect();
+        // A runner on the host that started again has no relay on a paused sandbox's network yet.
+        if let (Some(network), Some(host)) = (
+            &run_network,
+            self.options.run_networks.as_ref().and_then(|r| r.host.as_ref()),
+        ) && !host.relays.is_open(network)
+        {
+            let gateway = self.engine.network_gateway(network).await?;
+            let opened = match gateway.as_deref().map(str::parse::<std::net::IpAddr>) {
+                Some(Ok(ip)) => host.relays.open(network, ip).await.map_err(|e| e.to_string()),
+                _ => Err("its gateway is not known".to_string()),
+            };
+            if let Err(why) = opened {
+                return Err(SandboxError::new(
+                    ErrorCode::NoNetwork,
+                    format!("The sandbox {id} can't reach this runner on its host: {why}."),
+                ));
+            }
+        }
         let sandbox = DockerSandbox {
             engine: self.engine.clone(),
             id: info.id.clone(),
             name: info.name.clone(),
             workdir,
             run_network,
+            relays: self.relays(),
             max_output_bytes: self.options.max_output_bytes,
             owner: std::sync::Mutex::new((0, 0)),
             stopped: AtomicBool::new(false),
@@ -850,6 +1016,8 @@ pub struct DockerSandbox {
     pub name: String,
     workdir: String,
     run_network: Option<String>,
+    /// A runner on the host's relays: its network's goes with it.
+    relays: Option<Arc<crate::host_reach::Relays>>,
     max_output_bytes: usize,
     owner: std::sync::Mutex<(u64, u64)>,
     stopped: AtomicBool,
@@ -1349,6 +1517,9 @@ impl Sandbox for DockerSandbox {
             ));
         }
         if let Some(network) = &self.run_network {
+            if let Some(relays) = &self.relays {
+                relays.close(network);
+            }
             remove_network(self.engine.as_ref(), network).await?;
         }
         Ok(())
@@ -1559,6 +1730,7 @@ impl Engine for BollardEngine {
                 driver: Some("default".into()),
                 config: Some(vec![IpamConfig {
                     subnet: Some(subnet.clone()),
+                    gateway: spec.gateway.clone(),
                     ..Default::default()
                 }]),
                 options: None,
@@ -1646,6 +1818,41 @@ impl Engine for BollardEngine {
         }
     }
 
+    async fn runtimes(&self) -> Result<Option<Vec<String>>, SandboxError> {
+        let info = self.docker.info().await.map_err(|error| self.error(error))?;
+        Ok(info.runtimes.map(|runtimes| runtimes.into_keys().collect()))
+    }
+
+    async fn network_gateway(&self, name: &str) -> Result<Option<String>, SandboxError> {
+        match self
+            .docker
+            .inspect_network(name, None::<bollard::query_parameters::InspectNetworkOptions>)
+            .await
+        {
+            Ok(network) => Ok(network
+                .ipam
+                .and_then(|ipam| ipam.config)
+                .and_then(|configs| configs.into_iter().find_map(|config| config.gateway))),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(None),
+            Err(error) => Err(self.error(error)),
+        }
+    }
+
+    async fn endpoint_ip(
+        &self,
+        network: &str,
+        container: &str,
+    ) -> Result<Option<String>, SandboxError> {
+        let info = match self.inspect_container(container).await {
+            Ok(info) => info,
+            Err(error) if error.code == ErrorCode::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(info.networks.get(network).cloned().filter(|ip| !ip.is_empty()))
+    }
+
     async fn list_networks(&self, labels: &[String]) -> Result<Vec<Found>, SandboxError> {
         let options = bollard::query_parameters::ListNetworksOptionsBuilder::default()
             .filters(&filters(labels))
@@ -1671,7 +1878,8 @@ impl Engine for BollardEngine {
         spec: &ContainerSpec,
     ) -> Result<String, SandboxError> {
         use bollard::models::{
-            ContainerCreateBody, HostConfig, Mount, MountType, MountVolumeOptions,
+            ContainerCreateBody, HostConfig, Mount, MountBindOptions,
+            MountBindOptionsPropagationEnum, MountType, MountVolumeOptions,
             MountVolumeOptionsDriverConfig,
         };
         let labels: HashMap<String, String> = spec.labels.clone().into_iter().collect();
@@ -1709,6 +1917,19 @@ impl Engine for BollardEngine {
                 }),
                 ..Default::default()
             }))
+            .chain(spec.binds.iter().map(|bind| Mount {
+                target: Some(bind.target.clone()),
+                source: Some(bind.source.clone()),
+                typ: Some(MountType::BIND),
+                read_only: bind.read_only.then_some(true),
+                // A mount made later under the source, such as a daemon started again, reaches
+                // the sandbox (contracts/run-locations.md, "The workspace's files there").
+                bind_options: Some(MountBindOptions {
+                    propagation: Some(MountBindOptionsPropagationEnum::RSLAVE),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }))
             .collect();
         let body = ContainerCreateBody {
             image: Some(spec.image.clone()),
@@ -1727,6 +1948,7 @@ impl Engine for BollardEngine {
                 init: spec.init.then_some(true),
                 readonly_rootfs: spec.read_only_root.then_some(true),
                 mounts: (!mounts.is_empty()).then_some(mounts),
+                runtime: spec.runtime.clone(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2057,6 +2279,8 @@ pub mod testing {
         pub execs: HashMap<String, (ExecSpec, i64)>,
         /// Containers' memory use, by id, for `memory_usage`.
         pub memory: HashMap<String, u64>,
+        /// What `runtimes` says: None, Docker didn't say.
+        pub runtimes: Option<Vec<String>>,
         next: usize,
     }
 
@@ -2498,6 +2722,33 @@ pub mod testing {
             Ok(self.with(|s| s.memory.get(id).copied()))
         }
 
+        async fn runtimes(&self) -> Result<Option<Vec<String>>, SandboxError> {
+            Ok(self.with(|s| s.runtimes.clone()))
+        }
+
+        async fn network_gateway(&self, name: &str) -> Result<Option<String>, SandboxError> {
+            Ok(self.with(|s| {
+                s.networks
+                    .iter()
+                    .find(|n| n.spec.name == name)
+                    .and_then(|n| n.spec.gateway.clone())
+            }))
+        }
+
+        /// An endpoint's address: the network's gateway plus its place on it, plus one.
+        async fn endpoint_ip(
+            &self,
+            network: &str,
+            container: &str,
+        ) -> Result<Option<String>, SandboxError> {
+            Ok(self.with(|s| {
+                let net = s.networks.iter().find(|n| n.spec.name == network)?;
+                let place = net.endpoints.iter().position(|(c, _)| c == container)?;
+                let gateway: std::net::Ipv4Addr = net.spec.gateway.as_deref()?.parse().ok()?;
+                Some(std::net::Ipv4Addr::from(u32::from(gateway) + 1 + place as u32).to_string())
+            }))
+        }
+
         async fn unpause_container(&self, id: &str) -> Result<(), SandboxError> {
             self.log(format!("unpause {id}"));
             self.with(|s| match s.containers.iter_mut().find(|c| c.id == id) {
@@ -2544,6 +2795,7 @@ mod tests {
                 ),
             ],
             subnets: "10.213.0.0/16".into(),
+            host: None,
         }
     }
 
@@ -2737,6 +2989,197 @@ mod tests {
         });
     }
 
+    /// A runner on the host: its relay stands in on loopback, at a free port.
+    async fn on_host() -> (RunNetworks, Arc<crate::host_reach::Relays>, u16) {
+        let port = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let relays = Arc::new(
+            crate::host_reach::Relays::new(vec![port], "127.0.0.1".parse().unwrap())
+                .listening_on("127.0.0.1".parse().unwrap()),
+        );
+        let networks = RunNetworks {
+            attach: Vec::new(),
+            subnets: "10.213.0.0/16".into(),
+            host: Some(HostReach {
+                names: vec!["models.otterflo.internal".into()],
+                relays: relays.clone(),
+            }),
+        };
+        (networks, relays, port)
+    }
+
+    #[tokio::test]
+    async fn a_runner_on_the_host_is_reached_at_each_networks_gateway_through_its_relay() {
+        let engine = FakeEngine::new();
+        let (networks, relays, port) = on_host().await;
+        let sandbox = provider(&engine, Some(networks))
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::Internal),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let (network, container) = engine.with(|s| {
+            (
+                s.networks
+                    .iter()
+                    .find(|n| n.spec.labels.contains_key(RUN_NETWORK_LABEL))
+                    .map(|n| (n.spec.clone(), n.endpoints.clone()))
+                    .unwrap(),
+                s.containers[0].spec.clone(),
+            )
+        });
+        let (spec, endpoints) = network;
+        let gateway = spec.gateway.clone().expect("a known gateway");
+        assert_eq!(
+            crate::host_reach::gateway_of(spec.subnet.as_deref().unwrap())
+                .unwrap()
+                .to_string(),
+            gateway
+        );
+        assert_eq!(
+            endpoints.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(),
+            [sandbox.id()],
+            "only the sandbox: nothing attached"
+        );
+        assert!(
+            container
+                .extra_hosts
+                .contains(&format!("models.otterflo.internal:{gateway}")),
+            "{:?}",
+            container.extra_hosts
+        );
+        assert!(relays.is_open(&spec.name));
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok());
+        // Its network and its relay go with it.
+        sandbox.stop().await.unwrap();
+        assert!(!relays.is_open(&spec.name));
+    }
+
+    #[tokio::test]
+    async fn a_paused_sandbox_woken_after_a_restart_gets_its_relay_again() {
+        let engine = FakeEngine::new();
+        let (networks, relays, _) = on_host().await;
+        let first = provider(&engine, Some(networks.clone()));
+        let sandbox = first
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::Internal),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let id = sandbox.id().to_string();
+        sandbox.pause().await.unwrap();
+        let network = engine.with(|s| {
+            s.networks
+                .iter()
+                .find(|n| n.spec.labels.contains_key(RUN_NETWORK_LABEL))
+                .unwrap()
+                .spec
+                .name
+                .clone()
+        });
+        // The runner started again: its relays are new and have nothing open.
+        relays.close(&network);
+        let woken = provider(&engine, Some(networks)).connect(&id).await.unwrap();
+        assert!(relays.is_open(&network));
+        woken.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn under_gvisor_pins_the_attached_names_and_needs_runsc_registered() {
+        let engine = FakeEngine::new();
+        with_externals(&engine);
+        let gvisor = |engine: &Arc<FakeEngine>| {
+            DockerProvider::new(
+                engine.clone(),
+                ProviderOptions {
+                    image: Some("otterflo-sandbox:test".into()),
+                    egress_network: "test-egress".into(),
+                    run_networks: Some(per_run()),
+                    runtime: Some("runsc".into()),
+                    ..Default::default()
+                },
+            )
+        };
+        engine.with(|s| s.runtimes = Some(vec!["runc".into()]));
+        let error = gvisor(&engine)
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::Internal),
+                ..Default::default()
+            })
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error.message.contains("SANDBOX_RUNTIME is runsc, but Docker")
+                && error.message.contains("sudo runsc install"),
+            "{}",
+            error.message
+        );
+        engine.with(|s| s.runtimes = Some(vec!["runc".into(), "runsc".into()]));
+        gvisor(&engine)
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::Internal),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let (spec, gateway) = engine.with(|s| {
+            let net = s
+                .networks
+                .iter()
+                .find(|n| n.spec.labels.contains_key(RUN_NETWORK_LABEL))
+                .unwrap();
+            (s.containers.last().unwrap().spec.clone(), net.spec.gateway.clone().unwrap())
+        });
+        assert_eq!(spec.runtime.as_deref(), Some("runsc"));
+        let ip = |place: u32| {
+            std::net::Ipv4Addr::from(u32::from(gateway.parse::<std::net::Ipv4Addr>().unwrap()) + place)
+        };
+        assert!(
+            spec.extra_hosts.contains(&format!("mcp.otterflo.internal:{}", ip(1)))
+                && spec.extra_hosts.contains(&format!("models.otterflo.internal:{}", ip(2))),
+            "{:?}",
+            spec.extra_hosts
+        );
+        // runc keeps Docker's DNS and its default runtime.
+        let plain = provider(&engine, Some(per_run()));
+        plain
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::Internal),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let spec = engine.with(|s| s.containers.last().unwrap().spec.clone());
+        assert_eq!(spec.runtime, None);
+        assert!(spec.extra_hosts.is_empty(), "{:?}", spec.extra_hosts);
+    }
+
+    #[tokio::test]
+    async fn mounts_host_folders_it_is_given() {
+        let engine = FakeEngine::new();
+        provider(&engine, None)
+            .create(CreateOptions {
+                network: Some(SandboxNetwork::None),
+                binds: vec![crate::sandbox::BindMount {
+                    source: "/var/lib/otterflo-runner/views/s-1".into(),
+                    target: "/view".into(),
+                    read_only: false,
+                }],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let spec = engine.with(|s| s.containers[0].spec.clone());
+        assert_eq!(spec.binds[0].target, "/view");
+    }
+
     #[tokio::test]
     async fn tries_another_subnet_when_one_is_taken() {
         let engine = FakeEngine::new();
@@ -2747,6 +3190,7 @@ mod tests {
                     name: "someone-else".into(),
                     internal: false,
                     subnet: Some("10.213.0.0/28".into()),
+                    gateway: None,
                     labels: BTreeMap::new(),
                     icc: true,
                 },
@@ -3394,6 +3838,8 @@ mod tests {
                     read_only_root: false,
                     mounts: vec![],
                     volumes: vec![],
+                    binds: vec![],
+                    runtime: None,
                 },
             )
             .await

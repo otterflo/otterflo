@@ -21,12 +21,13 @@
 
 pub mod client;
 pub mod relay;
+pub mod sessions;
 pub mod sources;
 pub mod store;
 
 use self::client::{Channel, Heartbeat, Hello, RemoteEvents, RemoteRuns, RunnerInfo, WorkItem};
 use self::relay::LeaseRelay;
-use self::store::{FileStore, private_dir};
+use self::store::FileStore;
 use crate::api::{Api, ApiError};
 use crate::coding::{Coding, DevKeys, Networks, parse_images, redeliver};
 use crate::config::{Config, RemoteSettings};
@@ -90,6 +91,8 @@ pub struct RemoteRunner {
     channel: Channel,
     runs: Arc<RemoteRuns>,
     store: Arc<FileStore>,
+    /// Its sessions' records (`sessions.json`), with Docker.
+    session_store: Option<Arc<sessions::FileSessionStore>>,
     coding: Arc<Coding>,
     provider: Option<Arc<DockerProvider>>,
     images: HashMap<String, String>,
@@ -146,7 +149,7 @@ impl RemoteRunner {
             .remote
             .clone()
             .ok_or_else(|| anyhow::anyhow!("The runner is not configured for remote mode."))?;
-        private_dir(&settings.data_dir)?;
+        crate::remote::store::data_dir(&settings.data_dir)?;
         let store = Arc::new(FileStore::open(&settings.data_dir.join("runs.json"))?);
         let channel = Channel::new(&settings.api_url, &settings.token)?;
         let runs = RemoteRuns::new(&settings.api_url)?;
@@ -176,6 +179,41 @@ impl RemoteRunner {
         );
         let writer: Arc<dyn EventWriter> = Arc::new(RemoteEvents::new(runs.clone()));
         let api: Arc<dyn Api> = runs.clone();
+        // Sessions, with Docker's pause (contracts/run-locations.md, "Sessions on a server").
+        let session_store = match &provider {
+            Some(_) => Some(Arc::new(sessions::FileSessionStore::open(
+                &settings.data_dir,
+            )?)),
+            None => None,
+        };
+        let session_api: Arc<dyn Api> = Arc::new(sessions::RunnerSessionsApi {
+            channel: Arc::new(Channel::new(&settings.api_url, &settings.token)?),
+        });
+        // The workspace view on this server's host, through its view helper (host_view.rs).
+        let host_views = match (&provider, config.workspace_view) {
+            (Some(_), crate::workspace_view::Mode::Fuse) => {
+                let helper = std::env::var("VIEW_HELPER_SOCKET")
+                    .unwrap_or_else(|_| crate::view_helper::SOCKET.to_string());
+                crate::host_view::HostViews::start(
+                    &settings.data_dir,
+                    std::path::Path::new(&helper),
+                    &|name| std::env::var(name).ok(),
+                )
+                .await
+            }
+            _ => None,
+        };
+        let runner_sessions = match (&provider, &session_store) {
+            (Some(provider), Some(store)) => Some(Arc::new(crate::sessions::Sessions::new(
+                store.clone(),
+                provider.clone(),
+                Some(session_api),
+                &consumer,
+                "docker",
+                config.sessions,
+            ))),
+            _ => None,
+        };
         let coding = Arc::new(Coding {
             api: api.clone(),
             writer,
@@ -199,11 +237,12 @@ impl RemoteRunner {
             allow_private: config.allow_private,
             consumer,
             undelivered: Mutex::default(),
-            // A remote runner keeps one sandbox per run: its runs have no session.
-            sessions: None,
+            // A run gets its session's sandbox when its context names one.
+            sessions: runner_sessions,
             // Nor repos yet (contracts/github.md, "Not in v1").
             git: None,
-            view: None,
+            view: host_views.as_ref().map(|views| views.proxy.clone()),
+            host_view: host_views,
             // Nor a registry proxy: its sandboxes' network is its own machine's.
             registry: None,
         });
@@ -229,6 +268,7 @@ impl RemoteRunner {
             settings,
             runs,
             store,
+            session_store,
             coding,
             provider,
             images,
@@ -263,7 +303,12 @@ impl RemoteRunner {
         }
         if let Some(provider) = &self.provider {
             let labels = BTreeMap::from([(RUNNER_LABEL.to_string(), self.coding.consumer.clone())]);
-            match provider.remove_where(&labels).await {
+            // Its sessions' sandboxes stay, paused, for their next runs.
+            let live = match &self.coding.sessions {
+                Some(sessions) => sessions.live_labels().await.unwrap_or_default(),
+                None => Default::default(),
+            };
+            match provider.remove_left_behind(&labels, &live).await {
                 Ok(0) => {}
                 Ok(removed) => {
                     tracing::info!("Removed {removed} sandbox(es) this runner left behind")
@@ -290,6 +335,15 @@ impl RemoteRunner {
         let me = self.clone();
         self.loops
             .spawn(async move { me.every(SWEEP, |me| async move { me.sweep().await }).await });
+        if self.coding.sessions.is_some() {
+            let me = self.clone();
+            self.loops.spawn(async move {
+                me.every(crate::sessions::SWEEP_EVERY, |me| async move {
+                    me.sweep_sessions().await
+                })
+                .await
+            });
+        }
         tracing::info!(
             "Remote runner {} is running ({} runs at once)",
             self.me.name,
@@ -420,6 +474,61 @@ impl RemoteRunner {
             sandbox: self.provider.is_some() && self.docker_up.load(Ordering::SeqCst),
             sources: sources::source_ids(&self.settings.sources_file),
             runs: self.held().await,
+            sessions: self.coding.sessions.is_some(),
+            view: self.coding.view.is_some(),
+        }
+    }
+
+    /// Pauses idle sessions, ends old ones and those the API ended, as server runners do. This
+    /// runner is the only one holding them.
+    async fn sweep_sessions(&self) {
+        let Some(sessions) = &self.coding.sessions else {
+            return;
+        };
+        let heartbeats = HashMap::from([(
+            self.coding.consumer.clone(),
+            chrono::Utc::now().timestamp_millis(),
+        )]);
+        let network = match self.coding.networks {
+            Networks::PerRun { .. } => crate::sandbox::SandboxNetwork::Internal,
+            Networks::EgressOnly => crate::sandbox::SandboxNetwork::Egress,
+        };
+        let targets: Vec<crate::sessions::WarmTarget> = self
+            .coding
+            .harnesses
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, harness)| crate::sessions::WarmTarget {
+                harness: id.clone(),
+                image: harness.image().to_string(),
+                workdir: crate::coding::SANDBOX_WORKDIR.into(),
+                network,
+                labels: BTreeMap::from([
+                    (RUNNER_LABEL.to_string(), self.coding.consumer.clone()),
+                    ("dev.otterflo.harness".to_string(), id.clone()),
+                ]),
+            })
+            .collect();
+        sessions.sweep(&heartbeats, &targets).await;
+        // Views on this host that no session holds and no run uses any more go.
+        if let Some(host) = &self.coding.host_view {
+            let live = sessions.live_labels().await.unwrap_or_default();
+            let busy: HashSet<String> = {
+                let local = self.local.lock().unwrap();
+                local
+                    .active
+                    .keys()
+                    .chain(local.starting.iter())
+                    .cloned()
+                    .collect()
+            };
+            for key in host.keys() {
+                if !live.contains(&key) && !busy.contains(&key) {
+                    tracing::info!("The workspace view {key} is no one's any more; it goes");
+                    host.remove(&key).await;
+                }
+            }
         }
     }
 
@@ -502,6 +611,17 @@ impl RemoteRunner {
                 self.tasks.spawn(async move { me.take_run(run_id).await });
             }
             WorkItem::Control(control) => self.control(control),
+            WorkItem::EndSession { id, reason } => {
+                tracing::info!(
+                    "Session {id}: the API ended it ({}); its sandbox goes",
+                    reason.as_deref().unwrap_or("no reason given")
+                );
+                if let Some(store) = &self.session_store
+                    && let Err(error) = store.end(&id)
+                {
+                    tracing::warn!("Session {id}: could not record its end: {error}");
+                }
+            }
             WorkItem::Source(request) => {
                 let me = self.clone();
                 self.tasks.spawn(async move {
@@ -1160,6 +1280,52 @@ mod tests {
             .map(|record| record.run_id)
             .collect();
         assert_eq!(left, vec![DOWN_RUN.to_string()]);
+        runner.stop().await;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn keeps_sessions_with_docker_says_so_and_ends_the_ones_the_api_ends() {
+        let (url, api) = fake_api().await;
+        let dir = data_dir("sessions");
+        let engine = crate::docker::testing::FakeEngine::new();
+        let provider = Arc::new(crate::docker::DockerProvider::new(
+            engine,
+            crate::docker::ProviderOptions::default(),
+        ));
+        let runner = RemoteRunner::connect_with(config(&url, &dir, "1"), Some(provider))
+            .await
+            .unwrap();
+        assert!(
+            runner.coding().sessions.is_some(),
+            "Docker's pause keeps sessions"
+        );
+        let body = runner.heartbeat_body().await;
+        assert!(
+            body.sessions && !body.view,
+            "no view without WORKSPACE_VIEW=fuse"
+        );
+        api.work.lock().unwrap().push_back(json!([
+            { "type": "session", "session": { "id": "5f0c3a1e-0000-4000-8000-000000000009", "action": "end", "reason": "expired" } }
+        ]));
+        runner.start().await.unwrap();
+        let ended = eventually(|| {
+            let file = std::fs::read_to_string(dir.join("sessions.json")).ok()?;
+            file.contains("5f0c3a1e-0000-4000-8000-000000000009")
+                .then_some(file)
+        })
+        .await;
+        assert!(ended.contains("\"ended\""), "{ended}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("sessions.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         runner.stop().await;
         std::fs::remove_dir_all(dir).unwrap();
     }

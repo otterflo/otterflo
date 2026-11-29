@@ -37,6 +37,26 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The runner's data folder: made `0700` when missing; an existing one loses every read and
+/// write bit but its owner's, and keeps others' passing through (`0711`, as the install makes
+/// it, so `otterflo-view` reaches its mount points under `views/`; contracts/run-locations.md,
+/// "As built (stream 3, runner side)").
+pub fn data_dir(dir: &Path) -> anyhow::Result<()> {
+    if !dir.exists() {
+        return private_dir(dir);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir)?.permissions().mode() & 0o7777;
+        let kept = (mode & 0o700) | (mode & 0o011) | 0o700;
+        if kept != mode & 0o777 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(kept))?;
+        }
+    }
+    Ok(())
+}
+
 impl FileStore {
     /// Reads the record file, or starts an empty one. A file that can't be read is set aside
     /// (`runs.json.unreadable`): its runs are then ended by the API, which hears no heartbeat
@@ -162,6 +182,28 @@ impl RunStore for FileStore {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_installs_passing_through_and_takes_away_reading() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("otterflo-data-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        data_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        for (set, then) in [
+            (0o711, 0o711),
+            (0o755, 0o711),
+            (0o770, 0o710),
+            (0o700, 0o700),
+        ] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(set)).unwrap();
+            data_dir(&dir).unwrap();
+            assert_eq!(mode(&dir), then, "{set:o}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     pub(crate) fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

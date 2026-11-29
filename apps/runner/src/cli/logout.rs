@@ -128,7 +128,7 @@ fn stop_service(out: &mut (dyn Write + Send)) {
             .status()
             .is_ok_and(|status| status.success())
     };
-    let units: Vec<&str> = [layout::SERVICE, layout::UPDATE_TIMER]
+    let units: Vec<&str> = [layout::SERVICE, layout::UPDATE_TIMER, layout::VIEW_HELPER]
         .into_iter()
         .filter(|unit| active(unit))
         .collect();
@@ -140,8 +140,13 @@ fn stop_service(out: &mut (dyn Write + Send)) {
         .args(&units)
         .status()
         .is_ok_and(|status| status.success());
+    let named = match units.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
     let _ = if stopped {
-        writeln!(out, "Stopped and turned off {}.", units.join(" and "))
+        writeln!(out, "Stopped and turned off {named}.")
     } else {
         writeln!(
             out,
