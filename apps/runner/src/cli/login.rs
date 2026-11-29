@@ -113,24 +113,6 @@ pub fn show_code(code: &str) -> String {
     }
 }
 
-/// What the API said the runner is, from the token's answer.
-fn identity_of(api: &str, runner: &Value) -> Identity {
-    let text = |pointer: &str| {
-        runner
-            .pointer(pointer)
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
-    Identity {
-        api_url: Some(api.to_string()),
-        id: text("/id"),
-        name: text("/name"),
-        kind: text("/kind"),
-        workspace_id: text("/workspaceId").or_else(|| text("/workspace/id")),
-        workspace_name: text("/workspace/name").or_else(|| text("/workspaceName")),
-    }
-}
-
 fn save(options: &Options, token: &str, identity: &Identity) -> Result<(), String> {
     layout::data_folder(&options.data_dir)?;
     let json = serde_json::to_vec_pretty(identity).map_err(|e| e.to_string())?;
@@ -236,7 +218,8 @@ pub async fn login(options: &Options, out: &mut (dyn Write + Send)) -> Result<Id
             if !layout::is_runner_token(token) {
                 return Err("The API approved the code but sent no runner token.".into());
             }
-            let identity = identity_of(&options.api, body.get("runner").unwrap_or(&Value::Null));
+            let identity =
+                super::identity_of(&options.api, body.get("runner").unwrap_or(&Value::Null));
             save(options, token, &identity)?;
             let _ = writeln!(out, "{}", connected(&identity));
             return Ok(identity);
@@ -261,8 +244,8 @@ fn expired() -> String {
         .into()
 }
 
-/// `--token-file`: a token made in Settings › Runners. The API is asked whether it takes it
-/// (a work poll that waits for nothing and takes no run) before it is saved.
+/// `--token-file`: a token made in Settings › Runners. The API is asked whether it takes it, and
+/// what the runner is (`GET /v1/runner/me`, read only), before it is saved with that.
 async fn from_file(
     options: &Options,
     file: &std::path::Path,
@@ -278,24 +261,20 @@ async fn from_file(
             file.display()
         ));
     }
-    match super::check_token(client, &options.api, token).await {
-        Ok(()) => {}
+    let identity = match super::check_token(client, &options.api, token).await {
+        Ok(identity) => identity,
         Err(super::TokenCheck::Refused) => {
             return Err("The API turned this token down: it was revoked, or it belongs to another Otterflo server.".into());
         }
         Err(super::TokenCheck::Unreachable(error)) => return Err(error),
-    }
-    let identity = Identity {
-        api_url: Some(options.api.clone()),
-        name: Some(options.name.clone()),
-        ..Identity::default()
     };
     save(options, token, &identity)?;
     let _ = writeln!(
         out,
-        "Saved the token from {} in {}. The API takes it.",
+        "Saved the token from {} in {}. The API takes it: {}.",
         file.display(),
-        options.data_dir.join(TOKEN_FILE).display()
+        options.data_dir.join(TOKEN_FILE).display(),
+        identity.describe()
     );
     Ok(identity)
 }
@@ -487,7 +466,15 @@ mod tests {
         let mut out = Vec::new();
         login(&with_file, &mut out).await.unwrap();
         let out = String::from_utf8(out).unwrap();
-        assert!(out.contains("The API takes it."), "{out}");
+        assert!(
+            out.contains("The API takes it: acme-build, a team server in Acme."),
+            "{out}"
+        );
+        // What the API says it is, from /v1/runner/me, is what it keeps.
+        assert_eq!(
+            layout::read_identity(&dir).unwrap().kind.as_deref(),
+            Some("workspace")
+        );
         assert!(!out.contains(&api.token));
         assert_eq!(layout::read_token(&dir), Ok(Some(api.token.clone())));
         // A token the API doesn't know isn't saved.

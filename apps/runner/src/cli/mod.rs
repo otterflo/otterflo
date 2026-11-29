@@ -1,20 +1,22 @@
 //! The runner's commands for a server of a person's or a team's own (contracts/run-locations.md,
-//! "A personal or team server"): `login`, `update`, `doctor` and `version`.
+//! "A personal or team server"): `login`, `logout`, `update`, `doctor` and `version`.
 //! `scripts/install-runner.sh` installs the runner with them: the binary, its users and folders,
 //! its systemd units, and a sign-in with a code.
 //!
 //! - [`login`]: signs the runner in with a code a person approves at `/runner`.
+//! - [`logout`]: removes the runner from Otterflo (`DELETE /v1/runner/me`), then its token here.
 //! - [`update`]: swaps in a newer release once its signature and SHA-256 check out.
 //! - [`doctor`]: says, in plain English, what the runner is missing and how to fix it.
 //! - [`layout`]: where an installed runner keeps things, and its settings file.
 //! - [`release`]: the release the API names, and its checks.
 //!
-//! None of them sends anything but what it needs: the code, the token check, the release and its
+//! None of them sends anything but what it needs: the code, `/v1/runner/me`, the release and its
 //! download. No telemetry.
 
 pub mod doctor;
 pub mod layout;
 pub mod login;
+pub mod logout;
 pub mod release;
 pub mod update;
 
@@ -32,6 +34,7 @@ Usage: otterflo-runner <command>
 
   remote    Run as a remote runner (contracts/remote-runners.md)
   login     Sign this runner in with a code, or a token file
+  logout    Remove this runner from Otterflo, and its token from this machine
   update    Update to the release this runner's Otterflo server names
   doctor    Check what this runner needs, and say how to fix what's missing
   version   Print the version";
@@ -66,21 +69,22 @@ pub(crate) async fn api_error(response: reqwest::Response) -> (u16, Option<Strin
     (status, code, message)
 }
 
+#[derive(Debug)]
 pub(crate) enum TokenCheck {
     /// `401`: revoked, or unknown to this API.
     Refused,
     Unreachable(String),
 }
 
-/// Whether the API takes a runner token: a work poll that waits for nothing and asks for no run
-/// (`GET /v1/runner/work?wait=0&runs=0`). It changes nothing but the runner's last-seen time.
+/// Who a runner token is, as `GET /v1/runner/me` says: read only, and it doesn't mark the runner
+/// online. `{ runner: { id, name, kind, workspaceId, workspace: { id, name }, person, version } }`.
 pub(crate) async fn check_token(
     client: &reqwest::Client,
     api: &str,
     token: &str,
-) -> Result<(), TokenCheck> {
+) -> Result<layout::Identity, TokenCheck> {
     let response = client
-        .get(format!("{api}/v1/runner/work?wait=0&runs=0"))
+        .get(format!("{api}/v1/runner/me"))
         .bearer_auth(token)
         .send()
         .await
@@ -88,11 +92,34 @@ pub(crate) async fn check_token(
             TokenCheck::Unreachable(format!("the API at {api} can't be reached ({error})."))
         })?;
     match response.status().as_u16() {
-        200..=299 => Ok(()),
+        200..=299 => {
+            let body: Value = response.json().await.map_err(|error| {
+                TokenCheck::Unreachable(format!("the API's answer can't be read ({error})."))
+            })?;
+            Ok(identity_of(api, body.get("runner").unwrap_or(&Value::Null)))
+        }
         401 | 403 => Err(TokenCheck::Refused),
         status => Err(TokenCheck::Unreachable(format!(
             "the API answered {status}."
         ))),
+    }
+}
+
+/// A runner as the API describes it: the token's answer to `login`, and `/v1/runner/me`.
+pub(crate) fn identity_of(api: &str, runner: &Value) -> layout::Identity {
+    let text = |pointer: &str| {
+        runner
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    layout::Identity {
+        api_url: Some(api.to_string()),
+        id: text("/id"),
+        name: text("/name"),
+        kind: text("/kind"),
+        workspace_id: text("/workspaceId").or_else(|| text("/workspace/id")),
+        workspace_name: text("/workspace/name").or_else(|| text("/workspaceName")),
     }
 }
 
@@ -174,6 +201,23 @@ pub fn dispatch(args: &[String], runtime: &tokio::runtime::Runtime) -> Option<i3
                     let mut out = std::io::stdout();
                     match runtime.block_on(update::update(&options, key.as_deref(), &mut out)) {
                         Ok(_) => 0,
+                        Err(error) => fail(error),
+                    }
+                }
+                Err(error) => fail(error),
+            }
+        }
+        "logout" => {
+            let settings = layout::Settings::load();
+            match logout::Options::parse(rest, &settings) {
+                Ok(None) => {
+                    println!("{}", logout::USAGE);
+                    0
+                }
+                Ok(Some(options)) => {
+                    let mut out = std::io::stdout();
+                    match runtime.block_on(logout::logout(&options, &mut out)) {
+                        Ok(()) => 0,
                         Err(error) => fail(error),
                     }
                 }

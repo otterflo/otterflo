@@ -152,13 +152,13 @@ calls=$(inside "python3 -c \"
 import json
 seen = sorted({(l['method'], l['path'], l['token']) for l in map(json.loads, open('/srv/fake/requests.log'))})
 print(' '.join(f'{m}:{p}:{t}' for m, p, t in seen))\"")
-expected="GET:/assets/otterflo-runner-$version:False GET:/health:False GET:/install/runner:False GET:/v1/runner/release:False GET:/v1/runner/work:True POST:/v1/runner/device-codes:False POST:/v1/runner/device-codes/token:False POST:/v1/runner/heartbeat:True"
+expected="GET:/assets/otterflo-runner-$version:False GET:/health:False GET:/install/runner:False GET:/v1/runner/me:True GET:/v1/runner/release:False GET:/v1/runner/work:True POST:/v1/runner/device-codes:False POST:/v1/runner/device-codes/token:False POST:/v1/runner/heartbeat:True"
 if [ "$calls" = "$expected" ]; then pass "only the calls it needs reached the API: $calls"; else fail "calls: $calls"; fi
 
 say "otterflo-runner doctor"
 inside 'otterflo-runner doctor' >"$work/doctor.log" 2>&1 || true
 sed 's/^/    | /' "$work/doctor.log"
-for line in "acme-build, a team server in Acme" "Docker Engine" "Sandboxes run under gVisor (runsc version release-20261116.0)." "The workspace view can mount here" "The API at $api answers" "The API takes this runner's token." "The service is running, and its daily update check is on." "This is the latest runner, $version."; do
+for line in "acme-build, a team server in Acme" "Docker Engine" "Sandboxes run under gVisor (runsc version release-20261116.0)." "The workspace view can mount here" "The API at $api answers" "The API takes this runner's token: acme-build, a team server in Acme." "The service is running, and its daily update check is on." "This is the latest runner, $version."; do
 	if grep -qF "$line" "$work/doctor.log"; then pass "doctor: $line"; else fail "doctor: $line"; fi
 done
 
@@ -220,6 +220,17 @@ else
 	fail "a personal server"
 	sed 's/^/    | /' "$work/personal.log"
 fi
+
+say "otterflo-runner logout"
+if inside 'otterflo-runner logout' >"$work/logout.log" 2>&1 &&
+	grep -q "Removed acme-build, your server in Acme from Otterflo." "$work/logout.log" &&
+	grep -q "Stopped and turned off otterflo-runner.service and otterflo-runner-update.timer." "$work/logout.log"; then
+	pass "logout removes the runner from Otterflo and stops its service: $(tr '\n' ' ' <"$work/logout.log")"
+else
+	fail "logout: $(tr '\n' ' ' <"$work/logout.log")"
+fi
+check "the token and runner.json are gone, the records stay, and the service is off" "[ ! -e /var/lib/otterflo-runner/token ] && [ ! -e /var/lib/otterflo-runner/runner.json ] && [ -d /var/lib/otterflo-runner/profiles ] && ! systemctl is-active -q otterflo-runner && ! systemctl is-enabled -q otterflo-runner"
+check "the API was told with the runner's own token, and takes it no more" "grep -q '\"method\": \"DELETE\", \"path\": \"/v1/runner/me\", \"token\": true' /srv/fake/requests.log && [ \"\$(curl -s -o /dev/null -w '%{http_code}' -H \"authorization: Bearer \$(cat /srv/fake/token)\" $api/v1/runner/me)\" = 401 ]"
 
 say "A machine without systemd"
 if docker run --rm -v "$here:/scripts:ro" debian:trixie sh /scripts/install-runner.sh >"$work/nosystemd.log" 2>&1; then

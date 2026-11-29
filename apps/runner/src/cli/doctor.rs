@@ -11,7 +11,8 @@
 //! - the token: there, readable by the runner's user only, and taken by the API;
 //! - the service and its update timer, and whether a newer release is out.
 //!
-//! It changes nothing. The token check is a work poll that waits for nothing and takes no run.
+//! It changes nothing. The token check is `GET /v1/runner/me`, read only: it says what the runner
+//! is (its kind and workspace) and doesn't mark it online.
 //! Everything the machine answers comes through [`Machine`], so the checks are tested with a
 //! fake.
 
@@ -298,7 +299,6 @@ impl Doctor {
     /// Every check, in order.
     pub async fn run(&self) -> (Identity, Vec<Check>) {
         let data_dir = self.settings.data_dir();
-        let identity = layout::read_identity(&data_dir).unwrap_or_default();
         let api = self.settings.api_url();
         let mut checks = Vec::new();
         if self.settings.unreadable {
@@ -311,29 +311,29 @@ impl Doctor {
             ));
         }
         let docker = self.machine.docker().await;
+        let (network, api_up) = match &api {
+            Some(api) => self.network(api).await,
+            None => (
+                Check::fail(
+                    "This runner doesn't know its Otterflo API.",
+                    "Set OTTERFLO_API_URL in /etc/otterflo-runner/env, or sign in with `sudo otterflo-runner login --api <url>`.",
+                ),
+                false,
+            ),
+        };
+        // What the API says the runner is (`/v1/runner/me`), else what `login` saved.
+        let (token, said) = self.token(&data_dir, api.as_deref(), api_up).await;
+        let identity = said.unwrap_or_else(|| layout::read_identity(&data_dir).unwrap_or_default());
         checks.push(self.docker(&docker));
         checks.push(self.runtime(&docker, &identity));
         checks.push(self.view());
-        let api_up = match &api {
-            Some(api) => {
-                let (check, up) = self.network(api).await;
-                checks.push(check);
-                up
-            }
-            None => {
-                checks.push(Check::fail(
-                    "This runner doesn't know its Otterflo API.",
-                    "Set OTTERFLO_API_URL in /etc/otterflo-runner/env, or sign in with `sudo otterflo-runner login --api <url>`.",
-                ));
-                false
-            }
-        };
+        checks.push(network);
         if identity.is_personal() {
             checks.push(self.agent_hosts().await);
         }
         checks.push(self.disk(&data_dir, &docker));
         checks.push(self.images(&docker).await);
-        checks.push(self.token(&data_dir, api.as_deref(), api_up).await);
+        checks.push(token);
         checks.push(self.service());
         if let (Some(api), true) = (&api, api_up) {
             checks.push(self.updates(api).await);
@@ -648,72 +648,97 @@ impl Doctor {
         }
     }
 
-    async fn token(&self, data_dir: &Path, api: Option<&str>, api_up: bool) -> Check {
+    /// The token's state, and what the API says the runner is when it takes it.
+    async fn token(
+        &self,
+        data_dir: &Path,
+        api: Option<&str>,
+        api_up: bool,
+    ) -> (Check, Option<Identity>) {
+        match self.token_check(data_dir, api, api_up).await {
+            Ok((check, identity)) => (check, identity),
+            Err(check) => (check, None),
+        }
+    }
+
+    async fn token_check(
+        &self,
+        data_dir: &Path,
+        api: Option<&str>,
+        api_up: bool,
+    ) -> Result<(Check, Option<Identity>), Check> {
         let path = data_dir.join(layout::TOKEN_FILE);
         let login = "Sign it in with `sudo otterflo-runner login`.";
         if !self.machine.exists(&path) {
             if self.settings.get("OTTERFLO_RUNNER_TOKEN").is_some() {
-                return Check::ok("The runner's token comes from OTTERFLO_RUNNER_TOKEN.");
+                let check = Check::ok("The runner's token comes from OTTERFLO_RUNNER_TOKEN.");
+                return Ok((check, None));
             }
-            return Check::fail(
+            return Err(Check::fail(
                 format!(
                     "This runner isn't signed in: there is no token at {}.",
                     path.display()
                 ),
                 login,
-            );
+            ));
         }
         if let Some((mode, owner)) = self.machine.stat(&path) {
             if mode & 0o077 != 0 {
-                return Check::fail(
+                return Err(Check::fail(
                     format!(
                         "{} can be read by other users (mode {mode:04o}).",
                         path.display()
                     ),
                     format!("`sudo chmod 600 {}`", path.display()),
-                );
+                ));
             }
-            if let Some(runner) = self.runner_uid() {
-                if owner != runner {
-                    return Check::fail(
-                        format!(
-                            "{} doesn't belong to {}, so the service can't read it.",
-                            path.display(),
-                            layout::RUNNER_USER
-                        ),
-                        format!("`sudo chown {}: {}`", layout::RUNNER_USER, path.display()),
-                    );
-                }
+            if let Some(runner) = self.runner_uid()
+                && owner != runner
+            {
+                return Err(Check::fail(
+                    format!(
+                        "{} doesn't belong to {}, so the service can't read it.",
+                        path.display(),
+                        layout::RUNNER_USER
+                    ),
+                    format!("`sudo chown {}: {}`", layout::RUNNER_USER, path.display()),
+                ));
             }
         }
         let token = match self.machine.read(&path) {
             Some(text) if layout::is_runner_token(text.trim()) => text.trim().to_string(),
             Some(_) => {
-                return Check::fail(
+                return Err(Check::fail(
                     format!("{} doesn't hold a runner token.", path.display()),
                     login,
-                );
+                ));
             }
             None => {
-                return Check::skip(format!(
+                return Err(Check::skip(format!(
                     "The token wasn't checked: {} can't be read by this user. Run with sudo.",
                     path.display()
-                ));
+                )));
             }
         };
         let (Some(api), true) = (api, api_up) else {
-            return Check::skip(
+            return Err(Check::skip(
                 "The token is here; the API wasn't asked about it, since it can't be reached.",
-            );
+            ));
         };
         match check_token(&self.client, api, &token).await {
-            Ok(()) => Check::ok("The API takes this runner's token."),
-            Err(TokenCheck::Refused) => Check::fail(
+            Ok(identity) => Ok((
+                Check::ok(format!(
+                    "The API takes this runner's token: {}.",
+                    identity.describe()
+                )),
+                Some(identity),
+            )),
+            Err(TokenCheck::Refused) => Err(Check::fail(
                 "The API turned this runner's token down: the runner was removed in Settings › Runners, or signed in again elsewhere.",
                 "Sign it in again with `sudo otterflo-runner login --force`.",
-            ),
+            )),
             Err(TokenCheck::Unreachable(error)) => {
-                Check::skip(format!("The token wasn't checked: {error}"))
+                Err(Check::skip(format!("The token wasn't checked: {error}")))
             }
         }
     }
@@ -971,6 +996,7 @@ mod tests {
         for (key, value) in vars {
             settings.insert(key.to_string(), value.to_string());
         }
+        api.set_kind(kind);
         let machine = FakeMachine::server(&dir);
         let doctor = Doctor {
             settings: Settings::from_vars(settings),
@@ -1023,7 +1049,7 @@ mod tests {
             "The API at http://127.0.0.1",
             "50.0 GB free for the data folder",
             "Sandbox images here: claude-code, opencode, otterflo.",
-            "The API takes this runner's token.",
+            "The API takes this runner's token: acme-build, a team server in Acme.",
             "The service is running, and its daily update check is on.",
             "This is the latest runner",
             "Everything this runner needs is here.",
@@ -1034,6 +1060,20 @@ mod tests {
         assert!(
             !out.contains("Claude Code's own hosts"),
             "a team server doesn't check them"
+        );
+        // It asks /v1/runner/me (read only, never the work poll), and what the API says the
+        // runner is wins over what login saved.
+        assert_eq!(at.api.me_calls(), 1);
+        at.api.set_kind("server");
+        let (identity, checks) = at.doctor.run().await;
+        assert_eq!(identity.describe(), "acme-build, your server in Acme");
+        assert_eq!(
+            find(&checks, "Claude Code's own hosts answer").status,
+            Status::Ok
+        );
+        find(
+            &checks,
+            "The API takes this runner's token: acme-build, your server in Acme.",
         );
         std::fs::remove_dir_all(&at.dir).unwrap();
     }

@@ -1,5 +1,6 @@
 //! A fake of the API's routes the commands call, on 127.0.0.1: device codes and their token,
-//! the work poll (for the token check), `/health` and the runner release with its downloads.
+//! `/v1/runner/me` (who the token is, and logout), `/health` and the runner release with its
+//! downloads.
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -41,6 +42,12 @@ struct Fake {
     assets: HashMap<String, Vec<u8>>,
     downloads: usize,
     health: Option<u16>,
+    /// Removed: its token is refused from then on.
+    revoked: bool,
+    me_calls: usize,
+    removed: usize,
+    /// The runner `/v1/runner/me` describes.
+    kind: Option<String>,
 }
 
 pub struct FakeApi {
@@ -109,12 +116,43 @@ async fn token_route(
     }
 }
 
-async fn work(headers: HeaderMap) -> Response {
+fn authorized(fake: &Fake, headers: &HeaderMap) -> bool {
     let bearer = format!("Bearer {}", token());
-    if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some(bearer.as_str()) {
+    !fake.revoked
+        && headers.get("authorization").and_then(|v| v.to_str().ok()) == Some(bearer.as_str())
+}
+
+async fn me(State((fake, _)): State<(Arc<Mutex<Fake>>, String)>, headers: HeaderMap) -> Response {
+    let mut fake = fake.lock().unwrap();
+    fake.me_calls += 1;
+    if !authorized(&fake, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    axum::Json(json!({ "cursor": "0-0", "items": [] })).into_response()
+    axum::Json(json!({
+        "runner": {
+            "id": RUNNER_ID,
+            "name": "acme-build",
+            "kind": fake.kind.as_deref().unwrap_or("workspace"),
+            "workspaceId": "4d3c2b1a-0000-4000-8000-000000000001",
+            "workspace": { "id": "4d3c2b1a-0000-4000-8000-000000000001", "name": "Acme" },
+            "person": null,
+            "version": "0.0.1",
+        },
+    }))
+    .into_response()
+}
+
+async fn remove_me(
+    State((fake, _)): State<(Arc<Mutex<Fake>>, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let mut fake = fake.lock().unwrap();
+    if !authorized(&fake, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    fake.removed += 1;
+    fake.revoked = true;
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn health(State((fake, _)): State<(Arc<Mutex<Fake>>, String)>) -> Response {
@@ -158,7 +196,7 @@ impl FakeApi {
         let app = Router::new()
             .route("/v1/runner/device-codes", post(device_codes))
             .route("/v1/runner/device-codes/token", post(token_route))
-            .route("/v1/runner/work", get(work))
+            .route("/v1/runner/me", get(me).delete(remove_me))
             .route("/v1/runner/release", get(release))
             .route("/health", get(health))
             .route("/assets/{name}", get(asset))
@@ -219,5 +257,24 @@ impl FakeApi {
 
     pub fn set_health(&self, status: u16) {
         self.state.lock().unwrap().health = Some(status);
+    }
+
+    /// The runner was removed elsewhere: its token is refused.
+    pub fn revoke(&self) {
+        self.state.lock().unwrap().revoked = true;
+    }
+
+    /// What `/v1/runner/me` says the runner is: `workspace` (the default), `server` or `mac`.
+    pub fn set_kind(&self, kind: &str) {
+        self.state.lock().unwrap().kind = Some(kind.to_string());
+    }
+
+    pub fn me_calls(&self) -> usize {
+        self.state.lock().unwrap().me_calls
+    }
+
+    /// `DELETE /v1/runner/me` calls that removed it.
+    pub fn removed(&self) -> usize {
+        self.state.lock().unwrap().removed
     }
 }

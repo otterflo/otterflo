@@ -179,6 +179,7 @@ impl Identity {
         let kind = match self.kind.as_deref() {
             Some("server") => "your server",
             Some("workspace") => "a team server",
+            Some("mac") => "a Mac",
             _ => "a runner",
         };
         match self.workspace_name.as_deref() {

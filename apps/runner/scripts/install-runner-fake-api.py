@@ -12,6 +12,7 @@ It serves what the install script and an installed runner call, from files in --
                                          the kind in the file `kind` (workspace or server)
   POST /v1/runner/device-codes/token
   POST /v1/runner/heartbeat, GET /v1/runner/work   the runner's channel, with the token only
+  GET, DELETE /v1/runner/me              who the token is (doctor), and logout: refused after
   GET  /health
 
 Every request is one line of requests.log: its method, path and whether it carried the token.
@@ -36,6 +37,7 @@ BASE = f"http://127.0.0.1:{args.port}"
 TOKEN = "ofrn_" + secrets.token_urlsafe(32)[:43].ljust(43, "a")
 DEVICE_CODE = "ofdc_" + secrets.token_urlsafe(32)[:43].ljust(43, "a")
 polls = {"count": 0}
+removed = {"yes": False}
 
 
 def path(name):
@@ -78,7 +80,26 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length) or b"{}")
 
     def authorized(self):
-        return self.headers.get("authorization") == f"Bearer {TOKEN}"
+        return not removed["yes"] and self.headers.get("authorization") == f"Bearer {TOKEN}"
+
+    def me(self):
+        kind = (read("kind", b"workspace").decode().strip()) or "workspace"
+        return {"runner": {
+            "id": "8c1e6a52-0d4e-4f55-9a7e-2b1c3d4e5f60", "name": "acme-build", "kind": kind,
+            "workspaceId": "4d3c2b1a-0000-4000-8000-000000000001",
+            "workspace": {"id": "4d3c2b1a-0000-4000-8000-000000000001", "name": "Acme"},
+            "person": None, "version": "0.0.1",
+        }}
+
+    def do_DELETE(self):
+        self.note()
+        if urlparse(self.path).path != "/v1/runner/me":
+            return self.send(404, {"error": {"code": "not_found", "message": self.path}})
+        if not self.authorized():
+            return self.send(401, {"error": {"code": "unauthorized", "message": "unknown token"}})
+        removed["yes"] = True
+        self.send_response(204)
+        self.end_headers()
 
     def do_GET(self):
         self.note()
@@ -97,6 +118,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, asset, "application/octet-stream") if asset is not None else self.send(404)
         if url.path == "/health":
             return self.send(200, {"status": "ok"})
+        if url.path == "/v1/runner/me":
+            if not self.authorized():
+                return self.send(401, {"error": {"code": "unauthorized", "message": "unknown token"}})
+            return self.send(200, self.me())
         if url.path == "/v1/runner/work":
             if not self.authorized():
                 return self.send(401, {"error": {"code": "unauthorized", "message": "unknown token"}})
@@ -129,6 +154,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": {"code": "authorization_pending", "message": "waiting"}})
             kind = (read("kind", b"workspace").decode().strip()) or "workspace"
             asked = json.loads(read("asked.json", b"{}"))
+            removed["yes"] = False
             with open(path("token"), "w") as fh:
                 fh.write(TOKEN)
             return self.send(200, {
