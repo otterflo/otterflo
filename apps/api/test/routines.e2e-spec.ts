@@ -101,6 +101,12 @@ describe('routines (e2e)', () => {
     redis.disconnect();
     // Slots fire at their time here: the routines' own delays (ROUTINE_JITTER_SECONDS) are off.
     t = await startTestApp({ env: { ROUTINE_JITTER_SECONDS: '0' } });
+    // The scheduler claims every workspace's routines, and the schedule tests tick days ahead: the
+    // routines earlier suites left in the shared e2e database, with their own schedules and open
+    // windows, would fire in those ticks too. Only this suite's routines take part.
+    await t.db.query(`UPDATE "routines" SET "state" = 'paused' WHERE "state" = 'active'`);
+    await t.db.query(`DELETE FROM "routine_pending"`);
+    await t.db.query(`DELETE FROM "routine_plugin_pending"`);
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string };

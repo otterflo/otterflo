@@ -68,6 +68,8 @@ describe('GitHub through Otterflo Cloud: install, pass-through reads, git tokens
   });
   afterAll(async () => {
     await cloud?.events.stop();
+    // The runner it pretended to have reports nothing once the suite ends (the hash outlives it).
+    await t?.redis.hdel('otterflo:agents:available', 'sandbox:docker|runner-1', 'opencode|runner-1');
     await t?.close();
   });
 

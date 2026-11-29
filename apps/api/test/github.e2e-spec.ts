@@ -83,6 +83,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     for (const field of ['sandbox:docker|runner-1', 'opencode|runner-1']) await t.redis.hset('otterflo:agents:available', field, String(Date.now() + 600_000));
   });
   afterAll(async () => {
+    // The runner it pretended to have reports nothing once the suite ends (the hash outlives it).
+    await t?.redis.hdel('otterflo:agents:available', 'sandbox:docker|runner-1', 'opencode|runner-1');
     await t?.close();
   });
 

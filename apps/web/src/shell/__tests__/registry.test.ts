@@ -2,6 +2,9 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, type A
 import { describe, expect, it } from "vitest";
 import { Add01Icon } from "@otterflo/ui/lib/icons";
 import { activeActivityId, activityBarOrder, defineActivity, registryProblems, type ActivityDefinition } from "../activity";
+// The app's own registry brings every screen with it: imported here, with the file, so loading it
+// never counts against a test's time limit (it takes seconds when the machine is busy).
+import { activities, commandSources } from "../registry";
 import { activityRoutes } from "../routes";
 
 function activity(id: string, path: string, extra: Partial<ActivityDefinition> = {}): ActivityDefinition {
@@ -37,8 +40,7 @@ describe("the open activity", () => {
 });
 
 describe("registry checks", () => {
-  it("passes for the app's own registry", async () => {
-    const { activities, commandSources } = await import("../registry");
+  it("passes for the app's own registry", () => {
     expect(registryProblems(activities)).toEqual([]);
     expect(activities.filter((item) => item.position === "bottom").map((item) => item.id)).toEqual(["settings"]);
     expect(new Set(commandSources.map((source) => source.id)).size).toBe(commandSources.length);

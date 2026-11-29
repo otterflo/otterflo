@@ -72,6 +72,8 @@ describe('secrets (e2e)', () => {
     await reportOpencode();
   });
   afterAll(async () => {
+    // The runner it pretended to have reports nothing once the suite ends (the hash outlives it).
+    await t?.redis.hdel(AVAILABLE, 'sandbox:docker|runner-1', 'opencode|runner-1');
     await t?.close();
   });
 

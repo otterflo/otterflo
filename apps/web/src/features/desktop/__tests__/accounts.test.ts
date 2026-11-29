@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { accountInitials, afterSignOut, menuGroups, rowForShortcut, staysSignedIn, switchPlan } from "../accounts";
 import type { DesktopAccount, DesktopWorkspace } from "../bridge";
 import { reloadForAccountChange } from "../switching";
+import { signInOutcome } from "../sign-in";
 
 const ws = (id: string, name = id): DesktopWorkspace => ({ id, name, slug: id, role: "owner", logo: null, color: null });
 const account = (userId: string, email: string, active: boolean, workspaces: DesktopWorkspace[]): DesktopAccount => ({
@@ -79,8 +80,7 @@ describe("signing out one account", () => {
 });
 
 describe("how a browser sign-in ends", () => {
-  it("cancel is quiet, a replaced sign-in says nothing, a failure says why", async () => {
-    const { signInOutcome } = await import("../sign-in");
+  it("cancel is quiet, a replaced sign-in says nothing, a failure says why", () => {
     expect(signInOutcome({ account: acme })).toEqual({ kind: "added", account: acme });
     expect(signInOutcome({ account: null })).toEqual({ kind: "canceled" });
     expect(signInOutcome({ error: Object.assign(new Error("A newer sign-in started."), { code: "replaced" }) })).toEqual({ kind: "replaced" });

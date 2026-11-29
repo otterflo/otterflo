@@ -240,7 +240,7 @@ Better Auth organization invitations. The email goes out over `SMTP_URL` (Mailpi
 | `POST /v1/workspaces/:id/invitations` | `{ "email", "role": "admin" \| "member", "teamIds"?: [] }` | owner, admin | `201` Invitation |
 | `DELETE /v1/workspaces/:id/invitations/:invitationId` | | owner, admin | `204`. `409` when the invitee already accepted or declined it |
 
-Invitation: `{ id, email, role, teamIds, status, expiresAt, createdAt, invitedBy: { userId, name } }`. `createdAt` is when it was sent. The invitee accepts with the Better Auth client (`organization.acceptInvitation`); accepting adds them to `teamIds`. Creating an invitation needs a signed-in person (Better Auth requires a session); API keys can list and cancel invitations.
+Invitation: `{ id, email, role, teamIds, status, expiresAt, createdAt, invitedBy: { userId, name } }`. `teamIds` are in the order the invitation gave them, without General and repeats. `createdAt` is when it was sent. The invitee accepts with the Better Auth client (`organization.acceptInvitation`); accepting adds them to `teamIds`. Creating an invitation needs a signed-in person (Better Auth requires a session); API keys can list and cancel invitations.
 
 - `role` is exactly `admin` or `member`. Nothing creates an invitation for an owner, Better Auth's own calls included.
 - Only the person an invitation is for (by email) can read, accept or decline it (`organization.getInvitation`, `acceptInvitation`, `rejectInvitation`). Anyone else gets `403`. An invitation that expired, was canceled or was answered can't be accepted (`400`).

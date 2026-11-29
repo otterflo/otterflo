@@ -1,5 +1,8 @@
 import { createRootRoute } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
+// Imported with the file (vi.mock below still applies), so loading the activity and the shell it
+// brings never counts against the test's time limit.
+import { inboxActivity } from "../activity";
 
 const loaded = vi.hoisted(() => ({ page: 0 }));
 
@@ -11,7 +14,6 @@ vi.mock("../inbox-page", () => {
 
 describe("the Inbox activity", () => {
   it("loads the Inbox page only when it's opened, like the task pages", async () => {
-    const { inboxActivity } = await import("../activity");
     // The activity bar's badge and the side panel load with the shell; the page doesn't.
     expect(loaded.page).toBe(0);
 

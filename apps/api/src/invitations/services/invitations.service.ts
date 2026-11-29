@@ -73,7 +73,8 @@ export class InvitationsService {
     const teams = requested.length ? await this.teams.findBy({ workspaceId, id: In(requested) }) : [];
     const missing = requested.filter((id) => !teams.some((team) => team.id === id));
     if (missing.length) throw notFound(`No team ${missing[0]} in this workspace.`);
-    const teamIds = teams.filter((team) => !team.isGeneral).map((team) => team.id);
+    // In the order the inviter gave them (the database answers `IN` in no particular order).
+    const teamIds = requested.filter((id) => teams.some((team) => team.id === id && !team.isGeneral));
 
     const created = await callAuthAsCaller(req, res, (headers) =>
       this.auth.api.createInvitation({

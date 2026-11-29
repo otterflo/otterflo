@@ -84,6 +84,9 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
+    // Its first checks need no runner to report a coding agent: start from none, whatever an
+    // earlier suite reported.
+    await t.redis.del('otterflo:agents:available');
     const owner = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
