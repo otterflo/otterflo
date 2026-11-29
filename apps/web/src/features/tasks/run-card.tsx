@@ -34,13 +34,16 @@ import { ranFor, runnerEnding, runnerWait } from "@/features/runners/run-wait";
 import { presenceOf } from "@/features/runners/status";
 import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
 import { useMacRun } from "@/features/runners/use-mac-run";
+import { livePlace } from "@/features/run-locations/place-events";
 import { RunPlaceNoteView } from "@/features/run-locations/run-place-rows";
+import { runPlaceNote } from "@/features/run-locations/words";
 import { BudgetStopNotice } from "@/features/spend/ask";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
 import { furthestStatus, type RunApproval, type RunView } from "./run-events";
 import { AgentTile } from "./task-bits";
 import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
+import { type PlanLimit, planLimitLine } from "@/features/machines/plan-limit";
 
 /*
  * An agent run in a task's activity (W17 working, W18 finished): who works for whom, the steps,
@@ -60,6 +63,8 @@ export interface RunNow {
   status: RunStatus;
   summary: string | null;
   error: string | null;
+  /** A run on the person's own Claude plan that hit its limit: which window, and when it resets. */
+  planLimit: PlanLimit | null;
   changedFiles: string[];
   conflicts: string[];
   usage: Run["usage"];
@@ -71,6 +76,7 @@ export function runNow(run: Run, live: RunView | null | undefined): RunNow {
     status: furthestStatus(live?.status, run.status),
     summary: (ended ? live?.summary : null) ?? run.summary,
     error: (ended ? live?.error : null) ?? run.error,
+    planLimit: ended ? (live?.planLimit ?? null) : null,
     changedFiles: ended && live ? live.changedFiles : run.changedFiles,
     conflicts: ended && live ? live.conflicts : run.conflicts,
     usage: live?.usage ?? run.usage,
@@ -157,7 +163,12 @@ export function RunCard({
 
   const files = state.changedFiles.length;
   // A run on the person's own server or cloud machine (contracts/run-locations.md): its place by name, on their plan.
-  const ownPlace = !onMac.mac && !runnerId && run.location && run.location.kind !== "cloud" ? run.location : null;
+  // Where it is now, with what `run.waiting` and `run.rerouted` said since the card loaded (contracts/run-locations.md).
+  const place = livePlace(run, live?.place);
+  // A note that it went elsewhere says where it is: a queued run then needs no second line.
+  const noted = !place.waiting && runPlaceNote(place, { mine: forMe, workspaceName: workspace.name }) !== null;
+  const queuedOn = place.location && place.location.kind !== "cloud" ? place.location.name : null;
+  const ownPlace = !onMac.mac && !runnerId && place.location && place.location.kind !== "cloud" ? place.location : null;
   const spend =
     ownPlace?.billing.model === "plan"
       ? (run.sandbox?.plan ?? "Your own plan")
@@ -180,7 +191,7 @@ export function RunCard({
 
       <div className="flex flex-col px-3 pb-1.5">
         {/* Where it ran when that isn't where it was sent, and who pays now (contracts/run-locations.md). */}
-        {run.waiting ? null : <RunPlaceNoteView fields={run} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="mb-1" />}
+        {place.waiting ? null : <RunPlaceNoteView fields={place} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="mb-1" />}
         {done.length > 0 ? (
           <button
             type="button"
@@ -232,11 +243,11 @@ export function RunCard({
           />
         ) : wait ? (
           <RunnerWaitNotice wait={wait} runner={runner} className="my-1" />
-        ) : active && run.waiting ? (
-          <RunPlaceNoteView fields={run} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="my-1" />
-        ) : state.status === "queued" ? (
+        ) : active && place.waiting ? (
+          <RunPlaceNoteView fields={place} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="my-1" />
+        ) : state.status === "queued" && !noted ? (
           <Line icon={<RunStatusIcon status="queued" />} className="text-muted-foreground">
-            Waiting for a runner
+            {queuedOn ? `Waiting for ${queuedOn} to start it` : "Waiting for a runner"}
           </Line>
         ) : null}
 
@@ -296,6 +307,7 @@ export function RunCard({
                 <span className="text-foreground">{state.error ?? "It didn't say why."}</span>
               </span>
             </div>
+            {state.planLimit ? <p className="pl-7 text-xs text-muted-foreground">{planLimitLine(state.planLimit)}</p> : null}
             {forMe && (onRetry || onMoveBack) ? (
               <div className="flex gap-1.5 pl-7">
                 {onRetry ? (

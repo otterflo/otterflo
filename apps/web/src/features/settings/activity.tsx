@@ -5,6 +5,7 @@ import { defineActivity } from "@/shell/activity";
 import { validateUsageSearch } from "@/features/spend/usage";
 import { desktopSettingsRoutes } from "@/features/desktop/routes";
 import { validateSecretsSearch } from "@/features/secrets/search";
+import { validateMachineSearch } from "@/features/machines/search";
 import { validateCloudSearch, validateStorageSearch } from "@/features/cloud/banners";
 import { SettingsLayout } from "./settings-layout";
 
@@ -71,6 +72,14 @@ export const settingsActivity = defineActivity({
         page("agents", lazyRouteComponent(() => import("@/features/instructions/instructions-page"), "InstructionsPage")),
         // Where runs go (contracts/run-locations.md): features/run-locations.
         page("runs", lazyRouteComponent(() => import("@/features/run-locations/run-order-page"), "RunOrderPage")),
+        // A person's cloud machine (contracts/agent-runs.md, "A person's cloud machine"): features/machines.
+        // `?signIn=1` starts the sign-in at once (the picker's "Sign in to Claude…").
+        createRoute({
+          getParentRoute: () => settings,
+          path: "machine",
+          validateSearch: validateMachineSearch,
+          component: lazyRouteComponent(() => import("@/features/machines/machine-page"), "MachinePage"),
+        }),
         // Spend (W42, W43): features/spend.
         createRoute({
           getParentRoute: () => settings,

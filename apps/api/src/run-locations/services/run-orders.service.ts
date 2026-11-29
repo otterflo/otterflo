@@ -90,13 +90,17 @@ export class RunOrdersService {
     return next;
   }
 
-  /** The person's own Macs and servers in the workspace, oldest first, as `where`s. */
+  /** The person's own Macs and servers in the workspace, oldest first, as `where`s, then their cloud machine. */
   private async ownPlaces(workspaceId: string, userId: string): Promise<string[]> {
-    const rows: Array<{ id: string; kind: string }> = await this.dataSource.query(
-      `SELECT n."id", ${runnerKindSql('n')} AS "kind" FROM "runners" n WHERE n."workspace_id" = $1 AND n."personal_user_id" = $2 AND n."revoked_at" IS NULL ORDER BY n."created_at"`,
-      [workspaceId, userId],
-    );
-    return rows.filter((row) => row.kind === 'mac' || row.kind === 'server').map((row) => `${row.kind}:${row.id}`);
+    const [rows, machines]: [Array<{ id: string; kind: string }>, unknown[]] = await Promise.all([
+      this.dataSource.query(
+        `SELECT n."id", ${runnerKindSql('n')} AS "kind" FROM "runners" n WHERE n."workspace_id" = $1 AND n."personal_user_id" = $2 AND n."revoked_at" IS NULL ORDER BY n."created_at"`,
+        [workspaceId, userId],
+      ),
+      this.dataSource.query(`SELECT 1 FROM "machines" WHERE "workspace_id" = $1 AND "user_id" = $2 AND "state" <> 'gone' LIMIT 1`, [workspaceId, userId]),
+    ]);
+    const own = rows.filter((row) => row.kind === 'mac' || row.kind === 'server').map((row) => `${row.kind}:${row.id}`);
+    return machines.length ? [...own, 'machine'] : own;
   }
 
   /** `GET …/run-order/mine`: each place filled in; places that stopped existing are left out, and turned-off kinds too. */
@@ -118,7 +122,6 @@ export class RunOrdersService {
     const order = shape.places.map((place) => ({ where: whereOfPlace(place) }));
     for (const place of shape.places) {
       if (!kindAllowed(settings.allow, place.kind)) throw invalid(kindOffMessage(asker.workspaceName, place.kind));
-      if (place.kind === 'machine') throw invalid("Cloud machines aren't available yet.");
     }
     const { places } = await this.places.fill(asker, settings, order, null);
     const missing = order.find((entry) => !places.some((place) => sameWhere(place.where, entry.where)));

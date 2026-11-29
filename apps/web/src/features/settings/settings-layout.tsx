@@ -26,6 +26,7 @@ import { at, type SettingsPage } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
 import { useDesktopSettingsNav } from "@/features/desktop/settings-nav";
 import { cloudLinkQuery } from "@/features/cloud/api";
+import { useMachinesOffered } from "@/features/machines/api";
 import { canManageWorkspace } from "./permissions";
 
 export interface NavItem {
@@ -38,6 +39,8 @@ export interface NavItem {
   exact?: boolean;
   /** Shown to owners and admins only (W99: members don't see runners). */
   admins?: boolean;
+  /** Shown while the server offers cloud machines (contracts/agent-runs.md). */
+  machines?: boolean;
 }
 
 export interface NavGroup {
@@ -47,7 +50,14 @@ export interface NavGroup {
 
 /** The settings pages, in the order of the side navigation (W09, with W22 and W23 under Access). */
 export const SETTINGS_NAV: readonly NavGroup[] = [
-  { label: null, items: [{ page: "account", label: "Account", icon: UserCircleIcon }, { page: "runs", label: "Where runs go", icon: Route01Icon }] },
+  {
+    label: null,
+    items: [
+      { page: "account", label: "Account", icon: UserCircleIcon },
+      { page: "runs", label: "Where runs go", icon: Route01Icon },
+      { page: "machine", label: "Cloud machine", icon: CloudIcon, machines: true },
+    ],
+  },
   {
     label: "Workspace",
     items: [
@@ -98,6 +108,7 @@ export function SettingsLayout() {
   // This Mac (D16), after Account, in the Otterflo app only (features/desktop).
   const desktop = useDesktopSettingsNav();
   const cloud = useQuery(cloudLinkQuery());
+  const machines = useMachinesOffered(workspace.id);
   const base = cloud.data?.mode === "self_hosted" ? [...SETTINGS_NAV, SERVER_NAV] : SETTINGS_NAV;
   const nav = desktop ? [base[0]!, desktop.group, ...base.slice(1)] : base;
   const counts: Partial<Record<SettingsPage, number>> = { runners: runners.query.data?.length, ...desktop?.counts };
@@ -128,7 +139,7 @@ export function SettingsLayout() {
               </div>
             ) : null}
             {group.items
-              .filter((item) => !item.admins || admin)
+              .filter((item) => (!item.admins || admin) && (!item.machines || machines))
               .map((item) => (
                 <NavLink key={item.page} item={item} count={counts[item.page]} />
               ))}

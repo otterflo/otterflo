@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { env } from "@/env";
 import { hiddenNames, hiddenStepsLead } from "@/features/chats/hidden-text";
 import { readPluginApproval } from "@/features/plugins/approval";
+import { placeAfterEvent } from "@/features/run-locations/place-events";
+import type { RunLocationFields } from "@/features/run-locations/types";
 import type { Approval, Run, RunStatus } from "./types";
+import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 
 /*
  * A run's server-sent events (contracts/agent-runs.md, "Events"), folded into what the run
@@ -33,12 +36,19 @@ export interface RunView {
   lastMessage: string | null;
   summary: string | null;
   error: string | null;
+  /** A run on the person's own Claude plan that hit its limit (`run.failed`'s `planLimit`). */
+  planLimit: PlanLimit | null;
   usage: Run["usage"] | null;
   changedFiles: string[];
   conflicts: string[];
   stoppedBy: string | null;
   ended: boolean;
   lastSeq: number;
+  /**
+   * Where it is and what it waits for, as `run.waiting`, `run.rerouted` and `run.started` said
+   * since the card loaded (contracts/run-locations.md), over the Run's own fields. Null: nothing yet.
+   */
+  place: RunLocationFields | null;
 }
 
 export const emptyRunView: RunView = {
@@ -50,12 +60,14 @@ export const emptyRunView: RunView = {
   lastMessage: null,
   summary: null,
   error: null,
+  planLimit: null,
   usage: null,
   changedFiles: [],
   conflicts: [],
   stoppedBy: null,
   ended: false,
   lastSeq: 0,
+  place: null,
 };
 
 export const RUN_EVENT_TYPES = [
@@ -69,6 +81,8 @@ export const RUN_EVENT_TYPES = [
   "run.finished",
   "run.failed",
   "run.stopped",
+  "run.waiting",
+  "run.rerouted",
 ] as const;
 
 type Data = Record<string, unknown>;
@@ -148,8 +162,12 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
   switch (type) {
     case "run.started": {
       const run = data.run as Run | undefined;
-      return { ...next, run: run ?? next.run, status: working };
+      // A run that started waits for nothing.
+      return { ...next, run: run ?? next.run, status: working, place: { ...next.place, waiting: null } };
     }
+    case "run.waiting":
+    case "run.rerouted":
+      return { ...next, place: placeAfterEvent(next.place ?? {}, type, data) };
     case "message.delta":
       return { ...next, status: working, streaming: next.streaming + (text(data.text) ?? "") };
     case "message.completed":
@@ -234,6 +252,7 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
         status: endStatus(next, "failed"),
         ended: true,
         error: text(data.error),
+        planLimit: planLimitOf(data),
         usage: (data.usage as Run["usage"] | undefined) ?? next.usage,
         changedFiles: data.changedFiles ? strings(data.changedFiles) : next.changedFiles,
         conflicts: data.conflicts ? strings(data.conflicts) : next.conflicts,

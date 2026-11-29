@@ -152,7 +152,7 @@ describe('cloud machines (e2e)', () => {
   });
 
   it('sets a machine up only when a runner takes machines, once per person', async () => {
-    expect(await mine()).toBeNull();
+    expect((await alex.agent.get(`/v1/workspaces/${workspaceId}/machines/mine`).expect(200)).body).toEqual({ machine: null, offered: true });
     const refused = await alex.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(400);
     expect(refused.body.error.code).toBe('claude_code_unavailable');
 
@@ -276,7 +276,8 @@ describe('cloud machines (e2e)', () => {
     expect((await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai' } })).status).toBe(204);
     const row = (await t.db.query(`SELECT state, sign_in, end_reason FROM machines WHERE id = $1`, [machineId])).rows[0];
     expect(row).toEqual({ state: 'gone', sign_in: 'signed_out', end_reason: 'forgotten' });
-    expect(await mine()).toBeNull();
+    // The card still shows the one that went, and why, until a new one is set up.
+    expect(await mine()).toMatchObject({ id: machineId, state: 'gone', endReason: 'forgotten', runs: [], off: null });
     await alex.agent.post(`/v1/machines/${machineId}/sign-in`).expect(409);
 
     // A new one can be set up.
@@ -357,6 +358,53 @@ describe('cloud machines (e2e)', () => {
     const allowed = await machines.forRun(person, workspaceId, claude, { routine: false });
     expect(allowed.sandbox).toEqual({ kind: 'machine', machineId });
     expect(allowed.model).toEqual({ provider: 'anthropic', id: 'default' });
+  });
+
+  it("is one of the person's places, in their run order before Otterflo cloud, for Claude Code only", async () => {
+    const places = async (agent: string) => (await alex.agent.get(`/v1/workspaces/${workspaceId}/places?agent=${agent}`).expect(200)).body as Json[];
+    const machine = (list: Json[]) => list.find((place) => place.kind === 'machine');
+    expect(machine(await places('claude-code'))).toEqual({
+      where: 'machine',
+      kind: 'machine',
+      name: 'Your cloud machine',
+      billing: { model: 'plan', compute: 'otterflo' },
+      state: 'ready',
+      agents: ['claude-code'],
+      reason: null,
+    });
+    expect(machine(await places('opencode'))).toMatchObject({ state: 'unavailable', reason: expect.stringContaining('Only Claude Code runs on your cloud machine') });
+    const order = (await alex.agent.get(`/v1/workspaces/${workspaceId}/run-order/mine`).expect(200)).body as Json;
+    expect(order.order.map((place: Json) => place.where)).toEqual(['machine', 'cloud']);
+    await report(machineId, { state: 'ready', signIn: 'signed_out', account: null });
+    expect(machine(await places('claude-code'))).toMatchObject({ state: 'signed_out', reason: 'Sign in to Claude in your cloud machine first.' });
+    // A teammate has none: never listed for them.
+    expect(machine((await sam.agent.get(`/v1/workspaces/${workspaceId}/places?agent=claude-code`).expect(200)).body)).toBeUndefined();
+    await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max' } });
+  });
+
+  it("moves a working run onto the person's cloud machine, as a start would, and says why not otherwise", async () => {
+    await runnerReports(true);
+    const runner = async (token: string, path: string, body: Json) =>
+      fetch(`${t.url}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const team = (await alex.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Engineering', color: 'indigo' }).expect(201)).body.id as string;
+    const task = (await alex.agent.post(`/v1/workspaces/${workspaceId}/tasks`).send({ teamId: team, title: 'Fix the login page' }).expect(201)).body.id as string;
+    const mac = (await alex.agent.post(`/v1/workspaces/${workspaceId}/runners/mine`).send({ name: "Alex's Mac" }).expect(201)).body as Json;
+    const beat = await runner(mac.token, '/v1/runner/heartbeat', { version: '0.0.1', agents: ['claude-code'], models: [], sandbox: false, sources: [], runs: [], claudeCode: { plan: 'max' } });
+    expect(beat.status).toBe(200);
+    const onMac = (await alex.agent.post(`/v1/tasks/${task}/runs?workspaceId=${workspaceId}`).send({ agent: 'claude-code', where: `mac:${mac.id}` }).expect(201)).body as Json;
+    expect(onMac.sandbox).toMatchObject({ kind: 'mac', runnerId: mac.id });
+
+    await report(machineId, { state: 'ready', signIn: 'signed_out', account: null });
+    const signedOut = await alex.agent.post(`/v1/runs/${onMac.id}/move`).send({ where: 'machine' }).expect(400);
+    expect(signedOut.body.error.message).toBe('Sign in to Claude in your cloud machine first.');
+    await report(machineId, { state: 'ready', signIn: 'signed_in', account: { method: 'claude.ai', email: 'alex@acme.example', plan: 'Max' } });
+
+    const moved = (await alex.agent.post(`/v1/runs/${onMac.id}/move`).send({ where: 'machine' }).expect(201)).body as Json;
+    expect(moved).toMatchObject({ sandbox: { kind: 'machine', machineId }, model: { provider: 'anthropic', id: 'default' } });
+    expect((await alex.agent.get(`/v1/runs/${moved.id}`).expect(200)).body).toMatchObject({ location: { where: 'machine', kind: 'machine', name: 'Your cloud machine' }, movedFrom: { runId: onMac.id } });
+    const stopped = await eventually(async () => (await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'run.stopped'`, [onMac.id])).rows[0]?.data as Json | undefined);
+    expect(stopped).toMatchObject({ reason: 'moved', movedTo: { where: 'machine', name: 'Your cloud machine' } });
+    await alex.agent.post(`/v1/runs/${moved.id}/stop`).expect(202);
   });
 
   it("never saves a routine that would run on someone's Claude plan", async () => {
@@ -478,7 +526,7 @@ describe('cloud machines (e2e)', () => {
     expect((await sweep()).forgotten).toBeGreaterThanOrEqual(1);
     expect(await controls()).toContainEqual({ machineId, type: 'forget' });
     expect((await t.db.query(`SELECT state, end_reason FROM machines WHERE id = $1`, [machineId])).rows[0]).toEqual({ state: 'gone', end_reason: 'turned_off' });
-    expect(await mine()).toBeNull();
+    expect(await mine()).toMatchObject({ id: machineId, state: 'gone', endReason: 'turned_off' });
     const closed = await alex.agent.post(`/v1/workspaces/${workspaceId}/machines/mine`).expect(400);
     expect(closed.body.error).toMatchObject({ code: 'claude_code_unavailable', message: 'This workspace turned Claude Code off.' });
     await runnerReports(false);

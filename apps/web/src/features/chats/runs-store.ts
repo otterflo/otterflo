@@ -316,6 +316,8 @@ export class RunsStore {
     if (event.type === "approval.requested" || event.type === "approval.resolved") {
       this.#options.onChange?.({ type: "approvals", runId });
     }
+    // Placed again before it started: its sandbox, model and budget are the new place's.
+    if (event.type === "run.rerouted" && entry.fetch !== 1) void this.#refetch(runId, entry);
     if (event.type === "run.finished" || event.type === "run.failed") {
       entry.follow = false;
       this.#options.onChange?.({ type: "ended", runId, chatId: next.run?.chatId ?? null });

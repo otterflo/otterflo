@@ -41,11 +41,14 @@ export class MachinesController {
   ) {}
 
   @Get('workspaces/:id/machines/mine')
-  @ApiOperation({ summary: 'Your cloud machine', description: 'Your machine in the workspace, or `machine: null`.' })
+  @ApiOperation({
+    summary: 'Your cloud machine',
+    description: 'Your machine in the workspace: the one you have, else the one that went last (`gone`, within its retention, so you can see why), else `machine: null`. `offered`: whether this server offers cloud machines.',
+  })
   @ApiOkResponse({ type: MachineEnvelopeDto })
   @ApiForbiddenResponse({ type: ErrorResponse, description: ONLY_YOU })
   async mine(@CurrentActor() actor: Actor, @Param('id') workspaceId: string): Promise<MachineEnvelopeDto> {
-    return { machine: await this.machines.mine(actor, workspaceId) };
+    return this.machines.mine(actor, workspaceId);
   }
 
   @Post('workspaces/:id/machines/mine')

@@ -33,7 +33,9 @@ describe('cloud machines on a server that turned them off (e2e)', () => {
     const { MachinesService } = await import('../src/machines/services/machines.service.js');
     // The database is shared with the other suites: count this one, and whatever they left.
     expect((await t.app.get(MachinesService).sweep()).turnedOff).toBeGreaterThanOrEqual(1);
-    const mine = (await alex.agent.get(`/v1/workspaces/${workspaceId}/machines/mine`).expect(200)).body.machine;
+    const answer = (await alex.agent.get(`/v1/workspaces/${workspaceId}/machines/mine`).expect(200)).body;
+    expect(answer.offered).toBe(false);
+    const mine = answer.machine;
     expect(mine).toMatchObject({ id: machineId, state: 'paused', signIn: 'signed_in', off: { reason: 'server' }, endReason: null });
     expect(mine.off.message).toMatch(/^Your cloud machine is off because this server stopped offering cloud machines\. It's deleted on .+ unless it's turned back on\.$/);
     // Still one per person: the off one is answered.

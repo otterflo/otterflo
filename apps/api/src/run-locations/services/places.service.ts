@@ -11,6 +11,7 @@ import { SANDBOX_TIME_SPENT, type SandboxTimeState } from '../../sandbox-time/li
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { billingOf, kindAllowed, kindOffMessage, type OrderPlace, parseWhere, type Place, type RunLocationSettings, sameWhere } from '../lib/places.js';
 import { busyKey, RUNNER_PLACE_COLUMNS, runnerKindSql, runnerPlace, type RunnerPlaceRow, SERVER_HARNESSES } from '../lib/runner-rows.js';
+import { MACHINE_SIGNED_OUT, type MachineOffReason, offNotice, onlyClaudeCode } from '../../machines/lib/machine-types.js';
 
 /** Who the places are for. */
 export interface PlaceAsker {
@@ -33,11 +34,21 @@ export interface PlacesNow {
 }
 
 export const CLOUD_NAME = 'Otterflo cloud';
+/** A person's cloud machine, as screens name it. */
+export const MACHINE_NAME = 'Your cloud machine';
+const CLAUDE_CODE = 'claude-code';
+
+interface MachinePlaceRow {
+  signIn: string;
+  offSince: Date | string | null;
+  offReason: MachineOffReason | null;
+}
 
 /**
  * Every place a person could send a run to, each with its state now (contracts/run-locations.md,
- * "A person's run order", Place): their own Macs and servers, the team servers open to them, and
- * Otterflo cloud. A person's cloud machine (stream CP) isn't built, so it is never listed.
+ * "A person's run order", Place): their own Macs and servers, the team servers open to them, their
+ * cloud machine (contracts/agent-runs.md, "A person's cloud machine") once they set one up, and
+ * Otterflo cloud.
  */
 @Injectable()
 export class PlacesService {
@@ -54,7 +65,8 @@ export class PlacesService {
   /** For the picker: every place the asker may name, by kind (Macs, servers, team servers, cloud), each by name. */
   async all(asker: PlaceAsker, settings: RunLocationSettings, agentId: string | null): Promise<PlacesNow> {
     const rows = await this.runnerRows(asker, null);
-    const order = [...rows.map((row) => ({ where: `${row.kind === 'workspace' ? 'runner' : row.kind}:${row.id}` })), { where: 'cloud' }];
+    const machine = (await this.machineOf(asker)) ? [{ where: 'machine' }] : [];
+    const order = [...rows.map((row) => ({ where: `${row.kind === 'workspace' ? 'runner' : row.kind}:${row.id}` })), ...machine, { where: 'cloud' }];
     return this.fill(asker, settings, order, agentId, rows);
   }
 
@@ -72,7 +84,12 @@ export class PlacesService {
     const places: Place[] = [];
     for (const entry of order) {
       const parsed = parseWhere(entry.where);
-      if (!parsed || parsed.kind === 'machine') continue;
+      if (!parsed) continue;
+      if (parsed.kind === 'machine') {
+        const place = await this.machinePlace(asker, settings, agent);
+        if (place) places.push(place);
+        continue;
+      }
       if (parsed.kind === 'cloud') {
         places.push(this.cloudPlace(agent, sandbox, agentId));
         continue;
@@ -83,6 +100,34 @@ export class PlacesService {
       places.push(runnerPlace(row, agent ? { name: agent.name, harness: agent.harness ?? '', runnable: this.runnableOn(parsed.kind, agent, row) } : null, { busy: busy.has(row.id), off }));
     }
     return { places, overage: sandbox === 'overage', sandbox };
+  }
+
+  /** The person's cloud machine in the workspace that isn't gone, for their own starts only. */
+  private async machineOf(asker: PlaceAsker): Promise<MachinePlaceRow | null> {
+    if (!asker.personal) return null;
+    const rows: MachinePlaceRow[] = await this.dataSource.query(
+      `SELECT "sign_in" AS "signIn", "off_since" AS "offSince", "off_reason" AS "offReason" FROM "machines" WHERE "workspace_id" = $1 AND "user_id" = $2 AND "state" <> 'gone' LIMIT 1`,
+      [asker.workspaceId, asker.userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * "Your cloud machine": Claude Code on the person's own Claude plan, on Otterflo's sandbox time.
+   * Signed out, it says so (the picker opens the sign-in); off, it gives its notice.
+   */
+  private async machinePlace(asker: PlaceAsker, settings: RunLocationSettings, agent: (AgentDefinition & { turnedOff: boolean }) | null): Promise<Place | null> {
+    const machine = await this.machineOf(asker);
+    if (!machine) return null;
+    const base = { where: 'machine', kind: 'machine' as const, name: MACHINE_NAME, billing: billingOf('machine') };
+    if (!kindAllowed(settings.allow, 'machine')) return { ...base, state: 'off', agents: [], reason: kindOffMessage(asker.workspaceName, 'machine') };
+    const off = offNotice({ offReason: machine.offReason, offSince: machine.offSince ? new Date(machine.offSince) : null });
+    if (off) return { ...base, state: 'unavailable', agents: [], reason: off.message };
+    if (agent && (agent.harness !== CLAUDE_CODE || agent.turnedOff)) {
+      return { ...base, state: 'unavailable', agents: [], reason: agent.turnedOff ? turnedOffMessage(agent.name) : onlyClaudeCode(agent.name) };
+    }
+    if (machine.signIn !== 'signed_in') return { ...base, state: 'signed_out', agents: [CLAUDE_CODE], reason: MACHINE_SIGNED_OUT };
+    return { ...base, state: 'ready', agents: [CLAUDE_CODE], reason: null };
   }
 
   /** The agent, as this workspace has it: turned off agents can't run anywhere. */

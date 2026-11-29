@@ -192,7 +192,15 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     });
     if (!moved) return false;
     await this.runs.enqueue(moved);
-    await this.locations.event(run.id, 'run.rerouted', { from: fallback.from, to: { where: to.where, name: to.name }, reason: fallback.reason, billingChanged: fallback.billingChanged });
+    // `to` is the run's whole location, and `allowedBy` and `at` come along, so a client redraws its note from the event alone.
+    await this.locations.event(run.id, 'run.rerouted', {
+      from: fallback.from,
+      to: locationOf(to),
+      reason: fallback.reason,
+      billingChanged: fallback.billingChanged,
+      allowedBy: fallback.allowedBy,
+      at: fallback.at,
+    });
     return true;
   }
 
@@ -232,7 +240,7 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
       JSON.stringify(waiting),
       ask,
     ]);
-    await this.locations.event(row.run_id, 'run.waiting', { for: waiting.for, reason, offers });
+    await this.locations.event(row.run_id, 'run.waiting', { for: waiting.for, since: waiting.since, reason, offers });
     return 'waiting';
   }
 
@@ -276,7 +284,7 @@ export class RunReroutesService implements OnApplicationBootstrap, BeforeApplica
     if (same) return false;
     const waiting: RunWaiting = { for: { where: decision.place.where, name: decision.place.name }, since: row.waiting?.since ?? new Date().toISOString(), reason: decision.reason, offers: decision.offers };
     await this.dataSource.query(`UPDATE "run_placements" SET "waiting" = $2, "ask" = $3, "updated_at" = now() WHERE "run_id" = $1`, [row.run_id, JSON.stringify(waiting), decision.ask]);
-    await this.locations.event(row.run_id, 'run.waiting', { for: waiting.for, reason: waiting.reason, offers: waiting.offers });
+    await this.locations.event(row.run_id, 'run.waiting', { for: waiting.for, since: waiting.since, reason: waiting.reason, offers: waiting.offers });
     return true;
   }
 

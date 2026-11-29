@@ -13,7 +13,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import { AUTO_WHERE, billingOf, CLOUD_PLACE, kindAllowed, kindOffMessage, type OrderPlace, parseWhere, type Place, type RunLocationSettings } from '../lib/places.js';
 import { locationOf, type Placement, refOf, type RunFallback, type RunLocation, type RunWaiting, walk } from '../lib/placement.js';
 import { RUNNER_PLACE_COLUMNS } from '../lib/runner-rows.js';
-import { CLOUD_NAME, type PlaceAsker, PlacesService } from './places.service.js';
+import { CLOUD_NAME, MACHINE_NAME, type PlaceAsker, PlacesService } from './places.service.js';
 import { RunLocationSettingsService } from './run-location-settings.service.js';
 import { RunOrdersService } from './run-orders.service.js';
 
@@ -104,7 +104,7 @@ export class RunLocationsService {
     const parsed = parseWhere(start.where);
     if (start.where?.toLowerCase() === AUTO_WHERE) return this.walkFor(start);
     // A kind of place the workspace turned off: starts there are 403 (runs already going finish).
-    if (parsed && (parsed.kind === 'mac' || parsed.kind === 'server')) {
+    if (parsed && (parsed.kind === 'mac' || parsed.kind === 'server' || parsed.kind === 'machine')) {
       const settings = await this.settings.of(start.workspaceId);
       if (!kindAllowed(settings.allow, parsed.kind)) throw forbidden(kindOffMessage((await this.access.membership(start.startedBy, start.workspaceId)).workspace.name, parsed.kind));
     }
@@ -113,6 +113,11 @@ export class RunLocationsService {
       if (this.sandboxTime.on) await this.sandboxTime.check(start.workspaceId);
       const location = { where: 'cloud', kind: 'cloud' as const, name: CLOUD_NAME, billing: billingOf('cloud', { sandboxTime: this.sandboxTime.on }) };
       return { where: parsed?.kind === 'cloud' ? null : (start.where ?? null), placement: { auto: false, personal: RunLocationsService.personal(start), location, fallback: null, waiting: null, ask: false } };
+    }
+    // The person's own cloud machine: its start's checks are the machine's own (MachinesService.forRun).
+    if (parsed?.kind === 'machine') {
+      const location = { where: 'machine', kind: 'machine' as const, name: MACHINE_NAME, billing: billingOf('machine') };
+      return { where: 'machine', placement: { auto: false, personal: RunLocationsService.personal(start), location, fallback: null, waiting: null, ask: false } };
     }
     if (parsed?.id) {
       const rows: Array<{ id: string; name: string }> = await this.dataSource.query(`SELECT "id", "name" FROM "runners" WHERE "id" = $1 AND "workspace_id" = $2`, [
@@ -196,7 +201,7 @@ export class RunLocationsService {
     const rows: Array<{ waiting: RunWaiting | null }> = await this.dataSource.query(`SELECT "waiting" FROM "run_placements" WHERE "run_id" = $1`, [runId]);
     const waiting = rows[0]?.waiting;
     if (!waiting) return;
-    await this.event(runId, 'run.waiting', { for: waiting.for, reason: waiting.reason, offers: waiting.offers });
+    await this.event(runId, 'run.waiting', { for: waiting.for, since: waiting.since, reason: waiting.reason, offers: waiting.offers });
   }
 
   /**
@@ -253,6 +258,8 @@ export function locationFromSandbox(
 ): RunLocation | null {
   const sandbox = run.sandbox;
   if (!sandbox || CLOUD_KINDS.has(sandbox.kind)) return { where: 'cloud', kind: 'cloud', name: CLOUD_NAME, billing: billingOf('cloud', { sandboxTime }) };
+  // A person's cloud machine (contracts/agent-runs.md): one per person, so its name is enough.
+  if (sandbox.kind === 'machine') return { where: 'machine', kind: 'machine', name: MACHINE_NAME, billing: billingOf('machine') };
   const runnerId = sandbox.runnerId ?? run.runnerId;
   if (!runnerId || (sandbox.kind !== 'mac' && sandbox.kind !== 'runner' && (sandbox.kind as string) !== 'server')) return null;
   const runner = runners.find((candidate) => candidate.id === runnerId);

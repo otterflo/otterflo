@@ -33,6 +33,7 @@ import { isMacRun, macPlanText } from "@/features/runners/macs";
 import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
 import { useMacRun } from "@/features/runners/use-mac-run";
 import { RunPlaceNoteView } from "@/features/run-locations/run-place-rows";
+import { runPlaceNote } from "@/features/run-locations/words";
 import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
 import { ChatLine, ForChip, LineHeader } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
@@ -45,6 +46,7 @@ import type { ApprovalDecision } from "./run-types";
 import { ToolSteps } from "./tool-steps";
 import { useNow } from "./use-now";
 import { useRun, useRunsStore } from "./use-runs";
+import { planLimitLine } from "@/features/machines/plan-limit";
 
 /*
  * One agent run in a chat (W04 to W06): the agent and whose access it works with, then what it
@@ -136,6 +138,9 @@ export function RunView({
   const placeNote = (fields: NonNullable<RunState["run"]>) => (
     <RunPlaceNoteView fields={fields} mine={forViewer} workspaceName={workspace.name} agentName={agentName} harness={fields.agent.harness} />
   );
+  // A note that it went elsewhere says where it is: a queued run then needs no second line.
+  const noted = Boolean(run.run && !run.run.waiting && runPlaceNote(run.run, { mine: forViewer, workspaceName: workspace.name }));
+  const queuedOn = run.run?.location && run.run.location.kind !== "cloud" ? run.run.location.name : null;
   const body = (
     <>
       {run.run && !run.run.waiting ? placeNote(run.run) : null}
@@ -205,10 +210,12 @@ export function RunView({
         placeNote(run.run)
       ) : active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
         run.status === "queued" ? (
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <RunStatusIcon status="queued" />
-            Queued, waiting for {agentName} to start
-          </span>
+          noted ? null : (
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <RunStatusIcon status="queued" />
+              {queuedOn ? `Waiting for ${queuedOn} to start ${agentName}` : `Queued, waiting for ${agentName} to start`}
+            </span>
+          )
         ) : (
           <span className="flex items-center gap-2 text-xs text-agent-foreground">
             <Spinner className="size-3" />
@@ -386,6 +393,7 @@ function RunEnd({
           <span>{end.error}</span>
         </p>
       ) : null}
+      {end.planLimit ? <p className="pl-6 text-xs text-muted-foreground">{planLimitLine(end.planLimit)}</p> : null}
       {end.stopped ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <RunStatusIcon status="stopped" />

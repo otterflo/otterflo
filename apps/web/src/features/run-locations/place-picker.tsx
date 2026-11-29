@@ -1,7 +1,9 @@
+import { useNavigate } from "@tanstack/react-router";
 import { DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@otterflo/ui/components/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { CloudIcon, HugeiconsIcon, LaptopIcon, ServerStack01Icon, SparklesIcon, Tick02Icon, UnavailableIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { at } from "@/lib/links";
 import { AUTO_WHERE, pickable, type PlaceWhere } from "./choices";
 import type { Place, PlaceKind } from "./types";
 import { automaticLine, billingLine, STATE_WORDS, stateTone, takesRuns } from "./words";
@@ -16,6 +18,20 @@ import { automaticLine, billingLine, STATE_WORDS, stateTone, takesRuns } from ".
  */
 
 export const AUTO = AUTO_WHERE;
+
+/** A signed-out cloud machine: picking it opens its sign-in instead (contracts/agent-runs.md, "Which runs"). */
+export function opensSignIn(place: Pick<Place, "kind" | "state"> | undefined): boolean {
+  return place?.kind === "machine" && place.state === "signed_out";
+}
+
+/** Picks a place, or for a signed-out cloud machine opens Settings › Cloud machine and its sign-in. */
+function usePick(places: readonly Place[], onChange: (where: string) => void): (where: string) => void {
+  const navigate = useNavigate();
+  return (where) => {
+    if (opensSignIn(places.find((place) => place.where === where))) void navigate({ ...at.settings("machine"), search: { signIn: true } });
+    else onChange(where);
+  };
+}
 
 const KIND_ICONS: Record<PlaceKind, IconSvgElement> = { mac: LaptopIcon, server: ServerStack01Icon, runner: ServerStack01Icon, cloud: CloudIcon, machine: CloudIcon };
 
@@ -51,7 +67,8 @@ function AutomaticMark() {
 function shortReason(place: Place): string | null {
   if (takesRuns(place.state)) return null;
   if (place.state === "asleep" || place.state === "offline") return place.kind === "mac" ? "Asleep · runs wait for it" : "Offline · runs wait for it";
-  if (place.state === "signed_out") return "Not signed in there";
+  // A cloud machine signed out: its own Settings page signs in (contracts/agent-runs.md, "Which runs").
+  if (place.state === "signed_out") return place.kind === "machine" ? "Sign in to Claude…" : "Not signed in there";
   if (place.state === "off") return "Turned off for this workspace";
   return place.reason ? place.reason.replace(/\.$/, "") : "Can't run it now";
 }
@@ -114,6 +131,7 @@ export function PlaceList({
   harness?: string | null;
   label?: string;
 }) {
+  const pick = usePick(places, onChange);
   return (
     <div className="flex flex-col">
       <div className="flex h-7 shrink-0 items-center px-1.5 pt-1.5 text-xs font-medium text-muted-foreground">{label}</div>
@@ -122,7 +140,7 @@ export function PlaceList({
           <AutomaticRow places={order} selected={value === AUTO} />
         </PlaceButton>
         {places.map((place) => (
-          <PlaceButton key={place.where} selected={value === place.where} disabled={!pickable(place)} onClick={() => onChange(place.where)}>
+          <PlaceButton key={place.where} selected={value === place.where} disabled={!pickable(place)} onClick={() => pick(place.where)}>
             <PlaceRow place={place} selected={value === place.where} workspaceName={workspaceName} harness={harness} />
           </PlaceButton>
         ))}
@@ -170,10 +188,11 @@ export function PlaceMenuGroup({
   workspaceName: string;
   harness?: string | null;
 }) {
+  const pick = usePick(places, onChange);
   return (
     <DropdownMenuGroup>
       <DropdownMenuLabel>Where</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChange(String(next))}>
+      <DropdownMenuRadioGroup value={value} onValueChange={(next) => pick(String(next))}>
         <DropdownMenuRadioItem value={AUTO} className={cn("h-auto min-h-[34px] gap-2 py-1", value === AUTO && "bg-tint data-highlighted:bg-tint-hover")}>
           <AutomaticRow places={order} selected={value === AUTO} />
         </DropdownMenuRadioItem>
@@ -218,8 +237,9 @@ export function PlaceSelect({
 }) {
   const items: Record<string, string> = { [AUTO]: "Automatic", ...Object.fromEntries(places.map((place) => [place.where, place.name])) };
   const current = places.find((place) => place.where === value) ?? null;
+  const pick = usePick(places, (where) => onChange(where as PlaceWhere));
   return (
-    <Select value={value} items={items} onValueChange={(next) => next && onChange(String(next) as PlaceWhere)}>
+    <Select value={value} items={items} onValueChange={(next) => next && pick(String(next))}>
       <SelectTrigger aria-label="Runs on" className={cn("w-full", className)}>
         <SelectValue>
           {() =>

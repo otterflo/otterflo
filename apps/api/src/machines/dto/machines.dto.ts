@@ -92,8 +92,11 @@ export class MachineDto {
 }
 
 export class MachineEnvelopeDto {
-  @ApiProperty({ type: MachineDto, nullable: true, description: 'Your machine in the workspace, or null.' })
+  @ApiProperty({ type: MachineDto, nullable: true, description: 'Your machine in the workspace (or the one that went last, `gone`), or null.' })
   machine: MachineDto | null;
+
+  @ApiProperty({ description: 'Whether this server offers cloud machines (`MACHINES`). Clients show nothing of them when it does not.' })
+  offered: boolean;
 }
 
 class TerminalRefDto {

@@ -4,8 +4,10 @@
  */
 import { readPluginApproval } from "@/features/plugins/approval";
 import type { PluginApproval } from "@/features/plugins/types";
+import { reroutedFromEvent, waitingFromEvent } from "@/features/run-locations/place-events";
 import type { RunLocationFields } from "@/features/run-locations/types";
 import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
+import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 
 export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
 export type RunKind = "chat" | "task";
@@ -217,11 +219,17 @@ export type RunEvent =
       usage: RunUsage | null;
       changedFiles: string[];
       conflicts: string[];
+      /** A run on the person's own Claude plan that hit its limit: which window, and when it resets. */
+      planLimit?: PlanLimit | null;
       hidden?: string[];
       hiddenDataSources?: string[];
       hiddenPlugins?: string[];
     }
-  | { type: "run.stopped"; seq: number; by: PersonRef | null };
+  | { type: "run.stopped"; seq: number; by: PersonRef | null }
+  /** It waits for an away place (contracts/run-locations.md, "Fields and events"). */
+  | { type: "run.waiting"; seq: number; waiting: NonNullable<RunLocationFields["waiting"]> }
+  /** It was placed again before it started: where it is now, and why. */
+  | { type: "run.rerouted"; seq: number; location: NonNullable<RunLocationFields["location"]>; fallback: NonNullable<RunLocationFields["fallback"]> };
 
 /**
  * Why a part of a shared chat is hidden: a folder the reader can't open, a data source, or an app
@@ -429,10 +437,19 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
         usage: usage(data.usage),
         changedFiles: strings(data.changedFiles),
         conflicts: strings(data.conflicts),
+        planLimit: data.hidden === true ? null : planLimitOf(data),
         ...(data.hidden === true ? hiddenParts(data) : {}),
       };
     case "run.stopped":
       return { type, seq, by: person(data.by) };
+    case "run.waiting": {
+      const waiting = waitingFromEvent(data);
+      return waiting ? { type, seq, waiting } : null;
+    }
+    case "run.rerouted": {
+      const rerouted = reroutedFromEvent(data);
+      return rerouted ? { type, seq, ...rerouted } : null;
+    }
     default:
       return null;
   }

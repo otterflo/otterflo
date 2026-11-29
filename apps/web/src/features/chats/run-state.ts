@@ -13,6 +13,8 @@ import {
   type HiddenKind,
   type StepStatus,
 } from "./run-types";
+import { withPlaceKept } from "@/features/run-locations/place-events";
+import type { PlanLimit } from "@/features/machines/plan-limit";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -70,6 +72,8 @@ export interface RunState {
   stepApproval: Readonly<Record<string, string>>;
   summary: string | null;
   error: string | null;
+  /** A run on the person's own Claude plan that hit its limit (`run.failed`'s `planLimit`). */
+  planLimit: PlanLimit | null;
   usage: RunUsage | null;
   changedFiles: string[];
   conflicts: string[];
@@ -108,6 +112,7 @@ export function emptyRunState(runId: string): RunState {
     stepApproval: {},
     summary: null,
     error: null,
+    planLimit: null,
     usage: null,
     changedFiles: [],
     conflicts: [],
@@ -245,7 +250,8 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
 
   switch (event.type) {
     case "run.started": {
-      if (event.run) next.run = event.run;
+      // Its Run leaves the place out: the note about where it went stays (contracts/run-locations.md).
+      if (event.run) next.run = withPlaceKept(state.run, event.run);
       if (rank(state.status) < 1) next.status = "running";
       return next;
     }
@@ -436,6 +442,16 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       return next;
     }
 
+    case "run.waiting": {
+      if (state.run) next.run = { ...state.run, waiting: event.waiting };
+      return next;
+    }
+
+    case "run.rerouted": {
+      if (state.run) next.run = { ...state.run, location: event.location, fallback: event.fallback, waiting: null };
+      return next;
+    }
+
     case "run.stopped": {
       next.stoppedBy = event.by;
       next.approvals = cancelPending(state.approvals);
@@ -469,6 +485,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       next.endHiddenDataSources = event.hidden ? (event.hiddenDataSources ?? []) : null;
       next.endHiddenPlugins = event.hidden ? (event.hiddenPlugins ?? []) : null;
       next.error = event.hidden ? null : event.error;
+      next.planLimit = event.hidden ? null : (event.planLimit ?? null);
       next.summary = event.hidden ? null : (event.summary ?? state.summary);
       next.usage = event.usage ?? state.usage;
       if (event.changedFiles.length || event.hidden) next.changedFiles = event.changedFiles;
@@ -588,6 +605,8 @@ export function hasText(state: RunState): boolean {
  */
 export interface RunEndParts {
   error: string | null;
+  /** A run on the person's own Claude plan that hit its limit: which window, and when it resets. */
+  planLimit: PlanLimit | null;
   stopped: boolean;
   summary: string | null;
   conflicts: readonly string[];
@@ -617,6 +636,7 @@ export function runEndParts(state: RunState): RunEndParts | null {
   return {
     // A hidden error still ended the run: it failed, without saying why to this reader.
     error: failed ? ((hidden ? null : state.error) ?? "The run failed.") : null,
+    planLimit: failed && !hidden ? state.planLimit : null,
     stopped: state.status === "stopped",
     summary,
     conflicts: state.conflicts,

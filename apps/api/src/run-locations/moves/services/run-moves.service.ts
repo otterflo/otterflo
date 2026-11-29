@@ -7,6 +7,7 @@ import type { Actor } from '../../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, unavailable } from '../../../common/lib/errors.js';
 import { isUuid } from '../../../common/lib/ids.js';
 import { cloudModel, noCloudModel } from '../../../mac-runs/lib/finish-in-cloud.js';
+import { NO_MACHINE, ROUTINES_NEVER_ON_A_PLAN } from '../../../machines/lib/machine-types.js';
 import { ModelProvidersService } from '../../../model-providers/services/model-providers.service.js';
 import type { RunDto } from '../../../runs/dto/runs.dto.js';
 import type { StartTaskRunDto } from '../../../runs/dto/task-runs.dto.js';
@@ -66,13 +67,16 @@ export class RunMovesService {
     if (run.startedBy !== actor.userId) throw forbidden(ONLY_THE_PERSON_MOVES);
     if (run.finishedAt || !isActiveStatus(run.status) || !run.runnerId) throw conflict(NOT_WAITING_FOR_A_PLACE);
     const target = parseWhere(where);
-    if (!target || target.kind === 'machine') throw invalid("Cloud machines aren't available yet.");
+    if (!target) throw invalid(`You can't send this run to ${where}.`);
+    // A person's cloud machine (contracts/agent-runs.md, "Which runs"): as a start, never a routine's run.
+    if (target.kind === 'machine' && run.routineId) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
     const from = await this.currentPlace(run);
     if (sameWhere(from.location.where, where)) throw invalid(`This run is on ${from.location.name} already.`);
     const asker = await this.orders.askerFor(actor, run.workspaceId);
     const settings = await this.settings.of(run.workspaceId);
     const { places, overage } = await this.places.fill(asker, settings, [{ where }], run.agent.id);
     const place = places[0];
+    if (!place && target.kind === 'machine') throw invalid(NO_MACHINE);
     if (!place || place.state === 'off') throw invalid(place?.reason ?? `You can't send this run to ${where}.`);
     if (place.state !== 'ready' && place.state !== 'busy') throw invalid(place.reason ?? `${place.name} can't take this run now.`);
     // Checked before anything changes: when the new place can't run it, the run keeps waiting.
@@ -187,7 +191,8 @@ export class RunMovesService {
    * Finish in Otterflo cloud does: 400 when there is none, and the run keeps waiting.
    */
   private async modelFor(run: Run, place: Place, fromName: string): Promise<RunModel | null> {
-    if (place.kind === 'mac' || place.kind === 'server') return null;
+    // A Mac's, a server's or a cloud machine's agent uses the model the person's own CLI picks.
+    if (place.kind === 'mac' || place.kind === 'server' || place.kind === 'machine') return null;
     if (run.model.id !== 'default') return { provider: run.model.provider, id: run.model.id };
     const [settings, models] = await Promise.all([this.agentSettings.resolved(run.workspaceId), this.providers.models(run.workspaceId)]);
     const model = cloudModel(settings.defaultModel, models, run.model.provider);

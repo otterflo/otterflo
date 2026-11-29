@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, Not, type Repository } from 'typeorm';
+import { type DataSource, MoreThan, Not, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
@@ -76,11 +76,17 @@ export class MachinesService {
   }
 
   /** `GET /v1/workspaces/:id/machines/mine`: the caller's machine there that isn't gone, or null. */
-  async mine(actor: Actor, workspaceId: string): Promise<MachineDto | null> {
+  async mine(actor: Actor, workspaceId: string): Promise<{ machine: MachineDto | null; offered: boolean }> {
     this.requirePerson(actor);
     await this.access.membership(actor, workspaceId);
-    const machine = await this.liveOf(workspaceId, actor.userId);
-    return machine ? this.toDto(machine, displayName(actor)) : null;
+    // The one that went, within its retention, so the card can say why and offer a new one.
+    const machine = (await this.liveOf(workspaceId, actor.userId)) ?? (await this.lastGoneOf(workspaceId, actor.userId));
+    return { machine: machine ? await this.toDto(machine, displayName(actor)) : null, offered: this.env.MACHINES };
+  }
+
+  private lastGoneOf(workspaceId: string, userId: string): Promise<Machine | null> {
+    const since = new Date(Date.now() - this.env.MACHINE_RETENTION_DAYS * 24 * 60 * 60_000);
+    return this.machines.findOne({ where: { workspaceId, userId, state: 'gone', endedAt: MoreThan(since) }, order: { endedAt: 'DESC' } });
   }
 
   /** `POST /v1/workspaces/:id/machines/mine`: sets the caller's machine up, or answers the one they have. */

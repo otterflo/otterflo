@@ -279,6 +279,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-locations",
         component: lazyRouteComponent(() => import("@/features/run-locations/dev-gallery"), "RunLocationsGallery"),
       }),
+      // A person's cloud machine in every state, for review (features/machines/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/machines",
+        component: lazyRouteComponent(() => import("@/features/machines/dev-gallery"), "MachinesGallery"),
+      }),
     ]
   : [];
 
