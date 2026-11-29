@@ -314,8 +314,9 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             tracing::warn!(window = %app_label(&app), "page: {}", message.chars().take(2000).collect::<String>());
             json(())
         }
+        // As the menu's Quit: a downloaded update goes in place first (src/updates.rs).
         "shell.quit" => {
-            app.exit(0);
+            crate::updates::quit(&app);
             json(())
         }
         other => Err(BridgeError::new("invalid", format!("No bridge method {other}."))),

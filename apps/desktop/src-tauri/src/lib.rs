@@ -25,6 +25,7 @@ pub mod power;
 pub mod random;
 pub mod state;
 pub mod tray;
+pub mod updates;
 pub mod windows;
 
 use std::sync::Arc;
@@ -117,6 +118,7 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .manage(mac_runs.clone())
         .invoke_handler(tauri::generate_handler![bridge::bridge])
@@ -145,7 +147,11 @@ pub fn run() {
 
             windows::create_main(app.handle(), &config, if state.has_accounts() { "/" } else { "/desktop/setup" })?;
             windows::create_menu_bar(app.handle(), &config)?;
+            // Updates (src/updates.rs): before the menu, which shows where they are.
+            let key = updates::configured_key(app.handle());
+            app.manage(updates::Updates::new(updates::source(cfg!(debug_assertions), &key, |name| std::env::var(name).ok())));
             tray::create(app)?;
+            updates::start(app.handle());
             #[cfg(debug_assertions)]
             tray::open_at_start(app.handle());
 

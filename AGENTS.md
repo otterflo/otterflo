@@ -54,6 +54,8 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | The desktop app's Rust tests, on the Mac (its live checks use `make up`, and pass without it) | `cargo test --workspace --manifest-path apps/desktop/src-tauri/Cargo.toml` |
 | The drive extension's Swift logic, on the Mac | `cd apps/desktop/macos/OtterfloDriveKit && swift test` |
 | The drive extension compiles, unsigned, on the Mac | `docs/development.md`, "The desktop app" |
+| The desktop release's Developer ID checks (profiles, entitlements, signatures) with stand-in profiles, on the Mac; nothing reaches Apple | `apps/desktop/macos/scripts/developer-id-check.sh` |
+| A desktop release without Apple's parts, and its feed read by the app's own updater, on the Mac | `apps/desktop/macos/README.md`, "Releases" |
 | `grep_files` at scale against the dev stack (a benchmark) | `scripts/grep-benchmark.mjs` (its header says how) |
 
 ## Rules

@@ -30,6 +30,9 @@ tauri-build = { version = "=2.7.6", features = [] }
 [dependencies]
 tauri = { version = "=2.12.7", features = ["tray-icon", "macos-private-api", "image-png"] }
 tauri-plugin-deep-link = "=2.6.3"
+# Updates (contracts/desktop.md, "Updates"): the feed on releases.otterflo.com, checked with the
+# public key in tauri.conf.json. native-tls, as the app's own reqwest; no zip (that's Windows').
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls"] }
 otterflo-hook = { path = "../hook" }
 # The sync engine (crates/otterflo-sync), for workspace folders: the app runs their mirrors itself.
 otterflo-sync = { path = "../../../crates/otterflo-sync" }
@@ -62,6 +65,8 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+# The mock runtime, for the updater against a local feed (tests/updates_feed.rs).
+tauri = { version = "=2.12.7", features = ["tray-icon", "macos-private-api", "image-png", "test"] }
 
 [profile.dev.package."*"]
 opt-level = 1

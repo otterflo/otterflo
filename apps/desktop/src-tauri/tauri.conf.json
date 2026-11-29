@@ -48,6 +48,13 @@
           "otterflo"
         ]
       }
+    },
+    "updater": {
+      "endpoints": [
+        "https://releases.otterflo.com/desktop/latest.json"
+      ],
+      "pubkey": "",
+      "requireSignedVersion": true
     }
   }
 }

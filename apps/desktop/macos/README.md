@@ -35,7 +35,22 @@ The extension only loads when the app and the extension are signed by the same t
 4. Sign the app with the same identity, by its SHA-1: `APPLE_SIGNING_IDENTITY=<OTTERFLO_SIGNING_IDENTITY> pnpm --filter @otterflo/desktop tauri:build:debug`. The build refuses any other.
 5. The first time a drive is added, turn it on in System Settings › General › Login Items & Extensions, under File Providers (or answer macOS's prompt).
 
-For Developer ID builds, make a Developer ID provisioning profile for `com.otterflo.desktop` on developer.apple.com, with App Groups and Keychain Sharing, and pass its path in `OTTERFLO_APP_PROFILE`. Archive the extension with its own Developer ID profile from Xcode.
+For Developer ID builds (releases), make two Developer ID provisioning profiles on developer.apple.com, for `com.otterflo.desktop` and `com.otterflo.desktop.drive`, and pass their paths in `OTTERFLO_APP_PROFILE` and `OTTERFLO_EXTENSION_PROFILE`, with the team's Developer ID Application certificate as the signing identity. `scripts/build-extension.sh` checks both profiles (`scripts/developer-id.sh`), builds the extension unsigned and signs it itself, with its profile, its entitlements filled in for the team, the hardened runtime and a secure timestamp.
+
+## Releases
+
+`scripts/release.sh <version> <out dir>` makes a release on a Mac with Apple silicon: the app signed with Developer ID inside out, notarized and stapled, the update (`.app.tar.gz`, signed with the update key), the DMG (signed, notarized, stapled), and the update feed `desktop/latest.json` (`contracts/desktop.md`, "Releases" and "Updates"). Its header lists the settings. Otterflo's own releases run it from a GitHub workflow that holds the certificate, the profiles, the notary key and the update key. `--unsigned` does everything but Apple's parts, to try it on any Mac:
+
+```sh
+pnpm --dir apps/desktop exec tauri signer generate --ci -p "" -w /tmp/update.key
+TAURI_SIGNING_PRIVATE_KEY_PATH=/tmp/update.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+  OTTERFLO_UPDATE_PUBKEY="$(cat /tmp/update.key.pub)" \
+  apps/desktop/macos/scripts/release.sh --unsigned 0.0.2 /tmp/otterflo-release
+OTTERFLO_RELEASE_DIR=/tmp/otterflo-release OTTERFLO_UPDATE_PUBKEY="$(cat /tmp/update.key.pub)" \
+  cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test updates_feed -- --ignored
+```
+
+The last command reads that feed with the app's own updater. `scripts/developer-id-check.sh` checks the profile and entitlement checks with stand-in profiles; nothing reaches Apple. A debug build looks for updates only at `OTTERFLO_UPDATE_FEED`, checked with `OTTERFLO_UPDATE_PUBKEY`.
 
 ## Trying it in Finder without the app
 

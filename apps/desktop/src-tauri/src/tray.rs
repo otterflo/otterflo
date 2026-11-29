@@ -14,7 +14,23 @@ pub fn create(app: &App) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Otterflo", true, Some("CmdOrCtrl+O"))?;
     let settings = MenuItem::with_id(app, "settings", "Drives and settings…", true, Some("CmdOrCtrl+,"))?;
     let quit = MenuItem::with_id(app, "quit", "Quit Otterflo", true, Some("CmdOrCtrl+Q"))?;
-    let menu = Menu::with_items(app, &[&open, &settings, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    // Where updates are (src/updates.rs), in builds that look for them.
+    let update = match app.try_state::<crate::updates::Updates>() {
+        Some(updates) if updates.enabled() => {
+            let (text, enabled) = crate::updates::label(&updates.phase());
+            let item = MenuItem::with_id(app, crate::updates::MENU_ID, text, enabled, None::<&str>)?;
+            updates.set_item(item.clone());
+            Some(item)
+        }
+        _ => None,
+    };
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&open, &settings];
+    if let Some(update) = &update {
+        items.push(update);
+    }
+    items.extend([&separator as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &quit]);
+    let menu = Menu::with_items(app, &items)?;
     // A template image (L-IO-10's menu bar template): black, the shape in alpha, so macOS tints it
     // for light, dark and highlighted menu bars. The mark is 16 pt tall with 1 pt above and below,
     // since the menu bar draws the image 18 pt tall; the @2x file, which macOS scales for 1x screens.
@@ -33,7 +49,9 @@ pub fn create(app: &App) -> tauri::Result<()> {
                     state.notify(crate::state::Change::Navigate { page: "drives".into() });
                 }
             }
-            "quit" => app.exit(0),
+            crate::updates::MENU_ID => crate::updates::chosen(app),
+            // A downloaded update goes in place first.
+            "quit" => crate::updates::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
