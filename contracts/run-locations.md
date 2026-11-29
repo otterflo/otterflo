@@ -776,6 +776,19 @@ Each stream owns its files and keeps edits to shared ones small. Sizes: S about 
 
 **Tests.** Unit tests beside each file (`__tests__`; Rust in-file and in `tests/`). The e2e tests use the scripted adapters and fake models, with the runner played over HTTP as `remote-runners.e2e-spec.ts` does. Profiles' tests use a scripted CLI that writes a fake credential, as spike 3's did, under both runtimes. The desktop's power code is tested behind a trait with a fake clock and fake sleep notices, and live as spike 5 was. No paid model or API calls, and no real Claude or ChatGPT sign-in.
 
+## As built (streams 1, 2 and 10, API, 2026-11-28)
+
+New files only (`apps/api/src/run-locations/**`, `run-locations/moves/**`, `runner-codes/**`, `sandbox-time/**`; migrations `1795913700100-RunLocations`, `…200-RunnerDeviceCodes`, `…300-SandboxTime`). The hooks into `runs/**`, `runners/**`, `routines` and nginx wait for the Antigravity builder; until then `auto` isn't accepted at a start and no run records a placement, so the sweep does nothing.
+
+- **Routes as contracted:** run order (`GET`/`PUT …/run-order/mine`; `PUT` keeps fields left out), `GET …/places?agent=`, `GET`/`PATCH …/run-locations`, `POST /v1/runs/:runId/move`, the five device-code routes.
+- **Added:** `POST /v1/runs/:runId/keep-waiting` (`204`; the card leaves Needs you, and the sweep stops moving or rerouting that run), `GET /v1/workspaces/:id/inbox/run-places?status=open|all` (the `run_place` cards: `{ runId, kind, runKind, taskId, chatId, agent, working, waiting, message, keptWaitingAt }`), `GET /v1/runner/me` (the runner token's `{ runner: { id, name, kind, workspaceId, workspace: { id, name }, person, version } }`, read only: it doesn't mark the runner online) and `DELETE /v1/runner/me` (`204`, `otterflo-runner logout`: as removing it in Settings), and `GET /install/runner` (the script with `DEFAULT_API_URL="<API_PUBLIC_URL>"`; `RUNNER_INSTALL_SCRIPT` overrides where the API reads it).
+- **The walk:** a place that costs under `ask` or `wait` becomes an offer and the walk goes on, so a free place later in the order still takes the run; only when nothing free is ready does it wait. A busy place takes the run. With `keysFallback: never` onto-keys places aren't offered; `move` still goes there (an explicit pick).
+- **Adding a place:** the order remembers the person's own places it has seen (`run_orders.known`). A Mac or server set up since joins once, before team servers and `cloud`; one the person took out stays out. No hook in `runners/**` is needed for it.
+- **Device codes:** `GET :userCode` adds `expiresAt` and `status`; the token's `runner` is `{ id, name, kind: "server" | "workspace", workspaceId, workspace: { id, name } }`. The runner row is made only when the token is fetched. An unknown `deviceCode` is `expired_token`. A person's same-named server is turned off at approval. `RUNNER_DEVICE_CODES=off` answers `404`.
+- **`runners.kind`** is nullable: null keeps today's meaning (no person: `workspace`; a person: `mac`). `runners.members` defaults to false.
+- **Sandbox time:** records arrive at `POST /internal/sandbox-time/records` (service token; `{ records: [{ ref, workspaceId, kind, size, provider, region, sessionId, machineId, runId, userId, seconds, at }], paused: [{ ref, workspaceId, gibHours, at }] }` → `202 { accepted, duplicates }`). There are three rows a minute, unique by meter and `ref`. A smaller sandbox counts as one standard unit. The limit comes from `usage.limit` for `sandboxes`/`sandbox_seconds`, per workspace (the event's `workspaceId`, else the instance), read with `data.overage`, `data.capReached` and `data.includedSeconds` (proposed fields).
+- **`run.stopped` for a move** carries `movedTo: { where, name }` without the new run's id (that run starts after the stop); the new run's `movedFrom` links back.
+
 ## Open questions for the founder
 
 The 2026-11-28 answers are in "Decided". New with them, each with my recommendation:

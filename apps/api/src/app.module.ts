@@ -30,6 +30,10 @@ import { MembersModule } from './members/members.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { MacRunsModule } from './mac-runs/mac-runs.module.js';
+import { RunLocationsModule } from './run-locations/run-locations.module.js';
+import { RunMovesModule } from './run-locations/moves/run-moves.module.js';
+import { RunnerCodesModule } from './runner-codes/runner-codes.module.js';
+import { SandboxTimeModule } from './sandbox-time/sandbox-time.module.js';
 import { RunnersModule } from './runners/runners.module.js';
 import { RunsModule } from './runs/runs.module.js';
 import { SearchModule } from './search/search.module.js';
@@ -112,6 +116,11 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     RunnersModule,
     // A person's own Mac: Finish in Otterflo cloud for its waiting runs (contracts/remote-runners.md, "A person's Mac").
     MacRunsModule,
+    // Run locations: run orders, placing, moves, runner sign-in codes and sandbox time (contracts/run-locations.md).
+    RunLocationsModule,
+    RunMovesModule,
+    RunnerCodesModule,
+    SandboxTimeModule,
     // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
     RoutinesModule,
     // GitHub: repos mounted in the tree, task runs' branches and pull requests, webhooks (contracts/github.md).
